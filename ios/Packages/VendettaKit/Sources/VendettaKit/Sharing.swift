@@ -322,7 +322,7 @@ public enum ProjectSource: Equatable, Sendable {
 
 // MARK: Requests
 
-/// One `people`, `projects`, `shares`, or `claude_login` request's fields,
+/// One `people`, `projects`, `shares`, or `jobs` request's fields,
 /// without its `request` ID.
 public enum SharingRequest: Equatable, Sendable {
     case people
@@ -352,7 +352,6 @@ public enum SharingRequest: Equatable, Sendable {
     case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
-    case claudeLogin
 
     public var fields: [String: JSON] {
         func frame(_ type: String, _ action: String, _ args: [String: JSON] = [:]) -> [String: JSON] {
@@ -398,7 +397,6 @@ public enum SharingRequest: Equatable, Sendable {
             return frame("shares", "share", ["project": .string(project), "person": .string(person)])
         case .unshare(let id): return frame("shares", "unshare", ["id": .string(id)])
         case .leave(let id): return frame("shares", "leave", ["id": .string(id)])
-        case .claudeLogin: return ["type": "claude_login"]
         }
     }
 
@@ -427,77 +425,6 @@ extension WireShares {
     public func received(group: String?) -> WireReceivedShare? {
         guard let group else { return nil }
         return received.first { $0.group == group }
-    }
-}
-
-// MARK: Claude login
-
-/// How the admin's Claude login reaches machines and instances: the proxy's
-/// status (CONTRACT-proxy.md, "Status"), never a token.
-public struct ClaudeLogin: Equatable, Sendable {
-    public struct Target: Equatable, Sendable, Identifiable {
-        public var id: String
-        /// `machine` or `instance`.
-        public var kind: String
-        /// The person whose it is; nil for the admin's own machines.
-        public var instance: String?
-        public var machine: String?
-        public var state: String
-        public var lastUsedMs: Int64?
-        public var requests: Int
-        public var inputTokens: Int
-        public var outputTokens: Int
-        public var error: String?
-
-        /// "groceries", "Ana", or "Ana · garden", with people's display names.
-        public func title(_ people: People) -> String {
-            loginTargetTitle(id: id, person: instance.flatMap { people.displayName($0) }, machine: machine)
-        }
-
-        public var stateLabel: String { loginStateLabel(state: state) }
-
-        public var trouble: Bool { loginTrouble(state: state) }
-
-        /// "42 requests · 120k in · 8k out", when it was used.
-        public var usage: String? { loginUsage(requests: Int64(requests), input: Int64(inputTokens), output: Int64(outputTokens)) }
-    }
-
-    /// Whether the admin's login is there; nil when the proxy is not running.
-    public var present: Bool?
-    public var expiresMs: Int64?
-    public var refreshedMs: Int64?
-    /// `ok`, `running`, `failed`, or nil when it never ran.
-    public var refresh: String?
-    /// The proxy is not running.
-    public var unavailable: Bool
-    public var targets: [Target]
-
-    public init?(_ value: JSON) {
-        guard case .object = value else { return nil }
-        let source = value["source"]
-        if case .object = source {
-            present = source["present"].bool
-            expiresMs = source["expires_ms"].number.map { Int64($0) }
-            refreshedMs = source["refreshed_ms"].number.map { Int64($0) }
-            refresh = source["refresh"].string
-        }
-        unavailable = value["plugin"].string == "unavailable"
-        targets = (value["targets"].array ?? []).compactMap { target in
-            guard let state = target["state"].string, let id = target["id"].string else { return nil }
-            return Target(
-                id: id, kind: target["kind"].string ?? "machine", instance: target["instance"].string,
-                machine: target["machine"].string, state: state,
-                lastUsedMs: target["last_used_ms"].number.map { Int64($0) },
-                requests: Int(target["requests"].number ?? 0), inputTokens: Int(target["input_tokens"].number ?? 0),
-                outputTokens: Int(target["output_tokens"].number ?? 0), error: target["error"].string)
-        }
-    }
-
-    /// The source's line: "Expires in 3h 20m · refreshed 2h ago", or what is wrong.
-    public func sourceLine(now: Date = Date()) -> String {
-        loginSourceLine(
-            unavailable: unavailable, present: present, expiresMs: expiresMs, refreshedMs: refreshedMs, refresh: refresh,
-            nowMs: Int64(now.timeIntervalSince1970 * 1000))
     }
 }
 

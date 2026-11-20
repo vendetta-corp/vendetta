@@ -16,7 +16,6 @@ public enum RequestRetry {
         "projects": ["list"],
         "jobs": ["list"],
         "page": ["open", "load"],
-        "claude_login": [""],
     ]
 
     public static func isRead(kind: String, action: String = "") -> Bool {

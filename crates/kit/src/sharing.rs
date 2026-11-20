@@ -1,7 +1,7 @@
-//! People, container projects, jobs, shares, and the Claude login's report,
+//! People, container projects, jobs, and shares,
 //! as both apps word them (docs/app-protocol.md, "People", "Container
 //! projects", "Shares"), following the iOS kit.
-use crate::{fold, words};
+use crate::fold;
 
 /// A shared chat's composer note while the sharer's Vendetta does not answer;
 /// none for one's own chat or a reachable sharer.
@@ -290,94 +290,3 @@ pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and la
 
 /// Said in place of Share for a host project.
 pub const ONLY_CONTAINERS: &str = "Only container projects can be shared.";
-
-/// A Claude login target's name: "groceries", "Ana", or "Ana · garden", with
-/// the person's display name.
-pub fn login_target_title(id: &str, person: Option<&str>, machine: Option<&str>) -> String {
-    match (person, machine) {
-        (Some(person), Some(machine)) => format!("{person} · {machine}"),
-        (Some(person), None) => person.to_owned(),
-        (None, Some(machine)) => machine.to_owned(),
-        (None, None) => id.to_owned(),
-    }
-}
-
-/// A Claude login target's state in words; one the kit does not know, capitalized.
-pub fn login_state_label(state: &str) -> String {
-    match state {
-        "waiting" => "Waiting".to_owned(),
-        "ready" => "Ready".to_owned(),
-        "active" => "Active".to_owned(),
-        "refused" => "Refused a connection".to_owned(),
-        "error" => "Error".to_owned(),
-        other => words::capitalized(other),
-    }
-}
-
-/// Whether a target's state is trouble worth showing as such.
-pub fn login_trouble(state: &str) -> bool {
-    matches!(state, "refused" | "error")
-}
-
-/// "42 requests · 120k in · 8k out", once it was used.
-pub fn login_usage(requests: i64, input: i64, output: i64) -> Option<String> {
-    (requests > 0).then(|| {
-        format!(
-            "{requests} request{} · {} in · {} out",
-            if requests == 1 { "" } else { "s" },
-            words::tokens(input),
-            words::tokens(output)
-        )
-    })
-}
-
-/// The Claude login source as the proxy reports it.
-pub struct LoginSource<'a> {
-    /// The proxy is not running.
-    pub unavailable: bool,
-    /// Whether the admin's login is there; none when unknown.
-    pub present: Option<bool>,
-    pub expires_ms: Option<i64>,
-    pub refreshed_ms: Option<i64>,
-    /// `ok`, `running`, `failed`, or none when it never ran.
-    pub refresh: Option<&'a str>,
-}
-
-/// The source's line: "Expires in 3h 20m · refreshed 2h ago", or what is wrong.
-pub fn login_source_line(source: &LoginSource, now_ms: i64) -> String {
-    if source.unavailable {
-        return "The Claude proxy is not running.".to_owned();
-    }
-    match source.present {
-        Some(true) => {}
-        Some(false) => return "Not logged in. Run /login in your own Claude.".to_owned(),
-        None => return "Unknown".to_owned(),
-    }
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(expires) = source.expires_ms {
-        parts.push(if expires <= now_ms {
-            "Expired".to_owned()
-        } else {
-            format!("Expires in {}", words::countdown(expires, now_ms))
-        });
-    }
-    match source.refresh {
-        Some("running") => parts.push("refreshing".to_owned()),
-        Some("failed") => parts.push("refresh failed: run /login in your own Claude".to_owned()),
-        _ => {
-            if let Some(refreshed) = source.refreshed_ms.filter(|ms| *ms > 0) {
-                let ago = words::ago(refreshed, now_ms);
-                parts.push(if ago == "now" {
-                    "refreshed just now".to_owned()
-                } else {
-                    format!("refreshed {ago} ago")
-                });
-            }
-        }
-    }
-    if parts.is_empty() {
-        "Logged in".to_owned()
-    } else {
-        parts.join(" · ")
-    }
-}

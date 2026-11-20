@@ -26,14 +26,15 @@ pub struct People {
 }
 
 impl People {
-    /// The People slot's entry, and the prefix of the pages built on request.
+    /// The People slot's entry and Settings' Claude Login, and the prefix of
+    /// the pages built on request.
     pub fn contribute(&self, client: &Client) -> Result<()> {
         client.call(
             "ui_set_contributions",
             json!({
                 "contributions": [{"id": "shared-tools", "slot": "people",
                     "label": "Skills and MCP servers", "icon": {"symbol": "box"},
-                    "on": {"page": "share"}}],
+                    "on": {"page": "share"}}, crate::login::contribution()],
                 "on_demand": [PREFIX],
             }),
         )?;
@@ -135,7 +136,7 @@ pub fn call(client: &Client, taken: &Value) -> Result<(Value, String)> {
 }
 
 /// A person's name as the admin's People screen shows it.
-fn display_name(client: &Client, person: &str) -> String {
+pub fn display_name(client: &Client, person: &str) -> String {
     client
         .call("people", json!({}))
         .ok()

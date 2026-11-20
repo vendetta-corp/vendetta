@@ -698,46 +698,6 @@ pub fn sharing_plain_job_failure(kind: &str, error: &str) -> String {
     crate::sharing::plain_job_failure(kind, error).to_owned()
 }
 
-#[wasm_bindgen(js_name = loginTargetTitle)]
-pub fn login_target_title(id: &str, person: Option<String>, machine: Option<String>) -> String {
-    crate::sharing::login_target_title(id, person.as_deref(), machine.as_deref())
-}
-
-#[wasm_bindgen(js_name = loginStateLabel)]
-pub fn login_state_label(state: &str) -> String {
-    crate::sharing::login_state_label(state)
-}
-
-/// Whether a login target's state is trouble worth showing as such.
-#[wasm_bindgen(js_name = loginTrouble)]
-pub fn login_trouble(state: &str) -> bool {
-    crate::sharing::login_trouble(state)
-}
-
-#[wasm_bindgen(js_name = loginUsage)]
-pub fn login_usage(requests: f64, input: f64, output: f64) -> Option<String> {
-    crate::sharing::login_usage(requests as i64, input as i64, output as i64)
-}
-
-#[wasm_bindgen(js_name = loginSourceLine)]
-pub fn login_source_line(
-    unavailable: bool,
-    present: Option<bool>,
-    expires_ms: Option<f64>,
-    refreshed_ms: Option<f64>,
-    refresh: Option<String>,
-    now_ms: f64,
-) -> String {
-    let source = crate::sharing::LoginSource {
-        unavailable,
-        present,
-        expires_ms: expires_ms.map(|ms| ms as i64),
-        refreshed_ms: refreshed_ms.map(|ms| ms as i64),
-        refresh: refresh.as_deref(),
-    };
-    crate::sharing::login_source_line(&source, now_ms as i64)
-}
-
 #[wasm_bindgen(js_name = wordsTokens)]
 pub fn words_tokens(count: f64) -> String {
     crate::words::tokens(count as i64)

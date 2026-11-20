@@ -899,52 +899,6 @@ export interface ContainerProject {
 	error?: string;
 }
 
-export type ProxyPlugin = "running" | "unavailable";
-
-export type RefreshState = "ok" | "running" | "failed";
-
-export interface LoginSource {
-	/** The admin's login is there. */
-	present: boolean;
-	/** When its access token expires; Claude refreshes it. */
-	expires_ms?: number;
-	/** When the proxy last ran the admin's `claude auth status` to refresh it. */
-	refreshed_ms?: number;
-	refresh?: RefreshState;
-}
-
-export type LoginTargetKind = "machine" | "instance";
-
-export type LoginTargetState = "waiting" | "ready" | "active" | "refused" | "error";
-
-/** A machine, or an instance's host Claude, served on a socket of its own. */
-export interface LoginTarget {
-	/** `machine:NAME`, `instance:NAME`, or `instance:NAME/machine:NAME`. */
-	id: string;
-	kind: LoginTargetKind;
-	instance?: string;
-	machine?: string;
-	state: LoginTargetState;
-	last_used_ms?: number;
-	/** Since the proxy started. */
-	requests: number;
-	input_tokens: number;
-	output_tokens: number;
-	/** Why it is `error`. */
-	error?: string;
-}
-
-/**
- * The admin's Claude proxy (`claude_login`): the login's
- * expiry and each target's state and use, never a token.
- */
-export interface ClaudeLogin {
-	plugin: ProxyPlugin;
-	/** The admin's login as the proxy reads it; `None` while it is not running. */
-	source?: LoginSource;
-	targets: LoginTarget[];
-}
-
 /**
  * The `vendetta.toml` that declares an agent: always running, paused by a
  * stop, failed after a crash loop until the owner starts it; one whose file

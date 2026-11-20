@@ -566,7 +566,7 @@ const plugin = (id: string, dark: boolean) =>
 export const HARNESSES = [
   { id: "codex", name: "Codex", logo: plugin("codex", true), capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
   { id: "omp", name: "OMP", logo: plugin("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "claude", name: "Claude", logo: crate("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
   { id: "opencode", name: "OpenCode", logo: plugin("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
   { id: "gemini", name: "Gemini", logo: logo("gemini", "plugins/harness-gemini/src/logo.svg"), capabilities: [], efforts: [], launchable: false, running: true },
   // A harness that declares no logo: the generic agent icon.
@@ -729,7 +729,7 @@ export const INITIAL_FEATURES = { personal_hub: true, narration: true, narration
 export const features: J = { ...INITIAL_FEATURES };
 /** Marked sends and replies to mark (mock/marks.ts). */
 export const marks = createMarks({ add, emit, out, later, blobs, messages, features, failures, svg, keep: keepMedia, tone });
-/** People, shares, container projects, jobs, and the Claude login (mock/sharing.ts). */
+/** People, shares, container projects, and jobs (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
 /** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
 export const connections = createProviders({ tools: sharing.tools, given: sharing.takes });

@@ -1,9 +1,9 @@
-// People, shares, jobs, instances, container projects, and the Claude login.
+// People, shares, jobs, instances, and container projects.
 
 import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
-import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseClaudeLogin, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
 import type { AppStore, RequestOutcome } from "../store";
 
@@ -114,17 +114,6 @@ export class SharingSlice {
   launchPlace(this: AppStore, project: string): LaunchPlace {
     const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
     return launchPlace(this.state.admin, container);
-  }
-
-  async refreshClaudeLogin(this: AppStore): Promise<void> {
-    const outcome = await this.request({ type: "claude_login" }, 20);
-    if (outcome.kind === "done") {
-      this.claudeLogin = parseClaudeLogin(outcome.value);
-      this.claudeLoginError = this.claudeLogin ? undefined : "Vendetta sent a status this app cannot read.";
-    } else {
-      this.claudeLoginError = outcome.message;
-    }
-    this.changed();
   }
 
   /** A person's new pairing code, to hand over. */

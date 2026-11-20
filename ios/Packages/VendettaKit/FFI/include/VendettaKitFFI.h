@@ -509,31 +509,6 @@ RustBuffer uniffi_vendetta_kit_fn_func_kit_version(RustCallStatus *_Nonnull out_
 RustBuffer uniffi_vendetta_kit_fn_func_latest_line(RustBuffer text, RustCallStatus *_Nonnull out_status
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_SOURCE_LINE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_SOURCE_LINE
-RustBuffer uniffi_vendetta_kit_fn_func_login_source_line(int8_t unavailable, RustBuffer present, RustBuffer expires_ms, RustBuffer refreshed_ms, RustBuffer refresh, int64_t now_ms, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_STATE_LABEL
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_STATE_LABEL
-RustBuffer uniffi_vendetta_kit_fn_func_login_state_label(RustBuffer state, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_TARGET_TITLE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_TARGET_TITLE
-RustBuffer uniffi_vendetta_kit_fn_func_login_target_title(RustBuffer id, RustBuffer person, RustBuffer machine, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_TROUBLE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_TROUBLE
-int8_t uniffi_vendetta_kit_fn_func_login_trouble(RustBuffer state, RustCallStatus *_Nonnull out_status
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_USAGE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_LOGIN_USAGE
-RustBuffer uniffi_vendetta_kit_fn_func_login_usage(int64_t requests, int64_t input, int64_t output, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MACHINE_CHANGE_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_MACHINE_CHANGE_LABEL
 RustBuffer uniffi_vendetta_kit_fn_func_machine_change_label(RustBuffer change, RustCallStatus *_Nonnull out_status
@@ -1599,36 +1574,6 @@ uint16_t uniffi_vendetta_kit_checksum_func_kit_version(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LATEST_LINE
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LATEST_LINE
 uint16_t uniffi_vendetta_kit_checksum_func_latest_line(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_SOURCE_LINE
-uint16_t uniffi_vendetta_kit_checksum_func_login_source_line(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_STATE_LABEL
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_STATE_LABEL
-uint16_t uniffi_vendetta_kit_checksum_func_login_state_label(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_TARGET_TITLE
-uint16_t uniffi_vendetta_kit_checksum_func_login_target_title(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_TROUBLE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_TROUBLE
-uint16_t uniffi_vendetta_kit_checksum_func_login_trouble(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_USAGE
-#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_LOGIN_USAGE
-uint16_t uniffi_vendetta_kit_checksum_func_login_usage(void
     
 );
 #endif

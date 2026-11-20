@@ -1,9 +1,8 @@
-//! People, container projects, shares, and the Claude login from the app
-//! (docs/app-protocol.md, "People" through "Claude login"): each request is
-//! one worker method, carried out by this person's own worker. The admin's
-//! devices alone manage people and see the Claude login; every device lists
-//! people, for the share sheet. The worker's `people`, `shares`, `jobs`, and
-//! `claude_login` events reach every device as the app's own.
+//! People, container projects, and shares from the app (docs/app-protocol.md,
+//! "People" through "Shares"): each request is one worker method, carried out by
+//! this person's own worker. The admin's devices alone manage people; every
+//! device lists people, for the share sheet. The worker's `people`, `shares`,
+//! and `jobs` events reach every device as the app's own.
 
 use super::{CALL_TIMEOUT, Shared, client, spawn_request};
 use crate::app_wire as wire;
@@ -22,7 +21,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 
 const ADMIN_ONLY: &str = "admin_only: Only the admin's devices can do this.";
 
-/// One request: `people`, `projects`, `shares`, `jobs`, or `claude_login`.
+/// One request: `people`, `projects`, `shares`, or `jobs`.
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -50,7 +49,7 @@ pub(super) fn request(
             planned => planned,
         };
         let (method, arguments) = planned?;
-        let timeout = if matches!(method, "people" | "shares" | "claude_login") {
+        let timeout = if matches!(method, "people" | "shares") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT
@@ -149,10 +148,6 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
             "list" => Ok(("jobs", json!({}))),
             _ => bail!("Unsupported jobs action"),
         },
-        "claude_login" => {
-            ensure!(admin, ADMIN_ONLY);
-            Ok(("claude_login", json!({})))
-        }
         _ => bail!("Unsupported request"),
     }
 }
@@ -333,8 +328,8 @@ fn shares(shared: &Shared, value: &Value) -> Value {
     json!(wire::Shares { given, received })
 }
 
-/// Sends every device the worker's `people`, `shares`, `jobs`, and
-/// `claude_login` changes, and keeps the admin flag current.
+/// Sends every device the worker's `people`, `shares`, and `jobs` changes,
+/// and keeps the admin flag current.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
     use vendetta_protocol::{Event, Topic};
@@ -357,7 +352,6 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                                 Topic::People,
                                 Topic::Shares,
                                 Topic::Jobs,
-                                Topic::ClaudeLogin,
                                 Topic::Machines,
                             ])?;
                             Ok(client)
@@ -413,13 +407,9 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     frame["type"] = json!("jobs");
                     frames.push((2, frame));
                 }
-                let login =
-                    changed.contains(&Event::ClaudeLogin) && shared.admin.load(Ordering::Acquire);
                 // A machine changed state: devices read their container projects again.
                 let machines = changed.contains(&Event::Machines);
-                if (frames.is_empty() && !login && !machines)
-                    || shared.active.load(Ordering::Acquire) == 0
-                {
+                if (frames.is_empty() && !machines) || shared.active.load(Ordering::Acquire) == 0 {
                     // Nobody to tell; a device asks for each list when it connects.
                     last = [None, None, None];
                     continue;
@@ -431,9 +421,6 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                         last[slot] = Some(fingerprint);
                         hub.emit(frame);
                     }
-                }
-                if login {
-                    hub.emit(json!({"type": "claude_login"}));
                 }
                 if machines {
                     hub.emit(json!({"type": "machines"}));
@@ -450,7 +437,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_admin_manages_people_and_sees_the_claude_login() {
+    fn only_the_admin_manages_people() {
         assert_eq!(
             call("people", "list", &json!({}), false).unwrap().0,
             "people"
@@ -465,7 +452,6 @@ mod tests {
                 "create",
                 json!({"instance": "ana", "from": {"new": "x"}}),
             ),
-            ("claude_login", "", json!({})),
         ] {
             let error = call(kind, action, &args, false).unwrap_err();
             assert_eq!(

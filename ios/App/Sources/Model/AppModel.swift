@@ -25,8 +25,6 @@ enum Route: Hashable {
     case people
     /// Every share this person gave and received.
     case sharing
-    /// The admin's Claude login as machines and people use it.
-    case claudeLogin
     /// What this person can connect or is given.
     case connections
     /// A `provider` element's read-only rows, on its plugin's page.
@@ -49,7 +47,6 @@ enum Route: Hashable {
         case .settings: return "settings"
         case .people: return "people"
         case .sharing: return "sharing"
-        case .claudeLogin: return "claude-login"
         case .connections: return "connections"
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
@@ -71,7 +68,6 @@ enum Route: Hashable {
         case "settings": self = .settings
         case "people": self = .people
         case "sharing": self = .sharing
-        case "claude-login": self = .claudeLogin
         case "connections": self = .connections
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
@@ -338,9 +334,6 @@ final class AppModel {
     /// Container projects by person: "" for this person's own.
     var containerProjects: [String: [WireContainerProject]] = [:]
     var containerProjectsError: [String: String] = [:]
-    /// The Claude login's status, as the admin's Settings last read it.
-    var claudeLogin: ClaudeLogin?
-    var claudeLoginError: String?
     /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
     var sharingBusy: Set<String> = []
     /// Who else sees each shared chat, as `notes people` last listed them: what @ offers first.
@@ -1009,8 +1002,6 @@ final class AppModel {
                 let changed = jobs.changedProjects(since: self.jobs)
                 self.jobs = jobs
                 for instance in changed { Task { await refreshContainerProjects(instance: instance) } }
-            case .claudeLoginChanged:
-                if claudeLogin != nil { Task { await refreshClaudeLogin() } }
             case .machinesChanged:
                 // Each list shown is read again: a recreated machine reads running once it does.
                 for instance in containerProjects.keys {

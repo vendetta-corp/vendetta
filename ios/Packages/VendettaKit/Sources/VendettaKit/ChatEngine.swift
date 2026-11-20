@@ -214,12 +214,11 @@ extension ChatState {
             // A page's saved state, or a pin; `data` is absent when nothing was saved.
             return result(value: frame["data"])
         case "schedule_result", "task_result", "agents_result", "people_result", "projects_result", "shares_result",
-            "jobs_result", "claude_login_result", "notes_result":
+            "jobs_result", "notes_result":
             return result(value: frame["value"], uncertain: frame["uncertain"].bool == true)
         case "jobs": return [.jobs(Jobs(json: frame))]
         case "shares": return [.shares(WireShares(json: frame))]
         case "people": return [.people(People(json: frame))]
-        case "claude_login": return [.claudeLoginChanged]
         case "machines": return [.machinesChanged]
         case "push_registered": return [.pushRegistered]
         default: return []

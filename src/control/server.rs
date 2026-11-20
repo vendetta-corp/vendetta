@@ -1167,7 +1167,6 @@ fn serve(
                     proxy_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
-                        hub.publish(&Event::ClaudeLogin);
                         // People show how many sessions use each shared server.
                         if crate::claude_proxy::mcp_in_use_all() != in_use {
                             hub.publish(&Event::People);
@@ -1340,8 +1339,8 @@ fn serve(
     // A dictation outlives no plugin that reported it, nor do its keys, nor
     // does its hold on alerts, nor the proxy's status.
     let mut hub = hub.lock().unwrap();
-    if proxy_reported && crate::claude_proxy::forget() {
-        hub.publish(&Event::ClaudeLogin);
+    if proxy_reported {
+        crate::claude_proxy::forget();
     }
     if git_reported {
         crate::git_proxy::forget();

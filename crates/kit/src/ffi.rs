@@ -815,46 +815,6 @@ pub fn machine_update_confirm(project: String, running: bool) -> KitConfirm {
 }
 
 #[uniffi::export]
-pub fn login_target_title(id: String, person: Option<String>, machine: Option<String>) -> String {
-    crate::sharing::login_target_title(&id, person.as_deref(), machine.as_deref())
-}
-
-#[uniffi::export]
-pub fn login_state_label(state: String) -> String {
-    crate::sharing::login_state_label(&state)
-}
-
-/// Whether a login target's state is trouble worth showing as such.
-#[uniffi::export]
-pub fn login_trouble(state: String) -> bool {
-    crate::sharing::login_trouble(&state)
-}
-
-#[uniffi::export]
-pub fn login_usage(requests: i64, input: i64, output: i64) -> Option<String> {
-    crate::sharing::login_usage(requests, input, output)
-}
-
-#[uniffi::export]
-pub fn login_source_line(
-    unavailable: bool,
-    present: Option<bool>,
-    expires_ms: Option<i64>,
-    refreshed_ms: Option<i64>,
-    refresh: Option<String>,
-    now_ms: i64,
-) -> String {
-    let source = crate::sharing::LoginSource {
-        unavailable,
-        present,
-        expires_ms,
-        refreshed_ms,
-        refresh: refresh.as_deref(),
-    };
-    crate::sharing::login_source_line(&source, now_ms)
-}
-
-#[uniffi::export]
 pub fn words_tokens(count: i64) -> String {
     crate::words::tokens(count)
 }

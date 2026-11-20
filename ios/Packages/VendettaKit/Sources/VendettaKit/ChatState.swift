@@ -34,8 +34,6 @@ public enum Effect: Equatable, Sendable {
     /// A chat another person shared is gone here: the share ended, its role
     /// no longer covers it, or its sharer deleted it.
     case unshared(topic: String, project: String, by: String)
-    /// The Claude login's status changed; ask for it again.
-    case claudeLoginChanged
     /// A project machine changed state: the container projects shown are read again.
     case machinesChanged
     /// The people on this computer, the shares, or the jobs, each pushed whole:

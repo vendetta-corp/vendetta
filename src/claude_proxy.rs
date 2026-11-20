@@ -388,8 +388,8 @@ pub fn report(report: Value) -> Result<bool> {
 }
 
 /// The plugin ended: its report goes with it.
-pub fn forget() -> bool {
-    reports().lock().unwrap().take().is_some()
+pub fn forget() {
+    reports().lock().unwrap().take();
 }
 
 /// How many Claude sessions use each shared server now, summed over a

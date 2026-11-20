@@ -12,7 +12,6 @@ import {
   groupTitle,
   inputBlocked,
   jobSteps,
-  parseClaudeLogin,
   parseContainerProjects,
   parseInstances,
   parseJobs,
@@ -28,7 +27,6 @@ import {
   machineName,
   folderName,
   until,
-  targetName,
   tokens,
   endedShares,
   endedText,
@@ -163,7 +161,7 @@ describe("events", () => {
     expect(effects).toEqual([{ type: "result", result: { request: "r1", ok: false, value: null, message: "Only container projects can be shared", uncertain: false, reason: "not_container" } }]);
     const [, done] = chat.apply(chat.emptyState(), { type: "people_result", request: "r2", action: "list", ok: true, value: { people: [] } });
     expect(done[0]).toMatchObject({ type: "result", result: { ok: true, value: { people: [] } } });
-    for (const type of ["projects_result", "claude_login_result"]) expect(chat.apply(chat.emptyState(), { type, request: "r", ok: true, value: {} })[1]).toHaveLength(1);
+    for (const type of ["projects_result"]) expect(chat.apply(chat.emptyState(), { type, request: "r", ok: true, value: {} })[1]).toHaveLength(1);
   });
 });
 
@@ -221,22 +219,7 @@ describe("parsers", () => {
     expect(parsePlan({ lines: [] })).toBeUndefined();
   });
 
-  test("the Claude login is the proxy's report, never a token", () => {
-    const login = parseClaudeLogin({
-      source: { present: true, expires_ms: 99, refreshed_ms: 5, refresh: "ok", access_token: "sk-secret" },
-      targets: [
-        { id: "machine:groceries", kind: "machine", instance: null, machine: "groceries", state: "active", last_used_ms: 7, requests: 42, input_tokens: 120000, output_tokens: 8000, error: null },
-        { id: "instance:ana/machine:recipes", kind: "machine", instance: "ana", machine: "recipes", state: "odd", requests: 1, input_tokens: 0, output_tokens: 0 },
-      ],
-    });
-    expect(login?.source).toEqual({ present: true, expires_ms: 99, refreshed_ms: 5, refresh: "ok" });
-    expect(login?.targets[0]).toEqual({ id: "machine:groceries", kind: "machine", machine: "groceries", state: "active", last_used_ms: 7, requests: 42, input_tokens: 120000, output_tokens: 8000 });
-    expect(login?.targets[1].state).toBe("error");
-    expect(JSON.stringify(login)).not.toContain("sk-secret");
-    expect(targetName(login!.targets[0])).toBe("groceries");
-    expect(targetName(login!.targets[1], (n) => (n === "ana" ? "Ana" : n))).toBe("Ana · recipes");
-    expect(parseClaudeLogin({ source: null, targets: [], plugin: "unavailable" })).toEqual({ targets: [], unavailable: true });
-    expect(parseClaudeLogin({})).toBeUndefined();
+  test("token counts read as people say them", () => {
     expect([tokens(950), tokens(31000), tokens(1_200_000)]).toEqual(["950", "31k", "1.2M"]);
     expect(tokens(12_345)).toBe("12.3k");
   });

@@ -175,7 +175,6 @@ impl Router {
                 | Event::ProjectFiles
                 | Event::Jobs
                 | Event::ProxyTargets
-                | Event::ClaudeLogin
                 | Event::ExposeTargets
                 | Event::Services
                 | Event::ServiceCall { .. }

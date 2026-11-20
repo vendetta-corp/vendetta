@@ -1,5 +1,5 @@
-//! Replays `fixtures/kit/people.json`: jobs, people, machines, shares, and the
-//! Claude login as the iOS kit worded them.
+//! Replays `fixtures/kit/people.json`: jobs, people, machines, shares, token
+//! counts, and times as the iOS kit worded them.
 use serde_json::{Value, json};
 use std::path::Path;
 use vendetta_kit::{sharing, words};
@@ -139,44 +139,9 @@ fn people_and_machines_read_as_on_ios() {
 }
 
 #[test]
-fn the_claude_login_reads_as_on_ios() {
+fn token_counts_and_times_read_as_on_ios() {
     let fixture = fixture();
     let now = 1_700_000_000_000;
-    for case in fixture["login"].as_array().unwrap() {
-        let report = &case["report"];
-        let source = &report["source"];
-        let line = (report.is_object()).then(|| {
-            sharing::login_source_line(
-                &sharing::LoginSource {
-                    unavailable: report["plugin"] == "unavailable",
-                    present: source["present"].as_bool(),
-                    expires_ms: source["expires_ms"].as_i64(),
-                    refreshed_ms: source["refreshed_ms"].as_i64(),
-                    refresh: source["refresh"].as_str(),
-                },
-                now,
-            )
-        });
-        assert_eq!(json!(line), case["line"], "{report}");
-    }
-    for case in fixture["targets"].as_array().unwrap() {
-        let person = case["instance"]
-            .as_str()
-            .map(|name| if name == "ana" { "Ana B" } else { name });
-        let title = sharing::login_target_title(s(&case["id"]), person, case["machine"].as_str());
-        assert_eq!(title, case["title"]);
-        assert_eq!(sharing::login_state_label(s(&case["state"])), case["label"]);
-        assert_eq!(
-            json!(sharing::login_trouble(s(&case["state"]))),
-            case["trouble"]
-        );
-        let usage = sharing::login_usage(
-            case["requests"].as_i64().unwrap(),
-            case["input"].as_i64().unwrap(),
-            case["output"].as_i64().unwrap(),
-        );
-        assert_eq!(json!(usage), case["usage"]);
-    }
     for case in fixture["tokens"].as_array().unwrap() {
         assert_eq!(
             words::tokens(case["count"].as_i64().unwrap()),
