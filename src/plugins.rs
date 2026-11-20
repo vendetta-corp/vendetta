@@ -221,11 +221,12 @@ const SHIPPED: [(&str, Manifest); 27] = [
             ..NONE
         },
     ),
+    // The order harnesses list in, as they did built in; Claude's goes after omp.
+    ("harness-codex", HARNESS),
     ("harness-omp", HARNESS),
     ("harness-opencode", HARNESS),
     ("harness-gemini", HARNESS),
     ("harness-aider", HARNESS),
-    ("harness-codex", HARNESS),
 ];
 
 /// The manifest of a plugin Vendetta ships.
@@ -1108,11 +1109,11 @@ mod tests {
         assert_eq!(
             enabled(&config, true),
             [
+                "harness-codex",
                 "harness-omp",
                 "harness-opencode",
                 "harness-gemini",
-                "harness-aider",
-                "harness-codex"
+                "harness-aider"
             ]
         );
         let gemini = configured(&config, "harness-gemini").unwrap();
@@ -1122,10 +1123,10 @@ mod tests {
         assert_eq!(
             enabled(&config, true),
             [
+                "harness-codex",
                 "harness-omp",
                 "harness-opencode",
-                "harness-aider",
-                "harness-codex"
+                "harness-aider"
             ]
         );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
