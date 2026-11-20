@@ -25,7 +25,10 @@ const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 /// A command list is larger than any other reply.
 const MAX_COMMANDS_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_REQUEST_BYTES: usize = 24 * 1024 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(3);
+/// How long one native exchange may take. Its peer answers in milliseconds;
+/// a loaded machine makes it slower, and refusing a send then is worse
+/// than waiting.
+const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
