@@ -1156,8 +1156,18 @@ impl State {
                         .is_none_or(|key| bounded(key, 4096)),
                 "Invalid session launch identity"
             );
-            if let Some(profile) = &launch.profile {
-                let profile: vendetta_protocol::Profile = serde_json::from_value(profile.clone())?;
+            let Some(profile) = &launch.profile else {
+                continue;
+            };
+            ensure!(profile.is_object(), "Invalid session launch profile");
+            // A completed launch's profile was bound when it launched and is
+            // never sent again; only a pending one must still be a profile
+            // the worker takes. A finished record written under an earlier
+            // profile form must not make the whole checkpoint unloadable.
+            if launch.completed.is_none() {
+                let profile: vendetta_protocol::Profile =
+                    serde_json::from_value(profile.clone())
+                        .context("Invalid pending session launch profile")?;
                 profile.validate()?;
             }
         }
