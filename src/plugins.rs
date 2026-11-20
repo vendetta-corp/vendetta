@@ -381,6 +381,14 @@ pub(crate) fn configure_harnesses(config: &Config) {
 
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String, &Plugin)> {
+    enabled_where(config, Path::exists)
+}
+
+/// The enabled plugins, `exists` saying whether a binary is installed.
+fn enabled_where(
+    config: &Config,
+    exists: impl Fn(&Path) -> bool + Copy,
+) -> impl Iterator<Item = (&String, &Plugin)> {
     let unlisted = SHIPPED_HARNESSES
         .iter()
         .filter(|(name, _)| !config.plugins.contains_key(name))
@@ -389,7 +397,36 @@ pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String,
         .plugins
         .iter()
         .chain(unlisted)
-        .filter(|(name, plugin)| plugin.enabled && !plugin.manifest(name).commands_only)
+        .filter(move |(name, plugin)| {
+            plugin.enabled
+                && !plugin.manifest(name).commands_only
+                && installed(name, plugin, exists)
+        })
+}
+
+/// Whether plugin `name` can run: a harness Vendetta ships runs only when its
+/// binary is installed beside this one (`exists`), and one that is not, as in
+/// a machine's image, is skipped, said once in the log.
+fn installed(name: &str, plugin: &Plugin, exists: impl Fn(&Path) -> bool) -> bool {
+    if plugin.command.is_some() || !shipped_manifest(name).is_some_and(|m| m.harness) {
+        return true;
+    }
+    let Ok(binary) = sibling(&format!("vendetta-{name}")) else {
+        return false;
+    };
+    if exists(&binary) {
+        return true;
+    }
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap();
+    if !said.iter().any(|said| said == name) {
+        said.push(name.to_owned());
+        eprintln!(
+            "{name} is not installed ({}): it does not run",
+            binary.display()
+        );
+    }
+    false
 }
 
 /// Plugin `name` as `config` has it: its table, or for a harness Vendetta
@@ -1036,7 +1073,7 @@ mod tests {
             enabled_plugins(&config)
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["app", "host-tmux", "harness-gemini", "harness-aider"]
+            ["app", "host-tmux"]
         );
         assert_eq!(
             config.tmux_socket(),
@@ -1051,25 +1088,35 @@ mod tests {
 
     #[test]
     fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
+        let enabled = |config: &Config, installed: bool| -> Vec<String> {
+            enabled_where(config, move |_| installed)
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
         let config = load("").unwrap();
-        let enabled: Vec<_> = enabled_plugins(&config)
-            .map(|(name, _)| name.as_str())
-            .collect();
-        assert_eq!(enabled, ["harness-gemini", "harness-aider"]);
-        assert_eq!(
-            harness_plugins(&config),
-            ["harness-gemini", "harness-aider"]
-        );
+        assert_eq!(enabled(&config, true), ["harness-gemini", "harness-aider"]);
         let gemini = configured(&config, "harness-gemini").unwrap();
         assert!(gemini.manifest("harness-gemini").harness);
         assert!(gemini.argv("harness-gemini").unwrap()[0].ends_with("vendetta-harness-gemini"));
         let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
-        let enabled: Vec<_> = enabled_plugins(&config)
-            .map(|(name, _)| name.as_str())
-            .collect();
-        assert_eq!(enabled, ["harness-aider"]);
+        assert_eq!(enabled(&config, true), ["harness-aider"]);
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());
+    }
+
+    #[test]
+    fn a_shipped_harness_not_installed_does_not_run() {
+        let enabled = |source: &str| -> Vec<String> {
+            enabled_where(&load(source).unwrap(), |_| false)
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        assert!(enabled("").is_empty());
+        // A table naming its own command runs that, installed or not.
+        assert_eq!(
+            enabled("[plugins.harness-gemini]\ncommand = ['gemini-harness']\n[plugins.app]\n"),
+            ["app", "harness-gemini"]
+        );
     }
 
     #[test]
@@ -1329,13 +1376,7 @@ mod tests {
                 runs.display()
             )
         };
-        // Only this test's own plugins run.
-        let parsed = |text: &str| {
-            let text = format!(
-                "{text}[plugins.harness-gemini]\nenabled = false\n[plugins.harness-aider]\nenabled = false\n"
-            );
-            (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())
-        };
+        let parsed = |text: &str| (load(text).unwrap(), text.parse::<toml::Table>().unwrap());
         let count = |plugin: &str| {
             fs::read_to_string(&runs)
                 .unwrap_or_default()
