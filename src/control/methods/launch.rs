@@ -9,7 +9,22 @@ pub(super) const METHODS: &[Method] = &[
     ("create_agent", create_agent),
     ("resume_agent", resume_agent),
     ("deliver_first", deliver_first),
+    ("harness_call", harness_call),
 ];
+
+/// One call of a harness a plugin serves, for a process of yours that is not
+/// the worker, such as the scheduler: only the worker reaches a plugin's
+/// socket. A launch's call waits for a starting plugin as the worker's do.
+fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_not_agent(name)?;
+    let harness = arguments["harness"]
+        .as_str()
+        .context("harness_call names its harness")?;
+    let request: vendetta_harness::rpc::Request =
+        serde_json::from_value(arguments["request"].clone()).context("Invalid harness request")?;
+    let link = crate::agents::harness_link::held(harness)?;
+    vendetta_harness::rpc::answer(link.get(), request)
+}
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
