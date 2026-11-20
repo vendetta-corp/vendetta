@@ -1,29 +1,10 @@
-//! What an agent's own records say about its model, context, and usage: its
-//! exact transcript, read incrementally, and the provider's local files beside
-//! it. Only numbers and model names are kept; message text never is.
+//! What an agent's own records say about its model, context, and usage, as
+//! its harness reads them. Only numbers and model names; message text never.
 
-use crate::agents::transcripts::hash_bytes;
-use anyhow::{Context as _, Result, ensure};
-use serde_json::Value;
-use std::{
-    fs::File,
-    io::{self, BufRead, BufReader, Read, Seek, SeekFrom},
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-    sync::Mutex,
-    time::Instant,
-};
-use vendetta_protocol::Provider;
+use anyhow::Result;
+use std::path::{Path, PathBuf};
+use vendetta_harness::wire::SessionRef;
 
-/// The most transcript one read covers. A longer one is read from this far
-/// before its end, and then has no session totals.
-const MAX_SCAN_BYTES: u64 = 512 * 1024 * 1024;
-/// Longer records are skipped unparsed.
-const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-/// How many transcripts keep their scan, the least recently read dropped first.
-const CACHED: usize = 64;
-
-use vendetta_provider::UsageRecords;
 pub(crate) use vendetta_provider::usage::{Info, Limit};
 
 /// What `provider` records about one exact conversation, and the transcript
@@ -34,234 +15,26 @@ pub(crate) fn read(
     session_id: &str,
     hint: Option<&Path>,
 ) -> Result<(Info, Option<PathBuf>)> {
-    let mut info = Info {
-        provider: provider.to_owned(),
-        ..Info::default()
-    };
-    let Some(parsed) = Provider::parse(provider)
-        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
-    else {
-        return Ok((info, None));
-    };
-    info.supported = true;
-    if session_id.is_empty() {
-        return Ok((info, None));
-    }
-    let Some(path) = super::resolve_session_file(parsed, session_id, hint)? else {
-        return Ok((info, None));
-    };
-    let mut file = File::open(&path).context("Exact transcript is temporarily unavailable")?;
-    let header = super::session_metadata_file(&mut file, parsed, session_id)
-        .context("Transcript header does not match this conversation")?;
-    ensure!(
-        header.0 == session_id,
-        "Transcript header does not match this conversation"
-    );
-    let plugin = super::registry::plugin(parsed);
-    let Some(mut found) = scan(&file, &path, session_id, parsed, || plugin.usage())? else {
-        return Ok((info, None));
-    };
-    found.provider = info.provider;
-    found.supported = true;
-    Ok((found, Some(path)))
-}
-
-/// A transcript's records taken in so far.
-struct Scanned {
-    path: PathBuf,
-    session_id: String,
-    provider: Provider,
-    device: u64,
-    inode: u64,
-    /// The end of the last record taken in, and that record's hash: a
-    /// rewritten transcript is read again from its start.
-    offset: u64,
-    anchor: u64,
-    complete: bool,
-    used: Instant,
-    records: Box<dyn UsageRecords>,
-}
-
-static SCANS: Mutex<Vec<Scanned>> = Mutex::new(Vec::new());
-
-fn scans() -> std::sync::MutexGuard<'static, Vec<Scanned>> {
-    SCANS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-/// `None` when the provider reads no usage records.
-fn scan(
-    file: &File,
-    path: &Path,
-    session_id: &str,
-    provider: Provider,
-    fresh: impl FnOnce() -> Option<Box<dyn UsageRecords>>,
-) -> Result<Option<Info>> {
-    scan_within(file, path, session_id, provider, fresh, MAX_SCAN_BYTES)
-}
-
-/// Take in the transcript's records since the last read of the same file,
-/// or from its start, at most `budget` bytes back, when it was replaced.
-fn scan_within(
-    file: &File,
-    path: &Path,
-    session_id: &str,
-    provider: Provider,
-    fresh: impl FnOnce() -> Option<Box<dyn UsageRecords>>,
-    budget: u64,
-) -> Result<Option<Info>> {
-    let metadata = file.metadata()?;
-    let end = complete_end(file, metadata.len())?;
-    let taken = {
-        let mut scans = scans();
-        scans
-            .iter()
-            .position(|scanned| scanned.path == path)
-            .map(|index| scans.swap_remove(index))
-    };
-    let resumed = match taken {
-        Some(scanned)
-            if scanned.session_id == session_id
-                && scanned.device == metadata.dev()
-                && scanned.inode == metadata.ino()
-                && scanned.offset <= end
-                && end - scanned.offset <= budget
-                && scanned.provider == provider
-                && anchor(file, scanned.offset).ok() == Some(scanned.anchor) =>
-        {
-            Some(scanned)
-        }
-        _ => None,
-    };
-    let mut scanned = match resumed {
-        Some(scanned) => scanned,
-        None => {
-            let Some(records) = fresh() else {
-                return Ok(None);
-            };
-            let start = line_start(file, end.saturating_sub(budget), end)?;
-            Scanned {
-                path: path.to_owned(),
-                session_id: session_id.to_owned(),
-                provider,
-                device: metadata.dev(),
-                inode: metadata.ino(),
-                offset: start,
-                anchor: 0,
-                complete: start == 0,
-                used: Instant::now(),
-                records,
-            }
-        }
-    };
-    let records = &mut scanned.records;
-    let markers = records.markers();
-    let mut reader = BufReader::with_capacity(1 << 20, file);
-    reader.seek(SeekFrom::Start(scanned.offset))?;
-    let mut reader = reader.take(end - scanned.offset);
-    let mut line = Vec::new();
-    while let Some(whole) = read_line(&mut reader, &mut line)? {
-        if !whole {
-            continue;
-        }
-        let Ok(text) = std::str::from_utf8(&line) else {
-            continue;
+    if !crate::agents::providers::capabilities(provider).transcripts {
+        let info = Info {
+            provider: provider.to_owned(),
+            ..Info::default()
         };
-        if !markers.iter().any(|marker| text.contains(marker)) {
-            continue;
-        }
-        if let Ok(record) = serde_json::from_str::<Value>(text) {
-            records.observe(&record, session_id);
-        }
+        return Ok((info, None));
     }
-    let info = records.info(scanned.complete, path);
-    scanned.offset = end;
-    scanned.anchor = anchor(file, end)?;
-    scanned.used = Instant::now();
-    let mut scans = scans();
-    if scans.len() >= CACHED
-        && let Some(oldest) = scans
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, scanned)| scanned.used)
-            .map(|(index, _)| index)
-    {
-        scans.swap_remove(oldest);
-    }
-    scans.push(scanned);
-    Ok(Some(info))
-}
-
-/// One line without its newline: `Some(false)` for one over the limit,
-/// skipped, and `None` at the end.
-fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<bool>> {
-    line.clear();
-    let read = reader
-        .by_ref()
-        .take(MAX_LINE_BYTES as u64 + 1)
-        .read_until(b'\n', line)?;
-    if read == 0 {
-        return Ok(None);
-    }
-    if line.last() == Some(&b'\n') {
-        line.pop();
-        return Ok(Some(true));
-    }
-    if line.len() > MAX_LINE_BYTES {
-        reader.skip_until(b'\n')?;
-    }
-    line.clear();
-    Ok(Some(false))
-}
-
-/// The end of the last complete line within the first `len` bytes.
-fn complete_end(file: &File, len: u64) -> Result<u64> {
-    let lower = len.saturating_sub(MAX_LINE_BYTES as u64);
-    let mut end = len;
-    let mut buffer = [0u8; 8192];
-    while end > lower {
-        let start = lower.max(end.saturating_sub(buffer.len() as u64));
-        let slice = &mut buffer[..(end - start) as usize];
-        std::os::unix::fs::FileExt::read_exact_at(file, slice, start)?;
-        if let Some(position) = slice.iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + position as u64 + 1);
-        }
-        end = start;
-    }
-    ensure!(
-        lower == 0,
-        "Transcript record exceeds the 16 MiB safety limit"
-    );
-    Ok(0)
-}
-
-/// The first line start at or after `from`, never past `end`.
-fn line_start(file: &File, from: u64, end: u64) -> Result<u64> {
-    if from == 0 {
-        return Ok(0);
-    }
-    let mut reader = BufReader::new(file);
-    reader.seek(SeekFrom::Start(from - 1))?;
-    let skipped = reader.take(end - (from - 1)).skip_until(b'\n')?;
-    Ok((from - 1 + skipped as u64).min(end))
-}
-
-/// The hash of the complete line that ends at `offset`.
-fn anchor(file: &File, offset: u64) -> Result<u64> {
-    if offset == 0 {
-        return Ok(hash_bytes(&[]));
-    }
-    let start = complete_end(file, offset - 1)?;
-    let mut line = vec![0; (offset - start) as usize];
-    std::os::unix::fs::FileExt::read_exact_at(file, &mut line, start)?;
-    ensure!(line.ends_with(b"\n"), "Transcript changed while reading");
-    Ok(hash_bytes(&line))
+    let usage = crate::agents::harness_link::link(provider)?
+        .get()
+        .usage(&SessionRef {
+            session_id: session_id.to_owned(),
+            hint: hint.map(Path::to_path_buf),
+        })?;
+    Ok((usage.info, usage.path))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use serde_json::Value;
     use serde_json::json;
     use std::{fs, io::Write};
     use vendetta_provider::usage::{ContextUse, Credits, Model, Session};
@@ -282,10 +55,6 @@ pub(crate) mod tests {
 
     fn future() -> String {
         (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339()
-    }
-
-    fn codex_records() -> Option<Box<dyn UsageRecords>> {
-        crate::agents::providers::registry::plugin(Provider::Codex).usage()
     }
 
     const CODEX_ID: &str = "01a0856c-bfb2-7e93-bb7b-edcb7077de70";
@@ -870,58 +639,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_transcript_longer_than_the_budget_has_no_session_totals() {
-        let dir = crate::test_support::tempdir().unwrap();
-        let path = codex_rollout(
-            dir.path(),
-            &[
-                json!({"type":"turn_context","payload":{"model":"gpt-6-astra","effort":"low"}}),
-                token_count(
-                    codex_usage(10, 0, 0, 1, 0),
-                    codex_usage(10, 0, 0, 1, 0),
-                    Value::Null,
-                ),
-            ],
-        );
-        let file = File::open(&path).unwrap();
-        let tail = fs::read_to_string(&path)
-            .unwrap()
-            .lines()
-            .last()
-            .unwrap()
-            .len() as u64
-            + 1;
-        let info = scan_within(
-            &file,
-            &path,
-            CODEX_ID,
-            Provider::Codex,
-            codex_records,
-            tail + 3,
-        )
-        .unwrap()
-        .unwrap();
-        assert!(info.model.is_none() && info.session.is_none());
-        assert_eq!(info.context.unwrap().used, 11);
-        // The same records within the budget, as a transcript of their own.
-        let whole = path.with_file_name(format!("rollout-whole-{CODEX_ID}.jsonl"));
-        fs::copy(&path, &whole).unwrap();
-        let file = File::open(&whole).unwrap();
-        let info = scan_within(
-            &file,
-            &whole,
-            CODEX_ID,
-            Provider::Codex,
-            codex_records,
-            tail + 4096,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(info.session.unwrap().responses, 1);
-        assert_eq!(info.model.unwrap().effort.as_deref(), Some("low"));
-    }
-
-    #[test]
     fn providers_without_records_give_only_their_provider() {
         for provider in ["opencode", "gemini", "aider", "unknown"] {
             let (info, path) = read(provider, "session", None).unwrap();
@@ -936,22 +653,5 @@ pub(crate) mod tests {
         }
         let (info, path) = read("omp", "", None).unwrap();
         assert!(info.supported && info.model.is_none() && path.is_none());
-    }
-
-    #[test]
-    fn long_records_are_skipped_whole() {
-        let mut input = Vec::new();
-        input.extend(b"short\n");
-        input.extend(vec![b'x'; MAX_LINE_BYTES + 10]);
-        input.extend(b"\nnext\n");
-        let mut reader = io::Cursor::new(input);
-        let mut line = Vec::new();
-        assert_eq!(read_line(&mut reader, &mut line).unwrap(), Some(true));
-        assert_eq!(line, b"short");
-        assert_eq!(read_line(&mut reader, &mut line).unwrap(), Some(false));
-        assert!(line.is_empty());
-        assert_eq!(read_line(&mut reader, &mut line).unwrap(), Some(true));
-        assert_eq!(line, b"next");
-        assert_eq!(read_line(&mut reader, &mut line).unwrap(), None);
     }
 }

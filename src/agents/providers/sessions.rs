@@ -1,11 +1,11 @@
 //! Finding a conversation's saved session file and the provider executable.
-use super::{registry, session_layout, session_metadata, session_roots};
-use anyhow::{Context, Result, bail, ensure};
+use super::registry;
+use anyhow::{Result, bail, ensure};
 use std::{
-    fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
+use vendetta_harness::wire::{Located, SessionRef};
 use vendetta_protocol::Provider;
 
 pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
@@ -22,99 +22,44 @@ pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Re
         return Ok(());
     }
     if !entry.session_file.is_empty() {
-        if let Some((id, cwd)) =
-            session_metadata(Path::new(&entry.session_file), provider, &entry.session_id)
-        {
-            entry.session_id = id;
-            entry.cwd = cwd;
+        if let Ok(Some(found)) = locate(
+            provider,
+            &entry.session_id,
+            Some(Path::new(&entry.session_file)),
+        ) {
+            entry.cwd = found.cwd;
         }
         return Ok(());
     }
-    let roots = session_roots(provider);
-    if let Some((path, cwd)) = find_session_metadata(&roots, provider, &entry.session_id)? {
-        entry.cwd = cwd;
-        entry.session_file = path.to_string_lossy().into_owned();
+    if let Some(found) = locate(provider, &entry.session_id, None)? {
+        entry.cwd = found.cwd;
+        entry.session_file = found.path.to_string_lossy().into_owned();
     }
     Ok(())
 }
 
+/// The transcript of `provider`'s conversation `id`, by `hint` or where the
+/// harness keeps them, and the working directory its header names.
+pub(crate) fn locate(provider: Provider, id: &str, hint: Option<&Path>) -> Result<Option<Located>> {
+    ensure!(
+        registry::capabilities(provider.as_str()).transcripts,
+        "Unsupported transcript provider: {provider}"
+    );
+    crate::agents::harness_link::link(provider.as_str())?
+        .get()
+        .locate(&SessionRef {
+            session_id: id.to_owned(),
+            hint: hint.map(Path::to_path_buf),
+        })
+}
+
+/// [`locate`]'s transcript.
 pub(crate) fn resolve_session_file(
     provider: Provider,
     id: &str,
     hint: Option<&Path>,
 ) -> Result<Option<PathBuf>> {
-    ensure!(
-        crate::agents::providers::capabilities(provider.as_str()).transcripts,
-        "Unsupported transcript provider: {provider}"
-    );
-    super::ensure_session_id(provider, id)?;
-    if let Some(path) = hint {
-        ensure!(
-            path.is_absolute() && !path.to_string_lossy().chars().any(char::is_control),
-            "Transcript path is not safe"
-        );
-        let path = fs::canonicalize(path).context("Transcript file is unavailable")?;
-        ensure!(path.is_file(), "Transcript file is unavailable");
-        ensure!(
-            session_metadata(&path, provider, id).is_some(),
-            "Transcript header does not match this conversation"
-        );
-        return Ok(Some(path));
-    }
-    find_session_metadata(&session_roots(provider), provider, id)
-        .map(|found| found.map(|(path, _)| path))
-}
-
-pub(crate) fn find_session_metadata(
-    roots: &[PathBuf],
-    provider: Provider,
-    id: &str,
-) -> Result<Option<(PathBuf, String)>> {
-    let layout = session_layout(provider, id);
-    let Some(layout) =
-        layout.filter(|_| crate::agents::providers::capabilities(provider.as_str()).transcripts)
-    else {
-        bail!("Unsupported transcript provider");
-    };
-    super::ensure_session_id(provider, id)?;
-    let mut pending: Vec<_> = roots.iter().map(|root| (root.clone(), 0)).collect();
-    let mut remaining = 50_000usize;
-    let mut found: Option<(PathBuf, String)> = None;
-    while let Some((directory, depth)) = pending.pop() {
-        let Ok(files) = fs::read_dir(directory) else {
-            continue;
-        };
-        for file in files.flatten() {
-            ensure!(
-                remaining > 0,
-                "Too many session files to recover this history safely"
-            );
-            remaining -= 1;
-            let Ok(kind) = file.file_type() else { continue };
-            if kind.is_dir() && layout.descends(depth, &file.file_name()) {
-                pending.push((file.path(), depth + 1));
-            } else if kind.is_file()
-                && file
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| layout.matches_file(name))
-            {
-                let Some((_, cwd)) = session_metadata(&file.path(), provider, id) else {
-                    continue;
-                };
-                let path = fs::canonicalize(file.path())?;
-                if let Some((previous, _)) = &found {
-                    ensure!(
-                        *previous == path,
-                        "Multiple files match this exact conversation; cannot choose a saved session safely"
-                    );
-                } else {
-                    found = Some((path, cwd));
-                }
-            }
-        }
-    }
-    Ok(found)
+    Ok(locate(provider, id, hint)?.map(|found| found.path))
 }
 
 pub(crate) fn provider_executable(provider: Provider, cwd: &Path) -> Result<PathBuf> {
@@ -134,7 +79,16 @@ pub(crate) fn provider_executable(provider: Provider, cwd: &Path) -> Result<Path
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::agents::providers::{resume_arguments, session_metadata_file};
+    use crate::agents::providers::{resume_arguments, session_metadata};
+    use std::fs;
+
+    fn find_session(
+        provider: Provider,
+        roots: &[PathBuf],
+        id: &str,
+    ) -> Result<Option<(PathBuf, String)>> {
+        vendetta_provider::served::find_session(registry::plugin(provider), roots, id)
+    }
     use std::fs::File;
 
     pub(crate) const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
@@ -220,7 +174,7 @@ pub(crate) mod tests {
         fs::write(project.join(format!("prefix-{CLAUDE_ID}.jsonl")), &record).unwrap();
         let roots = [dir.path().to_owned()];
         assert!(
-            find_session_metadata(&roots, Provider::Claude, CLAUDE_ID)
+            find_session(Provider::Claude, &roots, CLAUDE_ID)
                 .unwrap()
                 .is_none()
         );
@@ -228,17 +182,17 @@ pub(crate) mod tests {
         let exact = project.join(format!("{CLAUDE_ID}.jsonl"));
         fs::write(&exact, &record).unwrap();
         assert_eq!(
-            find_session_metadata(&roots, Provider::Claude, CLAUDE_ID)
+            find_session(Provider::Claude, &roots, CLAUDE_ID)
                 .unwrap()
                 .unwrap()
                 .0,
             exact
         );
-        assert!(find_session_metadata(&roots, Provider::Claude, "not-a-uuid").is_err());
+        assert!(find_session(Provider::Claude, &roots, "not-a-uuid").is_err());
         let copy = dir.path().join("other-project");
         fs::create_dir(&copy).unwrap();
         fs::write(copy.join(format!("{CLAUDE_ID}.jsonl")), record).unwrap();
-        assert!(find_session_metadata(&roots, Provider::Claude, CLAUDE_ID).is_err());
+        assert!(find_session(Provider::Claude, &roots, CLAUDE_ID).is_err());
     }
 
     pub(crate) fn exited_entry(cwd: &Path) -> crate::chooser::history::Entry {
@@ -375,7 +329,11 @@ pub(crate) mod tests {
         .unwrap();
         fs::rename(replacement, &path).unwrap();
         assert_eq!(
-            session_metadata_file(&mut opened, Provider::Omp, "exact"),
+            vendetta_provider::session_metadata_file(
+                registry::plugin(Provider::Omp),
+                &mut opened,
+                "exact"
+            ),
             Some(("exact".into(), dir.path().to_string_lossy().into_owned()))
         );
         assert!(session_metadata(&path, Provider::Omp, "exact").is_none());
@@ -391,14 +349,14 @@ pub(crate) mod tests {
         fs::write(&candidate, format!("{wrong}\n")).unwrap();
         let roots = [dir.path().join("sessions")];
         assert!(
-            find_session_metadata(&roots, Provider::Codex, "thread-123")
+            find_session(Provider::Codex, &roots, "thread-123")
                 .unwrap()
                 .is_none()
         );
         let exact = serde_json::json!({"type": "session_meta", "payload": {"id": "thread-123", "cwd": dir.path(), "instructions": "x".repeat(96 * 1024)}});
         fs::write(&candidate, format!("{exact}\nnot a JSON message\n")).unwrap();
         assert_eq!(
-            find_session_metadata(&roots, Provider::Codex, "thread-123").unwrap(),
+            find_session(Provider::Codex, &roots, "thread-123").unwrap(),
             Some((candidate.clone(), dir.path().to_string_lossy().into_owned()))
         );
         fs::write(
@@ -406,6 +364,6 @@ pub(crate) mod tests {
             format!("{exact}\n"),
         )
         .unwrap();
-        assert!(find_session_metadata(&roots, Provider::Codex, "thread-123").is_err());
+        assert!(find_session(Provider::Codex, &roots, "thread-123").is_err());
     }
 }

@@ -11,10 +11,14 @@ conformance = []
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+libc.workspace = true
+sha2.workspace = true
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 vendetta-harness = { path = "../harness" }
+vendetta-media = { path = "../media" }
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]

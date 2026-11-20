@@ -11,7 +11,7 @@ use std::{
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 use vendetta_harness::rpc::Remote;
 use vendetta_protocol::{Declaration, Detect, Event, ProviderId};
@@ -37,6 +37,8 @@ pub(crate) struct Entry {
     /// Its logo, drawn once; none when it declared none or it was refused.
     logo: Option<Variants>,
     pub(crate) state: State,
+    /// The plugin's socket, reached as its process, while it runs.
+    remote: Option<Arc<Remote>>,
 }
 
 impl Entry {
@@ -200,6 +202,7 @@ fn load(directory: &Path, plugins: &[String]) -> (BTreeMap<ProviderId, Entry>, V
                 logo: logo_of(&kept.declaration),
                 declaration: kept.declaration,
                 state: State::Down,
+                remote: None,
             },
         );
     }
@@ -316,6 +319,7 @@ fn move_to(
     for entry in registry.entries.values_mut().filter(|entry| which(entry)) {
         moved |= entry.running();
         entry.state = state();
+        entry.remote = None;
     }
     moved
 }
@@ -347,7 +351,7 @@ pub(crate) fn set(
         .get()
         .context("set_harness: the worker is not serving harnesses")?;
     let path = vendetta_harness::rpc::socket_path_in(&worker.control, &id)?;
-    Remote::connect(&path, id.clone(), pid, start.to_owned())
+    let remote = Remote::connect(&path, id.clone(), pid, start.to_owned())
         .with_context(|| format!("set_harness: {id} must serve {} first", path.display()))?;
     let mut registry = REGISTRY.lock().unwrap();
     let directory = registry
@@ -386,6 +390,7 @@ pub(crate) fn set(
             logo: kept.map_or_else(|| logo_of(&declaration), |kept| kept.logo),
             declaration,
             state: State::Running { connection },
+            remote: Some(Arc::new(remote)),
         },
     );
     identify(&registry);
@@ -449,6 +454,20 @@ pub(crate) fn logo(id: &str) -> Option<Option<Variants>> {
         .entries
         .get(id)
         .map(|entry| entry.logo.clone())
+}
+
+/// Plugin-served harness `id` as the worker calls it: none for an id no
+/// plugin declared, `harness_unavailable` while its plugin is not serving it.
+pub(crate) fn remote(id: &str) -> Option<Result<Arc<Remote>>> {
+    let registry = REGISTRY.lock().unwrap();
+    let entry = registry.entries.get(id)?;
+    Some(entry.remote.clone().ok_or_else(|| {
+        let why = match entry.state {
+            State::Starting => "is starting",
+            _ => "is not running",
+        };
+        vendetta_harness::rpc::Unavailable(format!("{} {why}", entry.declaration.name)).into()
+    }))
 }
 
 #[cfg(test)]

@@ -201,7 +201,7 @@ impl Transcript {
 #[derive(Default)]
 pub(crate) struct Monitor {
     transcripts: HashMap<PathBuf, Transcript>,
-    titles: HashMap<PathBuf, crate::chooser::titles::Titles>,
+    titles: HashMap<PathBuf, vendetta_provider::served::TitleIndex>,
     /// The process table of the last discovery.
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
 }

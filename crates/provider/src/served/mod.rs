@@ -1,0 +1,221 @@
+//! A harness as the worker calls it ([`Harness`]), answered from its
+//! [`ProviderPlugin`]: what a harness plugin serves on its socket, and what
+//! the worker calls in its own process for a harness it runs there.
+
+mod fates;
+mod sessions;
+mod titles;
+mod transcripts;
+mod usage;
+
+pub use fates::input_digest;
+pub use sessions::find_session;
+pub use titles::TitleIndex;
+
+use crate::{Capabilities, ProviderPlugin};
+use anyhow::{Result, ensure};
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    fmt,
+    fs::File,
+    ops::Deref,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use vendetta_harness::{CONTRACT, Harness, wire::*};
+use vendetta_protocol::FinalReference;
+
+/// What every call needs of the harness: the plugin, its id, and what it
+/// declared it can do, read once.
+pub(crate) struct Kit {
+    pub(crate) plugin: &'static dyn ProviderPlugin,
+    pub(crate) id: String,
+    pub(crate) capabilities: Capabilities,
+}
+
+impl Deref for Kit {
+    type Target = dyn ProviderPlugin;
+    fn deref(&self) -> &Self::Target {
+        self.plugin
+    }
+}
+
+impl fmt::Display for Kit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.id)
+    }
+}
+
+impl Kit {
+    /// The transcript of conversation `id`, by `hint` or under its roots.
+    pub(crate) fn resolve(&self, id: &str, hint: Option<&Path>) -> Result<Option<PathBuf>> {
+        Ok(sessions::locate(self, id, hint)?.map(|(path, _)| path))
+    }
+
+    /// The saved ID and working directory of an opened transcript, read from
+    /// its start, when it is conversation `id`'s.
+    pub(crate) fn session_metadata_file(
+        &self,
+        file: &mut File,
+        id: &str,
+    ) -> Option<(String, String)> {
+        crate::session_metadata_file(self.plugin, file, id)
+    }
+
+    /// A message ID for a record that carries none of its own.
+    pub(crate) fn fallback_id(&self, line_start: u64, line_hash: u64) -> String {
+        format!("{}-line-{line_start:016x}-{line_hash:016x}", self.id)
+    }
+
+    /// The harness creates the transcript only after the first input.
+    pub(crate) fn defers_baseline(&self) -> bool {
+        self.capabilities.defers_baseline
+    }
+
+    /// The harness atomically rewrites earlier records during a live turn.
+    pub(crate) fn rewrites_transcripts(&self) -> bool {
+        self.capabilities.rewrites_transcripts
+    }
+
+    /// The tool calls a record makes, as `(name, input)`.
+    pub(crate) fn tool_calls<'v>(&self, value: &'v Value) -> Vec<(&'v str, &'v Value)> {
+        self.plugin
+            .calls(value)
+            .into_iter()
+            .map(|(_, name, input)| (name, input))
+            .collect()
+    }
+}
+
+/// `plugin`, answering the worker's calls; a call its capabilities do not
+/// promise is `unsupported`.
+pub struct Served {
+    kit: Kit,
+    /// The title indexes read so far, read on from where each ended.
+    indexes: Mutex<HashMap<PathBuf, TitleIndex>>,
+}
+
+impl Served {
+    pub fn new(plugin: &'static dyn ProviderPlugin) -> Self {
+        let declaration = plugin.declaration();
+        Self {
+            kit: Kit {
+                plugin,
+                id: declaration.id.to_string(),
+                capabilities: Capabilities::declared(&declaration.capabilities),
+            },
+            indexes: Mutex::default(),
+        }
+    }
+
+    fn transcripts(&self) -> Result<&Kit> {
+        ensure!(
+            self.kit.capabilities.transcripts,
+            "unsupported: {} keeps no transcripts",
+            self.kit.id
+        );
+        Ok(&self.kit)
+    }
+}
+
+impl Harness for Served {
+    fn hello(&self) -> Result<Hello> {
+        Ok(Hello {
+            id: vendetta_protocol::ProviderId::new(&self.kit.id)?,
+            contract: CONTRACT,
+            pid: std::process::id(),
+        })
+    }
+
+    fn locate(&self, session: &SessionRef) -> Result<Option<Located>> {
+        Ok(sessions::locate(
+            self.transcripts()?,
+            &session.session_id,
+            session.hint.as_deref(),
+        )?
+        .map(|(path, cwd)| Located { path, cwd }))
+    }
+
+    fn messages(&self, read: &MessagesRead) -> Result<Messages> {
+        let result = transcripts::read(
+            self.transcripts()?,
+            &read.session.session_id,
+            &read.conversation,
+            read.session.hint.as_deref(),
+            read.cursor.as_ref().map(|cursor| cursor.0.as_str()),
+        )?;
+        Ok(Messages {
+            cursor: Cursor(result.cursor),
+            messages: result.messages,
+            has_more: result.has_more,
+            reset: result.reset,
+            path: result.path,
+        })
+    }
+
+    fn prepare_input(&self, read: &MessagesRead) -> Result<Cursor> {
+        Ok(Cursor(transcripts::prepare_input(
+            self.transcripts()?,
+            &read.session.session_id,
+            &read.conversation,
+            read.session.hint.as_deref(),
+        )?))
+    }
+
+    fn progress(&self, read: &ProgressRead) -> Result<Progress> {
+        let result = transcripts::read_progress(
+            self.transcripts()?,
+            &read.read.session.session_id,
+            &read.read.conversation,
+            read.read.session.hint.as_deref(),
+            read.read.cursor.as_ref().map(|cursor| cursor.0.as_str()),
+            read.from_turn_start,
+            read.content,
+        )?;
+        Ok(Progress {
+            cursor: Cursor(result.cursor),
+            text: result.text,
+            tools: result.tools,
+            turn_id: result.turn_id,
+            schedule_run: result.schedule_run,
+            reset: result.reset,
+            path: result.path,
+        })
+    }
+
+    fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
+        transcripts::history_of(
+            self.transcripts()?,
+            &read.session.session_id,
+            read.session.hint.as_deref(),
+            read.limit,
+            read.content,
+        )
+    }
+
+    fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
+        transcripts::peek(
+            self.transcripts()?,
+            &session.session_id,
+            session.hint.as_deref(),
+        )
+    }
+
+    fn final_text(&self, reference: &FinalReference) -> Result<String> {
+        transcripts::read_final(self.transcripts()?, reference)
+    }
+
+    fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
+        fates::user_input_since(self.transcripts()?, watch)
+    }
+
+    fn usage(&self, session: &SessionRef) -> Result<Usage> {
+        let (info, path) = usage::read(&self.kit, &session.session_id, session.hint.as_deref())?;
+        Ok(Usage { info, path })
+    }
+
+    fn titles(&self, sessions: &[TitleQuery]) -> Result<Titles> {
+        titles::titles(self.transcripts()?, &self.indexes, sessions)
+    }
+}

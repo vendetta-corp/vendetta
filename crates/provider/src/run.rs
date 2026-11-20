@@ -76,7 +76,7 @@ fn serve(plugin: &'static dyn ProviderPlugin) -> Result<()> {
     // The worker serves the control socket: the one client the harness answers.
     let (worker, _) = vendetta_protocol::process::peer(&stream)?;
     let client = vendetta_protocol::Client::over(stream, &format!("harness-{}", declaration.id))?;
-    vendetta_harness::rpc::serve(Arc::new(Served(plugin)), worker)?;
+    vendetta_harness::rpc::serve(Arc::new(Served::new(plugin)), worker)?;
     client
         .call(
             "set_harness",

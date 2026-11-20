@@ -31,10 +31,7 @@ pub(crate) use vendetta_protocol::history::{Activity, Entry};
 /// What only the worker does with a recorded conversation: read its
 /// transcript, and whether its process is gone.
 pub(crate) trait Recorded {
-    fn recover_title(
-        &mut self,
-        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::chooser::titles::Titles>>,
-    ) -> bool;
+    fn recover_title(&mut self) -> bool;
     fn process_exited(&self) -> bool;
 }
 
@@ -43,10 +40,7 @@ impl Recorded for Entry {
     /// for a Claude session with no transcript: Claude names a session before
     /// its first message but writes nothing until then, so a Claude opened
     /// and closed without one leaves nothing to restore.
-    fn recover_title(
-        &mut self,
-        indexes: &mut std::collections::HashMap<PathBuf, Option<crate::chooser::titles::Titles>>,
-    ) -> bool {
+    fn recover_title(&mut self) -> bool {
         let Some(provider) = Provider::parse(&self.provider)
             .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
         else {
@@ -74,31 +68,27 @@ impl Recorded for Entry {
             self.session_file = key.2.to_string_lossy().into_owned();
             return true;
         }
-        let path = match crate::agents::providers::resolve_session_file(
-            provider,
-            &self.session_id,
-            hint,
-        ) {
-            Ok(Some(path)) => path,
-            Ok(None) => return !capabilities.transcript_cwd,
-            Err(_) => return true,
-        };
+        let located =
+            match crate::agents::providers::sessions::locate(provider, &self.session_id, hint) {
+                Ok(Some(located)) => located,
+                Ok(None) => return !capabilities.transcript_cwd,
+                Err(_) => return true,
+            };
+        let path = located.path;
         let mut cwd = None;
         if capabilities.transcript_cwd {
-            let Some((_, found)) = fs::File::open(&path).ok().and_then(|mut file| {
-                crate::agents::providers::session_metadata_file(
-                    &mut file,
-                    provider,
-                    &self.session_id,
-                )
-            }) else {
-                return true;
-            };
-            self.cwd.clone_from(&found);
-            cwd = Some(found);
+            self.cwd.clone_from(&located.cwd);
+            cwd = Some(located.cwd);
         }
-        let title =
-            crate::chooser::titles::conversation(&path, provider, &self.session_id, indexes);
+        let title = crate::agents::harness_link::link(provider.as_str())
+            .and_then(|link| {
+                link.get().titles(&[vendetta_harness::wire::TitleQuery {
+                    session_id: self.session_id.clone(),
+                    path: path.clone(),
+                }])
+            })
+            .ok()
+            .and_then(|mut titles| titles.titles.remove(&self.session_id));
         if let Some(title) = &title {
             self.title.clone_from(title);
         }
@@ -974,7 +964,6 @@ fn refresh_journals(
     limit: usize,
     now: i64,
 ) -> Vec<Entry> {
-    let mut title_indexes = std::collections::HashMap::new();
     let mut saved: Vec<Entry> = Vec::new();
     let mut positions = std::collections::HashMap::new();
     for entry in load_newest(dir, now, journals) {
@@ -1036,7 +1025,7 @@ fn refresh_journals(
         {
             entry.fill_metadata(&saved[position]);
         }
-        entry.recover_title(&mut title_indexes);
+        entry.recover_title();
         processes.insert(key);
         if !entry.session_id.is_empty() {
             conversations.insert((entry.provider.clone(), entry.session_id.clone()));
@@ -1116,7 +1105,7 @@ fn refresh_journals(
     }
     live.truncate(limit);
     // An exited Claude session that never wrote a transcript is no conversation.
-    live.retain_mut(|entry| !entry.exited || entry.recover_title(&mut title_indexes));
+    live.retain_mut(|entry| !entry.exited || entry.recover_title());
     live
 }
 
