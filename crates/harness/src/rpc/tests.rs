@@ -1,0 +1,588 @@
+use super::*;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// A harness whose every answer is made from its request, so a round trip
+/// shows each field arrived.
+struct Echo {
+    contract: AtomicU32,
+}
+
+fn echo() -> Arc<Echo> {
+    Arc::new(Echo {
+        contract: AtomicU32::new(CONTRACT),
+    })
+}
+
+fn id() -> ProviderId {
+    ProviderId::new("echo").unwrap()
+}
+
+fn cursor(read: &MessagesRead) -> Cursor {
+    Cursor(format!(
+        "{}@{}",
+        read.conversation,
+        read.cursor.as_ref().map_or("start", |cursor| &cursor.0)
+    ))
+}
+
+fn entry(text: &str) -> HistoryEntry {
+    HistoryEntry {
+        owner: true,
+        text: text.into(),
+        ts_ms: 1,
+        key: 2,
+        response: false,
+        thinking: true,
+        anchor: Some("a".into()),
+    }
+}
+
+impl Harness for Echo {
+    fn hello(&self) -> Result<Hello> {
+        Ok(Hello {
+            id: id(),
+            contract: self.contract.load(Ordering::Relaxed),
+            pid: std::process::id(),
+        })
+    }
+    fn locate(&self, session: &SessionRef) -> Result<Option<Located>> {
+        Ok(session.hint.clone().map(|path| Located {
+            path,
+            cwd: format!("/{}", session.session_id),
+        }))
+    }
+    fn messages(&self, read: &MessagesRead) -> Result<Messages> {
+        Ok(Messages {
+            cursor: cursor(read),
+            messages: vec![Message {
+                id: read.session.session_id.clone(),
+                text: "done".into(),
+                images: vec![vendetta_protocol::MessageImage {
+                    mime_type: "image/png".into(),
+                    data: "iVBORw0KGgo".into(),
+                }],
+                image_refs: vec!["ref".into()],
+                final_reference: None,
+                schedule_run: Some("run".into()),
+            }],
+            has_more: true,
+            reset: false,
+            path: read.session.hint.clone(),
+        })
+    }
+    fn prepare_input(&self, read: &MessagesRead) -> Result<Cursor> {
+        Ok(cursor(read))
+    }
+    fn progress(&self, read: &ProgressRead) -> Result<Progress> {
+        Ok(Progress {
+            cursor: cursor(&read.read),
+            text: format!("tools: {}", read.content.tool_calls),
+            tools: vec![ToolCall {
+                name: "Bash".into(),
+                detail: Some("cargo test".into()),
+                done: read.from_turn_start,
+            }],
+            turn_id: Some("turn".into()),
+            schedule_run: None,
+            reset: true,
+            path: None,
+        })
+    }
+    fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
+        if read.session.session_id == "huge" {
+            return Ok(Some(vec![entry(&"x".repeat(2 * MIB))]));
+        }
+        Ok(Some(vec![entry(&read.limit.to_string()); read.limit]))
+    }
+    fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
+        Ok(Some(Peek {
+            path: session.hint.clone().unwrap_or_default(),
+            len: 3,
+            modified_ms: Some(4),
+            messages: vec![entry("peek")],
+        }))
+    }
+    fn final_text(&self, reference: &FinalReference) -> Result<String> {
+        bail!("not_found: no reply {}", reference.record_id)
+    }
+    fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
+        if watch.digest == 0 {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        Ok(InputSeen {
+            found: true,
+            offset: watch.offset + 1,
+        })
+    }
+    fn usage(&self, session: &SessionRef) -> Result<Usage> {
+        Ok(Usage {
+            info: Info {
+                provider: "echo".into(),
+                supported: true,
+                as_of_ms: Some(5),
+                model: Some(Model {
+                    id: "m".into(),
+                    name: "M".into(),
+                    provider: None,
+                    effort: Some("high".into()),
+                    detail: None,
+                }),
+                context: Some(ContextUse {
+                    used: 10,
+                    window: Some(100),
+                }),
+                session: Some(Session {
+                    input: 1,
+                    output: 2,
+                    cache_read: 3,
+                    cache_write: 4,
+                    reasoning: None,
+                    cost_usd: Some(0.5),
+                    responses: 6,
+                }),
+                limits: vec![Limit {
+                    name: "weekly".into(),
+                    scope: None,
+                    used_percent: 12.5,
+                    window_minutes: Some(10080),
+                    resets_at_ms: Some(7),
+                    as_of_ms: None,
+                }],
+                plan: Some("pro".into()),
+                credits: Some(Credits {
+                    balance: None,
+                    unlimited: true,
+                }),
+            },
+            path: session.hint.clone(),
+        })
+    }
+    fn titles(&self, sessions: &[TitleQuery]) -> Result<Titles> {
+        Ok(Titles {
+            titles: sessions
+                .iter()
+                .map(|query| (query.session_id.clone(), query.path.display().to_string()))
+                .collect(),
+            watch: vec!["/index.jsonl".into()],
+        })
+    }
+    fn watch(&self, _agents: &[Watched]) -> Result<()> {
+        Ok(())
+    }
+    fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
+        Ok(Arguments {
+            arguments: launch
+                .choice
+                .model
+                .iter()
+                .map(|m| format!("--model={m}"))
+                .collect(),
+            environment: vec![format!("UNATTENDED={}", launch.unattended)],
+        })
+    }
+    fn verify_resume(&self, target: &ResumeTarget) -> Result<()> {
+        ensure!(!target.cwd.is_empty(), "invalid: no working directory");
+        Ok(())
+    }
+    fn resume(&self, target: &ResumeTarget) -> Result<Vec<String>> {
+        Ok(vec!["--resume".into(), target.session_id.clone()])
+    }
+    fn live_commands(&self, choice: &Choice) -> Result<Vec<String>> {
+        Ok(choice
+            .effort
+            .iter()
+            .map(|e| format!("/effort {e}"))
+            .collect())
+    }
+    fn models(&self, environment: &[String]) -> Result<Vec<String>> {
+        Ok(environment.to_vec())
+    }
+    fn check_profile(&self, profile: &Profile) -> Result<()> {
+        ensure!(profile.name != "bad", "invalid: bad profile");
+        Ok(())
+    }
+    fn prepare(&self, cwd: &Path) -> Result<()> {
+        ensure!(cwd.is_absolute(), "invalid: relative");
+        Ok(())
+    }
+    fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
+        Ok(CommandList {
+            from_agent: request.reported.is_some(),
+            commands: request
+                .reported
+                .iter()
+                .flatten()
+                .map(|reported| Command {
+                    name: reported.name.clone(),
+                    description: reported.description.clone(),
+                    hint: None,
+                    source: reported.source.clone(),
+                })
+                .collect(),
+        })
+    }
+}
+
+fn own_start() -> String {
+    vendetta_protocol::process::process_start(std::process::id())
+}
+
+/// The echo harness served on a fresh socket, and a `Remote` to it.
+fn served(harness: Arc<Echo>) -> (tempfile::TempDir, PathBuf, Remote) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("harnesses/echo.sock");
+    serve_at(&path, harness, std::process::id()).unwrap();
+    let remote = Remote::connect(&path, id(), std::process::id(), own_start()).unwrap();
+    (directory, path, remote)
+}
+
+/// One raw request line and the raw answer.
+fn raw(path: &Path, line: &[u8]) -> Value {
+    let mut stream = UnixStream::connect(path).unwrap();
+    stream.write_all(line).unwrap();
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).unwrap();
+    serde_json::from_str(&answer).unwrap()
+}
+
+fn error_text(error: anyhow::Error) -> String {
+    format!("{error:#}")
+}
+
+fn session(id: &str) -> SessionRef {
+    SessionRef {
+        session_id: id.into(),
+        hint: Some("/t/rollout.jsonl".into()),
+    }
+}
+
+fn read() -> MessagesRead {
+    MessagesRead {
+        session: session("s1"),
+        conversation: "k".into(),
+        cursor: Some(Cursor("c0".into())),
+    }
+}
+
+#[test]
+fn every_call_answers_over_the_socket_as_in_process() {
+    let local = echo();
+    let (_directory, _path, remote) = served(local.clone());
+    let remote: &dyn Harness = &remote;
+    let local: &dyn Harness = local.as_ref();
+    let progress = ProgressRead {
+        read: read(),
+        from_turn_start: true,
+        content: vendetta_protocol::ProgressContent {
+            tool_calls: true,
+            ..Default::default()
+        },
+    };
+    let history = HistoryRead {
+        session: session("s1"),
+        limit: 3,
+        content: HistoryContent {
+            responses: true,
+            reasoning: false,
+        },
+    };
+    let titles = [TitleQuery {
+        session_id: "s1".into(),
+        path: "/t/a.jsonl".into(),
+    }];
+    let watched = [Watched {
+        pid: 7,
+        start: "8".into(),
+        path: "/t/a.jsonl".into(),
+    }];
+    let launch = LaunchRequest {
+        choice: Choice {
+            model: Some("m".into()),
+            effort: Some("high".into()),
+        },
+        profile: Some(Profile {
+            name: "p".into(),
+            ..Default::default()
+        }),
+        unattended: true,
+        name: Some("Fix it".into()),
+    };
+    let target = ResumeTarget {
+        session_id: "s1".into(),
+        session_file: "/t/a.jsonl".into(),
+        cwd: "/w".into(),
+    };
+    let commands = CommandsRequest {
+        reported: Some(vec![Reported {
+            name: "review".into(),
+            description: "Review".into(),
+            source: "skill".into(),
+        }]),
+        terminal: false,
+        cwd: "/w".into(),
+    };
+    let watch = InputWatch {
+        path: "/t/a.jsonl".into(),
+        offset: 9,
+        digest: 1,
+    };
+    let environment = ["A=1".to_owned()];
+    for harness in [local, remote] {
+        assert_eq!(harness.hello().unwrap().id, id());
+        assert_eq!(
+            harness.locate(&session("s1")).unwrap(),
+            local.locate(&session("s1")).unwrap()
+        );
+        assert_eq!(
+            harness.messages(&read()).unwrap(),
+            local.messages(&read()).unwrap()
+        );
+        assert_eq!(
+            harness.prepare_input(&read()).unwrap(),
+            Cursor("k@c0".into())
+        );
+        assert_eq!(
+            harness.progress(&progress).unwrap(),
+            local.progress(&progress).unwrap()
+        );
+        assert_eq!(
+            harness.history(&history).unwrap(),
+            local.history(&history).unwrap()
+        );
+        assert_eq!(
+            harness.peek(&session("s1")).unwrap(),
+            local.peek(&session("s1")).unwrap()
+        );
+        assert_eq!(
+            harness.user_input_since(&watch).unwrap(),
+            InputSeen {
+                found: true,
+                offset: 10
+            }
+        );
+        assert_eq!(
+            harness.usage(&session("s1")).unwrap(),
+            local.usage(&session("s1")).unwrap()
+        );
+        assert_eq!(
+            harness.titles(&titles).unwrap(),
+            local.titles(&titles).unwrap()
+        );
+        harness.watch(&watched).unwrap();
+        assert_eq!(
+            harness.launch(&launch).unwrap(),
+            local.launch(&launch).unwrap()
+        );
+        harness.verify_resume(&target).unwrap();
+        assert_eq!(harness.resume(&target).unwrap(), ["--resume", "s1"]);
+        assert_eq!(
+            harness.live_commands(&launch.choice).unwrap(),
+            ["/effort high"]
+        );
+        assert_eq!(harness.models(&environment).unwrap(), environment);
+        harness
+            .check_profile(launch.profile.as_ref().unwrap())
+            .unwrap();
+        harness.prepare(Path::new("/w")).unwrap();
+        assert_eq!(
+            harness.commands(&commands).unwrap(),
+            local.commands(&commands).unwrap()
+        );
+    }
+}
+
+#[test]
+fn a_harness_error_arrives_with_its_code_and_is_not_unavailable() {
+    let (_directory, _path, remote) = served(echo());
+    let error = remote
+        .check_profile(&Profile {
+            name: "bad".into(),
+            ..Default::default()
+        })
+        .unwrap_err();
+    assert!(!unavailable(&error));
+    assert_eq!(error_text(error), "invalid: bad profile");
+    let error = remote.prepare(Path::new("relative")).unwrap_err();
+    assert_eq!(error_text(error), "invalid: relative");
+}
+
+#[test]
+fn requests_past_their_caps_are_refused_on_both_sides() {
+    let (_directory, path, remote) = served(echo());
+    let many = vec![
+        TitleQuery {
+            session_id: "s".into(),
+            path: "/t".into(),
+        };
+        MAX_TITLES + 1
+    ];
+    let error = remote.titles(&many).unwrap_err();
+    assert!(error_text(error).starts_with("invalid: more than 512 titles"));
+
+    let long_hint = format!(
+        "{{\"method\":\"locate\",\"params\":{{\"session_id\":\"s\",\"hint\":\"/{}\"}}}}\n",
+        "h".repeat(9 * KIB)
+    );
+    let answer = raw(&path, long_hint.as_bytes());
+    assert_eq!(answer["error"], "invalid: locate takes at most 8192 bytes");
+
+    let mut huge = vec![b'x'; MAX_REQUEST + 10];
+    huge.push(b'\n');
+    let answer = raw(&path, &huge);
+    assert_eq!(answer["error"], "invalid: request exceeds 1048576 bytes");
+}
+
+#[test]
+fn answers_past_their_caps_are_refused_on_both_sides() {
+    let (_directory, _path, remote) = served(echo());
+    let read = HistoryRead {
+        session: session("huge"),
+        limit: 1,
+        content: HistoryContent::default(),
+    };
+    let error = error_text(remote.history(&read).unwrap_err());
+    assert!(error.starts_with("invalid: history's answer of"), "{error}");
+
+    let (ours, theirs) = UnixStream::pair().unwrap();
+    std::thread::spawn(move || {
+        let mut line = vec![b'y'; 300];
+        line.push(b'\n');
+        (&theirs).write_all(&line).unwrap();
+    });
+    let read = read_answer(&ours, 200, Instant::now() + Duration::from_secs(2));
+    assert_eq!(read, Err("answered past its cap"));
+}
+
+#[test]
+fn a_call_past_its_deadline_is_unavailable() {
+    let (_directory, _path, remote) = served(echo());
+    let started = Instant::now();
+    let error = remote
+        .user_input_since(&InputWatch {
+            path: "/t".into(),
+            offset: 0,
+            digest: 0,
+        })
+        .unwrap_err();
+    assert!(unavailable(&error));
+    assert_eq!(
+        error_text(error),
+        "harness_unavailable: echo did not answer in time"
+    );
+    assert!(started.elapsed() < Duration::from_millis(2900));
+}
+
+#[test]
+fn each_side_answers_only_the_process_it_expects() {
+    let (_directory, path, _remote) = served(echo());
+    let error = Remote::connect(&path, id(), std::process::id() + 1, own_start()).unwrap_err();
+    assert_eq!(
+        error_text(error),
+        "harness_unavailable: echo is served by another process"
+    );
+    let error = Remote::connect(&path, id(), std::process::id(), "0".into()).unwrap_err();
+    assert!(unavailable(&error));
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("echo.sock");
+    serve_at(&path, echo(), std::process::id() + 1).unwrap();
+    let error = Remote::connect(&path, id(), std::process::id(), own_start()).unwrap_err();
+    assert_eq!(
+        error_text(error),
+        "harness_unavailable: echo ended before answering"
+    );
+}
+
+#[test]
+fn hello_names_the_harness_and_its_contract() {
+    let harness = echo();
+    let (_directory, path, _remote) = served(harness.clone());
+    let other = ProviderId::new("other").unwrap();
+    let error = Remote::connect(&path, other, std::process::id(), own_start()).unwrap_err();
+    assert_eq!(error_text(error), "other answers as echo");
+    harness.contract.store(CONTRACT + 1, Ordering::Relaxed);
+    let error = Remote::connect(&path, id(), std::process::id(), own_start()).unwrap_err();
+    assert!(unavailable(&error));
+    assert_eq!(
+        error_text(error),
+        format!(
+            "harness_unavailable: echo speaks contract {}, this worker {CONTRACT}",
+            CONTRACT + 1
+        )
+    );
+}
+
+#[test]
+fn a_running_server_keeps_its_socket_and_a_stale_one_is_replaced() {
+    let (_directory, path, _remote) = served(echo());
+    let error = serve_at(&path, echo(), std::process::id()).unwrap_err();
+    assert!(error_text(error).starts_with("Another harness is serving"));
+
+    let directory = tempfile::tempdir().unwrap();
+    let stale = directory.path().join("echo.sock");
+    drop(UnixListener::bind(&stale).unwrap());
+    assert!(stale.exists());
+    serve_at(&stale, echo(), std::process::id()).unwrap();
+    Remote::connect(&stale, id(), std::process::id(), own_start()).unwrap();
+    let mode = fs::metadata(&stale).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+}
+
+#[test]
+fn unknown_methods_and_fields_are_refused() {
+    let (_directory, path, _remote) = served(echo());
+    let answer = raw(
+        &path,
+        b"{\"method\":\"locate\",\"params\":{\"session_id\":\"s\",\"extra\":1}}\n",
+    );
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid: unknown field `extra`"),
+        "{answer}"
+    );
+    let answer = raw(&path, b"{\"method\":\"pane_title\",\"params\":{}}\n");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid: unknown variant `pane_title`"),
+        "{answer}"
+    );
+    let answer = raw(&path, b"{\"method\":\"hello\",\"extra\":1}\n");
+    assert!(
+        answer["error"].as_str().unwrap().starts_with("invalid:"),
+        "{answer}"
+    );
+}
+
+#[test]
+fn the_wire_names_methods_and_omits_what_is_absent() {
+    let request = Request::Locate(SessionRef {
+        session_id: "s".into(),
+        hint: None,
+    });
+    assert_eq!(
+        serde_json::to_string(&request).unwrap(),
+        r#"{"method":"locate","params":{"session_id":"s"}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Request::Hello).unwrap(),
+        r#"{"method":"hello"}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Request::Prepare { cwd: "/w".into() }).unwrap(),
+        r#"{"method":"prepare","params":{"cwd":"/w"}}"#
+    );
+    assert_eq!(request.method(), "locate");
+}
+
+#[test]
+fn harness_sockets_sit_beside_the_control_socket_named_after_it() {
+    let control = Path::new("/run/user/1000/vendetta/control/3f2a.sock");
+    assert_eq!(
+        socket_path_for(control, &id()).unwrap(),
+        Path::new("/run/user/1000/vendetta/harnesses/3f2a-echo.sock")
+    );
+}

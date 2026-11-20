@@ -4277,6 +4277,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-harness"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "vendetta-protocol",
+]
+
+[[package]]
 name = "vendetta-host"
 version = "0.1.0"
 dependencies = [
