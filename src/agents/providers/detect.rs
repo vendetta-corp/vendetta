@@ -7,9 +7,14 @@ use vendetta_protocol::Runtime;
 
 /// A harness's own executable is named `name`.
 pub(crate) fn named(name: &str) -> Option<&'static Harness> {
-    registry::all()
+    named_in(&registry::known(), name)
+}
+
+fn named_in(harnesses: &[&'static Harness], name: &str) -> Option<&'static Harness> {
+    harnesses
         .iter()
         .find(|harness| harness.declaration.detect.names.iter().any(|n| n == name))
+        .copied()
 }
 
 /// A process named `name` is identified by its command line: a runtime
@@ -21,14 +26,23 @@ pub(crate) fn needs_command_line(name: &str) -> bool {
 
 /// Match executable identities, never agent names buried in prompts or shell arguments.
 pub(crate) fn harness(name: &str, command_line: &[u8]) -> Option<&'static Harness> {
-    if let Some(harness) = named(name) {
+    harness_in(&registry::known(), name, command_line)
+}
+
+pub(super) fn harness_in(
+    harnesses: &[&'static Harness],
+    name: &str,
+    command_line: &[u8],
+) -> Option<&'static Harness> {
+    if let Some(harness) = named_in(harnesses, name) {
         return (!is_service(harness, command_line)).then_some(harness);
     }
     let runtime = Runtime::of(name)?;
     let entry = detect::entry(runtime, command_line)?;
-    registry::all()
+    harnesses
         .iter()
         .find(|harness| detect::runs(&harness.declaration.detect, runtime, entry))
+        .copied()
 }
 
 /// The command line starts one of the harness's declared services.

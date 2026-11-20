@@ -1,9 +1,9 @@
 //! The harness registry: each harness's implementation of the
 //! `vendetta-provider` contract, keyed by its declared id, with its
 //! declaration read and checked once. Adding a harness is its crate and one
-//! line in `PLUGINS`.
+//! line in `PLUGINS`, or a plugin that declares it (`harness_plugins`).
 
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use vendetta_protocol::{Declaration, Provider, ProviderId};
 use vendetta_provider::{Capabilities, ProviderPlugin};
 
@@ -46,9 +46,78 @@ static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
         .collect()
 });
 
-/// Every registered harness, in order.
+/// Every harness in this process, in order.
 pub(crate) fn all() -> &'static [Harness] {
     &HARNESSES
+}
+
+/// Every harness whose agents are identified: those in this process, then
+/// those plugins declared, running or kept. Rebuilt only when a plugin's
+/// declaration changes, so a scan reads it without building anything.
+static KNOWN: LazyLock<RwLock<Arc<[&'static Harness]>>> =
+    LazyLock::new(|| RwLock::new(HARNESSES.iter().collect()));
+
+/// A plugin-declared harness, kept for the worker's life while its
+/// declaration stays the same: what a scan holds stays valid after a change.
+static DECLARED: Mutex<Vec<&'static Harness>> = Mutex::new(Vec::new());
+
+/// What core asks of a harness a plugin serves: its declaration alone, every
+/// other answer the contract's default.
+struct Declared {
+    provider: Provider,
+    declaration: Declaration,
+}
+
+impl ProviderPlugin for Declared {
+    fn id(&self) -> Provider {
+        self.provider
+    }
+    fn declaration(&self) -> Declaration {
+        self.declaration.clone()
+    }
+}
+
+/// The harnesses plugins declare now, after those of this process. One whose
+/// id agents cannot carry yet (`Provider`) is left unidentified.
+pub(crate) fn declared(declarations: Vec<Declaration>) {
+    let known = with_declared(declarations);
+    *KNOWN.write().unwrap() = known;
+}
+
+/// This process's harnesses, then those of `declarations`.
+fn with_declared(declarations: Vec<Declaration>) -> Arc<[&'static Harness]> {
+    let mut kept = DECLARED.lock().unwrap();
+    let mut known: Vec<&'static Harness> = HARNESSES.iter().collect();
+    for declaration in declarations {
+        let Some(provider) = Provider::parse(declaration.id.as_str()) else {
+            continue;
+        };
+        let harness = match kept
+            .iter()
+            .find(|harness| harness.declaration == declaration)
+        {
+            Some(harness) => *harness,
+            None => {
+                let harness: &'static Harness = Box::leak(Box::new(Harness {
+                    capabilities: Capabilities::declared(&declaration.capabilities),
+                    plugin: Box::leak(Box::new(Declared {
+                        provider,
+                        declaration: declaration.clone(),
+                    })),
+                    declaration,
+                }));
+                kept.push(harness);
+                harness
+            }
+        };
+        known.push(harness);
+    }
+    known.into()
+}
+
+/// Every harness whose agents are identified, as of the last change.
+pub(crate) fn known() -> Arc<[&'static Harness]> {
+    KNOWN.read().unwrap().clone()
 }
 
 /// The harnesses Vendetta starts agents of, in order.
@@ -58,9 +127,12 @@ pub(crate) fn launchable() -> impl Iterator<Item = &'static Harness> {
         .filter(|harness| harness.capabilities.launchable)
 }
 
-/// Harness `id`, when one is registered.
+/// Harness `id`, when one is registered or declared.
 pub(crate) fn get(id: &str) -> Option<&'static Harness> {
-    all().iter().find(|harness| harness.declaration.id == id)
+    known()
+        .iter()
+        .find(|harness| harness.declaration.id == id)
+        .copied()
 }
 
 /// What harness `id` declared it can do; nothing for an unknown one.
@@ -68,11 +140,30 @@ pub(crate) fn capabilities(id: &str) -> Capabilities {
     get(id).map_or_else(Capabilities::default, |harness| harness.capabilities)
 }
 
-/// The implementation of a known `provider`.
+/// The implementation of `provider`; with none registered or declared (its
+/// plugin is off), the contract's defaults: it supports nothing.
 pub(crate) fn plugin(provider: Provider) -> &'static dyn ProviderPlugin {
-    get(provider.as_str())
-        .expect("every provider is registered")
-        .plugin
+    static UNSUPPORTED: LazyLock<Vec<Unsupported>> =
+        LazyLock::new(|| Provider::ALL.map(Unsupported).into());
+    match get(provider.as_str()) {
+        Some(harness) => harness.plugin,
+        None => UNSUPPORTED
+            .iter()
+            .find(|unsupported| unsupported.0 == provider)
+            .expect("one for each provider"),
+    }
+}
+
+/// A provider no harness serves now.
+struct Unsupported(Provider);
+
+impl ProviderPlugin for Unsupported {
+    fn id(&self) -> Provider {
+        self.0
+    }
+    fn declaration(&self) -> Declaration {
+        unreachable!("an unsupported provider is never registered")
+    }
 }
 
 #[cfg(test)]
@@ -155,5 +246,50 @@ mod tests {
                 "{provider}"
             );
         }
+    }
+
+    fn declaration(id: &str, names: &[&str]) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": "Fixture",
+            "icon": {"glyph": "F", "fallback": "Fixture", "color": "#123456"},
+            "capabilities": [],
+            "detect": {"names": names},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn plugin_declared_harnesses_are_identified_after_this_processs_own() {
+        let declared = with_declared(vec![
+            declaration("gemini", &["fixture-agent"]),
+            // Agents cannot carry this id yet.
+            declaration("not-a-provider", &["other-agent"]),
+        ]);
+        let ids: Vec<_> = declared
+            .iter()
+            .map(|harness| harness.id().as_str())
+            .collect();
+        assert_eq!(ids, ["codex", "omp", "claude", "opencode", "gemini"]);
+        let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
+        assert_eq!(found.id().as_str(), "gemini");
+        assert_eq!(found.plugin.id(), Provider::Gemini);
+        assert_eq!(found.plugin.pane_title(" Task ", None, "p", "/"), "Task");
+        assert!(found.plugin.session_roots(None).is_empty());
+        assert!(detect::harness_in(&declared, "other-agent", b"other-agent\0").is_none());
+        // The same declaration is the same harness; a changed one is new.
+        let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
+        assert!(std::ptr::eq(again[4], found));
+        let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
+        assert!(!std::ptr::eq(changed[4], found));
+        assert_eq!(with_declared(Vec::new()).len(), all().len());
+    }
+
+    #[test]
+    fn a_provider_no_harness_serves_supports_nothing() {
+        let plugin = plugin(Provider::Aider);
+        assert_eq!(plugin.id(), Provider::Aider);
+        assert!(plugin.session_roots(None).is_empty());
+        assert!(plugin.usage().is_none());
     }
 }
