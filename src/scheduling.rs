@@ -526,6 +526,19 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
     Ok(())
 }
 
+/// In the worker, which knows every harness a plugin declares, a schedule
+/// names one it knows; elsewhere any harness id stands, and a run of one
+/// that is off says so.
+fn known_harness(schedule: &Schedule) -> Result<()> {
+    ensure!(
+        !crate::people::capabilities::in_worker()
+            || crate::agents::providers::registry::get(&schedule.provider).is_some(),
+        "Unsupported provider: no harness {} is known",
+        schedule.provider
+    );
+    Ok(())
+}
+
 pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     validate_id(&schedule.id)?;
     if let Some(plugin) = &schedule.plugin {
@@ -923,6 +936,7 @@ fn request_at(
                         plugin: None,
                     };
                     validate(&schedule)?;
+                    known_harness(&schedule)?;
                     validate_changed_at(
                         &schedule,
                         existing.map(|index| &state.records[index].schedule),
@@ -1237,9 +1251,11 @@ fn plugin_upsert_in(
         "A plugin keeps only its own schedules"
     );
     schedule.plugin = Some(plugin.to_owned());
-    validate(&schedule).with_context(|| {
-        format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
-    })?;
+    validate(&schedule)
+        .and_then(|()| known_harness(&schedule))
+        .with_context(|| {
+            format!("A plugin's schedule id begins with {plugin}- and checks as any schedule")
+        })?;
     let view = |record: &Record| {
         json!({"id": record.schedule.id, "schedule": record.schedule,
             "last_claimed_at": record.last_claimed_at, "recovery_needed": record.recovery_needed,
