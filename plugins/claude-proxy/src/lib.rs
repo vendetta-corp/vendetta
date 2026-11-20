@@ -1,7 +1,9 @@
 //! What the Claude proxy's binary is made of: the HTTP relay to the API
 //! (`forward`), the admin's Claude login (`token`), and their skills and MCP
-//! servers (`share`). Its sockets and HTTP relay are `vendetta-git-proxy`'s.
+//! servers (`share`), and the bridge to a shared server a target's Claude
+//! starts (`mcp_bridge`, run by `vendetta mcp-bridge`). Its sockets and HTTP relay are `vendetta-git-proxy`'s.
 pub mod forward;
+pub mod mcp_bridge;
 pub mod share;
 pub mod token;
 
