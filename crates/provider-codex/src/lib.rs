@@ -4,6 +4,7 @@
 mod commands;
 mod hooks;
 mod models;
+mod status;
 mod usage;
 
 use anyhow::Result;
@@ -27,6 +28,10 @@ pub struct Codex;
 impl ProviderPlugin for Codex {
     fn id(&self) -> Provider {
         Provider::Codex
+    }
+
+    fn status_records(&self) -> Option<Box<dyn vendetta_provider::StatusRecords>> {
+        Some(Box::new(status::Rollout::default()))
     }
 
     fn hook_settings(&self) -> Option<HookSettings> {
@@ -59,6 +64,7 @@ impl ProviderPlugin for Codex {
                 UsageLimits,
                 Completes,
                 ConversationTitles,
+                TranscriptStatus,
                 IndexTitles,
             ],
             detect: Detect {

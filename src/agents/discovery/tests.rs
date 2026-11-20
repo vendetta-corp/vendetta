@@ -1,5 +1,4 @@
 use super::*;
-use serde_json::json;
 use std::fs;
 use vendetta_protocol::Provider;
 
@@ -304,62 +303,4 @@ fn agents_started_by_another_agent_are_not_listed() {
     ]);
     let pids: Vec<_> = kept.iter().map(|found| found.agent.pid).collect();
     assert_eq!(pids, [30, 60]);
-}
-
-#[test]
-fn completed_turn_and_interrupt_do_not_stay_running() {
-    let mut s = Signal::default();
-    for kind in ["task_started", "task_complete"] {
-        s.event(&json!({"type":"event_msg","payload":{"type":kind}}));
-    }
-    assert_eq!(s.state, State::Input);
-    s.event(&json!({"type":"event_msg","payload":{"type":"turn_aborted"}}));
-    assert_eq!(s.state, State::Idle);
-}
-#[test]
-fn unrelated_tool_output_does_not_clear_pending_question() {
-    let mut s = Signal::default();
-    s.event(&json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"q"}}));
-    s.event(&json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"other"}}));
-    assert_eq!(s.state, State::Input);
-    s.event(
-        &json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"q"}}),
-    );
-    assert_eq!(s.state, State::Running);
-}
-#[test]
-fn large_session_metadata_still_identifies_root_thread() {
-    use std::io::Write;
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    writeln!(file, "{}", json!({"type":"session_meta","payload":{"id":"root","source":"cli","base_instructions":"x".repeat(25000)}})).unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"event_msg","payload":{"type":"task_complete"}})
-    )
-    .unwrap();
-    let mut transcript = Transcript::default();
-    transcript.read(file.path()).unwrap();
-    assert!(transcript.root);
-    assert_eq!(transcript.signal.state, State::Input);
-}
-
-#[test]
-fn partial_json_is_read_on_next_refresh() {
-    use std::io::Write;
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"session_meta","payload":{"id":"root","source":"cli"}})
-    )
-    .unwrap();
-    write!(file, "{{\"type\":\"event_msg\",\"payload\":").unwrap();
-    let mut t = Transcript::default();
-    t.read(file.path()).unwrap();
-    assert!(t.root);
-    assert_eq!(t.signal.state, State::Unknown);
-    writeln!(file, "{{\"type\":\"task_complete\"}}}}").unwrap();
-    t.read(file.path()).unwrap();
-    assert_eq!(t.signal.state, State::Input);
 }

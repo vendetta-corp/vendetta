@@ -3,26 +3,103 @@
 //! appends what `set_harness` answered, or why it could not serve, to
 //! `REPORT`, and serves until its stdin closes, as the supervisor ends plugins.
 //!
+//! Its agents' status is their transcripts' (`echo-*` files they hold open),
+//! whose last line is `{"session": ID, "state": STATE}`: `watch` writes it at
+//! once and follows it, and each call it takes is appended to `REPORT` too.
+//!
 //! harness-echo ID NAMES REPORT
 
 use anyhow::{Context, Result, bail};
 use std::{
     io::{Read, Write},
     os::unix::net::UnixStream,
-    sync::Arc,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
-use vendetta_harness::{CONTRACT, Harness, wire::Hello};
-use vendetta_protocol::ProviderId;
+use vendetta_harness::{
+    CONTRACT, Harness,
+    status::HookRecord,
+    wire::{Hello, Watched},
+};
+use vendetta_protocol::{ProviderId, State};
 
-struct Echo(ProviderId);
+struct Echo {
+    id: ProviderId,
+    report: PathBuf,
+    watched: Arc<Mutex<Vec<Watched>>>,
+}
+
+fn report(path: &PathBuf, line: &str) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(format!("{line}\n").as_bytes());
+    }
+}
+
+/// Writes each watched agent's status as its transcript's last line says.
+fn write_statuses(id: &ProviderId, agents: &[Watched]) {
+    for agent in agents {
+        let Ok(text) = std::fs::read_to_string(&agent.path) else {
+            continue;
+        };
+        let Some(last) = text
+            .lines()
+            .last()
+            .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        else {
+            continue;
+        };
+        let (Some(session), Some(state)) = (last["session"].as_str(), last["state"].as_str())
+        else {
+            continue;
+        };
+        let Ok(state) = serde_json::from_value::<State>(serde_json::json!(state)) else {
+            continue;
+        };
+        let _ = HookRecord {
+            provider: id.to_string(),
+            pid: agent.pid,
+            process_start: agent.start.clone(),
+            session_id: session.into(),
+            state,
+            activity: None,
+            question_pending: Some(false),
+            detail: format!("Echo {state:?}"),
+            updated_ms: chrono_ms(),
+            heartbeat_ms: 0,
+            stale: false,
+        }
+        .write(&vendetta_protocol::state_directory());
+    }
+}
+
+fn chrono_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
 
 impl Harness for Echo {
     fn hello(&self) -> Result<Hello> {
         Ok(Hello {
-            id: self.0.clone(),
+            id: self.id.clone(),
             contract: CONTRACT,
             pid: std::process::id(),
         })
+    }
+
+    fn watch(&self, agents: &[Watched]) -> Result<()> {
+        report(
+            &self.report,
+            &format!("{} call watch {}", self.id, agents.len()),
+        );
+        write_statuses(&self.id, agents);
+        *self.watched.lock().unwrap() = agents.to_vec();
+        Ok(())
     }
 }
 
@@ -43,11 +120,27 @@ fn main() -> Result<()> {
         "id": id,
         "name": format!("Echo {id}"),
         "icon": {"glyph": "E", "fallback": "Echo", "color": "#336699"},
-        "capabilities": [],
+        "capabilities": ["transcript_status"],
         "detect": {"names": names.split(',').collect::<Vec<_>>()},
+        "open_transcript_prefix": "echo-",
     });
     // Another plugin serving this id holds its socket: this one never declares.
-    let served = vendetta_harness::rpc::serve(Arc::new(Echo(id.clone())), worker);
+    let watched = Arc::new(Mutex::new(Vec::new()));
+    let echo = Echo {
+        id: id.clone(),
+        report: PathBuf::from(report),
+        watched: watched.clone(),
+    };
+    // Follows the watched transcripts as they grow.
+    let following = id.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(200));
+            let agents = watched.lock().unwrap().clone();
+            write_statuses(&following, &agents);
+        }
+    });
+    let served = vendetta_harness::rpc::serve(Arc::new(echo), worker);
     let declared = served.and_then(|_| {
         client.call(
             "set_harness",

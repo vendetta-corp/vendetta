@@ -10,6 +10,7 @@ pub mod install;
 mod run;
 pub mod served;
 mod session;
+mod status;
 mod tools;
 mod transcript;
 pub mod usage;
@@ -22,6 +23,7 @@ pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
     session_metadata, session_metadata_file,
 };
+pub use status::{Observed, StatusRecords};
 pub use tools::{tool_call, tool_line};
 pub use transcript::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
@@ -87,6 +89,8 @@ pub struct Capabilities {
     pub repeats_finals: bool,
     /// Idle, it appends untimed bookkeeping records that are not activity.
     pub idle_bookkeeping: bool,
+    /// Its agents' status comes from the transcript each holds open.
+    pub transcript_status: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -122,6 +126,7 @@ impl Capabilities {
             transcript_cwd: has(Capability::TranscriptCwd),
             repeats_finals: has(Capability::RepeatsFinals),
             idle_bookkeeping: has(Capability::IdleBookkeeping),
+            transcript_status: has(Capability::TranscriptStatus),
         }
     }
 }
@@ -255,6 +260,12 @@ pub trait ProviderPlugin: Send + Sync {
 
     /// What hook `event`, with its input `value`, says; nothing to ignore it.
     fn hook_status(&self, _event: &str, _value: &Value) -> Option<HookStatus> {
+        None
+    }
+
+    /// A fresh reader of what one transcript says of its agent's status,
+    /// for a harness that declares `transcript_status`.
+    fn status_records(&self) -> Option<Box<dyn StatusRecords>> {
         None
     }
 

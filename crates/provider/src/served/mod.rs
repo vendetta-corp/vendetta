@@ -8,6 +8,7 @@ mod sessions;
 mod titles;
 mod transcripts;
 mod usage;
+mod watch;
 
 pub use fates::input_digest;
 pub use sessions::find_session;
@@ -22,13 +23,14 @@ use std::{
     fs::File,
     ops::Deref,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use vendetta_harness::{CONTRACT, Harness, wire::*};
 use vendetta_protocol::FinalReference;
 
 /// What every call needs of the harness: the plugin, its id, and what it
 /// declared it can do, read once.
+#[derive(Clone)]
 pub(crate) struct Kit {
     pub(crate) plugin: &'static dyn ProviderPlugin,
     pub(crate) id: String,
@@ -95,6 +97,8 @@ pub struct Served {
     kit: Kit,
     /// The title indexes read so far, read on from where each ended.
     indexes: Mutex<HashMap<PathBuf, TitleIndex>>,
+    /// The live agents whose transcripts say their status.
+    watching: Arc<Mutex<watch::Watching>>,
 }
 
 impl Served {
@@ -107,6 +111,7 @@ impl Served {
                 capabilities: Capabilities::declared(&declaration.capabilities),
             },
             indexes: Mutex::default(),
+            watching: Arc::default(),
         }
     }
 
@@ -250,5 +255,14 @@ impl Harness for Served {
 
     fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
         Ok(calls::commands(&self.kit, request))
+    }
+
+    fn watch(&self, agents: &[Watched]) -> Result<()> {
+        ensure!(
+            self.kit.capabilities.transcript_status,
+            "unsupported: {} reads no status from its transcripts",
+            self.kit.id
+        );
+        watch::watch(&self.kit, &self.watching, agents)
     }
 }

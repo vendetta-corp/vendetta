@@ -384,7 +384,7 @@ pub(crate) fn set(
         forget_file(&directory, &other);
     }
     registry.entries.insert(
-        id,
+        id.clone(),
         Entry {
             plugin: plugin.to_owned(),
             logo: kept.map_or_else(|| logo_of(&declaration), |kept| kept.logo),
@@ -395,6 +395,8 @@ pub(crate) fn set(
     );
     identify(&registry);
     drop(registry);
+    // Its agents' watch set, which a restart lost, goes to it on the next pass.
+    crate::agents::discovery::rewatch(id.as_str());
     changed();
     Ok(())
 }
