@@ -5,13 +5,11 @@ use crate::agents::providers::registry;
 use crate::hosts::host::Pane;
 use vendetta_protocol::Runtime;
 
-use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
-    fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
+use vendetta_harness::wire::Watched;
 
 pub(crate) use vendetta_protocol::State;
 pub(crate) use vendetta_ui_common::process::process_start;
@@ -61,147 +59,17 @@ pub(crate) fn ranked_agents(panes: &[Pane], count: usize) -> Vec<RankedAgent<'_>
     items
 }
 
+/// An agent's status as its records say it.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Signal {
     pub(super) state: State,
     pub(super) question_pending: bool,
     pub(super) detail: String,
     pub(super) updated_ms: i64,
-    pending_input: Option<String>,
-}
-
-impl Signal {
-    pub(super) fn event(&mut self, value: &Value) {
-        let p = &value["payload"];
-        let kind = p["type"].as_str().unwrap_or_default();
-        let mut next = None;
-        let mut question_pending = false;
-        match value["type"].as_str().unwrap_or_default() {
-            "event_msg" => match kind {
-                "task_started" | "user_message" => {
-                    self.pending_input = None;
-                    next = Some((State::Running, "Working".into()));
-                }
-                "task_complete" | "task_completed" => {
-                    self.pending_input = None;
-                    next = Some((State::Input, "Turn complete · ready for you".into()));
-                }
-                "turn_aborted" => {
-                    self.pending_input = None;
-                    next = Some((State::Idle, "Interrupted".into()));
-                }
-                "request_user_input" => {
-                    question_pending = true;
-                    next = Some((State::Input, "Question needs an answer".into()))
-                }
-                "exec_approval_request" | "apply_patch_approval_request" => {
-                    next = Some((State::Approval, "Permission requested".into()))
-                }
-                _ => {}
-            },
-            "response_item" => match kind {
-                "function_call" | "custom_tool_call" => {
-                    let name = p["name"].as_str().unwrap_or("tool");
-                    let input = p["input"]
-                        .as_str()
-                        .or_else(|| p["arguments"].as_str())
-                        .unwrap_or_default();
-                    if name.contains("request_user_input")
-                        || input.contains("functions.request_user_input")
-                    {
-                        self.pending_input = p["call_id"].as_str().map(String::from);
-                        question_pending = true;
-                        next = Some((State::Input, "Question needs an answer".into()));
-                    } else {
-                        next = Some((State::Running, format!("Tool: {name}")));
-                    }
-                }
-                "function_call_output" | "custom_tool_call_output" => {
-                    if self.pending_input.as_deref() == p["call_id"].as_str() {
-                        self.pending_input = None;
-                    }
-                    if self.pending_input.is_none() {
-                        next = Some((State::Running, "Working".into()));
-                    }
-                }
-                "reasoning" if self.pending_input.is_none() => {
-                    next = Some((State::Running, "Thinking".into()));
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-        if let Some((state, detail)) = next {
-            self.state = state;
-            self.question_pending = question_pending;
-            self.detail = detail;
-            self.updated_ms = value["timestamp"]
-                .as_str()
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|t| t.timestamp_millis())
-                .unwrap_or(self.updated_ms);
-        }
-    }
-}
-
-#[derive(Default)]
-struct Transcript {
-    offset: u64,
-    partial: Vec<u8>,
-    signal: Signal,
-    session_id: String,
-    root: bool,
-}
-
-impl Transcript {
-    fn read(&mut self, path: &Path) -> std::io::Result<()> {
-        let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
-        if self.offset == 0 || len < self.offset {
-            *self = Self::default();
-            // Read metadata separately even if the tail starts mid-turn.
-            let mut header = Vec::new();
-            BufReader::new((&mut file).take(2 * 1024 * 1024)).read_until(b'\n', &mut header)?;
-            if let Ok(value) = serde_json::from_slice::<Value>(&header) {
-                self.session_id = value["payload"]["id"].as_str().unwrap_or_default().into();
-                self.root = value["payload"]["source"]
-                    .as_str()
-                    .is_some_and(|s| matches!(s, "cli" | "exec"));
-            }
-            self.offset = len.saturating_sub(2 * 1024 * 1024);
-            if self.offset > 0 {
-                file.seek(SeekFrom::Start(self.offset))?;
-                // Discard the first incomplete line below.
-                self.partial.push(0);
-            }
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut bytes = Vec::new();
-        file.take(8 * 1024 * 1024).read_to_end(&mut bytes)?;
-        self.offset += bytes.len() as u64;
-        self.partial.extend(bytes);
-        let mut consumed = 0;
-        for (i, byte) in self.partial.iter().enumerate() {
-            if *byte == b'\n' {
-                if let Ok(value) = serde_json::from_slice::<Value>(&self.partial[consumed..i]) {
-                    self.signal.event(&value);
-                }
-                consumed = i + 1;
-            }
-        }
-        self.partial.drain(..consumed);
-        if self.partial.len() > 16 * 1024 * 1024 {
-            self.partial.clear();
-            self.partial.push(0);
-        }
-        Ok(())
-    }
 }
 
 #[derive(Default)]
 pub(crate) struct Monitor {
-    transcripts: HashMap<PathBuf, Transcript>,
-    titles: HashMap<PathBuf, vendetta_provider::served::TitleIndex>,
     /// The process table of the last discovery.
     processes: std::sync::Arc<HashMap<u32, (u32, String)>>,
 }
@@ -365,10 +233,8 @@ impl Monitor {
         let uid = Some(vendetta_protocol::process::uid());
         let hooks = crate::agents::hooks::load();
         let state = vendetta_protocol::state_directory();
-        // Each provider's default title index, read once a pass.
-        let mut default_indexes = HashMap::new();
-        let mut used = Vec::new();
-        let mut used_indexes = HashSet::new();
+        let mut watched: BTreeMap<String, Vec<Watched>> = BTreeMap::new();
+        let mut titled = HashSet::new();
         let mut discovered = Vec::new();
         for (&pid, (_, name)) in &processes {
             let named = detect::named(name).is_some();
@@ -417,49 +283,41 @@ impl Monitor {
             if detect::is_service(harness, &command_line) {
                 continue;
             }
-            let (plugin, provider) = (harness.plugin, harness.plugin.id());
+            let provider = harness.plugin.id();
             // Bounded: an environment larger than this is not ours. Read only
             // for agents: most runtimes on a machine are not one.
             let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
             if internal(&environment) {
                 continue;
             }
-            let mut best: Option<(String, Signal)> = None;
-            let mut index_path = default_indexes
-                .entry(provider)
-                .or_insert_with(|| plugin.title_index(None))
-                .clone();
-            if let Some(prefix) = harness.declaration.open_transcript_prefix.as_deref() {
-                for path in vendetta_protocol::process::open_files(pid) {
-                    if !path
-                        .file_name()
-                        .is_some_and(|s| s.to_string_lossy().starts_with(prefix))
-                    {
-                        continue;
-                    }
-                    let transcript = self.transcripts.entry(path.clone()).or_default();
-                    if transcript.read(&path).is_err() {
-                        continue;
-                    }
-                    used.push(path.clone());
-                    if transcript.root
-                        && best
-                            .as_ref()
-                            .is_none_or(|(_, s)| transcript.signal.updated_ms >= s.updated_ms)
-                    {
-                        if let Some(index) = plugin.title_index(Some(&path)) {
-                            index_path = Some(index);
-                        }
-                        best = Some((transcript.session_id.clone(), transcript.signal.clone()));
-                    }
-                }
+            // The transcripts it holds open: its harness reads its status
+            // from them, and they name its conversation's title.
+            let transcripts: Vec<PathBuf> = harness
+                .declaration
+                .open_transcript_prefix
+                .as_deref()
+                .map(|prefix| {
+                    vendetta_protocol::process::open_files(pid)
+                        .into_iter()
+                        .filter(|path| {
+                            path.file_name()
+                                .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if harness.capabilities.transcript_status {
+                watched.entry(harness.id().to_string()).or_default().extend(
+                    transcripts.iter().map(|path| Watched {
+                        pid,
+                        start: start.clone(),
+                        path: path.clone(),
+                    }),
+                );
             }
-            let (mut session_id, mut signal) = best.unwrap_or_default();
-            let mut source = if signal.updated_ms > 0 {
-                "transcript"
-            } else {
-                "process"
-            };
+            let mut session_id = String::new();
+            let mut signal = Signal::default();
+            let mut source = "process";
             if let Some(hook) = hook.filter(|hook| {
                 hook.provider == provider
                     && (session_id.is_empty() || session_id == hook.session_id)
@@ -485,13 +343,12 @@ impl Monitor {
                         && hook.heartbeat_ms > 0
                 })
                 .map(|hook| hook.heartbeat_ms);
-            let conversation_title = index_path.and_then(|index_path| {
-                let titles = self.titles.entry(index_path.clone()).or_default();
-                if used_indexes.insert(index_path.clone()) {
-                    let _ = titles.refresh(&index_path);
-                }
-                titles.get(&session_id).map(String::from)
-            });
+            let conversation_title = (harness.capabilities.index_titles && !session_id.is_empty())
+                .then(|| {
+                    titled.insert((harness.id().to_string(), session_id.clone()));
+                    live::title(harness.id().as_str(), &session_id, &transcripts)
+                })
+                .flatten();
             let cwd = vendetta_protocol::process::cwd(pid)
                 .and_then(|path| path.to_str().map(String::from))
                 .unwrap_or_default();
@@ -527,8 +384,8 @@ impl Monitor {
                 conversation_title,
             });
         }
-        self.transcripts.retain(|path, _| used.contains(path));
-        self.titles.retain(|path, _| used_indexes.contains(path));
+        live::watch(watched);
+        live::keep_titles(&titled);
         self.processes = std::sync::Arc::new(processes);
         discovered
     }
@@ -538,6 +395,10 @@ impl Monitor {
         self.processes.clone()
     }
 }
+
+mod live;
+
+pub(crate) use live::rewatch;
 
 #[cfg(test)]
 mod tests;

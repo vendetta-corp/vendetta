@@ -20,6 +20,7 @@ import socket as sock
 import subprocess
 import sys
 import tempfile
+import time
 import json
 from fixtures import build, waiting  # noqa: E402
 
@@ -90,6 +91,30 @@ def listed_harness(env, id):
                  if harness['id'] == id), None)
 
 
+# An agent of a harness plugin: a process named `statusagent` in a terminal of
+# its own, outside every tmux server, holding its transcript open.
+STATUS_AGENT = r'''
+import ctypes, os, pty, select, sys, time
+transcript, ready = sys.argv[1:]
+if os.fork():
+    os._exit(0)
+os.setsid()
+pid, master = pty.fork()
+if pid == 0:
+    ctypes.CDLL(None).prctl(15, b"statusagent", 0, 0, 0)
+    held = open(transcript, "rb")
+    open(ready, "w").write(str(os.getpid()))
+    while True:
+        time.sleep(1)
+while True:
+    try:
+        if select.select([master], [], [], 1)[0] and not os.read(master, 4096):
+            break
+    except OSError:
+        break
+'''
+
+
 def harness_table(name, binary, id, names, report, enabled=True):
     return (f'[plugins.{name}]\ncommand = {json.dumps([str(binary), id, names, str(report)])}\n'
             f'harness = true\nenabled = {"true" if enabled else "false"}\n')
@@ -125,7 +150,11 @@ def main():
             f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\npublic_url = "wss://127.0.0.1:{port}/v1"\n'
             '[plugins.telegram]\nowner_id = 1\ntoken = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
-            f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n')
+            f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n'
+            # A harness plugin whose agents' status is their transcripts', under
+            # an id agents carry today, in place of the shipped one.
+            '[plugins.harness-aider]\nenabled = false\n'
+            + harness_table('harness-status', echo, 'aider', 'statusagent', reports))
         echo_table = harness_table('harness-echo', echo, 'echo', 'vendetta-echo-agent', reports)
         config_file.write_text(base_config + echo_table)
         kept = Path(env['XDG_STATE_HOME']) / 'vendetta/harnesses'
@@ -239,6 +268,41 @@ def main():
             wait_for(lambda: listed_harness(env, 'echo')['running'],
                      'The restarted echo harness is not listed running')
             print('PASS a killed harness plugin\'s harness is listed down, then up once it declares again')
+
+            transcript = root / 'echo-agent.jsonl'
+            transcript.write_text(json.dumps({'session': 'status-session', 'state': 'running'}) + '\n')
+            launcher = root / 'status-agent.py'
+            launcher.write_text(STATUS_AGENT)
+            ready = root / 'status-agent.ready'
+            subprocess.run([sys.executable, str(launcher), str(transcript), str(ready)], env=env, check=True,
+                           timeout=10)
+            status_agent = int(wait_for(lambda: ready.exists() and ready.read_text(), 'The agent did not start'))
+
+            def status_state():
+                return next((agent['state'] for agent in control_call(env, 'list_agents')['agents']
+                             if agent['pid'] == status_agent), None)
+
+            try:
+                wait_for(lambda: status_state() == 'running', lambda: f'The agent is not running: {status_state()}')
+                print('PASS a harness plugin watches its agents\' transcripts and writes their status')
+                status_plugin = wait_for(lambda: harness_plugin(worker.pid, 'statusagent'),
+                                  'The status harness plugin was not found')
+                watches = reports.read_text().count('aider call watch')
+                os.kill(status_plugin, signal.SIGKILL)
+                # The agent's turn ends while its harness is down.
+                with transcript.open('a') as file:
+                    file.write(json.dumps({'session': 'status-session', 'state': 'input'}) + '\n')
+                wait_for(lambda: reported('aider accepted') == 2, 'The restarted status harness was not accepted')
+                accepted = time.monotonic()
+                wait_for(lambda: status_state() == 'input',
+                         lambda: f'The restarted harness did not catch the status up: {status_state()}')
+                after = reports.read_text().split('aider accepted')[-1]
+                assert after.lstrip('\n').startswith('aider call watch'), after
+                assert reports.read_text().count('aider call watch') > watches
+                print(f'PASS a restarted harness plugin is sent its watch set first and catches its agents\' '
+                      f'status up from their transcripts ({time.monotonic() - accepted:.1f} s)')
+            finally:
+                os.killpg(os.getpgid(status_agent), signal.SIGKILL)
 
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')
             stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,

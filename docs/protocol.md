@@ -235,7 +235,8 @@ id no harness has as the id itself with their generic agent icon.
   `machines` (it runs in project machines), `completes` (it answers one prompt headless:
   the app's listening rewrite), and what the worker itself reads:
   `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
-  `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`.
+  `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
+  (its agents' status is the transcript each holds open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.
 - `launchable`: it has `launch` and the config launches it.
 - `running`: its harness is up: always for one built in, while its plugin serves it for
@@ -247,7 +248,10 @@ harness with `set_harness {declaration}`, which answers `{}` once the worker has
 the plugin's harness socket as the plugin's own process. The declaration is what the
 plugin says of itself: `id`, `name`, `icon` (with its `logo` SVGs), `capabilities`,
 `detect` (the executable `names`, runtime `scripts`, and `python_modules` that are its
-agents, and its `services`), `efforts`, `profile_tools`, `refusals`. Refused, with the
+agents, and its `services`), `efforts`, `profile_tools`, `refusals`, `status_source`,
+`open_transcript_prefix` (how its live transcript is named among an agent's open files),
+and `pane_title` (`steps` that take off what it adds to its pane's title: a `prefix`, a
+`leading` glyph, a `spinner`; `generic` titles the conversation's own replaces). Refused, with the
 reason, when the caller is not a supervised harness plugin, the declaration is over
 256 KiB or fails the checks above, its id is built in or another plugin's, the plugin
 already declares another running id, or its detection claims a name another harness

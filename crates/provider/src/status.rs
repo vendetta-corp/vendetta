@@ -1,0 +1,28 @@
+//! A harness's agents' status as their transcripts record it, for a harness
+//! whose agents' own records are their status (`transcript_status`).
+
+use serde_json::Value;
+use vendetta_protocol::State;
+
+/// What an agent's transcript says of its status, read record by record.
+pub trait StatusRecords: Send {
+    /// The transcript's first record: its conversation, and whether it is the
+    /// agent's own conversation rather than a helper's. None for another
+    /// harness's file.
+    fn header(&mut self, record: &Value) -> Option<(String, bool)>;
+    /// Take in one record, oldest first.
+    fn observe(&mut self, record: &Value);
+    /// The status as of the records taken in; none before one said any.
+    fn status(&self) -> Option<Observed>;
+}
+
+/// An agent's status as its records say it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    pub state: State,
+    pub question_pending: bool,
+    /// Worded for the owner; never a prompt's or a tool's content.
+    pub detail: String,
+    /// When the record that set it was written.
+    pub updated_ms: i64,
+}

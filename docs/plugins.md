@@ -723,7 +723,11 @@ process before it accepts. Rust harnesses implement `ProviderPlugin` in
 [crates/provider](../crates/provider/src/lib.rs) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
 standard input, `install` installs its hooks and extension files (`vendetta install ID`
-runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures. Any other
+runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures. A harness whose
+agents' status is their transcript declares `transcript_status` and
+`open_transcript_prefix` and gives `status_records`: the worker sends it each agent's
+open transcript (`watch`), whole set each time and again after a restart, and the harness
+writes the agent's status from the transcript's tail at once, then as it grows. Any other
 language implements the calls of `Harness` in
 [crates/harness](../crates/harness/src/harness.rs);
 [the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.

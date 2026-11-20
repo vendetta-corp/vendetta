@@ -138,6 +138,11 @@ before = ["itest"]
 needs = "omp"
 
 [[test]]
+run = "python3 tests/transcript_status.py"
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks.rs", "src/agents/harness_link.rs", "crates/provider/src/served/**", "crates/provider/src/status.rs", "crates/provider-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/hostless_control.py"
 paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/provider*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["itest"]
@@ -715,7 +720,7 @@ before = ["debug"]
 
 [[test]]
 run = "python3 tests/plugin_supervision.py"
-paths = ["src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "src/agents/harness_plugins.rs", "src/agents/declared.rs", "crates/harness/**"]
+paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "crates/provider/src/served/watch.rs", "src/plugins.rs", "src/control/server.rs", "crates/protocol/**", "docs/plugins.md", "crates/chat-router/src/plugin.rs", "crates/chat-router/src/service.rs", "tests/plugin_supervision.py", "src/agents/harness_plugins.rs", "src/agents/declared.rs", "crates/harness/**"]
 before = ["itest", "harness-echo"]
 
 [[test]]
