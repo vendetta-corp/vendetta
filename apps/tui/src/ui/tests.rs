@@ -4203,7 +4203,10 @@ fn the_header_counts_each_harness_present_in_the_workers_order() {
 #[test]
 fn an_unlisted_provider_shows_its_id_and_the_generic_icon() {
     let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Nerd);
-    assert_eq!(icons.badge("newcode"), ("Agent".to_owned(), MUTED));
+    assert_eq!(
+        icons.badge("newcode"),
+        (icons.get(Icon::Agent).to_owned(), MUTED)
+    );
     assert_eq!(crate::harnesses::name("newcode"), "newcode");
     assert_eq!(crate::harnesses::name(""), "Agent");
     // A listed one shows its declared glyph, fallback, and colour.

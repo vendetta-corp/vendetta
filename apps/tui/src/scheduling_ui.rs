@@ -16,7 +16,6 @@ use std::{
     sync::mpsc,
     time::Instant,
 };
-use vendetta_protocol::Capability;
 use vendetta_protocol::rpc::schedules as rpc;
 use vendetta_schedule::{self as scheduling, Record, Run, Schedule};
 
@@ -1648,21 +1647,12 @@ impl crate::ui::Screen for Manager {
     }
 }
 
-/// The providers a schedule's target can name: a new agent any launchable
-/// one, the same agent each time a launchable one with transcripts, one
-/// conversation any harness.
+/// The providers a schedule's target can name, as the kit says for the
+/// apps; resuming one conversation is the kit's `session`.
 fn target_providers(mode: &str) -> Vec<String> {
-    crate::harnesses::with(|harnesses| {
-        harnesses
-            .iter()
-            .filter(|harness| match mode {
-                "new" => harness.launchable,
-                "reuse" => harness.launchable && harness.has(Capability::Transcripts),
-                _ => true,
-            })
-            .map(|harness| harness.id.to_string())
-            .collect()
-    })
+    let listed = crate::harnesses::with(serde_json::to_string).unwrap_or_default();
+    let target = if mode == "existing" { "session" } else { mode };
+    vendetta_kit::schedules::target_providers(&vendetta_kit::harnesses::read(&listed), target)
 }
 
 #[cfg(test)]

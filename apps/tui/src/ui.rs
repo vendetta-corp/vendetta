@@ -44,26 +44,10 @@ pub(crate) trait Badge {
 
 impl Badge for IconSet {
     fn badge(&self, provider: &str) -> (String, Color) {
-        // INTERIM until ui-common's icon API takes the declared icon.
-        let Some(harness) = crate::harnesses::get(provider) else {
-            return ("Agent".to_owned(), MUTED);
-        };
-        let nerd = self.get(Icon::Running) == "\u{f04b}";
-        let glyph = if nerd && !harness.icon.glyph.is_empty() {
-            harness.icon.glyph
-        } else {
-            harness.icon.fallback
-        };
-        let hex = harness.icon.color.trim_start_matches('#');
-        let channel = |at: usize| {
-            hex.get(at..at + 2)
-                .and_then(|c| u8::from_str_radix(c, 16).ok())
-        };
-        let color = match (channel(0), channel(2), channel(4)) {
-            (Some(red), Some(green), Some(blue)) => Color::Rgb(red, green, blue),
-            _ => MUTED,
-        };
-        (glyph, color)
+        let harness = crate::harnesses::get(provider);
+        let (glyph, vendetta_ui_common::icons::Rgb(red, green, blue)) =
+            self.harness(harness.as_ref());
+        (glyph.to_owned(), Color::Rgb(red, green, blue))
     }
 }
 
