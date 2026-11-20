@@ -124,8 +124,8 @@ while True:
 
         wait_for(lambda: all(f'{provider}-task' in screen() for provider in providers), 'provider titles missing from chooser')
         print('Rendered chooser:\n' + screen())
-        # Default agents -> codex -> omp -> claude -> opencode -> gemini -> aider.
-        for provider in providers:
+        # Built-in harnesses first, then plugins in the order they are shipped.
+        for provider in ('omp', 'claude', 'opencode', 'gemini', 'aider', 'codex'):
             tmux('send-keys', '-t', chooser, 'c')
             wait_for(lambda: f'{provider}-task' in screen() and all(f'{other}-task' not in screen() for other in providers if other != provider), f'{provider} filter leaked tree/history entries')
         print('PASS provider filter cycle in rendered tree and history')

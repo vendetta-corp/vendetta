@@ -913,7 +913,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             subprocess.run(
                 [str(BINARY), "--socket", socket, "--config", str(worker_config), "schedule", "add",
                  "--id", f"header-cron-{index}", "--cron", "0 0 29 2 *",
-                 "--provider", "codex", "--new", "--cwd", str(workdir),
+                 "--provider", "omp", "--new", "--cwd", str(workdir),
                  "--tmux-session", project, "--prompt", "Owned header fixture; never dispatch"],
                 env={**ENV, "XDG_STATE_HOME": str(Path(temp) / "state")},
                 capture_output=True, text=True, check=True)
