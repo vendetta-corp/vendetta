@@ -526,6 +526,7 @@ pub(crate) mod tests {
                 id: "claude-opus-5-5".into(),
                 name: "Opus 5.5".into(),
                 provider: None,
+                provider_name: None,
                 effort: Some("high".into()),
                 detail: Some("thinking summarized".into()),
             })
@@ -691,6 +692,7 @@ pub(crate) mod tests {
                 id: "gpt-6-astra".into(),
                 name: "gpt-6-astra".into(),
                 provider: Some("openai".into()),
+                provider_name: Some("OpenAI".into()),
                 effort: Some("xhigh".into()),
                 detail: Some("detailed reasoning summaries, plan mode".into()),
             })
@@ -813,6 +815,7 @@ pub(crate) mod tests {
                 id: "claude-opus-5-5".into(),
                 name: "Opus 5.5".into(),
                 provider: Some("anthropic".into()),
+                provider_name: Some("Claude".into()),
                 effort: Some("high".into()),
                 detail: Some("priority tier".into()),
             })

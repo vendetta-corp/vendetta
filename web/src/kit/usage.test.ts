@@ -154,8 +154,14 @@ describe("usage parsing", () => {
     expect(omp.session?.costUsd).toBe(1.23);
     expect(omp.session?.reasoning).toBeUndefined();
     expect(omp.credits).toBeUndefined();
-    // Named by the harness whose usage it is, not the model's vendor.
+    // Without the vendor's name, the harness whose usage it is.
     expect(modelProvider(omp)).toBe("OMP");
+    const served = parseAgentInfo({
+      provider: "omp",
+      model: { id: "claude-sonnet-5", name: "Sonnet 5", provider: "anthropic", provider_name: "Claude" },
+    })!;
+    // The model's vendor as the harness names it.
+    expect(modelProvider(served)).toBe("Claude");
 
     const unlimited = parseAgentInfo({ provider: "codex", supported: true, limits: [], credits: { unlimited: true, balance: null } })!;
     expect(unlimited.credits).toEqual({ balance: undefined, unlimited: true });

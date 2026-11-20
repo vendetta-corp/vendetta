@@ -80,7 +80,7 @@ impl UsageRecords for Usage {
     fn info(&self, complete: bool, _: &Path) -> Info {
         let model = self.model.as_deref().map(|id| {
             let mut model = Model::new(id);
-            model.provider = self.provider.clone();
+            model.served_by(self.provider.clone());
             model.effort = self.effort.clone();
             let mut detail = Vec::new();
             match self.summary.as_deref() {

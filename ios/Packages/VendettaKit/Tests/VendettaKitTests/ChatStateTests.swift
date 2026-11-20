@@ -586,6 +586,10 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(vendor.providerName, "Claude")
         let unknown = try frame(#"{"provider":"zeta"}"#).decode(AgentInfo.self)
         XCTAssertEqual(unknown.providerName, "zeta")
+        XCTAssertEqual(unknown.modelProviderName, "zeta")
+        let served = try frame(#"{"provider":"opencode","model":{"id":"m","name":"M","provider":"anthropic","provider_name":"Claude"}}"#).decode(AgentInfo.self)
+        XCTAssertEqual(served.providerName, "OpenCode")
+        XCTAssertEqual(served.modelProviderName, "Claude")
     }
 
     private func harnesses(_ names: KeyValuePairs<String, String>) -> [WireHarness] {

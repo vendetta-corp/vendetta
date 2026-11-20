@@ -10,6 +10,8 @@ export interface AgentModel {
   name: string;
   /** Who serves the model, when the harness serves several. */
   provider?: string;
+  /** That vendor as people write it. */
+  providerName?: string;
   effort?: string;
   detail?: string;
 }
@@ -75,7 +77,14 @@ function parseModel(value: unknown): AgentModel | undefined {
   const id = text(m.id);
   const name = text(m.name);
   if (!id && !name) return undefined;
-  return { id: id ?? "", name: name ?? "", provider: text(m.provider), effort: text(m.effort), detail: text(m.detail) };
+  return {
+    id: id ?? "",
+    name: name ?? "",
+    provider: text(m.provider),
+    providerName: text(m.provider_name),
+    effort: text(m.effort),
+    detail: text(m.detail),
+  };
 }
 
 function parseContext(value: unknown): ContextUse | undefined {
@@ -206,9 +215,10 @@ export function providerName(provider: string): string {
   return kit.wordsProviderName(knownHarnesses(), provider.trim());
 }
 
-/** The declared name of the harness whose usage it is. */
+/** Who serves the model, as the harness names its vendor; else the
+ * declared name of the harness whose usage it is. */
 export function modelProvider(info: AgentInfo): string {
-  return providerName(info.provider);
+  return info.model?.providerName ?? providerName(info.provider);
 }
 
 /** A limit in a few letters, by its window: "5h", "wk", "day". */
