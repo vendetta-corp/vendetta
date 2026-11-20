@@ -66,9 +66,7 @@ Web client changes run `bun run check`, `bun run test`, and `bun run e2e` in `we
 each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknown` target and
 `wasm-bindgen` at the version `crates/kit/Cargo.toml` pins (binaryen's `wasm-opt` shrinks it
 when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
-endpoint with system Chrome; the layout checks also run in WebKit, in Playwright's image for
-the installed version through Podman or Docker (`web/scripts/webkit-server.sh`, a browser
-server on `E2E_WEBKIT_PORT`, 8796), or `E2E_WEBKIT=local` for a WebKit installed here. `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
+endpoint with system Chrome, and WebKit in Playwright's image (`web/scripts/webkit-server.sh`). `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
 machine does, to bring out timing flakes.
 iOS changes run `ios/scripts/kit-test.sh` on Linux, which builds the kit's Linux library and runs
 VendettaKit's `swift test` with the swift.org toolchain in `~/.local/share/swift-toolchains`
