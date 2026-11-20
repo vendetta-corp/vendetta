@@ -41,6 +41,8 @@ pub struct Model {
     pub name: String,
     /// Who serves the model, when the harness serves several.
     pub provider: Option<String>,
+    /// That vendor as people write it, which apps show for the model.
+    pub provider_name: Option<String>,
     pub effort: Option<String>,
     pub detail: Option<String>,
 }
@@ -51,8 +53,33 @@ impl Model {
             id: id.to_owned(),
             name: model_name(id),
             provider: None,
+            provider_name: None,
             effort: None,
             detail: None,
+        }
+    }
+}
+
+impl Model {
+    /// The model is served by `vendor`, as the harness's records name it.
+    pub fn served_by(&mut self, vendor: Option<String>) {
+        self.provider_name = vendor.as_deref().map(vendor_name);
+        self.provider = vendor;
+    }
+}
+
+/// A model vendor as people write it: Anthropic's models are Claude, Google's
+/// Gemini; others as they spell themselves, else capitalized.
+pub fn vendor_name(vendor: &str) -> String {
+    match vendor.to_lowercase().as_str() {
+        "anthropic" | "claude" => "Claude".into(),
+        "openai" | "openai-codex" => "OpenAI".into(),
+        "google" | "gemini" => "Gemini".into(),
+        _ => {
+            let mut chars = vendor.chars();
+            chars.next().map_or_else(String::new, |first| {
+                first.to_uppercase().chain(chars).collect()
+            })
         }
     }
 }
@@ -240,6 +267,20 @@ pub fn model_name(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vendors_read_as_people_write_them() {
+        let mut model = Model::new("claude-opus-5-5");
+        model.served_by(Some("anthropic".into()));
+        assert_eq!(model.provider.as_deref(), Some("anthropic"));
+        assert_eq!(model.provider_name.as_deref(), Some("Claude"));
+        model.served_by(None);
+        assert_eq!(model.provider_name, None);
+        assert_eq!(vendor_name("openai-codex"), "OpenAI");
+        assert_eq!(vendor_name("google"), "Gemini");
+        assert_eq!(vendor_name("openrouter"), "Openrouter");
+        assert_eq!(vendor_name(""), "");
+    }
 
     #[test]
     fn claude_ids_get_their_names_and_others_stay_as_given() {

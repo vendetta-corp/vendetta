@@ -511,8 +511,15 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
         public var id: String?
         public var name: String?
         public var provider: String?
+        /// Who serves the model, as the harness names its vendor.
+        public var providerName: String?
         public var effort: String?
         public var detail: String?
+
+        enum CodingKeys: String, CodingKey {
+            case id, name, provider, effort, detail
+            case providerName = "provider_name"
+        }
     }
 
     public struct Context: Decodable, Equatable, Sendable {
@@ -591,6 +598,12 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
     /// The declared name of the harness whose usage it is.
     public var providerName: String {
         wordsProviderName(harnesses: KnownHarnesses.json, provider: provider ?? "")
+    }
+
+    /// Who serves the model, as the harness names its vendor; else the
+    /// harness's name.
+    public var modelProviderName: String {
+        model?.providerName ?? providerName
     }
 
     /// A count of tokens as 950, 12.3k, or 4.5M.

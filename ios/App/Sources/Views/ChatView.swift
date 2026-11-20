@@ -2258,7 +2258,7 @@ struct AgentInfoSheet: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Quiet.ink)
                 HStack(spacing: 6) {
-                    TagLabel(info.providerName, provider: info.provider ?? "")
+                    TagLabel(info.modelProviderName, provider: info.provider ?? "")
                     if let effort = info.model?.effort { TagLabel("\(effort) effort") }
                 }
                 if let detail = info.model?.detail {
