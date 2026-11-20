@@ -275,7 +275,11 @@ for path in {paths!r}:
         member = next(a for a in own if a['process_key'] != mine['process_key'])
         owner.call('assign_agents', {'manager': lead['conversation_key'],
                                      'members': [member['conversation_key']]})
-        at_ana = {a['shared']['key']: a['conversation_key'] for a in shared_agents(ana)}
+        # Ana's listing follows the owner's: wait until it names both conversations.
+        def at_ana_named():
+            keyed = {a['shared']['key']: a['conversation_key'] for a in shared_agents(ana)}
+            return {lead['conversation_key'], member['conversation_key']} <= set(keyed) and keyed
+        at_ana = wait(at_ana_named, 'both conversations in ana\'s shared listing', timeout=30)
 
         def ana_team():
             teams = ana.call('teams')
