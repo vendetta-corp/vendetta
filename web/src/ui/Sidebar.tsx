@@ -7,7 +7,7 @@ import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
-import { type HistoryEntry, arrange, historyMatches, shownEntry } from "../kit/support";
+import { type HistoryEntry, arrange, entryProject, historyMatches, shownEntry } from "../kit/support";
 import { type FileNeed, type ProjectSummary, COUNTED_STATES, countsLabel, fileNeedSpoken, fileNeedTag, matchingProjects, projectSummaries } from "../kit/projects";
 import { countIn, overdue } from "../kit/tasks";
 import { between, foldTeams, inTeams } from "../kit/teams";
@@ -522,7 +522,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
   const live = foldTeams(chat.keepRows(rows, (t) => t.state !== "exited"), filtering ? [] : s.foldedTeams);
   const exited = foldTeams(chat.keepRows(rows, (t) => t.state === "exited"), filtering ? [] : s.foldedTeams);
   // Exited conversations of this project without a chat here, ready to resume.
-  const resumable = (s.history ?? []).filter((e) => e.exited && e.project === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
+  const resumable = (s.history ?? []).filter((e) => e.exited && entryProject(e) === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
   const row =
     (teams: typeof live.teams) =>
     ({ topic, depth, above }: chat.TreeRow) => (

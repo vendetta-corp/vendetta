@@ -182,3 +182,42 @@ describe("the Master's project", () => {
     expect(projectSummaries(state, home, [entry("h-old", "master", "exited", 100)]).map((p) => p.name)).toEqual(["pinebox"]);
   });
 });
+
+describe("a project shared with this person", () => {
+  // Georgi shares acme-web with Vasil: one chat live, one exited, and an older conversation only history has.
+  const [state] = chat.apply(chat.emptyState(), {
+    type: "snapshot",
+    epoch: "e1",
+    seq: 1,
+    device: "d1",
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
+    groups: [{ id: "g-acme-web", name: "acme-web", shared_by: "Georgi" }],
+    topics: [
+      topic("live", "running", "g-acme-web", { shared: { by: "Georgi", state: "linked" }, created_ms: 20 }),
+      topic("done", "exited", "g-acme-web", { shared: { by: "Georgi", state: "linked" }, created_ms: 10 }),
+    ],
+    messages: [],
+    root_read: "0",
+    queues: [],
+  });
+  const shared = (e: HistoryEntry): HistoryEntry => ({ ...e, shared: { by: "Georgi", state: "linked" } });
+  const history = [shared(entry("h-done", "acme-web", "exited", 900, "done")), shared(entry("h-old", "acme-web", "exited", 100))];
+
+  it("is one project, its history's exited conversations counted there", () => {
+    const withShare = { ...state, shares: { given: [], received: [{ id: "r1", project: "acme-web", group: "g-acme-web", by: "Georgi", person: "georgi", state: "linked" as const }] } };
+    const home = chat.withProjects(chat.tree(withShare, "", true), withShare, []);
+    const summaries = projectSummaries(withShare, home, history);
+    expect(summaries.map((p) => p.name)).toEqual(["acme-web · Georgi"]);
+    expect(summaries[0].counts).toEqual({ running: 1 });
+    expect(summaries[0].exited).toBe(2);
+  });
+
+  it("stays apart from this person's own project of the same name", () => {
+    const own = [...history, entry("h-mine", "acme-web", "exited", 500)];
+    const summaries = projectSummaries(state, chat.tree(state, "", true), own);
+    expect(summaries.map((p) => [p.name, p.exited])).toEqual([
+      ["acme-web · Georgi", 2],
+      ["acme-web", 1],
+    ]);
+  });
+});

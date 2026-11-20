@@ -229,6 +229,24 @@ test.describe("a project shared before any agent ran in it", () => {
   });
 });
 
+test.describe("a project shared with this person", () => {
+  test("is one project in the projects view, its exited conversations history alone lists counted there", async ({ page }) => {
+    await open(page);
+    await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Projects" }).click();
+    const names = page.locator(".sidebar .project-row .row__title");
+    await expect(names.filter({ hasText: /^trip · Boris$/ })).toHaveCount(1);
+    // History loaded: this person's own recipes, only history knows, stays apart from Ana's.
+    await expect(names.filter({ hasText: /^recipes$/ })).toHaveCount(1);
+    await expect(names.filter({ hasText: /^recipes · Ana$/ })).toHaveCount(1);
+    await expect(names.filter({ hasText: /^trip$/ })).toHaveCount(0);
+    const trip = page.locator(".sidebar .project-row").filter({ has: page.locator(".row__title", { hasText: /^trip · Boris$/ }) });
+    await expect(trip.locator(".state-counts").first()).toHaveAttribute("aria-label", /1 exited$/);
+    // Entered, its exited conversation is there to resume.
+    await trip.locator(".row__link").click();
+    await expect(page.locator(".sidebar").getByText("Book the hostel")).toBeVisible();
+  });
+});
+
 test.describe("a container project never finished", () => {
   test("reads not finished, and Finish creating makes its machine", async ({ page }) => {
     await open(page, "#/project/half-made");
