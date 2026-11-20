@@ -101,9 +101,10 @@ impl<'de> Deserialize<'de> for Settings {
         let configuration = Configuration::deserialize(deserializer)?;
         let mut settings = Self::default();
         let provider = |name: &str| {
-            crate::agents::providers::registry::get(name)
-                .map(|harness| harness.id().clone())
-                .ok_or_else(|| D::Error::custom(format!("unknown harness {name:?} in [harnesses]")))
+            // A harness a plugin serves is configured before it declares
+            // itself; `validate` checks each once the worker knows them.
+            vendetta_protocol::ProviderId::new(name)
+                .map_err(|_| D::Error::custom(format!("unknown harness {name:?} in [harnesses]")))
         };
         if let Some(default) = configuration.default {
             settings.default = Some(provider(&default)?);
@@ -173,7 +174,7 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
     }
     for (provider, harness) in &settings.harnesses {
         if registry::get(provider.as_str()).is_some() {
-            check(&*provider, &harness.team)
+            check(provider, &harness.team)
                 .map_err(|error| anyhow::anyhow!("harnesses.{provider}.team: {error}"))?;
         }
     }
