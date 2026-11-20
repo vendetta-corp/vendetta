@@ -82,8 +82,9 @@ def main():
                          if a['provider'] == 'claude' and a['state'] == state), None)
 
         found = wait(agent, f'Claude never became ready for Vendetta:\n{screen()}', timeout=90)
-        options = {p['provider']: p for p in call('launch_options')['providers']}
-        assert options['claude']['live'] is True and options['codex']['live'] is False, options
+        harnesses = {h['id']: h for h in call('harnesses')['harnesses']}
+        assert 'changes_model_live' in harnesses['claude']['capabilities'], harnesses
+        assert 'changes_model_live' not in harnesses['codex']['capabilities'], harnesses
 
         def shown():
             model = call('agent_info', {'id': found['id']})['model'] or {}

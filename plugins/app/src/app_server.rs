@@ -27,7 +27,10 @@ use tungstenite::{
 };
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
-use self::{agents::*, handle::*, projections::*, schedule::*, serve::*, session::*, watchers::*};
+use self::{
+    agents::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*, session::*,
+    watchers::*,
+};
 
 pub(crate) const PATH: &str = "/v1";
 const MAX_CONNECTIONS: usize = 8;
@@ -260,6 +263,8 @@ pub(crate) fn start(
     sharing::watch(shared.clone())?;
     #[cfg(not(test))]
     ui::watch(shared.clone())?;
+    #[cfg(not(test))]
+    watch_harnesses(shared.clone())?;
     watch_voice(shared.clone())?;
     watch_tasks(shared.clone())?;
     if options.teams {
@@ -280,6 +285,7 @@ impl Shared {
 
 mod agents;
 mod handle;
+mod harnesses;
 mod notes;
 mod projections;
 mod schedule;

@@ -268,19 +268,16 @@ pub(crate) fn launchable(name: Option<&str>) -> Result<Provider> {
 }
 
 /// What a creating client offers: the default provider, and each launchable
-/// provider's suggested models, efforts, and what its manager's agents use.
+/// provider's suggested models and what its manager's agents use.
 pub(crate) fn options() -> serde_json::Value {
     let settings = settings();
     let providers: Vec<_> = LAUNCHABLE
         .into_iter()
         .filter_map(|provider| {
             let harness = settings.harness(provider).ok()?;
-            let plugin = registry::plugin(provider);
             Some(serde_json::json!({
                 "provider": provider.as_str(),
                 "models": harness.offered(provider),
-                "efforts": plugin.efforts(),
-                "live": plugin.capabilities().changes_model_live,
                 "team": {"model": harness.team.model, "effort": harness.team.effort},
             }))
         })

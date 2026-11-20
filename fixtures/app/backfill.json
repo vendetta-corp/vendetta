@@ -54,6 +54,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [],
       "queues": [],
       "root_read": "0",

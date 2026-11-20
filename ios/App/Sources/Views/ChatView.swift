@@ -2293,7 +2293,7 @@ struct AgentInfoSheet: View {
 
     /// Menus that move the running agent to another model or effort, each
     /// showing what it runs on now; a running turn finishes first.
-    private func switcher(_ info: AgentInfo, _ choices: WireLaunchProvider) -> some View {
+    private func switcher(_ info: AgentInfo, _ choices: LaunchChoices) -> some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return layout {

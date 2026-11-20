@@ -419,7 +419,9 @@ def main():
 
             # Model and effort: what the owner configured for teams, unless named.
             omp = next(p for p in rpc.call('launch_options')['providers'] if p['provider'] == 'omp')
-            assert omp['team'] == {'model': None, 'effort': 'high'} and 'max' in omp['efforts'], omp
+            assert omp['team'] == {'model': None, 'effort': 'high'}, omp
+            harness = next(h for h in rpc.call('harnesses')['harnesses'] if h['id'] == 'omp')
+            assert 'max' in harness['efforts'], harness
             chosen = run_as_manager('create', '--provider', 'omp', '--project', 'work',
                                     '--cwd', str(workdir), '--effort', 'low', '--model', 'fixture-model')
             spare = wait_for(lambda: next((agent for agent in agents().values()

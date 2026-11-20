@@ -197,29 +197,72 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
     }
 }
 
+/// One launchable provider's choices: its suggested models and what agents a
+/// manager creates run with, from `agents options`, and from its harness its
+/// efforts, lowest first, and whether a running agent of it takes another
+/// model and effort (`live`).
+public struct LaunchChoices: Equatable, Sendable {
+    public var provider: String
+    public var models: [String]
+    public var efforts: [String]
+    public var live: Bool
+    public var team: WireLaunchChoice
+
+    public init(provider: String, models: [String], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice) {
+        self.provider = provider
+        self.models = models
+        self.efforts = efforts
+        self.live = live
+        self.team = team
+    }
+
+    /// As `harnesses` say of it; a provider no harness has takes no effort.
+    public func with(harnesses: [WireHarness]) -> LaunchChoices {
+        let harness = harnesses.first { $0.id == provider }
+        var choices = self
+        choices.efforts = harness?.efforts ?? []
+        choices.live = harness?.capabilities.contains("changes_model_live") == true
+        return choices
+    }
+}
+
+/// The harnesses a snapshot, welcome, or `harnesses` event lists, leaving out
+/// any it cannot read.
+public func harnesses(_ value: JSON) -> [WireHarness] {
+    value.array?.compactMap { try? $0.decode(WireHarness.self) } ?? []
+}
+
 /// What a new agent can run with, as `agents options` lists it.
 public struct LaunchOptions: Equatable, Sendable {
     /// The provider a new agent gets when none is chosen.
     public var defaultProvider: String
-    /// Each launchable provider's suggested models, its efforts lowest first,
-    /// and what agents a manager creates run with.
-    public var providers: [WireLaunchProvider]
+    /// Each launchable provider's choices.
+    public var providers: [LaunchChoices]
     /// How long an ephemeral conversation stays idle before it goes.
     public var ephemeralAfterMs: Int64
 
-    public init(defaultProvider: String, providers: [WireLaunchProvider], ephemeralAfterMs: Int64 = 30 * 60_000) {
+    public init(defaultProvider: String, providers: [LaunchChoices], ephemeralAfterMs: Int64 = 30 * 60_000) {
         self.defaultProvider = defaultProvider
         self.providers = providers
         self.ephemeralAfterMs = ephemeralAfterMs
     }
 
-    public init?(_ value: JSON) {
+    public init?(_ value: JSON, harnesses: [WireHarness] = []) {
         guard let wire = try? value.decode(WireLaunchOptions.self) else { return nil }
-        self.init(defaultProvider: wire.default_provider, providers: wire.providers, ephemeralAfterMs: wire.ephemeral_after_ms)
+        let providers = wire.providers.map { LaunchChoices(provider: $0.provider, models: $0.models, team: $0.team) }
+        self.init(defaultProvider: wire.default_provider, providers: providers, ephemeralAfterMs: wire.ephemeral_after_ms)
+        self = with(harnesses: harnesses)
+    }
+
+    /// Each provider's choices as `harnesses` now say.
+    public func with(harnesses: [WireHarness]) -> LaunchOptions {
+        var options = self
+        options.providers = providers.map { $0.with(harnesses: harnesses) }
+        return options
     }
 
     /// A provider's choices; the empty provider is the default one.
-    public func choices(for provider: String) -> WireLaunchProvider? {
+    public func choices(for provider: String) -> LaunchChoices? {
         let name = provider.isEmpty ? defaultProvider : provider
         return providers.first { $0.provider == name }
     }
@@ -238,7 +281,7 @@ public struct LaunchPick: Equatable, Sendable {
     /// What still applies after the provider changes from `old` to `new`:
     /// everything for the same provider, else a model the new one suggests
     /// and an effort it takes.
-    public func kept(from old: WireLaunchProvider?, to new: WireLaunchProvider?) -> LaunchPick {
+    public func kept(from old: LaunchChoices?, to new: LaunchChoices?) -> LaunchPick {
         if let old, let new, old.provider == new.provider { return self }
         return LaunchPick(
             model: model.flatMap { new?.models.contains($0) == true ? $0 : nil },
@@ -281,7 +324,7 @@ public enum AgentChoice {
     /// Whether the chat's agent takes a change: it runs here, not on a
     /// machine or another person's share, and its provider changes model and
     /// effort live.
-    public static func offered(_ topic: Topic?, _ choices: WireLaunchProvider?) -> Bool {
+    public static func offered(_ topic: Topic?, _ choices: LaunchChoices?) -> Bool {
         guard let topic, topic.state != .exited, topic.shared == nil, topic.machine == nil else { return false }
         return choices?.live == true
     }

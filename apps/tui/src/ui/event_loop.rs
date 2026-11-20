@@ -60,6 +60,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             vendetta_protocol::Topic::Agents,
                             vendetta_protocol::Topic::History,
                             vendetta_protocol::Topic::ProjectFiles,
+                            vendetta_protocol::Topic::Harnesses,
                             vendetta_protocol::Topic::Resync,
                         ],
                     )?);

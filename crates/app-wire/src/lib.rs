@@ -1929,6 +1929,49 @@ pub struct Features {
     pub live_activities: bool,
 }
 
+/// An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+/// harness has shows as itself with the generic agent icon.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Harness {
+    pub id: String,
+    /// The one label every surface shows.
+    pub name: String,
+    /// Absent when it has none: the generic agent icon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<HarnessLogo>,
+    /// What it can do (docs/protocol.md, "Harnesses"); clients ignore ones
+    /// they do not know.
+    pub capabilities: Vec<String>,
+    /// The efforts a launch takes, lowest first; empty for none.
+    pub efforts: Vec<String>,
+    /// New agents can run it.
+    pub launchable: bool,
+    /// Its harness is up.
+    pub running: bool,
+}
+
+/// A harness's logo: blob IDs `fetch` returns, each named by its content, so
+/// a client caches by ID. The SVG for browsers, a 96×96 PNG of it for the
+/// rest; the dark variants for dark backgrounds, when the brand has them.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HarnessLogo {
+    pub svg: String,
+    pub png: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub svg_dark: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub png_dark: Option<String>,
+}
+
+/// The `harnesses` event: the whole list, replacing the last.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Harnesses {
+    pub harnesses: Vec<Harness>,
+}
+
 /// The full state, sent when a device cannot resume from its cursor.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1937,6 +1980,9 @@ pub struct Snapshot {
     pub seq: Seq,
     pub device: String,
     pub features: Features,
+    /// Every harness, in the server's order.
+    #[serde(default)]
+    pub harnesses: Vec<Harness>,
     pub groups: Vec<Group>,
     pub topics: Vec<Topic>,
     pub messages: Vec<Message>,
@@ -1997,6 +2043,8 @@ pub struct Welcome {
     pub seq: Seq,
     pub device: String,
     pub features: Features,
+    #[serde(default)]
+    pub harnesses: Vec<Harness>,
 }
 
 /// A conversation from Vendetta's activity history.
@@ -2054,18 +2102,14 @@ pub struct LaunchChoice {
 }
 
 /// What a new agent of one provider can run with: suggested models (any
-/// other may be typed), its efforts lowest first (none for OpenCode), and
-/// what the agents a manager creates run with unless it names its own.
-/// `live`: a running agent of it takes another model and effort
-/// (`agents set_choice`).
+/// other may be typed), and what the agents a manager creates run with
+/// unless it names its own. Its efforts, and whether a running agent of it
+/// takes another model and effort (`changes_model_live`), are its [`Harness`]'s.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchProvider {
     pub provider: String,
     pub models: Vec<String>,
-    pub efforts: Vec<String>,
-    #[serde(default)]
-    pub live: bool,
     pub team: LaunchChoice,
 }
 

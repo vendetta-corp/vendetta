@@ -89,6 +89,7 @@ fn snapshot(epoch: &str, seq: u64, topics: Vec<wire::Topic>, messages: Vec<Messa
             seq,
             device: "d1".into(),
             features: Features::default(),
+            harnesses: Vec::new(),
             groups: vec![Group {
                 id: "g1".into(),
                 name: "vendetta".into(),
@@ -943,6 +944,7 @@ fn catch_up() -> Value {
                 seq: 17,
                 device: "d1".into(),
                 features: Features::default(),
+                harnesses: Vec::new(),
             },
         ),
         batch(&missed, 17, &HashMap::new()),
@@ -1116,6 +1118,7 @@ fn progress_catch_up() -> Value {
                 seq: 14,
                 device: "d1".into(),
                 features: Features::default(),
+                harnesses: Vec::new(),
             },
         ),
         batch(&missed, 14, &copies),

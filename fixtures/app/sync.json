@@ -81,6 +81,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "format": "plain",

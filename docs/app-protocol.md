@@ -48,10 +48,10 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
-own row stands for it; absent without a Master), `groups`, `topics`, each chat's
+own row stands for it; absent without a Master), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
 absent when none has one); `welcome` carries the same `epoch`,
-`seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
+`seq`, `device`, `features`, and `harnesses`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -1090,13 +1090,30 @@ without calling the service again. With `narration_rewrite: true`, a small
 model first rewrites the text for listening as it streams, so clients send the
 reply whole, Markdown included.
 
+### Harnesses
+
+`snapshot` and `welcome` carry `harnesses`, and a `harnesses {harnesses}` event replaces
+the list when it changes: each `{id, name, logo?, capabilities, efforts, launchable,
+running}`, as the worker's [`harnesses`](protocol.md#harnesses) says. Apps name no
+harness themselves: they show `name`, and for an id no harness has (a topic, history
+entry, or schedule of one since removed), the id itself with their generic agent icon,
+as for a harness with no `logo`. `logo` holds blob IDs `fetch` returns, `svg` and `png`
+(96×96), with `svg_dark` and `png_dark` for dark backgrounds when the brand has them;
+an ID names its content, so it is the cache key. Browsers draw the SVG as an image from a
+blob URL, never inline; the iOS app draws the PNG. What the apps offer follows the
+capabilities: the harnesses a new agent can run are the `launchable` ones; a schedule's
+new conversation takes a `launchable` one, its reused conversation one with `transcripts`
+too, and an exact session any; project machines run those with `machines`; the usage
+strip shows those with `usage_limits`.
+
 ### Agents
 
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
 replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
 as the chooser ranks them), `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models, efforts, live, team:{model?, effort?}}]}`:
-what `create` may take, `live` when a running agent of that provider takes `set_choice`), `history` (`list_history`,
+`{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}]}`:
+what `create` may take; its efforts are the [harness](#harnesses)'s, and a running agent of one
+with `changes_model_live` takes `set_choice`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`), `create` (an optional

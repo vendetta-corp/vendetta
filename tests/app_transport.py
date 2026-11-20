@@ -225,11 +225,10 @@ def delete_history(client, env, root, binary):
     assert options['ok'], options
     claude = next(p for p in options['value']['providers'] if p['provider'] == 'claude')
     assert claude['models'] == ['opus', 'fable', 'sonnet', 'haiku', 'claude-extra'], claude
-    assert claude['efforts'][-1] == 'max', claude
+    assert 'efforts' not in claude and 'live' not in claude, claude
     codex = next(p for p in options['value']['providers'] if p['provider'] == 'codex')
     assert codex['models'] == ['gpt-a', 'gpt-b'], codex
-    assert next(p for p in options['value']['providers'] if p['provider'] == 'opencode')['efforts'] == []
-    print('PASS agents options lists each provider\'s models and efforts')
+    print('PASS agents options lists each provider\'s models')
 
     project = root / 'delete-project'
     (project / '.git').mkdir(parents=True)
@@ -658,6 +657,32 @@ def stop_agent(agents, client, seen, chat, pid):
     print('PASS history lists the stopped agent as ended')
 
 
+def harnesses(client, first):
+    """The snapshot's or welcome's harnesses, or the event that follows once the
+    plugin has read them; their logos come through fetch as SVG and PNG."""
+    listed = first.get('harnesses') or \
+        client.until(lambda f: f['type'] == 'harnesses', 'harnesses event')['harnesses']
+    by_id = {harness['id']: harness for harness in listed}
+    assert list(by_id) == ['codex', 'omp', 'claude', 'opencode', 'gemini', 'aider'], list(by_id)
+    claude = by_id['claude']
+    assert claude['name'] == 'Claude' and claude['launchable'] and claude['running'], claude
+    assert claude['efforts'][-1] == 'max' and by_id['opencode']['efforts'] == [], listed
+    assert 'changes_model_live' in claude['capabilities'], claude
+    assert 'changes_model_live' not in by_id['codex']['capabilities'], by_id['codex']
+    assert not by_id['gemini']['launchable'], by_id['gemini']
+    logo = by_id['codex']['logo']
+    for blob, mime, lead in ((logo['png'], 'image/png', b'\x89PNG'), (logo['svg_dark'], 'image/svg+xml', b'<svg')):
+        client.send({'type': 'fetch', 'blob': blob, 'request': blob})
+        fetched = client.until(lambda f: f['type'] in ('blob', 'error') and blob in (f.get('blob'), f.get('id')),
+                               'logo')
+        assert fetched['type'] == 'blob' and fetched['mime'] == mime, fetched
+        assert base64.b64decode(fetched['data']).startswith(lead), fetched['data'][:40]
+    client.send({'type': 'fetch', 'blob': logo['png'].replace('codex', 'nobody'), 'request': 'missing logo'})
+    assert client.until(lambda f: f['type'] == 'error' and f.get('id') == 'missing logo',
+                        'missing logo refused')
+    print('PASS devices get the harnesses, their efforts and capabilities, and their logos')
+
+
 def owner_media(client, port):
     """An owner photo is kept under its content hash; a media URL streams its
     byte ranges on one keep-alive connection without headers or cookies."""
@@ -835,7 +860,9 @@ def main():
             client = Client(port)
             client.send({'type': 'hello', 'token': token, 'epoch': snapshot['epoch'],
                          'cursor': str(snapshot['seq'])})
-            assert client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume')['type'] == 'welcome'
+            welcome = client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume')
+            assert welcome['type'] == 'welcome', welcome
+            harnesses(client, welcome)
             client.send({'type': 'send', 'client_id': 'smoke-1', 'topic': None, 'text': '/agents'})
             frames = []
             client.until(lambda f: frames.append(f) or f['type'] == 'delivered', 'router consumed the input')

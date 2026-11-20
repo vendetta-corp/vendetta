@@ -49,6 +49,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "format": "plain",
@@ -111,6 +112,7 @@
         "transcription": false,
         "voice_max_seconds": 0
       },
+      "harnesses": [],
       "seq": 14,
       "type": "welcome"
     },
