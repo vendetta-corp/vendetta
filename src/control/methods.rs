@@ -3571,6 +3571,28 @@ fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
     (agent.state, agent.question_pending, false)
 }
 
+/// `idle_state` as a listing shows it, before the worker reads the Mod's
+/// records: idle or waiting with no question, or unknown because its Mod
+/// stopped reporting, which `idle_agent_status` judges by the state it last
+/// knew.
+pub(crate) fn listed_quiet(agent: &Value) -> bool {
+    agent["question_pending"] != true
+        && match agent["state"].as_str() {
+            Some("idle" | "input") => true,
+            Some("unknown") => agent["bridge_stale_ms"].is_i64(),
+            _ => false,
+        }
+}
+
+/// A stale Mod's last known state stops an agent only once it has been
+/// stale longer than the idle timeout; any other agent passes.
+pub(crate) fn stale_long_enough(agent: &Value, timeout_ms: i64, now_ms: i64) -> bool {
+    agent["state"] != "unknown"
+        || agent["bridge_stale_ms"]
+            .as_i64()
+            .is_some_and(|at| now_ms.saturating_sub(at) >= timeout_ms)
+}
+
 fn idle_bookkeeping(provider: Provider) -> bool {
     crate::agents::providers::registry::plugin(provider)
         .capabilities()

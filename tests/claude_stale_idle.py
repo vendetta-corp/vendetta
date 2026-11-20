@@ -8,7 +8,9 @@ installed, and a synthetic loopback model. The idle agent's Mod is rewritten int
 one that never reports, as a Mod whose timers Claude ended; the agent reads
 unknown with `bridge_stale_ms`, `idle_agent_status` finds it safely idle, text
 typed into its prompt and not sent makes it ineligible until cleared, and
-`close_idle_agent` stops exactly that process.
+`close_idle_agent` stops exactly that process. Then a Claude a trusted
+vendetta.toml declares with an `idle_timeout`, its Mod quieted the same way, is
+stopped by the project file's reconciler and shows as idle-stopped.
 """
 import json
 import os
@@ -19,7 +21,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
+from machines import RELAY, Owner  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 
@@ -127,12 +131,89 @@ def main():
         assert stopped.get('terminated') is True, stopped
         wait(lambda: not os.path.exists(f'/proc/{pid}'), 'The stopped Claude is still running', timeout=15)
         print('PASS cleared, the stop goes through and ends exactly that Claude')
+        rpc.close()
+        rpc = None
+        subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
+        bridge.write_text(source)
+        declared(root, env, bridge, source.replace(start, start + '    return;\n'))
     finally:
         if rpc is not None:
             rpc.close()
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
+        subprocess.run(['tmux', '-S', str(root / 'declared.sock'), 'kill-server'], capture_output=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def declared(root, env, bridge, quiet):
+    """A declared Claude whose Mod goes quiet stops by its last known idle state."""
+    socket = root / 'declared.sock'
+    state = root / 'declared-state'
+    (state / 'vendetta').mkdir(parents=True)
+    (state / 'vendetta').chmod(0o700)
+    project = root / 'declared'
+    subprocess.run(['git', 'init', '-q', str(project)], check=True)
+    (project / 'vendetta.toml').write_text(f"""
+[agents.quiet]
+provider = "claude"
+idle_timeout = "10s"
+brief = "{PROMPT}"
+""")
+    (root / 'relay.py').write_text(RELAY)
+    config = root / 'declared-config.toml'
+    config.write_text(owned_worker.tmux_table(socket) + f"""
+[plugins.relay]
+command = ["{sys.executable}", "{root / 'relay.py'}"]
+listen = "{root / 'relay.sock'}"
+""")
+    env = {**env, 'XDG_STATE_HOME': str(state), 'XDG_CONFIG_HOME': str(root / 'declared-xdg'),
+           'VENDETTA_CONFIG': str(config), 'VENDETTA_TEST_FAST_RESTARTS': '1'}
+    subprocess.check_call(['tmux', '-S', str(socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'declared',
+                           '-x', '160', '-y', '40', '-c', str(project), 'sleep', '100000'], env=env)
+    log = root / 'declared-worker.log'
+    try:
+        with owned_worker.worker(BINARY, socket, config, env, log):
+            owner = Owner(root / 'relay.sock')
+
+            def ours():
+                return next((f for f in owner.call('project_files')['files']
+                             if f['folder'] == str(project)), None)
+
+            def shown():
+                return next((a['state'] for a in (ours() or {}).get('agents', []) if a['id'] == 'quiet'), None)
+
+            def agent():
+                return next((a for a in owner.call('list_agents')['agents']
+                             if (a.get('declared') or {}).get('id') == 'quiet'), None)
+
+            found = wait(lambda: (f := ours()) and f['agents'] and f, f'The project file was not found: {ours()}',
+                         timeout=90)
+            owner.call('trust_project', {'folder': str(project), 'trusted': True, 'hash': found['hash']})
+            listed = wait(agent, 'The declared Claude was never listed', timeout=120)
+
+            def screen():
+                return subprocess.run(['tmux', '-S', str(socket), 'capture-pane', '-p', '-t', listed['pane']],
+                                      capture_output=True, text=True, env=env).stdout
+
+            # Its brief runs first: quieted only once that turn has ended.
+            wait(lambda: f'● {REPLY}' in screen(), lambda: f'The brief did not run:\n{screen()}', timeout=120)
+            wait(lambda: (a := agent()) and a['state'] == 'idle' and a,
+                 f'The declared Claude never read idle after its brief: {agent()}', timeout=60)
+            bridge.write_text(quiet)
+            wait(lambda: (a := agent()) and a['state'] == 'unknown' and 'bridge_stale_ms' in a,
+                 f'The declared Claude\'s quiet Mod was never marked stale: {agent()}', timeout=90)
+            def why():
+                listed = agent()
+                status = owner.call('idle_agent_status', {'id': listed['id']}) if listed else None
+                return f'{ours()}\n{listed}\n{status}'
+
+            wait(lambda: shown() == 'idle_stopped', lambda: f'The declared Claude did not stop while idle: {why()}',
+                 timeout=120)
+            assert agent() is None, agent()
+            print('PASS a declared Claude whose Mod went quiet stops by its last known idle state')
+    except BaseException:
+        print(log.read_text(errors='replace')[-6000:], file=sys.stderr)
+        raise
 
 
 if __name__ == '__main__':
