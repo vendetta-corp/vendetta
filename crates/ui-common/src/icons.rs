@@ -1,5 +1,5 @@
 use std::process::Command;
-use vendetta_protocol::{HarnessInfo, IconRef, Provider, State};
+use vendetta_protocol::{HarnessInfo, IconRef, State};
 
 pub use vendetta_protocol::Icons;
 
@@ -228,20 +228,6 @@ impl IconSet {
         (label, Rgb::parse(&icon.color).unwrap_or(AGENT_COLOR))
     }
 
-    /// A provider's glyph and its colour.
-    pub fn provider(&self, provider: impl Into<Option<Provider>>) -> (&'static str, Rgb) {
-        let (icon, color) = match provider.into() {
-            Some(Provider::Codex) => (Icon::Codex, Rgb(203, 166, 247)),
-            Some(Provider::Omp) => (Icon::Pi, Rgb(148, 226, 213)),
-            Some(Provider::Claude) => (Icon::Claude, Rgb(250, 179, 135)),
-            Some(Provider::OpenCode) => (Icon::OpenCode, Rgb(205, 214, 244)),
-            Some(Provider::Gemini) => (Icon::Gemini, Rgb(137, 180, 250)),
-            Some(Provider::Aider) => (Icon::Aider, Rgb(166, 227, 161)),
-            None => return ("Agent", AGENT_COLOR),
-        };
-        (self.get(icon), color)
-    }
-
     pub fn state(&self, state: State) -> &'static str {
         self.get(match state {
             State::Running => Icon::Running,
@@ -308,10 +294,6 @@ mod tests {
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "▶");
-        assert_eq!(icons.provider(Provider::Claude).0, "Claude");
-        assert_eq!(icons.provider(Provider::OpenCode).0, "\u{f121}");
-        assert_eq!(icons.provider(Provider::Gemini).0, "Gemini");
-        assert_eq!(icons.provider(Provider::Aider).0, "Aider");
         let icons = IconSet::resolve(Icons::Auto, Coverage::default());
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
@@ -323,8 +305,6 @@ mod tests {
         assert_eq!(icons.get(Icon::Missing), "∅");
         assert_eq!(icons.get(Icon::Received), "⇄");
         assert_eq!(icons.get(Icon::Given), "⇉");
-        assert_eq!(icons.provider(Provider::OpenCode).0, "OpenCode");
-        assert_eq!(icons.provider(Provider::parse("unrecognized")).0, "Agent");
     }
 
     #[test]
