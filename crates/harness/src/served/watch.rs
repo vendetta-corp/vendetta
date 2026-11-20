@@ -5,6 +5,7 @@
 
 use super::Kit;
 use crate::{Observed, StatusRecords};
+use crate::{status::HookRecord, wire::Watched};
 use anyhow::Result;
 use serde_json::Value;
 use std::{
@@ -15,7 +16,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use vendetta_harness::{status::HookRecord, wire::Watched};
 
 /// How far back from its end a newly watched transcript is read.
 const TAIL_BYTES: u64 = 2 * 1024 * 1024;

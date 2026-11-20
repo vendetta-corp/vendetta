@@ -18,11 +18,11 @@ use std::{
 };
 
 use super::Kit;
+use crate::wire::{HistoryContent, HistoryEntry, ToolCall};
 use crate::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, ParseContext, ProgressBlocks, TurnEvent,
     hash_bytes, same_blob_metadata,
 };
-use vendetta_harness::wire::{HistoryContent, HistoryEntry, ToolCall};
 use vendetta_protocol::{
     FinalReference, MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES,
     ProgressContent, THINKING, trim_progress,
@@ -296,7 +296,7 @@ pub(crate) fn peek(
     provider: &Kit,
     session_id: &str,
     hint: Option<&Path>,
-) -> Result<Option<vendetta_harness::wire::Peek>> {
+) -> Result<Option<crate::wire::Peek>> {
     if !provider.capabilities.transcripts || session_id.is_empty() {
         return Ok(None);
     }
@@ -321,7 +321,7 @@ pub(crate) fn peek(
         &PEEK_SCAN_BYTES,
     )?
     .unwrap_or_default();
-    Ok(Some(vendetta_harness::wire::Peek {
+    Ok(Some(crate::wire::Peek {
         path,
         len: metadata.len(),
         modified_ms,
@@ -1813,7 +1813,7 @@ mod tests {
     /// results are `{"result": id}`.
     struct Calls;
 
-    impl crate::ProviderPlugin for Calls {
+    impl crate::Plugin for Calls {
         fn id(&self) -> &'static str {
             "claude"
         }

@@ -1,5 +1,5 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    vendetta_provider::run(&vendetta_harness_gemini::Gemini)
+    vendetta_harness::run(&vendetta_harness_gemini::Gemini)
 }

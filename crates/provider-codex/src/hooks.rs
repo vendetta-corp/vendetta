@@ -2,8 +2,8 @@
 //! each says of the agent.
 
 use serde_json::{Value, json};
+use vendetta_harness::{HookSettings, HookStatus};
 use vendetta_protocol::{State, history::Activity};
-use vendetta_provider::{HookSettings, HookStatus};
 
 const EVENTS: &[&str] = &[
     "SessionStart",

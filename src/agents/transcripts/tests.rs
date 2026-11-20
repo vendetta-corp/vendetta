@@ -8,8 +8,8 @@ use std::{
     io::{Seek, SeekFrom},
     os::unix::fs::MetadataExt,
 };
+use vendetta_harness::{MAX_IMAGES, MAX_SCAN_BYTES, Plugin};
 use vendetta_protocol::{MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES};
-use vendetta_provider::{MAX_IMAGES, MAX_SCAN_BYTES, ProviderPlugin};
 
 // The bounds the served reader keeps, as these tests reach them.
 const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
@@ -17,7 +17,7 @@ const MAX_MESSAGES: usize = 64;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
 const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
-const MAX_BATCH_IMAGE_BYTES: usize = vendetta_provider::MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
+const MAX_BATCH_IMAGE_BYTES: usize = vendetta_harness::MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
 
 /// What a cursor holds that these tests look at.
 #[derive(serde::Deserialize)]
@@ -60,8 +60,8 @@ use crate::agents::providers::claude::parse_final as parse_claude;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use std::io::Write;
+use vendetta_harness::MAX_IMAGE_BYTES;
 use vendetta_protocol::MessageImage;
-use vendetta_provider::MAX_IMAGE_BYTES;
 use vendetta_provider_omp::{read_blob as read_omp_blob, read_image as read_omp_image};
 
 const CLAUDE_SESSION: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
@@ -658,7 +658,7 @@ fn claude_transient_errors_are_hidden_only_when_continued() {
     // The continued turn stays open for progress until its answer.
     assert!(matches!(
         vendetta_provider_claude::Claude.turn_event(&error("e0", false), 0),
-        vendetta_provider::TurnEvent::None
+        vendetta_harness::TurnEvent::None
     ));
     let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
     let mut cursor = base.cursor;

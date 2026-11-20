@@ -17,7 +17,7 @@ pub trait UsageRecords: Send + 'static {
     fn info(&self, complete: bool, transcript: &Path) -> Info;
 }
 
-pub use vendetta_harness::wire::{ContextUse, Credits, Info, Limit, Model, Session};
+pub use crate::wire::{ContextUse, Credits, Info, Limit, Model, Session};
 
 /// Model `id` served by `vendor`, as the harness's records name them.
 pub fn model(id: &str, vendor: Option<String>) -> Model {

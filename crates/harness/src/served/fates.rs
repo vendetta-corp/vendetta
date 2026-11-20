@@ -1,10 +1,10 @@
 //! Whether a prompt the worker sent reached the transcript.
 
 use super::Kit;
+use crate::wire::{InputSeen, InputWatch};
 use anyhow::Result;
 use serde_json::Value;
 use std::io::{BufRead, Read, Seek, SeekFrom};
-use vendetta_harness::wire::{InputSeen, InputWatch};
 
 /// The most of a transcript one look reads.
 const MAX_READ: u64 = 4 * 1024 * 1024;

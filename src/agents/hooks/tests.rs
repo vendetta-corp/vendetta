@@ -3,7 +3,7 @@ use crate::agents::discovery::process_start;
 use crate::agents::providers::registry::Harness;
 use crate::chooser::history::Activity;
 use serde_json::json;
-use vendetta_provider::{HookSettings, install::merge};
+use vendetta_harness::{HookSettings, install::merge};
 
 fn harness(id: &str) -> &'static Harness {
     registry::get(id).unwrap()

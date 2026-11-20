@@ -16,8 +16,8 @@ use std::{
     sync::{Arc, LazyLock, Mutex, mpsc},
     time::Duration,
 };
+use vendetta_harness::served::Served;
 use vendetta_harness::{Harness, rpc::Remote};
-use vendetta_provider::served::Served;
 
 pub(crate) enum HarnessLink {
     #[cfg_attr(feature = "harness-loopback", allow(dead_code))]

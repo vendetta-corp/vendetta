@@ -7,7 +7,7 @@
 //! - `install` installs the harness's integration.
 //! - `declare` prints its declaration as JSON.
 
-use crate::{ProviderPlugin, served::Served};
+use crate::{Plugin, served::Served};
 use anyhow::{Context, Result, bail};
 use std::{
     io::Read,
@@ -22,7 +22,7 @@ const BEAT: Duration = Duration::from_secs(30);
 /// Quiet longer than this, the plugin is hung and exits.
 const HUNG: Duration = Duration::from_secs(120);
 
-pub fn run(plugin: &'static dyn ProviderPlugin) -> ExitCode {
+pub fn run(plugin: &'static dyn Plugin) -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let result = match arguments.first().map(String::as_str) {
         None => serve(plugin),
@@ -50,11 +50,11 @@ pub fn run(plugin: &'static dyn ProviderPlugin) -> ExitCode {
 }
 
 /// The plugin's declaration as JSON.
-pub fn declare(plugin: &dyn ProviderPlugin) -> Result<String> {
+pub fn declare(plugin: &dyn Plugin) -> Result<String> {
     Ok(serde_json::to_string_pretty(&plugin.declaration())?)
 }
 
-fn hook(plugin: &dyn ProviderPlugin) -> Result<()> {
+fn hook(plugin: &dyn Plugin) -> Result<()> {
     let mut raw = Vec::new();
     std::io::stdin()
         .take(crate::hooks::MAX_HOOK_INPUT as u64 + 1)
@@ -67,7 +67,7 @@ fn hook(plugin: &dyn ProviderPlugin) -> Result<()> {
 
 /// Serves `plugin` to the worker whose control socket started it, declares
 /// it, and waits for the worker to close standard input.
-fn serve(plugin: &'static dyn ProviderPlugin) -> Result<()> {
+fn serve(plugin: &'static dyn Plugin) -> Result<()> {
     vendetta_protocol::exit_on_panic();
     let declaration = plugin.declaration();
     let control = std::env::var_os(vendetta_protocol::SOCKET_ENV)
@@ -76,7 +76,7 @@ fn serve(plugin: &'static dyn ProviderPlugin) -> Result<()> {
     // The worker serves the control socket: the one client the harness answers.
     let (worker, _) = vendetta_protocol::process::peer(&stream)?;
     let client = vendetta_protocol::Client::over(stream, &format!("harness-{}", declaration.id))?;
-    vendetta_harness::rpc::serve(Arc::new(Served::new(plugin)), worker)?;
+    crate::rpc::serve(Arc::new(Served::new(plugin)), worker)?;
     client
         .call(
             "set_harness",

@@ -1,14 +1,14 @@
 //! The harness registry: each harness's implementation of the
-//! `vendetta-provider` contract, keyed by its declared id, with its
+//! `vendetta-harness` contract, keyed by its declared id, with its
 //! declaration read and checked once. Adding a harness is its crate and one
 //! line in `PLUGINS`, or a plugin that declares it (`harness_plugins`).
 
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use vendetta_harness::{Capabilities, Plugin};
 use vendetta_protocol::{Declaration, ProviderId};
-use vendetta_provider::{Capabilities, ProviderPlugin};
 
 /// Every harness, in the order clients list them.
-const PLUGINS: [&dyn ProviderPlugin; 3] = [
+const PLUGINS: [&dyn Plugin; 3] = [
     &vendetta_provider_codex::Codex,
     &vendetta_provider_omp::Omp,
     &vendetta_provider_claude::Claude,
@@ -16,7 +16,7 @@ const PLUGINS: [&dyn ProviderPlugin; 3] = [
 
 /// A registered harness: its implementation and what it declared.
 pub(crate) struct Harness {
-    pub(crate) plugin: &'static dyn ProviderPlugin,
+    pub(crate) plugin: &'static dyn Plugin,
     pub(crate) declaration: Declaration,
     pub(crate) capabilities: Capabilities,
 }
@@ -67,7 +67,7 @@ struct Declared {
     declaration: Declaration,
 }
 
-impl ProviderPlugin for Declared {
+impl Plugin for Declared {
     fn id(&self) -> &'static str {
         self.id
     }
@@ -145,14 +145,14 @@ pub(crate) fn capabilities(id: impl AsRef<str>) -> Capabilities {
 
 /// The implementation of harness `id`; with none registered or declared (its
 /// plugin is off), the contract's defaults: it supports nothing.
-pub(crate) fn plugin(id: impl AsRef<str>) -> &'static dyn ProviderPlugin {
+pub(crate) fn plugin(id: impl AsRef<str>) -> &'static dyn Plugin {
     get(id).map_or(&Unsupported, |harness| harness.plugin)
 }
 
 /// A harness none serves now: every method its default.
 struct Unsupported;
 
-impl ProviderPlugin for Unsupported {
+impl Plugin for Unsupported {
     fn id(&self) -> &'static str {
         ""
     }
@@ -166,8 +166,8 @@ mod tests {
     use super::*;
     use crate::agents::providers::detect;
     use crate::agents::providers::{resume_arguments, sessions::tests::exited_entry};
+    use vendetta_harness::ResumeTarget;
     use vendetta_protocol::Runtime;
-    use vendetta_provider::ResumeTarget;
 
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {

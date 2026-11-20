@@ -5,11 +5,9 @@
 
 use super::Kit;
 use crate::session::ResumeTarget as Target;
+use crate::wire::{Arguments, Choice, CommandList, CommandsRequest, LaunchRequest, ResumeTarget};
 use anyhow::{Result, ensure};
 use std::path::Path;
-use vendetta_harness::wire::{
-    Arguments, Choice, CommandList, CommandsRequest, LaunchRequest, ResumeTarget,
-};
 use vendetta_protocol::Profile;
 
 pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
@@ -134,17 +132,17 @@ pub(super) fn commands(kit: &Kit, request: &CommandsRequest) -> CommandList {
 #[cfg(test)]
 mod tests {
     use super::super::Served;
-    use crate::{ProviderPlugin, Unattended, session::ResumeTarget as Target};
+    use crate::{Harness, rpc::Remote, wire::*};
+    use crate::{Plugin, Unattended, session::ResumeTarget as Target};
     use anyhow::{Result, bail};
     use serde_json::json;
     use std::{path::Path, sync::Arc};
-    use vendetta_harness::{Harness, rpc::Remote, wire::*};
     use vendetta_protocol::{Declaration, Profile};
 
     /// A harness with every launch call of its own.
     struct Launched;
 
-    impl ProviderPlugin for Launched {
+    impl Plugin for Launched {
         fn id(&self) -> &'static str {
             "claude"
         }
@@ -235,7 +233,7 @@ mod tests {
     /// A harness Vendetta only observes: no launch call is its.
     struct Observed;
 
-    impl ProviderPlugin for Observed {
+    impl Plugin for Observed {
         fn id(&self) -> &'static str {
             "gemini"
         }
@@ -250,13 +248,13 @@ mod tests {
     }
 
     /// `check` over `plugin` answered in this process, then over a socket.
-    fn dual(plugin: &'static dyn ProviderPlugin, check: impl Fn(&dyn Harness)) {
+    fn dual(plugin: &'static dyn Plugin, check: impl Fn(&dyn Harness)) {
         let served = Arc::new(Served::new(plugin));
         check(served.as_ref());
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("harness.sock");
         let pid = std::process::id();
-        vendetta_harness::rpc::serve_at(&path, served, pid).unwrap();
+        crate::rpc::serve_at(&path, served, pid).unwrap();
         let remote = Remote::connect(
             &path,
             plugin.declaration().id,

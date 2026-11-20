@@ -1,5 +1,5 @@
 //! A harness as the worker calls it ([`Harness`]), answered from its
-//! [`ProviderPlugin`]: what a harness plugin serves on its socket, and what
+//! [`Plugin`]: what a harness plugin serves on its socket, and what
 //! the worker calls in its own process for a harness it runs there.
 
 mod calls;
@@ -14,7 +14,8 @@ pub use fates::input_digest;
 pub use sessions::find_session;
 pub use titles::TitleIndex;
 
-use crate::{Capabilities, ProviderPlugin};
+use crate::{CONTRACT, Harness, wire::*};
+use crate::{Capabilities, Plugin};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 use std::{
@@ -25,20 +26,19 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
-use vendetta_harness::{CONTRACT, Harness, wire::*};
 use vendetta_protocol::FinalReference;
 
 /// What every call needs of the harness: the plugin, its id, and what it
 /// declared it can do, read once.
 #[derive(Clone)]
 pub(crate) struct Kit {
-    pub(crate) plugin: &'static dyn ProviderPlugin,
+    pub(crate) plugin: &'static dyn Plugin,
     pub(crate) id: String,
     pub(crate) capabilities: Capabilities,
 }
 
 impl Deref for Kit {
-    type Target = dyn ProviderPlugin;
+    type Target = dyn Plugin;
     fn deref(&self) -> &Self::Target {
         self.plugin
     }
@@ -102,7 +102,7 @@ pub struct Served {
 }
 
 impl Served {
-    pub fn new(plugin: &'static dyn ProviderPlugin) -> Self {
+    pub fn new(plugin: &'static dyn Plugin) -> Self {
         let declaration = plugin.declaration();
         Self {
             kit: Kit {

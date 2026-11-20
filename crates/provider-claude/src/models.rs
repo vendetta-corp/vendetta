@@ -3,7 +3,7 @@
 use crate::usage::account_json;
 use serde_json::Value;
 use std::{fs, path::Path};
-use vendetta_provider::usage::{label, read_json};
+use vendetta_harness::usage::{label, read_json};
 
 const CATALOG_BYTES: u64 = 1024 * 1024;
 

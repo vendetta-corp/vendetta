@@ -3,7 +3,7 @@ use std::fs;
 
 #[test]
 fn it_conforms() {
-    use vendetta_provider::conformance::{Fixtures, run};
+    use vendetta_harness::conformance::{Fixtures, run};
     run(
         &OpenCode,
         &Fixtures {
@@ -50,7 +50,7 @@ fn install_writes_the_plugin_beside_the_helper_it_loads() {
     let dir = tempfile::tempdir().unwrap();
     let plugins = dir.path().join("plugins");
     let install = || {
-        vendetta_provider::install::install(
+        vendetta_harness::install::install(
             "OpenCode",
             None,
             Some(extension_in(&plugins)),
@@ -77,7 +77,7 @@ fn a_machine_launch_allows_everything_and_a_model_is_its_flag() {
         Harness,
         wire::{Choice, LaunchRequest},
     };
-    let served = vendetta_provider::served::Served::new(&OpenCode);
+    let served = vendetta_harness::served::Served::new(&OpenCode);
     let unattended = served
         .launch(&LaunchRequest {
             unattended: true,

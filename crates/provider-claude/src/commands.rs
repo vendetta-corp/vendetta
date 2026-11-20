@@ -12,7 +12,7 @@ use std::{
     io::Read,
     path::{Component, Path, PathBuf},
 };
-use vendetta_provider::{Command, Reported};
+use vendetta_harness::{Command, Reported};
 
 /// A built-in of the vendored table.
 struct Builtin {

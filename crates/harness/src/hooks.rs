@@ -1,11 +1,11 @@
 //! Observer hooks: a harness that reports its agents' status by running a
 //! hook command from its own hook settings, and what one hook event records.
 
-use crate::ProviderPlugin;
+use crate::Plugin;
+use crate::{detect, status::HookRecord};
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::collections::HashMap;
-use vendetta_harness::{detect, status::HookRecord};
 use vendetta_protocol::{Detect, Runtime, State, history::Activity};
 
 /// The most hook input one event may carry.
@@ -52,7 +52,7 @@ pub struct HookSettings {
 /// What hook input `raw` says of `plugin`'s agent among this process's
 /// ancestors: the record to write, or nothing for an event it ignores or
 /// a hook no agent of it ran.
-pub fn observe(plugin: &dyn ProviderPlugin, raw: &[u8]) -> Result<Option<HookRecord>> {
+pub fn observe(plugin: &dyn Plugin, raw: &[u8]) -> Result<Option<HookRecord>> {
     ensure!(raw.len() <= MAX_HOOK_INPUT, "Hook input too large");
     let value: Value = serde_json::from_slice(raw)?;
     let session_id = value["session_id"].as_str().context("Missing session_id")?;
@@ -88,7 +88,7 @@ pub fn observe(plugin: &dyn ProviderPlugin, raw: &[u8]) -> Result<Option<HookRec
 pub fn ancestor(
     mut pid: u32,
     tree: &HashMap<u32, (u32, String)>,
-    plugin: &dyn ProviderPlugin,
+    plugin: &dyn Plugin,
     detect: &Detect,
 ) -> Option<u32> {
     for _ in 0..128 {

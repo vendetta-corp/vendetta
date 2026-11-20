@@ -155,7 +155,7 @@ fn session_file(target: &Target) -> Option<PathBuf> {
 }
 
 fn digest(text: &str) -> u64 {
-    vendetta_provider::served::input_digest(text)
+    vendetta_harness::served::input_digest(text)
 }
 
 struct Prompt {

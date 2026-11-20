@@ -11,7 +11,7 @@ use vendetta_harness::wire::LaunchRequest;
 
 use crate::agents::harness_link;
 use crate::agents::providers::registry;
-use vendetta_provider::valid_model;
+use vendetta_harness::valid_model;
 
 #[derive(Clone, Debug)]
 pub(super) struct Harness {

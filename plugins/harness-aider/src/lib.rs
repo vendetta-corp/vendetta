@@ -5,17 +5,17 @@ use anyhow::{Context, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use vendetta_harness::detect::{self, Entry};
+use vendetta_harness::{Extension, ExtensionFile, HookStatus, Plugin, owned};
 use vendetta_protocol::{
     Declaration, Detect, HarnessIcon, Logo, ProviderId, Runtime, Script, State, history::Activity,
 };
-use vendetta_provider::{Extension, ExtensionFile, HookStatus, ProviderPlugin, owned};
 
 /// The launcher Aider runs under to be observed.
 const LAUNCHER: &str = "vendetta-aider";
 
 pub struct Aider;
 
-impl ProviderPlugin for Aider {
+impl Plugin for Aider {
     fn id(&self) -> &'static str {
         "aider"
     }

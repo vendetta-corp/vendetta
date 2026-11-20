@@ -64,7 +64,6 @@ vendetta-host = { path = "crates/host" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
-vendetta-provider = { path = "crates/provider" }
 vendetta-provider-claude = { path = "crates/provider-claude" }
 vendetta-provider-codex = { path = "crates/provider-codex" }
 vendetta-provider-omp = { path = "crates/provider-omp" }
@@ -81,7 +80,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
-vendetta-provider = { path = "crates/provider", features = ["conformance"] }
+vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true
 

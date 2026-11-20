@@ -240,7 +240,7 @@ impl Call {
             })
     }
     fn shown(self) -> ToolCall {
-        let (name, detail) = vendetta_provider::tool_call(&self.tool, &Value::Object(self.input));
+        let (name, detail) = vendetta_harness::tool_call(&self.tool, &Value::Object(self.input));
         ToolCall {
             name,
             detail,

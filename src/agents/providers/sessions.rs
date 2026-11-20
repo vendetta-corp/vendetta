@@ -85,7 +85,7 @@ pub(crate) mod tests {
         roots: &[PathBuf],
         id: &str,
     ) -> Result<Option<(PathBuf, String)>> {
-        vendetta_provider::served::find_session(registry::plugin(provider), roots, id)
+        vendetta_harness::served::find_session(registry::plugin(provider), roots, id)
     }
     use std::fs::File;
 
@@ -323,7 +323,7 @@ pub(crate) mod tests {
         .unwrap();
         fs::rename(replacement, &path).unwrap();
         assert_eq!(
-            vendetta_provider::session_metadata_file(registry::plugin("omp"), &mut opened, "exact"),
+            vendetta_harness::session_metadata_file(registry::plugin("omp"), &mut opened, "exact"),
             Some(("exact".into(), dir.path().to_string_lossy().into_owned()))
         );
         assert!(session_metadata(&path, "omp", "exact").is_none());

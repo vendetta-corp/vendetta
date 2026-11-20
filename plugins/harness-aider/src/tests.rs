@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt};
-use vendetta_provider::conformance;
+use vendetta_harness::conformance;
 
 fn status(event: &str, value: &Value) -> (State, String, Activity) {
     let status = Aider.hook_status(event, value).unwrap();
@@ -117,7 +117,7 @@ fn install_writes_the_executable_launcher_once() {
     let home = tempfile::tempdir().unwrap();
     let install = || {
         let executable = Path::new("/unused/vendetta-harness-aider");
-        vendetta_provider::install::install("Aider", None, Some(launcher(home.path())), executable)
+        vendetta_harness::install::install("Aider", None, Some(launcher(home.path())), executable)
             .unwrap()
     };
     install();

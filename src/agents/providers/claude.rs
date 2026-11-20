@@ -5,7 +5,7 @@
 use super::info::Limit;
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
-pub(crate) use vendetta_provider::usage::window_name;
+pub(crate) use vendetta_harness::usage::window_name;
 #[cfg(test)]
 pub(crate) use vendetta_provider_claude::parse_final;
 pub(crate) use vendetta_provider_claude::{cached_account, config_root, merge_limits};

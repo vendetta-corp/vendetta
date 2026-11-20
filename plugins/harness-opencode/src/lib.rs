@@ -4,12 +4,12 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
+use vendetta_harness::{Extension, ExtensionFile, Plugin, ResumeTarget, Unattended};
 use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, ProviderId};
-use vendetta_provider::{Extension, ExtensionFile, ProviderPlugin, ResumeTarget, Unattended};
 
 pub struct OpenCode;
 
-impl ProviderPlugin for OpenCode {
+impl Plugin for OpenCode {
     fn id(&self) -> &'static str {
         "opencode"
     }
@@ -33,7 +33,7 @@ impl ProviderPlugin for OpenCode {
                 Capability::NativeInteraction,
             ],
             detect: Detect {
-                names: vendetta_provider::owned(&["opencode"]),
+                names: vendetta_harness::owned(&["opencode"]),
                 ..Detect::default()
             },
             efforts: Vec::new(),

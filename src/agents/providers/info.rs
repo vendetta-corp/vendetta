@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 use vendetta_harness::wire::SessionRef;
 
-pub(crate) use vendetta_provider::usage::{Info, Limit};
+pub(crate) use vendetta_harness::usage::{Info, Limit};
 
 /// What `provider` records about one exact conversation, and the transcript
 /// read, if any. A provider without readable records, or a conversation
@@ -37,7 +37,7 @@ pub(crate) mod tests {
     use serde_json::Value;
     use serde_json::json;
     use std::{fs, io::Write};
-    use vendetta_provider::usage::{ContextUse, Credits, Model, Session};
+    use vendetta_harness::usage::{ContextUse, Credits, Model, Session};
 
     /// Records as one compact JSON line each, the way providers write them.
     pub(crate) fn lines(records: &[Value]) -> String {

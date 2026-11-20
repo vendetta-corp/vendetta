@@ -14,12 +14,12 @@ use std::{
     io::BufRead,
     path::{Path, PathBuf},
 };
+use vendetta_harness::{
+    Command, Extension, ExtensionFile, Message, ParseContext, Plugin, ProgressBlocks, Reported,
+    ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
+};
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services, TitleStep,
-};
-use vendetta_provider::{
-    Command, Extension, ExtensionFile, Message, ParseContext, ProgressBlocks, ProviderPlugin,
-    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, owned, resume_from_file,
 };
 
 /// omp's `--thinking` levels, lowest first.
@@ -27,7 +27,7 @@ pub const EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh
 
 pub struct Omp;
 
-impl ProviderPlugin for Omp {
+impl Plugin for Omp {
     fn id(&self) -> &'static str {
         "omp"
     }
@@ -113,7 +113,7 @@ impl ProviderPlugin for Omp {
             resume_from_file(self.id(), target.session_file)
         }
     }
-    fn usage(&self) -> Option<Box<dyn vendetta_provider::UsageRecords>> {
+    fn usage(&self) -> Option<Box<dyn vendetta_harness::UsageRecords>> {
         Some(Box::<usage::Usage>::default())
     }
 
@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn it_conforms() {
-        use vendetta_provider::conformance::{Fixtures, run};
+        use vendetta_harness::conformance::{Fixtures, run};
         run(
             &Omp,
             &Fixtures {
