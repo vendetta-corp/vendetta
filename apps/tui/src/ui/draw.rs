@@ -2121,7 +2121,7 @@ fn deletion_lines(
             .iter()
             .flat_map(|pane| pane.agents.iter())
             .find(|agent| agent.pid == entry.pid && !agent.title.is_empty());
-        let title = clean(&live.map_or_else(|| entry.shown_title(), |agent| agent.title.clone()));
+        let title = clean(&live.map_or_else(|| entry.title.clone(), |agent| agent.title.clone()));
         let conversation = entry.conversation();
         let mut spans = vec![Span::styled(
             format!("  {glyph} "),

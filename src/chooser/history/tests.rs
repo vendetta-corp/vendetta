@@ -1033,7 +1033,7 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
     assert_eq!(entries.len(), 1, "{entries:?}");
     assert!(entries[0].exited);
     assert_eq!(entries[0].pid, u32::MAX - 1);
-    assert_eq!(entries[0].shown_title(), "hello machine");
+    assert_eq!(entries[0].title.clone(), "hello machine");
 }
 
 #[test]

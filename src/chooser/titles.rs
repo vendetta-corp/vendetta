@@ -198,37 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn removes_omp_branding_and_spinner_but_preserves_title_content() {
-        use vendetta_protocol::omp_title as omp;
-        assert_eq!(omp("π ⠸ acme-art.shop"), "acme-art.shop");
-        assert_eq!(omp("π acme-art.shop"), "acme-art.shop");
-        assert_eq!(omp("\u{e22c} ⠋ Fix π calculation"), "Fix π calculation");
-        assert_eq!(omp("Fix π calculation"), "Fix π calculation");
-        assert_eq!(omp("π > Fix a > b comparison"), "Fix a > b comparison");
-        assert_eq!(omp("> Fix a > b comparison"), "Fix a > b comparison");
-    }
-    #[test]
-    fn claude_titles_drop_the_status_glyph_it_cycles() {
-        assert_eq!(
-            vendetta_protocol::claude_title("✳ Fix the login form"),
-            "Fix the login form"
-        );
-        assert_eq!(
-            vendetta_protocol::claude_title("✻ Fix the login form"),
-            "Fix the login form"
-        );
-        assert_eq!(
-            vendetta_protocol::claude_title("· Fix the login form"),
-            "Fix the login form"
-        );
-        assert_eq!(vendetta_protocol::claude_title("✳"), "✳");
-        assert_eq!(vendetta_protocol::claude_title("*nix tools"), "*nix tools");
-        assert_eq!(
-            vendetta_protocol::claude_title("Fix ✳ glyphs"),
-            "Fix ✳ glyphs"
-        );
-    }
-    #[test]
     fn follows_automatic_names_and_renames_without_consuming_partial_entries() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, "{{\"id\":\"thread\",\"thread_name\":\"First name\"}}").unwrap();

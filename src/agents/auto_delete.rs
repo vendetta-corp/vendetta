@@ -609,7 +609,7 @@ pub(crate) fn plan(
         let (conversation, process) = keys(entry);
         let mut shown = json!({
             "conversation_key": conversation,
-            "title": if master == Some(entry.project.as_str()) { "Master".into() } else { entry.shown_title() },
+            "title": if master == Some(entry.project.as_str()) { "Master".into() } else { entry.title.clone() },
             "project": entry.project,
             "provider": entry.provider,
             "stopped_ms": entry.updated_ms,

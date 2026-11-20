@@ -86,7 +86,7 @@ impl App {
             } else {
                 (entry.project.as_str(), &entry.tab)
             };
-            let recorded = entry.shown_title();
+            let recorded = entry.title.clone();
             let title = if !recorded.is_empty() {
                 recorded
             } else if !title.is_empty() {
@@ -673,7 +673,7 @@ impl App {
                             label: if entry.title.is_empty() {
                                 entry.tab.clone()
                             } else {
-                                format!("{index}: {}", entry.shown_title())
+                                format!("{index}: {}", entry.title.clone())
                             },
                             agents: vec![],
                         });

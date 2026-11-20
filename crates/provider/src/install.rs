@@ -98,7 +98,8 @@ pub fn install_extension_file(path: &Path, source: &str, mode: Option<u32>) -> R
 }
 
 /// Adds the hook `executable` runs to each of `settings`' events in `value`,
-/// keeping every other hook. Whether it changed anything.
+/// replacing that executable's hook in another form and keeping every other
+/// hook. Whether it changed anything.
 pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Result<bool> {
     let root = value
         .as_object_mut()
@@ -109,7 +110,13 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
         .as_object_mut()
         .context("hooks must be an object")?;
     let executable = executable.replace('\'', "'\"'\"'");
+    let ours = format!("'{executable}' hook");
     let command = format!("'{executable}' {}", settings.arguments);
+    let earlier = |handler: &Value| {
+        handler["command"].as_str().is_some_and(|other| {
+            other != command && (other == ours || other.starts_with(&format!("{ours} ")))
+        })
+    };
     let mut changed = false;
     for event in settings.events {
         let groups = hooks
@@ -117,6 +124,18 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .context("Hook groups must be arrays")?;
+        for group in groups.iter_mut() {
+            if let Some(handlers) = group["hooks"].as_array_mut() {
+                let before = handlers.len();
+                handlers.retain(|handler| !earlier(handler));
+                changed |= handlers.len() != before;
+            }
+        }
+        groups.retain(|group| {
+            group["hooks"]
+                .as_array()
+                .is_none_or(|handlers| !handlers.is_empty())
+        });
         if groups.iter().any(|group| {
             group["hooks"].as_array().is_some_and(|handlers| {
                 handlers
