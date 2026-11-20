@@ -202,7 +202,7 @@ export interface Pin {
   blob: string;
 }
 
-/** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
+/** One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */
 export interface ToolCall {
   name: string;
   /** Its most telling input, on one line. */
@@ -225,7 +225,7 @@ export function currentTool(tools: ToolCall[]): { call: ToolCall; more: number }
   return call && { call, more: Math.max(0, open.length - 1) };
 }
 
-/** A tool call as Claude Code writes it: `Bash(cargo test)`. */
+/** A tool call as a terminal agent writes it: `Bash(cargo test)`. */
 export function toolText(call: ToolCall): string {
   return call.detail ? `${call.name}(${call.detail})` : call.name;
 }
