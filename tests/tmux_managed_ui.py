@@ -136,7 +136,11 @@ def main():
             assert not records(), 'cancel launched a provider'
             key('n')
             wait(lambda: re.search(r'Provider\s+‹ Claude ›', screen()), 'configured default provider not preselected')
-            key('Left')
+            # Providers cycle in the order the worker lists harnesses.
+            for _ in range(6):
+                if re.search(r'Provider\s+‹ OMP ›', screen()):
+                    break
+                key('Right')
             wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
             key('Tab', 'Tab')
             replace(str(root), str(cwd))
