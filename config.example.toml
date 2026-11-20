@@ -70,9 +70,12 @@ keep_finished = 20
 # "dictation:retry" = "super+shift+r" # bound only while a failed dictation is kept
 # "hud-kitty:toggle" = "super+h"
 
+# Each harness is a plugin that ships with Vendetta and runs once installed
+# (`[plugins.harness-NAME] enabled = false` turns one off); see docs/plugins.md.
 [harnesses]
-# codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
-# used by `vendetta agent create` without --provider, and listed first in Telegram.
+# The id of a harness that launches: codex, omp, claude, opencode, or another
+# harness plugin's. Preselected for TUI new agents and schedules, used by
+# `vendetta agent create` without --provider, and listed first in Telegram.
 # Unset, the first launchable harness.
 default = "claude"
 # models: offered when creating an agent in the chooser and apps, replacing what the

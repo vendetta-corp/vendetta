@@ -738,6 +738,31 @@ language implements the calls of `Harness` in
 [crates/harness](../crates/harness/src/harness.rs);
 [the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.
 
+### Adding a harness
+
+1. Make `plugins/harness-NAME`, a library and a `vendetta-harness-NAME` binary, depending
+   on `crates/harness`.
+2. `impl Plugin for Name`: `declaration()` says what it is (id, name, icon and its logo
+   from the crate's `logo/*.svg`, capabilities, the rules that tell its processes apart,
+   efforts); then only the methods its capabilities promise: launch and resume
+   arguments, and for transcripts the record methods and `usage()`.
+3. `main` calls `vendetta_harness::run(&Name)`: it serves the socket, declares the
+   harness, keeps its heartbeat, exits on a panic, and answers `hook`, `install`, and
+   `declare`.
+4. Its integration files (hook settings, an extension, a launcher) live in the plugin;
+   `install` writes them with `install_extension_file` or merges its hooks, and
+   `vendetta install NAME` runs it.
+5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `src/plugins.rs` and its
+   binary to `install.sh`. Otherwise run it as your own `[plugins.harness-NAME]` table
+   with `command` and `harness = true`.
+6. Tests: `vendetta_harness::conformance::run` over its fixtures (the `conformance`
+   feature), its calls against `served::Served` in process and over a socket, as
+   `plugins/harness-codex/src/tests` does, and `tests/map.toml` entries for its live
+   tests.
+
+Nothing else changes: the worker, the protocol, messaging, the chooser, and the apps
+read the harness from its declaration.
+
 ## Writing a host
 
 A host gives Vendetta a terminal or multiplexer: it lists panes, reads and types into
