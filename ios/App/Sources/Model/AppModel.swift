@@ -413,6 +413,8 @@ final class AppModel {
     var pairingError: String?
 
     @ObservationIgnored let blobs: BlobCache
+    /// The harnesses' logos, as `ProviderIcon` draws them.
+    @ObservationIgnored let logos = HarnessLogos()
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
@@ -847,9 +849,13 @@ final class AppModel {
         // A snapshot, a resumed connection's welcome, and a harnesses event each
         // list the harnesses, whose efforts and live changes the launch choices take.
         if let latest = events.last(where: { ["snapshot", "welcome", "harnesses"].contains($0["type"].string ?? "") }) {
-            harnesses = VendettaKit.harnesses(latest["harnesses"])
-            KnownHarnesses.current = harnesses
-            launchOptions = launchOptions?.with(harnesses: harnesses)
+            let listed = VendettaKit.harnesses(latest["harnesses"])
+            if listed != harnesses {
+                harnesses = listed
+                KnownHarnesses.current = listed
+                launchOptions = launchOptions?.with(harnesses: harnesses)
+            }
+            logos.load(harnesses, cache: blobs) { [weak self] in await self?.blobURL($0) }
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.

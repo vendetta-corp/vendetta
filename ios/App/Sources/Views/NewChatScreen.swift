@@ -65,13 +65,13 @@ struct NewChatScreen: View {
         session.group != nil || model.isContainerProject(session.name)
     }
 
-    /// What a launch in `session` names: Claude in a machine.
+    /// What a launch in `session` names: in a machine, one it runs.
     private func provider(for session: ProjectSession) -> String? {
-        inMachine(session) ? "claude" : (provider.isEmpty ? nil : provider)
+        inMachine(session) ? model.machineProvider(provider) : (provider.isEmpty ? nil : provider)
     }
 
     private var effectiveProvider: String {
-        if let session, inMachine(session) { return "claude" }
+        if let session, inMachine(session) { return model.machineProvider(provider) ?? "" }
         return provider.isEmpty ? (model.launchOptions?.defaultProvider ?? "") : provider
     }
 
@@ -151,7 +151,7 @@ struct NewChatScreen: View {
                 .disabled(LaunchPick.model(typedModel) == nil)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Any model \(NewAgentSheet.providerName(effectiveProvider)) takes: one word, as its --model flag names it.")
+            Text("Any model \(model.harnessName(effectiveProvider)) takes: one word, as its --model flag names it.")
         }
         .sheet(isPresented: $pickingProject) {
             ProjectPickerSheet(projects: launchProjects, chosen: session?.name) { chosen = $0 } newProject: {
@@ -280,7 +280,7 @@ struct NewChatScreen: View {
     private var choices: some View {
         let options = model.launchOptions
         let machine = session.map(inMachine) ?? false
-        let current = options?.choices(for: machine ? "claude" : provider)
+        let current = options?.choices(for: machine ? effectiveProvider : provider)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 ChoiceChip(value: kind.rawValue, id: "new-chat-kind") {
@@ -289,16 +289,21 @@ struct NewChatScreen: View {
                     }
                 }
                 ChoiceChip(
-                    value: machine ? "Claude" : provider.isEmpty ? NewAgentSheet.providerName(options?.defaultProvider ?? "Default") : NewAgentSheet.providerName(provider),
-                    provider: machine ? "claude" : provider.isEmpty ? options?.defaultProvider : provider, id: "new-chat-provider"
+                    value: machine || !provider.isEmpty ? model.harnessName(effectiveProvider)
+                        : options.map { model.harnessName($0.defaultProvider) } ?? "Default",
+                    provider: machine || !provider.isEmpty ? effectiveProvider : options?.defaultProvider, id: "new-chat-provider"
                 ) {
                     Picker("Provider", selection: $provider) {
                         if machine {
-                            ProviderIcon.item("claude").tag(provider)
+                            // A machine runs only the harnesses with `machines`: those are all it offers,
+                            // the one it would run marked as chosen.
+                            ForEach(model.harnesses.inMachines.map(\.id), id: \.self) {
+                                ProviderIcon.item($0, in: model).tag($0 == effectiveProvider ? provider : $0)
+                            }
                         } else {
-                            Text(options.map { "Default (\(NewAgentSheet.providerName($0.defaultProvider)))" } ?? "Default").tag("")
-                            ForEach(options?.providers.map(\.provider) ?? NewAgentSheet.providers, id: \.self) {
-                                ProviderIcon.item($0, title: NewAgentSheet.providerName($0)).tag($0)
+                            Text(options.map { "Default (\(model.harnessName($0.defaultProvider)))" } ?? "Default").tag("")
+                            ForEach(options?.providers.map(\.provider) ?? model.harnesses.launchable.map(\.id), id: \.self) {
+                                ProviderIcon.item($0, in: model).tag($0)
                             }
                         }
                     }

@@ -1,6 +1,7 @@
 import Foundation
 import VendettaKit
 import SwiftUI
+import UIKit
 
 /// Agents: history, the overview, project files, references, new agents, and
 /// each agent's actions.
@@ -8,6 +9,29 @@ extension AppModel {
     // MARK: Agents
 
     static let pinsKey = "pins"
+
+    /// A harness's name as the kit words it. Reading `harnesses` here redraws
+    /// a view that asks once the list changes.
+    func harnessName(_ id: String) -> String {
+        _ = harnesses
+        return KnownHarnesses.name(id)
+    }
+
+    /// The harness a launch in a project machine names: the chosen one when
+    /// machines run it, else the default when they do, else the first they
+    /// run; nil when they run none.
+    func machineProvider(_ chosen: String) -> String? {
+        let ids = harnesses.inMachines.map(\.id)
+        if ids.contains(chosen) { return chosen }
+        if let fallback = launchOptions?.defaultProvider, ids.contains(fallback) { return fallback }
+        return ids.first
+    }
+
+    /// What a machine's project says while a harness it does not run is picked.
+    var machineOnly: String {
+        let names = harnesses.inMachines.map(\.name)
+        return names.isEmpty ? "No agents" : names.joined(separator: ", ") + " only"
+    }
 
     func updatePins(_ change: (inout Pins) -> Void) {
         change(&pins)
@@ -305,7 +329,7 @@ extension AppModel {
     /// is every provider's choice; a refusal or an unknown outcome says so in
     /// a toast and gives nil, `uncertain` saying it may have changed. Never resent.
     func setTeamChoice(topic: String, provider: String, _ pick: LaunchPick) async -> (TeamChoices?, uncertain: Bool) {
-        let name = NewAgentSheet.providerName(provider)
+        let name = harnessName(provider)
         switch await request("agents", "set_team_choice", TeamChoices.set(topic: topic, provider: provider, pick), timeout: 20) {
         case .done(let value):
             guard let choices = TeamChoices(value) else {
@@ -734,5 +758,76 @@ extension AppModel {
 
     func shownState(_ entry: HistoryEntry) -> AgentState {
         entry.exited && resumingConversations.contains(entry.conversationKey) ? .starting : entry.state
+    }
+}
+
+/// The harnesses' logos: each PNG blob fetched once, kept on disk with the
+/// other blobs under its ID, which names its content, and held as an image
+/// while a harness lists it.
+@MainActor @Observable
+final class HarnessLogos {
+    /// Each loaded logo by blob ID.
+    private var images: [String: UIImage] = [:]
+    /// Menus draw images at their own size: each logo at a mark's side.
+    @ObservationIgnored private var menuImages: [String: UIImage] = [:]
+    /// Logos being read or fetched.
+    @ObservationIgnored private var loading: Set<String> = []
+
+    /// The side, in points, of a logo in a menu.
+    static let menuSide: CGFloat = 16
+
+    /// A harness's logo, its dark one when `dark` and it has one; nil while it
+    /// loads, or for no harness or one without a logo.
+    func image(_ harness: WireHarness?, dark: Bool) -> UIImage? {
+        guard let logo = harness?.logo else { return nil }
+        if dark, let id = logo.png_dark, let image = images[id] { return image }
+        return images[logo.png]
+    }
+
+    /// The logo as a menu item draws it: a mark's side, its dark variant in dark mode.
+    func menuImage(_ harness: WireHarness?) -> UIImage? {
+        guard let logo = harness?.logo, let light = images[logo.png] else { return nil }
+        let key = logo.png + (logo.png_dark ?? "")
+        if let made = menuImages[key] { return made }
+        func sized(_ image: UIImage) -> UIImage {
+            guard let cg = image.cgImage else { return image }
+            return UIImage(cgImage: cg, scale: CGFloat(cg.width) / Self.menuSide, orientation: .up)
+        }
+        var made = sized(light)
+        if let id = logo.png_dark, let dark = images[id] {
+            let asset = UIImageAsset()
+            asset.register(made, with: UITraitCollection(userInterfaceStyle: .light))
+            asset.register(sized(dark), with: UITraitCollection(userInterfaceStyle: .dark))
+            made = asset.image(with: UITraitCollection.current)
+        }
+        menuImages[key] = made
+        return made
+    }
+
+    /// Loads each logo `harnesses` name that is not loaded: from the disk
+    /// cache, else fetched; one that fails is tried again on the next list.
+    /// Logos no harness lists any more are let go.
+    func load(_ harnesses: [WireHarness], cache: BlobCache, fetch: @escaping (String) async -> URL?) {
+        let ids = Set(harnesses.compactMap(\.logo).flatMap { [$0.png, $0.png_dark].compactMap { $0 } })
+        if !Set(images.keys).isSubset(of: ids) {
+            images = images.filter { ids.contains($0.key) }
+            menuImages = [:]
+        }
+        for id in ids where images[id] == nil && !loading.contains(id) {
+            if let url = cache.url(id), let image = Self.read(url) {
+                images[id] = image
+                continue
+            }
+            loading.insert(id)
+            Task {
+                let url = await fetch(id)
+                loading.remove(id)
+                if let url, let image = Self.read(url) { images[id] = image }
+            }
+        }
+    }
+
+    private static func read(_ url: URL) -> UIImage? {
+        (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
     }
 }

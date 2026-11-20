@@ -71,7 +71,7 @@ struct SettingsView: View {
                 .quietSettingsRow()
                 if !model.simple {
                     NavigationLink(value: Route.claudeLogin) {
-                        SettingsLabel("Claude Login", symbol: "key", color: .orange, provider: "claude")
+                        SettingsLabel("Claude Login", symbol: "key", color: .orange)
                     }
                     .accessibilityIdentifier("settings-claude-login")
                     .quietSettingsRow()
@@ -326,29 +326,19 @@ struct SettingsLabel: View {
     var title: String
     var symbol: String
     var color: Color
-    /// A provider whose mark stands in for the symbol.
-    var provider: String? = nil
     @ScaledMetric(relativeTo: .body) private var column: CGFloat = 24
-    @ScaledMetric(relativeTo: .body) private var mark: CGFloat = 16
 
-    init(_ title: String, symbol: String, color: Color, provider: String? = nil) {
+    init(_ title: String, symbol: String, color: Color) {
         self.title = title
         self.symbol = symbol
         self.color = color
-        self.provider = provider
     }
 
     var body: some View {
         Label {
             Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
         } icon: {
-            Group {
-                if let provider, ProviderIcon.asset(provider) != nil {
-                    ProviderIcon(provider: provider, size: mark).accessibilityHidden(true)
-                } else {
-                    Image(systemName: symbol).font(.system(size: 16, weight: .regular))
-                }
-            }
+            Image(systemName: symbol).font(.system(size: 16, weight: .regular))
             .foregroundStyle(Quiet.ink2)
             .frame(width: column)
         }

@@ -1178,6 +1178,7 @@ struct UiFacet: Identifiable {
 struct UiOptionLabel: View {
     var option: UiFacet.Option
     var prefix: String = ""
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         if let project = option.project {
@@ -1188,7 +1189,7 @@ struct UiOptionLabel: View {
         } else if let provider = option.provider {
             HStack(spacing: 5) {
                 ProviderIcon(provider: provider)
-                Text(prefix + ProviderIcon.name(provider)).lineLimit(1)
+                Text(prefix + model.harnessName(provider)).lineLimit(1)
             }
         } else {
             Text(prefix + option.label).lineLimit(1)
@@ -1283,6 +1284,7 @@ struct FacetMenu: View {
     var facet: UiFacet
     var filter: UiFilter
     var set: (UiFilter) -> Void
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let picked = filter.picked(facet.id)
@@ -1293,7 +1295,7 @@ struct FacetMenu: View {
                 if picked.isEmpty { Label(facet.all, systemImage: "checkmark") } else { Text(facet.all) }
             }
             ForEach(facet.options) { option in
-                let label = option.provider.map(ProviderIcon.name) ?? option.label
+                let label = option.provider.map(model.harnesses.name) ?? option.label
                 Button {
                     set(filter.toggling(facet.id, option.value))
                 } label: {

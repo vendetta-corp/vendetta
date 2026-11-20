@@ -250,6 +250,27 @@ public enum KnownHarnesses {
 
     /// The list as the kit's bindings take it.
     static var json: String { lock.withLock { text } }
+
+    /// A harness's declared name; an id no harness has, as itself.
+    public static func name(_ id: String) -> String {
+        wordsProviderName(harnesses: json, provider: id)
+    }
+}
+
+/// The server's harnesses, as every screen names them and asks what they do.
+extension Array where Element == WireHarness {
+    public func harness(_ id: String) -> WireHarness? { first { $0.id == id } }
+
+    /// False for an id no harness has.
+    public func has(_ id: String, _ capability: String) -> Bool {
+        harness(id)?.capabilities.contains(capability) == true
+    }
+
+    /// The ones a new agent can run, in the server's order.
+    public var launchable: [WireHarness] { filter(\.launchable) }
+
+    /// The launchable ones a project machine runs.
+    public var inMachines: [WireHarness] { filter { $0.launchable && $0.capabilities.contains("machines") } }
 }
 
 /// What a new agent can run with, as `agents options` lists it.

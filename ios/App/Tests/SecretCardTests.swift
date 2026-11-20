@@ -8,11 +8,16 @@ final class SecretWordsTests: XCTestCase {
     /// Text set in its own direction, as the card isolates what agents and managers write.
     func iso(_ text: String) -> String { "\u{2068}" + text + "\u{2069}" }
 
+    /// The harness the requests name, as a snapshot lists it.
+    let harnesses = [WireHarness(id: "omp", name: "OMP", logo: nil, capabilities: [], efforts: [], launchable: true, running: true)]
+
     func card(_ json: String) throws -> WireSecretCard {
         try JSONDecoder().decode(WireSecretCard.self, from: Data(json.utf8))
     }
 
     func testAReadNamesWhoAsksForWhatAndWhere() throws {
+        KnownHarnesses.current = harnesses
+        defer { KnownHarnesses.current = [] }
         let read = try card(
             """
             {"request": "r1", "access": "read", "expires_ms": 600000,

@@ -114,7 +114,7 @@ struct ChatView: View {
     /// `provider: false` where the provider shows as its icon instead.
     private func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
         let provider = named ? model.history.first { $0.topic == info.id }?.provider : nil
-        return [info.group == nil ? nil : model.state.projectName(info), provider.map(NewAgentSheet.providerName)]
+        return [info.group == nil ? nil : model.state.projectName(info), provider.map(model.harnesses.name)]
     }
 
     /// Below the chat's name: its state, where it runs, team tags, machine,
@@ -2253,7 +2253,7 @@ struct AgentInfoSheet: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Quiet.ink)
                 HStack(spacing: 6) {
-                    TagLabel(info.providerName, provider: info.model?.provider ?? info.provider)
+                    TagLabel(info.providerName, provider: info.provider ?? "")
                     if let effort = info.model?.effort { TagLabel("\(effort) effort") }
                 }
                 if let detail = info.model?.detail {
