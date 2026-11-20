@@ -22,7 +22,7 @@ public struct Mention: Equatable, Sendable, Identifiable {
     }
 
     public static func agent(topic: String, name: String, project: String?, provider: String?) -> Mention {
-        let detail = [project, provider?.capitalized].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let detail = [project, provider.flatMap { $0.isEmpty ? nil : KnownHarnesses.name($0) }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         return Mention(kind: .agent, id: topic, name: name, detail: detail)
     }
 
