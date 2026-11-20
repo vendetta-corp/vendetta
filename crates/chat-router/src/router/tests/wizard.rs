@@ -1151,3 +1151,45 @@ fn session_wizard_full_receipt_history_remains_usable_and_evicted_replies_fail_c
             .any(|(n, _)| matches!(n.as_str(), "create_agent" | "send_message" | "start_master"))
     );
 }
+
+#[test]
+fn checkpoint_reopens_with_a_completed_launch_whose_profile_names_no_harness() {
+    let (directory, harness, mut router) = session_fixture();
+    // A profile recorded before profiles named their harness.
+    let launch = |completed: Option<&str>| {
+        serde_json::from_value::<session_wizard::Launch>(json!({
+            "destination": destination(Some("launched-topic")),
+            "profile": {"name":"reader","description":"","skills":null,"tools":null,"model":null},
+            "before": [],
+            "placement": ["$7","@9","%12"],
+            "launch_token": "token",
+            "server_key": "server-exact",
+            "auto_bind": true,
+            "initial_claimed": true,
+            "completed": completed,
+        }))
+        .unwrap()
+    };
+    router.state.session_launches = vec![launch(Some("launched-conversation"))];
+    router.save().unwrap();
+    drop(router);
+    let router = reopen(&directory, &harness);
+    assert!(router.state.root_session_binding(
+        &destination(Some("launched-topic")),
+        "launched-conversation"
+    ));
+    let mut router = router;
+    // A pending launch is still checked as a profile the worker takes.
+    router.state.session_launches = vec![launch(None)];
+    router.save().unwrap();
+    drop(router);
+    let reopened = Router::open(
+        directory.path().join("state.json"),
+        Backend::script(|_, _| unreachable!()),
+        Box::new(FakeTransport(harness.clone())),
+        "".into(),
+        Arc::new(AtomicBool::new(false)),
+        None,
+    );
+    assert!(reopened.is_err());
+}
