@@ -302,7 +302,11 @@ fn every_call_answers_over_the_socket_as_in_process() {
         },
         profile: Some(Profile {
             name: "p".into(),
-            ..Default::default()
+            description: String::new(),
+            provider: id(),
+            skills: None,
+            tools: None,
+            model: None,
         }),
         unattended: true,
         name: Some("Fix it".into()),
@@ -397,7 +401,11 @@ fn a_harness_error_arrives_with_its_code_and_is_not_unavailable() {
     let error = remote
         .check_profile(&Profile {
             name: "bad".into(),
-            ..Default::default()
+            description: String::new(),
+            provider: id(),
+            skills: None,
+            tools: None,
+            model: None,
         })
         .unwrap_err();
     assert!(!unavailable(&error));
