@@ -14,7 +14,7 @@ Usage, after cargo build --release --locked:
     python3 tests/server_bench.py [BINARY_DIR] [--agents N] [--history N] [--running N]
                                   [--managed N] [--seconds S] [--no-extra] [--keep]
                                   [--prose] [--claude-records N] [--peer] [--scan-ms MS]
-                                  [--strace THREAD] [--perf THREAD]
+                                  [--strace THREAD] [--perf THREAD] [--harness-remote]
 Run it under `tests/slot --integration`, before and after a change; windows of 300 s or
 more keep status bursts from phase-locking with the worker's scan grid.
 
@@ -28,6 +28,11 @@ THREAD counts the syscalls of the worker's threads so named over the idle window
 (with sudo -n); strace slows what it traces, so that run's CPU is not comparable.
 --perf THREAD samples where those threads spend their time while agents run; give it
 the itest build (target/itest), which keeps symbols (with sudo -n, as --strace).
+--harness-remote runs a worker whose built-in harnesses answer over sockets of their own,
+as a harness plugin's do, to measure what the socket costs; its BINARY_DIR defaults to
+target/harness-remote/release, built by
+    CARGO_TARGET_DIR=target/harness-remote cargo build --release --locked \
+        --features vendetta/harness-loopback
 """
 import argparse
 import base64
@@ -315,7 +320,7 @@ def transcribe_bench(control, root, n=10):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('bin', type=Path, nargs='?', default=ROOT / 'target/release')
+    parser.add_argument('bin', type=Path, nargs='?')
     parser.add_argument('--agents', type=int, default=20)
     parser.add_argument('--history', type=int, default=500)
     parser.add_argument('--running', type=int, default=5)
@@ -334,7 +339,11 @@ def main():
     parser.add_argument('--perf', metavar='THREAD',
                         help="sample the worker's threads so named while agents run, with perf; "
                              "needs binaries with symbols, such as the itest build")
+    parser.add_argument('--harness-remote', action='store_true',
+                        help='built-in harnesses answer over loopback sockets (a harness-loopback build)')
     args = parser.parse_args()
+    if args.bin is None:
+        args.bin = ROOT / ('target/harness-remote/release' if args.harness_remote else 'target/release')
     binary = (args.bin / 'vendetta').resolve(strict=True)
     plugin = (args.bin / 'vendetta-app').resolve(strict=True)
     root = Path(tempfile.mkdtemp(prefix='mxperf-'))
@@ -467,6 +476,10 @@ def bench(args, env, root, state, agents, projects, plugin, port, worker, stop, 
     first = control.call('list_agents')['agents'][0]['id']
     print(timed(control, 'read_agent_progress', {'id': first}))
     print(timed(control, 'read_agent_messages', {'id': first}))
+    loopback = Path(env.get('TMPDIR', '/tmp')) / f'vendetta-loopback-{worker.pid}'
+    assert loopback.is_dir() == args.harness_remote, \
+        f'--harness-remote needs a harness-loopback build, and only then: {loopback}'
+    print(f"harnesses answered {'over loopback sockets' if args.harness_remote else 'in process'}")
     print(timed(control, 'read_agent_history', {'id': first, 'limit': 50}))
     print(timed(control, 'read_agent', {'id': first}))
     print(timed(control, 'agent_info', {'id': first}, n=5))
