@@ -139,7 +139,7 @@ fn heartbeats_keep_the_activity_time_until_the_state_changes() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut host = host();
     host.hook = dir.path().join("claude-native.json");
-    let read = |host: &Host| -> HookState {
+    let read = |host: &Host| -> HookRecord {
         serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap()
     };
     host.persist().unwrap();
@@ -368,7 +368,7 @@ fn an_open_permission_dialog_reads_as_an_approval_that_takes_no_input() {
     host.hook = dir.path().join("claude-native.json");
     host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"approval","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
     assert!(!host.ready());
-    let record: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert_eq!(record.state, State::Approval);
     assert_eq!(record.detail, "claude-native-approval");
 }
@@ -505,7 +505,7 @@ fn a_mod_from_another_release_keeps_its_session_linked() {
     let usage = snapshot.usage.as_ref().unwrap();
     assert_eq!(usage.limits[0].at_ms, None);
     assert_eq!(usage.cost_usd, Some(4.25));
-    let record: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+    let record: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
     assert_eq!(record.detail, "claude-native-running");
     // A later Mod: fields this build does not know, and parts it cannot read,
     // which are left out while the state holds.
@@ -1009,7 +1009,7 @@ fn helper_shutdown_preserves_uncertain_effects_and_rejects_queued_work() {
         });
         host.invalidate();
         host.persist().unwrap();
-        let marker: HookState = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
+        let marker: HookRecord = serde_json::from_slice(&fs::read(&host.hook).unwrap()).unwrap();
         assert_eq!(marker.state, State::Unknown);
         assert!(!host.ready());
         assert!(host.pending.is_none());

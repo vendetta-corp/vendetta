@@ -7,48 +7,20 @@ use crate::agents::providers::{
 };
 use crate::chooser::history::Activity;
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    fs,
-    io::Read,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::PathBuf,
-};
+use std::{collections::HashMap, fs, io::Read, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use vendetta_harness::status::HookRecord;
 use vendetta_provider::HookSettings;
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct HookState {
-    pub(crate) provider: String,
-    pub(crate) pid: u32,
-    pub(crate) process_start: String,
-    pub(crate) session_id: String,
-    pub(crate) state: State,
-    #[serde(default)]
-    pub(crate) activity: Option<Activity>,
-    #[serde(default)]
-    pub(crate) question_pending: Option<bool>,
-    pub(crate) detail: String,
-    /// When the observed state last changed.
-    pub(crate) updated_ms: i64,
-    /// Native marker liveness; never an activity time.
-    #[serde(default)]
-    pub(crate) heartbeat_ms: i64,
-    /// A native record no helper keeps fresh: its Mod stopped reporting.
-    #[serde(skip)]
-    pub(crate) stale: bool,
-}
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol::state_directory()
 }
 
-pub(super) fn load() -> HashMap<u32, Vec<HookState>> {
+pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
     load_from(&directory())
 }
 
-fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
+fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookRecord>> {
     // A record renamed over during the listing is still read by its path:
     // missing it would drop a live Claude's session for that scan.
     let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
@@ -56,14 +28,14 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookState>> {
     load_paths(paths.into_iter().map(|(path, _)| path))
 }
 
-fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookState>> {
-    let mut hooks: HashMap<u32, Vec<HookState>> = HashMap::new();
-    let mut native: HashMap<(u32, String), (HookState, bool)> = HashMap::new();
+fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookRecord>> {
+    let mut hooks: HashMap<u32, Vec<HookRecord>> = HashMap::new();
+    let mut native: HashMap<(u32, String), (HookRecord, bool)> = HashMap::new();
     for path in paths {
         let Ok(raw) = fs::read(&path) else {
             continue;
         };
-        let Ok(hook) = serde_json::from_slice::<HookState>(&raw) else {
+        let Ok(hook) = serde_json::from_slice::<HookRecord>(&raw) else {
             continue;
         };
         // Only absence proves death: permissions and transient read failures
@@ -151,7 +123,7 @@ pub(crate) fn record(id: &str) -> Result<()> {
     };
     let start = process_start(pid);
     ensure!(!start.is_empty(), "Missing process start time");
-    let record = HookState {
+    let record = HookRecord {
         provider: id.into(),
         pid,
         process_start: start,
@@ -164,21 +136,7 @@ pub(crate) fn record(id: &str) -> Result<()> {
         heartbeat_ms: 0,
         stale: false,
     };
-    let dir = directory();
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    let destination = dir.join(format!("{pid}-{session_id}.json"));
-    let temporary = dir.join(format!(".{pid}-{}.tmp", std::process::id()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    use std::io::Write;
-    file.write_all(&serde_json::to_vec(&record)?)?;
-    fs::rename(&temporary, destination)?;
+    record.write(&directory())?;
     crate::chooser::history::record_hook(&record)?;
     Ok(())
 }

@@ -2,37 +2,8 @@
 //! each harness declares. Core knows only the runtime families.
 
 use super::registry::{self, Harness};
-use std::path::Path;
-use vendetta_protocol::{Runtime, Services};
-
-/// What a runtime runs: a script's path, or a Python module.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Entry<'a> {
-    Script(&'a str),
-    Module(&'a str),
-}
-
-/// The script or module a `runtime` process runs: for Node, its first
-/// argument; for Python, the first after the interpreter's switches.
-pub(crate) fn entry(runtime: Runtime, command_line: &[u8]) -> Option<Entry<'_>> {
-    let mut args = command_line.split(|byte| *byte == 0).skip(1);
-    let mut next = || std::str::from_utf8(args.next()?).ok();
-    match runtime {
-        Runtime::Node => next().map(Entry::Script),
-        Runtime::Python => {
-            let entry = loop {
-                let arg = next()?;
-                if !matches!(arg, "-B" | "-E" | "-I" | "-O" | "-OO" | "-s" | "-S" | "-u") {
-                    break arg;
-                }
-            };
-            if entry == "-m" {
-                return next().map(Entry::Module);
-            }
-            (!entry.starts_with('-') && !entry.is_empty()).then_some(Entry::Script(entry))
-        }
-    }
-}
+use vendetta_harness::detect;
+use vendetta_protocol::Runtime;
 
 /// A harness's own executable is named `name`.
 pub(crate) fn named(name: &str) -> Option<&'static Harness> {
@@ -54,79 +25,21 @@ pub(crate) fn harness(name: &str, command_line: &[u8]) -> Option<&'static Harnes
         return (!is_service(harness, command_line)).then_some(harness);
     }
     let runtime = Runtime::of(name)?;
-    let entry = entry(runtime, command_line)?;
-    registry::all().iter().find(|harness| {
-        let detect = &harness.declaration.detect;
-        match entry {
-            Entry::Module(module) => {
-                runtime == Runtime::Python && detect.python_modules.iter().any(|m| m == module)
-            }
-            Entry::Script(script) => {
-                let basename = Path::new(script).file_name().and_then(|name| name.to_str());
-                detect.scripts.iter().any(|declared| {
-                    declared.runtime == runtime
-                        && basename == Some(declared.basename.as_str())
-                        && declared
-                            .suffix
-                            .as_ref()
-                            .is_none_or(|suffix| script.ends_with(suffix.as_str()))
-                })
-            }
-        }
-    })
+    let entry = detect::entry(runtime, command_line)?;
+    registry::all()
+        .iter()
+        .find(|harness| detect::runs(&harness.declaration.detect, runtime, entry))
 }
 
-/// The command line starts one of the harness's declared services: its
-/// first positional argument names one, skipping options and their values.
+/// The command line starts one of the harness's declared services.
 pub(crate) fn is_service(harness: &Harness, command_line: &[u8]) -> bool {
-    harness
-        .declaration
-        .detect
-        .services
-        .as_ref()
-        .is_some_and(|services| starts_service(services, command_line))
-}
-
-fn starts_service(services: &Services, command_line: &[u8]) -> bool {
-    let has = |list: &[String], argument: &str| list.iter().any(|item| item == argument);
-    let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
-    if args.peek().is_some_and(|arg| {
-        services
-            .prefixes
-            .iter()
-            .any(|prefix| arg.starts_with(prefix.as_bytes()))
-    }) {
-        return true;
-    }
-    while let Some(argument) = args.next() {
-        let Ok(argument) = std::str::from_utf8(argument) else {
-            return false;
-        };
-        if has(&services.ends, argument) {
-            return false;
-        }
-        if !argument.starts_with('-') {
-            return has(&services.commands, argument);
-        }
-        if argument.starts_with("--") && argument.contains('=') {
-            continue;
-        }
-        // A value option takes the next argument; an optional value or an
-        // unknown long option takes it unless it is an option itself.
-        if has(&services.value_options, argument)
-            || (!has(&services.switches, argument)
-                && (argument.starts_with("--") || has(&services.optional_values, argument))
-                && args.peek().is_some_and(|value| !value.starts_with(b"-")))
-        {
-            args.next();
-        }
-    }
-    false
+    detect::is_service(&harness.declaration.detect, command_line)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn id(name: &str, command_line: &[u8]) -> Option<&'static str> {
         harness(name, command_line).map(|harness| harness.id().as_str())
