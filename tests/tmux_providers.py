@@ -124,8 +124,13 @@ while True:
 
         wait_for(lambda: all(f'{provider}-task' in screen() for provider in providers), 'provider titles missing from chooser')
         print('Rendered chooser:\n' + screen())
-        # Built-in harnesses first, then plugins in the order they are shipped.
-        for provider in ('omp', 'claude', 'opencode', 'gemini', 'aider', 'codex'):
+        # Default agents, then each harness in the order the worker lists them.
+        control = owned_worker.Control(ENV)
+        order = [harness['id'] for harness in control.call('harnesses')['harnesses']
+                 if harness['id'] in providers]
+        control.close()
+        assert sorted(order) == sorted(providers), order
+        for provider in order:
             tmux('send-keys', '-t', chooser, 'c')
             wait_for(lambda: f'{provider}-task' in screen() and all(f'{other}-task' not in screen() for other in providers if other != provider), f'{provider} filter leaked tree/history entries')
         print('PASS provider filter cycle in rendered tree and history')
