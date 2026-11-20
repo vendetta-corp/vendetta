@@ -60,48 +60,59 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.toast?.text, "huge.pdf: Attachments must be at most 256 MB.")
     }
 
-    /// The snapshot's harnesses name and draw each agent: every logo is
-    /// fetched once and kept on disk, where a later start finds it without
-    /// asking; an id no harness has is named as itself and has no logo, so it
-    /// draws the generic icon; machines offer only harnesses with `machines`.
-    func testHarnessLogosAreFetchedOnceAndAnUnknownHarnessIsItsId() async throws {
+    /// The snapshot's harnesses name and draw each agent: a logo is fetched
+    /// the first time something draws it, those asked together in one batch,
+    /// and kept on disk, where a later start finds it without asking; an id
+    /// no harness has is named as itself and has no logo, so it draws the
+    /// generic icon; machines offer only harnesses with `machines`.
+    func testHarnessLogosAreFetchedWhenDrawnAndCachedAndAnUnknownHarnessIsItsId() async throws {
         MockSocket.logoFetches = 0
         let model = model()
         model.start()
+        _ = await wait { !model.harnesses.isEmpty }
+        // Nothing drew one yet: nothing is fetched.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(MockSocket.logoFetches, 0)
+        let codex = model.harnesses.harness("codex"), claude = model.harnesses.harness("claude")
+        for blob in [HarnessLogos.blob(codex, dark: false), HarnessLogos.blob(codex, dark: true), HarnessLogos.blob(claude, dark: true)] {
+            model.logos.want(try XCTUnwrap(blob))
+        }
         let loaded = await wait {
-            model.logos.image(model.harnesses.harness("claude"), dark: false) != nil
-                && model.logos.image(model.harnesses.harness("codex"), dark: true) != nil
-                && model.logos.image(model.harnesses.harness("aider"), dark: false) != nil
+            model.logos.image(codex, dark: false) != nil && model.logos.image(codex, dark: true) != nil
+                && model.logos.image(claude, dark: false) != nil
         }
         XCTAssertTrue(loaded)
-        // Each PNG once: light and dark for codex, omp, and opencode, light for the rest.
-        _ = await wait(2) { MockSocket.logoFetches > 9 }
-        XCTAssertEqual(MockSocket.logoFetches, 9)
-        let codex = model.harnesses.harness("codex")
+        // Each asked once: codex's two, and claude's one, which dark mode draws too.
+        _ = await wait(2) { MockSocket.logoFetches > 3 }
+        XCTAssertEqual(MockSocket.logoFetches, 3)
         XCTAssertNotIdentical(model.logos.image(codex, dark: true), model.logos.image(codex, dark: false))
-        // Claude has no dark variant: dark mode draws its one logo.
-        let claude = model.harnesses.harness("claude")
         XCTAssertIdentical(model.logos.image(claude, dark: true), model.logos.image(claude, dark: false))
         XCTAssertEqual(model.logos.menuImage(claude)?.size, CGSize(width: HarnessLogos.menuSide, height: HarnessLogos.menuSide))
+        model.logos.want(try XCTUnwrap(HarnessLogos.blob(claude, dark: false)))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(MockSocket.logoFetches, 3)
 
         XCTAssertEqual(model.harnessName("claude"), "Claude")
         XCTAssertEqual(model.harnessName("pi-agent"), "pi-agent")
-        XCTAssertNil(model.logos.image(model.harnesses.harness("pi-agent"), dark: false))
+        XCTAssertNil(HarnessLogos.blob(model.harnesses.harness("pi-agent"), dark: false))
         XCTAssertNil(model.logos.menuImage(model.harnesses.harness("pi-agent")))
 
         XCTAssertEqual(model.machineProvider(""), "claude")
         XCTAssertEqual(model.machineProvider("codex"), "claude")
         XCTAssertEqual(model.machineOnly, "Claude only")
 
-        // A later start reads them from the disk cache.
-        let later = HarnessLogos()
+        // A later start reads them from the disk cache when the list arrives, asking for none.
         var asked: [String] = []
-        later.load(model.harnesses, cache: model.blobs) { id in
+        let later = HarnessLogos(cache: model.blobs) { id in
             asked.append(id)
             return nil
         }
-        XCTAssertEqual(asked, [])
+        later.list(model.harnesses)
         XCTAssertNotNil(later.image(claude, dark: false))
+        XCTAssertNotNil(later.image(codex, dark: true))
+        later.want(try XCTUnwrap(HarnessLogos.blob(claude, dark: false)))
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(asked, [])
     }
 
     /// A network the test changes by hand.

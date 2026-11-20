@@ -1034,6 +1034,9 @@ struct ProviderIcon: View {
                 }
             }
             .frame(width: side, height: side)
+            .task(id: HarnessLogos.blob(model.harnesses.harness(provider), dark: scheme == .dark)) {
+                if let blob = HarnessLogos.blob(model.harnesses.harness(provider), dark: scheme == .dark) { model.logos.want(blob) }
+            }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.harnessName(provider))
             .accessibilityAddTraits(.isImage)

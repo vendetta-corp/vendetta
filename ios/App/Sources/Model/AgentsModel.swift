@@ -761,32 +761,49 @@ extension AppModel {
     }
 }
 
-/// The harnesses' logos: each PNG blob fetched once, kept on disk with the
-/// other blobs under its ID, which names its content, and held as an image
-/// while a harness lists it.
+/// The harnesses' logos: each PNG blob fetched once, the first time a view
+/// draws it, and kept on disk with the other blobs under its ID, which names
+/// its content; held as an image while a harness lists it.
 @MainActor @Observable
 final class HarnessLogos {
     /// Each loaded logo by blob ID.
     private var images: [String: UIImage] = [:]
     /// Menus draw images at their own size: each logo at a mark's side.
     @ObservationIgnored private var menuImages: [String: UIImage] = [:]
-    /// Logos being read or fetched.
+    /// The blob IDs the current harnesses list.
+    @ObservationIgnored private var listed: Set<String> = []
+    /// Logos asked for since the last fetch, and those being fetched.
+    @ObservationIgnored private var wanted: Set<String> = []
     @ObservationIgnored private var loading: Set<String> = []
+    @ObservationIgnored private let cache: BlobCache
+    @ObservationIgnored private let fetch: @MainActor (String) async -> URL?
 
     /// The side, in points, of a logo in a menu.
     static let menuSide: CGFloat = 16
 
-    /// A harness's logo, its dark one when `dark` and it has one; nil while it
-    /// loads, or for no harness or one without a logo.
-    func image(_ harness: WireHarness?, dark: Bool) -> UIImage? {
-        guard let logo = harness?.logo else { return nil }
-        if dark, let id = logo.png_dark, let image = images[id] { return image }
-        return images[logo.png]
+    init(cache: BlobCache, fetch: @escaping @MainActor (String) async -> URL?) {
+        self.cache = cache
+        self.fetch = fetch
     }
 
-    /// The logo as a menu item draws it: a mark's side, its dark variant in dark mode.
+    /// The blob a harness's logo draws from: its dark one when `dark` and it has one.
+    static func blob(_ harness: WireHarness?, dark: Bool) -> String? {
+        guard let logo = harness?.logo else { return nil }
+        return dark ? logo.png_dark ?? logo.png : logo.png
+    }
+
+    /// A harness's logo; nil while it loads, or for no harness or one without a logo.
+    func image(_ harness: WireHarness?, dark: Bool) -> UIImage? {
+        Self.blob(harness, dark: dark).flatMap { images[$0] }
+    }
+
+    /// The logo as a menu item draws it: a mark's side, its dark variant in
+    /// dark mode. Asks for both, as a menu's items have no `task`.
     func menuImage(_ harness: WireHarness?) -> UIImage? {
-        guard let logo = harness?.logo, let light = images[logo.png] else { return nil }
+        guard let logo = harness?.logo else { return nil }
+        want(logo.png)
+        if let dark = logo.png_dark { want(dark) }
+        guard let light = images[logo.png] else { return nil }
         let key = logo.png + (logo.png_dark ?? "")
         if let made = menuImages[key] { return made }
         func sized(_ image: UIImage) -> UIImage {
@@ -804,30 +821,52 @@ final class HarnessLogos {
         return made
     }
 
-    /// Loads each logo `harnesses` name that is not loaded: from the disk
-    /// cache, else fetched; one that fails is tried again on the next list.
-    /// Logos no harness lists any more are let go.
-    func load(_ harnesses: [WireHarness], cache: BlobCache, fetch: @escaping (String) async -> URL?) {
-        let ids = Set(harnesses.compactMap(\.logo).flatMap { [$0.png, $0.png_dark].compactMap { $0 } })
-        if !Set(images.keys).isSubset(of: ids) {
-            images = images.filter { ids.contains($0.key) }
-            menuImages = [:]
+    /// The harnesses changed: logos no harness lists are let go, and those
+    /// already on disk are read, so most draw at once.
+    func list(_ harnesses: [WireHarness]) {
+        listed = Set(harnesses.compactMap(\.logo).flatMap { [$0.png, $0.png_dark].compactMap { $0 } })
+        var next = images.filter { listed.contains($0.key) }
+        for id in listed where next[id] == nil {
+            if let url = cache.url(id), let image = Self.read(url) { next[id] = image }
         }
-        for id in ids where images[id] == nil && !loading.contains(id) {
-            if let url = cache.url(id), let image = Self.read(url) {
-                images[id] = image
-                continue
-            }
-            loading.insert(id)
-            Task {
-                let url = await fetch(id)
-                loading.remove(id)
-                if let url, let image = Self.read(url) { images[id] = image }
-            }
+        if Set(next.keys) != Set(images.keys) {
+            images = next
+            menuImages = [:]
         }
     }
 
+    /// Fetches a listed logo not loaded yet. Those asked in one turn go
+    /// together and land as one change, so views redraw once; one that fails
+    /// is asked again the next time a view draws it.
+    func want(_ id: String) {
+        guard listed.contains(id), images[id] == nil, !loading.contains(id), !wanted.contains(id) else { return }
+        let first = wanted.isEmpty
+        wanted.insert(id)
+        guard first else { return }
+        Task { await fetchWanted() }
+    }
+
+    private func fetchWanted() async {
+        let ids = wanted
+        wanted = []
+        loading.formUnion(ids)
+        let urls = await withTaskGroup(of: (String, URL?).self) { group in
+            for id in ids { group.addTask { @MainActor in (id, await self.fetch(id)) } }
+            var urls: [String: URL] = [:]
+            for await (id, url) in group { urls[id] = url }
+            return urls
+        }
+        loading.subtract(ids)
+        let fetched = urls.compactMapValues(Self.read).filter { listed.contains($0.key) }
+        if !fetched.isEmpty {
+            images.merge(fetched) { _, new in new }
+            menuImages = [:]
+        }
+    }
+
+    /// Decoded once here, so drawing it never decodes the PNG again.
     private static func read(_ url: URL) -> UIImage? {
-        (try? Data(contentsOf: url)).flatMap { UIImage(data: $0) }
+        guard let image = (try? Data(contentsOf: url)).flatMap({ UIImage(data: $0) }) else { return nil }
+        return image.preparingForDisplay() ?? image
     }
 }
