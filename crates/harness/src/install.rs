@@ -27,6 +27,18 @@ pub struct ExtensionFile {
     pub mode: u32,
 }
 
+/// The interactive helper an extension that answers questions and takes
+/// images over Vendetta's native bridge loads, as
+/// `./.vendetta/interactive.ts` beside it in `dir`. Written before the
+/// extension that loads it.
+pub fn interactive_helper(dir: &Path) -> ExtensionFile {
+    ExtensionFile {
+        path: dir.join(".vendetta/interactive.ts"),
+        contents: include_str!("../integrations/interactive.ts"),
+        mode: 0o644,
+    }
+}
+
 /// Installs `settings` with `executable` as the hook command, then
 /// `extension`; tells the owner what changed and what to do next.
 pub fn install(

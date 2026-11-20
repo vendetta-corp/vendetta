@@ -22,7 +22,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
   members' events. `src/agents/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
 - `src/agents/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
   (`auto_delete_plan`), and the worker's watched pass, through `src/agents/deletion.rs`'s confirmed-deletion path.
-- `src/agents/interactive.rs` and `integrations/.vendetta/interactive.ts`: exact-process native question/image IPC.
+- `src/agents/interactive.rs` and `crates/provider/integrations/interactive.ts`: exact-process native question/image IPC.
 - `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 

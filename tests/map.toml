@@ -22,6 +22,7 @@ web = "cd web && bun install --frozen-lockfile"
 [helpers]
 files = [
   "tests/owned_worker.py",
+  "tests/interactive-helper.ts",
   "tests/tmux_control.py",
   "tests/plugin_smoke.py",
   "tests/people.py",
@@ -63,7 +64,7 @@ paths = ["src/agents/harness_link.rs", "src/agents/transcripts*", "src/agents/tr
 
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
-paths = ["integrations/omp.ts", "plugins/harness-opencode/integrations/**", "integrations/.vendetta/**", "tests/*.test.ts", "package.json", "bun.lock"]
+paths = ["integrations/omp.ts", "plugins/harness-opencode/integrations/**", "crates/provider/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
 before = ["bun"]
 
 [[test]]
@@ -133,7 +134,7 @@ note = "The worker's and messaging's costs under an owned load, after cargo buil
 
 [[test]]
 run = "python3 tests/tmux_omp_submit.py"
-paths = ["src/control/methods.rs", "src/agents/interactive.rs", "src/agents/prompts.rs", "integrations/omp.ts", "integrations/.vendetta/**", "crates/tmux/src/input.rs"]
+paths = ["src/control/methods.rs", "src/agents/interactive.rs", "src/agents/prompts.rs", "integrations/omp.ts", "crates/provider/integrations/**", "crates/tmux/src/input.rs"]
 before = ["itest"]
 needs = "omp"
 
