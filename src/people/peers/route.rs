@@ -83,6 +83,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "list_agents" => return listing(control, name, args, "agents", false).map(Some),
         "list_history" => return listing(control, name, args, "entries", true).map(Some),
         "overview" => return overview(control, args).map(Some),
+        "teams" => return teams(control, args).map(Some),
         "chat_people" | "person_notes" | "add_person_note" => {
             return person_notes(control, name, args).map(Some);
         }
@@ -449,6 +450,58 @@ pub(crate) fn shared_entries(control: &mut Control, history: bool) -> Vec<Value>
     added
 }
 
+/// This person's teams, then the teams of what others share with them, keys
+/// wrapped as their listings' are.
+fn teams(control: &mut Control, args: &Value) -> Result<Value> {
+    let mut listing = control.call_local("teams", args.clone())?;
+    if let Some(peers) = super::peers() {
+        for link in peers.links.all() {
+            merge_teams(&mut listing, &link.name(), &link.snapshot().teams);
+        }
+    }
+    Ok(listing)
+}
+
+/// Adds a person's `teams` answer to `listing`: only their machines' keys,
+/// each wrapped with their name; a team or member left with none is dropped.
+fn merge_teams(listing: &mut Value, person: &str, theirs: &Value) {
+    let wrapped = |key: &Value| {
+        key.as_str()
+            .filter(|key| machine_identity(key).is_some())
+            .and_then(|key| peer_key(person, key))
+    };
+    let keys = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(wrapped)
+            .collect()
+    };
+    let added: Vec<Value> = theirs["teams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|team| {
+            let manager = wrapped(&team["manager"])?;
+            Some(json!({"manager": manager, "members": keys(&team["members"])}))
+        })
+        .collect();
+    if let Some(ours) = listing["teams"].as_array_mut() {
+        ours.extend(added);
+    }
+    let Some(ours) = listing["managers"].as_object_mut() else {
+        return;
+    };
+    for (member, managers) in theirs["managers"].as_object().into_iter().flatten() {
+        let (Some(member), managers) = (wrapped(&json!(member)), keys(managers)) else {
+            continue;
+        };
+        if !managers.is_empty() {
+            ours.insert(member, json!(managers));
+        }
+    }
+}
+
 fn overview(control: &mut Control, args: &Value) -> Result<Value> {
     let mut board = control.call_local("overview", args.clone())?;
     for section in crate::people::remote::SECTIONS {
@@ -713,6 +766,32 @@ mod tests {
         assert!(value.get("image_refs").is_none());
         assert_eq!(value["members"].as_array().unwrap().len(), 1);
         assert_eq!(value["final_reference"]["peer"], "georgi");
+    }
+
+    #[test]
+    fn shared_teams_are_merged_with_their_keys_wrapped() {
+        let (lead, member) = (conversation("a"), conversation("b"));
+        let host = vendetta_protocol::serialized_key("conversation", &["claude", "m"]);
+        let mut listing = json!({"teams": [{"manager": host, "members": [], "choices": {}}],
+            "managers": {}});
+        let theirs = json!({
+            "teams": [{"manager": lead, "members": [member, host]}, {"manager": host, "members": [lead]}],
+            "managers": {member.clone(): [lead, host], host.clone(): [lead]},
+        });
+        merge_teams(&mut listing, "georgi", &theirs);
+        let (lead, member) = (
+            peer_key("georgi", &lead).unwrap(),
+            peer_key("georgi", &member).unwrap(),
+        );
+        assert_eq!(
+            listing,
+            json!({"teams": [{"manager": host, "members": [], "choices": {}},
+                    {"manager": lead, "members": [member]}],
+                "managers": {member: [lead]}})
+        );
+        let before = listing.clone();
+        merge_teams(&mut listing, "georgi", &Value::Null);
+        assert_eq!(listing, before, "no teams read yet adds nothing");
     }
 
     #[test]

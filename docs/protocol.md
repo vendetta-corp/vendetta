@@ -686,9 +686,10 @@ Every worker links to everyone in its directory. A link speaks the frames above 
 only these, with the caller's shares applied:
 
 - `hello` as above, then `peer_hello` `{name, display_name, admin, version}`;
-  `subscribe` to `agents`, `history`, `transcripts`, `prompts`, `shares`, and `people`;
+  `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
+  `teams` `{teams: [{manager, members}], managers}`, only the shared managers and members;
   `shares_with_me` `{by, person, shares: [{id, project, created_ms}]}`;
 - the agent methods a share allows (below), on handles those listings gave the same
   connection only, checked against what each names now; `read_final` on references it
@@ -760,7 +761,8 @@ vendetta:peer:v1/<len>:<person>/<len>:<inner key>
 
 The inner key is the sharer's own, a machine key. `vendetta-protocol` has `peer_key`,
 `peer_identity`, and `valid_person_name`; `key_provider` reads any key, and
-`process_identity` is `None` for a peer key. Entries of a shared agent or conversation
+`process_identity` is `None` for a peer key. A person's `teams` adds the teams of what
+is shared with them, keys wrapped so, without their `choices`. Entries of a shared agent or conversation
 (`list_agents`, `list_history`, `overview`, `team`) carry, where they are received:
 
 ```json

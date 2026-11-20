@@ -53,8 +53,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   conversations stay in the history). Nothing anywhere treats a chat as the Master. Removal plans list each machine and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
-  and machine targets; history: the history and overview; both with the shares; providers: their
-  summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
+  teams, and machine targets; history: the history and overview; both with the shares; teams: the
+  teams; providers: their summaries; shares, people, or a resync: everything), at most every 300 ms, and everything at
   least every 15 s. A prompts event is passed on only when their prompts changed, so two
   linked workers never bounce one.
 - A person (instance) has the admin's capabilities through the admin by default: Claude, git,

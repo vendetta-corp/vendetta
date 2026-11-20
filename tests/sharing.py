@@ -266,6 +266,34 @@ for path in {paths!r}:
              timeout=120)
         print('PASS ana starts an agent in the shared project')
 
+        # A team in the shared project reaches ana's `teams`, keyed as her listings are; not carol's.
+        own = [a for a in owner.call('list_agents')['agents'] if a.get('machine')]
+        lead = next(a for a in own if a['process_key'] == mine['process_key'])
+        member = next(a for a in own if a['process_key'] != mine['process_key'])
+        owner.call('assign_agents', {'manager': lead['conversation_key'],
+                                     'members': [member['conversation_key']]})
+        at_ana = {a['shared']['key']: a['conversation_key'] for a in shared_agents(ana)}
+
+        def ana_team():
+            teams = ana.call('teams')
+            return (teams['managers'].get(at_ana[member['conversation_key']])
+                    == [at_ana[lead['conversation_key']]]) and teams
+        teams = wait(ana_team, 'the shared team in ana\'s teams', timeout=30)
+        assert {'manager': at_ana[lead['conversation_key']],
+                'members': [at_ana[member['conversation_key']]]} in teams['teams'], teams
+        assert not any('choices' in t for t in teams['teams'] if t['manager'].startswith('vendetta:peer:')), teams
+        carol_teams = carol.call('teams')
+        assert not any('vendetta:peer:' in json.dumps(t) for t in carol_teams['teams']), carol_teams
+        assert not carol_teams['managers'], carol_teams
+        for caller, expected in (('ana', 1), ('carol', 0)):
+            call, connection = raw(links / ADMIN / f'{caller}.sock', caller)
+            assert len(call('teams')['result']['teams']) == expected, caller
+            connection.close()
+        owner.call('release_agents', {'agents': [member['conversation_key']],
+                                      'manager': lead['conversation_key']})
+        wait(lambda: not ana.call('teams')['managers'], 'the released team gone at ana', timeout=30)
+        print('PASS a team in the shared project reaches ana\'s teams, and no one else\'s')
+
         # Notes between people: kept at the sharer, never the agent's.
         events = owned_worker.Control(envs['ana'])
         events.call('subscribe', {'topics': ['transcripts']})

@@ -30,9 +30,10 @@ use std::{
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 /// What a peer may subscribe to.
-const TOPICS: [Topic; 7] = [
+const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
+    Topic::Teams,
     Topic::Transcripts,
     Topic::Prompts,
     Topic::Shares,
@@ -528,6 +529,40 @@ pub fn shared_entry(shares: &Shares, person: &str, entry: &Value) -> Option<Valu
     Some(entry)
 }
 
+/// The teams a peer may see: of each team whose manager is shared with them,
+/// the members shared with them; of each member shared with them, its
+/// shared managers. Team choices stay the sharer's.
+pub fn shared_teams(shares: &Shares, person: &str, teams: &Value) -> Value {
+    let shared = |key: &Value| {
+        key.as_str()
+            .is_some_and(|key| shares.covering(person, &[key]).is_some())
+    };
+    let shared_keys = |keys: &Value| -> Vec<Value> {
+        keys.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|key| shared(key))
+            .cloned()
+            .collect()
+    };
+    let listed: Vec<Value> = teams["teams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|team| shared(&team["manager"]))
+        .map(|team| json!({"manager": team["manager"], "members": shared_keys(&team["members"])}))
+        .collect();
+    let managers: serde_json::Map<String, Value> = teams["managers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(member, _)| shares.covering(person, &[member.as_str()]).is_some())
+        .map(|(member, managers)| (member.clone(), json!(shared_keys(managers))))
+        .filter(|(_, managers)| managers.as_array().is_some_and(|list| !list.is_empty()))
+        .collect();
+    json!({"teams": listed, "managers": managers})
+}
+
 fn share_json(share: &Share) -> Value {
     json!({"id": share.id})
 }
@@ -557,7 +592,7 @@ impl Session {
         let subscribe: Subscribe = serde_json::from_value(params)?;
         ensure!(
             subscribe.topics.iter().all(|topic| TOPICS.contains(topic)),
-            "peer_unsupported: a link subscribes to agents, history, transcripts, prompts, shares, people, and providers only"
+            "peer_unsupported: a link subscribes to agents, history, teams, transcripts, prompts, shares, people, and providers only"
         );
         let (events, overflowed) = (self.peers.context.subscribe)(subscribe.topics);
         let stop = Arc::new(AtomicBool::new(false));
@@ -582,6 +617,7 @@ impl Session {
             "list_agents" => self.listing("list_agents", "agents", params, false),
             "list_history" => self.listing("list_history", "entries", params, true),
             "overview" => self.overview(),
+            "teams" => self.teams(),
             "prompts" => Ok(self.prompts()),
             "shares_with_me" => Ok(self.shares_with_me()),
             "leave_share" => self.leave(params),
@@ -738,6 +774,13 @@ impl Session {
             result[list] = json!(entries);
         }
         Ok(result)
+    }
+
+    fn teams(&mut self) -> Result<Value> {
+        let teams = self
+            .control
+            .read(|control| control.call("teams", json!({})))?;
+        Ok(shared_teams(&self.shares(), &self.person.name, &teams))
     }
 
     fn prompts(&self) -> Value {
@@ -1258,6 +1301,43 @@ mod tests {
         assert!(shared_entry(&shares, "bob", &entry).is_none());
         let other = json!({"id": "y", "conversation_key": conversation("site", "b")});
         assert!(shared_entry(&shares, "ana", &other).is_none());
+    }
+
+    #[test]
+    fn a_peer_sees_only_the_teams_of_what_is_shared() {
+        let (lead, member) = (
+            conversation("groceries", "a"),
+            conversation("groceries", "b"),
+        );
+        let other = conversation("site", "c");
+        let host = vendetta_protocol::serialized_key("conversation", &["claude", "m"]);
+        let mut shares = Shares::default();
+        shares
+            .add(Share {
+                id: "s1".into(),
+                project: "groceries".into(),
+                person: "ana".into(),
+                created_ms: 1,
+            })
+            .unwrap();
+        let teams = json!({
+            "teams": [
+                {"manager": lead, "members": [member, other], "choices": {"claude": {}}},
+                {"manager": other, "members": [lead]},
+                {"manager": host, "members": [lead]},
+            ],
+            "managers": {member.clone(): [lead, host], lead.clone(): [other, host],
+                other.clone(): [lead]},
+        });
+        assert_eq!(
+            shared_teams(&shares, "ana", &teams),
+            json!({"teams": [{"manager": lead, "members": [member]}],
+                "managers": {member: [lead]}})
+        );
+        assert_eq!(
+            shared_teams(&shares, "bob", &teams),
+            json!({"teams": [], "managers": {}})
+        );
     }
 
     #[test]
