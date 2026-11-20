@@ -7,7 +7,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan.
 - `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
-- `src/agents/providers/`: the registry, dispatch, and what of each harness stays in core (`claude`: history metadata recovery and the Mod's live limits; `codex`: thread names); `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Claude, Codex, omp and OpenCode are `crates/provider-claude`, `crates/provider-codex`, `crates/provider-omp` and `crates/provider-opencode`; Gemini and Aider are the plugins `plugins/harness-gemini` and `plugins/harness-aider`. Code asks `providers::capabilities(id)`, never naming a harness.
+- `src/agents/providers/`: the registry, dispatch, and what of each harness stays in core (`claude`: history metadata recovery and the Mod's live limits; `codex`: thread names); `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Claude, Codex and omp are `crates/provider-claude`, `crates/provider-codex` and `crates/provider-omp`; OpenCode, Gemini and Aider are `plugins/harness-*`. Code asks `providers::capabilities(id)`, never naming a harness.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`) in their plugins' order (`SHIPPED`, then the config's), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
 - `src/agents/hooks.rs`: status records (`vendetta_harness::status`), each new hook record journaled to history by the worker; `vendetta hook --provider ID` records through `vendetta_provider::hooks::observe`, and `install-*` run harness ID's `install`; `vendetta install ID` runs plugin `harness-ID`'s (`plugins::install_harness`).
@@ -87,9 +87,8 @@ Agent discovery or control changes also run `python3 tests/hostless_control.py`,
 controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
-Harness plugin changes also run `python3 tests/harness_down.py`, which kills an owned
-worker's harness plugin by its pid and sees its agent stay listed, its records still
-updating it, until the supervisor restarts the plugin.
+Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
+plugin killed, its agent stays listed and its records still update it until it restarts.
 Auto-delete or keep changes also run `python3 tests/auto_delete.py`, which has an owned
 worker judge fixture conversations with backdated activity on an owned tmux server: the
 dry run, a pass deleting the due ones with their topic and chat requests, every exclusion
