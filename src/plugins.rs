@@ -221,6 +221,7 @@ const SHIPPED: [(&str, Manifest); 26] = [
             ..NONE
         },
     ),
+    ("harness-omp", HARNESS),
     ("harness-opencode", HARNESS),
     ("harness-gemini", HARNESS),
     ("harness-aider", HARNESS),
@@ -1107,6 +1108,7 @@ mod tests {
         assert_eq!(
             enabled(&config, true),
             [
+                "harness-omp",
                 "harness-opencode",
                 "harness-gemini",
                 "harness-aider",
@@ -1119,7 +1121,7 @@ mod tests {
         let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
         assert_eq!(
             enabled(&config, true),
-            ["harness-opencode", "harness-aider", "harness-codex"]
+            ["harness-omp", "harness-opencode", "harness-aider", "harness-codex"]
         );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());

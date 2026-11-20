@@ -65,7 +65,7 @@ fn install_writes_the_plugin_beside_the_helper_it_loads() {
     );
     assert_eq!(
         fs::read_to_string(plugins.join(".vendetta/interactive.ts")).unwrap(),
-        include_str!("../../../crates/provider/integrations/interactive.ts")
+        include_str!("../../../crates/harness/integrations/interactive.ts")
     );
     install();
     assert_eq!(fs::read_dir(&plugins).unwrap().count(), 2);

@@ -200,6 +200,7 @@ main() {
     install_binary target/release/vendetta-harness-gemini "$HOME/.local/bin/vendetta-harness-gemini"
     install_binary target/release/vendetta-harness-aider "$HOME/.local/bin/vendetta-harness-aider"
     install_binary target/release/vendetta-harness-opencode "$HOME/.local/bin/vendetta-harness-opencode"
+    install_binary target/release/vendetta-harness-omp "$HOME/.local/bin/vendetta-harness-omp"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud
@@ -246,7 +247,7 @@ main() {
 
 # The vendetta commands that install each provider's integration, one per line.
 integrations() {
-    printf '%s\n' "install codex" install-omp "install opencode" "install gemini" "install aider"
+    printf '%s\n' "install codex" "install omp" "install opencode" "install gemini" "install aider"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

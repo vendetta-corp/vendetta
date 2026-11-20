@@ -27,7 +27,7 @@ from tmux_message_resume import wait_for
 import plugin_smoke
 from tmux_telegram_lifecycle import tiny_png
 from tmux_omp_submit import assert_model_image_batch
-from fixtures import openai_model  # noqa: E402
+from fixtures import openai_model, omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_idle_timeout_smoke'
@@ -133,7 +133,7 @@ def main():
                 'contextWindow': 128000, 'maxTokens': 8192}]}}}))
         command = [omp, '--session-dir', str(root / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
-                   '--system-prompt', 'Owned loopback fixture.', '-e', str(ROOT / 'integrations/omp.ts'),
+                   '--system-prompt', 'Owned loopback fixture.', '-e', omp_extension.path(),
                    '--provider', 'openai', '--model', 'fixture']
         for name, argv in [('omp', command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name

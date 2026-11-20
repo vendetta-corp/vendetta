@@ -252,8 +252,6 @@ enum Action {
     /// Inside a machine: the host worker's link to this machine's worker.
     #[command(hide = true)]
     MachineReport,
-    /// Install the omp lifecycle extension in ~/.omp/agent/extensions/.
-    InstallOmp,
     /// Install a harness plugin's integration (`vendetta install gemini`): its
     /// observer hooks, extension, or launcher.
     Install {
@@ -443,9 +441,6 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Service { command }) = cli.command {
         return agents::agent_cli::service(command);
-    }
-    if matches!(cli.command, Some(Action::InstallOmp)) {
-        return agents::hooks::install("omp");
     }
     if let Some(Action::Install { id }) = &cli.command {
         return plugins::install_harness(cli.config.clone(), id);

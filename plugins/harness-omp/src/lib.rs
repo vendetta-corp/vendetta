@@ -251,10 +251,10 @@ impl Plugin for Omp {
             .join(".omp/agent/extensions");
         Ok(Some(Extension {
             files: vec![
-                vendetta_provider::install::interactive_helper(&dir),
+                vendetta_harness::install::interactive_helper(&dir),
                 ExtensionFile {
                     path: dir.join("vendetta.ts"),
-                    contents: include_str!("../../../integrations/omp.ts"),
+                    contents: include_str!("../integrations/omp.ts"),
                     mode: 0o644,
                 },
             ],

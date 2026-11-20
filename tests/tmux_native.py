@@ -21,7 +21,7 @@ import termios
 import time
 
 import tmux_control
-from fixtures import openai_model
+from fixtures import openai_model, omp_extension
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -57,7 +57,7 @@ def main():
                 'contextWindow': 128000, 'maxTokens': 8192}]}}}))
         command = [omp, '--session-dir', str(root / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
-                   '--system-prompt', 'Owned loopback fixture.', '-e', str(ROOT / 'integrations/omp.ts'),
+                   '--system-prompt', 'Owned loopback fixture.', '-e', omp_extension.path(),
                    '--provider', 'openai', '--model', 'fixture']
         launch_log = root / 'launches.jsonl'
         wrapper = root / 'bin/omp'

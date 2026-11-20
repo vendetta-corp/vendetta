@@ -1,0 +1,23 @@
+# omp harness
+
+Rules for `plugins/harness-omp`.
+
+## Files
+
+- `src/lib.rs`: omp as a harness: its declaration (launched, transcripts, native questions, images, and reports, session profiles, live model changes, `/new` and `/queue`, its services excluded from its agents, its pane title rule), its logo (`logo/`), resume by session file, launch and profile flags, live model commands, and `install`, which writes the extension and its interactive helper into `~/.omp/agent/extensions`. `src/main.rs` is `run`.
+- `src/records.rs`, `src/usage.rs`, `src/commands.rs`: its transcript records (finals, progress, tool calls, blobs and images, rewrites it recovers from with `recover_offset`), its usage, and its slash commands.
+- `integrations/omp.ts`: the extension omp loads. It imports the interactive helper `install` writes beside it, `./.vendetta/interactive.ts`: the harness SDK's `install::interactive_helper`, shared with OpenCode. The bun tests resolve that import to the SDK's copy (`tests/interactive-helper.ts`); live tests load the extension laid out as installed (`tests/fixtures/omp_extension.py`).
+- The worker's own tests keep omp in process as their fixture harness (`src/agents/providers/registry.rs`, under `cfg(test)`).
+
+## Behavior to preserve
+
+These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
+
+- Native questions need omp 18.1.14+, and permission dialogs a release with
+  `tool_approval_requested`. Only the owner makes approval decisions.
+
+## Validation
+
+`bun test tests/omp.test.ts` (after `bun install --frozen-lockfile --ignore-scripts`) for the
+extension; `cargo test -p vendetta-harness-omp` for conformance and its records; live:
+`python3 tests/tmux_omp_submit.py`, `tests/tmux_native.py`, `tests/tmux_native_capacity.py`.

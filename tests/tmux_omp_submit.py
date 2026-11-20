@@ -17,7 +17,7 @@ import threading
 import zlib
 
 import tmux_control
-from fixtures import openai_model, waiting  # noqa: E402
+from fixtures import openai_model, waiting, omp_extension  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,7 +116,7 @@ def main():
                    '--session-dir', str(directory / 'sessions'), '--no-extensions', '--no-skills',
                    '--no-rules', '--no-lsp', '--no-title', '--tools', 'read', '--thinking', 'off',
                    '--approval-mode', 'write', '--system-prompt', 'Owned loopback fixture.',
-                   '-e', str(ROOT / 'integrations/omp.ts'), '-e', str(observer),
+                   '-e', omp_extension.path(), '-e', str(observer),
                    '--provider', 'openai', '--model', 'fixture']
         rpc = None
         try:

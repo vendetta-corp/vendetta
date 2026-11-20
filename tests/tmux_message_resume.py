@@ -13,7 +13,7 @@ import time
 
 import plugin_smoke
 import tmux_control
-from fixtures import openai_model, waiting  # noqa: E402
+from fixtures import openai_model, waiting, omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'router::tests::resuming::router_resume_owned_control_smoke'
@@ -89,7 +89,7 @@ def main():
                        '--no-skills', '--no-rules', '--no-lsp', '--no-title', '--tools', 'read',
                        '--thinking', 'off', '--approval-mode', 'write',
                        '--system-prompt', 'Owned loopback fixture.',
-                       '-e', str(ROOT / 'integrations/omp.ts'),
+                       '-e', omp_extension.path(),
                        '--provider', 'vendetta-smoke', '--model', 'fixture']
         for name, command in [('omp', omp_command), ('tmux', [real_tmux, '-f', '/dev/null'])]:
             wrapper = root / 'bin' / name
