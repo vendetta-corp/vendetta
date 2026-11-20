@@ -113,10 +113,10 @@ pub fn labels(
 ) -> HashMap<String, String> {
     let mut windows = BTreeMap::<_, BTreeMap<_, _>>::new();
     for agent in agents {
-        windows
-            .entry(agent.window.as_str())
-            .or_default()
-            .insert((agent.pane_index, agent.pid, agent.provider), agent);
+        windows.entry(agent.window.as_str()).or_default().insert(
+            (agent.pane_index, agent.pid, agent.provider.as_str()),
+            agent,
+        );
     }
     windows
         .into_iter()
@@ -128,7 +128,7 @@ pub fn labels(
             let parts: Vec<_> = agents
                 .values()
                 .filter_map(|agent| {
-                    if !seen.insert((agent.provider, agent.pid)) {
+                    if !seen.insert((agent.provider.as_str(), agent.pid)) {
                         return None;
                     }
                     let (provider, provider_color) =

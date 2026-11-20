@@ -18,7 +18,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command as Process, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use vendetta_protocol::Provider;
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SCHEDULES: usize = 1024;
@@ -49,7 +48,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(Provider::ALL.map(Provider::as_str)))]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(crate::agents::providers::registry::all().iter().map(|harness| harness.id().as_str())))]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]
@@ -100,7 +99,7 @@ pub enum Command {
         #[arg(long, requires = "cron")]
         timezone: Option<String>,
         /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(Provider::ALL.map(Provider::as_str)))]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(crate::agents::providers::registry::all().iter().map(|harness| harness.id().as_str())))]
         provider: Option<String>,
         /// Resume this exact conversation each time.
         #[arg(long, requires = "provider")]
@@ -463,7 +462,7 @@ pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
         rest = remaining;
     }
     (rest.is_empty()
-        && Provider::parse(parts[0]).is_some()
+        && crate::agents::providers::registry::id_of(parts[0]).is_some()
         && crate::agents::providers::safe_session_id(parts[1]))
     .then_some((parts[0], parts[1]))
 }
@@ -593,7 +592,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         ),
         _ => bail!("Choose one timing: cron, at, or on demand"),
     }
-    let provider = Provider::parse(&schedule.provider);
+    let provider = crate::agents::providers::registry::id_of(&schedule.provider);
     ensure!(provider.is_some(), "Unsupported provider");
     ensure!(
         schedule
@@ -614,7 +613,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         schedule.session_id.is_some()
             || provider
                 .is_some_and(
-                    |provider| crate::agents::providers::capabilities(provider.as_str()).launchable
+                    |provider| crate::agents::providers::capabilities(provider).launchable
                 ),
         "This provider supports scheduling only against an exact live conversation"
     );
@@ -625,10 +624,10 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
     ensure!(
         !schedule.reuse
             || (schedule.session_id.is_none()
-                && provider.is_some_and(|provider| crate::agents::providers::capabilities(
-                    provider.as_str()
-                )
-                .transcripts)),
+                && provider
+                    .is_some_and(
+                        |provider| crate::agents::providers::capabilities(provider).transcripts
+                    )),
         "Reusing a conversation needs a provider Vendetta resumes (omp, Codex, or Claude Code) and no session ID"
     );
     ensure!(

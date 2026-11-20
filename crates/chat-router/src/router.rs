@@ -1226,7 +1226,7 @@ impl State {
                         && bounded(window, 256)
                         && bounded(pane, 256)
                         && vendetta_protocol::key_provider(&topic.process_key)
-                            .is_some_and(|provider| provider.as_str() == topic.provider)
+                            .is_some_and(|provider| provider == topic.provider)
                         && candidate.as_deref().is_none_or(|key| {
                             bounded(key, 8192)
                                 && key != topic.conversation_key

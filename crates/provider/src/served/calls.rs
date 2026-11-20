@@ -139,14 +139,14 @@ mod tests {
     use serde_json::json;
     use std::{path::Path, sync::Arc};
     use vendetta_harness::{Harness, rpc::Remote, wire::*};
-    use vendetta_protocol::{Declaration, Profile, Provider};
+    use vendetta_protocol::{Declaration, Profile};
 
     /// A harness with every launch call of its own.
     struct Launched;
 
     impl ProviderPlugin for Launched {
-        fn id(&self) -> Provider {
-            Provider::Claude
+        fn id(&self) -> &'static str {
+            "claude"
         }
         fn declaration(&self) -> Declaration {
             serde_json::from_value(json!({
@@ -236,8 +236,8 @@ mod tests {
     struct Observed;
 
     impl ProviderPlugin for Observed {
-        fn id(&self) -> Provider {
-            Provider::Gemini
+        fn id(&self) -> &'static str {
+            "gemini"
         }
         fn declaration(&self) -> Declaration {
             serde_json::from_value(json!({

@@ -72,7 +72,7 @@ fn set_team_choice(control: &mut Control, _name: &str, arguments: Value) -> Resu
         model: args.model,
         effort: args.effort,
     };
-    crate::agents::harnesses::arguments(provider, &choice)?;
+    crate::agents::harnesses::arguments(&provider, &choice)?;
     let choices = crate::agents::teams::update(|teams| {
         teams.set_choice(&manager, provider.as_str(), choice)?;
         Ok(teams.managers[&manager].choices.clone())

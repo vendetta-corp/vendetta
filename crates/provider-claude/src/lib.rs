@@ -21,7 +21,7 @@ use std::{
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
-    PaneTitle, Provider, ProviderId, Refusals, Runtime, Script, TitleStep,
+    PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
 };
 use vendetta_provider::{
     Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext,
@@ -82,8 +82,8 @@ pub const PROFILE_TOOLS: &[&str] = &[
 pub struct Claude;
 
 impl ProviderPlugin for Claude {
-    fn id(&self) -> Provider {
-        Provider::Claude
+    fn id(&self) -> &'static str {
+        "claude"
     }
 
     fn declaration(&self) -> Declaration {
@@ -187,7 +187,7 @@ impl ProviderPlugin for Claude {
 
     fn resume_arguments<'a>(&self, target: &ResumeTarget<'a>) -> Result<Vec<&'a str>> {
         self.verify_resume(target)?;
-        resume_from_file(self.id().as_str(), target.session_file)
+        resume_from_file(self.id(), target.session_file)
     }
 
     /// Only the exact saved transcript, still naming the saved working directory.

@@ -3,7 +3,6 @@
 use serde_json::Value;
 use std::{fs::Metadata, os::unix::fs::MetadataExt, path::Path};
 pub use vendetta_harness::wire::Message;
-use vendetta_protocol::Provider;
 
 /// Position of one transcript record within the conversation's turns.
 pub enum TurnEvent {
@@ -30,7 +29,7 @@ pub struct ParseContext<'a> {
 }
 
 /// A message ID for a record that carries none of its own.
-pub fn fallback_id(provider: Provider, line_start: u64, line_hash: u64) -> String {
+pub fn fallback_id(provider: &str, line_start: u64, line_hash: u64) -> String {
     format!("{provider}-line-{line_start:016x}-{line_hash:016x}")
 }
 

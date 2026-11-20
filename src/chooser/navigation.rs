@@ -266,12 +266,11 @@ mod tests {
     use super::*;
     use crate::agents::discovery::Agent;
     use crate::hosts::host::tests::master_pane;
-    use vendetta_protocol::Provider;
 
     #[test]
     fn master_focus_targets_the_master_agent_not_the_selected_terminal() {
         let agent = Agent {
-            provider: Provider::Claude,
+            provider: "claude".parse().unwrap(),
             title: "Existing Master".into(),
             pid: 100,
             session_id: "master-thread".into(),
@@ -359,7 +358,7 @@ mod tests {
     #[test]
     fn previous_agent_prefers_recent_focus_then_hud_order() {
         let agent = Agent {
-            provider: Provider::Codex,
+            provider: "codex".parse().unwrap(),
             title: "agent".into(),
             pid: 100,
             session_id: "thread".into(),

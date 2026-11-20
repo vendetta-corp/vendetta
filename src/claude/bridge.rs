@@ -21,7 +21,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_harness::status::HookRecord;
-use vendetta_protocol::{Answer, Provider, Question};
+use vendetta_protocol::{Answer, Question};
 
 const FRESH: Duration = Duration::from_secs(5);
 /// How often a helper removes records its root's gone helpers left.
@@ -349,12 +349,8 @@ struct Queued {
 }
 impl Queued {
     fn new(session_id: &str) -> Option<Self> {
-        let path = crate::agents::providers::resolve_session_file(
-            vendetta_protocol::Provider::Claude,
-            session_id,
-            None,
-        )
-        .ok()??;
+        let path =
+            crate::agents::providers::resolve_session_file("claude", session_id, None).ok()??;
         let offset = fs::metadata(&path).ok()?.len();
         Some(Self { path, offset })
     }
@@ -530,8 +526,7 @@ fn carried(
             }
             let record: NativeRecord = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
             let hook = &record.hook;
-            if hook.provider != Provider::Claude || hook.pid != root || hook.process_start != start
-            {
+            if hook.provider != "claude" || hook.pid != root || hook.process_start != start {
                 return None;
             }
             Some(record)
@@ -580,7 +575,7 @@ fn stale_in(dir: &Path, root: u32, start: &str) -> Option<Stale> {
             continue;
         };
         let hook = &record.hook;
-        if hook.provider != Provider::Claude || hook.pid != root || hook.process_start != start {
+        if hook.provider != "claude" || hook.pid != root || hook.process_start != start {
             continue;
         }
         if record_fresh(&path, hook) != Some(false) {
@@ -624,7 +619,7 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
         return None;
     }
     let valid = || -> Result<()> {
-        ensure!(hook.provider == Provider::Claude, "Invalid native provider");
+        ensure!(hook.provider == "claude", "Invalid native provider");
         let prefix = format!("claude-native-{}-{}-", hook.pid, hook.process_start);
         let suffix = name
             .strip_prefix(&prefix)
@@ -1103,7 +1098,7 @@ impl Host {
     }
     fn finish(&mut self, status: Settlement, delivery: Option<Delivery>) {
         if let Some(mut pending) = self.pending.take() {
-            let mut response = json!({"v":1,"identity":{"provider":Provider::Claude,"pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
+            let mut response = json!({"v":1,"identity":{"provider":"claude","pid":self.identity.pid,"process_start":self.identity.process_start,"session_id":pending.session_id},"ok":status == Settlement::Accepted,"images_supported":false,"can_submit":false});
             if status == Settlement::Accepted {
                 response["submitted"] = json!(true);
                 // An accepted submission names its fate by its command id.
@@ -1197,7 +1192,7 @@ impl Host {
                 question: *asked,
             });
         let hook = HookRecord {
-            provider: Provider::Claude.to_string(),
+            provider: "claude".to_string(),
             pid: self.identity.pid,
             process_start: self.identity.process_start.clone(),
             session_id: self.identity.session_id.clone(),
@@ -1713,7 +1708,7 @@ pub(crate) fn run() -> Result<()> {
     )?;
     let mut host = Host {
         identity: Identity {
-            provider: Provider::Claude.to_string(),
+            provider: "claude".to_string(),
             pid: root,
             process_start: start.clone(),
             session_id: bootstrap.session_id,

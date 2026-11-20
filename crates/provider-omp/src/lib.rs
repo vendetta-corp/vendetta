@@ -15,8 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, Provider, ProviderId, Services,
-    TitleStep,
+    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, ProviderId, Services, TitleStep,
 };
 use vendetta_provider::{
     Command, Extension, ExtensionFile, Message, ParseContext, ProgressBlocks, ProviderPlugin,
@@ -29,8 +28,8 @@ pub const EFFORTS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh
 pub struct Omp;
 
 impl ProviderPlugin for Omp {
-    fn id(&self) -> Provider {
-        Provider::Omp
+    fn id(&self) -> &'static str {
+        "omp"
     }
 
     fn declaration(&self) -> Declaration {
@@ -111,7 +110,7 @@ impl ProviderPlugin for Omp {
         if target.session_file.is_empty() {
             Ok(vec!["--resume", target.session_id])
         } else {
-            resume_from_file(self.id().as_str(), target.session_file)
+            resume_from_file(self.id(), target.session_file)
         }
     }
     fn usage(&self) -> Option<Box<dyn vendetta_provider::UsageRecords>> {

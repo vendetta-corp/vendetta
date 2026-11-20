@@ -109,7 +109,7 @@ fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> 
             value
         })
         .collect();
-    let local_root = Provider::parse(&provider)
+    let local_root = crate::agents::providers::registry::id_of(&provider)
         .zip(result.path.as_deref())
         .and_then(|(provider, path)| crate::agents::providers::local_root(provider, path));
     let mut messages = messages;
@@ -233,16 +233,16 @@ fn read_agent_todos(control: &mut Control, _name: &str, arguments: Value) -> Res
 
 /// A plan's conversation and the process that holds it.
 fn plan_keys(identity: &Identity) -> (String, String) {
-    let provider = identity.provider.as_str();
+    let provider = &identity.provider;
     (
         conversation_key(
             &identity.boot,
-            provider,
+            &provider,
             identity.pid,
             &identity.start,
             &identity.session_id,
         ),
-        process_key(&identity.boot, provider, identity.pid, &identity.start),
+        process_key(&identity.boot, &provider, identity.pid, &identity.start),
     )
 }
 
@@ -461,7 +461,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ) {
             Ok(claude) => {
                 control.prompted(&args.id);
-                control.named(named, agent.provider);
+                control.named(named, &agent.provider);
                 let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
                 match claude {
                     Some((command, delivery)) => control.track_prompt(
@@ -498,7 +498,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
     };
     target.submit(&args.text)?;
     control.prompted(&args.id);
-    control.named(named, agent.provider);
+    control.named(named, &agent.provider);
     let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
     control.track_prompt(
         &mut receipt,
@@ -530,7 +530,7 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         effort: args.effort,
     };
     let (_, agent) = control.resolve(&id)?;
-    let commands = crate::agents::harnesses::live_commands(agent.provider, &choice)?;
+    let commands = crate::agents::harnesses::live_commands(&agent.provider, &choice)?;
     let reject = |reason: InputBlockReason| {
         Ok(
             json!({"id":id,"changed":false,"rejected":true,"reason":reason,
@@ -591,7 +591,7 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
         &identity.server,
         identity.pane_pid,
         &identity.pane_start,
-        identity.provider,
+        &identity.provider,
         &identity.session_id,
         &choice,
     );

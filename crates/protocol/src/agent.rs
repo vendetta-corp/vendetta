@@ -1,4 +1,4 @@
-use crate::Provider;
+use crate::ProviderId;
 use serde::{Deserialize, Serialize};
 
 /// What a live agent is doing, as the status icons and ranking use it.
@@ -37,7 +37,7 @@ impl State {
 /// An agent the worker found in a pane, as panes carry it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Agent {
-    pub provider: Provider,
+    pub provider: ProviderId,
     pub title: String,
     pub pid: u32,
     pub session_id: String,
@@ -71,7 +71,7 @@ pub struct AgentInfo {
     /// Its handle, valid only on the connection that listed it.
     #[serde(default)]
     pub id: String,
-    pub provider: Provider,
+    pub provider: ProviderId,
     /// The provider's session; empty until the provider names one.
     #[serde(default)]
     pub session_id: String,

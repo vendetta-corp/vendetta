@@ -1807,15 +1807,15 @@ fn decode_cursor(provider: &Kit, value: &str) -> Result<Cursor> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use vendetta_protocol::{Declaration, Provider};
+    use vendetta_protocol::Declaration;
 
     /// A harness whose tool calls are `{"call": {"id", "input"}}` and whose
     /// results are `{"result": id}`.
     struct Calls;
 
     impl crate::ProviderPlugin for Calls {
-        fn id(&self) -> Provider {
-            Provider::Claude
+        fn id(&self) -> &'static str {
+            "claude"
         }
         fn declaration(&self) -> Declaration {
             serde_json::from_value(json!({

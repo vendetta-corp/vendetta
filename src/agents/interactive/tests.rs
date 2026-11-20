@@ -9,14 +9,14 @@ use std::{
     },
     thread::{self, JoinHandle},
 };
-use vendetta_protocol::{MAX_ANSWER_TEXT, Provider};
+use vendetta_protocol::MAX_ANSWER_TEXT;
 
 const NONCE: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_NONCE: &str = "fedcba9876543210fedcba9876543210";
 
 fn agent() -> Agent {
     Agent {
-        provider: Provider::Omp,
+        provider: "omp".parse().unwrap(),
         title: String::new(),
         pid: std::process::id(),
         session_id: "native-test-session".into(),
@@ -529,7 +529,7 @@ fn distinguishes_absent_socket_from_symlink_or_regular_file() {
     symlink(&real_directory, &fixture.client.directory).unwrap();
     assert!(fixture.client.inspect().is_err());
     let mut unsupported = agent();
-    unsupported.provider = Provider::Gemini;
+    unsupported.provider = "gemini".parse().unwrap();
     assert!(inspect(&unsupported, "invalid").unwrap().is_none());
 }
 

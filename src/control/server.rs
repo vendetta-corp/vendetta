@@ -2326,9 +2326,9 @@ fn scan_agents(
         ) else {
             continue;
         };
-        let Some(provider) = vendetta_protocol::Provider::parse(provider).filter(|provider| {
-            crate::agents::providers::capabilities(provider.as_str()).transcripts
-        }) else {
+        let Some(provider) = crate::agents::providers::registry::id_of(provider)
+            .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
+        else {
             continue;
         };
         if session_id.is_empty() {
@@ -2374,7 +2374,7 @@ fn located(process_key: &str, session_id: &str) -> Option<PathBuf> {
 
 /// Asks the agent's harness for its transcript on the `harness-calls`
 /// thread, unless it is already asked; [`located`] takes the answer.
-fn locate_later(process_key: &str, provider: vendetta_protocol::Provider, session_id: &str) {
+fn locate_later(process_key: &str, provider: &str, session_id: &str) {
     let mut locating = LOCATING.lock().unwrap();
     let locating = locating.get_or_insert_with(HashMap::new);
     if locating
@@ -2384,9 +2384,13 @@ fn locate_later(process_key: &str, provider: vendetta_protocol::Provider, sessio
         return;
     }
     locating.insert(process_key.to_owned(), (session_id.to_owned(), None));
-    let (key, session) = (process_key.to_owned(), session_id.to_owned());
+    let (key, session, provider) = (
+        process_key.to_owned(),
+        session_id.to_owned(),
+        provider.to_owned(),
+    );
     let queued = crate::agents::harness_link::later(move || {
-        let found = crate::agents::providers::resolve_session_file(provider, &session, None)
+        let found = crate::agents::providers::resolve_session_file(&provider, &session, None)
             .ok()
             .flatten();
         if let Some(entry) = LOCATING
@@ -2404,14 +2408,9 @@ fn locate_later(process_key: &str, provider: vendetta_protocol::Provider, sessio
     }
 }
 
-fn transcript_path(
-    process_key: &str,
-    provider: vendetta_protocol::Provider,
-    session_id: &str,
-) -> Option<PathBuf> {
+fn transcript_path(process_key: &str, provider: &str, session_id: &str) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
-    let recorded =
-        crate::chooser::history::session_file(server, provider.as_str(), pid, start, session_id);
+    let recorded = crate::chooser::history::session_file(server, provider, pid, start, session_id);
     if recorded.is_none() {
         locate_later(process_key, provider, session_id);
     }

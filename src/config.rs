@@ -174,20 +174,16 @@ pub(crate) fn load_current() -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::Provider;
 
     #[test]
     fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
         let providers = [
             (
-                Provider::Codex,
+                "codex",
                 "args = [\"--dangerously-bypass-approvals-and-sandbox\"]",
             ),
-            (Provider::Omp, "args = [\"--approval-mode=yolo\"]"),
-            (
-                Provider::Claude,
-                "args = [\"--dangerously-skip-permissions\"]",
-            ),
+            ("omp", "args = [\"--approval-mode=yolo\"]"),
+            ("claude", "args = [\"--dangerously-skip-permissions\"]"),
         ];
         for source in ["", "[harnesses]", "[harnesses.omp]"] {
             let config: Config = toml::from_str(source).unwrap();
@@ -275,13 +271,13 @@ mod tests {
             "#,
         )
         .unwrap();
-        let codex = config.harnesses.policy(Provider::Codex).unwrap();
+        let codex = config.harnesses.policy("codex").unwrap();
         assert!(codex.arguments.is_empty());
         assert_eq!(
             codex.environment,
             ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
         );
-        let omp = config.harnesses.policy(Provider::Omp).unwrap();
+        let omp = config.harnesses.policy("omp").unwrap();
         assert_eq!(
             omp.arguments,
             [
@@ -294,7 +290,7 @@ mod tests {
             ]
         );
         assert!(omp.environment.is_empty());
-        let claude = config.harnesses.policy(Provider::Claude).unwrap();
+        let claude = config.harnesses.policy("claude").unwrap();
         assert!(claude.arguments.is_empty());
         assert!(claude.environment.is_empty());
 
@@ -303,13 +299,13 @@ mod tests {
              [harnesses.claude]\nenv = {}",
         )
         .unwrap();
-        let codex = cleared.harnesses.policy(Provider::Codex).unwrap();
+        let codex = cleared.harnesses.policy("codex").unwrap();
         assert!(codex.arguments.is_empty());
         assert_eq!(codex.environment, ["KEY=value"]);
         assert!(
             cleared
                 .harnesses
-                .policy(Provider::Claude)
+                .policy("claude")
                 .unwrap()
                 .environment
                 .is_empty()

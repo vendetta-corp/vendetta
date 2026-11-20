@@ -53,7 +53,7 @@ fn replaced_installation_keeps_its_path_identity() {
 fn host() -> Host {
     Host {
         identity: Identity {
-            provider: Provider::Claude.to_string(),
+            provider: "claude".to_string(),
             pid: 1,
             process_start: "1".into(),
             session_id: "session".into(),

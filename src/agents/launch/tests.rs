@@ -201,14 +201,14 @@ fn a_resume_launch_names_its_conversation_for_that_process_alone() {
     save_launch_value(&path, &saved("claude", Some("abc-1"))).unwrap();
     let found =
         |provider, pid, start| resumed_session_in(dir.path(), "server", provider, pid, start);
-    assert_eq!(found(Provider::Claude, 7, "70").as_deref(), Some("abc-1"));
-    assert_eq!(found(Provider::Codex, 7, "70"), None);
-    assert_eq!(found(Provider::Claude, 7, "71"), None);
-    assert_eq!(found(Provider::Claude, 8, "70"), None);
+    assert_eq!(found("claude", 7, "70").as_deref(), Some("abc-1"));
+    assert_eq!(found("codex", 7, "70"), None);
+    assert_eq!(found("claude", 7, "71"), None);
+    assert_eq!(found("claude", 8, "70"), None);
     save_launch_value(&path, &saved("claude", None)).unwrap();
-    assert_eq!(found(Provider::Claude, 7, "70"), None);
+    assert_eq!(found("claude", 7, "70"), None);
     save_launch_value(&path, &saved("claude", Some("../escape"))).unwrap();
-    assert_eq!(found(Provider::Claude, 7, "70"), None);
+    assert_eq!(found("claude", 7, "70"), None);
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn real_session_controls_grouping_and_master_guard() {
 fn master_launch_and_old_restore_reject_live_nested_replacement() {
     let mut pane = master_pane();
     pane.agents.push(Agent {
-        provider: Provider::Omp,
+        provider: "omp".parse().unwrap(),
         title: "Master".into(),
         pid: 102,
         session_id: "replacement-conversation".into(),
@@ -436,7 +436,7 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
 fn a_launch_readies_the_harness_its_command_runs() {
     assert_eq!(
         launches(&["claude", "--resume", "x"]),
-        Some(Provider::Claude)
+        Some("claude".parse().unwrap())
     );
     assert_eq!(
         launches(&[
@@ -446,11 +446,11 @@ fn a_launch_readies_the_harness_its_command_runs() {
             "/home/me/.local/bin/claude",
             "--model=big"
         ]),
-        Some(Provider::Claude)
+        Some("claude".parse().unwrap())
     );
     assert_eq!(
         launches(&["omp", "--provider", "claude"]),
-        Some(Provider::Omp)
+        Some("omp".parse().unwrap())
     );
     assert_eq!(launches(&["env", "A=1"]), None);
     assert_eq!(launches(&["/bin/bash", "-l"]), None);

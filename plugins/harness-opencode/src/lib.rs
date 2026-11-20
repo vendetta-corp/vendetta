@@ -4,14 +4,14 @@
 
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId};
+use vendetta_protocol::{Capability, Declaration, Detect, HarnessIcon, Logo, ProviderId};
 use vendetta_provider::{Extension, ExtensionFile, ProviderPlugin, ResumeTarget, Unattended};
 
 pub struct OpenCode;
 
 impl ProviderPlugin for OpenCode {
-    fn id(&self) -> Provider {
-        Provider::OpenCode
+    fn id(&self) -> &'static str {
+        "opencode"
     }
     fn declaration(&self) -> Declaration {
         Declaration {

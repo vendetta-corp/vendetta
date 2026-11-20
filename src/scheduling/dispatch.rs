@@ -16,7 +16,6 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::Provider;
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -149,8 +148,8 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
         .session_id
         .as_deref()
         .context("A Master schedule names the Master's conversation")?;
-    let Some(kind) = Provider::parse(&schedule.provider)
-        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+    let Some(kind) = crate::agents::providers::registry::id_of(&schedule.provider)
+        .filter(|p| crate::agents::providers::capabilities(p).transcripts)
     else {
         return Ok(schedule.clone());
     };
@@ -311,8 +310,8 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    let provider = Provider::parse(&schedule.provider)
-        .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts);
+    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
+        .filter(|p| crate::agents::providers::capabilities(p).transcripts);
     let Some(provider) = provider else {
         bail!(
             "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
@@ -348,8 +347,8 @@ fn may_already_run(schedule: &Schedule, before: &[Value]) -> bool {
 /// Why a reusing schedule's conversation is no longer there to resume: the
 /// owner deleted it from the history, or its provider no longer has it, where
 /// it was (`hint`) or anywhere the provider keeps conversations.
-fn gone(provider: Provider, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
-    if crate::chooser::history::conversation_deleted(provider.as_str(), session_id)? {
+fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<&'static str>> {
+    if crate::chooser::history::conversation_deleted(provider, session_id)? {
         return Ok(Some("deleted"));
     }
     Ok(
@@ -367,10 +366,10 @@ pub(super) fn reusable(
     session_id: &str,
     hint: Option<&Path>,
 ) -> Result<Option<std::path::PathBuf>> {
-    let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
+    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
+        .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
-    if crate::chooser::history::conversation_deleted(provider.as_str(), session_id)? {
+    if crate::chooser::history::conversation_deleted(provider, session_id)? {
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
@@ -403,8 +402,8 @@ pub(super) fn dispatch(
     let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
         return dispatch_target(host, schedule);
     };
-    let provider = Provider::parse(&schedule.provider)
-        .filter(|provider| crate::agents::providers::capabilities(provider.as_str()).transcripts)
+    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
+        .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     // A transcript that moved is looked for where the provider keeps them.
     let mut target = schedule.clone();
@@ -813,7 +812,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
-    let Some(provider) = Provider::parse(&schedule.provider) else {
+    let Some(provider) = crate::agents::providers::registry::id_of(&schedule.provider) else {
         bail!("Unknown schedule provider: {}", schedule.provider);
     };
     if let Some(id) = &schedule.session_id {
@@ -862,7 +861,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
         schedule.provider
     );
     ensure!(
-        crate::agents::providers::capabilities(provider.as_str()).launchable,
+        crate::agents::providers::capabilities(provider).launchable,
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );

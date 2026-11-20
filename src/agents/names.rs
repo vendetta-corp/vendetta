@@ -16,7 +16,6 @@ use std::{
     sync::{Arc, Mutex},
     time::SystemTime,
 };
-use vendetta_protocol::Provider;
 
 const FILE: &str = "names.json";
 /// Names from a manager's request, by conversation key.
@@ -33,7 +32,7 @@ fn directory() -> PathBuf {
 }
 
 /// A live agent's conversation key, as `list_agents` reports it.
-pub(crate) fn key(provider: Provider, pid: u32, session_id: &str) -> String {
+pub(crate) fn key(provider: &str, pid: u32, session_id: &str) -> String {
     let start = if session_id.is_empty() {
         crate::agents::discovery::process_start(pid)
     } else {
@@ -41,7 +40,7 @@ pub(crate) fn key(provider: Provider, pid: u32, session_id: &str) -> String {
     };
     crate::control::methods::conversation_key(
         vendetta_ui_common::process::boot_id(),
-        provider.as_str(),
+        provider,
         pid,
         &start,
         session_id,

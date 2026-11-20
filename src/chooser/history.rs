@@ -13,7 +13,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_harness::status::HookRecord;
-use vendetta_protocol::Provider;
 
 const JOURNAL_LIMIT: usize = 256;
 const MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -41,8 +40,8 @@ impl Recorded for Entry {
     /// its first message but writes nothing until then, so a Claude opened
     /// and closed without one leaves nothing to restore.
     fn recover_title(&mut self) -> bool {
-        let Some(provider) = Provider::parse(&self.provider)
-            .filter(|p| crate::agents::providers::capabilities(p.as_str()).transcripts)
+        let Some(provider) = crate::agents::providers::registry::id_of(&self.provider)
+            .filter(|p| crate::agents::providers::capabilities(p).transcripts)
         else {
             return true;
         };
@@ -52,7 +51,7 @@ impl Recorded for Entry {
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
         // A title from a title index changes apart from the transcript;
         // the others' only from the transcript itself.
-        let capabilities = crate::agents::providers::capabilities(provider.as_str());
+        let capabilities = crate::agents::providers::capabilities(provider);
         let cached = (!capabilities.index_titles)
             .then(|| hint.and_then(|hint| Recovered::key(provider, &self.session_id, hint)))
             .flatten();
@@ -80,7 +79,7 @@ impl Recorded for Entry {
             self.cwd.clone_from(&located.cwd);
             cwd = Some(located.cwd);
         }
-        let title = crate::agents::harness_link::link(provider.as_str())
+        let title = crate::agents::harness_link::link(provider)
             .and_then(|link| {
                 link.get().titles(&[vendetta_harness::wire::TitleQuery {
                     session_id: self.session_id.clone(),
@@ -173,20 +172,21 @@ struct Recovered {
 }
 
 /// The provider, conversation, and transcript a hint resolves to.
-type RecoveredKey = (Provider, String, PathBuf);
+type RecoveredKey = (&'static str, String, PathBuf);
 
 static RECOVERED: std::sync::Mutex<Option<std::collections::HashMap<RecoveredKey, Recovered>>> =
     std::sync::Mutex::new(None);
 
 impl Recovered {
     /// The key and the file's stamp for a hint that names a file now.
-    fn key(provider: Provider, session_id: &str, hint: &Path) -> Option<(RecoveredKey, Stamp)> {
+    fn key(provider: &str, session_id: &str, hint: &Path) -> Option<(RecoveredKey, Stamp)> {
         // As resolve_session_file refuses them.
         if !hint.is_absolute() || hint.to_string_lossy().chars().any(char::is_control) {
             return None;
         }
         let path = fs::canonicalize(hint).ok()?;
         let metadata = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
+        let provider = crate::agents::providers::registry::id_of(provider)?;
         Some(((provider, session_id.to_owned(), path), stamp(&metadata)))
     }
 
@@ -312,9 +312,9 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: Provider::parse(&signal.provider)
+        session_profile_id: crate::agents::providers::registry::id_of(&signal.provider)
             .is_some_and(|provider| {
-                crate::agents::providers::capabilities(provider.as_str()).session_profiles
+                crate::agents::providers::capabilities(provider).session_profiles
             })
             .then(|| {
                 crate::agents::session_profiles::process_marker(signal.pid, &signal.process_start)

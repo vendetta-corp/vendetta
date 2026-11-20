@@ -180,10 +180,6 @@ impl AgentStatus {
     pub fn shown_name(&self) -> &str {
         self.name.as_deref().unwrap_or(&self.id)
     }
-
-    pub fn provider_kind(&self) -> Option<crate::Provider> {
-        crate::Provider::parse(&self.provider)
-    }
 }
 
 impl FileStatus {

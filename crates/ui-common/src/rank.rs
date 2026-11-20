@@ -46,7 +46,7 @@ pub fn ranked(agents: &[AgentInfo], count: usize) -> Vec<Ranked<'_>> {
     }
     items.sort_by(|a, b| compare(&key(a), &key(b)));
     let mut seen = HashSet::new();
-    items.retain(|item| seen.insert((item.agent.provider, item.agent.pid)));
+    items.retain(|item| seen.insert((item.agent.provider.clone(), item.agent.pid)));
     items.truncate(count);
     items
 }

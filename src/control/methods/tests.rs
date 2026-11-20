@@ -42,18 +42,15 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
 
 #[test]
 fn only_claude_takes_a_one_line_launch_name() {
-    assert!(name_arguments(Provider::Codex, None).unwrap().is_empty());
+    assert!(name_arguments("codex", None).unwrap().is_empty());
     assert_eq!(
-        name_arguments(Provider::Claude, Some("Gym refund")).unwrap(),
+        name_arguments("claude", Some("Gym refund")).unwrap(),
         ["--name", "Gym refund"]
     );
-    assert!(name_arguments(Provider::Omp, Some("Gym refund")).is_err());
+    assert!(name_arguments("omp", Some("Gym refund")).is_err());
     let long = "x".repeat(MAX_AGENT_NAME + 1);
     for bad in ["", " padded", "two\nlines", long.as_str()] {
-        assert!(
-            name_arguments(Provider::Claude, Some(bad)).is_err(),
-            "{bad:?}"
-        );
+        assert!(name_arguments("claude", Some(bad)).is_err(), "{bad:?}");
     }
 }
 
@@ -70,7 +67,7 @@ fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: Provider::Omp,
+        provider: "omp".parse().unwrap(),
         session_id: "conversation".into(),
         executable: "/bin/omp".into(),
     };
@@ -111,7 +108,7 @@ fn idle_claude_bookkeeping_records_are_not_activity() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: Provider::Claude,
+        provider: "claude".parse().unwrap(),
         session_id: "conversation".into(),
         executable: "/bin/claude".into(),
     };
@@ -482,7 +479,7 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
         pane_start: String::new(),
         pid,
         start: discovery::process_start(pid),
-        provider: Provider::Omp,
+        provider: "omp".parse().unwrap(),
         session_id: String::new(),
         executable: "/usr/bin/python3".into(),
     });
@@ -572,7 +569,7 @@ fn agent_commands_lists_a_recorded_conversations_provider_commands() {
 fn conversation_keys_name_live_agents_before_recorded_conversations() {
     let dir = crate::test_support::tempdir().unwrap();
     let live = Agent {
-        provider: Provider::Claude,
+        provider: "claude".parse().unwrap(),
         title: String::new(),
         pid: u32::MAX,
         session_id: crate::agents::providers::sessions::tests::CLAUDE_ID.into(),
@@ -586,7 +583,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
     };
     let mut recorded = crate::agents::providers::sessions::tests::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
-    let live_key = crate::agents::names::key(live.provider, live.pid, &live.session_id);
+    let live_key = crate::agents::names::key(&live.provider, live.pid, &live.session_id);
     let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
     assert_eq!(
         conversation_target(&live_key, [&live].into_iter(), hint, || {
