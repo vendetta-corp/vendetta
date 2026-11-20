@@ -663,7 +663,8 @@ def harnesses(client, first):
     listed = first.get('harnesses') or \
         client.until(lambda f: f['type'] == 'harnesses', 'harnesses event')['harnesses']
     by_id = {harness['id']: harness for harness in listed}
-    assert list(by_id) == ['codex', 'omp', 'claude', 'opencode', 'gemini', 'aider'], list(by_id)
+    # The worker's own harnesses, then its harness plugins' in shipped order.
+    assert list(by_id) == ['omp', 'claude', 'opencode', 'gemini', 'aider', 'codex'], list(by_id)
     claude = by_id['claude']
     assert claude['name'] == 'Claude' and claude['launchable'] and claude['running'], claude
     assert claude['efforts'][-1] == 'max' and by_id['opencode']['efforts'] == [], listed
