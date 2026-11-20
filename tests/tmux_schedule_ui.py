@@ -96,7 +96,7 @@ def main():
             worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n')
             stack.enter_context(owned_worker.worker(binary, socket, worker_config, env, root / 'worker.log'))
             for identifier, project in [('alpha-job', 'alpha'), ('missing-job', 'missing')]:
-                schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'codex',
+                schedule('add', '--id', identifier, '--cron', '0 9 * * *', '--provider', 'omp',
                          '--new', '--cwd', str(root), '--tmux-session', project,
                          '--prompt', 'ISOLATED UI ONLY NEVER DISPATCH')
             command = shlex.join([str(binary.with_name("vendetta-tui")), '--socket', socket, '--config', str(config)])
@@ -110,9 +110,9 @@ def main():
             wait(lambda: 'cron missing-job' in screen() and 'cron alpha-job' not in screen(), 'cron search did not filter IDs')
             key('Escape')  # Clear search and show every project; keep ESC separate from text keys.
             key('c')  # Agents.
-            key('c')  # Codex.
+            key('c')  # OMP.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter lost matching cron')
-            key('c')  # OMP: both schedules are Codex.
+            key('c')  # Claude: both schedules are OMP.
             wait(lambda: 'cron alpha-job' not in screen() and 'cron missing-job' not in screen(), 'provider filter leaked other schedules')
             key('c', 'c', 'c', 'c', 'c', 'c')  # Return to Agents.
             wait(lambda: 'cron alpha-job' in screen(), 'provider filter did not restore schedules')
@@ -137,7 +137,7 @@ def main():
             key('Escape')  # Never approve dispatch.
             key('d')
             wait(lambda: 'Delete this schedule?' in screen(), 'delete did not ask first')
-            schedule('update', '--id', 'missing-job', '--cron', '0 9 * * *', '--provider', 'codex',
+            schedule('update', '--id', 'missing-job', '--cron', '0 9 * * *', '--provider', 'omp',
                      '--new', '--cwd', str(root), '--tmux-session', 'missing',
                      '--prompt', 'EXTERNALLY EDITED NEVER DISPATCH')
             key('Enter')
