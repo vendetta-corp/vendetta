@@ -1,5 +1,6 @@
-//! Status records: those observer hooks write, read on every scan, and the
-//! hook and install commands of the harnesses in this process.
+//! Status records: what harnesses' hooks, watches, and native bridges write,
+//! read on every scan, and the install command of the harnesses in this
+//! process.
 
 use crate::agents::discovery::State;
 use crate::agents::providers::registry;
@@ -7,7 +8,6 @@ use anyhow::{Context, Result};
 use std::{
     collections::HashMap,
     fs,
-    io::Read,
     path::PathBuf,
     sync::{Mutex, mpsc},
 };
@@ -153,19 +153,6 @@ fn journal(observed: Vec<HookRecord>) {
         // A full queue drops the record; the agent's next one carries its state.
         let _ = sender.try_send(record);
     }
-}
-
-/// Records hook input on stdin for harness `id`'s agent.
-pub(crate) fn record(id: &str) -> Result<()> {
-    let harness = registry::get(id).with_context(|| format!("Unknown harness: {id}"))?;
-    let mut raw = Vec::new();
-    std::io::stdin()
-        .take(vendetta_harness::hooks::MAX_HOOK_INPUT as u64 + 1)
-        .read_to_end(&mut raw)?;
-    let Some(record) = vendetta_harness::hooks::observe(harness.plugin, &raw)? else {
-        return Ok(());
-    };
-    record.write(&directory())
 }
 
 /// Installs harness `id`'s integration, its hooks running this executable.

@@ -1,0 +1,23 @@
+[package]
+name = "vendetta-harness-codex"
+version = "0.1.0"
+edition = "2024"
+description = "Codex as a Vendetta harness: its transcripts, usage, launches, and observer hooks"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-codex"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-harness = { path = "../../crates/harness" }
+
+[dev-dependencies]
+vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }
+tempfile.workspace = true
+base64.workspace = true
+serde.workspace = true

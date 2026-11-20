@@ -8,7 +8,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         managed: false,
         pane: "%1".into(),
         tmux_session: "$1".into(),
-        provider: "codex".into(),
+        provider: "omp".into(),
         pid: 42,
         process_start: "100".into(),
         session_id: "conversation".into(),
@@ -479,7 +479,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
                 "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
     );
     let master = hud_notice(
-        "codex",
+        "omp",
         Activity::Approval,
         ("stale task", "home", ""),
         true,
@@ -591,7 +591,7 @@ fn app_links_name_the_conversation_by_hash_alone() {
     );
     assert_eq!(
         chat,
-        chat_link("vendetta:conversation:v1/5:codex/12:019a-session")
+        chat_link("vendetta:conversation:v1/3:omp/12:019a-session")
     );
     event.pid += 1;
     assert_eq!(

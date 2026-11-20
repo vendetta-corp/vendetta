@@ -495,27 +495,41 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
 #[test]
 fn agent_info_reads_an_exact_listed_conversation() {
     let (dir, mut control) = plugin_control(false);
-    let rollout = crate::agents::providers::info::tests::codex_rollout(
-        dir.path(),
-        &[json!({"type":"turn_context","payload":{"model":"gpt-6-astra","effort":"high"}})],
-    );
+    let id = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
+    let folder = dir.path().join("sessions/-project");
+    fs::create_dir_all(&folder).unwrap();
+    let transcript = folder.join(format!("2026-10-30T01-00-00-000Z_{id}.jsonl"));
+    let records = [
+        json!({"type":"session","version":3,"id":id,"cwd":dir.path()}),
+        json!({"type":"model_change","model":"anthropic/claude-opus-5-5"}),
+        json!({"type":"thinking_level_change","thinkingLevel":"high","configured":null}),
+    ];
+    fs::write(
+        &transcript,
+        records
+            .iter()
+            .map(|record| format!("{record}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
     let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
-    entry.session_id = crate::agents::providers::info::tests::codex_id().into();
-    entry.session_file = rollout.to_string_lossy().into_owned();
+    entry.provider = "omp".into();
+    entry.session_id = id.into();
+    entry.session_file = transcript.to_string_lossy().into_owned();
     let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let info = control
         .call("agent_info", json!({"id":"history-1"}))
         .unwrap();
-    assert_eq!(info["provider"], "codex");
+    assert_eq!(info["provider"], "omp");
     assert_eq!(info["id"], "history-1");
     assert_eq!(info["conversation_key"], key);
-    assert_eq!(info["model"]["id"], "gpt-6-astra");
+    assert_eq!(info["model"]["id"], "claude-opus-5-5");
     assert_eq!(info["model"]["effort"], "high");
-    assert!(info["context"].is_null() && info["session"].is_null());
+    assert!(info["context"].is_null());
     assert_eq!(
         control.transcript_paths["history-1"],
-        fs::canonicalize(&rollout).unwrap()
+        fs::canonicalize(&transcript).unwrap()
     );
     for arguments in [
         json!({}),
@@ -534,13 +548,13 @@ fn agent_info_reads_an_exact_listed_conversation() {
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     let (dir, mut control) = plugin_control(false);
     let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
-    entry.session_id = crate::agents::providers::info::tests::codex_id().into();
+    entry.provider = "omp".into();
     let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let listed = control
         .call("agent_commands", json!({"id":"history-1"}))
         .unwrap();
-    assert_eq!(listed["provider"], "codex");
+    assert_eq!(listed["provider"], "omp");
     assert_eq!(listed["id"], "history-1");
     assert_eq!(listed["conversation_key"], key);
     assert_eq!(listed["live"], false);
@@ -550,8 +564,7 @@ fn agent_commands_lists_a_recorded_conversations_provider_commands() {
         .find(|command| command["name"] == "compact")
         .unwrap();
     assert_eq!(compact["source"], "builtin");
-    assert!(compact["hint"].is_null() && compact["description"].is_string());
-    assert!(!commands.iter().any(|command| command["name"] == "model"));
+    assert!(compact["description"].is_string());
     for arguments in [
         json!({}),
         json!({"id":"history-1","conversation_key":key}),

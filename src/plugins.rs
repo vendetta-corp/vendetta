@@ -117,7 +117,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 25] = [
+const SHIPPED: [(&str, Manifest); 26] = [
     (
         APP,
         Manifest {
@@ -224,6 +224,7 @@ const SHIPPED: [(&str, Manifest); 25] = [
     ("harness-opencode", HARNESS),
     ("harness-gemini", HARNESS),
     ("harness-aider", HARNESS),
+    ("harness-codex", HARNESS),
 ];
 
 /// The manifest of a plugin Vendetta ships.
@@ -1105,7 +1106,12 @@ mod tests {
         let config = load("").unwrap();
         assert_eq!(
             enabled(&config, true),
-            ["harness-opencode", "harness-gemini", "harness-aider"]
+            [
+                "harness-opencode",
+                "harness-gemini",
+                "harness-aider",
+                "harness-codex"
+            ]
         );
         let gemini = configured(&config, "harness-gemini").unwrap();
         assert!(gemini.manifest("harness-gemini").harness);
@@ -1113,7 +1119,7 @@ mod tests {
         let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
         assert_eq!(
             enabled(&config, true),
-            ["harness-opencode", "harness-aider"]
+            ["harness-opencode", "harness-aider", "harness-codex"]
         );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());

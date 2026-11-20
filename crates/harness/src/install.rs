@@ -98,8 +98,9 @@ pub fn install_extension_file(path: &Path, source: &str, mode: Option<u32>) -> R
 }
 
 /// Adds the hook `executable` runs to each of `settings`' events in `value`,
-/// replacing that executable's hook in another form and keeping every other
-/// hook. Whether it changed anything.
+/// keeping every other hook but a Vendetta hook command it replaces, such as
+/// one an earlier install wrote for another executable. Whether it changed
+/// anything.
 pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Result<bool> {
     let root = value
         .as_object_mut()
@@ -110,13 +111,7 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
         .as_object_mut()
         .context("hooks must be an object")?;
     let executable = executable.replace('\'', "'\"'\"'");
-    let ours = format!("'{executable}' hook");
     let command = format!("'{executable}' {}", settings.arguments);
-    let earlier = |handler: &Value| {
-        handler["command"].as_str().is_some_and(|other| {
-            other != command && (other == ours || other.starts_with(&format!("{ours} ")))
-        })
-    };
     let mut changed = false;
     for event in settings.events {
         let groups = hooks
@@ -127,10 +122,15 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
         for group in groups.iter_mut() {
             if let Some(handlers) = group["hooks"].as_array_mut() {
                 let before = handlers.len();
-                handlers.retain(|handler| !earlier(handler));
+                handlers.retain(|handler| {
+                    handler["command"]
+                        .as_str()
+                        .is_none_or(|other| other == command || !vendetta_hook(other))
+                });
                 changed |= handlers.len() != before;
             }
         }
+        // A group left with no handler was one only Vendetta wrote.
         groups.retain(|group| {
             group["hooks"]
                 .as_array()
@@ -149,6 +149,19 @@ pub fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Re
         changed = true;
     }
     Ok(changed)
+}
+
+/// A hook command an install of Vendetta wrote: a quoted Vendetta executable
+/// running `hook`.
+fn vendetta_hook(command: &str) -> bool {
+    let Some((executable, rest)) = command
+        .strip_prefix('\'')
+        .and_then(|command| command.split_once("' hook"))
+    else {
+        return false;
+    };
+    let name = executable.rsplit('/').next().unwrap_or(executable);
+    name.starts_with("vendetta") && (rest.is_empty() || rest.starts_with(' '))
 }
 
 /// Merges the observer hooks into their settings file, keeping a backup of
@@ -211,6 +224,59 @@ fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SETTINGS: HookSettings = HookSettings {
+        variable: None,
+        folder: ".fixture",
+        file: "hooks.json",
+        events: &["Start", "Stop"],
+        arguments: "hook",
+        handler: |command| json!({"type": "command", "command": command}),
+        next: "",
+    };
+
+    #[test]
+    fn merge_preserves_existing_hooks_and_is_idempotent() {
+        let existing =
+            json!({"matcher":"Bash","hooks":[{"command":"existing-observer","type":"command"}]});
+        let mut value = json!({"description":"mine","hooks":{"Start":[existing.clone()]}});
+        assert!(merge(&mut value, "/tmp/it's here/vendetta-harness-x", &SETTINGS).unwrap());
+        assert_eq!(value["hooks"]["Start"][0], existing);
+        assert_eq!(value["description"], "mine");
+        assert!(!merge(&mut value, "/tmp/it's here/vendetta-harness-x", &SETTINGS).unwrap());
+    }
+
+    #[test]
+    fn an_install_replaces_the_vendetta_hooks_an_earlier_one_wrote() {
+        let mine = |command: &str| json!({"hooks":[{"command":command,"type":"command"}]});
+        let shared = json!({"hooks":[
+            {"command":"'/old/bin/vendetta' hook","type":"command"},
+            {"command":"'/usr/bin/vendetta-notes' hookup","type":"command"},
+            {"command":"other hook","type":"command"}]});
+        let mut value = json!({"hooks":{
+            "Start":[mine("'/old/bin/vendetta' hook --provider x >/dev/null 2>&1 || true"), shared],
+            "Stop":[mine("'/old/bin/vendetta' hook")]}});
+        assert!(merge(&mut value, "/new/vendetta-harness-x", &SETTINGS).unwrap());
+        let commands = |event: &str| -> Vec<String> {
+            value["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|group| group["hooks"].as_array().unwrap())
+                .map(|handler| handler["command"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(
+            commands("Start"),
+            [
+                "'/usr/bin/vendetta-notes' hookup",
+                "other hook",
+                "'/new/vendetta-harness-x' hook"
+            ]
+        );
+        assert_eq!(commands("Stop"), ["'/new/vendetta-harness-x' hook"]);
+        assert!(!merge(&mut value, "/new/vendetta-harness-x", &SETTINGS).unwrap());
+    }
 
     #[test]
     fn an_extension_file_is_written_once_with_its_mode() {

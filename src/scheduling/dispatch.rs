@@ -1203,16 +1203,10 @@ mod tests {
         let pane_cwd = directory.path().join("later-pane-cwd");
         std::fs::create_dir(&launch_cwd).unwrap();
         std::fs::create_dir(&pane_cwd).unwrap();
-        for (provider, header) in [
-            (
-                "omp",
-                json!({"type":"session","id":"owned-master","cwd":launch_cwd}),
-            ),
-            (
-                "codex",
-                json!({"type":"session_meta","payload":{"id":"owned-master","cwd":launch_cwd}}),
-            ),
-        ] {
+        for (provider, header) in [(
+            "omp",
+            json!({"type":"session","id":"owned-master","cwd":launch_cwd}),
+        )] {
             let saved = directory.path().join(format!("{provider}.jsonl"));
             std::fs::write(&saved, format!("{header}\n")).unwrap();
             let master = json!({

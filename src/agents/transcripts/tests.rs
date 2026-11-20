@@ -435,90 +435,6 @@ fn history_carries_readable_thinking_only_when_asked() {
         .unwrap()
         .unwrap();
     assert!(peeked.messages.iter().all(|entry| !entry.thinking));
-
-    let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(codex, "{}", codex_header("codex-thinking", dir.path())).unwrap();
-    for record in [
-        json!({"type":"event_msg","payload":{"type":"user_message","message":"Fix it"}}),
-        json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"Consider"}}),
-        json!({"type":"response_item","payload":{"type":"reasoning",
-                "summary":[{"type":"summary_text","text":"Consider"},{"type":"text","text":"PRIVATE_OTHER"}],
-                "encrypted_content":"PRIVATE_ENCRYPTED","signature":"PRIVATE_SIGNATURE",
-                "content":[{"type":"reasoning_text","text":"PRIVATE_RAW"}]}}),
-        json!({"type":"response_item","payload":{"type":"reasoning",
-                "summary":[],"encrypted_content":"PRIVATE_ENCRYPTED_ONLY"}}),
-    ] {
-        writeln!(codex, "{record}").unwrap();
-    }
-    write!(
-        codex,
-        "{}",
-        codex_message(
-            Some("final"),
-            "final_answer",
-            json!([{"type":"output_text","text":"Fixed"}])
-        )
-    )
-    .unwrap();
-    let entries = history_of(
-        "codex",
-        "codex-thinking",
-        Some(codex.path()),
-        10,
-        HistoryContent {
-            responses: true,
-            reasoning: true,
-        },
-    )
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        shown(&entries),
-        [
-            (false, false, "Fix it".into()),
-            (true, true, "Consider".into()),
-            (false, false, "Fixed".into())
-        ]
-    );
-}
-
-#[test]
-fn codex_history_uses_the_prompt_event_once() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("hist", dir.path())).unwrap();
-    writeln!(
-            file,
-            "{}",
-            json!({"timestamp":"2026-10-13T17:31:26.830Z","type":"response_item","payload":{
-            "type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>x</environment_context>\nFix it"}]}})
-        )
-        .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"timestamp":"2026-10-13T17:31:26.830Z","type":"event_msg","payload":{
-            "type":"user_message","message":"Fix it"}})
-    )
-    .unwrap();
-    write!(
-        file,
-        "{}",
-        codex_message(
-            Some("final"),
-            "final_answer",
-            json!([{"type":"output_text","text":"Fixed"}])
-        )
-    )
-    .unwrap();
-    let entries = history("codex", "hist", Some(file.path()), 10, false)
-        .unwrap()
-        .unwrap();
-    let shown: Vec<_> = entries
-        .iter()
-        .map(|entry| (entry.owner, entry.text.as_str()))
-        .collect();
-    assert_eq!(shown, [(true, "Fix it"), (false, "Fixed")]);
 }
 
 #[test]
@@ -1507,100 +1423,84 @@ fn omp_tool_result(id: &str, content: Value) -> String {
 #[test]
 fn final_reference_multipart_restart_and_exact_identity() {
     let dir = crate::test_support::tempdir().unwrap();
-    for provider in ["omp", "codex"] {
-        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        let header = if provider == "omp" {
-            omp_header("final-reference", dir.path())
-        } else {
-            codex_header("final-reference", dir.path())
-        };
-        write!(file, "{header}").unwrap();
-        let base = read(
+    let provider = "omp";
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let header = omp_header("final-reference", dir.path());
+    write!(file, "{header}").unwrap();
+    let base = read(
+        provider,
+        "final-reference",
+        "conversation",
+        Some(file.path()),
+        None,
+    )
+    .unwrap();
+    let text = format!("{}\nEXACT END", "文".repeat(MAX_TEXT_BYTES / 3 + 1));
+    let record = omp_message(
+        Some("full-final"),
+        "stop",
+        json!([
+            {"type":"thinking","thinking":"PRIVATE_REASONING"},
+            {"type":"text","text":text}
+        ]),
+    );
+    write!(file, "{record}").unwrap();
+    let first = read(
+        provider,
+        "final-reference",
+        "conversation",
+        Some(file.path()),
+        Some(&base.cursor),
+    )
+    .unwrap();
+    assert!(first.has_more);
+    assert!(first.messages[0].final_reference.is_none());
+    let last = read(
+        provider,
+        "final-reference",
+        "conversation",
+        Some(file.path()),
+        Some(&first.cursor),
+    )
+    .unwrap();
+    assert_eq!(
+        first.messages[0].text.clone() + &last.messages[0].text,
+        text
+    );
+    let reference = last.messages[0].final_reference.as_ref().unwrap();
+    let persisted = serde_json::to_string(reference).unwrap();
+    assert!(!persisted.contains("EXACT END"));
+    assert!(!persisted.contains("PRIVATE_REASONING"));
+    let restored: FinalReference = serde_json::from_str(&persisted).unwrap();
+    assert_eq!(read_final(&restored).unwrap(), text);
+    assert!(
+        read(
             provider,
             "final-reference",
             "conversation",
             Some(file.path()),
-            None,
+            None
         )
-        .unwrap();
-        let text = format!("{}\nEXACT END", "文".repeat(MAX_TEXT_BYTES / 3 + 1));
-        let record = if provider == "omp" {
-            omp_message(
-                Some("full-final"),
-                "stop",
-                json!([
-                    {"type":"thinking","thinking":"PRIVATE_REASONING"},
-                    {"type":"text","text":text}
-                ]),
-            )
-        } else {
-            codex_message(
-                Some("full-final"),
-                "final_answer",
-                json!([
-                    {"type":"reasoning","text":"PRIVATE_REASONING"},
-                    {"type":"output_text","text":text}
-                ]),
-            )
-        };
-        write!(file, "{record}").unwrap();
-        let first = read(
-            provider,
-            "final-reference",
-            "conversation",
-            Some(file.path()),
-            Some(&base.cursor),
-        )
-        .unwrap();
-        assert!(first.has_more);
-        assert!(first.messages[0].final_reference.is_none());
-        let last = read(
-            provider,
-            "final-reference",
-            "conversation",
-            Some(file.path()),
-            Some(&first.cursor),
-        )
-        .unwrap();
-        assert_eq!(
-            first.messages[0].text.clone() + &last.messages[0].text,
-            text
-        );
-        let reference = last.messages[0].final_reference.as_ref().unwrap();
-        let persisted = serde_json::to_string(reference).unwrap();
-        assert!(!persisted.contains("EXACT END"));
-        assert!(!persisted.contains("PRIVATE_REASONING"));
-        let restored: FinalReference = serde_json::from_str(&persisted).unwrap();
-        assert_eq!(read_final(&restored).unwrap(), text);
-        assert!(
-            read(
-                provider,
-                "final-reference",
-                "conversation",
-                Some(file.path()),
-                None
-            )
-            .unwrap()
-            .messages
-            .is_empty()
-        );
-        let mut wrong = restored.clone();
-        wrong.session_id = "wrong-session".into();
-        assert!(read_final(&wrong).is_err());
-        wrong = restored.clone();
-        wrong.conversation = "wrong-conversation".into();
-        assert!(read_final(&wrong).is_err());
-        fs::write(
-            file.path(),
-            format!("{header}{}", record.replace("EXACT END", "CHANGED END")),
-        )
-        .unwrap();
-        assert!(read_final(&restored).is_err());
-        fs::write(file.path(), format!("{header}{record}{record}")).unwrap();
-        // Unchanged inode plus exact offset still identifies the delivered
-        // record, even when a later record reuses its provider ID.
-        assert_eq!(read_final(&restored).unwrap(), text);
-    }
+        .unwrap()
+        .messages
+        .is_empty()
+    );
+    let mut wrong = restored.clone();
+    wrong.session_id = "wrong-session".into();
+    assert!(read_final(&wrong).is_err());
+    wrong = restored.clone();
+    wrong.conversation = "wrong-conversation".into();
+    assert!(read_final(&wrong).is_err());
+    fs::write(
+        file.path(),
+        format!("{header}{}", record.replace("EXACT END", "CHANGED END")),
+    )
+    .unwrap();
+    assert!(read_final(&restored).is_err());
+    fs::write(file.path(), format!("{header}{record}{record}")).unwrap();
+    // Unchanged inode plus exact offset still identifies the delivered
+    // record, even when a later record reuses its provider ID.
+    assert_eq!(read_final(&restored).unwrap(), text);
 }
 
 #[test]
@@ -1655,70 +1555,55 @@ fn final_reference_omp_rewrite_and_missing_image_blob() {
 #[test]
 fn final_reference_large_transcript_and_newer_partial_append() {
     let dir = crate::test_support::tempdir().unwrap();
-    for provider in ["omp", "codex"] {
-        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        let header = if provider == "omp" {
-            omp_header("large-final", dir.path())
-        } else {
-            codex_header("large-final", dir.path())
-        };
-        let padding = format!(
-            "{}\n",
-            json!({
-                "type":"custom", "padding":"x".repeat(MAX_SCAN_BYTES as usize)
-            })
-        );
-        write!(file, "{header}{padding}").unwrap();
-        let base = read(
-            provider,
-            "large-final",
-            "conversation",
-            Some(file.path()),
-            None,
-        )
-        .unwrap();
-        let record = if provider == "omp" {
-            omp_message(
-                Some("target"),
-                "stop",
-                json!([{"type":"text","text":"Exact full final"}]),
-            )
-        } else {
-            codex_message(
-                Some("target"),
-                "final_answer",
-                json!([{"type":"output_text","text":"Exact full final"}]),
-            )
-        };
-        write!(file, "{record}").unwrap();
-        let result = read(
-            provider,
-            "large-final",
-            "conversation",
-            Some(file.path()),
-            Some(&base.cursor),
-        )
-        .unwrap();
-        let reference = result.messages[0].final_reference.as_ref().unwrap();
-        assert_eq!(read_final(reference).unwrap(), "Exact full final");
-        write!(file, "{{\"type\":\"unfinished").unwrap();
-        assert_eq!(read_final(reference).unwrap(), "Exact full final");
-        if provider == "omp" {
-            let replacement = dir.path().join("large-replacement");
-            fs::write(
-                &replacement,
-                format!(
-                    "{header}{padding}{}{record}{{\"type\":\"unfinished",
-                    progress_user()
-                ),
-            )
-            .unwrap();
-            fs::rename(&replacement, file.path()).unwrap();
-            assert_eq!(read_final(reference).unwrap(), "Exact full final");
-            fs::write(file.path(), format!("{header}{padding}{record}{record}")).unwrap();
-            assert!(read_final(reference).is_err());
-        }
-    }
+    let provider = "omp";
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let header = omp_header("large-final", dir.path());
+    let padding = format!(
+        "{}\n",
+        json!({
+            "type":"custom", "padding":"x".repeat(MAX_SCAN_BYTES as usize)
+        })
+    );
+    write!(file, "{header}{padding}").unwrap();
+    let base = read(
+        provider,
+        "large-final",
+        "conversation",
+        Some(file.path()),
+        None,
+    )
+    .unwrap();
+    let record = omp_message(
+        Some("target"),
+        "stop",
+        json!([{"type":"text","text":"Exact full final"}]),
+    );
+    write!(file, "{record}").unwrap();
+    let result = read(
+        provider,
+        "large-final",
+        "conversation",
+        Some(file.path()),
+        Some(&base.cursor),
+    )
+    .unwrap();
+    let reference = result.messages[0].final_reference.as_ref().unwrap();
+    assert_eq!(read_final(reference).unwrap(), "Exact full final");
+    write!(file, "{{\"type\":\"unfinished").unwrap();
+    assert_eq!(read_final(reference).unwrap(), "Exact full final");
+    let replacement = dir.path().join("large-replacement");
+    fs::write(
+        &replacement,
+        format!(
+            "{header}{padding}{}{record}{{\"type\":\"unfinished",
+            progress_user()
+        ),
+    )
+    .unwrap();
+    fs::rename(&replacement, file.path()).unwrap();
+    assert_eq!(read_final(reference).unwrap(), "Exact full final");
+    fs::write(file.path(), format!("{header}{padding}{record}{record}")).unwrap();
+    assert!(read_final(reference).is_err());
 }
 
 #[test]
@@ -1788,162 +1673,90 @@ fn progress_comment(text: &str) -> String {
 
 #[test]
 fn progress_content_selection_preserves_order_and_excludes_private_payloads() {
-    for provider in ["omp", "codex"] {
-        for commentary in [false, true] {
-            for reasoning in [false, true] {
-                let dir = crate::test_support::tempdir().unwrap();
-                let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-                if provider == "omp" {
-                    write!(
-                        file,
-                        "{}{}",
-                        omp_header("selection", dir.path()),
-                        progress_user()
-                    )
-                    .unwrap();
-                    write!(file, "{}", omp_message(None, "toolUse", json!([
-                            {"type":"text","text":"Before"},
-                            {"type":"thinking","thinking":"Consider","signature":"PRIVATE_SIGNATURE"},
-                            {"type":"redacted_thinking","data":"PRIVATE_REDACTED"},
-                            {"type":"encrypted_thinking","thinking":"PRIVATE_ENCRYPTED"},
-                            {"type":"text","text":"After"},
-                            {"type":"toolCall","arguments":{"thinking":"PRIVATE_ARGS"}}
-                        ]))).unwrap();
-                    write!(
-                        file,
-                        "{}",
-                        omp_tool_result(
-                            "tool",
-                            json!([
-                                {"type":"thinking","thinking":"PRIVATE_OUTPUT"}
-                            ])
-                        )
-                    )
-                    .unwrap();
-                } else {
-                    write!(file, "{}", codex_header("selection", dir.path())).unwrap();
-                    writeln!(
-                        file,
-                        "{}",
-                        json!({"type":"event_msg","payload":{
-                            "type":"task_started","turn_id":"turn"
-                        }})
-                    )
-                    .unwrap();
-                    write!(
-                        file,
-                        "{}",
-                        codex_message(
-                            None,
-                            "commentary",
-                            json!([
-                                {"type":"output_text","text":"Before"}
-                            ])
-                        )
-                    )
-                    .unwrap();
-                    for record in [
-                        json!({"type":"event_msg","payload":{"type":"agent_reasoning","text":"Consider"}}),
-                        json!({"type":"response_item","payload":{"type":"reasoning",
-                                "summary":[{"type":"summary_text","text":"Consider"},{"type":"text","text":"PRIVATE_OTHER"}],
-                                "encrypted_content":"PRIVATE_ENCRYPTED","signature":"PRIVATE_SIGNATURE",
-                                "content":[{"type":"reasoning_text","text":"PRIVATE_RAW"}]}}),
-                        json!({"type":"response_item","payload":{"type":"reasoning",
-                                "summary":[],"encrypted_content":"PRIVATE_ENCRYPTED_ONLY"}}),
-                        json!({"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"After"}}),
-                        json!({"type":"response_item","payload":{"type":"function_call","arguments":"PRIVATE_ARGS"}}),
-                        json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_OUTPUT"}}),
-                        json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"output_text","text":"PRIVATE_USER"}]}}),
-                    ] {
-                        writeln!(file, "{record}").unwrap();
-                    }
-                    write!(
-                        file,
-                        "{}",
-                        codex_message(
-                            None,
-                            "commentary",
-                            json!([
-                                {"type":"output_text","text":"After"}
-                            ])
-                        )
-                    )
-                    .unwrap();
-                }
-                let result = read_progress(
-                    provider,
-                    "selection",
-                    "conversation",
-                    Some(file.path()),
+    let provider = "omp";
+    for commentary in [false, true] {
+        for reasoning in [false, true] {
+            let dir = crate::test_support::tempdir().unwrap();
+            let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            write!(
+                file,
+                "{}{}",
+                omp_header("selection", dir.path()),
+                progress_user()
+            )
+            .unwrap();
+            write!(
+                file,
+                "{}",
+                omp_message(
                     None,
-                    true,
-                    ProgressContent {
-                        commentary,
-                        reasoning,
-                        tool_calls: false,
-                        separate_responses: false,
-                    },
+                    "toolUse",
+                    json!([
+                        {"type":"text","text":"Before"},
+                        {"type":"thinking","thinking":"Consider","signature":"PRIVATE_SIGNATURE"},
+                        {"type":"redacted_thinking","data":"PRIVATE_REDACTED"},
+                        {"type":"encrypted_thinking","thinking":"PRIVATE_ENCRYPTED"},
+                        {"type":"text","text":"After"},
+                        {"type":"toolCall","arguments":{"thinking":"PRIVATE_ARGS"}}
+                    ])
                 )
-                .unwrap();
-                let expected = match (commentary, reasoning) {
-                    (true, true) => "\n\nBefore\n\n> Consider\n\nAfter",
-                    (true, false) => "\n\nBefore\n\nAfter",
-                    (false, true) => "\n\n> Consider",
-                    (false, false) => "",
-                };
-                // Adjacent OMP text blocks retain their existing concatenation
-                // when the intervening reasoning block is disabled.
-                let expected = if provider == "omp" && commentary && !reasoning {
-                    "\n\nBeforeAfter"
-                } else {
-                    expected
-                };
-                assert_eq!(
-                    result.text, expected,
-                    "{provider}: {commentary}/{reasoning}"
-                );
-                let enabled = read_progress(
-                    provider,
-                    "selection",
-                    "conversation",
-                    Some(file.path()),
-                    Some(&result.cursor),
-                    false,
-                    ProgressContent::default(),
+            )
+            .unwrap();
+            write!(
+                file,
+                "{}",
+                omp_tool_result(
+                    "tool",
+                    json!([
+                        {"type":"thinking","thinking":"PRIVATE_OUTPUT"}
+                    ])
                 )
-                .unwrap();
-                assert!(enabled.text.is_empty());
-                assert_eq!(enabled.cursor, result.cursor);
-                if provider == "codex" {
-                    write!(
-                        file,
-                        "{}",
-                        codex_message(
-                            None,
-                            "final_answer",
-                            json!([
-                                {"type":"output_text","text":"PRIVATE_FINAL"}
-                            ])
-                        )
-                    )
-                    .unwrap();
-                    writeln!(file, "{}", json!({"type":"response_item","payload":{
-                            "type":"reasoning","summary":[{"type":"summary_text","text":"PRIVATE_STRAY"}]
-                        }})).unwrap();
-                    let closed = read_progress(
-                        provider,
-                        "selection",
-                        "conversation",
-                        Some(file.path()),
-                        Some(&enabled.cursor),
-                        false,
-                        ProgressContent::default(),
-                    )
-                    .unwrap();
-                    assert!(closed.text.is_empty());
-                    assert!(decode_progress_cursor(&closed.cursor).unwrap().closed);
-                }
-            }
+            )
+            .unwrap();
+            let result = read_progress(
+                provider,
+                "selection",
+                "conversation",
+                Some(file.path()),
+                None,
+                true,
+                ProgressContent {
+                    commentary,
+                    reasoning,
+                    tool_calls: false,
+                    separate_responses: false,
+                },
+            )
+            .unwrap();
+            let expected = match (commentary, reasoning) {
+                (true, true) => "\n\nBefore\n\n> Consider\n\nAfter",
+                (true, false) => "\n\nBefore\n\nAfter",
+                (false, true) => "\n\n> Consider",
+                (false, false) => "",
+            };
+            // Adjacent OMP text blocks retain their existing concatenation
+            // when the intervening reasoning block is disabled.
+            let expected = if commentary && !reasoning {
+                "\n\nBeforeAfter"
+            } else {
+                expected
+            };
+            assert_eq!(
+                result.text, expected,
+                "{provider}: {commentary}/{reasoning}"
+            );
+            let enabled = read_progress(
+                provider,
+                "selection",
+                "conversation",
+                Some(file.path()),
+                Some(&result.cursor),
+                false,
+                ProgressContent::default(),
+            )
+            .unwrap();
+            assert!(enabled.text.is_empty());
+            assert_eq!(enabled.cursor, result.cursor);
         }
     }
 }
@@ -2105,32 +1918,6 @@ fn progress_tool_calls_are_one_line_summaries_and_never_output() {
     )
     .unwrap();
     assert_eq!(hidden.text, "\n\nChecking", "off by default");
-
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("tools", dir.path())).unwrap();
-    for record in [
-        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
-        json!({"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"rg\",\"tool_line\"]}"}}),
-        json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_OUTPUT"}}),
-        json!({"type":"response_item","payload":{"type":"custom_tool_call","name":"apply_patch","input":"*** Begin Patch\n*** Update File: a.rs"}}),
-    ] {
-        writeln!(file, "{record}").unwrap();
-    }
-    let codex = read_progress(
-        "codex",
-        "tools",
-        "conversation",
-        Some(file.path()),
-        None,
-        true,
-        selected,
-    )
-    .unwrap();
-    assert_eq!(
-        codex.text,
-        "\n\n⏺ Shell(rg tool_line)\n\n⏺ Apply_patch(*** Begin Patch)"
-    );
-    assert!(!codex.text.contains("PRIVATE"));
 }
 
 #[test]
@@ -2211,21 +1998,6 @@ fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
             .tools
             .is_empty(),
         "the turn ended"
-    );
-
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("open", dir.path())).unwrap();
-    for record in [
-        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}}),
-        json!({"type":"response_item","payload":{"type":"function_call","call_id":"c1","name":"shell","arguments":"{\"command\":[\"rg\",\"tool_line\"]}"}}),
-        json!({"type":"response_item","payload":{"type":"custom_tool_call","call_id":"c2","name":"apply_patch","input":"*** Begin Patch"}}),
-        json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"PRIVATE_OUTPUT"}}),
-    ] {
-        writeln!(file, "{record}").unwrap();
-    }
-    assert_eq!(
-        read(file.path(), "codex", "open", None).tools,
-        [call("Apply_patch", "*** Begin Patch")]
     );
 
     let claude = crate::test_support::tempdir().unwrap();
@@ -2840,90 +2612,6 @@ fn progress_continues_through_omp_tool_only_steps_without_exporting_payloads() {
 }
 
 #[test]
-fn progress_codex_excludes_function_activity_arguments_and_output() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("tool-progress", dir.path())).unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn"}})
-    )
-    .unwrap();
-    let base = read_progress(
-        "codex",
-        "tool-progress",
-        "conversation",
-        Some(file.path()),
-        None,
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    for (kind, name) in [
-        ("function_call", "exec_command"),
-        ("custom_tool_call", "apply_patch"),
-    ] {
-        writeln!(file, "{}", json!({"type":"response_item","payload":{
-                "type":kind,"name":name,"call_id":"call","arguments":"PRIVATE_ARGUMENT","input":"PRIVATE_INPUT",
-            }})).unwrap();
-        writeln!(
-            file,
-            "{}",
-            json!({"type":"response_item","payload":{
-                "type":format!("{kind}_output"),"call_id":"call","output":"PRIVATE_OUTPUT",
-            }})
-        )
-        .unwrap();
-    }
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"response_item","payload":{
-            "type":"function_call","name":"unsafe\nPRIVATE_NAME","arguments":"PRIVATE_ARGUMENT",
-        }})
-    )
-    .unwrap();
-    let tools = read_progress(
-        "codex",
-        "tool-progress",
-        "conversation",
-        Some(file.path()),
-        Some(&base.cursor),
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    assert!(tools.text.is_empty());
-    let unchanged = read_progress(
-        "codex",
-        "tool-progress",
-        "conversation",
-        Some(file.path()),
-        Some(&tools.cursor),
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    assert!(unchanged.text.is_empty());
-}
-
-#[test]
 fn progress_omp_exports_only_proven_commentary_and_keeps_finals_independent() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
@@ -3189,125 +2877,6 @@ fn progress_user_and_steering_boundaries_drop_previous_reply_text() {
     .unwrap();
     assert_ne!(next.turn_id, result.turn_id);
     assert!(next.text.is_empty());
-}
-
-#[test]
-fn progress_codex_uses_explicit_turns_and_never_reasoning_or_event_duplicates() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("codex-progress", dir.path())).unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn-one"}})
-    )
-    .unwrap();
-    write!(
-        file,
-        "{}",
-        codex_message(
-            None,
-            "commentary",
-            json!([{"type":"output_text","text":"History"}])
-        )
-    )
-    .unwrap();
-    let base = read_progress(
-        "codex",
-        "codex-progress",
-        "conversation",
-        Some(file.path()),
-        None,
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    assert_eq!(base.turn_id.as_deref(), Some("turn-one"));
-    assert!(base.text.is_empty());
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"event_msg","payload":{"type":"turn_started","turn_id":"turn-two"}})
-    )
-    .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"event_msg","payload":{"type":"user_message","message":"PRIVATE_USER"}})
-    )
-    .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"turn_context","payload":{"turn_id":"turn-two"}})
-    )
-    .unwrap();
-    for role in ["user", "tool", "developer"] {
-        writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"message","role":role,"phase":"commentary","content":[{"type":"output_text","text":"PRIVATE_ROLE"}]}})).unwrap();
-    }
-    writeln!(file, "{}", json!({"type":"event_msg","payload":{"type":"agent_message","phase":"commentary","message":"PRIVATE_DUPLICATE"}})).unwrap();
-    writeln!(file, "{}", json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_RESULT"}})).unwrap();
-    write!(
-        file,
-        "{}",
-        codex_message(
-            None,
-            "analysis",
-            json!([{"type":"output_text","text":"PRIVATE_ANALYSIS"}])
-        )
-    )
-    .unwrap();
-    write!(file, "{}", codex_message(None, "commentary", json!([
-            {"type":"reasoning","text":"PRIVATE_REASONING"}, {"type":"output_text","text":"Codex update"}
-        ]))).unwrap();
-    let result = read_progress(
-        "codex",
-        "codex-progress",
-        "conversation",
-        Some(file.path()),
-        Some(&base.cursor),
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    assert_eq!(result.turn_id.as_deref(), Some("turn-two"));
-    assert_eq!(result.text, "\n\nCodex update");
-    write!(
-        file,
-        "{}",
-        codex_message(
-            None,
-            "final_answer",
-            json!([{"type":"output_text","text":"FINAL"}])
-        )
-    )
-    .unwrap();
-    let finished = read_progress(
-        "codex",
-        "codex-progress",
-        "conversation",
-        Some(file.path()),
-        Some(&result.cursor),
-        false,
-        ProgressContent {
-            commentary: true,
-            reasoning: false,
-            tool_calls: false,
-            separate_responses: false,
-        },
-    )
-    .unwrap();
-    assert!(finished.text.is_empty());
 }
 
 #[test]
@@ -4178,116 +3747,6 @@ fn blob_batches_bound_total_payload_and_resume_at_next_whole_message() {
     assert!(!second.has_more);
 }
 
-fn codex_header(id: &str, cwd: &Path) -> String {
-    format!(
-        "{}\n",
-        json!({"type":"session_meta","payload":{"id":id,"source":"cli","cwd":cwd}})
-    )
-}
-
-fn codex_message(id: Option<&str>, phase: &str, content: Value) -> String {
-    let mut value = json!({
-        "type":"response_item",
-        "payload":{"type":"message","role":"assistant","phase":phase,"content":content},
-    });
-    if let Some(id) = id {
-        value["payload"]["id"] = json!(id);
-    }
-    format!("{value}\n")
-}
-
-#[test]
-fn codex_final_references_preserve_whole_markdown_and_skip_private_sources() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", codex_header("refs", dir.path())).unwrap();
-    let private = "![private](local://../private.png)";
-    write!(
-        file,
-        "{}",
-        codex_message(
-            Some("history"),
-            "final_answer",
-            json!([{"type":"output_text","text":private}])
-        )
-    )
-    .unwrap();
-    let base = read("codex", "refs", "conversation", Some(file.path()), None).unwrap();
-    assert!(base.messages.is_empty());
-    write!(
-        file,
-        "{}",
-        codex_message(
-            Some("commentary"),
-            "commentary",
-            json!([{"type":"output_text","text":private}])
-        )
-    )
-    .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"response_item","payload":{
-            "type":"function_call_output","output":private}})
-    )
-    .unwrap();
-    writeln!(
-        file,
-        "{}",
-        json!({"type":"response_item","payload":{
-            "type":"message","role":"user","phase":"final_answer",
-            "content":[{"type":"output_text","text":private}]}})
-    )
-    .unwrap();
-    let text = format!(
-        "```markdown\n{}\n![example](/private/image.png)\n```\n\
-            [real](local://later.png) ![remote](https://example.com/image.png) /tmp/plain.png",
-        "x".repeat(MAX_TEXT_BYTES)
-    );
-    write!(
-        file,
-        "{}",
-        codex_message(
-            Some("final"),
-            "final_answer",
-            json!([{"type":"reasoning","text":private},{"type":"output_text","text":text}])
-        )
-    )
-    .unwrap();
-    let first = read(
-        "codex",
-        "refs",
-        "conversation",
-        Some(file.path()),
-        Some(&base.cursor),
-    )
-    .unwrap();
-    assert!(first.messages[0].image_refs.is_empty());
-    let second = read(
-        "codex",
-        "refs",
-        "conversation",
-        Some(file.path()),
-        Some(&first.cursor),
-    )
-    .unwrap();
-    assert_eq!(
-        format!("{}{}", first.messages[0].text, second.messages[0].text),
-        text
-    );
-    assert_eq!(second.messages[0].image_refs, ["local://later.png"]);
-    assert!(second.messages[0].images.is_empty());
-    let end = read(
-        "codex",
-        "refs",
-        "conversation",
-        Some(file.path()),
-        Some(&second.cursor),
-    )
-    .unwrap();
-    assert!(end.messages.is_empty());
-}
-
 #[test]
 fn partial_json_waits_for_a_complete_newline() {
     let dir = crate::test_support::tempdir().unwrap();
@@ -4357,7 +3816,7 @@ fn wrong_header_and_cursor_conversation_are_rejected() {
 }
 
 #[test]
-fn filters_non_final_and_private_content_for_both_providers() {
+fn filters_non_final_and_private_content() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut omp = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     write!(omp, "{}", omp_header("omp-filter", dir.path())).unwrap();
@@ -4407,103 +3866,44 @@ fn filters_non_final_and_private_content_for_both_providers() {
     assert_eq!(result.messages[0].text, "    yes\n");
     assert!(result.messages[0].images.is_empty());
     assert!(result.messages[0].image_refs.is_empty());
-
-    let mut codex = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(codex, "{}", codex_header("codex-filter", dir.path())).unwrap();
-    let base = read(
-        "codex",
-        "codex-filter",
-        "conversation",
-        Some(codex.path()),
-        None,
-    )
-    .unwrap();
-    writeln!(codex, "{}", json!({"type":"event_msg","payload":{"type":"agent_message","message":"\tyes\n","phase":"final_answer"}})).unwrap();
-    write!(
-        codex,
-        "\n{}\n",
-        codex_message(
-            Some("reasoning"),
-            "commentary",
-            json!([{"type":"output_text","text":"no"}])
-        )
-    )
-    .unwrap();
-    writeln!(codex, "{}", json!({"type":"response_item","payload":{"type":"message","role":"user","phase":"final_answer","content":[{"type":"output_text","text":"PRIVATE_USER"}]}})).unwrap();
-    writeln!(codex, "{}", json!({"type":"response_item","payload":{"type":"function_call_output","output":"PRIVATE_TOOL"}})).unwrap();
-    write!(
-        codex,
-        "{}",
-        codex_message(
-            Some("final"),
-            "final_answer",
-            json!([{"type":"reasoning","text":"no"},{"type":"output_text","text":"\tyes\n"}])
-        )
-    )
-    .unwrap();
-    let result = read(
-        "codex",
-        "codex-filter",
-        "conversation",
-        Some(codex.path()),
-        Some(&base.cursor),
-    )
-    .unwrap();
-    assert_eq!(result.messages.len(), 1);
-    assert_eq!(result.messages[0].id, "final");
-    assert_eq!(result.messages[0].text, "\tyes\n");
-    assert!(result.messages[0].images.is_empty());
-    assert!(result.messages[0].image_refs.is_empty());
 }
 
 #[test]
 fn oversized_provider_ids_use_bounded_stable_fallbacks() {
     let dir = crate::test_support::tempdir().unwrap();
     let oversized_id = "x".repeat(MAX_MESSAGE_ID_BYTES + 1);
-    for provider in ["omp", "codex"] {
-        let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-        let (header, message) = if provider == "omp" {
-            (
-                omp_header("ids", dir.path()),
-                omp_message(
-                    Some(&oversized_id),
-                    "stop",
-                    json!([{"type":"text","text":"visible"}]),
-                ),
-            )
-        } else {
-            (
-                codex_header("ids", dir.path()),
-                codex_message(
-                    Some(&oversized_id),
-                    "final_answer",
-                    json!([{"type":"output_text","text":"visible"}]),
-                ),
-            )
-        };
-        write!(file, "{header}").unwrap();
-        let baseline = read(provider, "ids", "conversation", Some(file.path()), None).unwrap();
-        write!(file, "{message}").unwrap();
-        let delta = read(
-            provider,
-            "ids",
-            "conversation",
-            Some(file.path()),
-            Some(&baseline.cursor),
-        )
-        .unwrap();
-        assert_eq!(delta.messages[0].text, "visible");
-        assert!(delta.messages[0].id.len() <= MAX_MESSAGE_ID_BYTES);
-        let replay = read(
-            provider,
-            "ids",
-            "conversation",
-            Some(file.path()),
-            Some(&baseline.cursor),
-        )
-        .unwrap();
-        assert_eq!(delta.messages, replay.messages);
-    }
+    let provider = "omp";
+    let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    let (header, message) = (
+        omp_header("ids", dir.path()),
+        omp_message(
+            Some(&oversized_id),
+            "stop",
+            json!([{"type":"text","text":"visible"}]),
+        ),
+    );
+    write!(file, "{header}").unwrap();
+    let baseline = read(provider, "ids", "conversation", Some(file.path()), None).unwrap();
+    write!(file, "{message}").unwrap();
+    let delta = read(
+        provider,
+        "ids",
+        "conversation",
+        Some(file.path()),
+        Some(&baseline.cursor),
+    )
+    .unwrap();
+    assert_eq!(delta.messages[0].text, "visible");
+    assert!(delta.messages[0].id.len() <= MAX_MESSAGE_ID_BYTES);
+    let replay = read(
+        provider,
+        "ids",
+        "conversation",
+        Some(file.path()),
+        Some(&baseline.cursor),
+    )
+    .unwrap();
+    assert_eq!(delta.messages, replay.messages);
 }
 
 #[test]

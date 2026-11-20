@@ -117,7 +117,7 @@ mod tests {
     fn listed_harnesses_carry_launchable_and_logo_hashes() {
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        assert_eq!(ids, ["codex", "omp", "claude"]);
+        assert_eq!(ids, ["omp", "claude"]);
         for harness in &listed {
             assert_eq!(harness.launchable, harness.has(Capability::Launch));
             assert!(harness.running);
@@ -128,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_bad_logo_leaves_the_harness_without_one_and_a_bad_icon_is_refused() {
-        let mut declaration = registry::get("codex").unwrap().declaration.clone();
+        let mut declaration = registry::get("omp").unwrap().declaration.clone();
         declaration.icon.logo.as_mut().unwrap().svg_dark = Some("<svg><script/></svg>".into());
         assert!(vendetta_harness::check(&declaration).is_ok());
         assert!(logo_of(&declaration).is_none());
