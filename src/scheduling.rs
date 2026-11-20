@@ -1856,7 +1856,11 @@ fn run(paths: &Paths, socket: &Path, startup_id: Option<String>) -> Result<()> {
             )?;
             if last_minute != Some(minute) {
                 match crate::config::load_current() {
-                    Ok(config) => prune(paths, config.schedules.keep_finished)?,
+                    Ok(config) => {
+                        // Plugins' harnesses as they last declared themselves.
+                        crate::plugins::identify_kept_harnesses(&config);
+                        prune(paths, config.schedules.keep_finished)?;
+                    }
                     Err(error) => eprintln!("Schedule cleanup skipped: {error:#}"),
                 }
             }
