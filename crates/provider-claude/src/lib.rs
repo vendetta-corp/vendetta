@@ -21,7 +21,7 @@ use std::{
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
-    Provider, ProviderId, Refusals, Runtime, Script,
+    PaneTitle, Provider, ProviderId, Refusals, Runtime, Script, TitleStep,
 };
 use vendetta_provider::{
     Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext,
@@ -144,6 +144,18 @@ impl ProviderPlugin for Claude {
                     "Claude conversation reset is local-only. Use /clear in the native Claude terminal. Nothing was sent."
                         .into(),
                 ),
+            },
+            status_source: "hook".into(),
+            open_transcript_prefix: None,
+            // Claude leads its title with a status glyph it cycles while working.
+            pane_title: PaneTitle {
+                steps: vec![TitleStep::Leading {
+                    chars: "✳✱✢✶✻✽·*".into(),
+                    space: true,
+                    repeat: true,
+                }],
+                generic: None,
+                empty_keeps_terminal: true,
             },
         }
     }
@@ -794,6 +806,16 @@ mod tests {
                     ("node", b"node\0/srv/app/cli.js\0"),
                     ("python3", b"python3\0/home/me/.local/bin/claude\0"),
                     ("bash", b"bash\0-c\0claude\0"),
+                ],
+                pane_titles: &[
+                    ("✳ Fix the login form", None, "", "", "Fix the login form"),
+                    ("✻ Fix the login form", None, "", "", "Fix the login form"),
+                    ("· Fix the login form", None, "", "", "Fix the login form"),
+                    ("✳ ✢ Twice", None, "", "", "Twice"),
+                    ("✳", None, "", "", "✳"),
+                    ("*nix tools", None, "", "", "*nix tools"),
+                    ("Fix ✳ glyphs", None, "", "", "Fix ✳ glyphs"),
+                    ("  Plain  ", Some("Named"), "app", "/w/app", "Plain"),
                 ],
                 ..Default::default()
             },

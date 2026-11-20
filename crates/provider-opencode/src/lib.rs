@@ -38,6 +38,9 @@ impl ProviderPlugin for OpenCode {
             efforts: Vec::new(),
             profile_tools: Vec::new(),
             refusals: Default::default(),
+            status_source: "plugin".into(),
+            open_transcript_prefix: None,
+            pane_title: Default::default(),
         }
     }
     fn status_source(&self) -> &'static str {
@@ -99,6 +102,13 @@ mod tests {
                     ("node", b"node\0opencode\0"),
                     ("bash", b"bash\0-c\0opencode\0"),
                 ],
+                pane_titles: &[(
+                    "  OpenCode session  ",
+                    Some("Named"),
+                    "app",
+                    "/w/app",
+                    "OpenCode session",
+                )],
                 ..Default::default()
             },
         );

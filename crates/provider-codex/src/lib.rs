@@ -13,7 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, Provider, ProviderId,
+    Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle, Provider,
+    ProviderId, TitleStep,
 };
 use vendetta_provider::{
     Command, HookSettings, HookStatus, Message, ParseContext, ProgressBlocks, ProviderPlugin,
@@ -67,6 +68,14 @@ impl ProviderPlugin for Codex {
             efforts: vendetta_provider::owned(&["minimal", "low", "medium", "high", "xhigh"]),
             profile_tools: Vec::new(),
             refusals: Default::default(),
+            status_source: "hook".into(),
+            open_transcript_prefix: Some("rollout-".into()),
+            // A spinner over a generic name is no title: the conversation's is.
+            pane_title: PaneTitle {
+                steps: vec![TitleStep::Spinner],
+                generic: Some(vendetta_provider::owned(&["codex", "omp"])),
+                empty_keeps_terminal: false,
+            },
         }
     }
 
@@ -404,6 +413,22 @@ mod tests {
                         Some(vendetta_protocol::State::Running),
                     ),
                     ("Unheard", serde_json::json!({}), None),
+                ],
+                pane_titles: &[
+                    (
+                        "⠋ Fix the build",
+                        Some("Named"),
+                        "app",
+                        "/w/app",
+                        "Fix the build",
+                    ),
+                    ("⠋ codex", Some("Named"), "app", "/w/app", "Named"),
+                    ("OMP", Some("Named"), "app", "/w/app", "Named"),
+                    ("app", Some("Named"), "app", "/w/other", "Named"),
+                    ("other", Some("Named"), "app", "/w/other", "Named"),
+                    ("", Some("Named"), "app", "/w/app", "Named"),
+                    ("", None, "app", "/w/app", ""),
+                    ("codex", Some(""), "app", "/w/app", "codex"),
                 ],
             },
         );

@@ -16,7 +16,14 @@ pub struct Fixtures<'a> {
     /// Hook events and their input, with the state each records, or none
     /// for an event it ignores.
     pub hook_events: &'a [(&'a str, Value, Option<State>)],
+    /// Pane titles as `(terminal, conversation, project, cwd)` and the
+    /// agent's title its declared rule makes of each.
+    pub pane_titles: &'a [PaneTitleCase<'a>],
 }
+
+/// A pane's title, the conversation's own, the project and working
+/// directory, and the agent's title they make.
+pub type PaneTitleCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, &'a str);
 
 /// Panics, naming the rule, where `plugin` breaks the contract.
 pub fn run(plugin: &'static dyn ProviderPlugin, fixtures: &Fixtures<'_>) {
@@ -73,6 +80,18 @@ pub fn run(plugin: &'static dyn ProviderPlugin, fixtures: &Fixtures<'_>) {
             plugin.hook_status(event, input).map(|status| status.state),
             *state,
             "{id}'s hook event {event}"
+        );
+    }
+
+    for (terminal, conversation, project, cwd, expected) in fixtures.pane_titles {
+        let title = declaration
+            .pane_title
+            .apply(terminal, *conversation, project, cwd);
+        assert_eq!(&title, expected, "{id}'s pane title of {terminal:?}");
+        assert_eq!(
+            title,
+            plugin.pane_title(terminal, *conversation, project, cwd),
+            "{id}'s declared pane title must read as its pane_title did, for {terminal:?}"
         );
     }
 

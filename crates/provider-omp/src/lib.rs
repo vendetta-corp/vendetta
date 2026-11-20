@@ -15,7 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::{
-    Capability, Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Services,
+    Capability, Declaration, Detect, HarnessIcon, Logo, PaneTitle, Provider, ProviderId, Services,
+    TitleStep,
 };
 use vendetta_provider::{
     Command, Extension, ExtensionFile, Message, ParseContext, ProgressBlocks, ProviderPlugin,
@@ -79,6 +80,22 @@ impl ProviderPlugin for Omp {
             efforts: owned(EFFORTS),
             profile_tools: Vec::new(),
             refusals: Default::default(),
+            status_source: "extension".into(),
+            open_transcript_prefix: None,
+            // omp brands its title and shows a spinner and a prompt marker.
+            pane_title: PaneTitle {
+                steps: vec![
+                    TitleStep::Prefix {
+                        any: owned(&["π ", "\u{e22c} "]),
+                    },
+                    TitleStep::Spinner,
+                    TitleStep::Prefix {
+                        any: owned(&["> "]),
+                    },
+                ],
+                generic: None,
+                empty_keeps_terminal: false,
+            },
         }
     }
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -350,6 +367,33 @@ mod tests {
                     ("omp", b"omp\0browser-relay\0--port\09224\0"),
                     ("omp", b"omp\0auth-broker\0serve\0"),
                     ("node", b"node\0omp\0"),
+                ],
+                pane_titles: &[
+                    ("π ⠸ acme-art.shop", None, "", "", "acme-art.shop"),
+                    ("π acme-art.shop", None, "", "", "acme-art.shop"),
+                    (
+                        "\u{e22c} ⠋ Fix π calculation",
+                        None,
+                        "",
+                        "",
+                        "Fix π calculation",
+                    ),
+                    ("Fix π calculation", None, "", "", "Fix π calculation"),
+                    (
+                        "π > Fix a > b comparison",
+                        None,
+                        "",
+                        "",
+                        "Fix a > b comparison",
+                    ),
+                    (
+                        "> Fix a > b comparison",
+                        None,
+                        "",
+                        "",
+                        "Fix a > b comparison",
+                    ),
+                    ("omp", Some("Named"), "omp", "/w/omp", "omp"),
                 ],
                 ..Default::default()
             },
