@@ -292,7 +292,7 @@ impl Machines {
 
     fn run(&self, machine: &Machine) -> Result<()> {
         let built = self.image()?;
-        claude_ready(machine)?;
+        proxies_ready(machine)?;
         machine.write_instructions(&self.settings.instructions)?;
         self.runtime.checked(
             &self
@@ -958,7 +958,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     private_directory(&machine.directory)?;
     private_directory(&machine.inbox)?;
     // Its target first: the clone's origin comes from the target's gitconfig.
-    claude_ready(machine)?;
+    proxies_ready(machine)?;
     // --no-hardlinks: the container is the owner's uid and must not share
     // object files with the owner's repository.
     let mut clone = Process::new("git");
@@ -997,9 +997,6 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     Ok(())
 }
 
-/// The machine's Claude proxy folder, made before the container mounts it,
-/// and the proxy's socket waited for briefly. A socket that has not come is
-/// said, not fatal: Claude retries.
 /// The remote prefixes a target's `gitconfig` sends through the admin's git
 /// proxy: its `insteadOf` values.
 fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
@@ -1016,7 +1013,7 @@ fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
 fn set_origin(machine: &Machine) -> Result<()> {
     // The admin's git proxy's, and each of the person's own providers'.
     let mut config = machine
-        .claude_dir
+        .git_dir
         .as_ref()
         .and_then(|dir| std::fs::read_to_string(dir.join("gitconfig")).ok())
         .unwrap_or_default();
@@ -1063,32 +1060,40 @@ fn providers_ready(machine: &Machine) -> Result<()> {
     Ok(())
 }
 
-pub fn claude_ready(machine: &Machine) -> Result<()> {
+/// Before a machine runs: its proxies' folders, each made before the
+/// container mounts it (Docker would make a missing bind source as root),
+/// and their sockets waited for briefly. Each proxy on its own: a socket
+/// that has not come is said, not fatal (Claude retries; git reads its
+/// gitconfig at each run).
+pub fn proxies_ready(machine: &Machine) -> Result<()> {
     providers_ready(machine)?;
-    let Some(dir) = &machine.claude_dir else {
+    if machine.claude_dir.is_none() && machine.git_dir.is_none() {
         return Ok(());
-    };
+    }
     // Its parent, the machine's own folder, is private before anything is made in it.
     private_directory(&machine.directory)?;
     let admin = !crate::people::person::is_person();
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
+    let missing = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|dir| !dir.is_dir());
+    let mut git_wanted = true;
     if admin {
-        // Best effort: without a worker, the proxy finds the target itself.
-        let _ = vendetta_protocol::socket_path().and_then(|socket| {
-            vendetta_protocol::Client::connect(&socket, "machines")?
-                .call("proxy_sync", serde_json::json!({}))
-        });
-    }
-    if !admin && !dir.is_dir() {
-        // The admin's proxy makes a person's machine folders: ask it, through
-        // their worker and its link to the admin.
+        // The git proxy's socket is waited for only while it serves a host.
+        git_wanted = vendetta_protocol::socket_path()
+            .and_then(|socket| {
+                vendetta_protocol::Client::connect(&socket, "machines")?
+                    .call("git_login", serde_json::json!({}))
+            })
+            .is_ok_and(|status| crate::git_proxy::serving(&status));
+    } else if missing(&machine.claude_dir) || missing(&machine.git_dir) {
+        // The admin's proxies make a person's machine folders: ask them,
+        // through their worker and its link to the admin.
         // Their link to the admin may still be coming up, as right after
         // they were added: asked again for a while.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let asked = loop {
             let asked = vendetta_protocol::socket_path().and_then(|socket| {
                 vendetta_protocol::Client::connect(&socket, "machines")?.call(
-                    "claude_target",
+                    "proxy_target",
                     serde_json::json!({ "machine": machine.name }),
                 )
             });
@@ -1104,21 +1109,59 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
         };
         if let Err(error) = asked {
             anyhow::bail!(
-                "claude_unavailable: the admin's Claude proxy cannot serve {}: {error:#}",
+                "proxy_unavailable: the admin's proxies cannot serve {}: {error:#}",
                 machine.name
             );
         }
         let deadline = std::time::Instant::now() + wait;
-        while !dir.is_dir() && std::time::Instant::now() < deadline {
+        while (missing(&machine.claude_dir) || missing(&machine.git_dir))
+            && std::time::Instant::now() < deadline
+        {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
+        // Their git folder without the admin's git proxy running: made
+        // empty, so the machine runs, and served once it comes.
+        if let Some(dir) = machine.git_dir.as_ref().filter(|dir| !dir.is_dir()) {
+            git_wanted = false;
+            private_directory(dir)?;
+        }
     }
-    if !crate::claude_proxy::prepare_machine(dir, admin, wait)? {
-        eprintln!(
-            "The Claude proxy has no socket for {} yet; its Claude waits for it. \
-             Is [plugins.claude-proxy] on? See vendetta claude-proxy status.",
-            machine.name
-        );
+    let mut wanted = Vec::new();
+    if let Some(dir) = &machine.claude_dir {
+        crate::claude_proxy::prepare_machine(dir, admin, std::time::Duration::ZERO)?;
+        wanted.push((dir.join(crate::claude_proxy::SOCKET), "claude"));
+    }
+    if let Some(dir) = &machine.git_dir {
+        if admin {
+            private_directory(dir)?;
+        }
+        // Its gitconfig comes after its socket: the clone's origin reads it.
+        if git_wanted {
+            wanted.push((dir.join(crate::git_proxy::CONFIG), "git"));
+        }
+    }
+    let deadline = std::time::Instant::now() + wait;
+    while wanted.iter().any(|(socket, _)| !socket.exists()) && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    for (socket, proxy) in wanted {
+        if socket.exists() {
+            continue;
+        }
+        if proxy == "claude" {
+            eprintln!(
+                "The Claude proxy has no socket for {} yet; its Claude waits for it. \
+                 Is [plugins.claude-proxy] on? See vendetta claude-proxy status.",
+                machine.name
+            );
+        } else {
+            eprintln!(
+                "The git proxy has no socket for {} yet; git to the admin's hosts waits for it. \
+                 Is [plugins.git-proxy] on? See vendetta git-proxy status.",
+                machine.name
+            );
+        }
     }
     Ok(())
 }
@@ -1128,7 +1171,7 @@ pub fn claude_ready(machine: &Machine) -> Result<()> {
 pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
     if let Some(container) = context.owned(machine)? {
         if container.status != Status::Running {
-            claude_ready(machine)?;
+            proxies_ready(machine)?;
             context
                 .runtime
                 .checked(&strings(&["start", &machine.container]), "Starting")?;
@@ -1150,7 +1193,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             "{} exists and is not a clone",
             machine.clone.display()
         );
-        claude_ready(machine)?;
+        proxies_ready(machine)?;
         let mut clone = Process::new("git");
         clone
             .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
@@ -1186,7 +1229,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             }
         }
     }
-    claude_ready(machine)?;
+    proxies_ready(machine)?;
     context.run(machine)
 }
 
@@ -1198,7 +1241,7 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
         )
     })?;
     if container.status != Status::Running {
-        claude_ready(machine)?;
+        proxies_ready(machine)?;
         context
             .runtime
             .checked(&strings(&["start", &machine.container]), "Starting")?;

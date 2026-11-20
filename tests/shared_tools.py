@@ -7,7 +7,7 @@ The admin is the test's login name, whose owned worker supervises the real
 (never the owner's). ana and bo are people added by the real `vendetta
 instance add` (tests/people.py): workers under the test's account, with no
 host Claude. What is shared reaches a person's machines: each asks the
-admin's proxy for its target (`claude_target`, through her worker), and the
+admin's proxies for its targets (`proxy_target`, through her worker), and the
 proxy keeps the target's `shared/` folder, which the machine mounts at
 /run/vendetta-claude. The servers are stand-ins: a stdio one that says the mark
 its environment gave it, and a loopback streamable-HTTP one that answers only
@@ -160,11 +160,11 @@ def machine_target(control, people, name, machine):
     machine asks before its container exists: its folder."""
     def ask():
         # Their link to the admin may still be coming up.
-        frame = control.receive(control.send('claude_target', {'machine': machine}))
+        frame = control.receive(control.send('proxy_target', {'machine': machine}))
         return frame.get('result')
     asked = wait(ask, f'{name}\'s worker never got a target for {machine}', timeout=60)
     folder = people.root(name) / 'targets/machines' / machine
-    assert asked == {'dir': str(folder)}, asked
+    assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / machine)}, asked
     return folder
 
 
@@ -259,7 +259,7 @@ def main():
         for path in (ana_shop, ana_shop / 'shared', ana_plugin):
             assert path.stat().st_mode & 0o777 == 0o700, (path, oct(path.stat().st_mode))
         print('PASS nothing is shared until picked: a person\'s machine target, made through her worker\'s '
-              'claude_target, starts empty and private')
+              'proxy_target, starts empty and private')
 
         for item in ('skill:notes', 'mcp:stand', 'mcp:web', 'skill:leaky'):
             georgi.call('instance_share_item', {'name': 'ana', 'item': item, 'on': True})

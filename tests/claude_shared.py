@@ -6,7 +6,7 @@ real `vendetta-claude-proxy` reading fixture skills and a stand-in stdio MCP
 server, and ana, a person added by the real `vendetta instance add`
 (tests/people.py). A person has no host Claude: her Claude runs in her
 machines, each of which mounts its target at /run/vendetta-claude. Her worker
-asks the admin's proxy for machine `shop`'s target (`claude_target`), and the
+asks the admin's proxies for machine `shop`'s targets (`proxy_target`), and the
 test stands in for that machine without a container: a user and mount
 namespace of the test's own, where the target's folder is
 /run/vendetta-claude and the release `vendetta` is /usr/local/bin/vendetta,

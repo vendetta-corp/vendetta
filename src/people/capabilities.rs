@@ -1,7 +1,7 @@
 //! What the admin has to share with people: each capability a person can take
 //! through the admin (`vendetta instance --claude-login`, `--git`,
 //! `--services`) is available only while the admin's plugins offer it now: the
-//! Claude proxy's report (its login, and whether it serves git), and any
+//! Claude proxy's report, the git proxy's (whether it serves a host), and any
 //! service a plugin shares with people. Elsewhere than the worker, the worker
 //! is asked (`capabilities`).
 
@@ -33,14 +33,13 @@ pub(crate) fn in_worker() -> bool {
     IN_WORKER.load(Ordering::Acquire)
 }
 
-/// What the Claude proxy reports (`claude_login`) and what services people
-/// may call (`services::shared`) say the admin has: a service counts by a
-/// method that does something, never one that only says what is offered.
-fn from(proxy: &Value, shared: &Value) -> Offered {
-    let running = proxy["plugin"] == "running";
+/// What the proxies report (`claude_login`, `git_login`) and what services
+/// people may call (`services::shared`) say the admin has: a service counts
+/// by a method that does something, never one that only says what is offered.
+fn from(proxy: &Value, git: &Value, shared: &Value) -> Offered {
     Offered {
-        claude: running,
-        git: running && proxy["source"]["git"] == true,
+        claude: proxy["plugin"] == "running",
+        git: crate::git_proxy::serving(git),
         services: crate::people::shared_services::gives(shared),
     }
 }
@@ -55,6 +54,7 @@ fn live() -> Offered {
     }
     let offered = from(
         &crate::claude_proxy::status(),
+        &crate::git_proxy::status(),
         &crate::plugins::services::shared(),
     );
     *KEPT.lock().unwrap() = Some((Instant::now(), offered));
@@ -108,27 +108,37 @@ mod tests {
 
     #[test]
     fn what_is_offered_is_what_the_plugins_say_now() {
-        let none = from(&json!({"plugin": "unavailable"}), &Value::Null);
+        let off = json!({"plugin": "unavailable"});
+        let none = from(&off, &off, &Value::Null);
         assert_eq!(none, Offered::default());
-        let proxy = json!({"plugin": "running", "source": {"present": true, "git": true}});
+        let proxy = json!({"plugin": "running", "source": {"present": true}});
+        let git = json!({"plugin": "running", "source": {"hosts": ["git.example.dev"]}});
         let speech = json!({"services": [{"name": "speech", "methods": [
             {"name": "offer", "people": {"each": 2, "all": 4, "fill": true}},
             {"name": "transcribe", "people": {"each": 1, "all": 4}},
         ]}]});
         assert_eq!(
-            from(&proxy, &speech),
+            from(&proxy, &git, &speech),
             Offered {
                 claude: true,
                 git: true,
                 services: true
             }
         );
-        let no_git = json!({"plugin": "running", "source": {"present": true}});
+        // Git without Claude, and Claude without git.
+        assert_eq!(
+            from(&off, &git, &Value::Null),
+            Offered {
+                git: true,
+                ..Offered::default()
+            }
+        );
+        let no_hosts = json!({"plugin": "running", "source": {"hosts": []}});
         let nothing = json!({"services": [{"name": "speech", "methods": [
             {"name": "offer", "people": {"each": 2, "all": 4, "fill": true}},
         ]}]});
         assert_eq!(
-            from(&no_git, &nothing),
+            from(&proxy, &no_hosts, &nothing),
             Offered {
                 claude: true,
                 git: false,

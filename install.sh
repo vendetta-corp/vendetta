@@ -180,6 +180,7 @@ main() {
     install_binary target/release/vendetta-speech "$HOME/.local/bin/vendetta-speech"
     install_binary target/release/vendetta-personal-hub "$HOME/.local/bin/vendetta-personal-hub"
     install_binary target/release/vendetta-claude-proxy "$HOME/.local/bin/vendetta-claude-proxy"
+    install_binary target/release/vendetta-git-proxy "$HOME/.local/bin/vendetta-git-proxy"
     install_binary target/release/vendetta-tailscale "$HOME/.local/bin/vendetta-tailscale"
     install_binary target/release/vendetta-github "$HOME/.local/bin/vendetta-github"
     install_binary target/release/vendetta-dashboard "$HOME/.local/bin/vendetta-dashboard"

@@ -37,7 +37,7 @@ command that failed finishes it; `list` shows an unfinished one as `incomplete: 
 ## What `add` makes
 
 - `~/.local/state/vendetta/people/ana/` (0700): their state, their config, their
-  projects (`home/projects`), and the Claude proxy folders of their machines.
+  projects (`home/projects`), and the Claude and git proxy folders of their machines.
 - Their workers: `vendetta-person-schedule@ana` and `vendetta-person-notify@ana`, your
   user units, which run `vendetta person ana …` in their folder. A person runs your
   installed Vendetta.
@@ -130,7 +130,7 @@ and reaches only their machines; you see only whether it is connected and as who
 
 ## Git
 
-With `[plugins.claude-proxy.git]` on your side ([plugins](plugins.md#claude-proxy)), their
+With `[plugins.git-proxy]` on your side ([plugins](plugins.md#git-proxy)), their
 machines' git clones, fetches, and pushes your git hosts' repos with your login, which
 never leaves your proxy. They can read every repo your login can and, unless a host has
 `push = false`, push to it. With `--git own`, their machines get no `git.sock`.

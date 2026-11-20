@@ -598,7 +598,7 @@ impl Session {
                 );
                 Ok(json!({"providers": crate::people::connections::summaries()}))
             }
-            "claude_target" => self.claude_target(params),
+            "proxy_target" => self.proxy_target(params),
             // Notes between the people of a shared chat, written as the
             // person this socket names.
             "chat_people" | "person_notes" | "add_person_note" => {
@@ -977,20 +977,23 @@ impl Session {
         Ok(json!({}))
     }
 
-    /// An instance's machine needs its Claude proxy socket before its container
-    /// exists: the admin adds the target, for that instance's uid only.
-    fn claude_target(&mut self, params: Value) -> Result<Value> {
+    /// An instance's machine needs its proxy folders before its container
+    /// exists: the admin adds its targets, the Claude proxy's and the git
+    /// proxy's, each served only to what that person takes.
+    fn proxy_target(&mut self, params: Value) -> Result<Value> {
         ensure!(
             self.directory().me.admin && !self.person.admin,
-            "admin_only: only the admin's Claude proxy serves an instance's machines"
+            "admin_only: only the admin's proxies serve an instance's machines"
         );
         let machine = params["machine"].as_str().unwrap_or_default();
-        let (dir, changed) =
-            crate::claude_proxy::request_instance_machine(&self.person.name, machine)?;
+        let changed = crate::claude_proxy::request_instance_machine(&self.person.name, machine)?;
         if changed {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }
-        Ok(json!({ "dir": dir }))
+        Ok(json!({
+            "claude": crate::claude_proxy::person_machine_dir(&self.person.name, machine),
+            "git": crate::git_proxy::person_machine_dir(&self.person.name, machine),
+        }))
     }
 
     /// The admin's container project and machine calls, carried out here as

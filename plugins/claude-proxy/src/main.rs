@@ -4,14 +4,12 @@
 //! into that target alone, names it. Requests on the allow list get the admin's
 //! current OAuth token and go to the API, streamed back. Only the admin's own
 //! Claude refreshes the login (`claude auth status`), never this plugin.
-//! With `[plugins.claude-proxy.git]`, each target also gets `git.sock`, the
-//! admin's git login for the configured hosts (`git.rs`), and the
-//! `gitconfig` that sends its git there.
+//! The admin's git login is the `git-proxy` plugin's.
 use vendetta_claude_proxy::{
-    forward, git,
+    forward,
     listen::{
         Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
-        stop_listener, write_gitconfig,
+        stop_listener,
     },
     share::{self, Picked, Sharing},
     token,
@@ -38,11 +36,6 @@ const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
     per_person: 96,
     in_all: 256,
-};
-const GIT_LIMITS: Limits = Limits {
-    per_target: 8,
-    per_person: 24,
-    in_all: 64,
 };
 const SOCKET: &str = "claude.sock";
 /// Targets are read again on the worker's events (`claude_proxy`, a machine's
@@ -81,8 +74,6 @@ struct Settings {
     claude: Option<PathBuf>,
     /// The API: `https://api.anthropic.com`, or `http://` to loopback for tests.
     upstream: Option<String>,
-    /// The admin's git login: `[plugins.claude-proxy.git.hosts."HOST"]`.
-    git: git::Settings,
     /// Where the admin's skills and MCP servers are read: `[plugins.claude-proxy.share]`.
     share: share::Settings,
 }
@@ -136,9 +127,8 @@ struct Target {
     dir: PathBuf,
     /// `dir` as the target's own processes see it: the mount in a machine.
     inside: PathBuf,
-    /// Whether it gets the Claude login, the git login, or both.
+    /// Whether it gets the Claude login; without it, only what is shared.
     claude: bool,
-    git: bool,
     /// The admin's skills and MCP servers picked for it.
     #[serde(default)]
     shared: Picked,
@@ -175,34 +165,21 @@ impl Target {
 struct Live {
     target: Target,
     claude: Option<Listener>,
-    git: Option<Listener>,
     stats: Arc<forward::Stats>,
-    git_stats: Arc<git::Stats>,
     error: Option<String>,
     share: share::Served,
 }
 
 impl Live {
     /// Whether every socket it should have is served.
-    fn complete(&self, git_on: bool) -> bool {
-        (!self.target.claude || self.claude.is_some())
-            && (!(self.target.git && git_on) || self.git.is_some())
+    fn complete(&self) -> bool {
+        !self.target.claude || self.claude.is_some()
     }
 
     fn refused_ms(&self) -> u64 {
-        [&self.claude, &self.git]
-            .into_iter()
-            .flatten()
-            .map(|listener| listener.refused_ms.load(Ordering::Relaxed))
-            .max()
-            .unwrap_or(0)
-    }
-
-    fn last_used_ms(&self) -> u64 {
-        self.stats
-            .last_used_ms
-            .load(Ordering::Relaxed)
-            .max(self.git_stats.last_used_ms.load(Ordering::Relaxed))
+        self.claude
+            .as_ref()
+            .map_or(0, |listener| listener.refused_ms.load(Ordering::Relaxed))
     }
 }
 
@@ -210,8 +187,6 @@ struct Shared {
     upstream: vendetta_git_proxy::http::Upstream,
     login: Arc<token::Login>,
     slots: Arc<Slots>,
-    git_hosts: Arc<Vec<git::Host>>,
-    git_slots: Arc<Slots>,
 }
 
 fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
@@ -220,54 +195,11 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
     let mut live = Live {
         target: target.clone(),
         claude: None,
-        git: None,
         stats,
-        git_stats: Arc::default(),
         error: None,
         share: share::Served::default(),
     };
     let mut errors = Vec::new();
-    // Git first: once a machine sees claude.sock, its gitconfig is there too.
-    let names: Vec<String> = shared
-        .git_hosts
-        .iter()
-        .map(|host| host.name.clone())
-        .collect();
-    if target.git && !names.is_empty() {
-        let (hosts, stats, id) = (
-            shared.git_hosts.clone(),
-            live.git_stats.clone(),
-            target.id.clone(),
-        );
-        let handler: Handler = Arc::new(move |stream| {
-            let context = git::Connection {
-                id: id.clone(),
-                hosts: hosts.clone(),
-                stats: stats.clone(),
-            };
-            if let Err(error) = git::serve(stream, &context) {
-                quiet_error(&context.id, &error);
-            }
-        });
-        let served = listen(
-            &target.spot(),
-            git::SOCKET,
-            &shared.git_slots,
-            None,
-            handler,
-        )
-        .and_then(|listener| {
-            write_gitconfig(&target.spot(), &names)?;
-            Ok(listener)
-        });
-        match served {
-            Ok(listener) => live.git = Some(listener),
-            Err(error) => errors.push(format!("git: {error:#}")),
-        }
-    } else {
-        remove_stale(&target.dir, git::SOCKET);
-        remove_stale(&target.dir, git::CONFIG);
-    }
     if target.claude {
         let (upstream, login, stats, id) = (
             shared.upstream.clone(),
@@ -304,15 +236,11 @@ fn start(target: Target, shared: &Arc<Shared>, last_used: u64) -> Live {
     live
 }
 
-/// Stops a target's sockets; `forget_git` also removes its `gitconfig`, when
-/// the target no longer gets the git login (a plugin restart keeps it).
-fn stop(live: Live, forget_git: bool) {
+/// Stops a target's socket and what it shares.
+fn stop(live: Live) {
     Sharing::stop(live.share);
-    for listener in [live.claude, live.git].into_iter().flatten() {
+    if let Some(listener) = live.claude {
         stop_listener(listener);
-    }
-    if forget_git {
-        remove_stale(&live.target.dir, git::CONFIG);
     }
 }
 
@@ -320,18 +248,18 @@ fn state_of(live: &Live, now: u64) -> &'static str {
     let refused = live.refused_ms();
     if live.error.is_some() || live.share.error.is_some() {
         "error"
-    } else if live.claude.is_none() && live.git.is_none() {
+    } else if live.claude.is_none() && live.target.claude {
         "waiting"
     } else if refused > 0 && refused + REFUSED_FOR > now {
         "refused"
-    } else if live.last_used_ms() + ACTIVE > now {
+    } else if live.stats.last_used_ms.load(Ordering::Relaxed) + ACTIVE > now {
         "active"
     } else {
         "ready"
     }
 }
 
-fn report(targets: &BTreeMap<String, Live>, login: &token::Login, git: bool) -> Value {
+fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
     let now = token::now_ms();
     let (token, refresh, refreshed) = login.status();
     json!({
@@ -340,8 +268,6 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login, git: bool) -> 
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
             "refresh": refresh.map(token::Refresh::name),
-            // Whether it serves the admin's git login: what people may take.
-            "git": git,
         },
         "targets": targets.values().map(|live| {
             let used = live.stats.last_used_ms.load(Ordering::Relaxed);
@@ -356,10 +282,6 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login, git: bool) -> 
                 "input_tokens": live.stats.input_tokens.load(Ordering::Relaxed),
                 "output_tokens": live.stats.output_tokens.load(Ordering::Relaxed),
                 "error": live.error.clone().or_else(|| live.share.error.clone()),
-                "git_requests": live.git_stats.requests.load(Ordering::Relaxed),
-                "git_refused": live.git_stats.refused.load(Ordering::Relaxed),
-                "git_last_used_ms": Some(live.git_stats.last_used_ms.load(Ordering::Relaxed))
-                    .filter(|used| *used > 0),
                 // Each shared server's sessions using it now; counts only.
                 "mcp_in_use": live.share.in_use(),
             })
@@ -441,14 +363,10 @@ fn run() -> Result<()> {
         None => default_claude(std::env::var_os("PATH").as_deref(), &home),
     };
     let login = Arc::new(token::Login::new(credentials, claude, Some(&home)));
-    let git_hosts = Arc::new(git::hosts(settings.git)?);
-    let git_on = !git_hosts.is_empty();
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
         slots: Slots::new(CLAUDE_LIMITS),
-        git_hosts,
-        git_slots: Slots::new(GIT_LIMITS),
     });
     let mut sharing = Sharing::new(
         &settings.share,
@@ -533,15 +451,14 @@ fn run() -> Result<()> {
                     wanted
                         .get(*id)
                         .is_none_or(|target| !target.same_sockets(&live.target))
-                        || !live.complete(git_on)
+                        || !live.complete()
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
             for id in gone {
                 if let Some(live) = targets.remove(&id) {
                     last_used.insert(id.clone(), live.stats.last_used_ms.load(Ordering::Relaxed));
-                    let forget_git = wanted.get(&id).is_none_or(|target| !target.git);
-                    stop(live, forget_git);
+                    stop(live);
                 }
             }
             if targets.keys().ne(wanted.keys()) {
@@ -591,7 +508,7 @@ fn run() -> Result<()> {
         }
         if report_at.elapsed() >= Duration::from_secs(2) {
             report_at = Instant::now();
-            let value = report(&targets, &login, git_on);
+            let value = report(&targets, &login);
             let text = value.to_string();
             if text != reported {
                 client.call("proxy_report", value)?;
@@ -611,7 +528,7 @@ fn run() -> Result<()> {
         }
     }
     for (_, live) in std::mem::take(&mut targets) {
-        stop(live, false);
+        stop(live);
     }
     Ok(())
 }
@@ -692,7 +609,6 @@ mod tests {
             dir: directory.path().join("machines/m/claude"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
-            git: true,
             shared: Picked::default(),
             bridge: None,
         };
@@ -720,9 +636,10 @@ mod tests {
         assert_eq!(theirs.spot().owner, "ana");
     }
 
-    fn shared(git: &str) -> Arc<Shared> {
-        let settings: git::Settings = toml::from_str(git).unwrap();
-        Arc::new(Shared {
+    #[test]
+    fn a_target_gets_its_socket_only_with_the_claude_login() {
+        let directory = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared {
             upstream: vendetta_git_proxy::http::Upstream::parse("http://127.0.0.1:1").unwrap(),
             login: Arc::new(token::Login::new(
                 "/nonexistent".into(),
@@ -730,14 +647,7 @@ mod tests {
                 None,
             )),
             slots: Slots::new(CLAUDE_LIMITS),
-            git_hosts: Arc::new(git::hosts(settings).unwrap()),
-            git_slots: Slots::new(GIT_LIMITS),
-        })
-    }
-
-    #[test]
-    fn a_target_gets_the_sockets_and_gitconfig_of_its_logins_only() {
-        let directory = tempfile::tempdir().unwrap();
+        });
         let target = Target {
             id: "machine:m".into(),
             kind: "machine".into(),
@@ -746,56 +656,29 @@ mod tests {
             dir: directory.path().join("m"),
             inside: "/run/vendetta-claude".into(),
             claude: true,
-            git: true,
             shared: Picked::default(),
             bridge: None,
         };
-        let with_git =
-            shared("[hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\n");
-        let live = start(target.clone(), &with_git, 0);
-        assert!(live.error.is_none(), "{:?}", live.error);
-        assert!(live.complete(true));
-        let config = std::fs::read_to_string(target.dir.join(git::CONFIG)).unwrap();
-        assert!(
-            config.contains("socks5h://localhost/run/vendetta-claude/git.sock"),
-            "{config}"
-        );
-        let mode = |name: &str| {
-            std::fs::metadata(target.dir.join(name))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777
-        };
-        assert_eq!(
-            (mode(SOCKET), mode(git::SOCKET), mode(git::CONFIG)),
-            (0o600, 0o600, 0o600)
-        );
-        // A restart keeps the gitconfig; a target without git loses it.
-        stop(live, false);
-        assert!(target.dir.join(git::CONFIG).exists());
-        let claude_only = Target {
-            git: false,
-            ..target.clone()
-        };
-        let live = start(claude_only, &with_git, 0);
-        assert!(target.dir.join(SOCKET).exists());
-        assert!(!target.dir.join(git::SOCKET).exists() && !target.dir.join(git::CONFIG).exists());
-        stop(live, true);
-        // Git only, as for a person with their own Claude account.
-        let git_only = Target {
+        let live = start(target.clone(), &shared, 0);
+        assert!(live.error.is_none() && live.complete(), "{:?}", live.error);
+        let mode = std::fs::metadata(target.dir.join(SOCKET))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        // No git of any kind: that is the git proxy's.
+        assert!(!target.dir.join("git.sock").exists() && !target.dir.join("gitconfig").exists());
+        stop(live);
+        // A person with their own Claude and something shared: no socket.
+        let shared_only = Target {
             claude: false,
             ..target.clone()
         };
-        let live = start(git_only, &with_git, 0);
-        assert!(live.complete(true));
-        assert!(!target.dir.join(SOCKET).exists() && target.dir.join(git::SOCKET).exists());
-        stop(live, true);
-        assert!(!target.dir.join(git::CONFIG).exists());
-        // No git hosts configured: no git anywhere.
-        let live = start(target.clone(), &shared(""), 0);
-        assert!(live.git.is_none() && live.complete(false));
-        assert!(!target.dir.join(git::CONFIG).exists());
-        stop(live, false);
+        let live = start(shared_only, &shared, 0);
+        assert!(live.complete() && live.claude.is_none());
+        assert!(!target.dir.join(SOCKET).exists());
+        assert_eq!(state_of(&live, token::now_ms()), "ready");
+        stop(live);
     }
 }

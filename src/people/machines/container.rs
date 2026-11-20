@@ -542,7 +542,7 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     // admin over the link in an instance, and its socket waited for.
     step(name, "claude");
     let machine = context.machine(name)?;
-    cli::claude_ready(&machine)?;
+    cli::proxies_ready(&machine)?;
     step(name, "create");
     cli::ensure_created(&context, &machine)?;
     step(name, "restart");

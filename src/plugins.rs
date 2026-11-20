@@ -62,6 +62,8 @@ pub(crate) struct Manifest {
     /// It lends the admin's Claude login, skills, and MCP servers to machines
     /// (`proxy_targets`, `proxy_report`, `share_items_report`).
     pub proxies: bool,
+    /// It lends the admin's git login to machines (`git_targets`, `git_report`).
+    pub proxies_git: bool,
     /// It serves the apps: a person's Vendetta sets its table's `listen` and
     /// `public_url`, and its command with `pair [--json]` prints a one-time
     /// pairing code, worker or not.
@@ -89,6 +91,7 @@ const NONE: Manifest = Manifest {
     delivers_alerts: false,
     exposes: false,
     proxies: false,
+    proxies_git: false,
     serves_apps: false,
     approves_secrets: false,
     live_keys: false,
@@ -106,7 +109,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 21] = [
+const SHIPPED: [(&str, Manifest); 22] = [
     (
         APP,
         Manifest {
@@ -155,6 +158,13 @@ const SHIPPED: [(&str, Manifest); 21] = [
         "claude-proxy",
         Manifest {
             proxies: true,
+            ..HOST_ONLY
+        },
+    ),
+    (
+        "git-proxy",
+        Manifest {
+            proxies_git: true,
             ..HOST_ONLY
         },
     ),
@@ -231,6 +241,8 @@ pub struct Plugin {
     #[serde(default)]
     proxies: bool,
     #[serde(default)]
+    proxies_git: bool,
+    #[serde(default)]
     serves_apps: bool,
     #[serde(default)]
     live_keys: bool,
@@ -266,6 +278,7 @@ impl Plugin {
             delivers_alerts: self.delivers_alerts,
             exposes: self.exposes,
             proxies: self.proxies,
+            proxies_git: self.proxies_git,
             serves_apps: self.serves_apps,
             approves_secrets: false,
             live_keys: self.live_keys,
@@ -329,6 +342,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         delivers_alerts: false,
         exposes: false,
         proxies: false,
+        proxies_git: false,
         serves_apps: false,
         live_keys: false,
         commands: Vec::new(),
@@ -467,9 +481,10 @@ pub fn validate(config: &Config) -> Result<()> {
                     || plugin.delivers_alerts
                     || plugin.exposes
                     || plugin.proxies
+                    || plugin.proxies_git
                     || plugin.serves_apps
                     || plugin.live_keys),
-            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
+            "plugins.{name}: host_only, delivers_alerts, exposes, proxies, proxies_git, serves_apps, and live_keys are Vendetta's own for the plugins it ships"
         );
         // A person's Vendetta serves their apps and machines only: nothing that
         // works on the host's terminals or desktop, nor the admin's own services.
@@ -488,6 +503,7 @@ pub fn validate(config: &Config) -> Result<()> {
     for (role, holders) in [
         ("exposes", holders(|manifest| manifest.exposes)),
         ("proxies", holders(|manifest| manifest.proxies)),
+        ("proxies_git", holders(|manifest| manifest.proxies_git)),
         ("serves_apps", holders(|manifest| manifest.serves_apps)),
     ] {
         ensure!(
@@ -1020,14 +1036,24 @@ mod tests {
 
     #[test]
     fn roles_are_granted_by_the_manifest_to_one_plugin_each() {
-        let config = load("[plugins.tailscale]\n[plugins.claude-proxy]\n").unwrap();
+        let config =
+            load("[plugins.tailscale]\n[plugins.claude-proxy]\n[plugins.git-proxy]\n").unwrap();
         assert!(config.plugins["tailscale"].manifest("tailscale").exposes);
         assert!(
             config.plugins["claude-proxy"]
                 .manifest("claude-proxy")
                 .proxies
         );
+        // Each proxy holds its own role alone.
+        let git = config.plugins["git-proxy"].manifest("git-proxy");
+        assert!(git.proxies_git && !git.proxies);
+        assert!(
+            !config.plugins["claude-proxy"]
+                .manifest("claude-proxy")
+                .proxies_git
+        );
         assert!(load("[plugins.tailscale]\nproxies = true\n").is_err());
+        assert!(load("[plugins.claude-proxy]\nproxies_git = true\n").is_err());
         // Another exposer takes the role only while the shipped one is off.
         let tunnel = "[plugins.tunnel]\ncommand = ['tunnel']\nexposes = true\n";
         let Err(refused) = load(&format!("{tunnel}[plugins.tailscale]\n")) else {

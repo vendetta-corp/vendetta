@@ -48,14 +48,14 @@ fn reload_refused() -> Duration {
 const TOKEN_DEADLINE: Duration = Duration::from_secs(20);
 const MAX_TOKEN: usize = 1024;
 
-/// `[plugins.claude-proxy.git]`.
+/// `[plugins.git-proxy]`.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub hosts: BTreeMap<String, HostSettings>,
 }
 
-/// `[plugins.claude-proxy.git.hosts."HOST"]`.
+/// `[plugins.git-proxy.hosts."HOST"]`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostSettings {
@@ -182,7 +182,8 @@ impl Login {
             Err(error) => {
                 // The error names no output: `crates/credentials` keeps it private.
                 eprintln!(
-                    "vendetta-claude-proxy: git login unavailable for {}: {error:#}",
+                    "{}: git login unavailable for {}: {error:#}",
+                    crate::program(),
                     self.host
                 );
                 state.failed_at = Some(Instant::now());
@@ -238,7 +239,7 @@ impl Credential for Configured {
 
     fn unavailable(&self, host: &str) -> String {
         format!(
-            "Vendetta: the owner's git login for {host} is unavailable; see vendetta claude-proxy status"
+            "Vendetta: the owner's git login for {host} is unavailable; see vendetta git-proxy status"
         )
     }
 }
@@ -273,21 +274,21 @@ pub fn hosts(settings: Settings) -> Result<Vec<Host>> {
     for (name, host) in settings.hosts {
         ensure!(
             valid_host(&name),
-            "plugins.claude-proxy.git.hosts: {name:?} is not a lowercase host name"
+            "plugins.git-proxy.hosts: {name:?} is not a lowercase host name"
         );
         ensure!(
             !host.username.is_empty()
                 && !host.username.contains([':', '\r', '\n'])
                 && !host.username.chars().any(char::is_control),
-            "plugins.claude-proxy.git.hosts.{name}.username is a plain account name"
+            "plugins.git-proxy.hosts.{name}.username is a plain account name"
         );
         host.token
             .validate()
-            .with_context(|| format!("plugins.claude-proxy.git.hosts.{name}.token"))?;
+            .with_context(|| format!("plugins.git-proxy.hosts.{name}.token"))?;
         for key in host.env.keys() {
             ensure!(
                 valid_variable(key),
-                "plugins.claude-proxy.git.hosts.{name}.env: {key:?} is not a variable name"
+                "plugins.git-proxy.hosts.{name}.env: {key:?} is not a variable name"
             );
         }
         let upstream = match &host.upstream {
@@ -529,8 +530,10 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
         let class = request.target.split('?').next().unwrap_or_default();
         let class: String = class.split('/').take(2).collect::<Vec<_>>().join("/");
         eprintln!(
-            "vendetta-claude-proxy: {} git refused {} {class}/... {status}",
-            context.id, request.method
+            "{}: {} git refused {} {class}/... {status}",
+            crate::program(),
+            context.id,
+            request.method
         );
         respond(reader.get_mut(), status, reason, message)
     };
@@ -566,7 +569,8 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
     }
     let log = |status: u16, bytes: u64| {
         eprintln!(
-            "vendetta-claude-proxy: {} git {} {}/{} {} {status} {bytes}B {}ms",
+            "{}: {} git {} {}/{} {} {status} {bytes}B {}ms",
+            crate::program(),
             context.id,
             request.method,
             host.name,
@@ -590,8 +594,10 @@ pub fn serve(mut client: UnixStream, context: &Connection) -> Result<()> {
         Ok(upstream) => upstream,
         Err(error) => {
             eprintln!(
-                "vendetta-claude-proxy: {} git upstream {}: {error:#}",
-                context.id, host.name
+                "{}: {} git upstream {}: {error:#}",
+                crate::program(),
+                context.id,
+                host.name
             );
             let _ = forward::discard(framing, &mut reader);
             respond(

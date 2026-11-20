@@ -247,8 +247,11 @@ pub(crate) struct Machine {
     pub(crate) directory: PathBuf,
     pub(super) memory: String,
     /// The Claude proxy target's folder, mounted at /run/vendetta-claude;
-    /// none for a person with their own Claude and git.
+    /// none for a person with their own Claude.
     pub(super) claude_dir: Option<PathBuf>,
+    /// The git proxy target's folder, mounted at /run/vendetta-git; none for
+    /// a person with their own git.
+    pub(super) git_dir: Option<PathBuf>,
     /// A person's own Claude login, inside the machine.
     pub(super) own_claude: bool,
     /// Its CPUs and processes, when limited.
@@ -281,6 +284,7 @@ impl Machine {
             clone: directory.join(name),
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
+            git_dir: crate::git_proxy::machine_target_dir(&directory, name),
             own_claude: crate::claude_proxy::own_claude(),
             cpus: settings.cpus,
             pids: settings.pids,

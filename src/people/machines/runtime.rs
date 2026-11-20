@@ -384,9 +384,17 @@ impl Runtime {
                 crate::people::connections::MOUNT
             ),
         ]);
+        // Git to the admin's git hosts goes through the admin's git proxy.
+        if let Some(dir) = &machine.git_dir {
+            arguments.push(format!(
+                "--volume={}:{}:ro",
+                dir.display(),
+                crate::git_proxy::MOUNT
+            ));
+        }
         // Claude's own traffic goes through the admin's proxy on this socket;
-        // without one, or for a person with their own login (the folder then
-        // carries only git's), Claude runs as the image would without the proxy.
+        // without one, or for a person with their own login, Claude runs as
+        // the image would without the proxy.
         if let Some(dir) = &machine.claude_dir {
             arguments.push(format!(
                 "--volume={}:{}:ro",
@@ -612,6 +620,7 @@ mod tests {
     fn run_arguments_differ_only_in_the_user_namespace() {
         let mut machine = machine();
         machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        machine.git_dir = Some(PathBuf::from("/state/machines/groceries/git"));
         let docker = runtime(Kind::Docker).run_arguments(&machine, "img:1", "abc");
         assert_eq!(
             docker,
@@ -636,6 +645,7 @@ mod tests {
                 "--env=VENDETTA_PROJECT_DIR=/state/machines/groceries/groceries",
                 "--env=VENDETTA_MACHINE=groceries",
                 "--volume=/state/machines/groceries/providers:/run/vendetta-providers:ro",
+                "--volume=/state/machines/groceries/git:/run/vendetta-git:ro",
                 "--volume=/state/machines/groceries/claude:/run/vendetta-claude:ro",
                 "img:1",
             ]
@@ -671,6 +681,18 @@ mod tests {
         ] {
             assert!(own.contains(&blank.to_owned()), "{blank}");
         }
+        // Git through the admin's git proxy needs no Claude proxy, nor Claude git.
+        assert!(
+            own.contains(&"--volume=/state/machines/groceries/git:/run/vendetta-git:ro".into())
+        );
+        machine.git_dir = None;
+        machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        let claude_only = runtime(Kind::Docker).run_arguments(&machine, "img:1", "abc");
+        assert!(
+            !claude_only
+                .iter()
+                .any(|argument| argument.contains("vendetta-git"))
+        );
     }
 
     #[test]

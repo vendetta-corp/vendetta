@@ -22,7 +22,8 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
-| `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
+| `claude-proxy` | Your Claude login for machines and instances, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
+| `git-proxy` | Your git login for the hosts you list, for machines and instances, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](machines.md#your-git-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
@@ -50,9 +51,17 @@ different thing: they run inside an agent to report its status. See
 # credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
 # claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry; default: on PATH, else this
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
+```
 
+Each machine and each instance's machine that takes your Claude login gets `claude.sock`
+in a folder of its own ([machines](machines.md#your-claude-login)).
+`vendetta claude-proxy status` shows the login and each target.
+
+### Git proxy
+
+```toml
 # Your git login for a host, for every machine and every instance that takes it.
-[plugins.claude-proxy.git.hosts."git.example.dev"]
+[plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
 env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" }  # set for the command only
@@ -69,8 +78,8 @@ seconds; git sees `502` and the plugin's log says the login is unavailable. A to
 refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
 Change the command to change the token; the plugin restarts with it.
 
-Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a
-`gitconfig` beside `claude.sock`. The `gitconfig` sends each listed host's `https://`,
+Each target (a machine, an instance's machine) gets `git.sock` and a `gitconfig` in a
+folder of its own, which the machine sees at `/run/vendetta-git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
 git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,
@@ -80,12 +89,13 @@ token, and streams to `https://HOST`. It answers itself with `403` for anything 
 (the host's API, Git LFS, a push to a host with `push = false`), and keeps the host's
 cookies and challenges from the client. Each target has at most 8 git connections, a
 person 24, and the plugin 64. Each request is logged with its target, host, repo, status,
-and size, never a header or body. See [machines](machines.md#your-git-login) and
-[instances](instances.md#git).
+and size, never a header or body. `vendetta git-proxy status` shows the hosts and each
+target's requests. It runs without the Claude proxy, and the Claude proxy without it.
+See [machines](machines.md#your-git-login) and [instances](instances.md#git).
 
 ### Skills and MCP servers you share
 
-The same plugin reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
+The Claude proxy reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
 and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
 and shares the ones you pick, one by one, with each person, everyone, or your own
 container projects: People in the apps, or `vendetta instance pick`. Nothing is shared
@@ -370,6 +380,7 @@ delivers_alerts = true    # it calls deliver_notifications: `vendetta notify tes
                           # while it is enabled and not running
 exposes = true            # a role, below
 proxies = true            # a role, below
+proxies_git = true        # a role, below
 serves_apps = true        # a role, below
 live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
                           # a change to them alone does not restart it
@@ -416,6 +427,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
+| `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](protocol.md#git-proxy)) |
 | `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may

@@ -400,12 +400,6 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
 # upstream = "https://api.anthropic.com" # The API it forwards to; http:// only to loopback.
-# Your git login for a git host, for machines and people's (docs/plugins.md#claude-proxy).
-# [plugins.claude-proxy.git.hosts."git.example.dev"]
-# username = "you"
-# token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
-# env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" } # Set for the command only.
-# push = true # false: clone and fetch only.
 # Your skills and MCP servers, shared one by one from People or `vendetta instance pick`
 # (docs/plugins.md#skills-and-mcp-servers-you-share). These are the defaults.
 # [plugins.claude-proxy.share]
@@ -413,6 +407,14 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # agents_dir = "~/.agents"
 # claude_json = "~/.claude.json"
 # reviewed = [] # "SKILL/PATH:SHA256" of a file the secret scan flagged that you checked.
+
+# Your git login for a git host, for project machines and people's, never copied: one
+# socket each (docs/plugins.md#git-proxy). `vendetta git-proxy status` shows it.
+# [plugins.git-proxy.hosts."git.example.dev"]
+# username = "you"
+# token = { command = ["/home/you/bin/forge-token"] } # Prints the token; kept in memory only.
+# env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" } # Set for the command only.
+# push = true # false: clone and fetch only.
 
 # Your app endpoint and each person's on the tailnet, by port and at its own name
 # (svc:vendetta-HOST, svc:vendetta-HOST-NAME) once a tailnet admin approves it (docs/plugins.md#tailscale).
