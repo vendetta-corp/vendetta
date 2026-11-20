@@ -222,7 +222,8 @@ fn claims(detect: &Detect, other: &Detect) -> Option<String> {
                     script.suffix.as_deref().unwrap_or(""),
                     theirs.suffix.as_deref().unwrap_or(""),
                 );
-                theirs.basename == script.basename
+                theirs.runtime == script.runtime
+                    && theirs.basename == script.basename
                     && (ours.ends_with(theirs_suffix) || theirs_suffix.ends_with(ours))
             })
             .map(|_| format!("the script {} is claimed", script.basename))

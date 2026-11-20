@@ -48,7 +48,7 @@ fn detection_another_harness_claims_is_named() {
     let detect = |value: serde_json::Value| -> Detect { serde_json::from_value(value).unwrap() };
     let ours = detect(serde_json::json!({
         "names": ["echo"],
-        "scripts": [{"basename": "cli.js", "suffix": "/echo/cli.js"}],
+        "scripts": [{"runtime": "node", "basename": "cli.js", "suffix": "/echo/cli.js"}],
         "python_modules": ["echo"],
     }));
     assert_eq!(
@@ -66,8 +66,8 @@ fn detection_another_harness_claims_is_named() {
     // A script with no suffix claims every path of its name; a longer
     // suffix of the same path claims it too.
     for theirs in [
-        serde_json::json!({"scripts": [{"basename": "cli.js"}]}),
-        serde_json::json!({"scripts": [{"basename": "cli.js", "suffix": "/lib/echo/cli.js"}]}),
+        serde_json::json!({"scripts": [{"runtime": "node", "basename": "cli.js"}]}),
+        serde_json::json!({"scripts": [{"runtime": "node", "basename": "cli.js", "suffix": "/lib/echo/cli.js"}]}),
     ] {
         assert_eq!(
             claims(&ours, &detect(theirs)).as_deref(),
@@ -76,8 +76,9 @@ fn detection_another_harness_claims_is_named() {
     }
     for theirs in [
         serde_json::json!({"names": ["other"], "python_modules": ["other"]}),
-        serde_json::json!({"scripts": [{"basename": "cli.js", "suffix": "/other/cli.js"}]}),
-        serde_json::json!({"scripts": [{"basename": "main.js"}]}),
+        serde_json::json!({"scripts": [{"runtime": "node", "basename": "cli.js", "suffix": "/other/cli.js"}]}),
+        serde_json::json!({"scripts": [{"runtime": "node", "basename": "main.js"}]}),
+        serde_json::json!({"scripts": [{"runtime": "python", "basename": "cli.js"}]}),
     ] {
         assert_eq!(claims(&ours, &detect(theirs)), None);
     }
