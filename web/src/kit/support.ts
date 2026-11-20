@@ -224,8 +224,6 @@ export function arrange(tree: Tree, pins: Pins): Tree {
   return arrangeTree(tree, pins);
 }
 
-export const LAUNCHABLE_PROVIDERS = ["claude", "codex", "omp", "opencode"];
-
 /** Stable FNV-1a hash, for avatar hues that stay the same across launches. */
 export function fnv(text: string): number {
   let hash = 0x811c9dc5;

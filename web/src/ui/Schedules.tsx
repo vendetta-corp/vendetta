@@ -6,7 +6,7 @@ import { type RunStatus, type Schedule, type ScheduleConversation, type Schedule
 import { dayString, formatDay, formatMoment, formatTime, localZone, stamp } from "../kit/time";
 import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, TeamTags, cx } from "./common";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, ProjectBar, ProviderIcon, RuledRow, RuledTable, SectionLabel, Segmented, Spinner, Switch, TeamTags, cx, providerName } from "./common";
 import { usePullToRefresh } from "./touch";
 
 function when(date: Date): string {
@@ -316,7 +316,15 @@ function Detail({ id, project }: { id: string; project?: string }) {
               <RememberedAgent conversation={schedule.conversation} />
             </RuledRow>
           )}
-          <RuledRow label="Provider">{schedule.provider ?? "Default"}</RuledRow>
+          <RuledRow label="Provider">
+            {schedule.provider ? (
+              <span className="schedule-provider">
+                <ProviderIcon provider={schedule.provider} decorative /> {providerName(schedule.provider)}
+              </span>
+            ) : (
+              "Default"
+            )}
+          </RuledRow>
           {schedule.sessionId && (
             <RuledRow label="Session" mono>
               {schedule.sessionId}
@@ -588,7 +596,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
               {isNew ? <option value="">Default provider</option> : <option value="">Choose a provider</option>}
               {providers.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {providerName(p)}
                 </option>
               ))}
             </select>

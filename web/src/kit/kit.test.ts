@@ -11,6 +11,7 @@ import { agentMention, insertMention, mentionMatches, mentionRefs, noteForMe, no
 import { type PersonalTask, agenda, changeArgs, changeDetails, changeSnooze, countIn, grouped, ordered, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { engineTopic } from "../test/topic";
+import { setKnownHarnesses } from "./harnesses";
 import { engineMessage, engineRows, engineState } from "../test/messages";
 
 /** A wire message with the fields every message has. */
@@ -565,7 +566,9 @@ describe("projects and mentions", () => {
   });
 
   it("inserts mentions and lists the ones still named", () => {
+    setKnownHarnesses([{ id: "claude", name: "Claude", capabilities: [], efforts: [], launchable: true, running: true }]);
     const agent = agentMention("t1", "Refactor", "xdealer", "claude");
+    expect(agentMention("t2", "Old", undefined, "gone").details).toEqual(["gone"]);
     const hubTask = taskMention(task("task_1", "Check leads", ["xdealer"]));
     expect(agent.details).toEqual(["xdealer", "Claude"]);
     expect(mentionMatches(agent, "REF")).toBe(true);

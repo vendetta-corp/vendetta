@@ -54,8 +54,8 @@ test("tags managers wherever their names show, and members wherever they are not
   await expect(history("Web client parity").locator(".row__subtitle")).toHaveText("vendettaFix the HUD resizeManaged by Fix the HUD resize");
   // Its provider is an icon, named for assistive technology.
   await expect(history("Web client parity").locator(".row__subtitle").getByRole("img", { name: "Claude" })).toBeVisible();
-  // Claude's own mark, not a symbol.
-  await expect(history("Web client parity").locator(".row__subtitle [data-provider=claude] svg path")).toHaveCount(1);
+  // Its harness's own logo, not the generic icon.
+  await expect(history("Web client parity").locator(".row__subtitle [data-provider=claude] img")).toHaveCount(1);
   await expect(history("Changelog sweep").locator(".row__subtitle .team-tag--member")).toContainText("Docs lead");
   // A manager's tag leads its second line, so the name keeps the first.
   await expect(history("Fix the HUD resize").locator(".row__subtitle .team-tag--manager")).toHaveText("Manager");
@@ -679,11 +679,11 @@ test("providers show as their own marks in the chat's header and the new chat's 
   const screen = page.getByRole("dialog", { name: "New chat" });
   const chip = screen.getByRole("button", { name: /^Provider: / });
   // The server's default, Claude, leads the chip by its mark; its name stays the chip's.
-  await expect(chip.locator("[data-provider=claude] svg")).toHaveCount(1);
+  await expect(chip.locator("[data-provider=claude] img:visible")).toHaveCount(1);
   await expect(chip).toHaveAccessibleName("Provider: Claude");
   await chip.click();
   const codex = page.getByRole("menuitemradio", { name: "Codex", exact: true });
-  await expect(codex.locator("[data-provider=codex] svg")).toHaveCount(1);
+  await expect(codex.locator("[data-provider=codex] img:visible")).toHaveCount(1);
   await codex.click();
   await expect(chip.locator("[data-provider=codex]")).toHaveCount(1);
 });

@@ -2,6 +2,7 @@
 // hooks' state, as GET /reset restores them; MOCK_DEMO's world replaces them.
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { WEB_PUSH_KEY } from "./push";
 import { goneBlob, keep as keepMedia, mediaFixtures } from "./media";
 import { createMarks } from "./marks";
@@ -509,7 +510,8 @@ export let schedules: J[] = [
   { schedule: { id: "tesla-news", cron: "30 7 * * 1-5", timezone: tasksZone, new: true, cwd: "/home/me/projects/xdealer", tmux_session: "xdealer", prompt: "Research Tesla news.", enabled: true }, recovery_needed: true, last_outcome: { status: "uncertain", at_ms: now - 26 * 3_600_000, occurrence: "minute:2" } },
   // From billing's vendetta.toml: read-only here but for pause and run now.
   { schedule: { id: "file-5b1e0c9a7d21-nightly-review", cron: "0 3 * * *", timezone: tasksZone, new: true, provider: "claude", cwd: "/home/demo/billing", tmux_session: "billing", prompt: "Review yesterday's merges.", enabled: true, source: { kind: "file", folder: "/home/demo/billing", id: "nightly-review", agent: "lead" } }, recovery_needed: false },
-  { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "omp", session_id: "omp-123", cwd: "/home/me/projects/vendetta", tmux_session: "vendetta", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
+  // A harness the server no longer lists.
+  { schedule: { id: "weekly-review", at: new Date(now - 86_400_000).toISOString(), new: false, provider: "pi", session_id: "pi-123", cwd: "/home/me/projects/vendetta", tmux_session: "vendetta", prompt: "Weekly review.", enabled: true }, last_claimed_at: new Date(now - 86_400_000).toISOString(), recovery_needed: false },
 ];
 export let schedulerRunning = true;
 /** Replaces the tasks, as a reset or a fresh instance does. */
@@ -544,13 +546,27 @@ export const PROJECTS = [
   { name: "docs-site", cwd: "/home/me/projects/docs-site" },
 ];
 
+/** A harness's logo as the app plugin serves it: its provider crate's SVGs as blobs named by content
+ * (`logo-svg-HASH-ID`); `png` names no blob here, since the web draws the SVG. */
+function logo(id: string, file: string, darkFile?: string): J {
+  const named = (path: string, dark: boolean) => {
+    const text = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    const blobId = `logo-svg-${createHash("sha256").update(text).digest("hex")}-${id}`;
+    blobs[blobId] = { mime: "image/svg+xml", data: Buffer.from(text).toString("base64") };
+    return { [dark ? "svg_dark" : "svg"]: blobId, [dark ? "png_dark" : "png"]: blobId.replace("logo-svg-", "logo-png-") };
+  };
+  return { ...named(file, false), ...(darkFile ? named(darkFile, true) : {}) };
+}
+const crate = (id: string, dark: boolean) => logo(id, `crates/provider-${id}/logo/light.svg`, dark ? `crates/provider-${id}/logo/dark.svg` : undefined);
+
 /** The harnesses, as the worker's declarations list them in each snapshot and welcome. */
 export const HARNESSES = [
-  { id: "codex", name: "Codex", capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
-  { id: "omp", name: "OMP", capabilities: ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "claude", name: "Claude", capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "opencode", name: "OpenCode", capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
-  { id: "gemini", name: "Gemini", capabilities: [], efforts: [], launchable: false, running: true },
+  { id: "codex", name: "Codex", logo: crate("codex", true), capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
+  { id: "omp", name: "OMP", logo: crate("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", logo: crate("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "opencode", name: "OpenCode", logo: crate("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
+  { id: "gemini", name: "Gemini", logo: logo("gemini", "src/agents/providers/logo/gemini.svg"), capabilities: [], efforts: [], launchable: false, running: true },
+  // A harness that declares no logo: the generic agent icon.
   { id: "aider", name: "Aider", capabilities: [], efforts: [], launchable: false, running: true },
 ];
 

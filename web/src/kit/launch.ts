@@ -230,8 +230,29 @@ export function launchPlace(admin: boolean | undefined, container: boolean): Lau
   return container ? "machine" : admin ? "terminal" : "app";
 }
 
-/** The providers a project's agents can run: a machine's image has Claude alone. */
-export const MACHINE_PROVIDERS = ["claude"];
+/** The harnesses a new agent can run: the server's launch options, else the `launchable` harnesses. */
+export function launchableProviders(options: LaunchOptions | undefined, harnesses: readonly Wire.Harness[]): string[] {
+  return options ? options.providers.map((p) => p.provider) : harnesses.filter((h) => h.launchable).map((h) => h.id);
+}
+
+/** The harnesses a project machine runs: those with `machines`. */
+export function machineProviders(harnesses: readonly Wire.Harness[]): string[] {
+  return harnesses.filter((h) => h.capabilities.includes("machines")).map((h) => h.id);
+}
+
+/** The harness a launch in a project machine names: the chosen one when machines run it, else the default when they do, else the first they run; none when they run none. */
+export function machineProvider(harnesses: readonly Wire.Harness[], chosen: string, fallback: string | undefined): string | undefined {
+  const ids = machineProviders(harnesses);
+  if (ids.includes(chosen)) return chosen;
+  if (fallback && ids.includes(fallback)) return fallback;
+  return ids[0];
+}
+
+/** What a machine's project says while a harness machines do not run is picked: its names and "only". */
+export function machineOnlyWords(harnesses: readonly Wire.Harness[]): string {
+  const names = harnesses.filter((h) => h.capabilities.includes("machines")).map((h) => h.name);
+  return names.length ? `${names.join(", ")} only` : "No agents";
+}
 
 /** What a new agent's dialog says about where it starts. */
 export function launchNote(place: LaunchPlace, manager: boolean): string {

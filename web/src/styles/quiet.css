@@ -357,23 +357,39 @@
 .team-tag--manager.has-pc {
   color: var(--pc);
 }
-/* A provider, as its mark in the brand's own colours: its dark variant on a dark page. */
+/* A harness, as its declared logo: its dark variant on a dark page, when it has one. */
 .provider-icon {
   display: inline-flex;
   flex: none;
   align-items: center;
   align-self: center;
 }
-.provider-icon__fill {
-  fill: var(--mark-d);
+.provider-icon__logo {
+  display: block;
+  object-fit: contain;
 }
-:root[data-mode="light"] .provider-icon__fill {
-  fill: var(--mark-l);
+.provider-icon__logo.is-light {
+  display: none;
+}
+:root[data-mode="light"] .provider-icon__logo.is-light {
+  display: block;
+}
+:root[data-mode="light"] .provider-icon__logo.is-dark {
+  display: none;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-mode]) .provider-icon__fill {
-    fill: var(--mark-l);
+  :root:not([data-mode]) .provider-icon__logo.is-light {
+    display: block;
   }
+  :root:not([data-mode]) .provider-icon__logo.is-dark {
+    display: none;
+  }
+}
+/* A schedule's harness: its logo before its name. */
+.schedule-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 /* In a row's meta line, the bar leads the project's name. */
 .row__meta .q-pbar {
