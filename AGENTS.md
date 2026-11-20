@@ -12,7 +12,7 @@ messaging is explicitly configured.
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `provider-*` (the harnesses built into the worker), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and pull requests across forges), `secret-exec` (what `vendetta secret exec` and `save --from` run: values in a command's environment, stdin, or private files, redacted from its output), `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`. `docs/plugins.md` says how to write one.
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`. `docs/plugins.md` says how to write one.
 - `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the omp extension and the interactive helper it shares with OpenCode's, the `vendetta` skills (`skills/`), prompts, and units.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
@@ -39,6 +39,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/harness-gemini` | `plugins/harness-gemini/AGENTS.md` |
 | `plugins/harness-aider` | `plugins/harness-aider/AGENTS.md` |
 | `plugins/harness-opencode` | `plugins/harness-opencode/AGENTS.md` |
+| `plugins/harness-codex` | `plugins/harness-codex/AGENTS.md` |
 | the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
