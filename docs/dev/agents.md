@@ -87,6 +87,9 @@ Agent discovery or control changes also run `python3 tests/hostless_control.py`,
 controls an owned agent in a plain terminal outside every tmux server, and
 `python3 tests/tmux_control.py`, which controls harmless fixture agents on an owned
 tmux server through an owned worker.
+Harness plugin changes also run `python3 tests/harness_down.py`, which kills an owned
+worker's harness plugin by its pid and sees its agent stay listed, its records still
+updating it, until the supervisor restarts the plugin.
 Auto-delete or keep changes also run `python3 tests/auto_delete.py`, which has an owned
 worker judge fixture conversations with backdated activity on an owned tmux server: the
 dry run, a pass deleting the due ones with their topic and chat requests, every exclusion
