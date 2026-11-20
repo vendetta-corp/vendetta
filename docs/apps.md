@@ -32,6 +32,13 @@ removed reads "No longer kept". A video or audio file played once is kept on the
 (1 GiB, the least recently used dropped first) and plays again without loading; a video
 the browser can't decode, such as HEVC in some browsers, offers Save instead.
 
+On the iPhone and iPad, the home screen and a project's screen keep their options behind
+one round button at the bottom right. Press it and they come out above it, each with its
+name: on the home screen New Agent, Chats, plugins' pages such as the Overview and Issues,
+Tasks, Schedules, and Settings; on a project's screen New Agent, and that project's Tasks
+and Schedules. Closed, the button shows how many agents need you. Tap outside or the
+button again to put them away.
+
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
 

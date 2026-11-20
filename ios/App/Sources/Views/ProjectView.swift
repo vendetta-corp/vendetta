@@ -39,7 +39,7 @@ struct ProjectView: View {
         }
         let pinned = model.pins.pinned(project: project)
         List {
-            // The head: who shares it, then its shortcuts, straight under the search field.
+            // The head: who shares it, straight under the search field.
             if let line = sharedLine {
                 Section {
                     Label(line, systemImage: "person.2")
@@ -50,9 +50,6 @@ struct ProjectView: View {
                 }
                 .quietListRows()
             }
-            shortcuts
-                .listRowInsets(EdgeInsets(top: 8, leading: Quiet.Metrics.gutter, bottom: 4, trailing: Quiet.Metrics.gutter))
-                .quietListRows()
             if model.simple {
                 simpleChats()
             } else {
@@ -115,6 +112,7 @@ struct ProjectView: View {
         .environment(\.defaultMinListHeaderHeight, 0)
         .quietListSurface()
         .navigationTitle(project)
+        .modifier(FloatingMenu(items: menuItems, identifier: "project-menu", select: choose))
         // The board gives the project and its managers their colours.
         .task(id: model.link == .online) { await model.readColors(for: [project]) }
         .searchable(text: $query, prompt: "Search \(project)")
@@ -330,60 +328,38 @@ struct ProjectView: View {
         .quietListRows()
     }
 
-    /// Tasks, schedules, and a new agent for this project, one tap away, as
-    /// plain words in a row: each count a small badge only when there is any,
-    /// New Agent in the accent at the right. Simple mode keeps New Agent.
-    private var shortcuts: some View {
+    /// This project's floating menu: a new agent, then its tasks and
+    /// schedules, each count a grey badge when there is any. Simple mode keeps New Agent.
+    private var menuItems: [DockItem] {
         let tasks = model.tasks?.count(in: project) ?? 0
         let schedules = model.schedules?.schedules.filter { $0.tmuxSession == project }.count ?? 0
-        return HStack(spacing: 20) {
-            if model.listing.personalHub && !model.simple {
-                shortcut("Tasks", count: tasks, symbol: "checklist") { model.show(.projectTasks(project)) }
-            }
-            // Schedules stay with their owner.
-            if group?.sharedBy == nil && !model.simple {
-                shortcut("Schedules", count: schedules, symbol: "calendar.badge.clock") { model.show(.projectSchedules(project)) }
-            }
-            Spacer(minLength: 0)
-            if creates {
-                shortcut("New Agent", symbol: "plus", tint: .accentColor) { newAgent = true }
-            }
+        var items: [DockItem] = []
+        if creates {
+            items.append(DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "project-new-agent"))
         }
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        if model.listing.personalHub && !model.simple {
+            items.append(
+                DockItem(
+                    id: "tasks", symbol: "checkmark.circle", label: "Tasks", identifier: "project-tasks", badge: tasks,
+                    plainBadge: true))
+        }
+        // Schedules stay with their owner.
+        if group?.sharedBy == nil && !model.simple {
+            items.append(
+                DockItem(
+                    id: "schedules", symbol: "clock", label: "Schedules", identifier: "project-schedules", badge: schedules,
+                    plainBadge: true))
+        }
+        return items
     }
 
-    private func shortcut(
-        _ title: String, count: Int = 0, symbol: String, tint: Color = Quiet.ink, action: @escaping () -> Void
-    ) -> some View {
-        Button {
-            Haptics.select()
-            action()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
-                    .foregroundStyle(tint == Quiet.ink ? Quiet.ink2 : tint)
-                Text(title)
-                    .font(Quiet.Fonts.rowSecondary.weight(.medium))
-                    .foregroundStyle(tint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Quiet.ink2)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(Quiet.paper3, in: Capsule())
-                        .fixedSize()
-                }
-            }
-            .frame(minHeight: 36)
-            .contentShape(Rectangle())
+    private func choose(_ item: DockItem) {
+        switch item.id {
+        case "compose": newAgent = true
+        case "tasks": model.show(.projectTasks(project))
+        case "schedules": model.show(.projectSchedules(project))
+        default: break
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(count > 0 ? "\(title), \(count)" : title)
     }
 }
 

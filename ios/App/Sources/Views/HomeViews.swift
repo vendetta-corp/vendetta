@@ -177,15 +177,14 @@ struct FirstFitting: Layout {
     }
 }
 
-/// The home screen's floating dock: Chats, the plugins' entries (such as
-/// Overview), Tasks, Schedules, and Settings, with a new agent in its own circle beside it.
-struct HomeDock: View {
-    @Environment(AppModel.self) private var model
-    @Binding var tab: HomeTab
-    var newAgent: () -> Void
-
-    var body: some View {
-        var items = [DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats")]
+/// The home screen's floating menu: a new agent, then the places: Chats, the
+/// plugins' entries (such as Overview), Tasks, Schedules, and Settings.
+enum HomePlaces {
+    @MainActor static func items(_ model: AppModel) -> [DockItem] {
+        var items = [
+            DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
+            DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
+        ]
         // The plugins' entries, such as the dashboard's Overview, in the modes they name.
         for entry in model.uiSlot("nav") {
             items.append(
@@ -201,18 +200,13 @@ struct HomeDock: View {
             items.append(DockItem(id: "schedules", symbol: "clock", label: "Schedules"))
         }
         items.append(DockItem(id: "settings", symbol: "gearshape", label: "Settings", identifier: "dock-settings"))
-        return QuietDock(
-            items: items, selected: "chats", select: open,
-            action: DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
-            perform: newAgent
-        )
-        .padding(.bottom, 6)
+        return items
     }
 
-    private func open(_ item: DockItem) {
-        Haptics.select()
+    @MainActor static func open(_ item: DockItem, model: AppModel, tab: Binding<HomeTab>, newAgent: () -> Void) {
         switch item.id {
-        case "chats": withAnimation(.quietMotion) { tab = .chats }
+        case "compose": newAgent()
+        case "chats": withAnimation(.quietMotion) { tab.wrappedValue = .chats }
         case let id where id.hasPrefix("ui:"):
             if let entry = model.uiSlot("nav").first(where: { "ui:\($0.id)" == id }) { model.run(entry) }
         case "tasks":
