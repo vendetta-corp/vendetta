@@ -1,11 +1,9 @@
 //! Provider-specific knowledge. Each submodule owns one harness; this module
 //! dispatches by provider so callers never match on provider names.
 
-pub(crate) mod aider;
 pub(crate) mod claude;
 pub(crate) mod commands;
 pub(crate) mod detect;
-pub(crate) mod gemini;
 pub(crate) mod info;
 pub(crate) mod sessions;
 

@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"

@@ -266,10 +266,14 @@ enum Action {
     InstallOmp,
     /// Install the native Claude Code integration, preserving unrelated settings.
     InstallClaude,
-    /// Merge observer hooks into ~/.gemini/settings.json, preserving settings.
-    InstallGemini,
     /// Install the OpenCode observer in its config directory's plugins/.
     InstallOpencode,
+    /// Install a harness plugin's integration (`vendetta install gemini`): its
+    /// observer hooks, extension, or launcher.
+    Install {
+        /// The harness, as its plugin `harness-ID` declares it.
+        id: String,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -470,11 +474,11 @@ fn main() -> Result<()> {
     if matches!(cli.command, Some(Action::InstallClaude)) {
         return claude::install::install();
     }
-    if matches!(cli.command, Some(Action::InstallGemini)) {
-        return agents::hooks::install("gemini");
-    }
     if matches!(cli.command, Some(Action::InstallOpencode)) {
         return agents::hooks::install("opencode");
+    }
+    if let Some(Action::Install { id }) = &cli.command {
+        return plugins::install_harness(cli.config.clone(), id);
     }
     if let Some(Action::Config { command }) = cli.command {
         return worker::config_reload::command(cli.config, command);

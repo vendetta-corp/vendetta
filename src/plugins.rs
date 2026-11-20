@@ -14,7 +14,7 @@ pub(crate) mod tailnet;
 pub(crate) mod ui;
 
 use crate::{agents::discovery, config::Config, control::server::Supervision};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -106,13 +106,18 @@ const HOST_ONLY: Manifest = Manifest {
     host_only: true,
     ..NONE
 };
+/// A harness plugin: it declares one harness (`set_harness`).
+const HARNESS: Manifest = Manifest {
+    harness: true,
+    ..NONE
+};
 /// A host or desktop plugin that binds its `keys` table live.
 const KEYS: Manifest = Manifest {
     live_keys: true,
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 22] = [
+const SHIPPED: [(&str, Manifest); 24] = [
     (
         APP,
         Manifest {
@@ -216,6 +221,8 @@ const SHIPPED: [(&str, Manifest); 22] = [
             ..NONE
         },
     ),
+    ("harness-gemini", HARNESS),
+    ("harness-aider", HARNESS),
 ];
 
 /// The manifest of a plugin Vendetta ships.
@@ -319,6 +326,32 @@ pub(crate) fn sibling(name: &str) -> Result<PathBuf> {
     let text = current.to_string_lossy();
     let current = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
     Ok(current.with_file_name(name))
+}
+
+/// Runs harness `id`'s `install` in place of this process: its plugin
+/// `harness-ID`'s configured command, else Vendetta's own beside this one.
+pub(crate) fn install_harness(config: Option<PathBuf>, id: &str) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let name = format!("harness-{id}");
+    let config = Config::load(config)?;
+    let argv = match config.plugins.get(&name) {
+        Some(plugin) if plugin.manifest(&name).harness => plugin.argv(&name)?,
+        Some(_) => bail!("plugins.{name} is not a harness"),
+        None if shipped_manifest(&name).is_some_and(|manifest| manifest.harness) => {
+            vec![
+                sibling(&format!("vendetta-{name}"))?
+                    .to_string_lossy()
+                    .into_owned(),
+            ]
+        }
+        None => bail!("No harness {id}: a harness plugin is configured as [plugins.{name}]"),
+    };
+    let (program, arguments) = argv.split_first().context("An empty plugin command")?;
+    let error = std::process::Command::new(program)
+        .args(arguments)
+        .arg("install")
+        .exec();
+    Err(error).with_context(|| format!("Run {program}"))
 }
 
 /// The enabled harness plugins, Vendetta's own first in `SHIPPED` order, then

@@ -7,10 +7,10 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `src/agents/discovery.rs`: agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 - `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
-- `src/agents/providers/`: the registry, dispatch, and what of each harness stays in core (`claude`: history metadata recovery and the Mod's live limits; `codex`: thread names; `gemini` and `aider`, only observed); `info` scans transcripts for usage through each harness's `UsageRecords`; `detect` tells harness processes apart by the rules each declares; `sessions.rs` finds a conversation's session file and its executable; `models` reads harnesses' model pickers. Claude, Codex, omp and OpenCode are `crates/provider-claude`, `crates/provider-codex`, `crates/provider-omp` and `crates/provider-opencode`. What a harness can do is a declared capability: code asks `providers::capabilities(id)` rather than naming harnesses.
+- `src/agents/providers/`: the registry, dispatch, and what of each harness stays in core (`claude`: history metadata recovery and the Mod's live limits; `codex`: thread names); `info` scans transcripts for usage through each harness's `UsageRecords`; `detect` tells harness processes apart by the rules each declares; `sessions.rs` finds a conversation's session file and its executable; `models` reads harnesses' model pickers. Claude, Codex, omp and OpenCode are `crates/provider-claude`, `crates/provider-codex`, `crates/provider-omp` and `crates/provider-opencode`; Gemini and Aider are the plugins `plugins/harness-gemini` and `plugins/harness-aider`. What a harness can do is a declared capability: code asks `providers::capabilities(id)` rather than naming harnesses.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
-- `src/agents/hooks.rs`: status records (`vendetta_harness::status`), each new hook record journaled to history by the worker; `vendetta hook --provider ID` records through `vendetta_provider::hooks::observe`, and `install-*` run harness ID's `install`.
+- `src/agents/hooks.rs`: status records (`vendetta_harness::status`), each new hook record journaled to history by the worker; `vendetta hook --provider ID` records through `vendetta_provider::hooks::observe`, and `install-*` run harness ID's `install`; `vendetta install ID` runs plugin `harness-ID`'s (`plugins::install_harness`).
 - `src/control/methods.rs` and `src/agents/transcripts.rs`: exact agent control and completed transcript replies. Each worker method's handler sits in `src/control/methods/<area>.rs` (agents, conversation, launch, deletions, overview, schedules, teams), listed in that file's `METHODS` table; its arguments, and replies clients read, are types in `crates/protocol/src/rpc/<area>.rs`, which clients call with `Client::request`.
 - `src/agents/prompts.rs`: what became of each prompt `send_message` accepted (waiting, read, dropped) in memory, and who sent the newest 1024 prompts others sent, saved by hash and origin in `prompt-origins.json`.
 - `src/agents/agent_cli.rs`: `vendetta agent` and `vendetta service`, the CLI an agent (the Master too) controls other agents
@@ -27,15 +27,12 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 
 ## Providers
 
-Each harness implements `ProviderPlugin` from `crates/provider` (`vendetta-provider`): session roots and layout, transcript records, usage (`usage()`, a `UsageRecords` reader `info.rs` feeds each new record of a transcript), resume checks and arguments, launch arguments, live model commands, unattended flags, session profile flags and checks, models, titles, observer hooks, and slash commands. `declaration()` is what it says of itself, as data: its name, glyph, fallback, and colour, its logo (`include_str!` of the crate's `logo/light.svg` and `logo/dark.svg`; Gemini's and Aider's in `src/agents/providers/logo/`), capabilities (including the facts core branches on: how titles are kept, idle bookkeeping, repeated finals), how its processes are told apart (`Detect`: executable names, scripts a runtime family runs, `python -m` modules, and its executable's services), efforts, the tools a session profile may name, and what it refuses. A method's default means unsupported. `src/agents/providers/registry.rs` reads each declaration once, checked, keyed by id: `registry::get(id)` gives its plugin, declaration, and `Capabilities`. Adding a harness is its crate and one line in `PLUGINS`; `detect.rs`'s parity test keeps detection exactly as narrow as before declarations.
+Each harness implements `ProviderPlugin` from `crates/provider` (`vendetta-provider`): session roots and layout, transcript records, usage (`usage()`, a `UsageRecords` reader `info.rs` feeds each new record of a transcript), resume checks and arguments, launch arguments, live model commands, unattended flags, session profile flags and checks, models, titles, observer hooks, and slash commands. `declaration()` is what it says of itself, as data: its name, glyph, fallback, and colour, its logo (`include_str!` of the crate's `logo/light.svg` and `logo/dark.svg`), capabilities (including the facts core branches on: how titles are kept, idle bookkeeping, repeated finals), how its processes are told apart (`Detect`: executable names, scripts a runtime family runs, `python -m` modules, and its executable's services), efforts, the tools a session profile may name, and what it refuses. A method's default means unsupported. `src/agents/providers/registry.rs` reads each declaration once, checked, keyed by id: `registry::get(id)` gives its plugin, declaration, and `Capabilities`. Adding a harness is its crate and one line in `PLUGINS`; `detect.rs`'s parity test keeps detection exactly as narrow as before declarations.
 
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here, not to the root `AGENTS.md`.
 
-- Gemini hooks preserve enable/trust settings. `integrations/vendetta-aider` is an
-  opt-in, version-gated in-process observer; keep provider answers unchanged, nested
-  prompts in approval, unsupported versions unknown, and session IDs empty.
 - All Vendetta-managed launches use fresh native panes in the real project's
   explicitly owned `Agents` window, pinned at index zero on the same tmux socket.
   Keep physical session/window/pane IDs separate from validated managed ownership
@@ -81,9 +78,6 @@ These rules are the owner's: change them only when asked, and add new ones here,
   for that run, and never store or log it, or retry a run.
 
 ## Validation
-
-Aider launcher changes use `python3 tests/aider_launcher.py` and an owned real
-`aider-chat==0.86.2` smoke run; keep model traffic on a synthetic loopback fixture.
 
 Agent prompt submission changes also run `python3 tests/tmux_omp_submit.py`, using
 real OMP with an isolated model configuration and synthetic loopback model traffic.

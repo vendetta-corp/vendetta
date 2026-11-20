@@ -1,5 +1,5 @@
-//! Gemini CLI, only observed: how its processes are told apart, and its
-//! observer hooks.
+//! Gemini CLI, only observed: how its processes are told apart, and the
+//! observer hooks `install` merges into its settings.
 
 use serde_json::{Value, json};
 use vendetta_protocol::{
@@ -8,7 +8,7 @@ use vendetta_protocol::{
 };
 use vendetta_provider::{HookSettings, HookStatus, ProviderPlugin, owned};
 
-pub(crate) const EVENTS: &[&str] = &[
+const EVENTS: &[&str] = &[
     "SessionStart",
     "BeforeAgent",
     "BeforeTool",
@@ -18,7 +18,7 @@ pub(crate) const EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-pub(crate) struct Gemini;
+pub struct Gemini;
 
 impl ProviderPlugin for Gemini {
     fn id(&self) -> Provider {
@@ -34,7 +34,7 @@ impl ProviderPlugin for Gemini {
                 color: "#89b4fa".into(),
                 large_glyph: false,
                 logo: Some(Logo {
-                    svg: include_str!("logo/gemini.svg").into(),
+                    svg: include_str!("logo.svg").into(),
                     svg_dark: None,
                 }),
             },
@@ -66,7 +66,7 @@ impl ProviderPlugin for Gemini {
             folder: ".gemini",
             file: "settings.json",
             events: EVENTS,
-            arguments: "hook --provider gemini >/dev/null 2>&1 || true",
+            arguments: "hook >/dev/null 2>&1 || true",
             handler: |command| json!({"name": "vendetta", "type": "command", "command": command, "timeout": 3000}),
             next: "Restart Gemini CLI or review /hooks to load the observer hooks. Disabled hooks and untrusted workspaces may prevent them from running; enable/trust settings were not changed.",
         })
@@ -102,39 +102,4 @@ impl ProviderPlugin for Gemini {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_conforms() {
-        use vendetta_provider::conformance::{Fixtures, run};
-        run(
-            &Gemini,
-            &Fixtures {
-                agents: &[
-                    ("gemini", b"gemini\0"),
-                    (
-                        "node",
-                        b"node\0/usr/lib/node_modules/@google/gemini-cli/dist/index.js\0",
-                    ),
-                ],
-                not_agents: &[
-                    ("node", b"node\0/srv/app/dist/index.js\0"),
-                    ("bash", b"bash\0gemini\0"),
-                ],
-                hook_events: &[
-                    (
-                        "SessionStart",
-                        serde_json::json!({}),
-                        Some(vendetta_protocol::State::Idle),
-                    ),
-                    (
-                        "BeforeAgent",
-                        serde_json::json!({}),
-                        Some(vendetta_protocol::State::Running),
-                    ),
-                ],
-            },
-        );
-    }
-}
+mod tests;
