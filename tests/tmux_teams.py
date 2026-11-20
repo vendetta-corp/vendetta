@@ -103,7 +103,7 @@ def main():
         workdir = temp / 'work'
         workdir.mkdir()
         # What a manager's omp agents run on when its team chose nothing.
-        harness = '[harnesses.omp]\nteam = { effort = "high" }\n'
+        harness = '[harnesses]\ndefault = "claude"\n[harnesses.omp]\nteam = { effort = "high" }\n'
 
         def tmux(*args):
             return subprocess.check_output(['tmux', '-S', socket, *args], env=ENV, text=True,
