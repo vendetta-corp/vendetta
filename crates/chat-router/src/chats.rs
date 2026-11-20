@@ -53,7 +53,7 @@ pub(super) struct Flags {
     pub(crate) shares: Vec<crate::app_wire::ShareTo>,
     /// It reloads for the admin's new tools once idle.
     pub(crate) reload_pending: bool,
-    /// When its Claude Mod last reported, while it reports no more.
+    /// When its native bridge last reported, while it reports no more.
     pub(crate) stale_ms: Option<i64>,
 }
 

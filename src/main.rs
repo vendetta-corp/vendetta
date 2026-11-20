@@ -558,4 +558,28 @@ mod cli_tests {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
     }
+
+    /// `vendetta agent`'s help names no harness: which there are is the
+    /// worker's to say (`vendetta agent options`).
+    #[test]
+    fn agent_help_names_no_harness() {
+        use clap::CommandFactory;
+        fn helps(command: &mut clap::Command, out: &mut String) {
+            out.push_str(&command.render_long_help().to_string());
+            for sub in command.get_subcommands_mut() {
+                helps(sub, out);
+            }
+        }
+        let mut cli = super::Cli::command();
+        let agent = cli.find_subcommand_mut("agent").unwrap();
+        let mut help = String::new();
+        helps(agent, &mut help);
+        let words: Vec<String> = help
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .map(str::to_lowercase)
+            .collect();
+        for name in ["codex", "claude", "omp", "opencode", "gemini", "aider"] {
+            assert!(!words.iter().any(|word| word == name), "{name} in:\n{help}");
+        }
+    }
 }
