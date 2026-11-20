@@ -3,6 +3,10 @@ use crate::Transport;
 use std::os::unix::fs::PermissionsExt;
 use tungstenite::stream::MaybeTlsStream;
 
+/// How long a test waits for what it expects before it fails: long enough
+/// that a loaded machine only slows a test down, never fails it.
+const PATIENCE: Duration = Duration::from_secs(120);
+
 struct Client {
     ws: WebSocket<MaybeTlsStream<TcpStream>>,
     /// The rest of an `events` batch, handed out one by one as clients apply them.
@@ -104,10 +108,23 @@ fn write(socket: &mut Client, value: Value) {
     socket.ws.send(Message::text(value.to_string())).unwrap();
 }
 
-/// The next frame as the server sent it, a long one inflated.
+/// The next frame as the server sent it, a long one inflated; waited for
+/// across read timeouts, up to [`PATIENCE`].
 fn frame(socket: &mut Client) -> Value {
+    let deadline = Instant::now() + PATIENCE;
     loop {
-        match socket.ws.read().unwrap() {
+        let read = match socket.ws.read() {
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) && Instant::now() < deadline =>
+            {
+                continue;
+            }
+            read => read.unwrap(),
+        };
+        match read {
             Message::Text(text) => return serde_json::from_str(text.as_str()).unwrap(),
             Message::Binary(bytes) => return serde_json::from_str(&inflate(&bytes)).unwrap(),
             Message::Close(_) => return json!({"type":"closed"}),

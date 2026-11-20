@@ -2,10 +2,32 @@
 //! first message, Retry, deleting it while it starts, and refusals that open
 //! no chat (docs/app-protocol.md, A new agent's start).
 use super::*;
+use std::sync::Condvar;
 use std::sync::atomic::AtomicUsize;
 
+/// A launch the fake worker holds until the test opens it, so what the test
+/// checks while it launches never races the clock.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, Condvar)>);
+
+impl Gate {
+    fn open(&self) {
+        *self.0.0.lock().unwrap() = true;
+        self.0.1.notify_all();
+    }
+
+    /// Until opened, or [`PATIENCE`] has passed.
+    fn pass(&self) {
+        let deadline = Instant::now() + PATIENCE;
+        let mut open = self.0.0.lock().unwrap();
+        while !*open && Instant::now() < deadline {
+            open = self.0.1.wait_timeout(open, PATIENCE).unwrap().0;
+        }
+    }
+}
+
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + PATIENCE;
     while !done() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         thread::sleep(Duration::from_millis(20));
@@ -50,11 +72,13 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
     let socket_path = directory.path().join("control.sock");
     let delivers = Arc::new(AtomicUsize::new(0));
     let counted = delivers.clone();
+    let launch = Gate::default();
+    let launching = launch.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
         "create_agent" => {
             // A launch that takes a while: Create has answered long before.
-            thread::sleep(Duration::from_millis(500));
+            launching.pass();
             Some(Ok(json!({"process_key":"proc-1","provider":"omp",
                 "server_key":"server","pane":"%9","target":"p:@1.%9"})))
         }
@@ -86,6 +110,7 @@ fn create_opens_the_chat_at_once_and_the_start_ends_with_the_message_taken() {
         opened.start.as_ref().map(|start| start.phase),
         Some(crate::app_wire::StartPhase::Launching)
     );
+    launch.open();
     wait_until("the first message", || {
         fixture
             .hub
@@ -296,9 +321,9 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
             "Documents cannot reach an agent in a project machine yet. Nothing was started.".into(),
         )),
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
-        // The launch never answers in time: the start stays launching.
+        // The launch never answers: the start stays launching.
         "create_agent" => {
-            thread::sleep(Duration::from_secs(5));
+            Gate::default().pass();
             None
         }
         _ => None,
@@ -369,11 +394,13 @@ fn a_refused_create_opens_no_chat_and_a_restart_fails_a_running_start() {
 fn a_starting_chat_reads_its_terminal_and_refuses_input() {
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
+    let launch = Gate::default();
+    let launching = launch.clone();
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
         "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
         "create_agent" => {
             // Launching a while: a read meanwhile finds no terminal.
-            thread::sleep(Duration::from_millis(700));
+            launching.pass();
             Some(Ok(json!({"process_key":"proc-r","provider":"claude",
                 "server_key":"server","pane":"%4"})))
         }
@@ -422,6 +449,7 @@ fn a_starting_chat_reads_its_terminal_and_refuses_input() {
         read(&mut socket, "r1"),
         "The agent has no terminal yet: it is still starting."
     );
+    launch.open();
     wait_until("needs you", || {
         start(&fixture, &topic).is_some_and(|start| start["phase"] == "needs_you")
     });
