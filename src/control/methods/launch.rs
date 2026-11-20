@@ -88,6 +88,10 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             |profile| profile.provider.as_str().to_owned(),
         )
     });
+    // A harness whose plugin is starting is waited for, as its launch is.
+    if crate::agents::providers::registry::get(&provider).is_none() {
+        let _ = crate::agents::harness_link::held(&provider);
+    }
     let Some(provider) = crate::agents::providers::registry::id_of(&provider)
         .filter(|p| crate::agents::providers::capabilities(p).launchable)
     else {
