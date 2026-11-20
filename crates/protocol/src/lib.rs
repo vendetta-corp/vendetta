@@ -50,7 +50,7 @@ pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;
 pub use harness::{
     Capability, Declaration, Detect, HarnessIcon, HarnessInfo, Harnesses, IconRef, Logo,
-    LogoFormat, LogoRef, ProviderId, Refusals, Script, Services,
+    LogoFormat, LogoRef, ProviderId, Refusals, Runtime, Script, Services,
 };
 pub use host_tmux::{HOST_TMUX, HostTmux, default_tmux_socket};
 pub use keys::{
@@ -65,7 +65,7 @@ pub use messages::{
 };
 pub use pages::{linked_page, page_link, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
-pub use provider::{LAUNCHABLE, Provider};
+pub use provider::Provider;
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
     QuestionOption, SizeLimit, valid_nonce,

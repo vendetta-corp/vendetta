@@ -3,11 +3,13 @@
 //! Vendetta only observes implements `id` and nothing else.
 
 pub mod commands;
+mod hooks;
 mod session;
 mod transcript;
 pub mod usage;
 
 pub use commands::{Command, Reported};
+pub use hooks::{HookSettings, HookStatus};
 pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
     session_metadata, session_metadata_file,
@@ -28,8 +30,7 @@ use std::{
 };
 use vendetta_protocol::{Capability, Declaration, Provider};
 
-/// What a provider can do, as data. Mirrors the capability methods on
-/// `Provider` and the provider-wide facts core reads from transcripts.
+/// What a harness declared it can do, as flags read on hot paths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     /// Vendetta starts agents of it.
@@ -113,38 +114,6 @@ impl Capabilities {
             idle_bookkeeping: has(Capability::IdleBookkeeping),
         }
     }
-
-    pub const fn of(provider: Provider) -> Self {
-        let mut launchable = false;
-        let mut index = 0;
-        while index < vendetta_protocol::LAUNCHABLE.len() {
-            launchable |= vendetta_protocol::LAUNCHABLE[index] as u8 == provider as u8;
-            index += 1;
-        }
-        Self {
-            launchable,
-            transcripts: provider.has_transcripts(),
-            native_images: provider.has_native_images(),
-            native_interaction: provider.has_native_interaction(),
-            has_mod: provider.has_mod(),
-            native_reports: provider.has_native_reports(),
-            names_at_launch: provider.names_at_launch(),
-            resumes_from_file: provider.resumes_from_file(),
-            resets_from_chat: provider.resets_from_chat(),
-            queues_prompts: provider.queues_prompts(),
-            question_notes: provider.has_question_notes(),
-            session_profiles: provider.has_session_profiles(),
-            defers_baseline: matches!(provider, Provider::Omp | Provider::Claude),
-            rewrites_transcripts: matches!(provider, Provider::Omp),
-            changes_model_live: provider.changes_model_live(),
-            conversation_titles: matches!(provider, Provider::Omp | Provider::Codex),
-            index_titles: matches!(provider, Provider::Codex),
-            titles_pane: matches!(provider, Provider::Claude),
-            transcript_cwd: matches!(provider, Provider::Claude),
-            repeats_finals: matches!(provider, Provider::Claude),
-            idle_bookkeeping: matches!(provider, Provider::Claude),
-        }
-    }
 }
 
 /// One agent provider. Implementations are unit structs registered once in
@@ -156,15 +125,6 @@ pub trait ProviderPlugin: Send + Sync {
     /// What it says of itself: its name, look, capabilities, how its
     /// processes are told apart, and its efforts.
     fn declaration(&self) -> Declaration;
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::of(self.id())
-    }
-
-    /// Its name as the owner reads it in notifications.
-    fn name(&self) -> &'static str {
-        self.id().as_str()
-    }
 
     /// Where its agent's status comes from when not its transcript.
     fn status_source(&self) -> &'static str {
@@ -237,21 +197,17 @@ pub trait ProviderPlugin: Send + Sync {
         Ok(())
     }
 
-    /// The efforts a launch takes, lowest first.
-    fn efforts(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// The flag that starts a launch on `effort`, one of `efforts()`.
+    /// The flag that starts a launch on `effort`, one of its declared efforts.
     fn effort_argument(&self, _effort: &str) -> Option<String> {
         None
     }
 
     /// The flags that start a launch on `model` and `effort`.
     fn launch_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
-        let provider = self.id();
+        let declaration = self.declaration();
+        let provider = &declaration.id;
         ensure!(
-            self.capabilities().launchable,
+            declaration.has(Capability::Launch),
             "Unsupported launch provider: {provider}"
         );
         let mut arguments = Vec::new();
@@ -263,10 +219,10 @@ pub trait ProviderPlugin: Send + Sync {
             arguments.push(format!("--model={model}"));
         }
         if let Some(effort) = effort {
-            let efforts = self.efforts();
+            let efforts = &declaration.efforts;
             ensure!(!efforts.is_empty(), "{provider} takes no effort at launch");
             ensure!(
-                efforts.contains(&effort),
+                efforts.iter().any(|known| known == effort),
                 "{provider}'s effort is one of {}",
                 efforts.join(", ")
             );
@@ -280,7 +236,7 @@ pub trait ProviderPlugin: Send + Sync {
     fn live_commands(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
         let provider = self.id();
         ensure!(
-            self.capabilities().changes_model_live,
+            self.declaration().has(Capability::ChangesModelLive),
             "{provider} cannot change a running agent's model or effort"
         );
         ensure!(
@@ -319,22 +275,35 @@ pub trait ProviderPlugin: Send + Sync {
         Vec::new()
     }
 
+    // Observer hooks.
+
+    /// Where its observer hooks are installed, when it reports through them.
+    fn hook_settings(&self) -> Option<HookSettings> {
+        None
+    }
+
+    /// What hook `event`, with its input `value`, says; nothing to ignore it.
+    fn hook_status(&self, _event: &str, _value: &Value) -> Option<HookStatus> {
+        None
+    }
+
+    /// Its hooks name a session by `id`.
+    fn hook_session_id(&self, id: &str) -> bool {
+        !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    }
+
     // Processes.
 
-    /// A process of its own executable that is a service, not an agent.
-    fn is_service(&self, _command_line: &[u8]) -> bool {
-        false
+    /// Process `name` running `command_line`, found to be one of its agents,
+    /// may record its hooks.
+    fn records_hooks(&self, _name: &str, _command_line: &[u8]) -> bool {
+        true
     }
 
     /// How its live transcript is named among an agent's open files, when it
     /// is found there.
     fn open_transcript_prefix(&self) -> Option<&'static str> {
         None
-    }
-
-    /// A process named `name` with NUL-separated `command_line` is one of its agents.
-    fn identifies(&self, name: &str, _command_line: &[u8]) -> bool {
-        name == self.id().as_str()
     }
 
     /// Its executable on `PATH`, relative entries resolved against `cwd`.
@@ -562,7 +531,7 @@ mod tests {
     #[test]
     fn observed_providers_support_nothing_by_default() {
         let plugin: &dyn ProviderPlugin = &Observed;
-        assert!(!plugin.capabilities().launchable);
+        assert!(!plugin.declaration().has(Capability::Launch));
         assert!(plugin.session_layout("id").is_none());
         assert!(plugin.launch_arguments(None, None).is_err());
         let target = ResumeTarget {
@@ -571,20 +540,6 @@ mod tests {
             cwd: "/",
         };
         assert!(plugin.resume_arguments(&target).is_err());
-        assert!(plugin.identifies("gemini", b"gemini\0"));
-    }
-
-    #[test]
-    fn capabilities_mirror_the_protocol() {
-        for provider in Provider::ALL {
-            let capabilities = Capabilities::of(provider);
-            assert_eq!(
-                capabilities.launchable,
-                vendetta_protocol::LAUNCHABLE.contains(&provider)
-            );
-            assert_eq!(capabilities.transcripts, provider.has_transcripts());
-            assert_eq!(capabilities.has_mod, provider.has_mod());
-        }
     }
 
     #[test]

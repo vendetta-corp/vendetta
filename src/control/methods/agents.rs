@@ -285,7 +285,7 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
         crate::agents::providers::info::read(&provider, &session_id, hint.as_deref())?;
     // A Claude account's limits are as current as its live sessions'
     // newest reading, however the conversation is named.
-    if Provider::parse(&provider).is_some_and(Provider::has_mod) {
+    if crate::agents::providers::capabilities(&provider).has_mod {
         match args
             .id
             .clone()

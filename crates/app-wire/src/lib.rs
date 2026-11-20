@@ -1816,7 +1816,7 @@ pub struct Topic {
     /// live state, never history.
     pub reload_pending: bool,
     /// When its agent's status was last reported, while it reports no more
-    /// (a Claude whose Mod stopped): its state is stale since then; live
+    /// (its harness's native bridge stopped): its state is stale since then; live
     /// state, never history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stale_ms: Option<Millis>,

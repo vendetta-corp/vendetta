@@ -129,7 +129,7 @@ Events (`type`):
   now). Clients show a small quiet marker on the chat's row and header ("Updating
   tools" where words are shown), never as a state of its own.
   `stale_ms`, live state, is when the agent's status was last reported, present only
-  while it reports no more (a Claude whose Mod stopped; its `state` is `unknown`).
+  while it reports no more (its harness's native bridge stopped; its `state` is `unknown`).
   Clients show "Status stale for 3h" in quiet text on the chat's row and header.
   `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](project-file.md) declares: it always runs, a stop pauses it,

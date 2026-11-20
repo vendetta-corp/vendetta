@@ -1,9 +1,9 @@
 //! Agent discovery from `/proc`, placement into panes, logical projects, transcript fallback, and shared live ranking.
 
-use crate::agents::providers::detect::{is_runtime, needs_command_line, process_provider};
+use crate::agents::providers::detect::{self, needs_command_line};
 use crate::agents::providers::registry;
 use crate::hosts::host::Pane;
-use vendetta_protocol::Provider;
+use vendetta_protocol::Runtime;
 
 use serde_json::Value;
 use std::{
@@ -229,24 +229,6 @@ pub(crate) fn processes() -> HashMap<u32, (u32, String)> {
     vendetta_protocol::process::table()
 }
 
-pub(super) fn ancestor(
-    mut pid: u32,
-    processes: &HashMap<u32, (u32, String)>,
-    name: &str,
-) -> Option<u32> {
-    for _ in 0..128 {
-        let (parent, command) = processes.get(&pid)?;
-        if command == name {
-            return Some(pid);
-        }
-        if *parent == pid {
-            break;
-        }
-        pid = *parent;
-    }
-    None
-}
-
 /// An agent process found in `/proc`, before any host places it.
 #[derive(Clone, Debug)]
 pub(crate) struct Discovered {
@@ -384,7 +366,8 @@ impl Monitor {
         let mut used_indexes = HashSet::new();
         let mut discovered = Vec::new();
         for (&pid, (_, name)) in &processes {
-            if Provider::parse(name).is_none() && !is_runtime(name) && !hooks.contains_key(&pid) {
+            let named = detect::named(name).is_some();
+            if !named && Runtime::of(name).is_none() && !hooks.contains_key(&pid) {
                 continue;
             }
             if uid.is_none() || vendetta_protocol::process::owner(pid) != uid {
@@ -404,10 +387,10 @@ impl Monitor {
             } else {
                 Vec::new()
             };
-            let detected = process_provider(name, &command_line);
+            let detected = detect::harness(name, &command_line);
             // Exclude services before hook fallback: old hook records must not
             // turn a provider's explicitly non-conversational process into an agent.
-            if Provider::parse(name).is_some() && detected.is_none() {
+            if named && detected.is_none() {
                 continue;
             }
             let hook = hooks
@@ -417,19 +400,19 @@ impl Monitor {
                 .filter(|hook| {
                     hook.pid == pid
                         && hook.process_start == start
-                        && Provider::parse(&hook.provider).is_some()
-                        && detected.is_none_or(|provider| hook.provider == provider)
+                        && registry::get(&hook.provider).is_some()
+                        && detected.is_none_or(|harness| hook.provider == harness.id().as_str())
                 })
                 .max_by_key(|hook| hook.updated_ms);
-            let Some(provider) =
-                detected.or_else(|| hook.and_then(|hook| Provider::parse(&hook.provider)))
+            let Some(harness) =
+                detected.or_else(|| hook.and_then(|hook| registry::get(&hook.provider)))
             else {
                 continue;
             };
-            let plugin = registry::plugin(provider);
-            if plugin.is_service(&command_line) {
+            if detect::is_service(harness, &command_line) {
                 continue;
             }
+            let (plugin, provider) = (harness.plugin, harness.plugin.id());
             // Bounded: an environment larger than this is not ours. Read only
             // for agents: most runtimes on a machine are not one.
             let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();

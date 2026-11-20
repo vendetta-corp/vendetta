@@ -1,7 +1,10 @@
 //! Observer integrations and status records (with `integrations/omp.ts`).
 
-use crate::agents::discovery::{State, ancestor, process_start, processes};
-use crate::agents::providers::detect::{process_provider, python_entrypoint};
+use crate::agents::discovery::{State, process_start, processes};
+use crate::agents::providers::{
+    detect,
+    registry::{self, Harness},
+};
 use crate::chooser::history::Activity;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -13,44 +16,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::PathBuf,
 };
-
-const EVENTS: &[&str] = &[
-    "SessionStart",
-    "UserPromptSubmit",
-    "PreToolUse",
-    "PostToolUse",
-    "PermissionRequest",
-    "Stop",
-    "Interrupt",
-    "SessionEnd",
-];
-
-const GEMINI_EVENTS: &[&str] = &[
-    "SessionStart",
-    "BeforeAgent",
-    "BeforeTool",
-    "AfterTool",
-    "Notification",
-    "AfterAgent",
-    "SessionEnd",
-];
-
-#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum Provider {
-    Codex,
-    Gemini,
-    Aider,
-}
-
-impl Provider {
-    fn kind(self) -> vendetta_protocol::Provider {
-        match self {
-            Self::Codex => vendetta_protocol::Provider::Codex,
-            Self::Gemini => vendetta_protocol::Provider::Gemini,
-            Self::Aider => vendetta_protocol::Provider::Aider,
-        }
-    }
-}
+use vendetta_provider::HookSettings;
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct HookState {
@@ -115,8 +81,8 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             }
             continue;
         }
-        // A provider with the Mod reports only through its native bridge.
-        if vendetta_protocol::Provider::parse(&hook.provider).is_some_and(|p| p.has_mod()) {
+        // A harness with the Mod reports only through its native bridge.
+        if registry::capabilities(&hook.provider).has_mod {
             continue;
         }
         hooks.entry(hook.pid).or_default().push(hook);
@@ -127,7 +93,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
             hook.state = State::Unknown;
             hook.activity = None;
             hook.question_pending = None;
-            hook.detail = "Native Claude integration is unavailable".into();
+            hook.detail = "Its native integration is unavailable".into();
             hook.stale = true;
         }
         records.push(hook);
@@ -135,141 +101,23 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookStat
     hooks
 }
 
-fn transition(
-    provider: Provider,
-    event: &str,
-    value: &Value,
-    codex_thread: Option<&str>,
-) -> Option<(State, String, Activity)> {
-    match provider {
-        Provider::Codex
-            if codex_thread.is_some_and(|thread| value["session_id"].as_str() != Some(thread)) =>
-        {
-            return None;
-        }
-        Provider::Gemini => return gemini_transition(event, value),
-        Provider::Aider => return aider_transition(event, value),
-        Provider::Codex => {}
-    }
-    let tool = value["tool_name"].as_str().unwrap_or_default();
-    match event {
-        "SessionStart" => Some((State::Idle, "Ready for a prompt".into(), Activity::Started)),
-        "UserPromptSubmit" => Some((State::Running, "Working".into(), Activity::Working)),
-        "PreToolUse"
-            if tool.contains("request_user_input")
-                || value["tool_input"]
-                    .to_string()
-                    .contains("functions.request_user_input") =>
-        {
-            Some((
-                State::Input,
-                "Question needs an answer".into(),
-                Activity::Input,
-            ))
-        }
-        "PreToolUse" | "PostToolUse" => {
-            Some((State::Running, format!("Tool: {tool}"), Activity::Working))
-        }
-        "PermissionRequest" => Some((
-            State::Approval,
-            format!("Permission: {tool}"),
-            Activity::Approval,
-        )),
-        "Stop" => Some((
-            State::Input,
-            "Turn complete · ready for you".into(),
-            Activity::Completed,
-        )),
-        "Interrupt" => Some((State::Idle, "Interrupted".into(), Activity::Interrupted)),
-        "SessionEnd" => Some((State::Idle, "Session ended".into(), Activity::Stopped)),
-        _ => None,
-    }
-}
-
-fn gemini_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
-    let (state, detail, activity) = match event {
-        "SessionStart" => (State::Idle, "Ready for a prompt", Activity::Started),
-        "BeforeAgent" => (State::Running, "Working", Activity::Working),
-        "BeforeTool" => (State::Running, "Using a tool", Activity::Working),
-        "AfterTool" => (State::Running, "Tool complete", Activity::Working),
-        "Notification" if value["notification_type"] == "ToolPermission" => {
-            if value["details"]["type"] == "ask_user" {
-                (State::Input, "Question needs an answer", Activity::Input)
-            } else {
-                (State::Approval, "Permission needed", Activity::Approval)
-            }
-        }
-        "AfterAgent" => (
-            State::Input,
-            "Turn complete · ready for you",
-            Activity::Completed,
-        ),
-        "SessionEnd" => (State::Idle, "Session ended", Activity::Stopped),
-        // Unknown or malformed notifications must revoke stale writable state.
-        _ => (
-            State::Unknown,
-            "Unrecognized hook event",
-            Activity::Detected,
-        ),
-    };
-    Some((state, detail.into(), activity))
-}
-
-fn aider_transition(event: &str, value: &Value) -> Option<(State, String, Activity)> {
-    let (state, detail, activity) = match event {
-        "SessionStart" => (State::Unknown, "Starting", Activity::Detected),
-        "UserPromptSubmit" | "BeforeModel" | "PermissionResolved" => {
-            (State::Running, "Working", Activity::Working)
-        }
-        "InputReady" if value["completed"].as_bool() == Some(true) => (
-            State::Input,
-            "Turn complete · ready for you",
-            Activity::Completed,
-        ),
-        "InputReady" if value["completed"].as_bool() == Some(false) => {
-            (State::Input, "Ready for a prompt", Activity::Started)
-        }
-        "PermissionRequest" => (State::Approval, "Permission needed", Activity::Approval),
-        "SessionEnd" => (State::Unknown, "Session ended", Activity::Stopped),
-        _ => (
-            State::Unknown,
-            "Unrecognized hook event",
-            Activity::Detected,
-        ),
-    };
-    Some((state, detail.into(), activity))
-}
-
-fn hook_process_matches(provider: Provider, name: &str, command_line: &[u8]) -> bool {
-    if process_provider(name, command_line) != Some(provider.kind()) {
-        return false;
-    }
-    // Only the opt-in launcher has the version-gated Aider observer contract.
-    provider != Provider::Aider
-        || (name.starts_with("python")
-            && python_entrypoint(command_line)
-                .and_then(|script| std::path::Path::new(script).file_name())
-                .is_some_and(|script| script == "vendetta-aider"))
-}
-
+/// The process among `pid` and its ancestors that is the harness's agent
+/// recording this hook.
 fn hook_ancestor(
     mut pid: u32,
     tree: &std::collections::HashMap<u32, (u32, String)>,
-    provider: Provider,
+    harness: &Harness,
 ) -> Option<u32> {
-    if provider == Provider::Codex {
-        return ancestor(pid, tree, provider.kind().as_str());
-    }
     for _ in 0..128 {
         let (parent, name) = tree.get(&pid)?;
-        let command_line = if matches!(name.as_str(), "node" | "nodejs" | "bun" | "MainThread")
-            || name.starts_with("python")
-        {
+        let command_line = if detect::needs_command_line(name) {
             vendetta_protocol::process::command_line(pid).unwrap_or_default()
         } else {
             Vec::new()
         };
-        if hook_process_matches(provider, name, &command_line) {
+        if detect::harness(name, &command_line).is_some_and(|found| found.id() == harness.id())
+            && harness.plugin.records_hooks(name, &command_line)
+        {
             return Some(pid);
         }
         if *parent == pid {
@@ -280,18 +128,9 @@ fn hook_ancestor(
     None
 }
 
-fn valid_session_id(provider: Provider, session_id: &str) -> bool {
-    if provider == Provider::Aider {
-        // Aider has no resumable conversation ID; identify only PID/start time.
-        return session_id.is_empty();
-    }
-    !session_id.is_empty()
-        && session_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-}
-
-pub(crate) fn record(provider: Provider) -> Result<()> {
+/// Records hook input on stdin for harness `id`'s agent.
+pub(crate) fn record(id: &str) -> Result<()> {
+    let harness = registry::get(id).with_context(|| format!("Unknown harness: {id}"))?;
     let mut raw = Vec::new();
     std::io::stdin()
         .take(8 * 1024 * 1024 + 1)
@@ -299,34 +138,28 @@ pub(crate) fn record(provider: Provider) -> Result<()> {
     ensure!(raw.len() <= 8 * 1024 * 1024, "Hook input too large");
     let value: Value = serde_json::from_slice(&raw)?;
     let session_id = value["session_id"].as_str().context("Missing session_id")?;
-    ensure!(valid_session_id(provider, session_id), "Invalid session_id");
-    let codex_thread = if provider == Provider::Codex {
-        std::env::var("CODEX_THREAD_ID").ok()
-    } else {
-        None
-    };
-    let Some((state, detail, activity)) = transition(
-        provider,
-        value["hook_event_name"].as_str().unwrap_or_default(),
-        &value,
-        codex_thread.as_deref(),
-    ) else {
+    ensure!(
+        harness.plugin.hook_session_id(session_id),
+        "Invalid session_id"
+    );
+    let event = value["hook_event_name"].as_str().unwrap_or_default();
+    let Some(status) = harness.plugin.hook_status(event, &value) else {
         return Ok(());
     };
-    let Some(pid) = hook_ancestor(std::process::id(), &processes(), provider) else {
+    let Some(pid) = hook_ancestor(std::process::id(), &processes(), harness) else {
         return Ok(());
     };
     let start = process_start(pid);
     ensure!(!start.is_empty(), "Missing process start time");
     let record = HookState {
-        provider: provider.kind().to_string(),
+        provider: id.into(),
         pid,
         process_start: start,
         session_id: session_id.into(),
-        state,
-        activity: Some(activity),
-        question_pending: Some(activity == Activity::Input),
-        detail,
+        state: status.state,
+        activity: Some(status.activity),
+        question_pending: Some(status.activity == Activity::Input),
+        detail: status.detail,
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: 0,
         stale: false,
@@ -350,7 +183,7 @@ pub(crate) fn record(provider: Provider) -> Result<()> {
     Ok(())
 }
 
-fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool> {
+fn merge(value: &mut Value, executable: &str, settings: &HookSettings) -> Result<bool> {
     let root = value
         .as_object_mut()
         .context("Hook settings must be an object")?;
@@ -360,16 +193,9 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
         .as_object_mut()
         .context("hooks must be an object")?;
     let executable = executable.replace('\'', "'\"'\"'");
-    let (events, command) = match provider {
-        Provider::Codex => (EVENTS, format!("'{executable}' hook")),
-        Provider::Gemini => (
-            GEMINI_EVENTS,
-            format!("'{executable}' hook --provider gemini >/dev/null 2>&1 || true"),
-        ),
-        Provider::Aider => anyhow::bail!("Aider uses the opt-in vendetta-aider launcher"),
-    };
+    let command = format!("'{executable}' {}", settings.arguments);
     let mut changed = false;
-    for event in events {
+    for event in settings.events {
         let groups = hooks
             .entry(*event)
             .or_insert_with(|| json!([]))
@@ -384,12 +210,7 @@ fn merge(value: &mut Value, executable: &str, provider: Provider) -> Result<bool
         }) {
             continue;
         }
-        let handler = if provider == Provider::Gemini {
-            json!({"name":"vendetta","type":"command","command":command,"timeout":3000})
-        } else {
-            json!({"type":"command","command":command,"timeout":3})
-        };
-        groups.push(json!({"hooks":[handler]}));
+        groups.push(json!({"hooks": [(settings.handler)(&command)]}));
         changed = true;
     }
     Ok(changed)
@@ -460,17 +281,18 @@ pub(crate) fn install_extension_file(path: &std::path::Path, source: &str) -> Re
     Ok(true)
 }
 
-pub(crate) fn install(provider: Provider) -> Result<()> {
-    let (variable, default_dir, filename) = match provider {
-        Provider::Codex => (Some("CODEX_HOME"), ".codex", "hooks.json"),
-        Provider::Gemini => (None, ".gemini", "settings.json"),
-        Provider::Aider => anyhow::bail!("Aider uses the opt-in vendetta-aider launcher"),
-    };
-    let dir = match variable.and_then(std::env::var_os) {
+/// Merges harness `id`'s observer hooks into its settings file.
+pub(crate) fn install(id: &str) -> Result<()> {
+    let harness = registry::get(id).with_context(|| format!("Unknown harness: {id}"))?;
+    let settings = harness
+        .plugin
+        .hook_settings()
+        .with_context(|| format!("{} has no observer hooks", harness.declaration.name))?;
+    let filename = settings.file;
+    let dir = match settings.variable.and_then(std::env::var_os) {
         Some(path) => PathBuf::from(path),
-        None => {
-            PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(default_dir)
-        }
+        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
+            .join(settings.folder),
     };
     let path = dir.join(filename);
     fs::create_dir_all(&dir)?;
@@ -491,7 +313,7 @@ pub(crate) fn install(provider: Provider) -> Result<()> {
         })?
         .unwrap_or(json!({}));
     let exe = std::env::current_exe()?;
-    if !merge(&mut value, &exe.to_string_lossy(), provider)? {
+    if !merge(&mut value, &exe.to_string_lossy(), &settings)? {
         println!("Vendetta hooks are already installed.");
         return Ok(());
     }
@@ -519,15 +341,7 @@ pub(crate) fn install(provider: Provider) -> Result<()> {
     writeln!(file, "{}", serde_json::to_string_pretty(&value)?)?;
     fs::rename(tmp, &path)?;
     println!("Installed observer hooks in {}.", path.display());
-    match provider {
-        Provider::Codex => println!(
-            "Open /hooks in Codex to review and trust the new vendetta hooks.\nAlready-running sessions are detected through their live processes and transcripts."
-        ),
-        Provider::Gemini => println!(
-            "Restart Gemini CLI or review /hooks to load the observer hooks. Disabled hooks and untrusted workspaces may prevent them from running; enable/trust settings were not changed."
-        ),
-        Provider::Aider => unreachable!("Aider has no native settings installer"),
-    }
+    println!("{}", settings.next);
     Ok(())
 }
 

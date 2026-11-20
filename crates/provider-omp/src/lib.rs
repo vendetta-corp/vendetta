@@ -100,9 +100,6 @@ impl ProviderPlugin for Omp {
         Some(Box::<usage::Usage>::default())
     }
 
-    fn efforts(&self) -> &'static [&'static str] {
-        EFFORTS
-    }
     fn effort_argument(&self, effort: &str) -> Option<String> {
         Some(format!("--thinking={effort}"))
     }
@@ -148,9 +145,6 @@ impl ProviderPlugin for Omp {
         }
         arguments
     }
-    fn is_service(&self, command_line: &[u8]) -> bool {
-        is_service(command_line)
-    }
     /// An omp user message, steering included.
     fn user_text(&self, value: &Value) -> Option<String> {
         let message = &value["message"];
@@ -169,9 +163,6 @@ impl ProviderPlugin for Omp {
             ),
             _ => None,
         }
-    }
-    fn identifies(&self, name: &str, command_line: &[u8]) -> bool {
-        name == "omp" && !is_service(command_line)
     }
     fn commands(
         &self,
@@ -318,84 +309,9 @@ const SWITCHES: &[&str] = &[
     "--yolo",
 ];
 
-/// An omp service entry point (browser relay, auth broker or gateway, an
-/// internal worker), never a conversational agent.
-pub fn is_service(command_line: &[u8]) -> bool {
-    let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
-    if args
-        .peek()
-        .is_some_and(|arg| arg.starts_with(WORKER_PREFIX.as_bytes()))
-    {
-        return true;
-    }
-    while let Some(argument) = args.next() {
-        let Ok(argument) = std::str::from_utf8(argument) else {
-            return false;
-        };
-        if ENDS.contains(&argument) {
-            return false;
-        }
-        if !argument.starts_with('-') {
-            return SERVICES.contains(&argument);
-        }
-        // OMP routes the first positional argument, skipping flag values. Never
-        // search later prompts, explicit `launch` arguments, or values for modes.
-        if argument.starts_with("--") && argument.contains('=') {
-            continue;
-        }
-        if VALUE_OPTIONS.contains(&argument) {
-            args.next();
-        } else if !SWITCHES.contains(&argument)
-            && (argument.starts_with("--") || argument == "-r")
-            && args.peek().is_some_and(|value| !value.starts_with(b"-"))
-        {
-            // Optional values and unknown long options consume a non-flag
-            // value in OMP's CLI dispatcher too.
-            args.next();
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn service_entrypoints_are_not_conversational_agents() {
-        for args in [
-            b"/home/me/.local/bin/omp\0browser-relay\0--port\09224\0".as_slice(),
-            b"omp\0auth-broker\0serve\0",
-            b"omp\0auth-gateway\0serve\0",
-            b"omp\0__omp_worker_mnemopi_embed\0",
-            b"omp\0--profile\0master\0browser-relay\0--port\09224\0",
-            b"omp\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
-        ] {
-            assert!(!Omp.identifies("omp", args), "{args:?}");
-        }
-    }
-
-    #[test]
-    fn service_words_in_prompts_and_flag_values_remain_agents() {
-        for args in [
-            b"omp\0".as_slice(),
-            b"omp\0--continue\0",
-            b"omp\0--model\0openai-codex/gpt-6-astra\0",
-            b"omp\0launch\0browser-relay\0",
-            b"omp\0--\0browser-relay\0",
-            b"omp\0Explain browser-relay\0",
-            b"omp\0Explain\0auth-broker\0",
-            b"omp\0--prompt\0auth-gateway\0",
-            b"omp\0--model\0browser-relay\0",
-            b"omp\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
-            b"omp\0--resume\0auth-broker\0",
-            b"omp\0--prompt\0Explain __omp_worker_embed\0",
-            b"/tmp/__omp_worker_test/omp\0",
-        ] {
-            assert!(Omp.identifies("omp", args), "{args:?}");
-        }
-        assert!(!Omp.identifies("node", b"node\0omp\0"));
-    }
 
     #[test]
     fn terminal_less_agents_get_no_commands() {

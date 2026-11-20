@@ -220,7 +220,7 @@ pub struct Detect {
     /// Executable names (`/proc/PID/comm`) that are this harness.
     #[serde(default)]
     pub names: Vec<String>,
-    /// Scripts a runtime (node, bun, python) runs that are this harness.
+    /// Scripts a runtime runs that are this harness.
     #[serde(default)]
     pub scripts: Vec<Script>,
     /// Modules `python -m` runs that are this harness.
@@ -231,13 +231,39 @@ pub struct Detect {
     pub services: Option<Services>,
 }
 
-/// A script a runtime runs: its file name, and when given, the end of its
-/// path, so a common name like `cli.js` is only this harness's.
+/// A script a runtime runs: the runtime's family, the script's file name,
+/// and when given, the end of its path, so a common name like `cli.js` is
+/// only this harness's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Script {
+    pub runtime: Runtime,
     pub basename: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suffix: Option<String>,
+}
+
+/// A family of script runtimes, by executable name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runtime {
+    /// `node`, `nodejs`, `bun`, or a Node worker thread (`MainThread`): the
+    /// script is the first argument.
+    Node,
+    /// `python` or `pythonN[.N]`: the script is the first argument after
+    /// interpreter switches.
+    Python,
+}
+
+impl Runtime {
+    /// The family an executable named `name` belongs to.
+    pub fn of(name: &str) -> Option<Self> {
+        if matches!(name, "node" | "nodejs" | "bun" | "MainThread") {
+            return Some(Self::Node);
+        }
+        let version = name.strip_prefix("python")?;
+        (version.is_empty() || version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+            .then_some(Self::Python)
+    }
 }
 
 /// Service processes that share an agent's executable, told apart by the

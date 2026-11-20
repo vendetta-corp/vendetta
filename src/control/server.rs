@@ -2270,9 +2270,9 @@ fn scan_agents(
         ) else {
             continue;
         };
-        let Some(provider) = vendetta_protocol::Provider::parse(provider)
-            .filter(|provider| provider.has_transcripts())
-        else {
+        let Some(provider) = vendetta_protocol::Provider::parse(provider).filter(|provider| {
+            crate::agents::providers::capabilities(provider.as_str()).transcripts
+        }) else {
             continue;
         };
         if session_id.is_empty() {

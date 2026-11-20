@@ -65,7 +65,8 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     );
     let (_, agent) = control.resolve(&id)?;
     ensure!(
-        !agent.provider.has_transcripts() || !agent.session_id.is_empty(),
+        !crate::agents::providers::capabilities(agent.provider.as_str()).transcripts
+            || !agent.session_id.is_empty(),
         "Master conversation is unknown"
     );
     control.prompt_preflight(&id, true, false)?;
@@ -87,8 +88,8 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             |profile| profile.provider.as_str().to_owned(),
         )
     });
-    let Some(provider) =
-        Provider::parse(&provider).filter(|p| crate::agents::providers::LAUNCHABLE.contains(p))
+    let Some(provider) = Provider::parse(&provider)
+        .filter(|p| crate::agents::providers::capabilities(p.as_str()).launchable)
     else {
         bail!("Unsupported provider");
     };

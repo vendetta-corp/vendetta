@@ -27,7 +27,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use vendetta_protocol::Provider;
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
@@ -861,9 +860,7 @@ impl Scanner {
         {
             return None;
         }
-        if !Provider::parse(&entry.provider)
-            .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider))
-        {
+        if !crate::agents::providers::capabilities(&entry.provider).launchable {
             return None;
         }
         let bytes = [
@@ -1144,9 +1141,7 @@ impl Transitions {
             ) else {
                 continue;
             };
-            if !Provider::parse(provider)
-                .is_some_and(|provider| crate::agents::providers::LAUNCHABLE.contains(&provider))
-            {
+            if !crate::agents::providers::capabilities(provider).launchable {
                 continue;
             }
             let state = agent["state"].as_str().unwrap_or("").to_owned();
@@ -1370,8 +1365,11 @@ impl Message {
 }
 
 fn provider_label(provider: &str) -> Option<&'static str> {
-    let plugin = crate::agents::providers::registry::plugin(Provider::parse(provider)?);
-    plugin.capabilities().launchable.then(|| plugin.name())
+    let harness = crate::agents::providers::registry::get(provider)?;
+    harness
+        .capabilities
+        .launchable
+        .then_some(harness.declaration.name.as_str())
 }
 
 fn event_label(activity: Activity) -> Option<&'static str> {

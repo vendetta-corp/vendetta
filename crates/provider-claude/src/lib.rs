@@ -21,7 +21,7 @@ use std::{
 };
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
-    Provider, ProviderId, Refusals, Script,
+    Provider, ProviderId, Refusals, Runtime, Script,
 };
 use vendetta_provider::{
     Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext,
@@ -123,10 +123,12 @@ impl ProviderPlugin for Claude {
                 names: owned(&["claude"]),
                 scripts: vec![
                     Script {
+                        runtime: Runtime::Node,
                         basename: "claude".into(),
                         suffix: None,
                     },
                     Script {
+                        runtime: Runtime::Node,
                         basename: "cli.js".into(),
                         suffix: Some("/@anthropic-ai/claude-code/cli.js".into()),
                     },
@@ -134,7 +136,7 @@ impl ProviderPlugin for Claude {
                 python_modules: Vec::new(),
                 services: None,
             },
-            efforts: owned(self.efforts()),
+            efforts: owned(&["low", "medium", "high", "xhigh", "max"]),
             profile_tools: owned(PROFILE_TOOLS),
             refusals: Refusals {
                 reset: Some(
@@ -190,10 +192,6 @@ impl ProviderPlugin for Claude {
         Ok(())
     }
 
-    fn name(&self) -> &'static str {
-        "Claude Code"
-    }
-
     fn pane_title(
         &self,
         terminal: &str,
@@ -224,10 +222,6 @@ impl ProviderPlugin for Claude {
             arguments.push(format!("--tools={}", tools.join(",")));
         }
         arguments
-    }
-
-    fn efforts(&self) -> &'static [&'static str] {
-        &["low", "medium", "high", "xhigh", "max"]
     }
 
     fn effort_argument(&self, effort: &str) -> Option<String> {
@@ -786,10 +780,6 @@ mod tests {
         };
         assert!(profile(PROFILE_TOOLS).validate().is_ok());
         assert!(profile(&["Bash(git *)"]).validate().is_err());
-        assert_eq!(
-            vendetta_provider::Capabilities::declared(&Claude.declaration().capabilities),
-            Claude.capabilities()
-        );
     }
 
     #[test]

@@ -228,7 +228,7 @@ impl Router {
             return "Inactivity auto-stop: disabled.".into();
         }
         format!(
-            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire, but a Claude whose Mod stopped reporting longer ago than that, last idle, can. Worker restarts keep the elapsed time.",
+            "Inactivity auto-stop: {} seconds of observed inactivity, Telegram-bound managed resumable agents only. Unbound/unsupported agents and Master/controllers are excluded. Working, approval, question, unknown, or uncertain states cannot expire, but an agent whose native bridge stopped reporting longer ago than that, last idle, can. Worker restarts keep the elapsed time.",
             self.idle_timeout.timeout_secs
         )
     }
@@ -321,8 +321,8 @@ impl Router {
             .retain(|key, _| agents.iter().any(|agent| &agent.conversation_key == key));
         let timeout_ms = self.idle_timeout.timeout_secs as i64 * 1000;
         for agent in &agents {
-            // A Claude whose Mod stopped reporting reads unknown; the worker
-            // judges it by the state its Mod last knew.
+            // An agent whose native bridge stopped reporting reads unknown;
+            // the worker judges it by the state the bridge last knew.
             let stale = agent.state == AgentState::Unknown && agent.bridge_stale_ms.is_some();
             // The worker refuses these too; asking would only rescan for each
             // of them on every change while any agent runs.

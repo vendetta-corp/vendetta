@@ -1863,7 +1863,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// live state, never history.
 	public let reload_pending: Bool
 	/// When its agent's status was last reported, while it reports no more
-	/// (a Claude whose Mod stopped): its state is stale since then; live
+	/// (its harness's native bridge stopped): its state is stale since then; live
 	/// state, never history.
 	public let stale_ms: Int64?
 	/// When auto-delete will remove this stopped conversation; absent while

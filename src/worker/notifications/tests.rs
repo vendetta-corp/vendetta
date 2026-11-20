@@ -475,7 +475,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     assert_eq!(
         notice,
         serde_json::json!({"agent": "Fix the build", "project": "vendetta",
-                "pane": "%12", "provider": "Claude Code", "event": "finished",
+                "pane": "%12", "provider": "Claude", "event": "finished",
                 "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
     );
     let master = hud_notice(
@@ -499,7 +499,7 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
         &"word ".repeat(1000),
     )
     .unwrap();
-    assert_eq!(long["agent"], "omp");
+    assert_eq!(long["agent"], "OMP");
     assert_eq!(
         long["text"].as_str().unwrap().chars().count(),
         HUD_CHARS + 1

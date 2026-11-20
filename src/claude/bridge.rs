@@ -418,8 +418,8 @@ fn root_valid(pid: u32, start: &str) -> Result<()> {
     let (_, name) = vendetta_protocol::process::info(pid).context("Missing Claude root")?;
     let args = vendetta_protocol::process::command_line(pid).context("Missing Claude arguments")?;
     ensure!(
-        crate::agents::providers::detect::process_provider(&name, &args)
-            == Some(vendetta_protocol::Provider::Claude),
+        crate::agents::providers::detect::harness(&name, &args)
+            .is_some_and(|harness| harness.capabilities.has_mod),
         "Not a Claude root"
     );
     Ok(())

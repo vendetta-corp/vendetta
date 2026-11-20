@@ -1139,7 +1139,7 @@ export interface Topic {
 	reload_pending: boolean;
 	/**
 	 * When its agent's status was last reported, while it reports no more
-	 * (a Claude whose Mod stopped): its state is stale since then; live
+	 * (its harness's native bridge stopped): its state is stale since then; live
 	 * state, never history.
 	 */
 	stale_ms?: number;
