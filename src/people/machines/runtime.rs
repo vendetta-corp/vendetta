@@ -393,8 +393,9 @@ impl Runtime {
             ));
         }
         // Claude's own traffic goes through the admin's proxy on this socket;
-        // without one, or for a person with their own login, Claude runs as
-        // the image would without the proxy.
+        // without one, or for a person with their own login (the folder then
+        // carries only what the admin shares), Claude runs as the image would
+        // without the proxy.
         if let Some(dir) = &machine.claude_dir {
             arguments.push(format!(
                 "--volume={}:{}:ro",

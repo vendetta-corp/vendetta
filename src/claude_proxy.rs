@@ -111,15 +111,14 @@ pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
 }
 
 /// A machine's target folder on this side: the admin's under its machine
-/// folder; a person's in their folder, when they take the admin's Claude
-/// login (one with their own has none).
+/// folder; a person's in their folder: the admin's Claude login, when they
+/// take it, and what the admin shares with them, even with their own.
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
     let Some(person) = crate::people::person::current() else {
         return Some(machine_dir(machine_directory));
     };
-    let modes = crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
-    (modes.claude == crate::people::instances::registry::Mode::Proxy)
-        .then(|| person.machine_target(machine))
+    crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
+    Some(person.machine_target(machine))
 }
 
 /// Whether a person's machines run their own Claude login.
@@ -130,9 +129,9 @@ pub fn own_claude() -> bool {
 }
 
 /// Before a machine runs or starts: its target folder exists (Docker would
-/// make a missing bind source as root), and the proxy's socket, within
-/// `wait`. A socket that has not come yet is no failure: Claude retries.
-pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Result<bool> {
+/// make a missing bind source as root): the admin makes their own; a
+/// person's is the admin's proxy's to make.
+pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
     if admin {
         std::fs::create_dir_all(dir)?;
         std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -143,16 +142,7 @@ pub fn prepare_machine(dir: &Path, admin: bool, wait: std::time::Duration) -> Re
             dir.display()
         );
     }
-    let deadline = std::time::Instant::now() + wait;
-    loop {
-        if dir.join(SOCKET).exists() {
-            return Ok(true);
-        }
-        if std::time::Instant::now() >= deadline {
-            return Ok(false);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    Ok(())
 }
 
 /// Each person's machines, as their link last reported them.

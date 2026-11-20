@@ -983,7 +983,7 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
         )?;
     }
     context.run(machine)?;
-    if machine.claude_dir.is_some() {
+    if machine.claude_dir.is_some() && !machine.own_claude {
         println!(
             "Created {}: its Claude uses your login through the Claude proxy",
             machine.name
@@ -1119,17 +1119,25 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
         {
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
-        // Their git folder without the admin's git proxy running: made
-        // empty, so the machine runs, and served once it comes.
+        // Their git folder without the admin's git proxy running, or their
+        // Claude folder with their own Claude and nothing shared: made empty,
+        // so the machine runs, and served once the admin's proxy has it.
         if let Some(dir) = machine.git_dir.as_ref().filter(|dir| !dir.is_dir()) {
             git_wanted = false;
+            private_directory(dir)?;
+        }
+        if let Some(dir) = machine.claude_dir.as_ref().filter(|dir| !dir.is_dir())
+            && machine.own_claude
+        {
             private_directory(dir)?;
         }
     }
     let mut wanted = Vec::new();
     if let Some(dir) = &machine.claude_dir {
-        crate::claude_proxy::prepare_machine(dir, admin, std::time::Duration::ZERO)?;
-        wanted.push((dir.join(crate::claude_proxy::SOCKET), "claude"));
+        crate::claude_proxy::prepare_machine(dir, admin)?;
+        if !machine.own_claude {
+            wanted.push((dir.join(crate::claude_proxy::SOCKET), "claude"));
+        }
     }
     if let Some(dir) = &machine.git_dir {
         if admin {

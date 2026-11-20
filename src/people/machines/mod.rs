@@ -246,8 +246,9 @@ pub(crate) struct Machine {
     pub(super) inbox: PathBuf,
     pub(crate) directory: PathBuf,
     pub(super) memory: String,
-    /// The Claude proxy target's folder, mounted at /run/vendetta-claude;
-    /// none for a person with their own Claude.
+    /// The Claude proxy target's folder, mounted at /run/vendetta-claude:
+    /// the socket, and what the admin shares (a person with their own Claude
+    /// gets only that).
     pub(super) claude_dir: Option<PathBuf>,
     /// The git proxy target's folder, mounted at /run/vendetta-git; none for
     /// a person with their own git.
