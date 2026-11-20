@@ -4,7 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
-import { add, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, messages, progress, queues, sharing, stoppedMs, topics } from "./world";
+import { add, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, messages, progress, queues, sharing, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -149,6 +149,7 @@ export function snapshot(known: Set<string> = new Set()): J {
 export function setState(topic: string, state: string) {
   if (state === "exited") stoppedMs[topic] ??= Date.now();
   else delete stoppedMs[topic];
+  activeMs[topic] = Date.now();
   // Tool calls are in flight only while the agent runs.
   const { tools, ...rest } = topics[topic];
   topics[topic] = state === "running" && tools?.length ? { ...rest, state, tools } : { ...rest, state };
