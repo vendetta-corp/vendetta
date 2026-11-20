@@ -361,6 +361,15 @@ fn harness_plugins(config: &Config) -> Vec<String> {
     plugins.into_iter().map(|(_, name)| name.clone()).collect()
 }
 
+/// Outside the worker: identifies the agents of the enabled harness plugins'
+/// kept declarations.
+pub(crate) fn identify_kept_harnesses(config: &Config) {
+    crate::agents::harness_plugins::identify_kept(
+        &vendetta_protocol::state_directory().join("harnesses"),
+        &harness_plugins(config),
+    );
+}
+
 /// Keeps the declarations of the enabled harness plugins and forgets the
 /// rest. The worker calls it as it starts its plugins and on each reload.
 pub(crate) fn configure_harnesses(config: &Config) {

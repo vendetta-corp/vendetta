@@ -517,6 +517,7 @@ fn main() -> Result<()> {
     let hosts = hosts::host::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
+            plugins::identify_kept_harnesses(&config);
             let mut monitor = agents::discovery::Monitor::default();
             let mut panes = hosts::host::Host::panes(hosts.as_ref())?;
             monitor.refresh(&mut panes);

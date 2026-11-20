@@ -172,12 +172,19 @@ fn kept_declarations_load_for_enabled_plugins_first_listed_winning() {
     );
 
     let plugins = ["harness-echo".to_owned(), "harness-late".to_owned()];
-    let loaded = load(path, &plugins);
+    let count = || std::fs::read_dir(path).unwrap().count();
+    let before = count();
+    let (loaded, dropped) = load(path, &plugins);
     assert_eq!(
         loaded.keys().map(ProviderId::as_str).collect::<Vec<_>>(),
         ["echo"]
     );
     assert!(matches!(loaded["echo"].state, State::Down));
+    // Loading changes nothing: the worker forgets what was dropped.
+    assert_eq!(count(), before);
+    for id in dropped {
+        forget_file(path, &id);
+    }
     let mut left: Vec<String> = std::fs::read_dir(path)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
