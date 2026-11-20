@@ -21,6 +21,10 @@ fn kept(plugin: &str, declaration: Declaration) -> Kept {
 
 fn registry(entries: Vec<(&str, Declaration, State)>) -> Registry {
     Registry {
+        plugins: entries
+            .iter()
+            .map(|(plugin, ..)| (*plugin).to_owned())
+            .collect(),
         entries: entries
             .into_iter()
             .map(|(plugin, declaration, state)| {
@@ -207,4 +211,22 @@ fn a_harness_is_down_once_its_connection_or_plugin_ends() {
         || State::Starting
     ));
     assert!(matches!(held.entries["echo"].state, State::Starting));
+}
+
+#[test]
+fn harnesses_list_in_their_plugins_order() {
+    let mut registry = registry(vec![
+        ("harness-zed", declaration("zed", &["zed"]), State::Down),
+        ("harness-abc", declaration("abc", &["abc"]), State::Down),
+    ]);
+    let ids = |registry: &Registry| -> Vec<String> {
+        registry
+            .ordered()
+            .iter()
+            .map(|entry| entry.declaration.id.to_string())
+            .collect()
+    };
+    assert_eq!(ids(&registry), ["zed", "abc"]);
+    registry.plugins.reverse();
+    assert_eq!(ids(&registry), ["abc", "zed"]);
 }
