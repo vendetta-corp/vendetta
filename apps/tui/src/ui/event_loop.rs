@@ -849,10 +849,12 @@ fn announce(
     }
 }
 
-/// Each listed harness whose glyph is one character, with its colour.
+/// Each listed harness that declares its glyph large and whose glyph is one
+/// character, with its colour.
 fn large_icon_requests(icons: &IconSet) -> Vec<(String, char, [u8; 3])> {
     crate::harnesses::ids()
         .into_iter()
+        .filter(|provider| crate::harnesses::get(provider).is_some_and(|h| h.icon.large_glyph))
         .filter_map(|provider| {
             let (glyph, color) = icons.badge(&provider);
             let mut chars = glyph.chars();
@@ -864,4 +866,22 @@ fn large_icon_requests(icons: &IconSet) -> Vec<(String, char, [u8; 3])> {
             Some((provider, glyph, [red, green, blue]))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_harnesses_that_declare_it_draw_large() {
+        let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Nerd);
+        let requested: Vec<String> = large_icon_requests(&icons)
+            .into_iter()
+            .map(|(provider, ..)| provider)
+            .collect();
+        assert_eq!(requested, ["codex", "omp"]);
+        // Without Nerd Fonts the fallback is text, which draws as it is.
+        let text = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+        assert!(large_icon_requests(&text).is_empty());
+    }
 }

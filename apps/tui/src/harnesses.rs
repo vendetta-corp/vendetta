@@ -92,7 +92,8 @@ pub(crate) mod tests {
             |id: &str, name: &str, icon: [&str; 3], capabilities: &[&str], efforts: &[&str]| {
                 serde_json::json!({
                     "id": id, "name": name,
-                    "icon": {"glyph": icon[0], "fallback": icon[1], "color": icon[2]},
+                    "icon": {"glyph": icon[0], "fallback": icon[1], "color": icon[2],
+                        "large_glyph": (["codex", "omp"].contains(&id))},
                     "capabilities": capabilities, "efforts": efforts,
                     "launchable": capabilities.contains(&"launch"), "running": true,
                 })

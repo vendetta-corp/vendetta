@@ -19,6 +19,7 @@ impl ProviderPlugin for OpenCode {
                 glyph: "\u{f121}".into(), // nf-fa-code
                 fallback: "OpenCode".into(),
                 color: "#cdd6f4".into(),
+                large_glyph: false,
                 logo: Some(Logo {
                     svg: include_str!("../logo/light.svg").into(),
                     svg_dark: Some(include_str!("../logo/dark.svg").into()),

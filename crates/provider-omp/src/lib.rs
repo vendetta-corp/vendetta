@@ -41,6 +41,7 @@ impl ProviderPlugin for Omp {
                 glyph: "\u{e22c}".into(), // nf-fae-pi
                 fallback: "pi".into(),
                 color: "#94e2d5".into(),
+                large_glyph: true,
                 logo: Some(Logo {
                     svg: include_str!("../logo/light.svg").into(),
                     svg_dark: Some(include_str!("../logo/dark.svg").into()),

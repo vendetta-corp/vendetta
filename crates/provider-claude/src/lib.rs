@@ -95,6 +95,7 @@ impl ProviderPlugin for Claude {
                 glyph: "\u{ec82}".into(), // nf-cod-claude
                 fallback: "Claude".into(),
                 color: "#fab387".into(),
+                large_glyph: false,
                 logo: Some(Logo {
                     svg: include_str!("../logo/light.svg").into(),
                     svg_dark: None,

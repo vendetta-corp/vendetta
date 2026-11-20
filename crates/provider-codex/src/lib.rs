@@ -36,6 +36,7 @@ impl ProviderPlugin for Codex {
                 glyph: "\u{ec81}".into(), // nf-cod-openai
                 fallback: "Codex".into(),
                 color: "#cba6f7".into(),
+                large_glyph: true,
                 logo: Some(Logo {
                     svg: include_str!("../logo/light.svg").into(),
                     svg_dark: Some(include_str!("../logo/dark.svg").into()),

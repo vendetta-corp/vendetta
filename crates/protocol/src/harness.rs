@@ -166,6 +166,9 @@ pub struct HarnessIcon {
     pub fallback: String,
     /// `#rrggbb`, the terminal tint.
     pub color: String,
+    /// The glyph reads better two columns wide, where a terminal draws images.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub large_glyph: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<Logo>,
 }
@@ -279,6 +282,8 @@ pub struct IconRef {
     pub glyph: String,
     pub fallback: String,
     pub color: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub large_glyph: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<LogoRef>,
 }
@@ -408,6 +413,7 @@ mod tests {
                 glyph: "\u{f121}".into(),
                 fallback: name.into(),
                 color: "#89b4fa".into(),
+                large_glyph: false,
                 logo: None,
             },
             capabilities: capabilities.to_vec(),
@@ -510,5 +516,24 @@ mod tests {
             serde_json::from_value::<HarnessInfo>(value).unwrap(),
             harness
         );
+    }
+
+    #[test]
+    fn a_large_glyph_is_sent_only_when_declared() {
+        let mut icon = info("x", "X", &[], false).icon;
+        assert!(
+            serde_json::to_value(&icon)
+                .unwrap()
+                .get("large_glyph")
+                .is_none()
+        );
+        icon.large_glyph = true;
+        let sent = serde_json::to_value(&icon).unwrap();
+        assert_eq!(sent["large_glyph"], true);
+        assert_eq!(serde_json::from_value::<IconRef>(sent).unwrap(), icon);
+        let plain: IconRef =
+            serde_json::from_value(json!({"glyph": "g", "fallback": "G", "color": "#000000"}))
+                .unwrap();
+        assert!(!plain.large_glyph);
     }
 }

@@ -547,6 +547,7 @@ mod tests {
                     glyph: "G".into(),
                     fallback: "Gemini".into(),
                     color: "#000000".into(),
+                    large_glyph: false,
                     logo: None,
                 },
                 capabilities: Vec::new(),

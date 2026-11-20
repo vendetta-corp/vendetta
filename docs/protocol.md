@@ -220,7 +220,8 @@ id no harness has as the id itself with their generic agent icon.
 
 - `id`: `[a-z0-9-]{1,32}`, what every agent's, entry's, and schedule's `provider` names.
 - `icon`: what terminals draw (`glyph`, a Nerd Font glyph; `fallback` without one; `color`,
-  `#rrggbb`), and `logo` when it has one: each variant's hex SHA-256, `dark` for dark
+  `#rrggbb`; `large_glyph`, present and true when the glyph reads better two columns wide
+  where the terminal draws images), and `logo` when it has one: each variant's hex SHA-256, `dark` for dark
   backgrounds when the brand has one. Clients cache a logo by `(id, hash)`.
 - `capabilities`: strings; a client ignores ones it does not know. `launch` (Vendetta
   starts it), `transcripts` (read, resolved, and resumed exactly), `native_images`,
