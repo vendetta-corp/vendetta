@@ -178,10 +178,6 @@ mod tests {
     #[test]
     fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
         let providers = [
-            (
-                "codex",
-                "args = [\"--dangerously-bypass-approvals-and-sandbox\"]",
-            ),
             ("omp", "args = [\"--approval-mode=yolo\"]"),
             ("claude", "args = [\"--dangerously-skip-permissions\"]"),
         ];
@@ -262,19 +258,17 @@ mod tests {
     fn harness_fields_override_independently_and_preserve_literal_values() {
         let config: Config = toml::from_str(
             r#"
-            [harnesses.codex]
+            [harnesses.claude]
             env = { TOKEN = 'a=b $HOME "quoted"', EMPTY = '', '-odd' = 'literal' }
             [harnesses.omp]
             args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
-            [harnesses.claude]
-            env = {}
             "#,
         )
         .unwrap();
-        let codex = config.harnesses.policy("codex").unwrap();
-        assert!(codex.arguments.is_empty());
+        let claude = config.harnesses.policy("claude").unwrap();
+        assert!(claude.arguments.is_empty());
         assert_eq!(
-            codex.environment,
+            claude.environment,
             ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
         );
         let omp = config.harnesses.policy("omp").unwrap();
@@ -290,18 +284,15 @@ mod tests {
             ]
         );
         assert!(omp.environment.is_empty());
-        let claude = config.harnesses.policy("claude").unwrap();
-        assert!(claude.arguments.is_empty());
-        assert!(claude.environment.is_empty());
 
         let cleared: Config = toml::from_str(
-            "[harnesses.codex]\nargs = []\nenv = { KEY = 'value' }\n\
+            "[harnesses.omp]\nargs = []\nenv = { KEY = 'value' }\n\
              [harnesses.claude]\nenv = {}",
         )
         .unwrap();
-        let codex = cleared.harnesses.policy("codex").unwrap();
-        assert!(codex.arguments.is_empty());
-        assert_eq!(codex.environment, ["KEY=value"]);
+        let omp = cleared.harnesses.policy("omp").unwrap();
+        assert!(omp.arguments.is_empty());
+        assert_eq!(omp.environment, ["KEY=value"]);
         assert!(
             cleared
                 .harnesses

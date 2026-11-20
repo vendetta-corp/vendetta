@@ -261,7 +261,7 @@ mod tests {
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["codex", "omp", "claude", "gemini", "not-a-provider"]);
+        assert_eq!(ids, ["omp", "claude", "gemini", "not-a-provider"]);
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), "gemini");
@@ -275,9 +275,9 @@ mod tests {
         assert_eq!(other.plugin.id(), "not-a-provider");
         // The same declaration is the same harness; a changed one is new.
         let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
-        assert!(std::ptr::eq(again[3], found));
+        assert!(std::ptr::eq(again[2], found));
         let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
-        assert!(!std::ptr::eq(changed[3], found));
+        assert!(!std::ptr::eq(changed[2], found));
         assert_eq!(with_declared(Vec::new()).len(), all().len());
     }
 
