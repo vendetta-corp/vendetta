@@ -57,8 +57,6 @@ pub(crate) mod tests {
         (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339()
     }
 
-    const OMP_ID: &str = "01a10c46-bcad-7172-95c1-f8d8e2f28d6f";
-
     fn claude_response(id: &str, at: &str, usage: Value) -> Value {
         json!({"parentUuid":"p","isSidechain":false,"type":"assistant","uuid":format!("{id}-{at}"),
             "timestamp":at,"sessionId":crate::agents::providers::sessions::tests::CLAUDE_ID,
@@ -391,99 +389,6 @@ pub(crate) mod tests {
             })
         );
         assert!(info.limits.is_empty() && info.plan.is_none());
-    }
-
-    fn omp_response(stop: &str, usage: Value) -> Value {
-        json!({"type":"message","id":"a1","timestamp":"2026-10-30T01:00:03.000Z","message":{
-            "role":"assistant","provider":"anthropic","model":"claude-opus-5-5","usage":usage,
-            "stopReason":stop,"serviceTier":"priority","content":[{"type":"text","text":"never kept"}]}})
-    }
-
-    #[test]
-    fn omp_reads_model_changes_thinking_level_context_and_cost() {
-        let dir = crate::test_support::tempdir().unwrap();
-        let folder = dir.path().join("sessions/-project");
-        fs::create_dir_all(&folder).unwrap();
-        let path = folder.join(format!("2026-10-30T01-00-00-000Z_{OMP_ID}.jsonl"));
-        let mut quiet = omp_response(
-            "stop",
-            json!({"input":2,"output":3,"cacheRead":300,"cacheWrite":0,
-            "totalTokens":305,"orchestration":{"input":1,"output":1,"cacheRead":3},"cost":{"total":0.5}}),
-        );
-        quiet["message"]["serviceTier"] = json!("default");
-        fs::write(&path, lines(&[
-            json!({"type":"title","title":"never kept"}),
-            json!({"type":"session","version":3,"id":OMP_ID,"cwd":dir.path()}),
-            json!({"type":"model_change","model":"anthropic/claude-opus-5-5"}),
-            json!({"type":"thinking_level_change","thinkingLevel":"high","configured":null}),
-            omp_response("toolUse", json!({"input":10,"output":20,"cacheRead":100,"cacheWrite":5,
-                "totalTokens":135,"reasoningTokens":4,"cost":{"total":0.25}})),
-            json!({"type":"message","message":{"role":"toolResult","content":[]}}),
-            json!({"type":"model_usage","role":"memory","model":"gpt-5.6-sol",
-                "usage":{"input":3,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"total":0.01}}}),
-            quiet,
-            // An aborted response is spent, but leaves the context as it was.
-            omp_response("aborted", json!({"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2})),
-        ])).unwrap();
-        let (info, _) = read("omp", OMP_ID, Some(&path)).unwrap();
-        assert_eq!(
-            info.model,
-            Some(Model {
-                id: "claude-opus-5-5".into(),
-                name: "Opus 5.5".into(),
-                provider: Some("anthropic".into()),
-                provider_name: Some("Claude".into()),
-                effort: Some("high".into()),
-                detail: Some("priority tier".into()),
-            })
-        );
-        assert_eq!(
-            info.context,
-            Some(ContextUse {
-                used: 300,
-                window: None
-            })
-        );
-        let session = info.session.unwrap();
-        assert_eq!(
-            (
-                session.input,
-                session.output,
-                session.cache_read,
-                session.cache_write,
-                session.reasoning,
-                session.responses
-            ),
-            (16, 26, 400, 5, Some(4), 3)
-        );
-        assert!((session.cost_usd.unwrap() - 0.76).abs() < 1e-9);
-        assert!(info.limits.is_empty() && info.plan.is_none());
-
-        // OMP's own context count wins; a model change is the model from then on.
-        append(
-            &path,
-            &[
-                omp_response(
-                    "stop",
-                    json!({"input":1,"output":1,"cacheRead":0,"cacheWrite":0,
-                "totalTokens":2,"contextTokens":42}),
-                ),
-                json!({"type":"model_change","model":"openai-codex/gpt-6-astra"}),
-            ],
-        );
-        let (info, _) = read("omp", OMP_ID, Some(&path)).unwrap();
-        let model = info.model.unwrap();
-        assert_eq!(
-            (
-                model.id.as_str(),
-                model.provider.as_deref(),
-                model.effort.as_deref(),
-                model.detail
-            ),
-            ("gpt-6-astra", Some("openai-codex"), Some("high"), None)
-        );
-        assert_eq!(info.context.unwrap().used, 42);
-        assert_eq!(info.session.unwrap().responses, 4);
     }
 
     #[test]

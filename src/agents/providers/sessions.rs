@@ -87,7 +87,6 @@ pub(crate) mod tests {
     ) -> Result<Option<(PathBuf, String)>> {
         vendetta_harness::served::find_session(registry::plugin(provider), roots, id)
     }
-    use std::fs::File;
 
     pub(crate) const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 
@@ -306,31 +305,5 @@ pub(crate) mod tests {
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();
         assert!(resume_arguments(&entry).is_err());
-    }
-
-    #[test]
-    fn session_header_requires_a_complete_record_on_the_opened_file() {
-        let dir = crate::test_support::tempdir().unwrap();
-        let path = dir.path().join("original.jsonl");
-        let exact = serde_json::json!({"type":"session","id":"exact","cwd":dir.path()});
-        fs::write(&path, exact.to_string()).unwrap();
-        assert!(session_metadata(&path, "omp", "exact").is_none());
-        fs::write(&path, format!("{exact}\n")).unwrap();
-        let mut opened = File::open(&path).unwrap();
-        let replacement = dir.path().join("replacement.jsonl");
-        fs::write(
-            &replacement,
-            format!(
-                "{}\n",
-                serde_json::json!({"type":"session","id":"other","cwd":dir.path()})
-            ),
-        )
-        .unwrap();
-        fs::rename(replacement, &path).unwrap();
-        assert_eq!(
-            vendetta_harness::session_metadata_file(registry::plugin("omp"), &mut opened, "exact"),
-            Some(("exact".into(), dir.path().to_string_lossy().into_owned()))
-        );
-        assert!(session_metadata(&path, "omp", "exact").is_none());
     }
 }
