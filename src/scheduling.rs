@@ -526,13 +526,22 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
     Ok(())
 }
 
-/// In the worker, which knows every harness a plugin declares, a schedule
-/// names one it knows; elsewhere any harness id stands, and a run of one
-/// that is off says so.
+/// In the worker, which knows every harness a plugin declares or is enabled
+/// to declare, a schedule names one it knows; elsewhere any harness id
+/// stands, and a run of one that is off says so.
 fn known_harness(schedule: &Schedule) -> Result<()> {
+    if !crate::people::capabilities::in_worker()
+        || crate::agents::providers::registry::get(&schedule.provider).is_some()
+    {
+        return Ok(());
+    }
+    // An enabled harness plugin is known before its declaration arrives,
+    // as `[harnesses]` takes it.
+    let plugin = format!("harness-{}", schedule.provider);
+    let enabled = crate::config::load_current()
+        .is_ok_and(|config| crate::plugins::harness_plugin_names(&config).contains(&plugin));
     ensure!(
-        !crate::people::capabilities::in_worker()
-            || crate::agents::providers::registry::get(&schedule.provider).is_some(),
+        enabled,
         "Unsupported provider: no harness {} is known",
         schedule.provider
     );
