@@ -230,13 +230,58 @@ fn settings() -> &'static Settings {
 /// The provider flags that start a launch on `choice`'s model and effort.
 /// They are part of the launch a restore repeats.
 pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
-    registry::plugin(provider).launch_arguments(choice.model.as_deref(), choice.effort.as_deref())
+    let harness = registry::get(provider.as_str())
+        .filter(|harness| harness.capabilities.launchable)
+        .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))?;
+    let mut arguments = Vec::new();
+    if let Some(model) = &choice.model {
+        anyhow::ensure!(
+            valid_model(model),
+            "model must be one word of at most 256 bytes, not starting with -"
+        );
+        arguments.push(format!("--model={model}"));
+    }
+    if let Some(effort) = &choice.effort {
+        let efforts = &harness.declaration.efforts;
+        anyhow::ensure!(!efforts.is_empty(), "{provider} takes no effort at launch");
+        anyhow::ensure!(
+            efforts.contains(effort),
+            "{provider}'s effort is one of {}",
+            efforts.join(", ")
+        );
+        arguments.extend(harness.plugin.effort_argument(effort));
+    }
+    Ok(arguments)
 }
 
 /// The provider's own commands that move a running agent to `choice`'s
 /// model, then its effort, as typed; checked as a launch's are.
 pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
-    registry::plugin(provider).live_commands(choice.model.as_deref(), choice.effort.as_deref())
+    anyhow::ensure!(
+        crate::agents::providers::capabilities(provider.as_str()).changes_model_live,
+        "{provider} cannot change a running agent's model or effort"
+    );
+    anyhow::ensure!(
+        choice.model.is_some() || choice.effort.is_some(),
+        "Give a model, an effort, or both"
+    );
+    // The launch's checks, so a live change takes what a launch takes.
+    arguments(provider, choice)?;
+    let plugin = registry::plugin(provider);
+    let mut commands = Vec::new();
+    commands.extend(
+        choice
+            .model
+            .as_deref()
+            .map(|model| plugin.model_command(model)),
+    );
+    commands.extend(
+        choice
+            .effort
+            .as_deref()
+            .map(|effort| format!("/effort {effort}")),
+    );
+    Ok(commands)
 }
 
 /// What an agent its manager creates runs with, each part on its own: what
