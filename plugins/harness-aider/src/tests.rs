@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::{fs, os::unix::fs::PermissionsExt};
 use vendetta_provider::conformance;
 
 fn status(event: &str, value: &Value) -> (State, String, Activity) {
@@ -113,17 +114,21 @@ fn it_becomes_writable_only_at_an_explicit_normal_prompt() {
 #[test]
 fn install_writes_the_executable_launcher_once() {
     let home = tempfile::tempdir().unwrap();
-    let executable = Path::new("/unused/vendetta-harness-aider");
-    install_in(home.path(), executable).unwrap();
-    let launcher = home.path().join(".local/bin/vendetta-aider");
+    let install = || {
+        let executable = Path::new("/unused/vendetta-harness-aider");
+        vendetta_provider::install::install("Aider", None, Some(launcher(home.path())), executable)
+            .unwrap()
+    };
+    install();
+    let path = home.path().join(".local/bin/vendetta-aider");
     assert_eq!(
-        fs::read_to_string(&launcher).unwrap(),
+        fs::read_to_string(&path).unwrap(),
         include_str!("../integrations/vendetta-aider")
     );
     assert_eq!(
-        fs::metadata(&launcher).unwrap().permissions().mode() & 0o777,
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o755
     );
-    install_in(home.path(), executable).unwrap();
-    assert_eq!(fs::read_dir(launcher.parent().unwrap()).unwrap().count(), 1);
+    install();
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
 }

@@ -3,17 +3,13 @@
 
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use vendetta_harness::detect::{self, Entry};
 use vendetta_protocol::{
     Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Runtime, Script, State,
     history::Activity,
 };
-use vendetta_provider::{Extension, ExtensionFile, HookStatus, ProviderPlugin, install, owned};
+use vendetta_provider::{Extension, ExtensionFile, HookStatus, ProviderPlugin, owned};
 
 /// The launcher Aider runs under to be observed.
 const LAUNCHER: &str = "vendetta-aider";
@@ -59,9 +55,6 @@ impl ProviderPlugin for Aider {
     /// beside itself or `PATH`.
     fn extension(&self) -> Result<Option<Extension>> {
         Ok(Some(launcher(&home()?)))
-    }
-    fn install(&self, executable: &Path) -> Result<()> {
-        install_in(&home()?, executable)
     }
     fn hook_status(&self, event: &str, value: &Value) -> Option<HookStatus> {
         let (state, detail, activity) = match event {
@@ -118,16 +111,8 @@ fn launcher(home: &Path) -> Extension {
         files: vec![ExtensionFile {
             path: home.join(".local/bin").join(LAUNCHER),
             contents: include_str!("../integrations/vendetta-aider"),
+            mode: 0o755,
         }],
         next: "Run vendetta-aider instead of aider to have Vendetta observe it.",
     }
-}
-
-/// Installs the launcher under `home`, executable.
-fn install_in(home: &Path, executable: &Path) -> Result<()> {
-    let extension = launcher(home);
-    let path = extension.files[0].path.clone();
-    install::install("Aider", None, Some(extension), executable)?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("Make {} executable", path.display()))
 }
