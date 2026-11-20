@@ -30,7 +30,6 @@ const CALL_LIMIT: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(60);
 const MAX_TITLES: usize = 512;
 const MAX_WATCHED: usize = 256;
-const MAX_COMMANDS: usize = 512;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(

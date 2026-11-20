@@ -4484,6 +4484,7 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "vendetta-harness",
  "vendetta-protocol",
 ]
 

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::Path;
 use vendetta_provider::{
     UsageRecords,
-    usage::{self as info, ContextUse, Credits, Info, Limit, Model, Tokens},
+    usage::{self as info, ContextUse, Credits, Info, Limit, Tokens},
 };
 
 /// Codex's default limit, the one with no model or feature of its own.
@@ -79,8 +79,7 @@ impl UsageRecords for Usage {
 
     fn info(&self, complete: bool, _: &Path) -> Info {
         let model = self.model.as_deref().map(|id| {
-            let mut model = Model::new(id);
-            model.served_by(self.provider.clone());
+            let mut model = info::model(id, self.provider.clone());
             model.effort = self.effort.clone();
             let mut detail = Vec::new();
             match self.summary.as_deref() {

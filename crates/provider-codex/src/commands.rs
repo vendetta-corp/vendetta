@@ -174,7 +174,7 @@ pub(crate) fn list() -> Vec<Command> {
             name: entry.name.into(),
             description: entry.description.into(),
             hint: entry.hint.map(str::to_owned),
-            source: "builtin",
+            source: "builtin".into(),
         })
         .collect()
 }

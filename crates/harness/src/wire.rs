@@ -216,6 +216,8 @@ pub struct Model {
     pub name: String,
     /// Who serves the model, when the harness serves several.
     pub provider: Option<String>,
+    /// That vendor as people write it, which apps show for the model.
+    pub provider_name: Option<String>,
     pub effort: Option<String>,
     pub detail: Option<String>,
 }
@@ -364,7 +366,8 @@ pub struct Command {
     /// Exactly what follows the `/`.
     pub name: String,
     pub description: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The argument hint, when the harness has one.
+    #[serde(default)]
     pub hint: Option<String>,
     /// `builtin`, `user`, `project`, `plugin`, `skill`, `mcp`, `extension`, or `prompt`.
     pub source: String,
@@ -378,4 +381,33 @@ pub struct Reported {
     #[serde(default)]
     pub description: String,
     pub source: String,
+}
+
+/// The most commands one list carries.
+pub const MAX_COMMANDS: usize = 512;
+pub const MAX_NAME_BYTES: usize = 128;
+pub const MAX_DESCRIPTION_CHARS: usize = 240;
+
+impl Reported {
+    /// A bounded name the bridge can run.
+    pub fn validate(list: &[Self]) -> anyhow::Result<()> {
+        anyhow::ensure!(list.len() <= MAX_COMMANDS, "Too many native commands");
+        for command in list {
+            anyhow::ensure!(
+                valid_name(&command.name)
+                    && command.description.chars().count() <= MAX_DESCRIPTION_CHARS + 1
+                    && command.source.len() <= 32,
+                "Invalid native command"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A command name typed after `/` as one word.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_BYTES
+        && !name.starts_with('/')
+        && !name.chars().any(|c| c.is_whitespace() || c.is_control())
 }

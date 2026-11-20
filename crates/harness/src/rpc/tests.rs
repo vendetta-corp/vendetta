@@ -124,6 +124,7 @@ impl Harness for Echo {
                     id: "m".into(),
                     name: "M".into(),
                     provider: None,
+                    provider_name: None,
                     effort: Some("high".into()),
                     detail: None,
                 }),

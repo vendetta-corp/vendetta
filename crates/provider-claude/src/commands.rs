@@ -26,7 +26,7 @@ fn builtin(entry: &Builtin) -> Command {
         name: entry.name.into(),
         description: entry.description.into(),
         hint: entry.hint.map(str::to_owned),
-        source: "builtin",
+        source: "builtin".into(),
     }
 }
 
@@ -292,7 +292,7 @@ pub(crate) fn list(
                 name: entry.name,
                 description: entry.description,
                 hint,
-                source,
+                source: source.into(),
             })
         })
         .collect();
@@ -330,7 +330,7 @@ impl Found {
             name: self.name,
             description: self.description,
             hint: self.hint,
-            source: self.source,
+            source: self.source.into(),
         }
     }
 }
@@ -818,7 +818,7 @@ mod tests {
         assert!(live);
         let summary: Vec<_> = commands
             .iter()
-            .map(|c| (c.name.as_str(), c.hint.as_deref(), c.source))
+            .map(|c| (c.name.as_str(), c.hint.as_deref(), c.source.as_str()))
             .collect();
         assert_eq!(
             summary,

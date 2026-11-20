@@ -8,7 +8,7 @@ use std::{
 };
 use vendetta_provider::{
     UsageRecords,
-    usage::{self as info, ContextUse, Info, Limit, Model, Tokens},
+    usage::{self as info, ContextUse, Info, Limit, Tokens},
 };
 
 /// The beta that gave older models a million-token window.
@@ -112,7 +112,7 @@ impl UsageRecords for Usage {
             None => id.and_then(|id| catalog.iter().find(|entry| entry.id == id)),
         };
         let model = id.map(|id| {
-            let mut model = Model::new(id);
+            let mut model = info::model(id, None);
             if let Some(name) = listed
                 .and_then(|entry| entry.name.clone())
                 .or_else(|| self.switched.clone())
