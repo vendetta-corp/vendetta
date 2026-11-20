@@ -119,9 +119,11 @@ pub(crate) fn configure(directory: &Path, plugins: &[String]) {
     registry.plugins = plugins.to_vec();
     if registry.directory.is_none() {
         registry.directory = Some(directory.to_owned());
-        for (id, entry) in load(directory, plugins) {
-            registry.entries.insert(id, entry);
+        let (entries, dropped) = load(directory, plugins);
+        for id in dropped {
+            forget_file(directory, &id);
         }
+        registry.entries = entries;
     }
     let before = registry.entries.len();
     let gone: Vec<ProviderId> = registry
@@ -141,9 +143,22 @@ pub(crate) fn configure(directory: &Path, plugins: &[String]) {
     }
 }
 
-/// The kept harnesses whose plugin is in `plugins`; a file of any other, or
-/// one that conflicts with a harness kept before it, is removed.
-fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
+/// Outside the worker, as `vendetta snapshot`: identifies the agents of the
+/// harnesses kept for `plugins`, changing no file.
+pub(crate) fn identify_kept(directory: &Path, plugins: &[String]) {
+    let (entries, _) = load(directory, plugins);
+    identify(&Registry {
+        entries,
+        directory: None,
+        plugins: plugins.to_vec(),
+    });
+}
+
+/// The kept harnesses whose plugin is in `plugins`, and the ids whose file
+/// goes: one of any other plugin, or that conflicts with a harness kept
+/// before it.
+fn load(directory: &Path, plugins: &[String]) -> (BTreeMap<ProviderId, Entry>, Vec<ProviderId>) {
+    let mut dropped = Vec::new();
     let mut found: Vec<(usize, ProviderId, Kept)> = Vec::new();
     for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
         let path = entry.path();
@@ -162,7 +177,7 @@ fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
             .filter(|kept| kept.v == FILE_VERSION && kept.declaration.id == id);
         match kept.and_then(|kept| Some((plugins.iter().position(|p| *p == kept.plugin)?, kept))) {
             Some((rank, kept)) => found.push((rank, id, kept)),
-            None => forget_file(directory, &id),
+            None => dropped.push(id),
         }
     }
     found.sort_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
@@ -175,7 +190,7 @@ fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
         });
         if let Some(conflict) = conflict {
             eprintln!("Kept harness {id} dropped: {conflict}");
-            forget_file(directory, &id);
+            dropped.push(id);
             continue;
         }
         entries.insert(
@@ -188,7 +203,7 @@ fn load(directory: &Path, plugins: &[String]) -> BTreeMap<ProviderId, Entry> {
             },
         );
     }
-    entries
+    (entries, dropped)
 }
 
 fn file(directory: &Path, id: &ProviderId) -> PathBuf {
