@@ -56,7 +56,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         serde_json::to_vec(&record).unwrap(),
     )
     .unwrap();
-    let loaded = load_from(dir.path());
+    let (loaded, _) = load_from(dir.path());
     let records = &loaded[&record.pid];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state, State::Unknown);
@@ -94,7 +94,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
     fs::write(&dead_path, serde_json::to_vec(&dead).unwrap()).unwrap();
     let unknown = dir.path().join("unknown.json");
     fs::write(&unknown, b"{}").unwrap();
-    let hooks = load_from(dir.path());
+    let (hooks, _) = load_from(dir.path());
     assert_eq!(hooks[&std::process::id()][0].session_id, "fixture");
     assert!(!hooks.contains_key(&u32::MAX));
     assert!(!dead_path.exists());
@@ -331,7 +331,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     let mut seen = std::collections::HashSet::new();
     let listed = |paths: Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {
         let found = crate::listing::complete(paths, seen, |_: &std::path::Path| true);
-        load_paths(found.into_iter().map(|(path, _)| path))
+        load_paths(found.into_iter().map(|(path, _)| path)).0
     };
     assert_eq!(
         listed(vec![native.clone()], &mut seen)[&pid][0].session_id,
@@ -344,4 +344,43 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     let missed = listed(Vec::new(), &mut seen);
     assert_eq!(missed[&pid].len(), 1);
     assert_eq!(missed[&pid][0].session_id, "native-session");
+}
+
+#[test]
+fn the_history_gets_each_hook_record_once_and_each_later_change() {
+    let record = |session: &str, updated_ms: i64| HookRecord {
+        provider: "gemini".into(),
+        pid: 7,
+        process_start: "8".into(),
+        session_id: session.into(),
+        state: State::Running,
+        activity: Some(Activity::Working),
+        question_pending: Some(false),
+        detail: "Working".into(),
+        updated_ms,
+        heartbeat_ms: 0,
+        stale: false,
+    };
+    let mut journaled = HashMap::new();
+    let sessions = |records: Vec<HookRecord>| -> Vec<(String, i64)> {
+        records
+            .into_iter()
+            .map(|record| (record.session_id, record.updated_ms))
+            .collect()
+    };
+    assert_eq!(
+        sessions(unjournaled(
+            &mut journaled,
+            vec![record("a", 1), record("b", 1)]
+        )),
+        [("a".into(), 1), ("b".into(), 1)]
+    );
+    assert!(unjournaled(&mut journaled, vec![record("a", 1), record("b", 1)]).is_empty());
+    assert_eq!(
+        sessions(unjournaled(
+            &mut journaled,
+            vec![record("a", 2), record("b", 1)]
+        )),
+        [("a".into(), 2)]
+    );
 }
