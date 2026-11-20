@@ -114,7 +114,7 @@ struct ChatView: View {
     /// `provider: false` where the provider shows as its icon instead.
     private func runsIn(_ info: Topic, provider named: Bool = true) -> [String?] {
         let provider = named ? model.history.first { $0.topic == info.id }?.provider : nil
-        return [info.group == nil ? nil : model.state.projectName(info), provider.map(model.harnesses.name)]
+        return [info.group == nil ? nil : model.state.projectName(info), provider.map(model.harnessName)]
     }
 
     /// Below the chat's name: its state, where it runs, team tags, machine,
