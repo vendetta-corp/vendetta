@@ -55,6 +55,12 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "tests/map.tom
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
+# The worker's tests again with every built-in harness answering over a socket of its
+# own, as a harness plugin's does (docs/dev/agents.md, harness_link).
+[[test]]
+run = "cargo test --locked --features harness-loopback --bin vendetta"
+paths = ["src/agents/harness_link.rs", "src/agents/transcripts*", "src/agents/transcripts/**", "src/agents/providers/**", "src/agents/prompts.rs", "src/chooser/history.rs", "src/chooser/history/**", "src/chooser/titles.rs", "src/control/methods/conversation.rs", "src/scheduling/dispatch.rs", "crates/provider/src/served/**", "crates/harness/src/**", "Cargo.toml"]
+
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
 paths = ["integrations/omp.ts", "integrations/opencode.ts", "integrations/.vendetta/**", "tests/*.test.ts", "package.json", "bun.lock"]
