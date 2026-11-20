@@ -703,79 +703,166 @@ struct RowMark: View {
     }
 }
 
-// MARK: - Dock
+// MARK: - Floating menu
 
-/// One place the dock goes.
+/// One thing a screen's floating menu offers: a place or an action.
 struct DockItem: Identifiable, Hashable {
     var id: String
     var symbol: String
     var label: String
-    /// The button's accessibility identifier, where a screen keeps an older one; else `dock-<id>`.
+    /// The button's accessibility identifier, where a screen keeps an older one; else `menu-<id>`.
     var identifier: String? = nil
-    /// A count beside its icon, such as agents needing the owner; 0 shows none.
+    /// A count beside it, such as agents needing the owner; 0 shows none.
     var badge = 0
+    /// The count is only how many, not something asking: grey, not amber.
+    var plainBadge = false
 }
 
-/// The floating bottom dock: one flat capsule of icons, the current one on a
-/// lighter pill, and an action in its own circle beside it. No glass, no shadow.
-struct QuietDock: View {
-    var items: [DockItem]
-    var selected: String?
-    var select: (DockItem) -> Void
-    var action: DockItem? = nil
-    var perform: () -> Void = {}
-    @ScaledMetric(relativeTo: .body) private var height = Quiet.Metrics.dockHeight
+/// A count: amber where it asks for the owner, grey where it only counts.
+struct DockBadge: View {
+    var count: Int
+    var plain = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 0) {
-                ForEach(items) { item in
-                    Button { select(item) } label: {
-                        icon(item.symbol)
-                            .overlay(alignment: .topTrailing) {
-                                if item.badge > 0 {
-                                    Text("\(item.badge)")
-                                        .font(Quiet.Fonts.count.weight(.semibold)).monospacedDigit()
-                                        .foregroundStyle(Quiet.paper)
-                                        .padding(.horizontal, 4)
-                                        .frame(minWidth: 16, minHeight: 16)
-                                        .background(Quiet.ask, in: Capsule())
-                                        .offset(x: 10, y: -6)
-                                        .contentTransition(.numericText())
-                                        .animation(.dashboardMove, value: item.badge)
+        Text("\(count)")
+            .font(Quiet.Fonts.count.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(plain ? Quiet.ink2 : Quiet.paper)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(plain ? Quiet.paper3 : Quiet.ask, in: Capsule())
+            .contentTransition(.numericText())
+            .animation(.dashboardMove, value: count)
+    }
+}
+
+/// A screen's options behind one round button at the bottom trailing corner:
+/// pressed, they come out above it, each with its icon and name, the first
+/// nearest the button; a tap outside or on the button again puts them away.
+/// Closed, the button carries what the options count for the owner. The
+/// screen keeps room at its bottom for the button.
+struct FloatingMenu: ViewModifier {
+    var items: [DockItem]
+    /// The option that is the screen being shown, on a lighter ground.
+    var selected: String? = nil
+    /// Hidden while something else takes the bottom, such as choosing chats.
+    var shown = true
+    /// The button's accessibility identifier, one per screen, since a pushed screen's sits over the home screen's.
+    var identifier = "menu"
+    var select: (DockItem) -> Void
+    @State private var open = false
+    @ScaledMetric(relativeTo: .body) private var height = Quiet.Metrics.dockHeight
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if shown { Color.clear.frame(height: height + 6).allowsHitTesting(false) }
+            }
+            .overlay {
+                if shown && !items.isEmpty {
+                    ZStack(alignment: .bottomTrailing) {
+                        if open {
+                            Color.black.opacity(0.2)
+                                .ignoresSafeArea()
+                                .contentShape(Rectangle())
+                                .onTapGesture { toggle(false) }
+                                .accessibilityLabel("Close the menu")
+                                .accessibilityAddTraits(.isButton)
+                                .transition(.opacity)
+                        }
+                        VStack(alignment: .trailing, spacing: 10) {
+                            if open {
+                                ViewThatFits(in: .vertical) {
+                                    options
+                                    ScrollView { options }.scrollBounceBehavior(.basedOnSize).fixedSize(horizontal: true, vertical: false)
                                 }
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: height - 8)
-                            .background(item.id == selected ? Quiet.paper3 : Color.clear, in: Capsule())
-                            .contentShape(Capsule())
+                            button
+                        }
+                        .padding(.trailing, Quiet.Metrics.gutter)
+                        .padding(.bottom, 6)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(item.label)
-                    .accessibilityValue(item.badge > 0 ? "\(item.badge)" : "")
-                    .accessibilityIdentifier(item.identifier ?? "dock-\(item.id)")
-                    .accessibilityAddTraits(item.id == selected ? .isSelected : [])
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
             }
-            .padding(4)
-            .frame(height: height)
-            .background(Quiet.paper2, in: Capsule())
-            if let action {
-                Button(action: perform) {
-                    icon(action.symbol)
-                        .frame(width: height, height: height)
-                        .background(Quiet.paper2, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(action.label)
-                .accessibilityIdentifier(action.identifier ?? "dock-\(action.id)")
-            }
-        }
-        .padding(.horizontal, Quiet.Metrics.gutter)
+            .onChange(of: shown) { _, now in if !now { open = false } }
+            .onDisappear { open = false }
     }
 
-    private func icon(_ symbol: String) -> some View {
+    private var options: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            ForEach(items.reversed()) { item in option(item) }
+        }
+        .padding(.top, 8)
+    }
+
+    private func option(_ item: DockItem) -> some View {
+        Button {
+            Haptics.select()
+            toggle(false)
+            select(item)
+        } label: {
+            HStack(spacing: 10) {
+                if item.badge > 0 { DockBadge(count: item.badge, plain: item.plainBadge) }
+                Text(item.label)
+                    .font(Quiet.Fonts.rowTitle)
+                    .foregroundStyle(Quiet.ink)
+                    .lineLimit(1)
+                QuietDockIcon(symbol: item.symbol).frame(width: 28)
+            }
+            .padding(.leading, 18)
+            .padding(.trailing, 13)
+            .frame(minHeight: height - 8)
+            .background(item.id == selected ? Quiet.paper3 : Quiet.paper2, in: Capsule())
+            .overlay(Capsule().stroke(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(item.badge > 0 ? "\(item.badge)" : "")
+        .accessibilityIdentifier(item.identifier ?? "menu-\(item.id)")
+        .accessibilityAddTraits(item.id == selected ? .isSelected : [])
+    }
+
+    private var button: some View {
+        // Closed, the counts that ask for the owner, else the plain ones.
+        let asking = items.filter { !$0.plainBadge }.map(\.badge).reduce(0, +)
+        let counted = items.filter(\.plainBadge).map(\.badge).reduce(0, +)
+        return Button {
+            Haptics.select()
+            toggle(!open)
+        } label: {
+            QuietDockIcon(symbol: "plus")
+                .rotationEffect(.degrees(open ? 45 : 0))
+                .frame(width: height, height: height)
+                .background(open ? Quiet.paper3 : Quiet.paper2, in: Circle())
+                .overlay(Circle().stroke(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+                .overlay(alignment: .topTrailing) {
+                    if !open && asking > 0 {
+                        DockBadge(count: asking).offset(x: 2, y: -2)
+                    } else if !open && counted > 0 {
+                        DockBadge(count: counted, plain: true).offset(x: 2, y: -2)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(open ? "Close the menu" : "Menu")
+        .accessibilityValue(!open && asking > 0 ? "\(asking)" : "")
+        .accessibilityIdentifier(identifier)
+        .accessibilityAddTraits(open ? .isSelected : [])
+    }
+
+    private func toggle(_ to: Bool) {
+        withAnimation(.quietMotion) { open = to }
+    }
+}
+
+/// An icon in the floating menu, the size every bar button draws.
+struct QuietDockIcon: View {
+    var symbol: String
+
+    var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 19, weight: .medium))
             .foregroundStyle(Quiet.ink)

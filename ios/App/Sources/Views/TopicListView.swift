@@ -46,6 +46,14 @@ struct TopicListView: View {
     static let projectLimitKey = "projectLimit"
     static let projectLimits = [1, 2, 3, 5, 8, 10, 15, 20, 0]
 
+    /// A new agent and the places, from the button at the bottom trailing corner.
+    private var menu: FloatingMenu {
+        let selected: String? = model.simple || tab == .chats ? "chats" : nil
+        return FloatingMenu(items: HomePlaces.items(model), selected: selected, shown: !selecting) { item in
+            HomePlaces.open(item, model: model, tab: $tab) { newAgent = .init() }
+        }
+    }
+
     struct NewAgentTarget: Identifiable {
         var project: String?
         /// A new manager, with these chats as its team.
@@ -58,7 +66,8 @@ struct TopicListView: View {
         var forTeam: Bool { manager && !members.isEmpty }
     }
 
-    var body: some View {
+    /// Chats or History, as the home screen shows them.
+    @ViewBuilder private var lists: some View {
         Group {
             // Simple has one home: chats by project, no History, no other layout.
             switch model.simple ? .chats : tab {
@@ -101,17 +110,21 @@ struct TopicListView: View {
             case .history: HistoryList(query: query, tab: $tab)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            // The dock floats over the list; choosing agents puts their actions in its place.
-            if !selecting {
-                HomeDock(tab: $tab) { newAgent = .init() }
-                    .transition(.opacity)
-            }
-        }
-        .modifier(
-            TopicListChrome(
-                query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
-                editPins: { editingPins = true }, newProject: { newContainer = true }))
+    }
+
+    /// The lists with the menu and the bar.
+    private var framed: some View {
+        lists
+            // The menu floats over the list; choosing agents puts their actions in its place.
+            .modifier(menu)
+            .modifier(
+                TopicListChrome(
+                    query: $query, scope: $scope, searchActive: $searchActive, tab: $tab, selecting: $selecting,
+                    editPins: { editingPins = true }, newProject: { newContainer = true }))
+    }
+
+    var body: some View {
+        framed
         .onChange(of: !searchActive && query.isEmpty) { _, left in
             // Cancelled: the next search starts on titles. Opening a chat keeps it.
             if left { scope = .initial }

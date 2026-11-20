@@ -7,7 +7,7 @@ kit's `ui_apply`/`ui_visible` in VendettaKit's `PluginUI.swift`): the header in 
 navigation bar (title, subtitle, search, trailing buttons; on a phone the search drawer
 and a Filter button with the bar in a sheet); `lanes` as columns from 900 points, else
 pages a swipe apart under tabs with counts, cards moving with matched geometry; `agent`
-as its card; `nav` in the home dock with its badge, and wide, the `home` page as the
+as its card; `nav` in the home screen's floating menu (`FloatingMenu` in `Quiet.swift`) with its badge, the menu's button showing the badges' total while closed, and wide, the `home` page as the
 detail when nothing is open; `chat_menu` in a chat's row and header menus. On a phone, a
 page without lanes leads with the header's subtitle and puts the header's buttons in the
 bar. `provider` is Connections' row (`ProviderViews.swift`), `toggle_row` a row with its
