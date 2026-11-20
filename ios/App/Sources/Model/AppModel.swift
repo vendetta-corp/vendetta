@@ -414,7 +414,7 @@ final class AppModel {
 
     @ObservationIgnored let blobs: BlobCache
     /// The harnesses' logos, as `ProviderIcon` draws them.
-    @ObservationIgnored let logos = HarnessLogos()
+    @ObservationIgnored private(set) var logos: HarnessLogos!
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
@@ -522,6 +522,7 @@ final class AppModel {
         keepVoiceNotesBounded()
         Staging.tidy()
         speaker.narrate = { [weak self] text, piece in await self?.narrate(text, piece: piece) ?? false }
+        logos = HarnessLogos(cache: blobs) { [weak self] in await self?.blobURL($0) }
         if let credentials = keychain.load() {
             server = credentials.server
             hasCredentials = true
@@ -855,7 +856,7 @@ final class AppModel {
                 KnownHarnesses.current = listed
                 launchOptions = launchOptions?.with(harnesses: harnesses)
             }
-            logos.load(harnesses, cache: blobs) { [weak self] in await self?.blobURL($0) }
+            logos.list(harnesses)
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.
