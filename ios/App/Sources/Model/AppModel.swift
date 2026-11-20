@@ -233,6 +233,8 @@ final class AppModel {
     /// What Mark as Read covers, by target, as menus ask while they draw:
     /// cleared whenever the chats or their groups change.
     @ObservationIgnored private var covers: [String: [String]] = [:]
+    /// History's coming reread after chats changed state, once for a burst.
+    @ObservationIgnored private var historyRereading: Task<Void, Never>?
     private(set) var link: LinkState = .idle
     private(set) var server: URL?
     private(set) var hasCredentials = false
@@ -625,11 +627,25 @@ final class AppModel {
         if !changes.topics.isEmpty || changes.groups { covers = [:] }
         if changed {
             let next = Listing(chat)
-            if next != listing { listing = next }
+            if next != listing {
+                if !history.isEmpty && next.historyMoved(since: listing) { historySoon() }
+                listing = next
+            }
         }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         // A pushed list replaces the one shown; a read sets it directly.
         if changes.projectFiles { projectFiles = chat.projectFiles }
+    }
+
+    /// Reads the history held again shortly, once for a burst of chat changes.
+    private func historySoon() {
+        guard historyRereading == nil else { return }
+        historyRereading = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self else { return }
+            historyRereading = nil
+            if link == .online { await refreshHistory() }
+        }
     }
 
     /// Renders the newest messages of the chats most likely opened next in the

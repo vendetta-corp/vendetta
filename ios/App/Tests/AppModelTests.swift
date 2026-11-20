@@ -390,6 +390,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.shown(docsEntry).kept)
     }
 
+    /// History orders and dates conversations by their activity, which the app
+    /// hears of only through chat events: a chat's change of state, such as a
+    /// turn's end, has the history held read again; a rename does not.
+    func testAChatsTurnEndingReadsHistoryAgain() async throws {
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        await model.refreshHistory()
+        let socket = try XCTUnwrap(MockSocket.live)
+        guard case .object(var running) = socket.snapshot()["topics"].array?.first(where: { $0["id"] == "t-running" }) else {
+            return XCTFail("no running chat")
+        }
+        let reads = MockSocket.historyReads
+        running["title"] = "Renamed"
+        socket.event(["type": "topic", "topic": .object(running)])
+        _ = await wait { model.listing.topics["t-running"]?.title == "Renamed" }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertEqual(MockSocket.historyReads, reads)
+        running["state"] = "idle"
+        socket.event(["type": "topic", "topic": .object(running)])
+        let reread = await wait(5) { MockSocket.historyReads > reads }
+        XCTAssertTrue(reread)
+    }
+
     /// Prompts the owner did not send arrive with their sender, are never the
     /// owner's to track, and start their own run.
     func testPromptsSomeoneElseSentCarryTheirSender() async throws {

@@ -225,6 +225,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     nonisolated(unsafe) static var names: [String: String] = [:]
     /// Chats whose agent the stop action ended.
     nonisolated(unsafe) static var stopped: Set<String> = []
+    /// How many times the app read `history`.
+    nonisolated(unsafe) static var historyReads = 0
     /// Conversations the owner keeps from auto-delete, by conversation key: the coach is.
     nonisolated(unsafe) static var kept: Set<String> = ["conv-coach"]
     /// How long ago each stopped conversation stopped; auto-delete removes one 72 hours after.
@@ -809,6 +811,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             var renamed: JSON?
             switch frame["action"].string {
             case "history":
+                Self.historyReads += 1
                 value = ["entries": .array(Self.history(now: now))]
             case "delete":
                 // As the server: by chat or by conversation key, refused as the worker refuses.
