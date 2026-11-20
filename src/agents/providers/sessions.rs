@@ -201,6 +201,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn strict_recovery_needs_the_exact_transcript_and_its_directory() {
+        let dir = crate::test_support::tempdir().unwrap();
+        let session = dir.path().join("strict session.jsonl");
+        let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
+        fs::write(&session, format!("{header}\n")).unwrap();
+        let mut entry = exited_entry(dir.path());
+        entry.provider = crate::agents::providers::registry::STRICT.into();
+        entry.session_file = session.to_string_lossy().into_owned();
+        // The transcript's directory, and its exact path, fill in what is missing.
+        entry.cwd.clear();
+        recover_metadata(&mut entry).unwrap();
+        assert_eq!(entry.cwd, dir.path().to_string_lossy());
+        assert_eq!(
+            Path::new(&entry.session_file),
+            fs::canonicalize(&session).unwrap()
+        );
+        // Another directory than the transcript's is refused, and kept.
+        entry.cwd = "/".into();
+        assert!(recover_metadata(&mut entry).is_err());
+        assert_eq!(entry.cwd, "/");
+        // A conversation whose transcript is gone is gone.
+        entry.cwd = dir.path().to_string_lossy().into_owned();
+        fs::remove_file(&session).unwrap();
+        assert!(recover_metadata(&mut entry).is_err());
+    }
+
+    #[test]
     fn recovery_reads_exact_omp_header_after_title_slot_not_messages() {
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal session.jsonl");

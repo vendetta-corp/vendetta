@@ -42,10 +42,61 @@ fn fixtures() -> Vec<&'static dyn Plugin> {
         "detect": {"names": ["bridged-agent"]},
     }))
     .unwrap();
-    vec![Box::leak(Box::new(Declared {
-        id: BRIDGED,
-        declaration,
-    }))]
+    vec![
+        Box::leak(Box::new(Declared {
+            id: BRIDGED,
+            declaration,
+        })),
+        &Strict,
+    ]
+}
+
+/// The harness the tests of what the worker does for a harness whose
+/// transcript header holds the directory a conversation resumes in reach:
+/// omp's transcripts, declared `transcript_cwd`; it takes a name at launch.
+#[cfg(test)]
+pub(crate) const STRICT: &str = "strict";
+
+#[cfg(test)]
+struct Strict;
+
+#[cfg(test)]
+impl Plugin for Strict {
+    fn id(&self) -> &'static str {
+        STRICT
+    }
+    fn declaration(&self) -> Declaration {
+        serde_json::from_value(serde_json::json!({
+            "id": STRICT,
+            "name": "Strict",
+            "icon": {"glyph": "S", "fallback": "Strict", "color": "#654321"},
+            "capabilities": ["launch", "transcripts", "transcript_cwd", "names_at_launch"],
+            "detect": {"names": ["strict-agent"]},
+        }))
+        .unwrap()
+    }
+    fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
+        vendetta_provider_omp::Omp.session_roots(home)
+    }
+    fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
+        vendetta_provider_omp::Omp.session_layout(id)
+    }
+    fn session_header(
+        &self,
+        reader: &mut dyn std::io::BufRead,
+        id: &str,
+    ) -> Option<(String, String)> {
+        vendetta_provider_omp::Omp.session_header(reader, id)
+    }
+    fn resume_arguments<'a>(
+        &self,
+        target: &vendetta_harness::ResumeTarget<'a>,
+    ) -> anyhow::Result<Vec<&'a str>> {
+        vendetta_provider_omp::Omp.resume_arguments(target)
+    }
+    fn name_arguments(&self, name: &str) -> Vec<String> {
+        vec!["--name".into(), name.into()]
+    }
 }
 
 /// A registered harness: its implementation and what it declared.
@@ -207,7 +258,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["omp", BRIDGED]);
+        assert_eq!(ids, ["omp", BRIDGED, STRICT]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -297,7 +348,7 @@ mod tests {
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["omp", BRIDGED, "gemini", "not-a-provider"]);
+        assert_eq!(ids, ["omp", BRIDGED, STRICT, "gemini", "not-a-provider"]);
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), "gemini");
@@ -311,9 +362,9 @@ mod tests {
         assert_eq!(other.plugin.id(), "not-a-provider");
         // The same declaration is the same harness; a changed one is new.
         let again = with_declared(vec![declaration("gemini", &["fixture-agent"])]);
-        assert!(std::ptr::eq(again[2], found));
+        assert!(std::ptr::eq(again[3], found));
         let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
-        assert!(!std::ptr::eq(changed[2], found));
+        assert!(!std::ptr::eq(changed[3], found));
         assert_eq!(with_declared(Vec::new()).len(), all().len());
     }
 

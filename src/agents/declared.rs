@@ -97,7 +97,7 @@ mod tests {
     fn every_built_in_logo_is_kept() {
         for (harness, variants) in registry::all().iter().zip(LOGOS.iter()) {
             let id = harness.id().as_str();
-            if id == registry::BRIDGED {
+            if [registry::BRIDGED, registry::STRICT].contains(&id) {
                 continue;
             }
             let (light, dark) = variants.as_ref().expect("a logo");
@@ -120,12 +120,13 @@ mod tests {
     fn listed_harnesses_carry_launchable_and_logo_hashes() {
         let listed = list();
         let ids: Vec<_> = listed.iter().map(|harness| harness.id.as_str()).collect();
-        assert_eq!(ids, ["omp", crate::agents::providers::registry::BRIDGED]);
+        use crate::agents::providers::registry::{BRIDGED, STRICT};
+        assert_eq!(ids, ["omp", BRIDGED, STRICT]);
         for harness in &listed {
             assert_eq!(harness.launchable, harness.has(Capability::Launch));
             assert!(harness.running);
-            if harness.id.as_str() == crate::agents::providers::registry::BRIDGED {
-                assert!(harness.icon.logo.is_none(), "the fixture declares none");
+            if [BRIDGED, STRICT].contains(&harness.id.as_str()) {
+                assert!(harness.icon.logo.is_none(), "the fixtures declare none");
                 continue;
             }
             let logo = harness.icon.logo.as_ref().expect("a logo");

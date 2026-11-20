@@ -45,7 +45,14 @@ fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
     use crate::agents::providers::registry::BRIDGED;
     assert!(name_arguments("codex", None).unwrap().is_empty());
     assert!(name_arguments("omp", Some("Gym refund")).is_err());
-    // What a harness makes of a good name is its own: its plugin's tests.
+    assert_eq!(
+        name_arguments(
+            crate::agents::providers::registry::STRICT,
+            Some("Gym refund")
+        )
+        .unwrap(),
+        ["--name", "Gym refund"]
+    );
     let long = "x".repeat(MAX_AGENT_NAME + 1);
     for bad in ["", " padded", "two\nlines", long.as_str()] {
         assert!(name_arguments(BRIDGED, Some(bad)).is_err(), "{bad:?}");
