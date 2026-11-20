@@ -3991,6 +3991,7 @@ dependencies = [
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "vendetta-harness",
+ "vendetta-harness-opencode",
  "vendetta-host",
  "vendetta-kit",
  "vendetta-media",
@@ -3999,7 +4000,6 @@ dependencies = [
  "vendetta-provider-claude",
  "vendetta-provider-codex",
  "vendetta-provider-omp",
- "vendetta-provider-opencode",
  "vendetta-schedule",
  "vendetta-secret-exec",
  "vendetta-tmux",
@@ -4310,6 +4310,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-harness-opencode"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "tempfile",
+ "vendetta-protocol",
+ "vendetta-provider",
+]
+
+[[package]]
 name = "vendetta-host"
 version = "0.1.0"
 dependencies = [
@@ -4548,15 +4558,6 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2",
- "vendetta-protocol",
- "vendetta-provider",
-]
-
-[[package]]
-name = "vendetta-provider-opencode"
-version = "0.1.0"
-dependencies = [
- "anyhow",
  "vendetta-protocol",
  "vendetta-provider",
 ]
