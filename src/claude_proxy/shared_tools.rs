@@ -134,16 +134,6 @@ fn reports() -> &'static Mutex<Option<Value>> {
     REPORT.get_or_init(Mutex::default)
 }
 
-/// A skill or server name as the plugin reports it.
-pub(super) fn valid_item_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && !name.starts_with('.')
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-}
-
 fn valid_item(item: &Value, kind: Kind) -> bool {
     let Some(fields) = item.as_object() else {
         return false;

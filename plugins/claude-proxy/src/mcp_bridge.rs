@@ -1,4 +1,5 @@
-//! `vendetta mcp-bridge SOCKET`: the MCP server Claude starts for a server
+//! `vendetta mcp-bridge SOCKET` (its code here, run by the `vendetta` binary
+//! every machine carries): the MCP server Claude starts for a server
 //! the admin shares. It relays JSON-RPC lines between Claude (stdio) and the
 //! admin's proxy (`SOCKET`), which runs the server as the admin.
 //!
@@ -55,6 +56,8 @@ struct Shared {
     state: Mutex<State>,
     changed: Condvar,
     out: Mutex<std::io::Stdout>,
+    /// The admin as this person's directory names them.
+    admin: String,
 }
 
 impl Shared {
@@ -269,9 +272,9 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
 fn start_failed(shared: &Shared, message: &Value) {
     let name = message["params"]["server"]
         .as_str()
-        .filter(|name| crate::claude_proxy::shared_tools::valid_item_name(name))
+        .filter(|name| crate::share::inventory::valid_name(name))
         .unwrap_or("This server");
-    let text = format!("{name} couldn't start on {}'s side", admin_name());
+    let text = format!("{name} couldn't start on {}'s side", shared.admin);
     let mut state = shared.state.lock().unwrap();
     state.start_failed = Some(text);
     state.gone = true;
@@ -279,26 +282,14 @@ fn start_failed(shared: &Shared, message: &Value) {
     shared.changed.notify_all();
 }
 
-/// The admin's name as this person's directory has it; inside a machine, or
-/// unknown, "the admin".
-fn admin_name() -> String {
-    crate::people::peers::identity::directory(&vendetta_protocol::state_directory(), None)
-        .ok()
-        .and_then(|directory| {
-            directory
-                .people
-                .into_iter()
-                .find(|person| person.admin)
-                .map(|person| person.display_name)
-        })
-        .unwrap_or_else(|| "the admin".into())
-}
-
-pub(crate) fn run(socket: &Path) -> Result<()> {
+/// Relays Claude's stdio to the shared server at `socket`; `admin` names
+/// the admin in what Claude is told when the server could not start.
+pub fn run(socket: &Path, admin: String) -> Result<()> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State::default()),
         changed: Condvar::new(),
         out: Mutex::new(std::io::stdout()),
+        admin,
     });
     {
         let (shared, socket) = (shared.clone(), socket.to_path_buf());
@@ -365,6 +356,7 @@ mod tests {
             state: Mutex::new(State::default()),
             changed: Condvar::new(),
             out: Mutex::new(std::io::stdout()),
+            admin: "the admin".into(),
         };
         answer_alone(
             &shared,

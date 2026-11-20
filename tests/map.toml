@@ -714,12 +714,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/shared_tools.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "src/claude_proxy/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 

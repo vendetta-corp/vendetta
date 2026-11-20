@@ -1,15 +1,16 @@
 //! The worker's half of the Claude proxy: which targets it serves (each of
 //! the admin's machines, and each person's machines once their link reports
-//! them or asks), and the status the plugin reports, read
-//! by the apps and `vendetta claude-proxy status`. Never a token: the plugin
-//! alone reads the admin's login.
+//! them or asks), and the status the plugin reports, read by
+//! `vendetta claude-proxy status`. Never a token: the plugin alone reads the
+//! admin's login.
 //!
 //! Beneath it, what the admin shares besides the login
 //! (plugins/claude-proxy/AGENTS.md): skills and MCP servers picked one by one
-//! (`shared_tools`), a person's or machine's side of them (`shared_reload`), and
-//! the MCP server a target's Claude starts for a shared server (`mcp_bridge`).
+//! (`shared_tools`), and a person's or machine's side of them (`shared_reload`).
+//! The MCP server a target's Claude starts for a shared server is the
+//! plugin's library (`vendetta_claude_proxy::mcp_bridge`), run by
+//! `vendetta mcp-bridge` since machines carry only `vendetta`.
 
-pub(crate) mod mcp_bridge;
 pub(crate) mod shared_reload;
 pub(crate) mod shared_tools;
 
@@ -20,6 +21,21 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
+
+/// The admin's name as this person's directory has it; inside a machine, or
+/// unknown, "the admin": what a shared server's bridge calls them.
+pub(crate) fn admin_name() -> String {
+    crate::people::peers::identity::directory(&vendetta_protocol::state_directory(), None)
+        .ok()
+        .and_then(|directory| {
+            directory
+                .people
+                .into_iter()
+                .find(|person| person.admin)
+                .map(|person| person.display_name)
+        })
+        .unwrap_or_else(|| "the admin".into())
+}
 
 /// Where a machine sees its target's folder.
 pub const MOUNT: &str = "/run/vendetta-claude";

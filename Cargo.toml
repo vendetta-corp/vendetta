@@ -53,6 +53,7 @@ license = "AGPL-3.0-only"
 harness-loopback = []
 
 [dependencies]
+vendetta-claude-proxy = { path = "plugins/claude-proxy" }
 anyhow.workspace = true
 base64.workspace = true
 chrono.workspace = true

@@ -1,6 +1,6 @@
 # Claude proxy, shared tools
 
-Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `src/claude_proxy/shared_reload.rs`, `src/claude_proxy/mcp_bridge.rs`).
+Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `src/claude_proxy/shared_reload.rs`, `plugins/claude-proxy/src/mcp_bridge.rs`).
 
 ## Files
 
@@ -11,7 +11,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.r
   `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
   plugin (`deliver.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
-  and `src/claude_proxy/mcp_bridge.rs` on the target's side). `src/claude_proxy/shared_reload.rs` is a person's (or machine's) side:
+  and `plugins/claude-proxy/src/mcp_bridge.rs` on the target's side, which `vendetta mcp-bridge` runs since machines carry only `vendetta`). `src/claude_proxy/shared_reload.rs` is a person's (or machine's) side:
   plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
 
 ## Behavior to preserve
