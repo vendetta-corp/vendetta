@@ -4,19 +4,18 @@
 import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
-import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { withDraft } from "../kit/forward";
-import { LAUNCHABLE_PROVIDERS } from "../kit/support";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
-import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, useMenu } from "./common";
+import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, providerName, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
-import { PROVIDER_NAMES, highlight } from "./TopicRow";
+import { highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
 
 const DRAFT = "newChatDraft";
@@ -37,6 +36,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   );
   const options = useApp((s) => s.launchOptions);
   const online = useApp((s) => s.link.kind === "online");
+  const harnesses = useApp((s) => s.harnesses);
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
   // The Master's chat as the list shows it: the most recently active of them, as an
@@ -90,7 +90,8 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const project = (picked !== undefined ? projects?.find((p) => launchKey(p) === picked) : undefined) ?? (projects ? defaultProject(projects, from) : undefined);
   const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
   const inMachine = !!project && machineOnly(project);
-  const chosenProvider = inMachine ? "claude" : provider;
+  // In a machine, the chosen harness when machines run it, else one they do.
+  const chosenProvider = inMachine ? (machineProvider(harnesses, provider, options?.default_provider) ?? "") : provider;
   const choices = providerChoices(options, chosenProvider);
   const managing = kind === "manager";
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
@@ -126,8 +127,8 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
     const where = { project: project.name, cwd: project.cwd, ...(project.group ? { group: project.group } : {}), ...(ephemeral ? { ephemeral: true } : {}) };
-    // Simple leaves the provider and its model and effort to the server, but for a machine's Claude.
-    const runs = simple ? { provider: inMachine ? "claude" : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
+    // Simple leaves the provider and its model and effort to the server, but in a machine.
+    const runs = simple ? { provider: inMachine ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
       managing && !simple
         ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: typed, team: teamArg(choices?.provider, teamPick) })
@@ -158,13 +159,13 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     setAttachments((a) => attachAll(a, prepared));
   };
 
-  const providerItems: MenuItem[] = (inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
-    label: p ? (PROVIDER_NAMES[p] ?? p) : defaultLabel(options?.default_provider ? (PROVIDER_NAMES[options.default_provider] ?? options.default_provider) : undefined),
+  const providerItems: MenuItem[] = (inMachine ? machineProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
+    label: p ? providerName(p) : defaultLabel(options?.default_provider ? providerName(options.default_provider) : undefined),
     icon: p ? <ProviderIcon provider={p} size={14} decorative /> : undefined,
     selected: chosenProvider === p,
     onSelect: () => changeProvider(p),
   }));
-  const providerLabel = chosenProvider ? (PROVIDER_NAMES[chosenProvider] ?? chosenProvider) : options?.default_provider ? (PROVIDER_NAMES[options.default_provider] ?? options.default_provider) : "Default";
+  const providerLabel = chosenProvider ? providerName(chosenProvider) : options?.default_provider ? providerName(options.default_provider) : "Default";
   const modelLabel = choice.model || "Default model";
   const effortLabel = choice.effort || "default effort";
 
@@ -204,7 +205,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
           >
             <Flame size={18} aria-hidden />
           </button>
-          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || MACHINE_PROVIDERS.includes(provider)} onPick={(p) => setPicked(launchKey(p))} onMake={() => setMaking(true)} simple={simple} />
+          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider)} onPick={(p) => setPicked(launchKey(p))} onMake={() => setMaking(true)} simple={simple} />
         </header>
         {ephemeral && (
           <p className="new-chat__note" role="status">
@@ -435,7 +436,7 @@ function ProjectPicker({ projects, chosen, runs, onPick, onMake, simple }: { pro
                 aria-selected={chosen === p}
                 className={cx("project-option", i === active && long && "is-active", chosen === p && "is-chosen")}
                 disabled={!runs(p)}
-                title={runs(p) ? undefined : "Its machine runs Claude only"}
+                title={runs(p) ? undefined : `Its machine runs ${machineOnlyWords(store.harnesses)}`}
                 onClick={() => pick(p)}
               >
                 <Folder size={16} aria-hidden />

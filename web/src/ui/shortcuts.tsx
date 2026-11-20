@@ -11,8 +11,7 @@ import { above, foldTeams } from "../kit/teams";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
-import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, Switch, cx } from "./common";
-import { PROVIDER_NAMES } from "./TopicRow";
+import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, Switch, cx, providerName } from "./common";
 import { isTextField, keyboardAtHand, mayFocusComposer } from "./viewport";
 
 // MARK: Actions
@@ -760,7 +759,7 @@ function Switcher({ onClose }: { onClose: () => void }) {
                 <span className="switcher__where small muted">
                   {provider && !simple && <ProviderIcon provider={provider} decorative />}
                   {c.topic.master ? "Master" : c.project ?? "Other"}
-                  {provider && !simple && <span className="visually-hidden">, {PROVIDER_NAMES[provider] ?? provider}</span>}
+                  {provider && !simple && <span className="visually-hidden">, {providerName(provider)}</span>}
                 </span>
               </span>
               <span className="switcher__state small">

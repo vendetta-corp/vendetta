@@ -1,6 +1,6 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
 import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
 import { stateLabel } from "../kit/models";
@@ -9,7 +9,7 @@ import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials } from "../kit/support";
 import { isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
-import { PROVIDER_LOGOS } from "./providerLogos";
+import { providerName } from "../kit/usage";
 import { type ReceivedShare, groupTitle } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { holdFor } from "./press";
@@ -845,46 +845,34 @@ export function ManagerMark({ topic, state, dim }: { topic: string; state?: Agen
   );
 }
 
-const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode", gemini: "Gemini", aider: "Aider" };
+/** A harness's declared name; an id no harness has as itself. */
+export { providerName };
 
-/** A provider's name, as the lists spelled it. */
-export function providerName(provider: string): string {
-  return PROVIDER_LABELS[provider] ?? provider;
+/** A harness's logo as an image: its dark variant on a dark page when it has one; none for an id no harness has or one without a logo. */
+function useHarnessLogo(provider: string): { light?: string; dark?: string } {
+  const logo = useApp((s) => s.harnesses.find((h) => h.id === provider)?.logo);
+  const light = useBlobUrl(logo?.svg).url;
+  const dark = useBlobUrl(logo?.svg_dark ?? undefined).url;
+  return { light, dark };
 }
 
-/** A provider as its own mark in its own colours (any other as a chip, in the text's colour); its name is the label. */
+/** A harness as its declared logo, drawn as an image from a blob URL; the generic agent icon for an id no harness has, one without a logo, or while it loads. Its name is the label. */
 export function ProviderIcon({ provider, size = 12, className, decorative }: { provider: string; size?: number; className?: string; decorative?: boolean }) {
-  const logo = PROVIDER_LOGOS[provider];
-  const gradient = useId();
+  // Read here so a new harness list renames it.
+  useApp((s) => s.harnesses);
+  const { light, dark } = useHarnessLogo(provider);
   const name = providerName(provider);
   // Beside its name, it is the name's picture alone.
   const named = decorative ? { "aria-hidden": true } : { role: "img", "aria-label": name, title: name };
   return (
-    <span className={cx("provider-icon", className)} {...named} data-provider={logo ? provider : undefined}>
-      {logo ? (
-        <svg width={size} height={size} viewBox={logo.viewBox} aria-hidden>
-          {logo.gradient && (
-            <defs>
-              <radialGradient id={gradient} cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform={logo.gradient.transform}>
-                {logo.gradient.stops.map(([offset, color]) => (
-                  <stop key={offset} offset={offset} stopColor={color} />
-                ))}
-              </radialGradient>
-            </defs>
-          )}
-          <g transform={logo.transform}>
-            {logo.paths.map((p, i) =>
-              p.fill === "gradient" ? (
-                <path key={i} d={p.d} fill={`url(#${gradient})`} fillRule={p.rule} fillOpacity={p.opacity} />
-              ) : (
-                // The page's mode picks the brand's light or dark colour (quiet.css).
-                <path key={i} d={p.d} className="provider-icon__fill" style={{ "--mark-l": p.fill, "--mark-d": p.dark ?? p.fill } as CSSProperties} fillRule={p.rule} fillOpacity={p.opacity} />
-              ),
-            )}
-          </g>
-        </svg>
+    <span className={cx("provider-icon", className)} {...named} data-provider={light ? provider : undefined}>
+      {light ? (
+        <>
+          <img src={light} width={size} height={size} alt="" draggable={false} className={cx("provider-icon__logo", dark && "is-light")} />
+          {dark && <img src={dark} width={size} height={size} alt="" draggable={false} className="provider-icon__logo is-dark" />}
+        </>
       ) : (
-        <Cpu size={size} strokeWidth={2} aria-hidden />
+        <Cpu size={size} strokeWidth={2} aria-hidden className="provider-icon__generic" />
       )}
     </span>
   );

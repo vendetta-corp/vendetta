@@ -244,23 +244,29 @@ test("a phone's attach menu offers the camera, as on iOS", async ({ page }) => {
   expect(await picked.element().getAttribute("capture")).toBe("environment");
 });
 
-test("each mark draws in its brand's colours, the dark variant on a dark page", async ({ page }) => {
+test("each harness draws its declared logo as an image, the dark variant on a dark page; an unknown one its id and the generic icon", async ({ page }) => {
   await open(page);
   await page.getByRole("radio", { name: "History" }).tap();
   const overview = page.locator(".sidebar");
-  const fills = async (name: string) => {
+  const shown = async (name: string) => {
     const mark = overview.getByRole("img", { name, exact: true }).first();
-    await expect(mark.locator("path").first(), name).toBeAttached();
-    return mark.locator("path").evaluateAll((paths) => paths.map((p) => getComputedStyle(p).fill));
+    const img = mark.locator("img:visible");
+    await expect(img, name).toHaveCount(1);
+    expect(await img.getAttribute("src"), name).toMatch(/^blob:/);
+    return (await img.getAttribute("class")) ?? "";
   };
-  // Claude's coral either way; OpenAI's mark white on a dark page, black on a light one; OMP's bars likewise.
-  expect((await fills("Claude"))[0]).toBe("rgb(217, 119, 87)");
-  expect(await fills("Codex")).toEqual(["rgb(255, 255, 255)"]);
-  expect((await fills("OMP")).slice(0, 2)).toEqual(["rgb(250, 250, 250)", "rgb(249, 115, 22)"]);
+  // A logo with a dark variant shows it on a dark page and the light one on a light page; one without shows its one logo on both.
+  expect(await shown("Codex")).toContain("is-dark");
+  expect(await shown("Claude")).not.toContain("is-");
   await page.emulateMedia({ colorScheme: "light" });
-  expect((await fills("Claude"))[0]).toBe("rgb(217, 119, 87)");
-  expect(await fills("Codex")).toEqual(["rgb(0, 0, 0)"]);
-  expect((await fills("OMP")).slice(0, 2)).toEqual(["rgb(13, 13, 13)", "rgb(249, 115, 22)"]);
+  expect(await shown("Codex")).toContain("is-light");
+  expect(await shown("Claude")).not.toContain("is-");
+  // A conversation of a harness the server no longer lists: its id, the generic icon.
+  const gone = overview.locator(".row", { hasText: "Old pricing experiment" }).getByRole("img", { name: "pi", exact: true });
+  await expect(gone).toBeVisible();
+  await expect(gone.locator("img")).toHaveCount(0);
+  await expect(gone.locator("svg.provider-icon__generic")).toHaveCount(1);
+  await expect(gone).not.toHaveAttribute("data-provider");
 });
 
 test("each provider shows as its own small mark, named for assistive technology", async ({ page }) => {
@@ -271,7 +277,7 @@ test("each provider shows as its own small mark, named for assistive technology"
     const mark = overview.getByRole("img", { name, exact: true }).first();
     await expect(mark, name).toBeVisible();
     await expect(mark, name).toHaveAttribute("data-provider", key);
-    const box = (await mark.locator("svg").boundingBox())!;
+    const box = (await mark.locator("img:visible").boundingBox())!;
     expect(box.width, name).toBeLessThanOrEqual(12);
     expect(box.height, name).toBeLessThanOrEqual(12);
   }

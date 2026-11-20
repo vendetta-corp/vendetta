@@ -40,8 +40,8 @@ export const historyEntries = (): J[] => {
     { id: "history-coach", provider: "claude", project: "peak-coach", title: "Personal coach", state: "exited", updated_ms: now - 26 * 3_600_000, conversation_key: "k-coach" },
     // Auto-delete removes it within the day.
     { id: "history-triage", provider: "codex", project: "vendetta", title: "Flaky test triage", state: "exited", updated_ms: now - 61.5 * 3_600_000, conversation_key: "k-triage" },
-    // Auto-delete skips its project.
-    { id: "history-old", provider: "codex", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
+    // Auto-delete skips its project. Its harness is one the server no longer lists.
+    { id: "history-old", provider: "pi", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
     // A project only history knows: none of its conversations has a chat.
     { id: "history-recipes", provider: "claude", project: "recipes", title: "Scale the bread recipe", state: "exited", updated_ms: now - 7 * 86_400_000, conversation_key: "k-recipes" },
   ];

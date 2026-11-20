@@ -13,8 +13,6 @@ import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
 import { HintChip, useJumpHint } from "./shortcuts";
 
-export const PROVIDER_NAMES: Record<string, string> = { "": "Default", claude: "Claude", codex: "Codex", omp: "OMP", opencode: "OpenCode" };
-
 export function highlight(text: string, query: string) {
   const q = query.trim();
   if (q.length < 2) return text;

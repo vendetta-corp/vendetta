@@ -2,15 +2,14 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, MACHINE_PROVIDERS, choiceArgs, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
-import { LAUNCHABLE_PROVIDERS } from "../kit/support";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
-import { Avatar, Button, Dialog, Empty, ProviderIcon, Segmented, TeamTags, Spinner, cx } from "./common";
+import { Avatar, Button, Dialog, Empty, ProviderIcon, Segmented, TeamTags, Spinner, cx, providerName } from "./common";
 import { finePointer } from "./viewport";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { ContainerDialog } from "./Sharing";
-import { PROVIDER_NAMES, highlight } from "./TopicRow";
+import { highlight } from "./TopicRow";
 
 type AgentKind = "agent" | "manager";
 
@@ -52,6 +51,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const projectsError = useApp((s) => s.projectsError);
   const projectsLoading = useApp((s) => s.projectsLoading);
   const options = useApp((s) => s.launchOptions);
+  const harnesses = useApp((s) => s.harnesses);
   const online = useApp((s) => s.link.kind === "online");
   const live = useApp((s) => s.state);
   const [members, setMembers] = useState<string[]>(() => chosen ?? []);
@@ -124,15 +124,17 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
       : picking && chosenProject
         ? `Project · ${chosenProject.name}, or pick another`
         : "Project · pick one to start";
-  // Where it starts, for saying so; a container project's machine runs Claude alone.
+  // Where it starts, for saying so; a container project's machine runs only the harnesses with `machines`.
   // A project another person shares is always a container project, at their machine.
   const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
   const target: LaunchProject | undefined = chosenProject ?? (project !== undefined ? { name: project, cwd: "" } : undefined);
   const inMachine = !!target && machineOnly(target);
   const placeKind = inMachine ? "machine" : target ? store.launchPlace(target.name) : launchPlace(admin, false);
-  /** A provider a project's agents can run: in a machine, Claude, the default included. */
-  const runs = (p: LaunchProject) => !machineOnly(p) || !provider || MACHINE_PROVIDERS.includes(provider);
-  const choices = providerChoices(options, inMachine ? "claude" : provider);
+  /** A provider a project's agents can run: in a machine, one with `machines`, the default included. */
+  const runs = (p: LaunchProject) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider);
+  /** What a launch in a machine names: the chosen harness when machines run it, else one they do. */
+  const inMachineProvider = () => machineProvider(harnesses, provider, options?.default_provider);
+  const choices = providerChoices(options, inMachine ? (inMachineProvider() ?? "") : provider);
   // The model fields say what is wrong with them.
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const changeProvider = (value: string) => {
@@ -147,11 +149,11 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const start = async (p: LaunchProject) => {
     if (problem) return;
     setStarting(launchKey(p));
-    // A machine's agent is Claude: the server's default may be another provider its image lacks.
-    // Simple mode leaves the provider and its model and effort to the server, but for a machine's Claude.
+    // A machine's agent is one machines run: the server's default may be another its image lacks.
+    // Simple mode leaves the provider and its model and effort to the server, but in a machine.
     const launch = simple
-      ? { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : undefined, ...(p.group ? { group: p.group } : {}), prompt: firstMessage }
-      : { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? "claude" : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
+      ? { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? inMachineProvider() : undefined, ...(p.group ? { group: p.group } : {}), prompt: firstMessage }
+      : { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -219,18 +221,18 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         </span>
         <Segmented
           label="Provider"
-          value={inMachine ? "claude" : provider}
+          value={inMachine ? (inMachineProvider() ?? "") : provider}
           onChange={changeProvider}
-          options={(inMachine ? MACHINE_PROVIDERS : ["", ...LAUNCHABLE_PROVIDERS]).map((p) => ({
+          options={(inMachine ? machineProviders(harnesses) : ["", ...launchableProviders(options, harnesses)]).map((p) => ({
             value: p,
             label: p ? (
               <>
-                <ProviderIcon provider={p} decorative /> {PROVIDER_NAMES[p] ?? p}
+                <ProviderIcon provider={p} decorative /> {providerName(p)}
               </>
             ) : (
-              (PROVIDER_NAMES[p] ?? p)
+              "Default"
             ),
-            title: p ? undefined : options?.default_provider ? `The server’s default: ${PROVIDER_NAMES[options.default_provider] ?? options.default_provider}` : "The server’s default",
+            title: p ? undefined : options?.default_provider ? `The server’s default: ${providerName(options.default_provider)}` : "The server’s default",
           }))}
         />
         {choices && <ChoicePicker key={choices.provider} provider={choices} choice={choice} onChange={setChoice} onModelEnter={toProject} />}
@@ -366,7 +368,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               key={launchKey(p)}
               className={cx("project-option", i === highlighted && "is-active", isPlace && "is-chosen")}
               disabled={starting !== null || !runs(p)}
-              title={runs(p) ? undefined : "Its machine runs Claude only"}
+              title={runs(p) ? undefined : `Its machine runs ${machineOnlyWords(harnesses)}`}
               onMouseMove={() => i !== highlighted && setActive(i)}
               onClick={() => pick(p)}
             >
@@ -376,7 +378,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
                 {p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
-              {!runs(p) && <span className="project-option__live muted small">Claude only</span>}
+              {!runs(p) && <span className="project-option__live muted small">{machineOnlyWords(harnesses)}</span>}
               {!managing && !simple && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
               ) : !managing && !simple && p.name === project ? (

@@ -3,6 +3,7 @@
 // how to find each one the text still names.
 import * as kit from "./rust";
 import type { PersonalTask } from "./tasks";
+import { providerName } from "./usage";
 import type { Note, NotePerson } from "./wire";
 
 export interface Mention {
@@ -18,8 +19,7 @@ export interface Mention {
 export type MentionRef = Pick<Mention, "kind" | "id">;
 
 export function agentMention(topic: string, name: string, project?: string, provider?: string): Mention {
-  const providerName = provider ? provider[0].toUpperCase() + provider.slice(1).toLowerCase() : undefined;
-  return { kind: "agent", id: topic, name, details: [project, providerName].filter((d): d is string => !!d) };
+  return { kind: "agent", id: topic, name, details: [project, provider ? providerName(provider) : undefined].filter((d): d is string => !!d) };
 }
 
 export function taskMention(task: PersonalTask): Mention {
