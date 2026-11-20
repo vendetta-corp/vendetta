@@ -94,6 +94,7 @@ impl Declared {
                 glyph: declaration.icon.glyph.clone(),
                 fallback: declaration.icon.fallback.clone(),
                 color: declaration.icon.color.clone(),
+                large_glyph: declaration.icon.large_glyph,
                 logo: self.logo.as_ref().map(|(light, dark)| LogoRef {
                     hash: light.hash.clone(),
                     dark: dark.as_ref().map(|dark| dark.hash.clone()),

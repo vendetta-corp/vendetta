@@ -217,6 +217,7 @@ mod tests {
                 glyph: "S".into(),
                 fallback: "Some".into(),
                 color: "#000000".into(),
+                large_glyph: false,
                 logo: Some(LogoRef {
                     hash: hash.clone(),
                     dark: Some(dark.clone()),

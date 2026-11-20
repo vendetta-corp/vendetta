@@ -36,6 +36,7 @@ impl ProviderPlugin for Gemini {
                 glyph: "\u{f005}".into(), // nf-fa-star
                 fallback: "Gemini".into(),
                 color: "#89b4fa".into(),
+                large_glyph: false,
                 logo: Some(Logo {
                     svg: include_str!("logo/gemini.svg").into(),
                     svg_dark: None,
@@ -84,6 +85,7 @@ impl ProviderPlugin for Aider {
                 glyph: "\u{f0ad}".into(), // nf-fa-wrench
                 fallback: "Aider".into(),
                 color: "#a6e3a1".into(),
+                large_glyph: false,
                 logo: Some(Logo {
                     svg: include_str!("logo/aider.svg").into(),
                     svg_dark: None,
