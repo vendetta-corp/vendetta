@@ -44,6 +44,8 @@ export const historyEntries = (): J[] => {
     { id: "history-old", provider: "pi", project: "acme-art.shop", title: "Old pricing experiment", state: "exited", updated_ms: now - 5 * 86_400_000, conversation_key: "k-old" },
     // A project only history knows: none of its conversations has a chat.
     { id: "history-recipes", provider: "claude", project: "recipes", title: "Scale the bread recipe", state: "exited", updated_ms: now - 7 * 86_400_000, conversation_key: "k-recipes" },
+    // A received project's exited conversation whose chat is gone.
+    ...sharing.history(),
   ];
   return [...live, ...ended.filter((e) => !live.some((l) => l.conversation_key === e.conversation_key))]
     .filter((e) => !deletedHistory.has(e.conversation_key))

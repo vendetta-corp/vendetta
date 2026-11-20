@@ -4,7 +4,7 @@ import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows
 import type { AgentState } from "./models";
 import * as kit from "./rust";
 import { type ProjectFile, fileView } from "./projectFiles";
-import type { HistoryEntry } from "./support";
+import { type HistoryEntry, entryProject } from "./support";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
 export const COUNTED_STATES = ["approval", "question", "running", "starting", "idle", "unknown"] as const satisfies readonly AgentState[];
@@ -55,7 +55,7 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
     else counts[topic.state] = (counts[topic.state] ?? 0) + 1;
   }
   for (const entry of history) {
-    if (!entry.exited || entry.project !== name) continue;
+    if (!entry.exited || entryProject(entry) !== name) continue;
     // A conversation with a chat counts once, as its chat; a chat listed under a manager elsewhere counts there.
     if (entry.topic && (listed.has(entry.topic) || state.topics[entry.topic])) continue;
     exited++;
@@ -75,9 +75,11 @@ export function projectSummaries(state: ChatState, tree: Tree, history: readonly
   const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
   const latest = new Map<string, number>();
   for (const entry of history) {
-    if (!entry.exited || known.has(entry.project) || !entry.project) continue;
+    // A shared project's conversations go with its section, titled with its sharer.
+    const project = entryProject(entry);
+    if (!entry.exited || known.has(project) || !entry.project) continue;
     if (entry.topic && state.topics[entry.topic]) continue;
-    latest.set(entry.project, Math.max(latest.get(entry.project) ?? 0, entry.updatedMs));
+    latest.set(project, Math.max(latest.get(project) ?? 0, entry.updatedMs));
   }
   const elsewhere = [...latest.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([name]) => summarize(state, name, undefined, history));
   // A project only its vendetta.toml names, such as one waiting for trust, comes last.

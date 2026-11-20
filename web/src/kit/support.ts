@@ -2,7 +2,7 @@
 import { type AgentMachine, type AgentState, parseMachine } from "./models";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
-import { type SharedFrom, parseShared } from "./sharing";
+import { type SharedFrom, groupTitle, parseShared } from "./sharing";
 import { type ChatState, type Tree, arrangeTree } from "./chatState";
 
 export interface PairingLink {
@@ -207,6 +207,11 @@ function withMachine(entry: HistoryEntry, chat: { machine?: AgentMachine }): His
 function live(entry: HistoryEntry, state: AgentState): HistoryEntry {
   const { deletesMs: _, ...rest } = entry;
   return { ...rest, state, exited: false };
+}
+
+/** The project an entry runs in, as home titles its section: a shared one with its sharer. */
+export function entryProject(entry: Pick<HistoryEntry, "project" | "shared">): string {
+  return groupTitle({ name: entry.project, sharedBy: entry.shared?.by });
 }
 
 export function historyMatches(entry: HistoryEntry, query: string): boolean {
