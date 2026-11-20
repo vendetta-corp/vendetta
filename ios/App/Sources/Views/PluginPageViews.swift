@@ -1295,7 +1295,7 @@ struct FacetMenu: View {
                 if picked.isEmpty { Label(facet.all, systemImage: "checkmark") } else { Text(facet.all) }
             }
             ForEach(facet.options) { option in
-                let label = option.provider.map(model.harnesses.name) ?? option.label
+                let label = option.provider.map(model.harnessName) ?? option.label
                 Button {
                     set(filter.toggling(facet.id, option.value))
                 } label: {
