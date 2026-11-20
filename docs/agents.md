@@ -36,7 +36,8 @@ the container is their boundary. Configure each harness:
 
 ```toml
 [harnesses]
-default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram
+default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram;
+                     # unset: the first launchable harness
 [harnesses.claude]
 args = []
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed

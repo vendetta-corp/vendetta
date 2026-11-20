@@ -73,6 +73,7 @@ keep_finished = 20
 [harnesses]
 # codex, omp, claude or opencode. Preselected for TUI new agents and schedules,
 # used by `vendetta agent create` without --provider, and listed first in Telegram.
+# Unset, the first launchable harness.
 default = "claude"
 # models: offered when creating an agent in the chooser and apps, replacing what the
 # provider's own picker offers (Claude's and Codex's); any other may be typed.
