@@ -4,18 +4,32 @@
 use crate::agents::discovery::State;
 use crate::agents::providers::registry;
 use anyhow::{Context, Result};
-use std::{collections::HashMap, fs, io::Read, path::PathBuf};
+use std::{
+    collections::HashMap,
+    fs,
+    io::Read,
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+};
 use vendetta_harness::status::HookRecord;
 
 pub(crate) fn directory() -> PathBuf {
     vendetta_protocol::state_directory()
 }
 
+/// Each live agent's status records, by pid. Observer hook records newer
+/// than the history last saw go to the history too.
 pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
-    load_from(&directory())
+    let (agents, observed) = load_from(&directory());
+    // Only the worker keeps the history; a command that lists agents reads it.
+    if crate::people::capabilities::in_worker() {
+        journal(observed);
+    }
+    agents
 }
 
-fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookRecord>> {
+/// The status records in `dir` by pid, and the observer hook records among them.
+fn load_from(dir: &std::path::Path) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
     // A record renamed over during the listing is still read by its path:
     // missing it would drop a live Claude's session for that scan.
     let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
@@ -23,8 +37,11 @@ fn load_from(dir: &std::path::Path) -> HashMap<u32, Vec<HookRecord>> {
     load_paths(paths.into_iter().map(|(path, _)| path))
 }
 
-fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookRecord>> {
+fn load_paths(
+    paths: impl Iterator<Item = PathBuf>,
+) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
     let mut hooks: HashMap<u32, Vec<HookRecord>> = HashMap::new();
+    let mut observed = Vec::new();
     let mut native: HashMap<(u32, String), (HookRecord, bool)> = HashMap::new();
     for path in paths {
         let Ok(raw) = fs::read(&path) else {
@@ -52,6 +69,7 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookReco
         if registry::capabilities(&hook.provider).has_mod {
             continue;
         }
+        observed.push(hook.clone());
         hooks.entry(hook.pid).or_default().push(hook);
     }
     for ((pid, _), (mut hook, fresh)) in native {
@@ -65,7 +83,71 @@ fn load_paths(paths: impl Iterator<Item = PathBuf>) -> HashMap<u32, Vec<HookReco
         }
         records.push(hook);
     }
-    hooks
+    (hooks, observed)
+}
+
+/// An agent's pid, start, and conversation.
+type JournalKey = (u32, String, String);
+
+/// The records newer than the last `journaled` for their agent and
+/// conversation, now taken as journaled.
+fn unjournaled(
+    journaled: &mut HashMap<JournalKey, i64>,
+    observed: Vec<HookRecord>,
+) -> Vec<HookRecord> {
+    observed
+        .into_iter()
+        .filter(|record| {
+            let key = (
+                record.pid,
+                record.process_start.clone(),
+                record.session_id.clone(),
+            );
+            let newer = journaled
+                .get(&key)
+                .is_none_or(|updated| *updated < record.updated_ms);
+            if newer {
+                journaled.insert(key, record.updated_ms);
+            }
+            newer
+        })
+        .collect()
+}
+
+/// Sends the history each observer hook record it has not seen: an agent's
+/// first, and each later one whose observed state changed. A thread of its
+/// own writes them, since one may ask the agent's host where it is shown.
+fn journal(observed: Vec<HookRecord>) {
+    static JOURNALED: Mutex<Option<HashMap<JournalKey, i64>>> = Mutex::new(None);
+    static WRITER: Mutex<Option<mpsc::SyncSender<HookRecord>>> = Mutex::new(None);
+    let fresh = {
+        let mut journaled = JOURNALED.lock().unwrap();
+        let journaled = journaled.get_or_insert_with(HashMap::new);
+        journaled
+            .retain(|(pid, start, _), _| !crate::chooser::history::process_exited(*pid, start));
+        unjournaled(journaled, observed)
+    };
+    if fresh.is_empty() {
+        return;
+    }
+    let mut writer = WRITER.lock().unwrap();
+    let sender = writer.get_or_insert_with(|| {
+        let (sender, records) = mpsc::sync_channel::<HookRecord>(256);
+        let _ = std::thread::Builder::new()
+            .name("hook-history".into())
+            .spawn(move || {
+                for record in records {
+                    if let Err(error) = crate::chooser::history::record_hook(&record) {
+                        eprintln!("History of hook record: {error:#}");
+                    }
+                }
+            });
+        sender
+    });
+    for record in fresh {
+        // A full queue drops the record; the agent's next one carries its state.
+        let _ = sender.try_send(record);
+    }
 }
 
 /// Records hook input on stdin for harness `id`'s agent.
@@ -78,9 +160,7 @@ pub(crate) fn record(id: &str) -> Result<()> {
     let Some(record) = vendetta_provider::hooks::observe(harness.plugin, &raw)? else {
         return Ok(());
     };
-    record.write(&directory())?;
-    crate::chooser::history::record_hook(&record)?;
-    Ok(())
+    record.write(&directory())
 }
 
 /// Installs harness `id`'s integration, its hooks running this executable.

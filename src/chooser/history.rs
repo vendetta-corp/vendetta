@@ -242,20 +242,25 @@ pub(crate) fn directory() -> PathBuf {
 
 pub(crate) use vendetta_host::{server_namespace, server_parts};
 
-/// Whether this hook's environment names a terminal host at all.
-fn in_a_host() -> bool {
-    ["TMUX", "KITTY_WINDOW_ID"]
-        .iter()
-        .any(|name| std::env::var_os(name).is_some())
+/// Whether agent `pid`'s environment names a terminal host at all.
+fn in_a_host(pid: u32) -> bool {
+    let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
+    environment.split(|byte| *byte == 0).any(|entry| {
+        [b"TMUX=".as_slice(), b"KITTY_WINDOW_ID="]
+            .iter()
+            .any(|name| entry.starts_with(name))
+    })
 }
 
+/// Journals what an observer hook record says of its agent, with where the
+/// agent runs and is shown.
 pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
-    // Inside a host, the hook also records where the agent is shown. Ask only
+    // Inside a host, the record also says where the agent is shown. Ask only
     // when its environment says it runs in one: hooks run on every agent event.
-    let shown = in_a_host()
+    let shown = in_a_host(signal.pid)
         .then(|| {
             crate::hosts::host::open(None)
                 .ok()?
@@ -268,7 +273,7 @@ pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
         shown.session.clone(),
         shown.pane.clone(),
     );
-    let cwd = std::env::current_dir()
+    let cwd = vendetta_protocol::process::cwd(signal.pid)
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     let mut entry = Entry {
