@@ -1,8 +1,8 @@
 // People, container projects, and shares: the admin's People screen, the
-// machine panel, new container projects with their jobs, the share sheet, the
-// Claude login, and the marks shared chats carry (docs/app-protocol.md).
+// machine panel, new container projects with their jobs, the share sheet, and
+// the marks shared chats carry (docs/app-protocol.md).
 import { KIT } from "../kit/constants";
-import { ArrowLeftRight, ArrowUpCircle, Box, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, KeyRound, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUpCircle, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
@@ -27,8 +27,6 @@ import {
   validPersonName,
   folderName,
   machineName,
-  targetName,
-  type LoginTarget,
   plainJobFailure,
   machineError,
   jobTitle,
@@ -36,7 +34,6 @@ import {
   OWN_MACHINES,
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
-import { relative } from "../kit/time";
 import { type ProviderItem } from "../kit/providers";
 import { type UiContribution } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
@@ -1344,60 +1341,6 @@ export function PeopleRow() {
         Open
       </Button>
     </div>
-  );
-}
-
-/** Trouble in the alarm's tone, an active login live, the rest muted. */
-const loginTone = (state: LoginTarget["state"]) => (kit.loginTrouble(state) ? "tone-alarm-text" : state === "active" ? "tone-live-text" : "muted");
-
-/** Settings' Claude login (admin): the source's expiry and refresh, and each target's state and use; never a token. */
-export function ClaudeLoginPanel() {
-  const login = useApp((s) => s.claudeLogin);
-  const error = useApp((s) => s.claudeLoginError);
-  const people = useApp((s) => s.state.people ?? NOBODY);
-  const online = useApp((s) => s.link.kind === "online");
-  useEffect(() => {
-    if (online) void store.refreshClaudeLogin();
-  }, [online]);
-  const displayOf = (name: string) => people.find((p) => p.name === name)?.display_name ?? name;
-  const source = login?.source;
-  return (
-    <section className="panel" aria-label="Claude login">
-      <h2>Claude login</h2>
-      <div className="setting">
-        <KeyRound size={18} aria-hidden />
-        <div className="setting__text">
-          <strong>Your Claude login</strong>
-          <span className={cx("small", source && (!source.present || source.refresh === "failed") ? "tone-alarm-text" : "muted")}>
-            {!login
-              ? error ?? "Reading…"
-              : kit.loginSourceLine(login.unavailable || !source, source?.present, source?.expires_ms, source?.refreshed_ms, source?.refresh ?? undefined, Date.now())}
-          </span>
-        </div>
-        <Button size="sm" variant="ghost" label="Refresh" icon={<RotateCw size={14} />} onClick={() => void store.refreshClaudeLogin()} />
-      </div>
-      {login && login.targets.length > 0 && (
-        <ul className="login-targets" aria-label="Claude login targets">
-          {login.targets.map((t) => (
-            <li key={t.id}>
-              {t.kind === "machine" ? <Box size={14} aria-hidden /> : <UserRound size={14} aria-hidden />}
-              <span className="mono">{targetName(t, displayOf)}</span>
-              <span className="screen__spacer" />
-              {t.requests > 0 && (
-                <span className="small muted mono" title={`${t.input_tokens} tokens in, ${t.output_tokens} out`}>
-                  {kit.loginUsage(t.requests, t.input_tokens, t.output_tokens)}
-                </span>
-              )}
-              {t.last_used_ms !== undefined && <span className="small muted">{relative(t.last_used_ms)}</span>}
-              <span className={cx("small", loginTone(t.state))} title={t.error}>
-                {kit.loginStateLabel(t.state)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="small muted">Machines and people use it through a proxy here; the tokens never leave this computer.</p>
-    </section>
   );
 }
 

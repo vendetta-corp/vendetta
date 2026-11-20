@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import VendettaKit
 
-/// Replays fixtures/kit/people.json: jobs, people, machines, shares, and the
-/// Claude login as this kit words them, through the shared Rust kit.
+/// Replays fixtures/kit/people.json: jobs, people, machines, shares, token
+/// counts, and times as this kit words them, through the shared Rust kit.
 final class PeopleFixturesTests: XCTestCase {
     func s(_ v: String?) -> JSON { v.map { .string($0) } ?? .null }
     func testWordsAsBefore() throws {
@@ -16,13 +16,6 @@ final class PeopleFixturesTests: XCTestCase {
             "containers": .array((fixture["containers"].array ?? []).map { $0["project"] }),
             "failures": .array((fixture["failures"].array ?? []).map { [$0["kind"], $0["error"]] }),
             "names": .array((fixture["taken"].array ?? []).map { $0["typed"] }),
-            "login": .array((fixture["login"].array ?? []).map { $0["report"] }),
-            "targets": .array((fixture["targets"].array ?? []).map { t in
-                var fields: [String: JSON] = ["id": t["id"], "state": t["state"], "requests": t["requests"], "input_tokens": t["input"], "output_tokens": t["output"]]
-                if t["instance"] != .null { fields["instance"] = t["instance"] }
-                if t["machine"] != .null { fields["machine"] = t["machine"] }
-                return .object(fields)
-            }),
             "tokens": .array((fixture["tokens"].array ?? []).map { $0["count"] }),
             "deltas": .array((fixture["times"].array ?? []).map { $0["delta"] }),
         ]
@@ -54,13 +47,6 @@ final class PeopleFixturesTests: XCTestCase {
         let people = [WirePerson(name: "ana", display_name: "Ána B", admin: false, me: false, state: .linked)]
         out["taken"] = .array(input["names"].array!.map { n in
             ["typed": n, "taken": .bool(personNameTaken(n.string!, people: people, instances: []))]
-        })
-        out["login"] = .array(input["login"].array!.map { l in
-            ["report": l, "line": s(ClaudeLogin(l)?.sourceLine(now: now))]
-        })
-        let peopleList = People([WirePerson(name: "ana", display_name: "Ana B", admin: false, me: false, state: .linked)])
-        out["targets"] = .array(ClaudeLogin(["targets": input["targets"]])!.targets.map { t in
-            ["id": .string(t.id), "instance": s(t.instance), "machine": s(t.machine), "state": .string(t.state), "title": .string(t.title(peopleList)), "label": .string(t.stateLabel), "trouble": .bool(t.trouble), "usage": s(t.usage), "requests": .number(Double(t.requests)), "input": .number(Double(t.inputTokens)), "output": .number(Double(t.outputTokens))]
         })
         out["tokens"] = .array(input["tokens"].array!.map { ["count": $0, "text": .string(AgentInfo.tokens($0.int!))] })
         out["times"] = .array(input["deltas"].array!.map { d in

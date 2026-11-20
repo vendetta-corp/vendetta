@@ -15,7 +15,6 @@ const READS: Record<string, readonly string[]> = {
   jobs: ["list"],
   notes: ["people"],
   page: ["open", "load"],
-  claude_login: [""],
 };
 
 export function isRead(kind: string, action = ""): boolean {

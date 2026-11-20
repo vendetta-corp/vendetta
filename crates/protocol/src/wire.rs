@@ -85,8 +85,6 @@ pub enum Event {
     /// The proxy's targets changed; the plugin that proxies rereads
     /// `proxy_targets`.
     ProxyTargets,
-    /// The Claude proxy reported; reread `claude_login`.
-    ClaudeLogin,
     /// What is exposed changed; the plugin that exposes rereads
     /// `expose_targets`.
     ExposeTargets,
@@ -155,7 +153,6 @@ impl Event {
             Self::Shares => Topic::Shares,
             Self::Jobs => Topic::Jobs,
             Self::ProxyTargets => Topic::Proxy,
-            Self::ClaudeLogin => Topic::ClaudeLogin,
             Self::ExposeTargets => Topic::Expose,
             Self::Ui { .. } => Topic::Ui,
             Self::UiCall { .. } | Self::UiWanted { .. } => Topic::UiCalls,
@@ -193,7 +190,6 @@ pub enum Topic {
     Shares,
     Jobs,
     Proxy,
-    ClaudeLogin,
     Expose,
     Ui,
     UiCalls,

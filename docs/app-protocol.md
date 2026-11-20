@@ -1046,17 +1046,8 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
 
-### Claude login
-
-`claude_login {request}` (admin devices; `admin_only` elsewhere) replies `claude_login_result {request, ok,
-value?}`, `value` the worker's `claude_login` ([protocol](protocol.md#claude-proxy)):
-`{plugin: "running"|"unavailable", source: {present, expires_ms, refreshed_ms, refresh:
-"ok"|"running"|"failed"|null} | null, targets: [{id, kind: "machine"|"instance",
-instance, machine, state, last_used_ms, requests, input_tokens, output_tokens, error}]}`,
-`state` `waiting`, `ready`, `active`, `refused`, or `error`. Status only; it never
-carries a token. Settings shows the login's expiry, a failed refresh as "run /login in
-your Claude", and one row per target. A `claude_login {}` event says it
-changed: ask again.
+The admin's Claude login, its expiry and each machine's and person's use of it, is the
+`claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
 

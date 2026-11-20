@@ -17,7 +17,7 @@ import { addedHint, cueMark, cueProblem, cueSendProblem, lengthHint, normalized 
 import { parseVtt, trackTitle } from "./vtt";
 import { arrange } from "./support";
 import { engineMessage, engineState } from "../test/messages";
-import { type Job, type LoginTarget, inputBlocked, jobSteps, jobTitle, plainJobFailure, targetName, tokens } from "./sharing";
+import { type Job, inputBlocked, jobSteps, jobTitle, plainJobFailure, tokens } from "./sharing";
 
 const files = import.meta.glob("../../../fixtures/kit/*.json", { eager: true, import: "default" });
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -169,7 +169,7 @@ describe("the shared kit's cases", () => {
       expect(label).toEqual(origin.label !== null ? { lead: origin.lead, name: origin.label } : { lead: origin.lead });
     }
   });
-  it("words jobs, machines, shares, and the Claude login", () => {
+  it("words jobs, machines, shares, and token counts", () => {
     const people = fixture("people");
     for (const { job, title, progress } of people.jobs as { job: Job; title: string; progress: { title: string; status: string }[] }[]) {
       expect(jobTitle(job), JSON.stringify(job)).toBe(title);
@@ -177,10 +177,6 @@ describe("the shared kit's cases", () => {
     }
     for (const { kind, error, plain } of people.failures) expect(plainJobFailure(kind, error ?? "")).toBe(plain);
     for (const { linked, composer } of people.shared) expect(inputBlocked({ by: "Georgi", state: linked ? "linked" : "unreachable" }) ?? null).toBe(composer);
-    for (const t of people.targets as { id: string; instance: string | null; machine: string | null; title: string }[]) {
-      const target = { id: t.id, kind: "machine", ...(t.instance ? { instance: t.instance } : {}), ...(t.machine ? { machine: t.machine } : {}) } as LoginTarget;
-      expect(targetName(target, (n) => (n === "ana" ? "Ana B" : n))).toBe(t.title);
-    }
     for (const { count, text } of people.tokens) expect(tokens(count)).toBe(text);
   });
   it("reads tracks, hints, and cue marks", () => {

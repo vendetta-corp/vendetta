@@ -1,8 +1,8 @@
 import Foundation
 import VendettaKit
 
-/// People, container projects, shares, and the Claude login: the app's side of
-/// docs/app-protocol.md's "People" to "Claude login". Nothing here is retried;
+/// People, container projects, and shares: the app's side of
+/// docs/app-protocol.md's "People" to "Shares". Nothing here is retried;
 /// an uncertain reply says to check before trying again.
 extension AppModel {
     enum SharingOutcome: Equatable {
@@ -131,16 +131,6 @@ extension AppModel {
             containerProjectsError[key] = nil
         case .refused(let message, _), .uncertain(let message):
             containerProjectsError[key] = message
-        }
-    }
-
-    func refreshClaudeLogin() async {
-        switch await sharing(.claudeLogin) {
-        case .done(let value):
-            claudeLogin = ClaudeLogin(value)
-            claudeLoginError = claudeLogin == nil ? "Vendetta sent a status this app cannot read" : nil
-        case .refused(let message, _), .uncertain(let message):
-            claudeLoginError = message
         }
     }
 

@@ -23,7 +23,7 @@ final class RequestRetryTests: XCTestCase {
     func testReadsAreAskedAgainAndChangesNeverAre() {
         for (kind, action) in [
             ("people", "list"), ("shares", "list"), ("jobs", "list"), ("projects", "list"), ("agents", "options"),
-            ("agents", "history"), ("agents", "projects"), ("schedule", "list"), ("claude_login", ""),
+            ("agents", "history"), ("agents", "projects"), ("schedule", "list"),
         ] {
             XCTAssertTrue(RequestRetry.isRead(kind: kind, action: action), "\(kind) \(action)")
         }
@@ -34,7 +34,6 @@ final class RequestRetryTests: XCTestCase {
             XCTAssertFalse(RequestRetry.isRead(kind: kind, action: action), "\(kind) \(action)")
         }
         XCTAssertTrue(RequestRetry.isRead(SharingRequest.jobs.fields))
-        XCTAssertTrue(RequestRetry.isRead(SharingRequest.claudeLogin.fields))
         XCTAssertFalse(RequestRetry.isRead(SharingRequest.addPerson(name: "mira", displayName: nil).fields))
     }
 

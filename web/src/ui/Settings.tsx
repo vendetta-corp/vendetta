@@ -8,7 +8,7 @@ import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, S
 import { ConnectionsPanel } from "./Connections";
 import { UiIcon } from "./plugin/icons";
 import { runContribution, useSlot } from "./plugin/slots";
-import { ClaudeLoginPanel, PeopleRow, SharingRow } from "./Sharing";
+import { PeopleRow, SharingRow } from "./Sharing";
 import { ShortcutsPanel } from "./shortcuts";
 
 function deviceName(): string {
@@ -174,11 +174,11 @@ function PluginSettings() {
   );
 }
 
-export function Settings({ section }: { section?: "connections" | "claude-login" | "shortcuts" }) {
-  // `#/connections` and `#/claude-login` open here, at that panel, as iOS opens their screens.
+export function Settings({ section }: { section?: "connections" | "shortcuts" }) {
+  // `#/connections` and `#/shortcuts` open here, at that panel, as iOS opens their screens.
   useEffect(() => {
     if (!section) return;
-    const label = section === "connections" ? "Connections" : section === "shortcuts" ? "Shortcuts" : "Claude login";
+    const label = section === "connections" ? "Connections" : "Shortcuts";
     let tries = 0;
     const find = () => {
       const panel = document.querySelector<HTMLElement>(`.settings section[aria-label="${label}"]`);
@@ -263,7 +263,6 @@ export function Settings({ section }: { section?: "connections" | "claude-login"
               <PeopleRow />
             </section>
           )}
-          {admin && !simple && <ClaudeLoginPanel />}
           <PluginSettings />
           <section className="panel">
             <SectionLabel title="Appearance" />

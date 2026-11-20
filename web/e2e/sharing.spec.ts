@@ -30,7 +30,6 @@ test.afterAll(async () => {
 test.describe("people", () => {
   test("the admin's Settings opens People: each person's state, version, and projects", async ({ page }) => {
     await open(page, "#/settings");
-    await expect(page.getByRole("region", { name: "Claude login" })).toBeVisible();
     await page.locator(".setting", { hasText: "People" }).getByRole("button", { name: "Open" }).click();
     const ana = page.getByRole("region", { name: "Ana" });
     // As iOS words it: up or down, then current or behind.
@@ -189,22 +188,10 @@ test.describe("people", () => {
     await expect(dialog(page).getByText("Pairing code for Ana")).toBeVisible();
   });
 
-  test("a device that is not the admin's has no People and no Claude login", async ({ page }) => {
+  test("a device that is not the admin's has no People", async ({ page }) => {
     await open(page, "#/settings", ["/features?admin=false"]);
     await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
     await expect(page.locator(".setting", { hasText: "People" })).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Claude login" })).toHaveCount(0);
-  });
-
-  test("the Claude login lists its source and each target, never a token", async ({ page }) => {
-    await open(page, "#/settings");
-    const login = page.getByRole("region", { name: "Claude login" });
-    // The mock's login expires 3 h from when it answered; the line counts down in whole
-    // minutes from when it draws, so a busy machine may read 2h 59m or a few minutes less.
-    await expect(login.getByText(/^Expires in (3h|2h 5\dm)\b/)).toBeVisible();
-    const targets = login.getByRole("list", { name: "Claude login targets" });
-    await expect(targets.getByText("Ana · recipes")).toBeVisible();
-    await expect(targets.locator("li", { hasText: "Boris" }).getByText("Waiting")).toBeVisible();
   });
 });
 

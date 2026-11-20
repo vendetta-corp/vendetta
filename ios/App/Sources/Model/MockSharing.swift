@@ -452,9 +452,9 @@ final class MockSharing: @unchecked Sendable {
 
     // MARK: Requests
 
-    /// Answers `people`, `projects`, `shares`, `jobs`, `claude_login`, and `notes`; false for any other frame.
+    /// Answers `people`, `projects`, `shares`, `jobs`, and `notes`; false for any other frame.
     func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "claude_login", "notes"].contains(type) else {
+        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "notes"].contains(type) else {
             return false
         }
         let args = frame["args"]
@@ -482,8 +482,6 @@ final class MockSharing: @unchecked Sendable {
                 ok(["given": [], "received": []])
             } else if type == "jobs" && action == "list" {
                 ok(["jobs": []])
-            } else if type == "claude_login" {
-                ok(["source": nil, "targets": [], "plugin": "unavailable"])
             } else if type == "notes" {
                 fail("not_shared", "Only a shared chat has notes between people.")
             } else {
@@ -496,10 +494,8 @@ final class MockSharing: @unchecked Sendable {
         case "projects": projects(frame, args, action, ok, fail, socket)
         case "shares": shares(args, action, ok, fail, socket)
         case "notes": notes(args, action, ok, fail, socket)
-        case "jobs":
-            if action == "list" { ok(["jobs": .array(jobs.map(Self.labelled))]) } else { fail("invalid", "Unsupported jobs action") }
         default:
-            if admin { ok(claudeLogin()) } else { fail("admin_only", "Only the admin's devices can do this.") }
+            if action == "list" { ok(["jobs": .array(jobs.map(Self.labelled))]) } else { fail("invalid", "Unsupported jobs action") }
         }
         return true
     }
@@ -873,32 +869,6 @@ final class MockSharing: @unchecked Sendable {
         default:
             fail("invalid", "Unknown shares action.")
         }
-    }
-
-    /// The proxy's report (CONTRACT-proxy.md section 6), never a token.
-    func claudeLogin() -> JSON {
-        let now = (Date().timeIntervalSince1970 * 1000).rounded()
-        func target(
-            _ id: String, _ kind: String, _ instance: String?, _ machine: String?, _ state: String, _ ago: Double?, _ requests: Int,
-            _ input: Int, _ output: Int
-        ) -> JSON {
-            [
-                "id": .string(id), "kind": .string(kind), "instance": instance.map(JSON.string) ?? .null,
-                "machine": machine.map(JSON.string) ?? .null, "state": .string(state),
-                "last_used_ms": ago.map { .number(now - $0) } ?? .null, "requests": .number(Double(requests)),
-                "input_tokens": .number(Double(input)), "output_tokens": .number(Double(output)), "error": .null,
-            ]
-        }
-        return [
-            "source": ["present": true, "expires_ms": .number(now + 3 * 3_600_000), "refreshed_ms": .number(now - 5 * 3_600_000), "refresh": "ok"],
-            "targets": [
-                target("machine:groceries", "machine", nil, "groceries", "active", 20_000, 42, 120_000, 8000),
-                target("machine:garden", "machine", nil, "garden", "ready", 8 * 3_600_000, 0, 0, 0),
-                target("instance:ana", "instance", "ana", nil, "ready", 40 * minute, 7, 31000, 2100),
-                target("instance:ana/machine:recipes", "machine", "ana", "recipes", "active", 5000, 18, 64000, 5200),
-                target("instance:boris", "instance", "boris", nil, "waiting", nil, 0, 0, 0),
-            ],
-        ]
     }
 }
 

@@ -39,7 +39,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type ClaudeLogin, type ContainerProject, type Instance } from "../kit/sharing";
+import { repeatsEnded, type ContainerProject, type Instance } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
@@ -59,7 +59,7 @@ export type Route =
   | { kind: "schedule"; id: string; project?: string }
   | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
-  | { kind: "settings"; section?: "connections" | "claude-login" | "shortcuts" }
+  | { kind: "settings"; section?: "connections" | "shortcuts" }
   | { kind: "people" }
   | { kind: "sharing" }
   | { kind: "items"; plugin: string; page: string };
@@ -100,7 +100,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "claude-login", "connections", "items", "overview", "voice", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "connections", "items", "overview", "voice", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -143,7 +143,6 @@ export function parseRoute(hash: string): Route {
     case "settings":
       return { kind: "settings" };
     case "connections":
-    case "claude-login":
     case "shortcuts":
       return { kind: "settings", section: head };
     case "items":
@@ -443,9 +442,6 @@ export class AppStore {
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
   containersError?: string;
-  /** The Claude login's status, as Settings last read it. */
-  claudeLogin?: ClaudeLogin;
-  claudeLoginError?: string;
   /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();
   /** Plugin actions waiting on their plugin, by `uiBusyKey`. */
@@ -1092,9 +1088,6 @@ export class AppStore {
           } else {
             this.showToast(effect.message, true);
           }
-          break;
-        case "claudeLogin":
-          if (this.claudeLogin || this.claudeLoginError) void this.refreshClaudeLogin();
           break;
         case "machines":
           // Each list shown is read again: a recreated machine reads running once it does.

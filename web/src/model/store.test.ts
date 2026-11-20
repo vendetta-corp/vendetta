@@ -810,7 +810,7 @@ describe("routes", () => {
   it("opens iOS's screens by their paths", () => {
     expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
     expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
-    expect(parseRoute("#/claude-login")).toEqual({ kind: "settings", section: "claude-login" });
+    expect(parseRoute("#/shortcuts")).toEqual({ kind: "settings", section: "shortcuts" });
     expect(parseRoute("#/items/vendetta/shared-tools")).toEqual({ kind: "items", plugin: "vendetta", page: "shared-tools" });
     expect(parseRoute("#/items/github")).toEqual({ kind: "settings", section: "connections" });
     expect(routePath({ kind: "items", plugin: "vendetta", page: "shared-tools" })).toBe("items/vendetta/shared-tools");
@@ -823,7 +823,7 @@ describe("routes", () => {
     expect(appLink("vendetta://voice/t4")).toBe("#/voice/t4");
     expect(appLink("vendetta://topic/abc")).toBe("#/topic/abc");
     expect(appLink("vendetta://sharing")).toBe("#/sharing");
-    expect(appLink("vendetta://claude-login")).toBe("#/claude-login");
+    expect(appLink("vendetta://claude-login")).toBeUndefined();
     expect(appLink("vendetta://pair?url=x&code=y")).toBeUndefined();
     expect(appLink("vendetta://nowhere")).toBeUndefined();
     expect(appLink("vendetta://page/diff/change-c7f3a")).toBe("#/p/diff/change-c7f3a");

@@ -3,7 +3,7 @@ import XCTest
 
 @testable import VendettaKit
 
-/// People, container projects, and shares (docs/app-protocol.md, "People" to "Claude login").
+/// People, container projects, and shares (docs/app-protocol.md, "People" to "Shares").
 final class SharingTests: XCTestCase {
     let groceries: JSON = ["name": "groceries", "state": "running"]
 
@@ -163,7 +163,6 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(people.me?.name, "georgi")
         XCTAssertEqual(people.others.map(\.name), ["ana", "eve"], "nobody shares with themselves")
         XCTAssertEqual(people.displayName("ana"), "Ana")
-        XCTAssertEqual(state.apply(["type": "claude_login", "seq": 8]), [.claudeLoginChanged])
     }
 
     func testSharingResultsSettleTheirRequestWithTheRefusal() {
@@ -181,8 +180,6 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(startedJob(["job": ["id": "j2"]]), "j2")
         let uncertain = state.apply(["type": "shares_result", "request": "r3", "ok": false, "uncertain": true, "message": "Lost"])
         XCTAssertEqual(uncertain, [.result(RequestResult(request: "r3", ok: false, message: "Lost", uncertain: true))])
-        XCTAssertEqual(
-            state.apply(["type": "claude_login_result", "request": "r4", "ok": true, "value": ["targets": []]]).count, 1)
     }
 
     // MARK: Jobs
@@ -407,44 +404,6 @@ final class SharingTests: XCTestCase {
             ["type": "shares", "action": "share", "args": ["project": "groceries", "person": "ben"]])
         XCTAssertEqual(SharingRequest.unshare(id: "s1").fields, ["type": "shares", "action": "unshare", "args": ["id": "s1"]])
         XCTAssertEqual(SharingRequest.leave(id: "s2").fields, ["type": "shares", "action": "leave", "args": ["id": "s2"]])
-        XCTAssertEqual(SharingRequest.claudeLogin.fields, ["type": "claude_login"])
-    }
-
-    // MARK: Claude login
-
-    func testTheClaudeLoginReadsTheProxysStatus() throws {
-        let now = Date(timeIntervalSince1970: 1_794_169_600)
-        let login = try XCTUnwrap(
-            ClaudeLogin([
-                "source": ["present": true, "expires_ms": 1_794_181_600_000, "refreshed_ms": 1_794_162_400_000, "refresh": "ok"],
-                "targets": [
-                    [
-                        "id": "machine:groceries", "kind": "machine", "instance": nil, "machine": "groceries", "state": "active",
-                        "last_used_ms": 1_794_169_539_000, "requests": 42, "input_tokens": 120_000, "output_tokens": 8000,
-                        "error": nil,
-                    ],
-                    [
-                        "id": "machine:ana/garden", "kind": "machine", "instance": "ana", "machine": "garden", "state": "error",
-                        "requests": 0, "input_tokens": 0, "output_tokens": 0, "error": "socket missing",
-                    ],
-                    ["id": "instance:ben", "kind": "instance", "instance": "ben", "state": "waiting"],
-                ],
-            ]))
-        XCTAssertEqual(login.sourceLine(now: now), "Expires in 3h 20m · refreshed 2h ago")
-        let people = People([WirePerson(name: "ana", display_name: "Ana", admin: false, me: false, state: .linked)])
-        XCTAssertEqual(login.targets.map { $0.title(people) }, ["groceries", "Ana · garden", "ben"])
-        XCTAssertEqual(login.targets.map(\.stateLabel), ["Active", "Error", "Waiting"])
-        XCTAssertEqual(login.targets[0].usage, "42 requests · 120k in · 8k out")
-        XCTAssertNil(login.targets[1].usage)
-        XCTAssertTrue(login.targets[1].trouble)
-        XCTAssertEqual(login.targets[1].error, "socket missing")
-
-        let failed = try XCTUnwrap(ClaudeLogin(["source": ["present": true, "expires_ms": 1, "refresh": "failed"], "targets": []]))
-        XCTAssertEqual(failed.sourceLine(now: now), "Expired · refresh failed: run /login in your own Claude")
-        let off = try XCTUnwrap(ClaudeLogin(["source": nil, "targets": [], "plugin": "unavailable"]))
-        XCTAssertEqual(off.sourceLine(now: now), "The Claude proxy is not running.")
-        let out = try XCTUnwrap(ClaudeLogin(["source": ["present": false], "targets": []]))
-        XCTAssertEqual(out.sourceLine(now: now), "Not logged in. Run /login in your own Claude.")
     }
 
     /// The worker's own cases (crates/protocol), which the web kit runs too.

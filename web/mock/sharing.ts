@@ -1,5 +1,5 @@
 // The mock's sharing world (docs/app-protocol.md "People", "Container projects",
-// "Shares", "Claude login"): this device's person is the admin, Georgi; Ana
+// "Shares"): this device's person is the admin, Georgi; Ana
 // shares her container project recipes and Boris his project trip, his Vendetta
 // out of reach; Georgi shares groceries with Ana and garden with Boris. A share
 // is a whole container project, with one level of access: the receiver prompts,
@@ -530,9 +530,9 @@ export function createSharing(d: SharingDeps) {
     return job;
   }
 
-  /** Answers `people`, `projects`, `shares`, `jobs`, and `claude_login`; false for any other frame. */
+  /** Answers `people`, `projects`, `shares`, `jobs`, and `notes`; false for any other frame. */
   function handle(ws: any, frame: J): boolean {
-    if (!["people", "projects", "shares", "jobs", "claude_login", "notes"].includes(frame.type)) return false;
+    if (!["people", "projects", "shares", "jobs", "notes"].includes(frame.type)) return false;
     const args: J = frame.args ?? {};
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, ...(frame.action ? { action: frame.action } : {}), ...body })), 300);
     const ok = (value: J = {}) => reply({ ok: true, value });
@@ -542,7 +542,6 @@ export function createSharing(d: SharingDeps) {
       if (frame.type === "people" && frame.action === "list") return ok({ people: [{ ...ME, admin: false, state: "linked" }] }), true;
       if (frame.type === "shares" && frame.action === "list") return ok({ given: [], received: [] }), true;
       if (frame.type === "jobs" && frame.action === "list") return ok({ jobs: [] }), true;
-      if (frame.type === "claude_login") return reply({ ok: true, value: { source: null, targets: [], plugin: "unavailable" } }), true;
       if (frame.type === "notes") return fail("not_shared", "No one else sees this chat."), true;
       return fail("admin_only", "Only the admin's devices can do this."), true;
     }
@@ -852,27 +851,8 @@ export function createSharing(d: SharingDeps) {
         }
         return fail("invalid", "Unknown notes action."), true;
       }
-      case "claude_login": {
-        if (!admin) return reply({ ok: false, uncertain: false, reason: "admin_only", message: "Only the admin's devices can do this." }), true;
-        return reply({ ok: true, value: claudeLogin() }), true;
-      }
     }
     return false;
-  }
-
-  /** The proxy's report (CONTRACT-proxy.md section 6), never a token. */
-  function claudeLogin(): J {
-    const t = Date.now();
-    return {
-      source: { present: true, expires_ms: t + 3 * 3_600_000, refreshed_ms: t - 5 * 3_600_000, refresh: "ok" },
-      targets: [
-        { id: "machine:groceries", kind: "machine", instance: null, machine: "groceries", state: "active", last_used_ms: t - 20_000, requests: 42, input_tokens: 120000, output_tokens: 8000, error: null },
-        { id: "machine:garden", kind: "machine", instance: null, machine: "garden", state: "ready", last_used_ms: t - 8 * 3_600_000, requests: 0, input_tokens: 0, output_tokens: 0, error: null },
-        { id: "instance:ana", kind: "instance", instance: "ana", machine: null, state: "ready", last_used_ms: t - 40 * minute, requests: 7, input_tokens: 31000, output_tokens: 2100, error: null },
-        { id: "instance:ana/machine:recipes", kind: "machine", instance: "ana", machine: "recipes", state: "active", last_used_ms: t - 5_000, requests: 18, input_tokens: 64000, output_tokens: 5200, error: null },
-        { id: "instance:boris", kind: "instance", instance: "boris", machine: null, state: "waiting", last_used_ms: null, requests: 0, input_tokens: 0, output_tokens: 0, error: null },
-      ],
-    };
   }
 
   /** A container project's listed shares follow the given ones. */

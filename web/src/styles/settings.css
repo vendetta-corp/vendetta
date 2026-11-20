@@ -11,7 +11,7 @@
   border: 0;
   border-radius: 0;
 }
-/* A panel another screen draws here (People's Claude login) reads as a section label too. */
+/* A panel's own heading reads as a section label too. */
 .settings > .panel > h2 {
   margin-top: var(--q-section-above);
   padding-bottom: var(--q-section-below);
@@ -20,8 +20,7 @@
   font-weight: 600;
   color: var(--q-muted);
 }
-.settings > .panel > .setting,
-.settings > .panel > .login-targets {
+.settings > .panel > .setting {
   padding: 10px 0;
   border-bottom: var(--rule-hair) solid var(--q-rule);
 }

@@ -69,14 +69,7 @@ struct SettingsView: View {
                 }
                 .accessibilityIdentifier("settings-people")
                 .quietSettingsRow()
-                if !model.simple {
-                    NavigationLink(value: Route.claudeLogin) {
-                        SettingsLabel("Claude Login", symbol: "key", color: .orange)
-                    }
-                    .accessibilityIdentifier("settings-claude-login")
-                    .quietSettingsRow()
-                }
-                note(model.simple ? "People are yours to manage as this computer's admin." : "People and the Claude login are yours to manage as this computer's admin.")
+                note("People are yours to manage as this computer's admin.")
             }
 
             // The `settings` slot after the app's own entries, by order: each a

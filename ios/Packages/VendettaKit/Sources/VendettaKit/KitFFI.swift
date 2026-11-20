@@ -8702,53 +8702,6 @@ public func latestLine(text: String) -> String  {
     )
 })
 }
-public func loginSourceLine(unavailable: Bool, present: Bool?, expiresMs: Int64?, refreshedMs: Int64?, refresh: String?, nowMs: Int64) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_login_source_line(
-        FfiConverterBool.lower(unavailable),
-        FfiConverterOptionBool.lower(present),
-        FfiConverterOptionInt64.lower(expiresMs),
-        FfiConverterOptionInt64.lower(refreshedMs),
-        FfiConverterOptionString.lower(refresh),
-        FfiConverterInt64.lower(nowMs),$0
-    )
-})
-}
-public func loginStateLabel(state: String) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_login_state_label(
-        FfiConverterString.lower(state),$0
-    )
-})
-}
-public func loginTargetTitle(id: String, person: String?, machine: String?) -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_login_target_title(
-        FfiConverterString.lower(id),
-        FfiConverterOptionString.lower(person),
-        FfiConverterOptionString.lower(machine),$0
-    )
-})
-}
-/**
- * Whether a login target's state is trouble worth showing as such.
- */
-public func loginTrouble(state: String) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_login_trouble(
-        FfiConverterString.lower(state),$0
-    )
-})
-}
-public func loginUsage(requests: Int64, input: Int64, output: Int64) -> String?  {
-    return try!  FfiConverterOptionString.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_login_usage(
-        FfiConverterInt64.lower(requests),
-        FfiConverterInt64.lower(input),
-        FfiConverterInt64.lower(output),$0
-    )
-})
-}
 public func machineChangeLabel(change: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_machine_change_label(
@@ -10004,21 +9957,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_latest_line() != 51917) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_login_source_line() != 32904) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_login_state_label() != 46788) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_login_target_title() != 31432) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_login_trouble() != 62213) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_login_usage() != 37156) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_machine_change_label() != 23813) {

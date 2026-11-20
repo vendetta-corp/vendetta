@@ -15,6 +15,7 @@ use vendetta_claude_proxy::{
     token,
 };
 
+mod login;
 mod people;
 
 use anyhow::{Context, Result};
@@ -256,6 +257,21 @@ fn state_of(live: &Live, now: u64) -> &'static str {
         "active"
     } else {
         "ready"
+    }
+}
+
+/// Settings' Claude Login page for `report`, each person by their display name.
+fn publish_login(client: &vendetta_protocol::Client, report: &Value) {
+    let names = report["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|target| target["instance"].as_str())
+        .filter(|person| !person.is_empty())
+        .map(|person| (person.to_owned(), people::display_name(client, person)))
+        .collect();
+    if let Err(error) = client.call("ui_set_page", login::page(report, &names)) {
+        eprintln!("vendetta-claude-proxy: the Claude Login page: {error:#}");
     }
 }
 
@@ -511,7 +527,8 @@ fn run() -> Result<()> {
             let value = report(&targets, &login);
             let text = value.to_string();
             if text != reported {
-                client.call("proxy_report", value)?;
+                client.call("proxy_report", value.clone())?;
+                publish_login(&client, &value);
                 reported = text;
             }
             let used: Vec<u64> = targets

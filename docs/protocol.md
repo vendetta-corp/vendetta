@@ -95,7 +95,6 @@ connections always scan afresh.
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
 | `proxy` | The [proxies](#claude-proxy)' targets changed; the plugin that proxies rereads `proxy_targets`, and the one that [proxies git](#git-proxy) `git_targets`. |
-| `claude_login` | The Claude proxy reported; reread `claude_login`. |
 | `expose` | What is [exposed](#tailscale) changed; the plugin that exposes rereads `expose_targets`. |
 | `notes` | A one-line note for an agent's chat was written; read them through `agent_notes`. |
 | `person_notes {conversation_key}` | Topic `transcripts`: a [note between people](#notes-between-people) of that shared chat was written or removed; reread `person_notes`. |
@@ -1308,8 +1307,8 @@ These carry names, states, and counts, never a token.
 | `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), and whether it gets the Claude login (`claude`; without it, only what is shared): the admin's machines, and each person's machines (as the admin's link lists them or `proxy_target` asked) when they take the admin's Claude login or have something shared, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
 | `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git}`, each folder. `proxy_unavailable` without a link to the admin. |
-| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. Publishes `claude_login`. |
-| `claude_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
+| `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. The plugin's Settings page, Claude Login, shows it to the apps. |
+| `claude_login {}` | any (`vendetta claude-proxy status`) | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
 `source`: `{present, expires_ms, refreshed_ms, refresh: "ok"|"running"|"failed"|null}`,
 the access token's expiry only. While a report is kept, people may take the admin's Claude
