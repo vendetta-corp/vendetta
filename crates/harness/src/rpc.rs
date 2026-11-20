@@ -455,85 +455,113 @@ fn read_answer(
     }
 }
 
+/// Each call of [`Harness`] as the [`Request`] that carries it, answered
+/// by `self.call`.
+macro_rules! by_requests {
+    () => {
+        fn hello(&self) -> Result<Hello> {
+            self.call(&Request::Hello)
+        }
+        fn locate(&self, session: &SessionRef) -> Result<Option<Located>> {
+            self.call(&Request::Locate(session.clone()))
+        }
+        fn messages(&self, read: &MessagesRead) -> Result<Messages> {
+            self.call(&Request::Messages(read.clone()))
+        }
+        fn prepare_input(&self, read: &MessagesRead) -> Result<Cursor> {
+            self.call(&Request::PrepareInput(read.clone()))
+        }
+        fn progress(&self, read: &ProgressRead) -> Result<Progress> {
+            self.call(&Request::Progress(read.clone()))
+        }
+        fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
+            self.call(&Request::History(read.clone()))
+        }
+        fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
+            self.call(&Request::Peek(session.clone()))
+        }
+        fn final_text(&self, reference: &FinalReference) -> Result<String> {
+            self.call(&Request::FinalText {
+                reference: reference.clone(),
+            })
+        }
+        fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
+            self.call(&Request::UserInputSince(watch.clone()))
+        }
+        fn usage(&self, session: &SessionRef) -> Result<Usage> {
+            self.call(&Request::Usage(session.clone()))
+        }
+        fn titles(&self, sessions: &[TitleQuery]) -> Result<Titles> {
+            self.call(&Request::Titles {
+                sessions: sessions.to_vec(),
+            })
+        }
+        fn watch(&self, agents: &[Watched]) -> Result<()> {
+            self.call(&Request::Watch {
+                agents: agents.to_vec(),
+            })
+        }
+        fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
+            self.call(&Request::Launch(launch.clone()))
+        }
+        fn verify_resume(&self, target: &ResumeTarget) -> Result<()> {
+            self.call(&Request::VerifyResume {
+                target: target.clone(),
+            })
+        }
+        fn resume(&self, target: &ResumeTarget) -> Result<Vec<String>> {
+            self.call(&Request::Resume {
+                target: target.clone(),
+            })
+        }
+        fn live_commands(&self, choice: &Choice) -> Result<Vec<String>> {
+            self.call(&Request::LiveCommands {
+                choice: choice.clone(),
+            })
+        }
+        fn models(&self, environment: &[String]) -> Result<Vec<String>> {
+            self.call(&Request::Models {
+                environment: environment.to_vec(),
+            })
+        }
+        fn check_profile(&self, profile: &Profile) -> Result<()> {
+            self.call(&Request::CheckProfile {
+                profile: profile.clone(),
+            })
+        }
+        fn prepare(&self, cwd: &Path) -> Result<()> {
+            self.call(&Request::Prepare {
+                cwd: cwd.to_owned(),
+            })
+        }
+        fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
+            self.call(&Request::Commands(request.clone()))
+        }
+    };
+}
+
 impl Harness for Remote {
-    fn hello(&self) -> Result<Hello> {
-        self.call(&Request::Hello)
+    by_requests!();
+}
+
+/// What carries a call to a harness and brings its answer back: the
+/// harness's own socket, or the worker's, for a process that is not the
+/// worker. Its error is the call's.
+pub trait Exchange: Send + Sync {
+    fn exchange(&self, request: &Request) -> Result<Value>;
+}
+
+/// A harness reached through `E`.
+pub struct Through<E>(pub E);
+
+impl<E: Exchange> Through<E> {
+    fn call<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
+        Ok(serde_json::from_value(self.0.exchange(request)?)?)
     }
-    fn locate(&self, session: &SessionRef) -> Result<Option<Located>> {
-        self.call(&Request::Locate(session.clone()))
-    }
-    fn messages(&self, read: &MessagesRead) -> Result<Messages> {
-        self.call(&Request::Messages(read.clone()))
-    }
-    fn prepare_input(&self, read: &MessagesRead) -> Result<Cursor> {
-        self.call(&Request::PrepareInput(read.clone()))
-    }
-    fn progress(&self, read: &ProgressRead) -> Result<Progress> {
-        self.call(&Request::Progress(read.clone()))
-    }
-    fn history(&self, read: &HistoryRead) -> Result<Option<Vec<HistoryEntry>>> {
-        self.call(&Request::History(read.clone()))
-    }
-    fn peek(&self, session: &SessionRef) -> Result<Option<Peek>> {
-        self.call(&Request::Peek(session.clone()))
-    }
-    fn final_text(&self, reference: &FinalReference) -> Result<String> {
-        self.call(&Request::FinalText {
-            reference: reference.clone(),
-        })
-    }
-    fn user_input_since(&self, watch: &InputWatch) -> Result<InputSeen> {
-        self.call(&Request::UserInputSince(watch.clone()))
-    }
-    fn usage(&self, session: &SessionRef) -> Result<Usage> {
-        self.call(&Request::Usage(session.clone()))
-    }
-    fn titles(&self, sessions: &[TitleQuery]) -> Result<Titles> {
-        self.call(&Request::Titles {
-            sessions: sessions.to_vec(),
-        })
-    }
-    fn watch(&self, agents: &[Watched]) -> Result<()> {
-        self.call(&Request::Watch {
-            agents: agents.to_vec(),
-        })
-    }
-    fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
-        self.call(&Request::Launch(launch.clone()))
-    }
-    fn verify_resume(&self, target: &ResumeTarget) -> Result<()> {
-        self.call(&Request::VerifyResume {
-            target: target.clone(),
-        })
-    }
-    fn resume(&self, target: &ResumeTarget) -> Result<Vec<String>> {
-        self.call(&Request::Resume {
-            target: target.clone(),
-        })
-    }
-    fn live_commands(&self, choice: &Choice) -> Result<Vec<String>> {
-        self.call(&Request::LiveCommands {
-            choice: choice.clone(),
-        })
-    }
-    fn models(&self, environment: &[String]) -> Result<Vec<String>> {
-        self.call(&Request::Models {
-            environment: environment.to_vec(),
-        })
-    }
-    fn check_profile(&self, profile: &Profile) -> Result<()> {
-        self.call(&Request::CheckProfile {
-            profile: profile.clone(),
-        })
-    }
-    fn prepare(&self, cwd: &Path) -> Result<()> {
-        self.call(&Request::Prepare {
-            cwd: cwd.to_owned(),
-        })
-    }
-    fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
-        self.call(&Request::Commands(request.clone()))
-    }
+}
+
+impl<E: Exchange> Harness for Through<E> {
+    by_requests!();
 }
 
 #[cfg(test)]

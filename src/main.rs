@@ -449,6 +449,9 @@ fn main() -> Result<()> {
         return worker::config_reload::command(cli.config, command);
     }
     let config = config::Config::load(cli.config.clone())?;
+    // Plugins' harnesses are known by what their plugins last declared; the
+    // worker follows them as they change.
+    plugins::identify_kept_harnesses(&config);
     agents::master_start::configure(
         &config.master,
         config.host_tmux().socket.as_deref(),
@@ -483,7 +486,6 @@ fn main() -> Result<()> {
     let hosts = hosts::host::open(socket)?;
     match cli.command {
         Some(Action::Snapshot) => {
-            plugins::identify_kept_harnesses(&config);
             let mut monitor = agents::discovery::Monitor::default();
             let mut panes = hosts::host::Host::panes(hosts.as_ref())?;
             monitor.refresh(&mut panes);

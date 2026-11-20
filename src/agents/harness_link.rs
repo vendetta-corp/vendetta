@@ -10,19 +10,41 @@
 //! sockets of its own and calls them as it calls a plugin's, which tests and
 //! `tests/server_bench.py --harness-remote` use to measure the socket's cost.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, bail, ensure};
 use std::{
     cell::Cell,
     sync::{Arc, LazyLock, Mutex, mpsc},
     time::Duration,
 };
 use vendetta_harness::served::Served;
-use vendetta_harness::{Harness, rpc::Remote};
+use vendetta_harness::{
+    Harness,
+    rpc::{Exchange, Remote, Request, Through},
+};
 
 pub(crate) enum HarnessLink {
     #[cfg_attr(feature = "harness-loopback", allow(dead_code))]
     Local(&'static Served),
     Remote(Arc<Remote>),
+    /// A plugin's harness, for a process that is not the worker: each call
+    /// goes through the worker's `harness_call`.
+    Relayed(Through<Relay>),
+}
+
+/// Carries a call through the worker that serves the harness.
+pub(crate) struct Relay(String);
+
+impl Exchange for Relay {
+    fn exchange(&self, request: &Request) -> Result<serde_json::Value> {
+        let worker = vendetta_protocol::Client::connect(
+            &vendetta_protocol::socket_path()?,
+            "harness-relay",
+        )?;
+        worker.call(
+            "harness_call",
+            serde_json::json!({"harness": self.0, "request": request}),
+        )
+    }
 }
 
 impl HarnessLink {
@@ -38,6 +60,7 @@ impl HarnessLink {
         match self {
             Self::Local(served) => *served,
             Self::Remote(remote) => remote.as_ref(),
+            Self::Relayed(relayed) => relayed,
         }
     }
 }
@@ -146,6 +169,13 @@ pub(crate) fn link(id: &str) -> Result<HarnessLink> {
         return Ok(HarnessLink::Remote(loopback::remote(index)?));
         #[cfg(not(feature = "harness-loopback"))]
         return Ok(HarnessLink::Local(&BUILT_IN[index]));
+    }
+    if !crate::people::capabilities::in_worker() {
+        ensure!(
+            super::providers::registry::get(id).is_some(),
+            "Unknown harness: {id}"
+        );
+        return Ok(HarnessLink::Relayed(Through(Relay(id.to_owned()))));
     }
     match super::harness_plugins::remote(id) {
         Some(remote) => Ok(HarnessLink::Remote(remote?)),
