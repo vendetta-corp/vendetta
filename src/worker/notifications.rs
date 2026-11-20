@@ -550,6 +550,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
     }
     let directory = history::directory();
+    crate::agents::harness_link::forbid_calls_on_this_thread();
     let heartbeat =
         vendetta_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
     loop {
@@ -1418,6 +1419,8 @@ fn executable(name: &str) -> Result<PathBuf> {
 
 /// Characters of a final reply an alert shows; phones and lock screens show less.
 const REPLY_CHARS: usize = 400;
+/// How long an alert waits for its reply's text; past it, it goes without.
+const REPLY_WAIT: Duration = Duration::from_secs(2);
 
 /// A conversation's newest final reply, when its exact transcript ends with
 /// one written in the last few minutes.
@@ -1431,8 +1434,16 @@ fn last_final(provider: &str, session_id: &str, hint: Option<&Path>) -> Option<(
     if session_id.is_empty() {
         return None;
     }
-    let entries =
-        crate::agents::transcripts::history(provider, session_id, hint, 1, false).ok()??;
+    // This loop waits on no harness: its own thread reads, for at most a while.
+    let (provider, session_id, hint) = (
+        provider.to_owned(),
+        session_id.to_owned(),
+        hint.map(Path::to_path_buf),
+    );
+    let entries = crate::agents::harness_link::within(REPLY_WAIT, move || {
+        crate::agents::transcripts::history(&provider, &session_id, hint.as_deref(), 1, false)
+    })?
+    .ok()??;
     let last = entries.last().filter(|entry| !entry.owner)?;
     if chrono::Utc::now().timestamp_millis() - last.ts_ms > 5 * 60 * 1000 {
         return None;

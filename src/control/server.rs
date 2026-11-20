@@ -507,6 +507,14 @@ impl Server {
                 .name("control-events".into())
                 .spawn(move || publish_loop(&tmux_socket, &hub, &stop))?
         };
+        // Whether sent prompts landed asks their harnesses, which the scan
+        // loop never waits on.
+        let fates = {
+            let (stop, hub) = (stop.clone(), hub.clone());
+            thread::Builder::new()
+                .name("harness-fates".into())
+                .spawn(move || fates_loop(&hub, &stop))?
+        };
         let acceptor = {
             let (stop, connections, hub) = (stop.clone(), connections.clone(), hub.clone());
             thread::Builder::new()
@@ -527,7 +535,7 @@ impl Server {
             hub,
             stop,
             connections,
-            threads: vec![publisher, acceptor],
+            threads: vec![publisher, fates, acceptor],
             _lock: lock,
         })
     }
@@ -1936,7 +1944,22 @@ impl Observed {
     }
 }
 
+/// Follows each sent prompt until it lands, a tick at a time.
+fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
+    let heartbeat = vendetta_protocol::Heartbeat::new("Prompt fates", Duration::from_secs(120));
+    while !stop.load(Ordering::Acquire) {
+        heartbeat.beat();
+        let prompts = hub.lock().unwrap().prompts.clone();
+        if crate::agents::prompts::refresh(&prompts) {
+            hub.lock().unwrap().publish(&Event::Prompts);
+        }
+        crate::agents::prompts::save(&prompts);
+        thread::sleep(FILE_TICK);
+    }
+}
+
 fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
+    crate::agents::harness_link::forbid_calls_on_this_thread();
     let mut control = None;
     let mut observed = Observed::default();
     let mut wake = crate::worker::file_wake::Wake::new();
@@ -1953,11 +1976,6 @@ fn publish_loop(tmux_socket: &Path, hub: &Mutex<Hub>, stop: &AtomicBool) {
         if full {
             swept = Some(started);
             fire_alerts(hub);
-            let prompts = hub.lock().unwrap().prompts.clone();
-            if crate::agents::prompts::refresh(&prompts) {
-                hub.lock().unwrap().publish(&Event::Prompts);
-            }
-            crate::agents::prompts::save(&prompts);
         }
         if hub.lock().unwrap().active() {
             if control.is_none() {
@@ -2332,6 +2350,57 @@ fn scan_agents(
             transcript.resolved = Instant::now();
             transcript.path = transcript_path(key, provider, session_id);
         }
+        if transcript.path.is_none() {
+            transcript.path = located(key, session_id);
+        }
+    }
+}
+
+/// Transcripts the harnesses found for live agents, by process key: the
+/// conversation asked for, and the answer once there is one.
+type Locating = HashMap<String, (String, Option<Option<PathBuf>>)>;
+static LOCATING: Mutex<Option<Locating>> = Mutex::new(None);
+
+/// The transcript the harness found for this agent's conversation, once it
+/// answered.
+fn located(process_key: &str, session_id: &str) -> Option<PathBuf> {
+    let mut locating = LOCATING.lock().unwrap();
+    let locating = locating.get_or_insert_with(HashMap::new);
+    match locating.get(process_key) {
+        Some((asked, Some(_))) if asked == session_id => locating.remove(process_key)?.1?,
+        _ => None,
+    }
+}
+
+/// Asks the agent's harness for its transcript on the `harness-calls`
+/// thread, unless it is already asked; [`located`] takes the answer.
+fn locate_later(process_key: &str, provider: vendetta_protocol::Provider, session_id: &str) {
+    let mut locating = LOCATING.lock().unwrap();
+    let locating = locating.get_or_insert_with(HashMap::new);
+    if locating
+        .get(process_key)
+        .is_some_and(|(asked, _)| asked == session_id)
+    {
+        return;
+    }
+    locating.insert(process_key.to_owned(), (session_id.to_owned(), None));
+    let (key, session) = (process_key.to_owned(), session_id.to_owned());
+    let queued = crate::agents::harness_link::later(move || {
+        let found = crate::agents::providers::resolve_session_file(provider, &session, None)
+            .ok()
+            .flatten();
+        if let Some(entry) = LOCATING
+            .lock()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .get_mut(&key)
+            .filter(|(asked, _)| *asked == session)
+        {
+            entry.1 = Some(found);
+        }
+    });
+    if !queued {
+        locating.remove(process_key);
     }
 }
 
@@ -2341,12 +2410,12 @@ fn transcript_path(
     session_id: &str,
 ) -> Option<PathBuf> {
     let (server, _, pid, start) = crate::control::methods::process_identity(process_key)?;
-    crate::chooser::history::session_file(server, provider.as_str(), pid, start, session_id)
-        .or_else(|| {
-            crate::agents::providers::resolve_session_file(provider, session_id, None)
-                .ok()
-                .flatten()
-        })
+    let recorded =
+        crate::chooser::history::session_file(server, provider.as_str(), pid, start, session_id);
+    if recorded.is_none() {
+        locate_later(process_key, provider, session_id);
+    }
+    recorded
 }
 
 #[cfg(test)]

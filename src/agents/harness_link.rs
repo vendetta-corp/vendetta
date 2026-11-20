@@ -4,7 +4,8 @@
 //!
 //! A call may wait on another process, so none is made on the scan thread or
 //! inside a watched loop's iteration: those threads call
-//! [`forbid_calls_on_this_thread`], and a call there fails a debug build.
+//! [`forbid_calls_on_this_thread`], and a call there fails a debug or
+//! loopback build.
 //! Built with `harness-loopback`, the worker serves its built-in harnesses on
 //! sockets of its own and calls them as it calls a plugin's, which tests and
 //! `tests/server_bench.py --harness-remote` use to measure the socket's cost.
@@ -12,22 +13,28 @@
 use anyhow::{Result, bail};
 use std::{
     cell::Cell,
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Mutex, mpsc},
+    time::Duration,
 };
 use vendetta_harness::{Harness, rpc::Remote};
 use vendetta_provider::served::Served;
 
 pub(crate) enum HarnessLink {
+    #[cfg_attr(feature = "harness-loopback", allow(dead_code))]
     Local(&'static Served),
     Remote(Arc<Remote>),
 }
 
 impl HarnessLink {
     pub(crate) fn get(&self) -> &dyn Harness {
-        debug_assert!(
-            !FORBIDDEN.get(),
-            "A harness call on a thread that must not wait on one"
-        );
+        // Debug builds and loopback builds (tests, the bench) catch a call
+        // placed where none may wait; a release worker never pays the check.
+        if cfg!(any(debug_assertions, feature = "harness-loopback")) {
+            assert!(
+                !FORBIDDEN.get(),
+                "A harness call on a thread that must not wait on one"
+            );
+        }
         match self {
             Self::Local(served) => *served,
             Self::Remote(remote) => remote.as_ref(),
@@ -44,7 +51,52 @@ pub(crate) fn forbid_calls_on_this_thread() {
     FORBIDDEN.set(true);
 }
 
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The most calls waiting for the `harness-calls` thread; past it, a call is
+/// dropped and its caller asks again later.
+const QUEUED: usize = 1024;
+/// A queued call running this long exits the worker, for its supervisor.
+const CALL_LIMIT: Duration = Duration::from_secs(30);
+
+/// Runs `job`, which calls harnesses, on the `harness-calls` thread, for a
+/// thread that must not wait on one; it hands its result back itself.
+/// `false` when too many calls wait already: the caller asks again later.
+pub(crate) fn later(job: impl FnOnce() + Send + 'static) -> bool {
+    static QUEUE: Mutex<Option<mpsc::SyncSender<Job>>> = Mutex::new(None);
+    let mut queue = QUEUE.lock().unwrap();
+    let sender = queue.get_or_insert_with(|| {
+        let (sender, jobs) = mpsc::sync_channel::<Job>(QUEUED);
+        let _ = std::thread::Builder::new()
+            .name("harness-calls".into())
+            .spawn(move || {
+                for job in jobs {
+                    let _watch = vendetta_protocol::Heartbeat::new("harness call", CALL_LIMIT);
+                    job();
+                }
+            });
+        sender
+    });
+    sender.try_send(Box::new(job)).is_ok()
+}
+
+/// What `call` gives, run on the `harness-calls` thread, when it answers
+/// within `wait`; nothing otherwise. The waiting thread makes no call itself.
+pub(crate) fn within<T: Send + 'static>(
+    wait: Duration,
+    call: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (answer, answered) = mpsc::sync_channel(1);
+    if !later(move || {
+        let _ = answer.send(call());
+    }) {
+        return None;
+    }
+    answered.recv_timeout(wait).ok()
+}
+
 /// Each built-in harness, answered in this process.
+#[cfg_attr(feature = "harness-loopback", allow(dead_code))]
 static BUILT_IN: LazyLock<Vec<Served>> = LazyLock::new(|| {
     super::providers::registry::all()
         .iter()
