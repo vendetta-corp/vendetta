@@ -28,6 +28,7 @@ fn registry(entries: Vec<(&str, Declaration, State)>) -> Registry {
                     declaration.id.clone(),
                     Entry {
                         plugin: plugin.into(),
+                        logo: None,
                         declaration,
                         state,
                     },

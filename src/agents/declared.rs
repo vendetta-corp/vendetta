@@ -1,14 +1,15 @@
 //! The harnesses as clients get them (`harnesses`, `harness_logo`): each
-//! registered declaration with its logo, checked and drawn once.
+//! registered declaration with its logo, checked and drawn once, then each
+//! a plugin declared (`harness_plugins`).
 
 use super::logos::{self, Variant};
-use super::providers::registry::{self, Harness};
+use super::providers::registry;
 use anyhow::{Context, Result, ensure};
 use std::sync::LazyLock;
 use vendetta_protocol::{Capability, Declaration, HarnessInfo, IconRef, LogoFormat, LogoRef};
 
 /// A harness's logo: its light variant and, when declared, its dark one.
-type Variants = (Variant, Option<Variant>);
+pub(crate) type Variants = (Variant, Option<Variant>);
 
 /// Each registered harness's logo, drawn on first use; none when it declared
 /// none or its logo was refused.
@@ -19,7 +20,7 @@ static LOGOS: LazyLock<Vec<Option<Variants>>> = LazyLock::new(|| {
         .collect()
 });
 
-fn logo_of(declaration: &Declaration) -> Option<Variants> {
+pub(crate) fn logo_of(declaration: &Declaration) -> Option<Variants> {
     let logo = declaration.icon.logo.as_ref()?;
     let variants = logos::variant(&logo.svg).and_then(|light| {
         let dark = logo.svg_dark.as_deref().map(logos::variant).transpose()?;
@@ -66,9 +67,9 @@ pub(crate) fn check(declaration: &Declaration) -> Result<()> {
     Ok(())
 }
 
-/// Harness `harness`, the `index`th, as clients get it.
-fn info(index: usize, harness: &Harness) -> HarnessInfo {
-    let declaration = &harness.declaration;
+/// A harness as clients get it: what it declared, its logo, and whether it
+/// is up.
+fn info(declaration: &Declaration, logo: Option<&Variants>, running: bool) -> HarnessInfo {
     let launchable = declaration.has(Capability::Launch)
         && super::harnesses::launchable(Some(declaration.id.as_str())).is_ok();
     HarnessInfo {
@@ -79,7 +80,7 @@ fn info(index: usize, harness: &Harness) -> HarnessInfo {
             fallback: declaration.icon.fallback.clone(),
             color: declaration.icon.color.clone(),
             large_glyph: declaration.icon.large_glyph,
-            logo: LOGOS[index].as_ref().map(|(light, dark)| LogoRef {
+            logo: logo.map(|(light, dark)| LogoRef {
                 hash: light.hash.clone(),
                 dark: dark.as_ref().map(|dark| dark.hash.clone()),
             }),
@@ -87,36 +88,40 @@ fn info(index: usize, harness: &Harness) -> HarnessInfo {
         capabilities: declaration.capabilities.clone(),
         efforts: declaration.efforts.clone(),
         launchable,
-        running: true,
+        running,
         reset_refusal: declaration.refusals.reset.clone(),
     }
 }
 
-/// Every harness as clients get it, in order.
+/// Every harness as clients get it, in order: the built-in ones, which are
+/// always up, then those plugins declared.
 pub(crate) fn list() -> Vec<HarnessInfo> {
-    registry::all()
+    let built_in = registry::all()
         .iter()
-        .enumerate()
-        .map(|(index, harness)| info(index, harness))
-        .collect()
+        .zip(LOGOS.iter())
+        .map(|(harness, logo)| info(&harness.declaration, logo.as_ref(), true));
+    built_in.chain(super::harness_plugins::each(info)).collect()
 }
 
 /// A logo variant of harness `id` by its hash, as SVG text or a PNG.
-pub(crate) fn logo(id: &str, hash: &str, format: LogoFormat) -> Result<&'static [u8]> {
-    let index = registry::all()
+pub(crate) fn logo(id: &str, hash: &str, format: LogoFormat) -> Result<Vec<u8>> {
+    let logo = match registry::all()
         .iter()
         .position(|harness| harness.declaration.id == id)
-        .with_context(|| format!("Unknown harness: {id}"))?;
-    let (light, dark) = LOGOS[index]
-        .as_ref()
-        .with_context(|| format!("Harness {id} has no logo"))?;
+    {
+        Some(index) => LOGOS[index].clone(),
+        None => {
+            super::harness_plugins::logo(id).with_context(|| format!("Unknown harness: {id}"))?
+        }
+    };
+    let (light, dark) = logo.with_context(|| format!("Harness {id} has no logo"))?;
     let variant = std::iter::once(light)
         .chain(dark)
         .find(|variant| variant.hash == hash)
         .with_context(|| format!("Harness {id} has no logo {hash}"))?;
     Ok(match format {
-        LogoFormat::Svg => &variant.svg,
-        LogoFormat::Png => &variant.png,
+        LogoFormat::Svg => variant.svg,
+        LogoFormat::Png => variant.png,
     })
 }
 
