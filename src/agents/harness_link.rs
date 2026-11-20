@@ -104,6 +104,37 @@ static BUILT_IN: LazyLock<Vec<Served>> = LazyLock::new(|| {
         .collect()
 });
 
+/// How long a launch waits for a harness whose plugin is starting.
+const STARTING: Duration = Duration::from_secs(10);
+
+/// Harness `id` for a launch, its resume, or a live change: while its plugin
+/// starts, held up to [`STARTING`], then `harness_unavailable`.
+pub(crate) fn held(id: &str) -> Result<HarnessLink> {
+    held_within(id, STARTING)
+}
+
+fn held_within(id: &str, wait: Duration) -> Result<HarnessLink> {
+    hold(wait, || link(id), || super::harness_plugins::starting(id))
+}
+
+/// `attempt`'s answer, asked again every 50 ms while it fails and
+/// `starting` holds, until `wait` has passed.
+fn hold<T>(
+    wait: Duration,
+    mut attempt: impl FnMut() -> Result<T>,
+    starting: impl Fn() -> bool,
+) -> Result<T> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match attempt() {
+            Err(_) if starting() && std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            answered => return answered,
+        }
+    }
+}
+
 /// Harness `id` as the worker calls it; `harness_unavailable` while the
 /// plugin that serves it is not running.
 pub(crate) fn link(id: &str) -> Result<HarnessLink> {
@@ -170,6 +201,42 @@ mod tests {
         );
         assert_eq!(link.get().hello().unwrap().id, "codex");
         assert!(link_error("no-such-harness").starts_with("Unknown harness"));
+    }
+
+    #[test]
+    fn a_launch_waits_for_a_starting_plugin_then_gives_up() {
+        use std::{cell::Cell, time::Instant};
+        // Answers once it has started.
+        let tries = Cell::new(0);
+        let answer = hold(
+            Duration::from_secs(5),
+            || {
+                tries.set(tries.get() + 1);
+                if tries.get() < 3 {
+                    bail!("harness_unavailable: X is starting")
+                }
+                Ok(7)
+            },
+            || true,
+        );
+        assert_eq!((answer.unwrap(), tries.get()), (7, 3));
+        // Never starts: the error once the wait is over.
+        let began = Instant::now();
+        let answer: Result<()> = hold(
+            Duration::from_millis(200),
+            || bail!("harness_unavailable: X is starting"),
+            || true,
+        );
+        assert!(began.elapsed() >= Duration::from_millis(200));
+        assert!(format!("{:#}", answer.unwrap_err()).starts_with("harness_unavailable"));
+        // Down, not starting: no wait at all.
+        let began = Instant::now();
+        let answer: Result<()> = hold(
+            Duration::from_secs(5),
+            || bail!("harness_unavailable: X is not running"),
+            || false,
+        );
+        assert!(answer.is_err() && began.elapsed() < Duration::from_secs(1));
     }
 
     fn link_error(id: &str) -> String {

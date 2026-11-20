@@ -2,7 +2,7 @@
 //! and profiles, the durable launch journal that lets an exited conversation
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
-use crate::agents::providers::{registry, resume_arguments, safe_session_id, session_metadata};
+use crate::agents::providers::{resume_arguments, safe_session_id, session_metadata};
 use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,6 @@ use std::{
     path::{Path, PathBuf},
 };
 use vendetta_protocol::Provider;
-use vendetta_provider::ResumeTarget;
 
 #[derive(Deserialize, Serialize)]
 struct SavedLaunch {
@@ -469,11 +468,12 @@ pub(crate) fn validate_idle_restore(
         "missing durable session identity"
     );
     if let Some(provider) = Provider::parse(&entry.provider) {
-        registry::plugin(provider).verify_resume(&ResumeTarget {
-            session_id: &entry.session_id,
-            session_file: &entry.session_file,
-            cwd: &entry.cwd,
-        })?;
+        crate::agents::harnesses::verify_resume(
+            provider,
+            &entry.session_id,
+            &entry.session_file,
+            &entry.cwd,
+        )?;
     }
     let original = process_launch_path(&entry.server, pane_pid, pane_start)?;
     let mut saved = read_private_json::<SavedLaunch>(&original)?
@@ -520,7 +520,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
         let resume = resume_arguments(&entry)?;
         let mut command: Vec<_> = saved.command.iter().map(String::as_str).collect();
         let base_len = command.len();
-        command.extend(resume);
+        command.extend(resume.iter().map(String::as_str));
         validate_launch(&saved.cwd, &command)?;
         let receipt = remember_launch(
             host,
@@ -567,7 +567,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
     );
     command.extend(profile_arguments.iter().map(String::as_str));
     let base_len = command.len();
-    command.extend(resume);
+    command.extend(resume.iter().map(String::as_str));
     let receipt = remember_launch(
         host,
         &entry.provider,
@@ -689,11 +689,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
     // wherever its conversation began.
     let (_, saved_cwd) = session_metadata(Path::new(file), provider, session_id)
         .context("Its conversation's transcript changed")?;
-    let resume = registry::plugin(provider).resume_arguments(&ResumeTarget {
-        session_id,
-        session_file: file,
-        cwd: &saved_cwd,
-    })?;
+    let resume = crate::agents::harnesses::resume(provider, session_id, file, &saved_cwd)?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
@@ -705,7 +701,7 @@ pub(crate) fn declared<H: Host + ?Sized>(
     );
     command.extend(chosen.iter().map(String::as_str));
     let base_len = command.len();
-    command.extend(resume);
+    command.extend(resume.iter().map(String::as_str));
     validate_launch(cwd, &command)?;
     // From here the host was asked to launch: an error is no proof nothing ran.
     let uncertain = |error| crate::scheduling::dispatch::uncertain(error, serde_json::Value::Null);
@@ -1002,18 +998,32 @@ pub(crate) fn ensure_master_panes_absent<'a>(
     Ok(())
 }
 
-/// Place a checked launch. Vendetta launches are explicit, so a new project
-/// does not stop at Claude's workspace trust dialog.
+/// Place a checked launch, its harness readying the workspace first:
+/// Vendetta launches are explicit, so a new project does not stop at a
+/// harness's trust dialog.
 fn place<H: Host + ?Sized>(
     host: &H,
     cwd: &str,
     destination: LaunchDestination<'_>,
     command: &[&str],
 ) -> Result<LaunchReceipt> {
-    if crate::agents::providers::claude::launches(command) {
-        let _ = crate::agents::providers::claude::trust_workspace(Path::new(cwd));
+    if let Some(provider) = launches(command) {
+        crate::agents::harnesses::prepare(provider, cwd);
     }
     host.place(cwd, destination, command)
+}
+
+/// The harness `command` starts: the one whose executable it runs, past any
+/// `env [--] NAME=value…` prefix.
+fn launches(command: &[&str]) -> Option<Provider> {
+    let executable = command.iter().find(|arg| {
+        !arg.contains('=')
+            && **arg != "--"
+            && Path::new(arg).file_name().is_none_or(|name| name != "env")
+    })?;
+    let name = Path::new(executable).file_name()?.to_str()?;
+    crate::agents::providers::detect::named(name)
+        .and_then(|harness| Provider::parse(harness.id().as_str()))
 }
 
 #[cfg(test)]

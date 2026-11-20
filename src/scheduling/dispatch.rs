@@ -325,12 +325,11 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("The exact saved conversation is unavailable; refusing to create a replacement")?;
-    crate::agents::providers::registry::plugin(provider).verify_resume(
-        &vendetta_provider::ResumeTarget {
-            session_id: id,
-            session_file: path.to_str().context("Non-UTF8 session file")?,
-            cwd: &schedule.cwd,
-        },
+    crate::agents::harnesses::verify_resume(
+        provider,
+        id,
+        path.to_str().context("Non-UTF8 session file")?,
+        &schedule.cwd,
     )?;
     Ok(Some(path))
 }
@@ -886,12 +885,12 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
     // is allowed in existing mode. OMP and Claude resume the exact validated file.
     let saved = saved_session(schedule)?;
     let arguments = match (&saved, schedule.session_id.as_deref()) {
-        (Some(file), Some(id)) => crate::agents::providers::registry::plugin(provider)
-            .resume_arguments(&vendetta_provider::ResumeTarget {
-                session_id: id,
-                session_file: file.to_str().context("Non-UTF8 session file")?,
-                cwd: &schedule.cwd,
-            })?,
+        (Some(file), Some(id)) => crate::agents::harnesses::resume(
+            provider,
+            id,
+            file.to_str().context("Non-UTF8 session file")?,
+            &schedule.cwd,
+        )?,
         (_, None) => Vec::new(),
         _ => bail!("Unsupported scheduled resume provider"),
     };
@@ -911,7 +910,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
             provider,
             &schedule.cwd,
             &schedule.tmux_session,
-            &arguments,
+            &arguments.iter().map(String::as_str).collect::<Vec<_>>(),
             schedule.session_id.as_deref(),
         )
     }

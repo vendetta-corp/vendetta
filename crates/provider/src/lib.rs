@@ -212,9 +212,31 @@ pub trait ProviderPlugin: Send + Sync {
         None
     }
 
+    /// The flag that starts a launch, or a session profile, on `model`.
+    fn model_argument(&self, model: &str) -> String {
+        format!("--model={model}")
+    }
+
     /// The command that moves a running agent to `model`.
     fn model_command(&self, model: &str) -> String {
         format!("/model {model}")
+    }
+
+    /// The command that moves a running agent to `effort`.
+    fn effort_command(&self, effort: &str) -> String {
+        format!("/effort {effort}")
+    }
+
+    /// The arguments that give a new conversation display name `name`, for a
+    /// harness that declares `names_at_launch`.
+    fn name_arguments(&self, _name: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Readies `cwd` before a launch there, such as trusting the workspace a
+    /// launch Vendetta was asked for opens. Idempotent.
+    fn prepare(&self, _cwd: &Path) -> Result<()> {
+        Ok(())
     }
 
     /// How a launch runs without approval prompts, as a machine's agents do.

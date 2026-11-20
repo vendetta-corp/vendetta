@@ -1,0 +1,399 @@
+//! The launch calls a harness answers from its plugin: the arguments a
+//! launch, a resume, or a session profile adds, the commands that change a
+//! running agent's model, its models and slash commands, and readying a
+//! workspace. The worker checks the choice against the declaration first.
+
+use super::Kit;
+use crate::session::ResumeTarget as Target;
+use anyhow::{Result, ensure};
+use std::path::Path;
+use vendetta_harness::wire::{
+    Arguments, Choice, CommandList, CommandsRequest, LaunchRequest, ResumeTarget,
+};
+use vendetta_protocol::Profile;
+
+pub(super) fn launch(kit: &Kit, launch: &LaunchRequest) -> Result<Arguments> {
+    ensure!(
+        kit.capabilities.launchable,
+        "{kit} is not launched by Vendetta"
+    );
+    let mut arguments = Vec::new();
+    let mut environment = Vec::new();
+    if launch.unattended {
+        let unattended = kit.unattended();
+        arguments.extend(unattended.arguments.iter().map(|value| (*value).to_owned()));
+        environment.extend(
+            unattended
+                .environment
+                .iter()
+                .map(|value| (*value).to_owned()),
+        );
+    }
+    if let Some(name) = &launch.name {
+        ensure!(
+            kit.capabilities.names_at_launch,
+            "{kit} takes no name at launch"
+        );
+        arguments.extend(kit.name_arguments(name));
+    }
+    let choice = &launch.choice;
+    arguments.extend(
+        choice
+            .model
+            .as_deref()
+            .map(|model| kit.model_argument(model)),
+    );
+    arguments.extend(
+        choice
+            .effort
+            .as_deref()
+            .and_then(|effort| kit.effort_argument(effort)),
+    );
+    if let Some(profile) = &launch.profile {
+        check_profile(kit, profile)?;
+        arguments
+            .extend(kit.profile_arguments(profile.skills.as_deref(), profile.tools.as_deref()));
+        arguments.extend(
+            profile
+                .model
+                .as_deref()
+                .map(|model| kit.model_argument(model)),
+        );
+    }
+    Ok(Arguments {
+        arguments,
+        environment,
+    })
+}
+
+fn target(target: &ResumeTarget) -> Target<'_> {
+    Target {
+        session_id: &target.session_id,
+        session_file: &target.session_file,
+        cwd: &target.cwd,
+    }
+}
+
+pub(super) fn verify_resume(kit: &Kit, resumed: &ResumeTarget) -> Result<()> {
+    kit.verify_resume(&target(resumed))
+}
+
+pub(super) fn resume(kit: &Kit, resumed: &ResumeTarget) -> Result<Vec<String>> {
+    let resumed = target(resumed);
+    kit.verify_resume(&resumed)?;
+    Ok(kit
+        .resume_arguments(&resumed)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+pub(super) fn live_commands(kit: &Kit, choice: &Choice) -> Result<Vec<String>> {
+    ensure!(
+        kit.capabilities.changes_model_live,
+        "{kit} cannot change a running agent's model or effort"
+    );
+    let mut commands = Vec::new();
+    commands.extend(
+        choice
+            .model
+            .as_deref()
+            .map(|model| kit.model_command(model)),
+    );
+    commands.extend(
+        choice
+            .effort
+            .as_deref()
+            .map(|effort| kit.effort_command(effort)),
+    );
+    Ok(commands)
+}
+
+pub(super) fn check_profile(kit: &Kit, profile: &Profile) -> Result<()> {
+    ensure!(
+        kit.capabilities.session_profiles,
+        "{kit} takes no session profiles"
+    );
+    kit.check_profile(profile)
+}
+
+pub(super) fn prepare(kit: &Kit, cwd: &Path) -> Result<()> {
+    ensure!(cwd.is_absolute(), "A launch's directory must be absolute");
+    kit.prepare(cwd)
+}
+
+pub(super) fn commands(kit: &Kit, request: &CommandsRequest) -> CommandList {
+    let (from_agent, commands) =
+        kit.commands(request.reported.clone(), request.terminal, &request.cwd);
+    CommandList {
+        from_agent,
+        commands,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Served;
+    use crate::{ProviderPlugin, Unattended, session::ResumeTarget as Target};
+    use anyhow::{Result, bail};
+    use serde_json::json;
+    use std::{path::Path, sync::Arc};
+    use vendetta_harness::{Harness, rpc::Remote, wire::*};
+    use vendetta_protocol::{Declaration, Profile, Provider};
+
+    /// A harness with every launch call of its own.
+    struct Launched;
+
+    impl ProviderPlugin for Launched {
+        fn id(&self) -> Provider {
+            Provider::Claude
+        }
+        fn declaration(&self) -> Declaration {
+            serde_json::from_value(json!({
+                "id": "launched", "name": "Launched",
+                "icon": {"glyph": "L", "fallback": "Launched", "color": "#000000"},
+                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live"],
+                "detect": {"names": ["launched"]},
+                "efforts": ["low", "high"],
+            }))
+            .unwrap()
+        }
+        fn unattended(&self) -> Unattended {
+            Unattended {
+                arguments: &["--yes"],
+                environment: &["LAUNCHED_ASK=never"],
+            }
+        }
+        fn effort_argument(&self, effort: &str) -> Option<String> {
+            Some(format!("--effort={effort}"))
+        }
+        fn name_arguments(&self, name: &str) -> Vec<String> {
+            vec!["--title".into(), name.into()]
+        }
+        fn profile_arguments(
+            &self,
+            skills: Option<&[String]>,
+            _: Option<&[String]>,
+        ) -> Vec<String> {
+            skills
+                .map(|skills| vec![format!("--skills={}", skills.join(","))])
+                .unwrap_or_default()
+        }
+        fn check_profile(&self, profile: &Profile) -> Result<()> {
+            if profile
+                .tools
+                .as_ref()
+                .is_some_and(|tools| tools.iter().any(|tool| tool == "Bad"))
+            {
+                bail!("Bad is no tool");
+            }
+            Ok(())
+        }
+        fn verify_resume(&self, target: &Target<'_>) -> Result<()> {
+            if target.session_file.is_empty() {
+                bail!("Its transcript is gone");
+            }
+            Ok(())
+        }
+        fn resume_arguments<'a>(&self, target: &Target<'a>) -> Result<Vec<&'a str>> {
+            Ok(vec!["--resume", target.session_id])
+        }
+        fn model_command(&self, model: &str) -> String {
+            format!("/switch {model}")
+        }
+        fn models(&self, environment: &[String]) -> Vec<String> {
+            vec![format!("model-{}", environment.len())]
+        }
+        fn prepare(&self, cwd: &Path) -> Result<()> {
+            std::fs::write(cwd.join("prepared"), "")?;
+            Ok(())
+        }
+        fn commands(
+            &self,
+            reported: Option<Vec<crate::Reported>>,
+            terminal: bool,
+            _cwd: &str,
+        ) -> (bool, Vec<crate::Command>) {
+            let names = reported
+                .map(|list| list.into_iter().map(|command| command.name).collect())
+                .unwrap_or_else(|| vec![if terminal { "typed" } else { "none" }.to_owned()]);
+            (
+                false,
+                names
+                    .into_iter()
+                    .map(|name| crate::Command {
+                        name,
+                        description: String::new(),
+                        hint: None,
+                        source: "builtin".into(),
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// A harness Vendetta only observes: no launch call is its.
+    struct Observed;
+
+    impl ProviderPlugin for Observed {
+        fn id(&self) -> Provider {
+            Provider::Gemini
+        }
+        fn declaration(&self) -> Declaration {
+            serde_json::from_value(json!({
+                "id": "observed", "name": "Observed",
+                "icon": {"glyph": "O", "fallback": "Observed", "color": "#000000"},
+                "capabilities": [], "detect": {"names": ["observed"]},
+            }))
+            .unwrap()
+        }
+    }
+
+    /// `check` over `plugin` answered in this process, then over a socket.
+    fn dual(plugin: &'static dyn ProviderPlugin, check: impl Fn(&dyn Harness)) {
+        let served = Arc::new(Served::new(plugin));
+        check(served.as_ref());
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("harness.sock");
+        let pid = std::process::id();
+        vendetta_harness::rpc::serve_at(&path, served, pid).unwrap();
+        let remote = Remote::connect(
+            &path,
+            plugin.declaration().id,
+            pid,
+            vendetta_protocol::process::process_start(pid),
+        )
+        .unwrap();
+        check(&remote);
+    }
+
+    fn error(result: Result<impl std::fmt::Debug>) -> String {
+        format!("{:#}", result.unwrap_err())
+    }
+
+    #[test]
+    fn a_launch_takes_its_choice_name_profile_and_unattended_start() {
+        dual(&Launched, |harness| {
+            assert_eq!(
+                harness.launch(&LaunchRequest::default()).unwrap(),
+                Arguments::default()
+            );
+            let profile: Profile = serde_json::from_value(json!({
+                "provider": "claude", "skills": ["a", "b"], "model": "small",
+            }))
+            .unwrap();
+            let launched = harness
+                .launch(&LaunchRequest {
+                    choice: Choice {
+                        model: Some("big".into()),
+                        effort: Some("high".into()),
+                    },
+                    profile: Some(profile),
+                    unattended: true,
+                    name: Some("Gym refund".into()),
+                })
+                .unwrap();
+            assert_eq!(
+                launched.arguments,
+                [
+                    "--yes",
+                    "--title",
+                    "Gym refund",
+                    "--model=big",
+                    "--effort=high",
+                    "--skills=a,b",
+                    "--model=small"
+                ]
+            );
+            assert_eq!(launched.environment, ["LAUNCHED_ASK=never"]);
+            let refused: Profile =
+                serde_json::from_value(json!({"provider": "claude", "tools": ["Bad"]})).unwrap();
+            let launch = LaunchRequest {
+                profile: Some(refused.clone()),
+                ..LaunchRequest::default()
+            };
+            assert!(error(harness.launch(&launch)).contains("Bad is no tool"));
+            assert!(error(harness.check_profile(&refused)).contains("Bad is no tool"));
+        });
+    }
+
+    #[test]
+    fn a_resume_verifies_its_conversation_first() {
+        dual(&Launched, |harness| {
+            let target = |file: &str| ResumeTarget {
+                session_id: "ses_1".into(),
+                session_file: file.into(),
+                cwd: "/".into(),
+            };
+            harness.verify_resume(&target("/saved.jsonl")).unwrap();
+            assert_eq!(
+                harness.resume(&target("/saved.jsonl")).unwrap(),
+                ["--resume", "ses_1"]
+            );
+            assert!(error(harness.verify_resume(&target(""))).contains("transcript is gone"));
+            assert!(error(harness.resume(&target(""))).contains("transcript is gone"));
+        });
+    }
+
+    #[test]
+    fn live_changes_models_commands_and_preparing_are_the_harnesss_own() {
+        dual(&Launched, |harness| {
+            let choice = Choice {
+                model: Some("big".into()),
+                effort: Some("low".into()),
+            };
+            assert_eq!(
+                harness.live_commands(&choice).unwrap(),
+                ["/switch big", "/effort low"]
+            );
+            assert_eq!(
+                harness.models(&["A=1".into(), "B=2".into()]).unwrap(),
+                ["model-2"]
+            );
+            let request = |reported: Option<Vec<Reported>>| CommandsRequest {
+                reported,
+                terminal: true,
+                cwd: "/".into(),
+            };
+            let typed = harness.commands(&request(None)).unwrap();
+            assert_eq!(typed.commands[0].name, "typed");
+            let reported = Reported {
+                name: "own".into(),
+                description: String::new(),
+                source: "skill".into(),
+            };
+            assert_eq!(
+                harness
+                    .commands(&request(Some(vec![reported])))
+                    .unwrap()
+                    .commands[0]
+                    .name,
+                "own"
+            );
+            let directory = tempfile::tempdir().unwrap();
+            harness.prepare(directory.path()).unwrap();
+            assert!(directory.path().join("prepared").exists());
+            assert!(error(harness.prepare(Path::new("relative"))).contains("absolute"));
+        });
+    }
+
+    #[test]
+    fn a_harness_answers_no_launch_call_its_capabilities_do_not_promise() {
+        dual(&Observed, |harness| {
+            assert!(error(harness.launch(&LaunchRequest::default())).contains("not launched"));
+            let named = LaunchRequest {
+                name: Some("x".into()),
+                ..LaunchRequest::default()
+            };
+            assert!(error(harness.launch(&named)).contains("not launched"));
+            let choice = Choice {
+                model: Some("big".into()),
+                effort: None,
+            };
+            assert!(error(harness.live_commands(&choice)).contains("cannot change"));
+            let profile: Profile = serde_json::from_value(json!({"provider": "gemini"})).unwrap();
+            assert!(error(harness.check_profile(&profile)).contains("no session profiles"));
+            assert!(harness.models(&[]).unwrap().is_empty());
+        });
+    }
+}

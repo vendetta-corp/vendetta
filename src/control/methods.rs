@@ -357,17 +357,18 @@ fn place(
     value["kept"] = json!(crate::agents::kept::is_kept(kept, &key, &process));
 }
 
-/// The longest display name `create_agent` passes to Claude's `--name`.
+/// The longest display name `create_agent` passes to a harness at launch.
 const MAX_AGENT_NAME: usize = 80;
 
-/// Launch arguments that give a new Claude session its display name up front.
-fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
+/// Launch arguments that give a new conversation its display name up front,
+/// from a harness that takes one at launch.
+fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<String>> {
     let Some(name) = name else {
         return Ok(Vec::new());
     };
     ensure!(
         crate::agents::providers::capabilities(provider.as_str()).names_at_launch,
-        "Only Claude sessions take a name at launch"
+        "{provider} takes no name at launch"
     );
     ensure!(
         !name.trim().is_empty()
@@ -376,7 +377,7 @@ fn name_arguments(provider: Provider, name: Option<&str>) -> Result<Vec<&str>> {
             && !name.chars().any(char::is_control),
         "name must be 1 to {MAX_AGENT_NAME} characters on one line"
     );
-    Ok(vec!["--name", name])
+    crate::agents::harnesses::name_arguments(provider, name)
 }
 
 impl Control {

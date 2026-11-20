@@ -103,6 +103,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         crate::agents::session_profiles::validate(profile)?;
     }
     let named = name_arguments(provider, args.name.as_deref())?;
+    let named: Vec<&str> = named.iter().map(String::as_str).collect();
     if args.manager {
         ensure!(
             args.placement != Placement::Terminal,
