@@ -100,6 +100,16 @@ fn merge_preserves_existing_hooks_and_is_idempotent() {
     assert!(!merge(&mut value, "/tmp/it's here/vendetta", &settings("codex")).unwrap());
 }
 #[test]
+fn installed_codex_hooks_name_their_harness() {
+    let mut value = json!({});
+    assert!(merge(&mut value, "/opt/vendetta", &settings("codex")).unwrap());
+    for event in value["hooks"].as_object().unwrap().values() {
+        let command = event[0]["hooks"][0]["command"].as_str().unwrap();
+        assert_eq!(command, "'/opt/vendetta' hook --provider codex");
+    }
+}
+
+#[test]
 fn a_reinstall_replaces_this_executables_earlier_hook_and_keeps_others() {
     let earlier =
         |command: &str| json!({"hooks":[{"type":"command","command":command,"timeout":3}]});

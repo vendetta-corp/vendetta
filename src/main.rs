@@ -256,9 +256,10 @@ enum Action {
     MachineReport,
     /// Record a lifecycle hook from stdin. Silent and always exits successfully.
     Hook {
-        /// The harness whose hook this is.
-        #[arg(long, default_value = "codex")]
-        provider: String,
+        /// The harness whose hook this is. Without it nothing is recorded,
+        /// and the hook still exits quietly so it never blocks the harness.
+        #[arg(long)]
+        provider: Option<String>,
     },
     /// Merge observer hooks into ~/.codex/hooks.json, preserving other hooks.
     InstallHooks,
@@ -460,7 +461,9 @@ fn main() -> Result<()> {
         return agents::agent_cli::service(command);
     }
     if let Some(Action::Hook { provider }) = &cli.command {
-        let _ = agents::hooks::record(provider);
+        if let Some(provider) = provider {
+            let _ = agents::hooks::record(provider);
+        }
         return Ok(());
     }
     if matches!(cli.command, Some(Action::InstallHooks)) {
@@ -581,5 +584,22 @@ mod cli_tests {
     fn the_command_line_is_consistent() {
         use clap::CommandFactory;
         super::Cli::command().debug_assert();
+    }
+
+    /// A hook installed before hooks named their harness still parses, so it
+    /// exits quietly instead of failing a harness's tool call or prompt.
+    #[test]
+    fn a_hook_without_its_harness_parses_and_names_none() {
+        use clap::Parser;
+        let cli = super::Cli::try_parse_from(["vendetta", "hook"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(super::Action::Hook { provider: None })
+        ));
+        let cli = super::Cli::try_parse_from(["vendetta", "hook", "--provider", "codex"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(super::Action::Hook { provider: Some(ref id) }) if id == "codex"
+        ));
     }
 }
