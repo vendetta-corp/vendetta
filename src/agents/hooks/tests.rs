@@ -362,10 +362,10 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         stale: false,
     };
     let mut journaled = HashMap::new();
-    let sessions = |records: Vec<HookRecord>| -> Vec<(String, i64)> {
+    let sessions = |records: Vec<(HookRecord, bool)>| -> Vec<(String, i64, bool)> {
         records
             .into_iter()
-            .map(|record| (record.session_id, record.updated_ms))
+            .map(|(record, first)| (record.session_id, record.updated_ms, first))
             .collect()
     };
     assert_eq!(
@@ -373,7 +373,7 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
             &mut journaled,
             vec![record("a", 1), record("b", 1)]
         )),
-        [("a".into(), 1), ("b".into(), 1)]
+        [("a".into(), 1, true), ("b".into(), 1, true)]
     );
     assert!(unjournaled(&mut journaled, vec![record("a", 1), record("b", 1)]).is_empty());
     assert_eq!(
@@ -381,6 +381,6 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
             &mut journaled,
             vec![record("a", 2), record("b", 1)]
         )),
-        [("a".into(), 2)]
+        [("a".into(), 2, false)]
     );
 }

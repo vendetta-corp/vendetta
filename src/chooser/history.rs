@@ -255,6 +255,37 @@ fn in_a_host(pid: u32) -> bool {
 /// Journals what an observer hook record says of its agent, with where the
 /// agent runs and is shown.
 pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
+    record_hook_in(&directory(), signal)
+}
+
+/// Whether the history already holds what `signal` says: its conversation's
+/// last hook entry this boot is at the same activity, so journaling it again,
+/// as after a worker restart, would only repeat it.
+pub(crate) fn hook_journaled(signal: &HookRecord) -> bool {
+    hook_journaled_in(&directory(), signal)
+}
+
+fn hook_journaled_in(dir: &Path, signal: &HookRecord) -> bool {
+    let name = format!(
+        "hook-{}-{}-{}.json",
+        signal.provider, signal.pid, signal.process_start
+    );
+    let activity = signal
+        .activity
+        .unwrap_or_else(|| Activity::of(signal.state, &signal.detail));
+    fs::read(dir.join(name))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
+        .and_then(|entries| {
+            entries
+                .into_iter()
+                .rev()
+                .find(|entry| entry.boot == boot_id() && entry.session_id == signal.session_id)
+        })
+        .is_some_and(|last| last.activity() == activity)
+}
+
+fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }
@@ -318,7 +349,7 @@ pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
             entry.managed = managed;
         }
     }
-    append(&directory(), "hook", &entry)?;
+    append(dir, "hook", &entry)?;
     if let Some(token) = &entry.session_profile_id
         && !entry.session_id.is_empty()
     {

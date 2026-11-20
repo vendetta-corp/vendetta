@@ -1036,3 +1036,47 @@ fn a_resumed_claude_seen_before_it_titles_its_pane_keeps_the_conversations_title
     assert_eq!(entries[0].pid, u32::MAX - 1);
     assert_eq!(entries[0].shown_title(), "hello machine");
 }
+
+#[test]
+fn a_restarted_worker_journals_no_hook_record_the_history_already_holds() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    // A pid no process has: no host to ask, no working directory to read.
+    let record = |session: &str, state: State, activity: Activity, updated_ms: i64| HookRecord {
+        provider: "gemini".into(),
+        pid: u32::MAX - 1,
+        process_start: "8".into(),
+        session_id: session.into(),
+        state,
+        activity: Some(activity),
+        question_pending: Some(false),
+        detail: "Working".into(),
+        updated_ms,
+        heartbeat_ms: 0,
+        stale: false,
+    };
+    let entries = || -> usize {
+        let raw = fs::read(dir.join(format!("hook-gemini-{}-8.json", u32::MAX - 1))).unwrap();
+        serde_json::from_slice::<Vec<Entry>>(&raw).unwrap().len()
+    };
+    let first = record("one", State::Running, Activity::Working, 1);
+    let second = record("two", State::Running, Activity::Working, 2);
+    // What the worker journals as it first sees a record after starting.
+    let journal_first = |record: &HookRecord| {
+        if !hook_journaled_in(dir, record) {
+            record_hook_in(dir, record).unwrap();
+        }
+    };
+    journal_first(&first);
+    journal_first(&second);
+    assert_eq!(entries(), 2);
+    // Restarted, it reads both again, the older conversation's not last.
+    journal_first(&first);
+    journal_first(&second);
+    assert_eq!(entries(), 2);
+    // A record whose activity moved on is journaled.
+    let answered = record("one", State::Input, Activity::Completed, 3);
+    assert!(!hook_journaled_in(dir, &answered));
+    journal_first(&answered);
+    assert_eq!(entries(), 3);
+}

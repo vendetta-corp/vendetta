@@ -90,26 +90,26 @@ fn load_paths(
 type JournalKey = (u32, String, String);
 
 /// The records newer than the last `journaled` for their agent and
-/// conversation, now taken as journaled.
+/// conversation, now taken as journaled, each with whether it is the first
+/// of its conversation this process saw.
 fn unjournaled(
     journaled: &mut HashMap<JournalKey, i64>,
     observed: Vec<HookRecord>,
-) -> Vec<HookRecord> {
+) -> Vec<(HookRecord, bool)> {
     observed
         .into_iter()
-        .filter(|record| {
+        .filter_map(|record| {
             let key = (
                 record.pid,
                 record.process_start.clone(),
                 record.session_id.clone(),
             );
-            let newer = journaled
-                .get(&key)
-                .is_none_or(|updated| *updated < record.updated_ms);
-            if newer {
-                journaled.insert(key, record.updated_ms);
+            let last = journaled.get(&key).copied();
+            if last.is_some_and(|updated| updated >= record.updated_ms) {
+                return None;
             }
-            newer
+            journaled.insert(key, record.updated_ms);
+            Some((record, last.is_none()))
         })
         .collect()
 }
@@ -119,7 +119,7 @@ fn unjournaled(
 /// own writes them, since one may ask the agent's host where it is shown.
 fn journal(observed: Vec<HookRecord>) {
     static JOURNALED: Mutex<Option<HashMap<JournalKey, i64>>> = Mutex::new(None);
-    static WRITER: Mutex<Option<mpsc::SyncSender<HookRecord>>> = Mutex::new(None);
+    static WRITER: Mutex<Option<mpsc::SyncSender<(HookRecord, bool)>>> = Mutex::new(None);
     let fresh = {
         let mut journaled = JOURNALED.lock().unwrap();
         let journaled = journaled.get_or_insert_with(HashMap::new);
@@ -132,11 +132,16 @@ fn journal(observed: Vec<HookRecord>) {
     }
     let mut writer = WRITER.lock().unwrap();
     let sender = writer.get_or_insert_with(|| {
-        let (sender, records) = mpsc::sync_channel::<HookRecord>(256);
+        let (sender, records) = mpsc::sync_channel::<(HookRecord, bool)>(256);
         let _ = std::thread::Builder::new()
             .name("hook-history".into())
             .spawn(move || {
-                for record in records {
+                for (record, first) in records {
+                    // The first record of a conversation after a restart is
+                    // most often what the history already holds.
+                    if first && crate::chooser::history::hook_journaled(&record) {
+                        continue;
+                    }
                     if let Err(error) = crate::chooser::history::record_hook(&record) {
                         eprintln!("History of hook record: {error:#}");
                     }
