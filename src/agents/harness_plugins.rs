@@ -460,14 +460,21 @@ pub(crate) fn logo(id: &str) -> Option<Option<Variants>> {
 
 /// Plugin-served harness `id` as the worker calls it: none for an id no
 /// plugin declared, `harness_unavailable` while its plugin is not serving it.
-/// The plugin serving harness `id` was started and has not declared it yet.
+/// The plugin serving harness `id` was started and has not declared it yet,
+/// or is enabled and no run has declared it.
 pub(crate) fn starting(id: &str) -> bool {
-    REGISTRY
+    let known = REGISTRY
         .lock()
         .unwrap()
         .entries
         .get(id)
-        .is_some_and(|entry| matches!(entry.state, State::Starting))
+        .map(|entry| matches!(entry.state, State::Starting));
+    // One no run has declared yet starts with its enabled plugin.
+    known.unwrap_or_else(|| {
+        let plugin = format!("harness-{id}");
+        crate::config::load_current()
+            .is_ok_and(|config| crate::plugins::harness_plugin_names(&config).contains(&plugin))
+    })
 }
 
 pub(crate) fn remote(id: &str) -> Option<Result<Arc<Remote>>> {
