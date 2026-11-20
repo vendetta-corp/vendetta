@@ -7,7 +7,7 @@ use std::{
     thread,
     time::Duration,
 };
-use vendetta_protocol::{AgentInfo, Heartbeat, State};
+use vendetta_protocol::{AgentInfo, Harnesses, Heartbeat, State};
 use vendetta_ui_common::{
     icons::{Icon, IconSet, Rgb},
     plugin::Feed,
@@ -29,7 +29,14 @@ const STATES: [(State, Color); 5] = [
     (State::Unknown, Color::hex(0x7f849c)),
 ];
 
-pub type Agents = Result<Vec<AgentInfo>, String>;
+/// The worker's agents, and the harnesses that say how each shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub agents: Vec<AgentInfo>,
+    pub harnesses: Harnesses,
+}
+
+pub type Agents = Result<Listing, String>;
 
 /// The worker's agents, reread on each change on a thread of their own. A
 /// lost worker connection ends the feed, and with it the plugin.
@@ -41,19 +48,24 @@ pub fn feed() -> Result<Receiver<Agents>> {
         .spawn(move || {
             let heartbeat = Heartbeat::new("HUD agents", WATCHDOG);
             let result = (|| -> Result<()> {
+                let mut sent: Option<Listing> = None;
                 loop {
                     heartbeat.beat();
                     feed.wait(FEED)?;
                     ensure!(!feed.closed(), "Control connection closed");
+                    let mut next = sent.clone().unwrap_or_default();
                     if feed.dirty() {
                         match feed.agents() {
-                            Ok(agents) => {
-                                if sender.send(Ok(agents)).is_err() {
-                                    return Ok(());
-                                }
-                            }
+                            Ok(agents) => next.agents = agents,
                             Err(error) => eprintln!("vendetta-hud: {error:#}"),
                         }
+                    }
+                    next.harnesses = feed.harnesses().clone();
+                    if sent.as_ref() != Some(&next) && !feed.dirty() {
+                        if sender.send(Ok(next.clone())).is_err() {
+                            return Ok(());
+                        }
+                        sent = Some(next);
                     }
                 }
             })();
@@ -88,7 +100,8 @@ fn terminal_color(Rgb(red, green, blue): Rgb) -> Color {
     Color::Rgb(red, green, blue)
 }
 
-pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
+pub fn section(listing: &Listing, max: usize, icons: &IconSet) -> Section {
+    let agents = listing.agents.as_slice();
     let mut summary = Vec::new();
     for (state, color) in STATES {
         let count = agents.iter().filter(|agent| agent.state == state).count();
@@ -114,7 +127,7 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
         .iter()
         .map(|item| {
             let agent = item.agent;
-            let (glyph, color) = icons.provider(agent.provider);
+            let (glyph, color) = icons.harness(listing.harnesses.get(agent.provider.as_str()));
             let title = shown_title(item);
             // The HUD lists every agent on its own: a manager's tag leads its
             // name, and a member's names its manager after it.
@@ -169,12 +182,23 @@ pub fn section(agents: &[AgentInfo], max: usize, icons: &IconSet) -> Section {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::{Placement, Provider};
+    use vendetta_protocol::Placement;
     use vendetta_ui_common::icons::Icons;
+
+    fn listing(agents: Vec<AgentInfo>) -> Listing {
+        Listing {
+            agents,
+            harnesses: serde_json::from_value(serde_json::json!([{
+                "id": "claude", "name": "Claude", "capabilities": [],
+                "icon": {"glyph": "\u{ec82}", "fallback": "Claude", "color": "#fab387"},
+            }]))
+            .unwrap(),
+        }
+    }
 
     fn agent(pid: u32, state: State, title: &str) -> AgentInfo {
         AgentInfo {
-            provider: Provider::Claude,
+            provider: serde_json::from_value(serde_json::json!("claude")).unwrap(),
             title: title.into(),
             state,
             pid,
@@ -218,6 +242,21 @@ mod tests {
     }
 
     #[test]
+    fn a_row_leads_with_its_harness_icon_and_an_unknown_harness_with_the_generic_one() {
+        let icons = IconSet::detect(Icons::Text);
+        let known = section(&listing(vec![agent(1, State::Idle, "Known")]), 5, &icons);
+        assert_eq!(
+            known.rows[0].icons[0],
+            Span::new("Claude", Color::Rgb(0xfa, 0xb3, 0x87))
+        );
+        let unknown = Listing {
+            agents: vec![agent(1, State::Idle, "Unknown")],
+            harnesses: Harnesses::default(),
+        };
+        assert_eq!(section(&unknown, 5, &icons).rows[0].icons[0].text, "Agent");
+    }
+
+    #[test]
     fn running_agents_lead_and_open_on_click() {
         let icons = IconSet::detect(Icons::Text);
         let mut agents = vec![
@@ -226,7 +265,7 @@ mod tests {
             agent(3, State::Input, "Asks"),
         ];
         agents[2].muted = true;
-        let section = section(&agents, 2, &icons);
+        let section = section(&listing(agents.clone()), 2, &icons);
         assert_eq!(section.rows.len(), 2);
         assert_eq!(
             section.rows[0].text,
@@ -250,7 +289,7 @@ mod tests {
         let text: String = summary.iter().map(|span| span.text.as_str()).collect();
         assert_eq!(text, "▶ 1   ? 1   ○ 1");
         assert_eq!(
-            super::section(&[], 5, &icons).summary,
+            super::section(&Listing::default(), 5, &icons).summary,
             Text::from("none running")
         );
     }
@@ -269,7 +308,7 @@ mod tests {
         agents[1].managers = vec!["lead".into()];
         agents[2].conversation_key = "stray".into();
         agents[2].managers = vec!["gone".into()];
-        let section = section(&agents, 5, &icons);
+        let section = section(&listing(agents.clone()), 5, &icons);
         let row = |title: &str| {
             section
                 .rows

@@ -7,7 +7,6 @@ use std::{
     sync::mpsc::{Receiver, TryRecvError},
     time::{Duration, Instant},
 };
-use vendetta_protocol::AgentInfo;
 use vendetta_ui_common::icons::IconSet;
 
 /// Dates read "today" and snoozes end without a change in the hub.
@@ -20,7 +19,7 @@ pub enum Source {
     Agents {
         max: usize,
         feed: Receiver<agents::Agents>,
-        agents: Option<Vec<AgentInfo>>,
+        agents: Option<agents::Listing>,
     },
     Todo {
         max: usize,

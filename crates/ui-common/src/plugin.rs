@@ -60,6 +60,9 @@ pub fn control_socket() -> Result<PathBuf> {
 pub struct Feed {
     client: Client,
     dirty: bool,
+    /// The worker's harnesses, and whether they changed since the last read.
+    harnesses: vendetta_protocol::Harnesses,
+    harnesses_due: bool,
     /// Whether a hint of the extra topics arrived since [`Feed::take_extra`].
     extra: bool,
 }
@@ -74,13 +77,15 @@ impl Feed {
     /// [`Feed::take_extra`] reports.
     pub fn connect_with(name: &str, extra: &[Topic]) -> Result<Self> {
         let client = Client::connect(&control_socket()?, name)?;
-        let mut topics = vec![Topic::Agents, Topic::Resync];
+        let mut topics = vec![Topic::Agents, Topic::Harnesses, Topic::Resync];
         topics.extend_from_slice(extra);
         client.subscribe(&topics)?;
         client.call("report_health", serde_json::json!({"state":"running"}))?;
         Ok(Self {
             client,
             dirty: true,
+            harnesses: Default::default(),
+            harnesses_due: true,
             extra: true,
         })
     }
@@ -99,7 +104,8 @@ impl Feed {
     fn note(&mut self, event: &Event) {
         match event {
             Event::Agents => self.dirty = true,
-            Event::Resync => (self.dirty, self.extra) = (true, true),
+            Event::Harnesses => self.harnesses_due = true,
+            Event::Resync => (self.dirty, self.harnesses_due, self.extra) = (true, true, true),
             _ => self.extra = true,
         }
     }
@@ -126,6 +132,18 @@ impl Feed {
 
     pub fn closed(&self) -> bool {
         self.client.closed()
+    }
+
+    /// The worker's harnesses, read again after it says they changed; the
+    /// last ones while a read fails, so the next tick retries.
+    pub fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
+        if self.harnesses_due
+            && let Ok(harnesses) = self.client.harnesses()
+        {
+            self.harnesses = harnesses;
+            self.harnesses_due = false;
+        }
+        &self.harnesses
     }
 
     /// The live agents, rebuilt from the core. An error leaves the feed dirty
