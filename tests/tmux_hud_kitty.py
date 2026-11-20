@@ -254,7 +254,8 @@ while True:
         wait_for(lambda: 'hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
         wait_for(lambda: len(summary()) == 3 and panels(), 'rectangle missing')
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
-        assert all(r['provider'] == 'codex' for r in summary())
+        # Each row carries its harness's declared icon.
+        assert all(r['icon']['fallback'] == 'Codex' for r in summary())
         args = panels()[0]['args']
         assert panels()[0]['no_color'] is None, 'Launcher NO_COLOR disabled desktop panel colors'
         assert '--focus-policy=not-allowed' in args and '--exclusive-zone=-1' in args
