@@ -92,9 +92,7 @@ mod tests {
         ] {
             assert_eq!(id("omp", args), Some("omp"), "{args:?}");
         }
-        for name in ["claude"] {
-            assert_eq!(id(name, b"agent\0browser-relay\0"), Some(name));
-        }
+        assert_eq!(id("claude", b"agent\0browser-relay\0"), Some("claude"));
     }
 
     #[test]
