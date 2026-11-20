@@ -473,6 +473,10 @@ while True:
             original_focus = focus()
             rpc = Worker(socket, env, drain, config)
             assert focus() == original_focus
+            # Harness plugins' agents are listed once each plugin declares
+            # its harness, which may follow the worker's start.
+            wait_for(lambda: {agent['provider'] for agent in call('list_agents')['agents']}
+                     == set(PROVIDERS), 'every fixture harness listed its agent', timeout=30)
             agents = call('list_agents')['agents']
             by_provider = {agent['provider']: agent for agent in agents}
             assert set(by_provider) == set(PROVIDERS), agents
