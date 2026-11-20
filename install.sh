@@ -227,10 +227,16 @@ main() {
     done
     # Providers are optional: one that is missing or too old must not stop the rest.
     local integration
-    for integration in install-hooks install-omp install-claude install-opencode install-gemini; do
-        "$HOME/.local/bin/vendetta" "$integration" || printf 'Skipped %s; rerun `vendetta %s` once that provider is installed.\n' "$integration" "$integration" >&2
-    done
+    while read -r integration; do
+        # shellcheck disable=SC2086 # "install gemini" is a command and its argument.
+        "$HOME/.local/bin/vendetta" $integration || printf 'Skipped %s; rerun `vendetta %s` once that provider is installed.\n' "$integration" "$integration" >&2
+    done < <(integrations)
     printf 'Installed vendetta. Start its worker with `vendetta notify start`, and set up your terminal: %s/docs/terminals.md\n' "$project_dir"
+}
+
+# The vendetta commands that install each provider's integration, one per line.
+integrations() {
+    printf '%s\n' install-hooks install-omp install-claude install-opencode "install gemini"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

@@ -766,6 +766,8 @@ fn serve(
                         params["declaration"].clone(),
                     )?;
                     declared_harness = true;
+                    // An accepted declaration is the harness plugin's health.
+                    supervision.report(&plugin, "running")?;
                     Ok(json!({}))
                 })(),
                 "set_providers" => (|| -> Result<Value> {

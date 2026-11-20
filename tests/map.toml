@@ -793,7 +793,8 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/install_binary.py"
-paths = ["install.sh"]
+paths = ["install.sh", "src/main.rs", "tests/install_binary.py"]
+before = ["itest"]
 
 [[test]]
 run = "python3 tests/diff_bench.py --check --idle 10"
