@@ -117,6 +117,8 @@ pub enum Request {
     Placement {
         pid: u32,
         start: String,
+        #[serde(default)]
+        terminal: Vec<String>,
     },
     Shortcut {
         window: u32,
@@ -276,7 +278,11 @@ pub fn answer(backend: &dyn Backend, request: Request) -> Result<Value> {
         Request::NativeChooser { viewport } => json(backend.native_chooser(viewport.as_deref())?),
         Request::RecentPanes => json(backend.recent_panes()?),
         Request::AttachCommand { location } => json(backend.attach_command(&location)?),
-        Request::Placement { pid, start } => json(backend.placement(pid, &start)?),
+        Request::Placement {
+            pid,
+            start,
+            terminal,
+        } => json(backend.placement(pid, &start, &terminal)?),
         Request::Shortcut {
             window,
             key,
@@ -549,10 +555,16 @@ impl Backend for Remote {
         })
     }
 
-    fn placement(&self, pid: u32, start: &str) -> Result<Option<crate::Placement>> {
+    fn placement(
+        &self,
+        pid: u32,
+        start: &str,
+        terminal: &[String],
+    ) -> Result<Option<crate::Placement>> {
         self.call(&Request::Placement {
             pid,
             start: start.to_owned(),
+            terminal: terminal.to_vec(),
         })
     }
 

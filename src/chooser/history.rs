@@ -232,25 +232,17 @@ pub(crate) fn directory() -> PathBuf {
 
 pub(crate) use vendetta_host::{server_namespace, server_parts};
 
-/// Whether agent `pid`'s environment names a terminal host at all.
-/// Whether `pid` runs inside a host, and the tmux server it runs in, from
-/// its own environment: the worker that journals its record runs elsewhere.
-fn host_of(pid: u32) -> (bool, Option<PathBuf>) {
-    let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
-    let mut inside = false;
-    let mut socket = None;
-    for entry in environment.split(|byte| *byte == 0) {
-        if let Some(tmux) = entry.strip_prefix(b"TMUX=") {
-            inside = true;
-            socket = std::str::from_utf8(tmux)
-                .ok()
-                .and_then(|tmux| tmux.rsplitn(3, ',').nth(2))
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from);
-        } else if entry.starts_with(b"KITTY_WINDOW_ID=") {
-            inside = true;
-        }
-    }
+/// Whether an agent runs inside a host, and the tmux server it runs in, by
+/// its terminal variables: as its hook recorded them, or its own environment
+/// while it runs. The worker that journals its record runs elsewhere.
+fn host_of(terminal: &[String]) -> (bool, Option<PathBuf>) {
+    use vendetta_protocol::process::variable;
+    let tmux = variable(terminal, "TMUX");
+    let inside = tmux.is_some() || variable(terminal, "KITTY_WINDOW_ID").is_some();
+    let socket = tmux
+        .and_then(|tmux| tmux.rsplitn(3, ',').nth(2))
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from);
     (inside, socket)
 }
 
@@ -293,12 +285,19 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
     }
     // Inside a host, the record also says where the agent is shown. Ask only
     // when its environment says it runs in one: hooks run on every agent event.
-    let (inside, socket) = host_of(signal.pid);
+    let terminal = if signal.terminal.is_empty() {
+        vendetta_protocol::process::terminal_variables(signal.pid)
+    } else {
+        signal.terminal.clone()
+    };
+    let (inside, socket) = host_of(&terminal);
     let shown = inside
         .then(|| {
-            crate::hosts::host::open(socket)
-                .ok()?
-                .placement(signal.pid, &signal.process_start)
+            crate::hosts::host::open(socket).ok()?.placement(
+                signal.pid,
+                &signal.process_start,
+                &signal.terminal,
+            )
         })
         .flatten()
         .unwrap_or_default();
@@ -307,9 +306,10 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         shown.session.clone(),
         shown.pane.clone(),
     );
+    // An agent that has exited is where its hook ran.
     let cwd = vendetta_protocol::process::cwd(signal.pid)
         .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .unwrap_or_else(|| signal.cwd.clone());
     let mut entry = Entry {
         boot: boot_id().to_owned(),
         project: if server.is_empty() {

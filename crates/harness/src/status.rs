@@ -26,6 +26,13 @@ pub struct HookRecord {
     pub detail: String,
     /// When the observed state last changed.
     pub updated_ms: i64,
+    /// The agent's working directory and terminal variables
+    /// ([`vendetta_protocol::process::terminal_variables`]) as its hook ran: where the
+    /// history places it once it has exited.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal: Vec<String>,
     /// Native marker liveness; never an activity time.
     #[serde(default)]
     pub heartbeat_ms: i64,

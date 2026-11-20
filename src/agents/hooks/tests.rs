@@ -16,6 +16,8 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         detail: "claude-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
+        cwd: String::new(),
+        terminal: Vec::new(),
         stale: false,
     };
     let native = dir.path().join(format!(
@@ -32,7 +34,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
         serde_json::to_vec(&record).unwrap(),
     )
     .unwrap();
-    let (loaded, _) = load_from(dir.path());
+    let (loaded, _) = load_from(dir.path(), true);
     let records = &loaded[&record.pid];
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state, State::Unknown);
@@ -58,6 +60,8 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
         detail: String::new(),
         updated_ms: 0,
         heartbeat_ms: 0,
+        cwd: String::new(),
+        terminal: Vec::new(),
         stale: false,
     };
     let live_path = dir.path().join("live.json");
@@ -70,9 +74,16 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
     fs::write(&dead_path, serde_json::to_vec(&dead).unwrap()).unwrap();
     let unknown = dir.path().join("unknown.json");
     fs::write(&unknown, b"{}").unwrap();
-    let (hooks, _) = load_from(dir.path());
+    // A command that lists agents leaves an exited agent's record for the
+    // worker, which journals it as it clears it.
+    let (hooks, observed) = load_from(dir.path(), false);
+    assert!(!hooks.contains_key(&u32::MAX));
+    assert!(observed.iter().all(|record| record.pid != u32::MAX));
+    assert!(dead_path.exists());
+    let (hooks, observed) = load_from(dir.path(), true);
     assert_eq!(hooks[&std::process::id()][0].session_id, "fixture");
     assert!(!hooks.contains_key(&u32::MAX));
+    assert!(observed.iter().any(|record| record.pid == u32::MAX));
     assert!(!dead_path.exists());
     assert!(live_path.exists());
     assert!(unknown.exists());
@@ -94,6 +105,8 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
         detail: "claude-native-idle".into(),
         updated_ms: chrono::Utc::now().timestamp_millis(),
         heartbeat_ms: chrono::Utc::now().timestamp_millis(),
+        cwd: String::new(),
+        terminal: Vec::new(),
         stale: false,
     };
     let native = dir
@@ -103,7 +116,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     let mut seen = std::collections::HashSet::new();
     let listed = |paths: Vec<PathBuf>, seen: &mut std::collections::HashSet<PathBuf>| {
         let found = crate::listing::complete(paths, seen, |_: &std::path::Path| true);
-        load_paths(found.into_iter().map(|(path, _)| path)).0
+        load_paths(found.into_iter().map(|(path, _)| path), true).0
     };
     assert_eq!(
         listed(vec![native.clone()], &mut seen)[&pid][0].session_id,
@@ -131,6 +144,8 @@ fn the_history_gets_each_hook_record_once_and_each_later_change() {
         detail: "Working".into(),
         updated_ms,
         heartbeat_ms: 0,
+        cwd: String::new(),
+        terminal: Vec::new(),
         stale: false,
     };
     let mut journaled = HashMap::new();

@@ -207,10 +207,15 @@ impl Hosts {
 
     /// Where process `pid` is shown, for its hook's record; a process in no
     /// terminal host asks nothing of them.
-    pub fn placement(&self, pid: u32, start: &str) -> Option<crate::Placement> {
+    pub fn placement(
+        &self,
+        pid: u32,
+        start: &str,
+        terminal: &[String],
+    ) -> Option<crate::Placement> {
         self.backends()
             .iter()
-            .find_map(|backend| backend.placement(pid, start).ok().flatten())
+            .find_map(|backend| backend.placement(pid, start, terminal).ok().flatten())
     }
 
     pub fn type_into(&self, pin: &Pin, what: &Typed) -> Result<()> {

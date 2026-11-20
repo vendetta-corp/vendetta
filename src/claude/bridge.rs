@@ -1202,6 +1202,8 @@ impl Host {
             detail: detail.into(),
             updated_ms,
             heartbeat_ms: now,
+            cwd: String::new(),
+            terminal: Vec::new(),
             stale: false,
         };
         let known = if state == State::Unknown {

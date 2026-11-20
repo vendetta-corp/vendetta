@@ -104,6 +104,10 @@ impl Reader {
             question_pending: Some(status.question_pending),
             detail: status.detail.clone(),
             updated_ms: status.updated_ms,
+            cwd: vendetta_protocol::process::cwd(self.agent.pid)
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            terminal: vendetta_protocol::process::terminal_variables(self.agent.pid),
             heartbeat_ms: 0,
             stale: false,
         };

@@ -208,8 +208,8 @@ impl Backend for Tmux {
             .collect())
     }
 
-    fn placement(&self, pid: u32, start: &str) -> Result<Option<Placement>> {
-        let Some((server, session, pane)) = crate::hook_placement(pid) else {
+    fn placement(&self, pid: u32, start: &str, terminal: &[String]) -> Result<Option<Placement>> {
+        let Some((server, session, pane)) = crate::hook_placement(pid, terminal) else {
             return Ok(None);
         };
         let shown = crate::hook_pane(&server, &session, &pane, pid, start);

@@ -102,7 +102,7 @@ you can, so an error means nothing happened.
 | `native_chooser {viewport}` | Show the host's own chooser. |
 | `recent_panes` | Pane ids the owner focused, newest first. |
 | `attach_command {location}` | An argv showing the location from inside another terminal, or `null` when panes cannot be shown elsewhere. |
-| `placement {pid, start}` | Where that exact process is shown, as a Placement, or `null`. |
+| `placement {pid, start, terminal}` | Where that exact process is shown, as a Placement, or `null`. `terminal` is its `TMUX`, `TMUX_PANE`, `KITTY_PID`, and `KITTY_WINDOW_ID` (`NAME=value`) as its hook recorded them; when given, it is placed by them, since it may have exited. |
 | `shortcut {window, key, action, program}` | A desktop-wide key for `action` (`chooser`, `history`, `overview`, `master`, `previous`, `agents`, `layout`) pressed while the desktop window of process `window` has focus: handle it there as the host's own key, running the argv `program`, and answer `true`; `false` when that window is not the host's. |
 | `float {command}` | Run the argv `command` floating over whatever window has focus and answer `true`, or `false` when the host cannot. |
 

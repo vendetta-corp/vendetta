@@ -299,7 +299,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/tmux_message_resume.py"
-paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "src/agents/hooks.rs", "src/agents/hooks/**", "src/chooser/history.rs", "plugins/harness-codex/src/hooks.rs", "tests/tmux_message_resume.py"]
+paths = ["crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "src/agents/launch.rs", "src/agents/master_start.rs", "crates/chat-router/src/router/tests/resuming.rs", "src/agents/hooks.rs", "src/agents/hooks/**", "src/chooser/history.rs", "plugins/harness-codex/src/hooks.rs", "crates/harness/src/status.rs", "crates/host/src/rpc.rs", "crates/tmux/src/lib.rs", "tests/tmux_message_resume.py"]
 before = ["itest", "test-binary"]
 needs = "omp"
 
