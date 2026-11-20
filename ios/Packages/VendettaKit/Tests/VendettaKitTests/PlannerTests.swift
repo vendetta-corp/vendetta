@@ -216,6 +216,10 @@ final class PlannerTests: XCTestCase {
         XCTAssertFalse(status.schedules[0].onDemand)
         XCTAssertNil(status.schedules[0].conversation)
         XCTAssertNil(status.schedules[0].config["on_demand"].bool)
+        KnownHarnesses.current = ["claude": "Claude", "codex": "Codex", "omp": "OMP"].sorted { $0.key < $1.key }.map {
+            WireHarness(id: $0.key, name: $0.value, logo: nil, capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true)
+        }
+        defer { KnownHarnesses.current = [] }
         XCTAssertEqual(ScheduleTarget.reuse.providers, ["claude", "codex", "omp"])
         XCTAssertEqual(ScheduleTarget.reuse.label, "Same agent each time")
     }

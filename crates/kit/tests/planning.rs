@@ -3,8 +3,12 @@
 //! worded them.
 use serde_json::{Value, json};
 use std::path::Path;
-use vendetta_app_wire::ProjectFile;
+use vendetta_app_wire::{Harness, ProjectFile};
 use vendetta_kit::{clock, files, schedules, tasks, words};
+
+fn harnesses(fixture: &Value) -> Vec<Harness> {
+    serde_json::from_value(fixture["harnesses"].clone()).unwrap()
+}
 
 fn fixture(name: &str) -> Value {
     let path =
@@ -15,9 +19,10 @@ fn fixture(name: &str) -> Value {
 #[test]
 fn project_files_read_as_on_ios() {
     let fixture = fixture("files");
+    let harnesses = harnesses(&fixture);
     for case in fixture["files"].as_array().unwrap() {
         let file: ProjectFile = serde_json::from_value(case["file"].clone()).unwrap();
-        let view = files::view(&file);
+        let view = files::view(&harnesses, &file);
         let got = json!({
             "stateLine": view.state_line, "stateLabel": view.state_label, "note": view.note,
             "need": view.need.map(|need| format!("{need:?}").to_lowercase()),
@@ -77,7 +82,7 @@ fn schedules_and_runs_read_as_on_ios() {
         let target = case["target"].as_str().unwrap();
         assert_eq!(schedules::target_label(target), case["label"]);
         assert_eq!(
-            json!(schedules::target_providers(target)),
+            json!(schedules::target_providers(&harnesses(&fixture), target)),
             case["providers"]
         );
     }
@@ -119,7 +124,7 @@ fn tasks_instants_and_names_as_on_ios() {
     }
     for case in fixture["providers"].as_array().unwrap() {
         assert_eq!(
-            words::provider_name(case["provider"].as_str().unwrap()),
+            words::provider_name(&harnesses(&fixture), case["provider"].as_str().unwrap()),
             case["name"]
         );
     }

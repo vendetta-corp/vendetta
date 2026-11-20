@@ -137,7 +137,9 @@ impl Router {
                     }
                     self.receipts.due |= event == Event::Resync;
                     self.secrets.due |= event == Event::Resync;
+                    self.harnesses_read &= event != Event::Resync;
                 }
+                Event::Harnesses => self.harnesses_read = false,
                 Event::Alerts => self.alerts.due = true,
                 Event::Secrets { changed } => self.secrets.changed(&changed),
                 Event::Live => self.live.due = true,
@@ -183,7 +185,6 @@ impl Router {
                 | Event::UiWanted { .. }
                 | Event::HostCall { .. }
                 | Event::FocusMaster { .. }
-                | Event::Harnesses
                 | Event::Choosers => {}
             }
         }

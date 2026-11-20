@@ -16,6 +16,8 @@ final class PlanningFixturesTests: XCTestCase {
 
     func testPlanningAsBefore() throws {
         let files = try fixture("files"), planning = try fixture("schedules")
+        KnownHarnesses.current = harnesses(planning["harnesses"])
+        defer { KnownHarnesses.current = [] }
         let input: JSON = [
             "files": .array((files["files"].array ?? []).map { $0["file"] }),
             "crons": .array((files["crons"].array ?? []).map { $0["cron"] }),

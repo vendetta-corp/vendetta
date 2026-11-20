@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setKnownHarnesses } from "./harnesses";
 import { startable } from "./models";
 import { type ProjectFile, agentLine, agentSetup, canTrust, changedRefusal, declaredTree, fileNeedsOwner, placeDeclared, fileStateLine, filesOf, parseProjectFiles, pendingLine, reasonText, scheduleLine, scheduleTarget, scheduleWhen } from "./projectFiles";
-import { parseStatus } from "./schedules";
+import { parseStatus, targetProviders } from "./schedules";
+
+const harness = (id: string, name: string) => ({ id, name, capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true });
+
+beforeEach(() => setKnownHarnesses([harness("claude", "Claude"), harness("codex", "Codex"), harness("omp", "OMP")]));
 
 describe("project files", () => {
   const files = parseProjectFiles([
@@ -114,7 +119,8 @@ describe("a file schedule in words", () => {
   it("says what each run starts", () => {
     expect(scheduleTarget({ id: "a", agent: "lead", provider: "claude" })).toBe("Prompts declared agent lead, while it runs");
     expect(scheduleTarget({ id: "a", provider: "codex", reuse: true })).toBe("Codex, the same conversation each run");
-    expect(scheduleTarget({ id: "a", provider: "omp" })).toBe("A new omp agent each run");
+    expect(scheduleTarget({ id: "a", provider: "omp" })).toBe("A new OMP agent each run");
+    expect(scheduleTarget({ id: "a", provider: "zeta" })).toBe("A new zeta agent each run");
   });
 });
 
@@ -159,5 +165,18 @@ describe("declared agents among the project's agents, as iOS places them", () =>
     expect(shape(placeDeclared(rows, [f], new Map([["ck-x", "t-x"]])))).toEqual(["t-x@0"]);
     // A chat among the project's exited ones shows its agent too.
     expect(shape(placeDeclared([], [file([agent("y")])], new Map(), [{ id: "t-y", declared: { folder: "/p/shop", id: "y" } }]))).toEqual([]);
+  });
+});
+
+describe("schedule targets", () => {
+  it("offer the harnesses each target can run", () => {
+    setKnownHarnesses([
+      { id: "alpha", name: "Alpha", capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true },
+      { id: "beta", name: "Beta", capabilities: ["launch"], efforts: [], launchable: true, running: true },
+      { id: "gamma", name: "Gamma", capabilities: ["transcripts"], efforts: [], launchable: false, running: true },
+    ]);
+    expect(targetProviders("new")).toEqual(["alpha", "beta"]);
+    expect(targetProviders("reuse")).toEqual(["alpha"]);
+    expect(targetProviders("resume")).toEqual(["alpha", "beta", "gamma"]);
   });
 });

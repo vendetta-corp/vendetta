@@ -3,7 +3,7 @@
 //! what waits for approval, and cron timings in words. As the iOS kit did it.
 use serde::Serialize;
 use vendetta_app_wire::{
-    DeclaredAgent, DeclaredState, FileSchedule, PendingItem, ProjectFile, ProjectFileState,
+    DeclaredAgent, DeclaredState, FileSchedule, Harness, PendingItem, ProjectFile, ProjectFileState,
 };
 
 pub fn file_state_label(state: ProjectFileState) -> &'static str {
@@ -113,16 +113,6 @@ pub fn schedule_run(schedule: &FileSchedule) -> String {
     parts.join(" · ")
 }
 
-fn provider_name(provider: &str) -> &str {
-    match provider {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        "omp" => "omp",
-        "opencode" => "OpenCode",
-        other => other,
-    }
-}
-
 /// When it runs in words, with the raw timing: "Daily at 10:30,
 /// Europe/Athens (30 10 * * *)". A cron without a timezone runs in UTC.
 pub fn schedule_when(schedule: &FileSchedule) -> String {
@@ -143,11 +133,11 @@ pub fn schedule_when(schedule: &FileSchedule) -> String {
 }
 
 /// Whom it prompts: a declared agent, or a provider's new or reused agent.
-pub fn schedule_target(schedule: &FileSchedule) -> String {
+pub fn schedule_target(harnesses: &[Harness], schedule: &FileSchedule) -> String {
     if let Some(agent) = &schedule.agent {
         return format!("Prompts declared agent {agent}, while it runs");
     }
-    let name = provider_name(&schedule.provider);
+    let name = crate::words::provider_name(harnesses, &schedule.provider);
     if schedule.reuse {
         format!("{name}, the same conversation each run")
     } else {
@@ -490,7 +480,7 @@ pub struct PendingView {
     pub summary: String,
 }
 
-pub fn view(file: &ProjectFile) -> FileView {
+pub fn view(harnesses: &[Harness], file: &ProjectFile) -> FileView {
     FileView {
         state_line: state_line(file),
         state_label: file_state_label(file.state),
@@ -521,7 +511,7 @@ pub fn view(file: &ProjectFile) -> FileView {
             .map(|schedule| ScheduleView {
                 run: schedule_run(schedule),
                 when: schedule_when(schedule),
-                target: schedule_target(schedule),
+                target: schedule_target(harnesses, schedule),
             })
             .collect(),
         pending: file

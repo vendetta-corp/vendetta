@@ -3,6 +3,7 @@
 use crate::clock;
 use serde::Serialize;
 use serde_json::Value;
+use vendetta_app_wire::Harness;
 
 /// A run's outcome in words. A sent prompt is not the agent finishing the work.
 pub fn run_label(status: &str) -> String {
@@ -44,13 +45,21 @@ pub fn target_label(target: &str) -> &'static str {
     }
 }
 
-/// The providers a target can start or prompt.
-pub fn target_providers(target: &str) -> &'static [&'static str] {
-    match target {
-        "reuse" => &["claude", "codex", "omp"],
-        "session" => &["claude", "codex", "omp", "opencode", "gemini", "aider"],
-        _ => &["claude", "codex", "omp", "opencode"],
-    }
+/// The harnesses a target can start or prompt, in the worker's order: `new`
+/// the launchable ones, `reuse` those that also keep transcripts, `session`
+/// every one.
+pub fn target_providers(harnesses: &[Harness], target: &str) -> Vec<String> {
+    harnesses
+        .iter()
+        .filter(|harness| match target {
+            "session" => true,
+            "reuse" => {
+                harness.launchable && harness.capabilities.iter().any(|c| c == "transcripts")
+            }
+            _ => harness.launchable,
+        })
+        .map(|harness| harness.id.clone())
+        .collect()
 }
 
 fn s(value: &Value) -> Option<String> {

@@ -330,7 +330,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -506,7 +506,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -679,7 +679,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -847,7 +847,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1003,7 +1003,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1180,7 +1180,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1354,7 +1354,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1523,7 +1523,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1678,7 +1678,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -1854,7 +1854,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2027,7 +2027,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2195,7 +2195,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2351,7 +2351,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2528,7 +2528,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2702,7 +2702,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -2871,7 +2871,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3026,7 +3026,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3202,7 +3202,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3375,7 +3375,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3543,7 +3543,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3699,7 +3699,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -3876,7 +3876,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4050,7 +4050,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4219,7 +4219,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4374,7 +4374,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4550,7 +4550,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4723,7 +4723,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -4891,7 +4891,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5047,7 +5047,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5224,7 +5224,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5398,7 +5398,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5567,7 +5567,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5722,7 +5722,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -5898,7 +5898,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6071,7 +6071,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6239,7 +6239,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6395,7 +6395,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6572,7 +6572,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6746,7 +6746,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6915,7 +6915,7 @@
     },
     {
      "run": "cron 0 9 * * 1-5 · new agent each run · omp",
-     "target": "A new omp agent each run",
+     "target": "A new OMP agent each run",
      "when": "Weekdays at 09:00, UTC (no timezone given) (0 9 * * 1-5)"
     }
    ],
@@ -6933,6 +6933,69 @@
     "Schedule d: run by hand or webhook · prompts lead",
     "Schedule u: cron 0 9 * * 1-5 · new agent each run · omp"
    ]
+  }
+ ],
+ "harnesses": [
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "claude",
+   "launchable": true,
+   "name": "Claude",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "codex",
+   "launchable": true,
+   "name": "Codex",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "omp",
+   "launchable": true,
+   "name": "OMP",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch"
+   ],
+   "efforts": [],
+   "id": "opencode",
+   "launchable": true,
+   "name": "OpenCode",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "gemini",
+   "launchable": false,
+   "name": "Gemini",
+   "running": true
+  },
+  {
+   "capabilities": [],
+   "efforts": [],
+   "id": "aider",
+   "launchable": false,
+   "name": "Aider",
+   "running": true
   }
  ]
 }

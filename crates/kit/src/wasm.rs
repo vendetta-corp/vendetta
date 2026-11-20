@@ -862,10 +862,15 @@ pub fn subtitle_cue_words(
 }
 
 /// A `ProjectFile` as the wire has it, in JSON, to `files::FileView` in JSON.
+/// `harnesses` is the snapshot's list, in JSON.
 #[wasm_bindgen(js_name = fileView)]
-pub fn file_view(file: &str) -> Option<String> {
+pub fn file_view(harnesses: &str, file: &str) -> Option<String> {
     let file: vendetta_app_wire::ProjectFile = serde_json::from_str(file).ok()?;
-    serde_json::to_string(&crate::files::view(&file)).ok()
+    serde_json::to_string(&crate::files::view(
+        &crate::harnesses::read(harnesses),
+        &file,
+    ))
+    .ok()
 }
 
 /// The most pressing of a project's files' needs (`trust`, `invalid`, `approval`).
@@ -885,16 +890,17 @@ pub fn file_need_words(need: &str) -> Vec<String> {
     })
 }
 
-/// A `FileSchedule` as the wire has it, in JSON: `[run, when, target]`.
+/// A `FileSchedule` as the wire has it, in JSON: `[run, when, target]`;
+/// `harnesses` is the snapshot's list, in JSON.
 #[wasm_bindgen(js_name = fileScheduleWords)]
-pub fn file_schedule_words(schedule: &str) -> Vec<String> {
+pub fn file_schedule_words(harnesses: &str, schedule: &str) -> Vec<String> {
     let Ok(schedule) = serde_json::from_str(schedule) else {
         return Vec::new();
     };
     vec![
         crate::files::schedule_run(&schedule),
         crate::files::schedule_when(&schedule),
-        crate::files::schedule_target(&schedule),
+        crate::files::schedule_target(&crate::harnesses::read(harnesses), &schedule),
     ]
 }
 
@@ -928,6 +934,13 @@ pub fn ui_visible(page: &str, filter: &str) -> String {
 #[wasm_bindgen(js_name = scheduleRunLabel)]
 pub fn schedule_run_label(status: &str) -> String {
     crate::schedules::run_label(status)
+}
+
+/// The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
+/// `harnesses` is the snapshot's list, in JSON.
+#[wasm_bindgen(js_name = scheduleTargetProviders)]
+pub fn schedule_target_providers(harnesses: &str, target: &str) -> Vec<String> {
+    crate::schedules::target_providers(&crate::harnesses::read(harnesses), target)
 }
 
 /// `schedules` `list` read, as JSON: `{running, schedules}`, by title.
@@ -981,9 +994,10 @@ pub fn instant_stamp(ms: f64) -> String {
     crate::clock::stamp(ms as i64)
 }
 
+/// `harnesses` is the snapshot's list, in JSON.
 #[wasm_bindgen(js_name = wordsProviderName)]
-pub fn words_provider_name(provider: &str) -> String {
-    crate::words::provider_name(provider)
+pub fn words_provider_name(harnesses: &str, provider: &str) -> String {
+    crate::words::provider_name(&crate::harnesses::read(harnesses), provider)
 }
 
 #[wasm_bindgen(js_name = wordsPlanName)]

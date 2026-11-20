@@ -106,7 +106,7 @@ impl Runtime {
                             // Subscribe before the first full read so no change is missed.
                             let mut topics = vec![Topic::Agents, Topic::Transcripts,
                                 Topic::History, Topic::Deletions, Topic::Alerts, Topic::Live, Topic::Prompts,
-                                Topic::Shares, Topic::Notes, Topic::People];
+                                Topic::Shares, Topic::Notes, Topic::People, Topic::Harnesses];
                             if secret_approvals {
                                 topics.push(Topic::Secrets);
                             }

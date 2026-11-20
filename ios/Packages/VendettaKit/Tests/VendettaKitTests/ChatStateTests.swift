@@ -554,6 +554,8 @@ final class ChatStateTests: XCTestCase {
     }
 
     func testAgentInfoDecodesAndFormats() throws {
+        KnownHarnesses.current = harnesses(["claude": "Claude", "opencode": "OpenCode"])
+        defer { KnownHarnesses.current = [] }
         let info = try frame(#"""
             {"provider":"claude","supported":true,"as_of_ms":1000,
              "model":{"id":"claude-opus-5-5","name":"Opus 5.5","provider":null,"effort":"xhigh","detail":"thinking summarized"},
@@ -580,6 +582,14 @@ final class ChatStateTests: XCTestCase {
         let bare = try frame(#"{"provider":"opencode","supported":false}"#).decode(AgentInfo.self)
         XCTAssertNil(bare.model)
         XCTAssertEqual(bare.providerName, "OpenCode")
+        let vendor = try frame(#"{"provider":"claude","model":{"id":"m","name":"M","provider":"anthropic"}}"#).decode(AgentInfo.self)
+        XCTAssertEqual(vendor.providerName, "Claude")
+        let unknown = try frame(#"{"provider":"zeta"}"#).decode(AgentInfo.self)
+        XCTAssertEqual(unknown.providerName, "zeta")
+    }
+
+    private func harnesses(_ names: KeyValuePairs<String, String>) -> [WireHarness] {
+        names.map { WireHarness(id: $0.key, name: $0.value, logo: nil, capabilities: [], efforts: [], launchable: true, running: true) }
     }
 
     func testThinkingResponsesAreMarkedAndNeverSpokenOrPreviewed() {

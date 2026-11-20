@@ -2,7 +2,7 @@
 // the owner checks the agent and acknowledges; nothing is retried.
 import { AlertTriangle, ArrowRight, CircleHelp, FastForward, OctagonX, Pencil, Play, Plus, Repeat, RotateCw, Send, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { NEW_PROVIDERS, RESUME_PROVIDERS, REUSE_PROVIDERS, type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target } from "../kit/schedules";
+import { type RunStatus, type Schedule, type ScheduleConversation, type ScheduleRun, type ScheduleTarget, type TimingPreview, once, parseRuns, runLabel, scheduleConfig, target, targetProviders } from "../kit/schedules";
 import { dayString, formatDay, formatMoment, formatTime, localZone, stamp } from "../kit/time";
 import { shortPath } from "../kit/launch";
 import { routePath, store, useApp } from "../model/store";
@@ -479,7 +479,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
     setSaving(false);
     if (outcome.kind === "done") onClose();
   };
-  const providers = mode === "new" ? NEW_PROVIDERS : mode === "reuse" ? REUSE_PROVIDERS : RESUME_PROVIDERS;
+  const providers = targetProviders(mode);
   return (
     <Dialog
       title={original ? "Edit schedule" : "New schedule"}
@@ -576,8 +576,7 @@ export function ScheduleEditor({ original, project, onClose }: { original?: Sche
               value={mode}
               onChange={(v) => {
                 setMode(v);
-                if (v === "new" && !NEW_PROVIDERS.includes(provider)) setProvider("");
-                if (v === "reuse" && !REUSE_PROVIDERS.includes(provider)) setProvider("");
+                if (v !== "resume" && !targetProviders(v).includes(provider)) setProvider("");
               }}
               options={[
                 { value: "new", label: "New each time" },

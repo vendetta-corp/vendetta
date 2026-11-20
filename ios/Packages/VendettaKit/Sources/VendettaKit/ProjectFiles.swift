@@ -24,6 +24,7 @@ extension WireDeclaredAgent: Identifiable {
 extension WireFileSchedule: Identifiable {
     var words: KitScheduleWords {
         fileScheduleWords(
+            harnesses: KnownHarnesses.json,
             schedule: KitFileSchedule(
                 id: id, cron: cron, at: at, timezone: timezone, agent: agent, provider: provider, reuse: reuse == true, cwd: cwd))
     }

@@ -454,7 +454,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_file_need_words(RustBuffer need, RustCall
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FILE_SCHEDULE_WORDS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FILE_SCHEDULE_WORDS
-RustBuffer uniffi_vendetta_kit_fn_func_file_schedule_words(RustBuffer schedule, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_file_schedule_words(RustBuffer harnesses, RustBuffer schedule, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_FILE_STATE_LABEL
@@ -839,7 +839,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_schedule_target_label(RustBuffer target, 
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SCHEDULE_TARGET_PROVIDERS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SCHEDULE_TARGET_PROVIDERS
-RustBuffer uniffi_vendetta_kit_fn_func_schedule_target_providers(RustBuffer target, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_schedule_target_providers(RustBuffer harnesses, RustBuffer target, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SCHEDULES_READ
@@ -1159,7 +1159,7 @@ RustBuffer uniffi_vendetta_kit_fn_func_words_plan_name(RustBuffer plan, RustCall
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_PROVIDER_NAME
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_PROVIDER_NAME
-RustBuffer uniffi_vendetta_kit_fn_func_words_provider_name(RustBuffer provider, RustCallStatus *_Nonnull out_status
+RustBuffer uniffi_vendetta_kit_fn_func_words_provider_name(RustBuffer harnesses, RustBuffer provider, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORDS_TOKENS

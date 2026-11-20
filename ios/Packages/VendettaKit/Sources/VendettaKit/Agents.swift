@@ -232,6 +232,26 @@ public func harnesses(_ value: JSON) -> [WireHarness] {
     value.array?.compactMap { try? $0.decode(WireHarness.self) } ?? []
 }
 
+/// The harnesses the app last heard of, which the kit's provider names and
+/// schedule targets read: the app model sets it from each snapshot, welcome,
+/// and `harnesses` event.
+public enum KnownHarnesses {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var list: [WireHarness] = []
+    nonisolated(unsafe) private static var text = "[]"
+
+    public static var current: [WireHarness] {
+        get { lock.withLock { list } }
+        set {
+            let json = (try? JSONEncoder().encode(newValue)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+            lock.withLock { (list, text) = (newValue, json) }
+        }
+    }
+
+    /// The list as the kit's bindings take it.
+    static var json: String { lock.withLock { text } }
+}
+
 /// What a new agent can run with, as `agents options` lists it.
 public struct LaunchOptions: Equatable, Sendable {
     /// The provider a new agent gets when none is chosen.
@@ -547,9 +567,9 @@ public struct AgentInfo: Decodable, Equatable, Sendable {
         case asOfMs = "as_of_ms"
     }
 
-    /// The provider's name as people write it.
+    /// The declared name of the harness whose usage it is.
     public var providerName: String {
-        wordsProviderName(provider: model?.provider ?? provider ?? "")
+        wordsProviderName(harnesses: KnownHarnesses.json, provider: provider ?? "")
     }
 
     /// A count of tokens as 950, 12.3k, or 4.5M.

@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setKnownHarnesses } from "./harnesses";
 import { agentName, agentText, itemWords, outcomeWords, requesterWords, saveWords, scopeWords, secretProvider, secretVerb, secretWhat, timeLeft } from "./secrets";
 import type * as Wire from "./wire";
 
 const NOW = 1_800_000_000_000;
+
+const harness = (id: string, name: string) => ({ id, name, capabilities: [], efforts: [], launchable: true, running: true });
+
+beforeEach(() => setKnownHarnesses([harness("claude", "Claude"), harness("omp", "OMP")]));
 
 const item = (title: string): Wire.SecretItem => ({ reference: `pass://Agents/${title}/password`, provider: "Proton Pass", vault: "Agents", title, kind: "login", field: "password" });
 

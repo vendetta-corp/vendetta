@@ -56,7 +56,8 @@ public enum ScheduleTarget: String, CaseIterable, Sendable {
 
     public var label: String { scheduleTargetLabel(target: rawValue) }
 
-    public var providers: [String] { scheduleTargetProviders(target: rawValue) }
+    /// The harnesses it can start or prompt, of those the app knows.
+    public var providers: [String] { scheduleTargetProviders(harnesses: KnownHarnesses.json, target: rawValue) }
 }
 
 /// The agent a reusing schedule's runs prompt, once a run started one.

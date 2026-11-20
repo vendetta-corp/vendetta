@@ -74,6 +74,10 @@ final class ProjectFileInfoTests: XCTestCase {
     }
 
     func testScheduleWhenAndTarget() {
+        KnownHarnesses.current = ["claude": "Claude", "codex": "Codex", "omp": "OMP"].sorted { $0.key < $1.key }.map {
+            WireHarness(id: $0.key, name: $0.value, logo: nil, capabilities: ["launch", "transcripts"], efforts: [], launchable: true, running: true)
+        }
+        defer { KnownHarnesses.current = [] }
         func schedule(cron: String? = nil, at: String? = nil, timezone: String? = nil, agent: String? = nil, provider: String = "codex", reuse: Bool? = nil) -> WireFileSchedule {
             WireFileSchedule(id: "a", cron: cron, at: at, timezone: timezone, agent: agent, provider: provider, reuse: reuse, cwd: nil)
         }
@@ -83,7 +87,8 @@ final class ProjectFileInfoTests: XCTestCase {
         XCTAssertEqual(schedule().when, "On demand: run now and webhooks only")
         XCTAssertEqual(schedule(agent: "lead", provider: "claude").target, "Prompts declared agent lead, while it runs")
         XCTAssertEqual(schedule(reuse: true).target, "Codex, the same conversation each run")
-        XCTAssertEqual(schedule(provider: "omp").target, "A new omp agent each run")
-        XCTAssertEqual(schedule(provider: "claude").target, "A new Claude Code agent each run")
+        XCTAssertEqual(schedule(provider: "omp").target, "A new OMP agent each run")
+        XCTAssertEqual(schedule(provider: "claude").target, "A new Claude agent each run")
+        XCTAssertEqual(schedule(provider: "zeta").target, "A new zeta agent each run")
     }
 }

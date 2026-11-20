@@ -848,6 +848,7 @@ final class AppModel {
         // list the harnesses, whose efforts and live changes the launch choices take.
         if let latest = events.last(where: { ["snapshot", "welcome", "harnesses"].contains($0["type"].string ?? "") }) {
             harnesses = VendettaKit.harnesses(latest["harnesses"])
+            KnownHarnesses.current = harnesses
             launchOptions = launchOptions?.with(harnesses: harnesses)
         }
         // A snapshot, a resumed connection's welcome, and a features event each
