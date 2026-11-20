@@ -1887,8 +1887,9 @@ def main():
                     assert submitted['submitted'], submitted
                     output = root / 'project' / f'{marker}.txt'
                     if enabled:
-                        wait_for(output.exists, 'Opted-in YOLO did not execute the owned write tool')
-                        assert output.read_text() == marker
+                        # The tool creates the file before it has written it.
+                        wait_for(lambda: output.exists() and output.read_text() == marker,
+                                 'Opted-in YOLO did not execute the owned write tool')
                         wait_for(lambda: permission_agent()['state'] in ('idle', 'input'),
                                  'YOLO tool turn did not finish')
                         print('PASS OMP with --approval-mode=yolo opted in executes owned write without a dialog')
