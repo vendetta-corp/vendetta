@@ -1,8 +1,7 @@
 //! Private Claude Mod transport. Sensitive snapshots and commands never leave memory.
 use crate::{
-    agents::discovery::State, agents::hooks::HookState, agents::interactive::TodoSnapshot,
-    agents::prompts::Delivery, agents::providers::commands::Reported,
-    agents::transcripts::ToolCall,
+    agents::discovery::State, agents::interactive::TodoSnapshot, agents::prompts::Delivery,
+    agents::providers::commands::Reported, agents::transcripts::ToolCall,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -21,6 +20,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_harness::status::HookRecord;
 use vendetta_protocol::{Answer, Provider, Question};
 
 const FRESH: Duration = Duration::from_secs(5);
@@ -474,7 +474,7 @@ fn installation(link: &Path) -> &Path {
 #[derive(Serialize, Deserialize)]
 struct NativeRecord {
     #[serde(flatten)]
-    hook: HookState,
+    hook: HookRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     known: Option<Known>,
 }
@@ -619,7 +619,7 @@ fn prune(records: &[(PathBuf, bool)]) {
 }
 
 /// Native markers remain after helper death so classic Stop cannot resurrect Idle.
-pub(crate) fn record_fresh(path: &Path, hook: &HookState) -> Option<bool> {
+pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
     let name = path.file_name()?.to_str()?;
     if !name.starts_with("claude-native-") {
         return None;
@@ -1197,7 +1197,7 @@ impl Host {
                 state: *was,
                 question: *asked,
             });
-        let hook = HookState {
+        let hook = HookRecord {
             provider: Provider::Claude.to_string(),
             pid: self.identity.pid,
             process_start: self.identity.process_start.clone(),

@@ -16,7 +16,7 @@ fn settings(id: &str) -> HookSettings {
 #[test]
 fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
     let dir = crate::test_support::tempdir().unwrap();
-    let mut record = HookState {
+    let mut record = HookRecord {
         provider: "claude".into(),
         pid: std::process::id(),
         process_start: process_start(std::process::id()),
@@ -58,7 +58,7 @@ fn dead_native_bridge_cannot_recover_readiness_from_observer_records() {
 #[test]
 fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
     let dir = crate::test_support::tempdir().unwrap();
-    let live = HookState {
+    let live = HookRecord {
         provider: "codex".into(),
         pid: std::process::id(),
         process_start: process_start(std::process::id()),
@@ -74,7 +74,7 @@ fn loading_reclaims_dead_records_but_preserves_live_and_unknown_files() {
     let live_path = dir.path().join("live.json");
     fs::write(&live_path, serde_json::to_vec(&live).unwrap()).unwrap();
     let dead_path = dir.path().join("dead.json");
-    let dead = HookState {
+    let dead = HookRecord {
         pid: u32::MAX,
         ..live
     };
@@ -167,7 +167,7 @@ fn gemini_lifecycle_records_metadata_without_prompt_or_tool_content() {
     ] {
         let (state, detail, activity) = status("gemini", event, &value).unwrap();
         assert_eq!((state, activity), (expected_state, expected_activity));
-        let record = HookState {
+        let record = HookRecord {
             provider: "gemini".into(),
             pid: 1,
             process_start: "123".into(),
@@ -298,7 +298,7 @@ fn a_native_record_a_listing_missed_keeps_its_session() {
     let dir = crate::test_support::tempdir().unwrap();
     let pid = std::process::id();
     let start = process_start(pid);
-    let record = HookState {
+    let record = HookRecord {
         provider: "claude".into(),
         pid,
         process_start: start.clone(),

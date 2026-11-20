@@ -2128,7 +2128,8 @@ fn status_stamp(path: &Path) -> u64 {
                     let said: Said = fs::read(entry.path())
                         .ok()
                         .and_then(|raw| {
-                            serde_json::from_slice::<crate::agents::hooks::HookState>(&raw).ok()
+                            serde_json::from_slice::<vendetta_harness::status::HookRecord>(&raw)
+                                .ok()
                         })
                         .map(|record| {
                             (

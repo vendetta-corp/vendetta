@@ -2,7 +2,6 @@
 
 use crate::{
     agents::discovery::{Discovered, ranked_agents},
-    agents::hooks::HookState,
     hosts::host::Pane,
 };
 use anyhow::{Result, ensure};
@@ -13,6 +12,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
+use vendetta_harness::status::HookRecord;
 use vendetta_protocol::Provider;
 
 const JOURNAL_LIMIT: usize = 256;
@@ -249,7 +249,7 @@ fn in_a_host() -> bool {
         .any(|name| std::env::var_os(name).is_some())
 }
 
-pub(crate) fn record_hook(signal: &HookState) -> Result<()> {
+pub(crate) fn record_hook(signal: &HookRecord) -> Result<()> {
     if boot_id().is_empty() {
         return Ok(());
     }

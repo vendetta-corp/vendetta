@@ -1,8 +1,8 @@
 //! Aider, only observed: how its processes are told apart, and the hooks
 //! its opt-in `vendetta-aider` launcher records.
 
-use super::detect::{self, Entry};
 use serde_json::Value;
+use vendetta_harness::detect::{self, Entry};
 use vendetta_protocol::{
     Declaration, Detect, HarnessIcon, Logo, Provider, ProviderId, Runtime, Script, State,
     history::Activity,
