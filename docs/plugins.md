@@ -31,8 +31,8 @@ plugin can ask but never decide.
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](protocol.md#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
-| `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | `[plugins.harness-gemini]` | [Provider integrations](install.md#provider-integrations) |
-| `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | `[plugins.harness-aider]` | [Provider integrations](install.md#provider-integrations) |
+| `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | On; `[plugins.harness-gemini] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
+| `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | On; `[plugins.harness-aider] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 
 `./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.

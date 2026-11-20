@@ -334,16 +334,9 @@ pub(crate) fn install_harness(config: Option<PathBuf>, id: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let name = format!("harness-{id}");
     let config = Config::load(config)?;
-    let argv = match config.plugins.get(&name) {
+    let argv = match configured(&config, &name) {
         Some(plugin) if plugin.manifest(&name).harness => plugin.argv(&name)?,
         Some(_) => bail!("plugins.{name} is not a harness"),
-        None if shipped_manifest(&name).is_some_and(|manifest| manifest.harness) => {
-            vec![
-                sibling(&format!("vendetta-{name}"))?
-                    .to_string_lossy()
-                    .into_owned(),
-            ]
-        }
         None => bail!("No harness {id}: a harness plugin is configured as [plugins.{name}]"),
     };
     let (program, arguments) = argv.split_first().context("An empty plugin command")?;
@@ -379,10 +372,54 @@ pub(crate) fn configure_harnesses(config: &Config) {
 
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String, &Plugin)> {
+    let unlisted = SHIPPED_HARNESSES
+        .iter()
+        .filter(|(name, _)| !config.plugins.contains_key(name))
+        .map(|(name, plugin)| (name, plugin));
     config
         .plugins
         .iter()
+        .chain(unlisted)
         .filter(|(name, plugin)| plugin.enabled && !plugin.manifest(name).commands_only)
+}
+
+/// Plugin `name` as `config` has it: its table, or for a harness Vendetta
+/// ships, none at all, which runs it.
+pub(crate) fn configured<'a>(config: &'a Config, name: &str) -> Option<&'a Plugin> {
+    config.plugins.get(name).or_else(|| {
+        SHIPPED_HARNESSES
+            .iter()
+            .find(|(shipped, _)| shipped == name)
+            .map(|(_, plugin)| plugin)
+    })
+}
+
+/// The harness plugins Vendetta ships, each on without a table.
+static SHIPPED_HARNESSES: std::sync::LazyLock<Vec<(String, Plugin)>> =
+    std::sync::LazyLock::new(|| {
+        SHIPPED
+            .iter()
+            .filter(|(_, manifest)| manifest.harness)
+            .map(|(name, _)| ((*name).to_owned(), implicit()))
+            .collect()
+    });
+
+/// A plugin with no table.
+fn implicit() -> Plugin {
+    Plugin {
+        command: None,
+        enabled: true,
+        host_only: false,
+        delivers_alerts: false,
+        exposes: false,
+        proxies: false,
+        proxies_git: false,
+        serves_apps: false,
+        live_keys: false,
+        harness: false,
+        commands: Vec::new(),
+        settings: toml::Table::new(),
+    }
 }
 
 /// An enabled plugin's `vendetta` commands, and the argv they start from.
@@ -397,20 +434,7 @@ pub(crate) struct WithCommands {
 /// other's as its table does. A plugin that runs only commands is on unless
 /// its table turns it off.
 pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
-    let implicit = Plugin {
-        command: None,
-        enabled: true,
-        host_only: false,
-        delivers_alerts: false,
-        exposes: false,
-        proxies: false,
-        proxies_git: false,
-        serves_apps: false,
-        live_keys: false,
-        harness: false,
-        commands: Vec::new(),
-        settings: toml::Table::new(),
-    };
+    let implicit = implicit();
     let listed = config
         .plugins
         .iter()
@@ -714,7 +738,7 @@ impl Supervisor {
         let mut index = 0;
         while index < self.plugins.len() {
             let name = self.plugins[index].name.clone();
-            let Some(plugin) = config.plugins.get(&name).filter(|plugin| plugin.enabled) else {
+            let Some(plugin) = configured(config, &name).filter(|plugin| plugin.enabled) else {
                 let entry = self.plugins.remove(index);
                 entry.stop.store(true, Ordering::Release);
                 self.retiring.push((name.clone(), entry.thread));
@@ -1003,7 +1027,7 @@ mod tests {
             enabled_plugins(&config)
                 .map(|(name, _)| name.as_str())
                 .collect::<Vec<_>>(),
-            ["app", "host-tmux"]
+            ["app", "host-tmux", "harness-gemini", "harness-aider"]
         );
         assert_eq!(
             config.tmux_socket(),
@@ -1014,6 +1038,29 @@ mod tests {
             config.plugins["other"].argv("other").unwrap(),
             ["other-plugin", "--flag"]
         );
+    }
+
+    #[test]
+    fn shipped_harnesses_run_without_a_table_until_one_turns_them_off() {
+        let config = load("").unwrap();
+        let enabled: Vec<_> = enabled_plugins(&config)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(enabled, ["harness-gemini", "harness-aider"]);
+        assert_eq!(
+            harness_plugins(&config),
+            ["harness-gemini", "harness-aider"]
+        );
+        let gemini = configured(&config, "harness-gemini").unwrap();
+        assert!(gemini.manifest("harness-gemini").harness);
+        assert!(gemini.argv("harness-gemini").unwrap()[0].ends_with("vendetta-harness-gemini"));
+        let config = load("[plugins.harness-gemini]\nenabled = false\n").unwrap();
+        let enabled: Vec<_> = enabled_plugins(&config)
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(enabled, ["harness-aider"]);
+        assert!(!configured(&config, "harness-gemini").unwrap().enabled);
+        assert!(configured(&config, "app").is_none());
     }
 
     #[test]
@@ -1273,7 +1320,13 @@ mod tests {
                 runs.display()
             )
         };
-        let parsed = |text: &str| (load(text).unwrap(), text.parse::<toml::Table>().unwrap());
+        // Only this test's own plugins run.
+        let parsed = |text: &str| {
+            let text = format!(
+                "{text}[plugins.harness-gemini]\nenabled = false\n[plugins.harness-aider]\nenabled = false\n"
+            );
+            (load(&text).unwrap(), text.parse::<toml::Table>().unwrap())
+        };
         let count = |plugin: &str| {
             fs::read_to_string(&runs)
                 .unwrap_or_default()
