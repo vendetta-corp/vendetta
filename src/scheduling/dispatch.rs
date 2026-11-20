@@ -154,15 +154,12 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
     else {
         return Ok(schedule.clone());
     };
-    let path = crate::agents::providers::resolve_session_file(
+    let vendetta_harness::wire::Located { path, cwd } = crate::agents::providers::sessions::locate(
         kind,
         session_id,
         schedule.session_file.as_deref().map(Path::new),
     )?
     .context("Exact master transcript is not available; refusing an unresumable Master schedule")?;
-    let mut file = std::fs::File::open(&path).context("Open exact master transcript")?;
-    let (_, cwd) = crate::agents::providers::session_metadata_file(&mut file, kind, session_id)
-        .context("Master transcript header changed before resume")?;
     let mut resolved = schedule.clone();
     resolved.session_file = Some(
         path.to_str()
@@ -378,15 +375,10 @@ pub(super) fn reusable(
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
-    let Some(file) = crate::agents::providers::resolve_session_file(provider, session_id, hint)?
-    else {
-        return Ok(None);
-    };
-    let mut opened = std::fs::File::open(&file).context("Open the conversation's transcript")?;
     Ok(
-        crate::agents::providers::session_metadata_file(&mut opened, provider, session_id)
-            .filter(|(_, cwd)| Path::new(cwd) == Path::new(&schedule.cwd))
-            .map(|_| file),
+        crate::agents::providers::sessions::locate(provider, session_id, hint)?
+            .filter(|found| Path::new(&found.cwd) == Path::new(&schedule.cwd))
+            .map(|found| found.path),
     )
 }
 

@@ -10,6 +10,7 @@ pub mod install;
 mod run;
 pub mod served;
 mod session;
+mod tools;
 mod transcript;
 pub mod usage;
 
@@ -21,6 +22,7 @@ pub use session::{
     ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
     session_metadata, session_metadata_file,
 };
+pub use tools::{tool_call, tool_line};
 pub use transcript::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
     ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,

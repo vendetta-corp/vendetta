@@ -35,6 +35,7 @@ fn registry(entries: Vec<(&str, Declaration, State)>) -> Registry {
                         logo: None,
                         declaration,
                         state,
+                        remote: None,
                     },
                 )
             })

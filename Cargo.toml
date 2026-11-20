@@ -47,6 +47,11 @@ description = "The Vendetta worker, scheduler, and CLI, with live Codex, omp, Cl
 repository = "https://github.com/vendetta-corp/vendetta"
 license = "AGPL-3.0-only"
 
+[features]
+# Built-in harnesses answer over loopback sockets, as a plugin's would:
+# tests and tests/server_bench.py --harness-remote measure the socket.
+harness-loopback = []
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true

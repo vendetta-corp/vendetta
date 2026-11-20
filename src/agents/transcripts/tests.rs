@@ -1,5 +1,61 @@
 use super::*;
 use crate::agents::prompts::{Origin, OriginKind};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Seek, SeekFrom},
+    os::unix::fs::MetadataExt,
+};
+use vendetta_protocol::{MAX_CURSOR_BYTES, MAX_MESSAGE_ID_BYTES, MAX_PROGRESS_TEXT_BYTES};
+use vendetta_provider::{MAX_IMAGES, MAX_SCAN_BYTES, ProviderPlugin};
+
+// The bounds the served reader keeps, as these tests reach them.
+const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_MESSAGES: usize = 64;
+const MAX_TEXT_BYTES: usize = 256 * 1024;
+const MAX_FINAL_TEXT_BYTES: usize = 1024 * 1024;
+const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
+const MAX_BATCH_IMAGE_BYTES: usize = vendetta_provider::MAX_IMAGE_BASE64_BYTES * MAX_IMAGES;
+
+/// What a cursor holds that these tests look at.
+#[derive(serde::Deserialize)]
+struct CursorFields {
+    offset: u64,
+    #[serde(default)]
+    awaiting_user_since_ms: Option<i64>,
+    #[serde(default)]
+    schedule_run: Option<String>,
+    #[serde(default)]
+    closed: bool,
+}
+
+fn decode_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
+    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
+}
+
+fn decode_progress_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
+    decode_cursor(cursor)
+}
+
+/// A final reference's digest over its identity and record line.
+fn record_digest(reference: &FinalReference, line: &[u8]) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut digest = Sha256::new();
+    for part in [
+        reference.provider.as_bytes(),
+        reference.session_id.as_bytes(),
+        reference.conversation.as_bytes(),
+        reference.path.as_os_str().as_bytes(),
+        reference.record_id.as_bytes(),
+    ] {
+        digest.update((part.len() as u64).to_le_bytes());
+        digest.update(part);
+    }
+    digest.update(line);
+    format!("{:x}", digest.finalize())
+}
 use crate::agents::providers::claude::parse_final as parse_claude;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
@@ -601,8 +657,8 @@ fn claude_transient_errors_are_hidden_only_when_continued() {
     let turn_end = json!({"type":"system","subtype":"turn_duration","sessionId":CLAUDE_SESSION});
     // The continued turn stays open for progress until its answer.
     assert!(matches!(
-        providers::turn_event(Provider::Claude, &error("e0", false), 0),
-        providers::TurnEvent::None
+        vendetta_provider_claude::Claude.turn_event(&error("e0", false), 0),
+        vendetta_provider::TurnEvent::None
     ));
     let base = read("claude", CLAUDE_SESSION, "conversation", Some(&path), None).unwrap();
     let mut cursor = base.cursor;
@@ -2425,35 +2481,6 @@ fn progress_disabled_content_consumes_records_before_enabling() {
 }
 
 #[test]
-fn progress_quotes_all_reasoning_lines_without_absorbing_commentary() {
-    let mut text = String::new();
-    append_progress_reasoning(&mut text, "First line\n\n**Second paragraph**\n");
-    append_progress_suffix(&mut text, "\n\nVisible commentary");
-    assert_eq!(
-        text,
-        "\n\n> First line\n> \n> **Second paragraph**\n> \n\nVisible commentary"
-    );
-}
-
-#[test]
-fn progress_quote_tail_stays_bounded_with_unicode_and_many_lines() {
-    for part in [
-        format!("{}newest", "界".repeat(MAX_PROGRESS_TEXT_BYTES)),
-        format!("{}newest", "界\n".repeat(MAX_PROGRESS_TEXT_BYTES)),
-    ] {
-        let mut text = String::from("Earlier commentary");
-        append_progress_reasoning(&mut text, &part);
-        assert!(text.starts_with("\n\n> "));
-        assert!(text.ends_with("newest"));
-        assert!(text.len() <= MAX_PROGRESS_TEXT_BYTES);
-        assert!(!text.contains("Earlier"));
-        for line in text.trim_start_matches('\n').split('\n') {
-            assert!(line.starts_with("> "));
-        }
-    }
-}
-
-#[test]
 fn progress_omp_replacement_header_alone_never_proves_continuity() {
     let dir = crate::test_support::tempdir().unwrap();
     let path = dir.path().join("session.jsonl");
@@ -3760,78 +3787,6 @@ fn final_inline_image_only_advances_once_and_private_images_are_never_resolved()
     .unwrap();
     assert_eq!(end.cursor, result.cursor);
     assert!(end.messages.is_empty());
-}
-
-#[test]
-fn images_read_back_from_owner_uploads_are_recognized_by_their_call() {
-    let dir = crate::test_support::tempdir().unwrap();
-    let notifications = dir.path().join("notifications");
-    let media = notifications.join("chats-owner.media");
-    fs::create_dir_all(&media).unwrap();
-    let upload = media.join("image-1.jpg");
-    let other = dir.path().join("chart.png");
-    fs::write(&upload, b"x").unwrap();
-    fs::write(&other, b"x").unwrap();
-    let transcript = dir.path().join("t.jsonl");
-    let mut text = String::new();
-    for (id, file) in [("own", &upload), ("other", &other)] {
-        text += &format!(
-            "{}\n",
-            json!({"type":"assistant","message":{"role":"assistant","content":[
-                    {"type":"tool_use","id":id,"name":"Read","input":{"file_path":file}}]}})
-        );
-    }
-    fs::write(&transcript, &text).unwrap();
-    let offset = text.len() as u64;
-    let result = |id: &str| {
-        json!({"type":"user","message":{"role":"user","content":[
-                {"type":"tool_result","tool_use_id":id,"content":[{"type":"image"}]}]}})
-    };
-    let claude = Provider::Claude;
-    assert!(reads_owner_upload(
-        claude,
-        &transcript,
-        offset,
-        &result("own"),
-        &notifications
-    ));
-    assert!(!reads_owner_upload(
-        claude,
-        &transcript,
-        offset,
-        &result("other"),
-        &notifications
-    ));
-    assert!(!reads_owner_upload(
-        claude,
-        &transcript,
-        offset,
-        &result("missing"),
-        &notifications
-    ));
-    // A folder that only looks like an upload folder elsewhere is not one.
-    assert!(!reads_owner_upload(
-        claude,
-        &transcript,
-        offset,
-        &result("own"),
-        dir.path()
-    ));
-
-    let omp = dir.path().join("omp.jsonl");
-    let call = json!({"type":"message","message":{"role":"assistant","content":[
-            {"type":"toolCall","id":"c1","name":"read","arguments":{"path":upload}}]}});
-    fs::write(&omp, format!("{call}\n")).unwrap();
-    let answer =
-        json!({"type":"message","message":{"role":"toolResult","toolCallId":"c1","content":[]}});
-    let end = fs::metadata(&omp).unwrap().len();
-    assert!(reads_owner_upload(
-        Provider::Omp,
-        &omp,
-        end,
-        &answer,
-        &notifications
-    ));
 }
 
 #[test]

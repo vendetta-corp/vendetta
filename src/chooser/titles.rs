@@ -1,25 +1,4 @@
-//! Terminal titles and conversation names from title indexes.
-
-use serde::Deserialize;
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
-    path::Path,
-};
-use vendetta_protocol::Provider;
-
-#[derive(Default)]
-pub(crate) struct Titles {
-    offset: u64,
-    names: HashMap<String, String>,
-}
-
-#[derive(Deserialize)]
-struct Entry {
-    id: String,
-    thread_name: String,
-}
+//! Terminal titles: what a pane's own program set, never the host's name.
 
 /// A pane's title as its program set it, or empty: tmux titles every pane
 /// with the host's name until its program sets one.
@@ -49,89 +28,25 @@ pub(super) fn host_name() -> &'static str {
     })
 }
 
-/// Read only title/header metadata, after verifying the exact conversation on
-/// the same open file. A pane's OSC title is not conversation-owned metadata.
-pub(super) fn conversation(
-    path: &Path,
-    provider: Provider,
-    id: &str,
-    indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
-) -> Option<String> {
-    if !crate::agents::providers::safe_session_id(id) {
-        return None;
-    }
-    let mut file = File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    crate::agents::providers::session_metadata_file(&mut file, provider, id)?;
-    let plugin = crate::agents::providers::registry::plugin(provider);
-    let title = match plugin.title_index(Some(path)) {
-        Some(index) => indexed(index, id, indexes)?,
-        None => plugin.conversation_title(&mut file, id)?,
-    };
-    (!title.is_empty() && title.len() <= 4096 && !title.chars().any(char::is_control))
-        .then_some(title)
-}
-
-/// Conversation `id`'s title in the title index `index`.
-fn indexed(
-    index: std::path::PathBuf,
-    id: &str,
-    indexes: &mut HashMap<std::path::PathBuf, Option<Titles>>,
-) -> Option<String> {
-    // This map belongs to one history refresh, never to a global or
-    // persistent cache. Failed reads are shared within that refresh too.
-    let titles = indexes.entry(index).or_insert_with_key(|index| {
-        let mut titles = Titles::default();
-        titles.refresh(index).ok().map(|()| titles)
-    });
-    Some(titles.as_ref()?.get(id)?.trim().to_owned())
-}
-
-impl Titles {
-    pub(crate) fn refresh(&mut self, path: &Path) -> std::io::Result<()> {
-        let mut file = File::open(path)?;
-        if file.metadata()?.len() < self.offset {
-            self.offset = 0;
-            self.names.clear();
-        }
-        file.seek(SeekFrom::Start(self.offset))?;
-        let mut reader = BufReader::new(file.take(8 * 1024 * 1024));
-        let mut line = Vec::new();
-        while reader.read_until(b'\n', &mut line)? > 0 {
-            // Don't consume an entry that Codex is still writing.
-            if !line.ends_with(b"\n") {
-                break;
-            }
-            self.offset += line.len() as u64;
-            if let Ok(entry) = serde_json::from_slice::<Entry>(&line) {
-                self.names.insert(
-                    entry.id,
-                    entry
-                        .thread_name
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                );
-            }
-            line.clear();
-        }
-        Ok(())
-    }
-
-    pub(crate) fn get(&self, id: &str) -> Option<&str> {
-        self.names
-            .get(id)
-            .map(String::as_str)
-            .filter(|s| !s.is_empty())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+    use vendetta_provider::served::TitleIndex;
+
+    /// Conversation `id`'s title, as its harness reads it from `path`.
+    fn conversation(path: &std::path::Path, provider: &str, id: &str) -> Option<String> {
+        crate::agents::harness_link::link(provider)
+            .unwrap()
+            .get()
+            .titles(&[vendetta_harness::wire::TitleQuery {
+                session_id: id.into(),
+                path: path.into(),
+            }])
+            .unwrap()
+            .titles
+            .remove(id)
+    }
 
     #[test]
     fn tmux_default_titles_are_no_title() {
@@ -156,30 +71,12 @@ mod tests {
         .unwrap();
         std::fs::write(dir.path().join("session_index.jsonl"),
             "{\"id\":\"first\",\"thread_name\":\"Original name\"}\n{\"id\":\"other\",\"thread_name\":\"Other conversation\"}\n{\"id\":\"first\",\"thread_name\":\"Renamed conversation\"}\n").unwrap();
-        let mut indexes = HashMap::new();
         assert_eq!(
-            conversation(&path, Provider::Codex, "first", &mut indexes).as_deref(),
+            conversation(&path, "codex", "first").as_deref(),
             Some("Renamed conversation")
         );
-        assert_eq!(
-            conversation(&path, Provider::Codex, "other", &mut indexes),
-            None
-        );
-        assert_eq!(
-            conversation(&path, Provider::Omp, "first", &mut indexes),
-            None
-        );
-        // A refresh has one consistent index snapshot, while each transcript
-        // must still match its requested ID. The next refresh sees renames.
-        std::fs::write(
-            dir.path().join("session_index.jsonl"),
-            "{\"id\":\"first\",\"thread_name\":\"Next refresh name\"}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            conversation(&path, Provider::Codex, "first", &mut indexes).as_deref(),
-            Some("Renamed conversation")
-        );
+        assert_eq!(conversation(&path, "codex", "other"), None);
+        assert_eq!(conversation(&path, "omp", "first"), None);
         let other_path = sessions.join("rollout-other.jsonl");
         std::fs::write(
             &other_path,
@@ -187,11 +84,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            conversation(&other_path, Provider::Codex, "other", &mut indexes).as_deref(),
+            conversation(&other_path, "codex", "other").as_deref(),
             Some("Other conversation")
         );
+        // Each read sees the index as it is now, a rewrite included, while
+        // each transcript must still match its requested ID.
+        std::fs::write(
+            dir.path().join("session_index.jsonl"),
+            "{\"id\":\"first\",\"thread_name\":\"Next refresh name\"}\n",
+        )
+        .unwrap();
         assert_eq!(
-            conversation(&path, Provider::Codex, "first", &mut HashMap::new()).as_deref(),
+            conversation(&path, "codex", "first").as_deref(),
             Some("Next refresh name")
         );
         std::fs::write(
@@ -199,10 +103,7 @@ mod tests {
             "{\"type\":\"session_meta\",\"payload\":{\"id\":\"other\",\"cwd\":\"/work\"}}\n",
         )
         .unwrap();
-        assert_eq!(
-            conversation(&path, Provider::Codex, "first", &mut indexes),
-            None
-        );
+        assert_eq!(conversation(&path, "codex", "first"), None);
     }
 
     #[test]
@@ -219,7 +120,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let title = conversation(file.path(), Provider::Omp, "first", &mut HashMap::new());
+            let title = conversation(file.path(), "omp", "first");
             if size == 4096 {
                 assert_eq!(title, Some("x".repeat(size)));
             } else {
@@ -244,21 +145,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()).as_deref(),
+            conversation(file.path(), "omp", "first").as_deref(),
             Some("Deploy profiles")
         );
-        assert_eq!(
-            conversation(file.path(), Provider::Omp, "second", &mut HashMap::new()),
-            None
-        );
-        assert_eq!(
-            conversation(file.path(), Provider::Codex, "first", &mut HashMap::new()),
-            None
-        );
-        assert_eq!(
-            conversation(file.path(), Provider::Omp, "", &mut HashMap::new()),
-            None
-        );
+        assert_eq!(conversation(file.path(), "omp", "second"), None);
+        assert_eq!(conversation(file.path(), "codex", "first"), None);
+        assert_eq!(conversation(file.path(), "omp", ""), None);
     }
 
     #[test]
@@ -293,22 +185,14 @@ mod tests {
         ] {
             std::fs::write(file.path(), contents).unwrap();
             assert_eq!(
-                conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()).as_deref(),
+                conversation(file.path(), "omp", "first").as_deref(),
                 expected
             );
         }
         std::fs::write(file.path(), format!("{{\"type\":\"title\",\"title\":\"{}\"}}\n{{\"type\":\"session\",\"id\":\"first\",\"cwd\":\"/work\"}}\n", "x".repeat(2 * 1024 * 1024))).unwrap();
+        assert_eq!(conversation(file.path(), "omp", "first"), None);
         assert_eq!(
-            conversation(file.path(), Provider::Omp, "first", &mut HashMap::new()),
-            None
-        );
-        assert_eq!(
-            conversation(
-                &file.path().with_extension("missing"),
-                Provider::Omp,
-                "first",
-                &mut HashMap::new()
-            ),
+            conversation(&file.path().with_extension("missing"), "omp", "first"),
             None
         );
     }
@@ -348,7 +232,7 @@ mod tests {
     fn follows_automatic_names_and_renames_without_consuming_partial_entries() {
         let mut file = tempfile::NamedTempFile::new().unwrap();
         writeln!(file, "{{\"id\":\"thread\",\"thread_name\":\"First name\"}}").unwrap();
-        let mut titles = Titles::default();
+        let mut titles = TitleIndex::default();
         titles.refresh(file.path()).unwrap();
         assert_eq!(titles.get("thread"), Some("First name"));
         write!(file, "{{\"id\":\"thread\",\"thread_name\":\"New title\"").unwrap();

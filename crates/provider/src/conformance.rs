@@ -31,7 +31,7 @@ pub fn run(plugin: &'static dyn ProviderPlugin, fixtures: &Fixtures<'_>) {
         "{id}'s declaration must survive JSON"
     );
     assert_eq!(
-        Served(plugin).hello().unwrap().id,
+        Served::new(plugin).hello().unwrap().id,
         id,
         "{id} must answer hello as itself"
     );

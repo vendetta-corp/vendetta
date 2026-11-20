@@ -9,8 +9,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::{BufRead, Read, Seek, SeekFrom};
+use std::hash::Hash;
+use std::io::Read;
 use std::path::PathBuf;
 use vendetta_protocol::Provider;
 
@@ -26,7 +26,6 @@ const MAX_REMEMBERED: usize = 1024;
 const REMEMBERED_FILE: &str = "prompt-origins.json";
 const MAX_REMEMBERED_BYTES: u64 = 2 * 1024 * 1024;
 /// Transcript bytes read past a waiting prompt's offset in one pass.
-const MAX_READ: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -157,9 +156,7 @@ fn session_file(target: &Target) -> Option<PathBuf> {
 }
 
 fn digest(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.trim().hash(&mut hasher);
-    hasher.finish()
+    vendetta_provider::served::input_digest(text)
 }
 
 struct Prompt {
@@ -524,35 +521,21 @@ fn claude_fates(target: &Target) -> Result<Vec<(String, Delivery)>> {
 }
 
 /// Whether the transcript past `offset` has a user-input record whose text
-/// hashes to `digest`, and the offset past its last whole line read.
+/// has `digest`, and the offset past its last whole line read.
 fn transcript_shows(
     provider: Provider,
     path: &std::path::Path,
     offset: u64,
     digest: u64,
 ) -> Result<(bool, u64)> {
-    let mut file = std::fs::File::open(path)?;
-    let length = file.metadata()?.len();
-    // A transcript rewritten shorter is read again from its start.
-    let offset = if length < offset { 0 } else { offset };
-    file.seek(SeekFrom::Start(offset))?;
-    let mut reader = std::io::BufReader::new(file.take(MAX_READ));
-    let mut at = offset;
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = reader.read_until(b'\n', &mut line)?;
-        if read == 0 || line.last() != Some(&b'\n') {
-            return Ok((false, at));
-        }
-        at += read as u64;
-        let Ok(record) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        if user_text(provider, &record).is_some_and(|text| self::digest(&text) == digest) {
-            return Ok((true, at));
-        }
-    }
+    let seen = crate::agents::harness_link::link(provider.as_str())?
+        .get()
+        .user_input_since(&vendetta_harness::wire::InputWatch {
+            path: path.to_owned(),
+            offset,
+            digest,
+        })?;
+    Ok((seen.found, seen.offset))
 }
 
 /// Saves the remembered origins when they changed and have a directory.
@@ -623,11 +606,6 @@ fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembere
         let _ = std::fs::remove_file(temporary);
     }
     result
-}
-
-/// The text of a user-input record, steering included.
-fn user_text(provider: Provider, record: &Value) -> Option<String> {
-    crate::agents::providers::registry::plugin(provider).user_text(record)
 }
 
 #[cfg(test)]
@@ -706,11 +684,22 @@ mod tests {
     #[test]
     fn codex_user_messages_count_and_other_records_do_not() {
         let line = json!({"type":"event_msg","payload":{"type":"user_message","message":"Fix it"}});
-        assert_eq!(user_text(Provider::Codex, &line).as_deref(), Some("Fix it"));
+        assert_eq!(
+            crate::agents::providers::registry::plugin(Provider::Codex)
+                .user_text(&line)
+                .as_deref(),
+            Some("Fix it")
+        );
         let item =
             json!({"type":"response_item","payload":{"type":"message","role":"user","content":[]}});
-        assert_eq!(user_text(Provider::Codex, &item), None);
-        assert_eq!(user_text(Provider::Claude, &line), None);
+        assert_eq!(
+            crate::agents::providers::registry::plugin(Provider::Codex).user_text(&item),
+            None
+        );
+        assert_eq!(
+            crate::agents::providers::registry::plugin(Provider::Claude).user_text(&line),
+            None
+        );
     }
 
     #[test]

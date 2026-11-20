@@ -177,14 +177,14 @@ fn claude_history_recovers_root_cwd_without_adopting_foreign_metadata() {
         format!("{{\"type\":\"queue-operation\"}}\n{record}\n"),
     )
     .unwrap();
-    saved.recover_title(&mut Default::default());
+    saved.recover_title();
     assert_eq!(saved.cwd, dir.path().to_string_lossy());
     assert_eq!(saved.session_file, path.to_string_lossy());
     let mut foreign = record;
     foreign["isSidechain"] = serde_json::json!(true);
     fs::write(&path, format!("{foreign}\n")).unwrap();
     saved.cwd = "/unchanged".into();
-    saved.recover_title(&mut Default::default());
+    saved.recover_title();
     assert_eq!(saved.cwd, "/unchanged");
 }
 
@@ -349,14 +349,14 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
     let mut wrong = old.clone();
     wrong.session_id = "different".into();
     wrong.title = "Previously saved".into();
-    wrong.recover_title(&mut std::collections::HashMap::new());
+    wrong.recover_title();
     assert_eq!(wrong.title, "Previously saved");
     wrong.session_file = dir
         .path()
         .join("missing.jsonl")
         .to_string_lossy()
         .into_owned();
-    wrong.recover_title(&mut std::collections::HashMap::new());
+    wrong.recover_title();
     assert_eq!(wrong.title, "Previously saved");
 }
 #[test]
@@ -453,7 +453,7 @@ fn a_recovered_title_is_read_again_once_its_transcript_changes() {
     entry.session_file = transcript.to_string_lossy().into_owned();
     let recovered = |entry: &Entry| {
         let mut entry = entry.clone();
-        assert!(entry.recover_title(&mut std::collections::HashMap::new()));
+        assert!(entry.recover_title());
         entry.title
     };
     write("First");
