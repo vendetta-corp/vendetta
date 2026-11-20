@@ -88,11 +88,6 @@ pub fn run(plugin: &'static dyn ProviderPlugin, fixtures: &Fixtures<'_>) {
             .pane_title
             .apply(terminal, *conversation, project, cwd);
         assert_eq!(&title, expected, "{id}'s pane title of {terminal:?}");
-        assert_eq!(
-            title,
-            plugin.pane_title(terminal, *conversation, project, cwd),
-            "{id}'s declared pane title must read as its pane_title did, for {terminal:?}"
-        );
     }
 
     if let Some(extension) = plugin.extension().unwrap() {

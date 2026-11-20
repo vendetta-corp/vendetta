@@ -43,9 +43,6 @@ impl ProviderPlugin for OpenCode {
             pane_title: Default::default(),
         }
     }
-    fn status_source(&self) -> &'static str {
-        "plugin"
-    }
     fn unattended(&self) -> Unattended {
         // OPENCODE_PERMISSION is JSON, including the string's quotes.
         Unattended {

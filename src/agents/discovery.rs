@@ -302,11 +302,16 @@ pub(super) fn place(discovered: Vec<Discovered>, panes: &mut [Pane]) -> Vec<Disc
         };
         let pane = &mut panes[index];
         let terminal = crate::chooser::titles::terminal(&pane.title);
-        found.agent.title = registry::plugin(found.agent.provider).pane_title(
-            terminal,
-            found.conversation_title.as_deref(),
-            pane.project(),
-            &pane.cwd,
+        found.agent.title = registry::get(found.agent.provider.as_str()).map_or_else(
+            || terminal.trim().to_owned(),
+            |harness| {
+                harness.declaration.pane_title.apply(
+                    terminal,
+                    found.conversation_title.as_deref(),
+                    pane.project(),
+                    &pane.cwd,
+                )
+            },
         );
         pane.agents.push(found.agent);
     }
@@ -424,7 +429,7 @@ impl Monitor {
                 .entry(provider)
                 .or_insert_with(|| plugin.title_index(None))
                 .clone();
-            if let Some(prefix) = plugin.open_transcript_prefix() {
+            if let Some(prefix) = harness.declaration.open_transcript_prefix.as_deref() {
                 for path in vendetta_protocol::process::open_files(pid) {
                     if !path
                         .file_name()
@@ -468,7 +473,7 @@ impl Monitor {
                         .unwrap_or(hook.activity == Some(crate::chooser::history::Activity::Input));
                 signal.detail = hook.detail.clone();
                 signal.updated_ms = hook.updated_ms;
-                source = plugin.status_source();
+                source = &harness.declaration.status_source;
             }
             // Its Mod's records went stale: shown, and its last known state
             // may let an idle stop through (`idle_target`).

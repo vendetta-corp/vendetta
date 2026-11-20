@@ -79,38 +79,6 @@ impl ProviderPlugin for Codex {
         }
     }
 
-    /// The pane's own title, unless it is a spinner over a generic name:
-    /// then the conversation's.
-    fn pane_title(
-        &self,
-        terminal: &str,
-        conversation: Option<&str>,
-        project: &str,
-        cwd: &str,
-    ) -> String {
-        let terminal = terminal
-            .trim_start_matches(|c: char| {
-                c.is_whitespace() || ('\u{2800}'..='\u{28ff}').contains(&c)
-            })
-            .trim();
-        let directory = Path::new(cwd)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        let generic = terminal.is_empty()
-            || [project, directory, "codex", "omp"]
-                .iter()
-                .any(|name| terminal.eq_ignore_ascii_case(name));
-        if generic {
-            conversation
-                .filter(|s| !s.is_empty())
-                .unwrap_or(terminal)
-                .into()
-        } else {
-            terminal.into()
-        }
-    }
-
     /// The session index beside `sessions/`, or with no transcript, its home's.
     fn title_index(&self, transcript: Option<&Path>) -> Option<PathBuf> {
         let home = match transcript {
@@ -130,10 +98,6 @@ impl ProviderPlugin for Codex {
                 }),
         };
         Some(home.join("session_index.jsonl"))
-    }
-
-    fn open_transcript_prefix(&self) -> Option<&'static str> {
-        Some("rollout-")
     }
 
     fn session_roots(&self, home: Option<&Path>) -> Vec<PathBuf> {
@@ -429,25 +393,24 @@ mod tests {
                     ("", Some("Named"), "app", "/w/app", "Named"),
                     ("", None, "app", "/w/app", ""),
                     ("codex", Some(""), "app", "/w/app", "codex"),
+                    (
+                        "⠏ project",
+                        Some("Fix authentication"),
+                        "project",
+                        "/work/project",
+                        "Fix authentication",
+                    ),
+                    (
+                        "Deploying staging",
+                        Some("Fix authentication"),
+                        "project",
+                        "/work/project",
+                        "Deploying staging",
+                    ),
+                    ("⠏ project", None, "project", "/work/project", "project"),
                 ],
             },
         );
-    }
-
-    #[test]
-    fn prefers_custom_osc_titles_but_uses_conversation_name_for_project_spinners() {
-        let title = |terminal, conversation| {
-            Codex.pane_title(terminal, conversation, "project", "/work/project")
-        };
-        assert_eq!(
-            title("⠏ project", Some("Fix authentication")),
-            "Fix authentication"
-        );
-        assert_eq!(
-            title("Deploying staging", Some("Fix authentication")),
-            "Deploying staging"
-        );
-        assert_eq!(title("⠏ project", None), "project");
     }
 
     #[test]
