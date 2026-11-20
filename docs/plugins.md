@@ -31,6 +31,8 @@ plugin can ask but never decide.
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](protocol.md#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
+| `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | `[plugins.harness-gemini]` | [Provider integrations](install.md#provider-integrations) |
+| `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | `[plugins.harness-aider]` | [Provider integrations](install.md#provider-integrations) |
 
 `./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -720,8 +722,8 @@ Then it calls `set_harness {declaration}` on its control connection
 process before it accepts. Rust harnesses implement `ProviderPlugin` in
 [crates/provider](../crates/provider/src/lib.rs) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
-standard input, `install` installs its hooks and extension files, and `declare` prints
-its declaration. Their tests run `conformance::run` over their fixtures. Any other
+standard input, `install` installs its hooks and extension files (`vendetta install ID`
+runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures. Any other
 language implements the calls of `Harness` in
 [crates/harness](../crates/harness/src/harness.rs);
 [the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.

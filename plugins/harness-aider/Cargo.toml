@@ -1,0 +1,21 @@
+[package]
+name = "vendetta-harness-aider"
+version = "0.1.0"
+edition = "2024"
+description = "Aider as a Vendetta harness, observed through its vendetta-aider launcher"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-aider"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+vendetta-harness = { path = "../../crates/harness" }
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-provider = { path = "../../crates/provider" }
+
+[dev-dependencies]
+tempfile.workspace = true
+vendetta-provider = { path = "../../crates/provider", features = ["conformance"] }

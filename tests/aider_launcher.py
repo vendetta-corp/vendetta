@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 
-LAUNCHER = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'integrations/vendetta-aider'))
+LAUNCHER = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'plugins/harness-aider/integrations/vendetta-aider'))
 
 
 class SyntheticIO:
@@ -163,7 +163,7 @@ class ObserverTests(unittest.TestCase):
 
     def test_unavailable_hook_never_changes_provider_decisions(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch.dict(os.environ, {'VENDETTA_BIN': str(Path(directory) / 'absent')}):
+            with patch.dict(os.environ, {'VENDETTA_AIDER_HOOK': str(Path(directory) / 'absent')}):
                 publisher = LAUNCHER['HookPublisher']()
             provider = LAUNCHER['observed_io'](SyntheticIO, publisher)()
             self.assertIs(provider.confirm_ask('Do not approve this'), False)

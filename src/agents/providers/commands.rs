@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn other_providers_and_terminal_less_agents_get_no_provider_commands() {
-        for provider in [Provider::OpenCode, Provider::Gemini, Provider::Aider] {
+        for provider in [Provider::OpenCode] {
             let commands = list(Agent {
                 provider,
                 reported: None,

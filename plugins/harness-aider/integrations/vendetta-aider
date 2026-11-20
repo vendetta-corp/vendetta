@@ -14,6 +14,7 @@ import sys
 
 SUPPORTED_VERSION = '0.86.2'
 BOOTSTRAP_ENV = '_VENDETTA_AIDER_BOOTSTRAP_PID'
+HOOK = 'vendetta-harness-aider'
 # Verified against https://github.com/Aider-AI/aider/tree/v0.86.2/aider.
 IO_PARAMETERS = {
     'get_input': ('self', 'root', 'rel_fnames', 'addable_rel_fnames', 'commands',
@@ -78,14 +79,14 @@ def select_interpreter():
 
 class HookPublisher:
     def __init__(self):
-        sibling = Path(__file__).absolute().with_name('vendetta')
-        self.executable = os.environ.get('VENDETTA_BIN')
+        sibling = Path(__file__).absolute().with_name(HOOK)
+        self.executable = os.environ.get('VENDETTA_AIDER_HOOK')
         if not self.executable:
             self.executable = (str(sibling) if sibling.is_file() and os.access(sibling, os.X_OK)
-                               else shutil.which('vendetta'))
+                               else shutil.which(HOOK))
         if not self.executable:
-            warning('vendetta executable not found; observation is disabled. '
-                    'Install vendetta or set VENDETTA_BIN.')
+            warning(f'{HOOK} not found; observation is disabled. '
+                    'Install Vendetta or set VENDETTA_AIDER_HOOK.')
 
     def __call__(self, event, completed=None):
         if not self.executable:
@@ -95,7 +96,7 @@ class HookPublisher:
         if event == 'InputReady':
             payload['completed'] = bool(completed)
         try:
-            subprocess.run([self.executable, 'hook', '--provider', 'aider'],
+            subprocess.run([self.executable, 'hook'],
                            input=json.dumps(payload), text=True, timeout=1,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         except Exception:

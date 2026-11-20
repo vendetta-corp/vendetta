@@ -1,0 +1,18 @@
+[package]
+name = "vendetta-harness-gemini"
+version = "0.1.0"
+edition = "2024"
+description = "Gemini CLI as a Vendetta harness, observed through its hooks"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-harness-gemini"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+vendetta-protocol = { path = "../../crates/protocol" }
+vendetta-provider = { path = "../../crates/provider" }
+
+[dev-dependencies]
+vendetta-provider = { path = "../../crates/provider", features = ["conformance"] }

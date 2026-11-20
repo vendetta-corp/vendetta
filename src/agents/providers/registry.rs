@@ -3,19 +3,16 @@
 //! declaration read and checked once. Adding a harness is its crate and one
 //! line in `PLUGINS`.
 
-use super::{aider::Aider, gemini::Gemini};
 use std::sync::LazyLock;
 use vendetta_protocol::{Declaration, Provider, ProviderId};
 use vendetta_provider::{Capabilities, ProviderPlugin};
 
 /// Every harness, in the order clients list them.
-const PLUGINS: [&dyn ProviderPlugin; 6] = [
+const PLUGINS: [&dyn ProviderPlugin; 4] = [
     &vendetta_provider_codex::Codex,
     &vendetta_provider_omp::Omp,
     &vendetta_provider_claude::Claude,
     &vendetta_provider_opencode::OpenCode,
-    &Gemini,
-    &Aider,
 ];
 
 /// A registered harness: its implementation and what it declared.
@@ -89,10 +86,7 @@ mod tests {
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(
-            ids,
-            ["codex", "omp", "claude", "opencode", "gemini", "aider"]
-        );
+        assert_eq!(ids, ["codex", "omp", "claude", "opencode"]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
