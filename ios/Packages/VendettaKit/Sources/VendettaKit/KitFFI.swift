@@ -8598,9 +8598,13 @@ public func fileNeedWords(need: String) -> [String]  {
     )
 })
 }
-public func fileScheduleWords(schedule: KitFileSchedule) -> KitScheduleWords  {
+/**
+ * `harnesses` is the snapshot's list, in JSON.
+ */
+public func fileScheduleWords(harnesses: String, schedule: KitFileSchedule) -> KitScheduleWords  {
     return try!  FfiConverterTypeKitScheduleWords_lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_file_schedule_words(
+        FfiConverterString.lower(harnesses),
         FfiConverterTypeKitFileSchedule_lower(schedule),$0
     )
 })
@@ -9258,9 +9262,14 @@ public func scheduleTargetLabel(target: String) -> String  {
     )
 })
 }
-public func scheduleTargetProviders(target: String) -> [String]  {
+/**
+ * The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
+ * `harnesses` is the snapshot's list, in JSON.
+ */
+public func scheduleTargetProviders(harnesses: String, target: String) -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_schedule_target_providers(
+        FfiConverterString.lower(harnesses),
         FfiConverterString.lower(target),$0
     )
 })
@@ -9872,9 +9881,13 @@ public func wordsPlanName(plan: String) -> String  {
     )
 })
 }
-public func wordsProviderName(provider: String) -> String  {
+/**
+ * `harnesses` is the snapshot's list, in JSON.
+ */
+public func wordsProviderName(harnesses: String, provider: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_provider_name(
+        FfiConverterString.lower(harnesses),
         FfiConverterString.lower(provider),$0
     )
 })
@@ -9944,7 +9957,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_file_need_words() != 31858) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_file_schedule_words() != 26789) {
+    if (uniffi_vendetta_kit_checksum_func_file_schedule_words() != 62956) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_file_state_label() != 22780) {
@@ -10172,7 +10185,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_schedule_target_label() != 62478) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_schedule_target_providers() != 51660) {
+    if (uniffi_vendetta_kit_checksum_func_schedule_target_providers() != 31464) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_schedules_read() != 14847) {
@@ -10364,7 +10377,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_words_plan_name() != 20640) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_provider_name() != 19742) {
+    if (uniffi_vendetta_kit_checksum_func_words_provider_name() != 34606) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_tokens() != 14606) {

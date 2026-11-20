@@ -1,4 +1,67 @@
 {
+ "harnesses": [
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "claude",
+   "launchable": true,
+   "name": "Claude",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "codex",
+   "launchable": true,
+   "name": "Codex",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch",
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "omp",
+   "launchable": true,
+   "name": "OMP",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "launch"
+   ],
+   "efforts": [],
+   "id": "opencode",
+   "launchable": true,
+   "name": "OpenCode",
+   "running": true
+  },
+  {
+   "capabilities": [
+    "transcripts"
+   ],
+   "efforts": [],
+   "id": "gemini",
+   "launchable": false,
+   "name": "Gemini",
+   "running": true
+  },
+  {
+   "capabilities": [],
+   "efforts": [],
+   "id": "aider",
+   "launchable": false,
+   "name": "Aider",
+   "running": true
+  }
+ ],
  "history": {
   "history": [
    {
@@ -141,16 +204,8 @@
    "provider": "claude"
   },
   {
-   "name": "Claude",
-   "provider": "Anthropic"
-  },
-  {
    "name": "Codex",
    "provider": "codex"
-  },
-  {
-   "name": "OpenAI",
-   "provider": "openai"
   },
   {
    "name": "OMP",
@@ -165,10 +220,6 @@
    "provider": "gemini"
   },
   {
-   "name": "Gemini",
-   "provider": "google"
-  },
-  {
    "name": "Aider",
    "provider": "aider"
   },
@@ -177,12 +228,12 @@
    "provider": ""
   },
   {
-   "name": "Xai",
+   "name": "xai",
    "provider": "xai"
   },
   {
-   "name": "Mistral",
-   "provider": "Mistral"
+   "name": "anthropic",
+   "provider": "anthropic"
   }
  ],
  "records": [

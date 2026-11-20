@@ -1118,8 +1118,9 @@ pub struct KitFileSchedule {
     pub cwd: Option<String>,
 }
 
+/// `harnesses` is the snapshot's list, in JSON.
 #[uniffi::export]
-pub fn file_schedule_words(schedule: KitFileSchedule) -> KitScheduleWords {
+pub fn file_schedule_words(harnesses: String, schedule: KitFileSchedule) -> KitScheduleWords {
     let schedule = vendetta_app_wire::FileSchedule {
         id: schedule.id,
         cron: schedule.cron,
@@ -1133,7 +1134,7 @@ pub fn file_schedule_words(schedule: KitFileSchedule) -> KitScheduleWords {
     KitScheduleWords {
         run: crate::files::schedule_run(&schedule),
         when: crate::files::schedule_when(&schedule),
-        target: crate::files::schedule_target(&schedule),
+        target: crate::files::schedule_target(&crate::harnesses::read(&harnesses), &schedule),
     }
 }
 
@@ -1181,7 +1182,8 @@ pub struct KitPendingWords {
 #[uniffi::export]
 pub fn file_view(file: String) -> Option<KitFileView> {
     let file: vendetta_app_wire::ProjectFile = serde_json::from_str(&file).ok()?;
-    let view = crate::files::view(&file);
+    // Its schedules' words come from `file_schedule_words`, so no harnesses.
+    let view = crate::files::view(&[], &file);
     Some(KitFileView {
         state_line: view.state_line,
         note: view.note.to_owned(),
@@ -1225,12 +1227,11 @@ pub fn schedule_target_label(target: String) -> String {
     crate::schedules::target_label(&target).to_owned()
 }
 
+/// The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
+/// `harnesses` is the snapshot's list, in JSON.
 #[uniffi::export]
-pub fn schedule_target_providers(target: String) -> Vec<String> {
-    crate::schedules::target_providers(&target)
-        .iter()
-        .map(|p| (*p).to_owned())
-        .collect()
+pub fn schedule_target_providers(harnesses: String, target: String) -> Vec<String> {
+    crate::schedules::target_providers(&crate::harnesses::read(&harnesses), &target)
 }
 
 /// `schedules` `list` read: whether the scheduler runs, and its schedules
@@ -1295,9 +1296,10 @@ pub fn instant_stamp(ms: i64) -> String {
     crate::clock::stamp(ms)
 }
 
+/// `harnesses` is the snapshot's list, in JSON.
 #[uniffi::export]
-pub fn words_provider_name(provider: String) -> String {
-    crate::words::provider_name(&provider)
+pub fn words_provider_name(harnesses: String, provider: String) -> String {
+    crate::words::provider_name(&crate::harnesses::read(&harnesses), &provider)
 }
 
 #[uniffi::export]

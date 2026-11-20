@@ -367,9 +367,9 @@ impl Router {
                         .flatten()
                         .filter_map(|limit| serde_json::from_value(limit.clone()).ok())
                         .collect();
-                    let name = vendetta_kit::words::provider_name(
-                        info["provider"].as_str().unwrap_or(&provider),
-                    );
+                    let name = self
+                        .harnesses()
+                        .name(info["provider"].as_str().unwrap_or(&provider));
                     Some(vendetta_kit::live::usage(&name, &limits))
                 }
                 Err(_) => self

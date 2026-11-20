@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
+import { setKnownHarnesses } from "./harnesses";
 import { contextLine, dollars, fill, limitLabel, modelProvider, parseAgentInfo, percentOf, planName, providerName, readTime, recordedAgo, resetsIn, shortLimit, tokens, whole } from "./usage";
+
+const harness = (id: string, name: string) => ({ id, name, capabilities: [], efforts: [], launchable: true, running: true });
+
+beforeEach(() => setKnownHarnesses([harness("claude", "Claude"), harness("codex", "Codex"), harness("omp", "OMP"), harness("opencode", "OpenCode"), harness("gemini", "Gemini")]));
 
 const minute = 60_000;
 
@@ -76,8 +81,8 @@ describe("usage formatting", () => {
     expect(providerName("omp")).toBe("OMP");
     expect(providerName("opencode")).toBe("OpenCode");
     expect(providerName("gemini")).toBe("Gemini");
-    expect(providerName("openai")).toBe("OpenAI");
-    expect(providerName("acme")).toBe("Acme");
+    // An id no harness has shows as itself.
+    expect(providerName("acme")).toBe("acme");
     expect(limitLabel({ name: "Weekly", scope: "Opus", usedPercent: 61 })).toBe("Weekly · Opus");
     expect(limitLabel({ name: "5-hour", usedPercent: 5 })).toBe("5-hour");
     // The dashboard's usage names them by their window.
@@ -149,8 +154,8 @@ describe("usage parsing", () => {
     expect(omp.session?.costUsd).toBe(1.23);
     expect(omp.session?.reasoning).toBeUndefined();
     expect(omp.credits).toBeUndefined();
-    // As iOS names it: Anthropic's models are Claude.
-    expect(modelProvider(omp)).toBe("Claude");
+    // Named by the harness whose usage it is, not the model's vendor.
+    expect(modelProvider(omp)).toBe("OMP");
 
     const unlimited = parseAgentInfo({ provider: "codex", supported: true, limits: [], credits: { unlimited: true, balance: null } })!;
     expect(unlimited.credits).toEqual({ balance: undefined, unlimited: true });

@@ -16,6 +16,7 @@ import {
 } from "../kit/support";
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
 import { type LaunchOptions, parseHarnesses, withHarnesses } from "../kit/launch";
+import { setKnownHarnesses } from "../kit/harnesses";
 import { toggleFold } from "../kit/teams";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
 import { type TaskList } from "../kit/tasks";
@@ -969,6 +970,7 @@ export class AppStore {
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
       if (event.type === "snapshot" || event.type === "welcome" || event.type === "harnesses") {
         this.harnesses = parseHarnesses(event.harnesses);
+        setKnownHarnesses(this.harnesses);
         if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
       }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);

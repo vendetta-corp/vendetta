@@ -2,6 +2,7 @@
 // window the conversation fills, the session's tokens, and the plan's limits.
 // The server reads them; the client only formats.
 import { arr, bool, num, obj, str } from "./models";
+import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
 
 export interface AgentModel {
@@ -200,14 +201,14 @@ export function planName(plan: string): string {
   return kit.wordsPlanName(plan);
 }
 
-/** A provider's own spelling: Claude, Codex, OMP, OpenCode; others capitalized. */
+/** A harness's declared name; an id no harness has as itself. */
 export function providerName(provider: string): string {
-  return kit.wordsProviderName(provider.trim());
+  return kit.wordsProviderName(knownHarnesses(), provider.trim());
 }
 
-/** Who the model is from: the serving provider when recorded, else the agent's. */
+/** The declared name of the harness whose usage it is. */
 export function modelProvider(info: AgentInfo): string {
-  return providerName(info.model?.provider ?? info.provider);
+  return providerName(info.provider);
 }
 
 /** A limit in a few letters, by its window: "5h", "wk", "day". */

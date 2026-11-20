@@ -1360,6 +1360,10 @@ pub struct Router {
     archived_names: HashMap<String, String>,
     /// Conversations whose transcript history this process already showed.
     history_shown: HashSet<String>,
+    /// The worker's harnesses, read when first needed and again after it
+    /// says they changed; empty until a read succeeds.
+    harnesses: vendetta_protocol::Harnesses,
+    harnesses_read: bool,
     #[cfg(feature = "testing")]
     pub next_topic: usize,
     #[cfg(not(feature = "testing"))]
@@ -1534,6 +1538,8 @@ impl Router {
             synced_titles: HashMap::new(),
             archived_names: HashMap::new(),
             history_shown: HashSet::new(),
+            harnesses: Default::default(),
+            harnesses_read: false,
             next_topic: 0,
             next_agent: 0,
             questions: HashMap::new(),
@@ -1860,6 +1866,19 @@ impl Router {
     pub(crate) fn save(&mut self) -> Result<()> {
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
         self.store.save(&self.state)
+    }
+
+    /// The worker's harnesses; an id it does not know has no capability and
+    /// shows as itself.
+    pub(crate) fn harnesses(&mut self) -> &vendetta_protocol::Harnesses {
+        if !self.harnesses_read
+            && let Ok(reply) = self.control.call("harnesses", json!({}))
+            && let Ok(harnesses) = serde_json::from_value(reply["harnesses"].clone())
+        {
+            self.harnesses = harnesses;
+            self.harnesses_read = true;
+        }
+        &self.harnesses
     }
 
     #[track_caller]

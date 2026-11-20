@@ -14,6 +14,7 @@ pub mod diffs;
 pub mod files;
 pub mod fold;
 mod fold_tables;
+pub mod harnesses;
 mod json;
 pub mod live;
 pub mod markdown;

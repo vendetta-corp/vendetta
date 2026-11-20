@@ -1,5 +1,6 @@
 // Native Vendetta schedules, their runs, and the scheduler's five-field cron.
 import { obj, str } from "./models";
+import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
 import { parseInstant } from "./time";
 
@@ -216,7 +217,7 @@ export function parsePreview(value: unknown): TimingPreview {
   return { next: parseInstant(json.next_run), description: str(json.description) };
 }
 
-export const NEW_PROVIDERS = ["claude", "codex", "omp", "opencode"];
-/** The providers whose conversations a reusing schedule can prompt again and resume. */
-export const REUSE_PROVIDERS = ["claude", "codex", "omp"];
-export const RESUME_PROVIDERS = ["claude", "codex", "omp", "opencode", "gemini", "aider"];
+/** The harnesses a target can start or prompt: `new` the launchable ones, `reuse` those that also keep transcripts, `resume` every one. */
+export function targetProviders(target: ScheduleTarget): string[] {
+  return kit.scheduleTargetProviders(knownHarnesses(), target === "resume" ? "session" : target);
+}

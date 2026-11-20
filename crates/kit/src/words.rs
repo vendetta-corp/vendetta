@@ -1,4 +1,5 @@
 //! Counts and spans of time in the words both apps show, as the iOS kit says them.
+use vendetta_app_wire::Harness;
 
 /// Its first character uppercased: "max" is "Max".
 pub fn capitalized(text: &str) -> String {
@@ -91,19 +92,13 @@ pub fn deletes_in(deletes_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// An agent's provider as people write it: Claude, Codex, OpenAI, OMP, OpenCode,
-/// Gemini, Aider; others capitalized, and "Agent" for none.
-pub fn provider_name(provider: &str) -> String {
-    match provider.to_lowercase().as_str() {
-        "claude" | "anthropic" => "Claude".to_owned(),
-        "codex" => "Codex".to_owned(),
-        "openai" => "OpenAI".to_owned(),
-        "omp" => "OMP".to_owned(),
-        "opencode" => "OpenCode".to_owned(),
-        "gemini" | "google" => "Gemini".to_owned(),
-        "aider" => "Aider".to_owned(),
-        "" => "Agent".to_owned(),
-        other => capitalized(other),
+/// A harness's name as it declares it; an id it does not know as itself, and
+/// "Agent" for none.
+pub fn provider_name(harnesses: &[Harness], provider: &str) -> String {
+    match harnesses.iter().find(|harness| harness.id == provider) {
+        Some(harness) => harness.name.clone(),
+        None if provider.is_empty() => "Agent".to_owned(),
+        None => provider.to_owned(),
     }
 }
 

@@ -1,5 +1,5 @@
-use std::{collections::HashSet, process::Command};
-use vendetta_protocol::{Provider, State};
+use std::process::Command;
+use vendetta_protocol::{HarnessInfo, Provider, State};
 
 pub use vendetta_protocol::Icons;
 
@@ -7,6 +7,18 @@ pub use vendetta_protocol::Icons;
 /// shown as `#RRGGBB`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
+
+impl Rgb {
+    /// `#rrggbb`, as a harness declares its colour.
+    pub fn parse(hex: &str) -> Option<Self> {
+        let hex = hex.strip_prefix('#')?;
+        if hex.len() != 6 || !hex.is_ascii() {
+            return None;
+        }
+        let byte = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+        Some(Self(byte(0)?, byte(2)?, byte(4)?))
+    }
+}
 
 impl std::fmt::Display for Rgb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -76,10 +88,12 @@ pub enum Icon {
     Ephemeral,
     /// A declared agent stopped while idle, until something prompts it.
     IdleStopped,
+    /// An agent of a harness this client does not know, or that declares no icon.
+    Agent,
 }
 
 // Nerd Fonts glyphnames.json. Keep the order aligned with Icon above.
-const GLYPHS: [(&str, &str); 43] = [
+const GLYPHS: [(&str, &str); 44] = [
     ("\u{ec81}", "Codex"),    // nf-cod-openai
     ("\u{e22c}", "pi"),       // nf-fae-pi
     ("\u{ec82}", "Claude"),   // nf-cod-claude
@@ -123,10 +137,32 @@ const GLYPHS: [(&str, &str); 43] = [
     ("\u{f1e0}", "⇉"),        // nf-fa-share_alt
     ("\u{f253}", "⧖"),        // nf-fa-hourglass_end
     ("\u{f04b2}", "☾"),       // nf-md-sleep
+    ("\u{f06a9}", "Agent"),   // nf-md-robot
 ];
+
+/// The colour of the generic agent icon.
+const AGENT_COLOR: Rgb = Rgb(127, 132, 156);
 
 pub struct IconSet {
     labels: [&'static str; GLYPHS.len()],
+    mode: Icons,
+    /// The code points local Nerd Fonts cover, for glyphs harnesses declare.
+    coverage: Coverage,
+}
+
+/// Code point ranges, inclusive.
+#[derive(Default)]
+struct Coverage(Vec<(u32, u32)>);
+
+impl Coverage {
+    fn covers(&self, glyph: &str) -> bool {
+        glyph.chars().next().is_some_and(|c| {
+            let c = c as u32;
+            self.0
+                .iter()
+                .any(|&(start, end)| (start..=end).contains(&c))
+        })
+    }
 }
 
 impl IconSet {
@@ -135,7 +171,7 @@ impl IconSet {
         // identical family/coverage. Keep the inventory per-glyph: matching a
         // combined charset would exclude fonts covering only some icons.
         // Explicit modes never query local fonts.
-        let available = if matches!(mode, Icons::Auto) {
+        let coverage = if matches!(mode, Icons::Auto) {
             Command::new("fc-list")
                 .args([":", "family", "charset", "-f", "%{family}\t%{charset}\n"])
                 .output()
@@ -144,24 +180,46 @@ impl IconSet {
                 .map(|output| nerd_font_coverage(&String::from_utf8_lossy(&output.stdout)))
                 .unwrap_or_default()
         } else {
-            HashSet::new()
+            Coverage::default()
         };
-        Self::resolve(mode, |glyph| available.contains(glyph))
+        Self::resolve(mode, coverage)
     }
 
-    fn resolve(mode: Icons, available: impl Fn(&str) -> bool) -> Self {
+    fn resolve(mode: Icons, coverage: Coverage) -> Self {
+        let labels = GLYPHS.map(|(glyph, fallback)| match mode {
+            Icons::Nerd => glyph,
+            Icons::Text => fallback,
+            Icons::Auto if coverage.covers(glyph) => glyph,
+            Icons::Auto => fallback,
+        });
         Self {
-            labels: GLYPHS.map(|(glyph, fallback)| match mode {
-                Icons::Nerd => glyph,
-                Icons::Text => fallback,
-                Icons::Auto if available(glyph) => glyph,
-                Icons::Auto => fallback,
-            }),
+            labels,
+            mode,
+            coverage,
         }
     }
 
     pub fn get(&self, icon: Icon) -> &'static str {
         self.labels[icon as usize]
+    }
+
+    /// A harness's declared glyph, or its fallback where fonts lack it, and
+    /// its colour; the generic agent icon for none.
+    pub fn harness<'a>(&'a self, harness: Option<&'a HarnessInfo>) -> (&'a str, Rgb) {
+        let Some(icon) = harness.map(|harness| &harness.icon) else {
+            return (self.get(Icon::Agent), AGENT_COLOR);
+        };
+        let nerd = match self.mode {
+            Icons::Nerd => true,
+            Icons::Text => false,
+            Icons::Auto => self.coverage.covers(&icon.glyph),
+        };
+        let label = match (nerd && !icon.glyph.is_empty(), icon.fallback.is_empty()) {
+            (true, _) => icon.glyph.as_str(),
+            (false, false) => icon.fallback.as_str(),
+            (false, true) => self.get(Icon::Agent),
+        };
+        (label, Rgb::parse(&icon.color).unwrap_or(AGENT_COLOR))
     }
 
     /// A provider's glyph and its colour.
@@ -173,7 +231,7 @@ impl IconSet {
             Some(Provider::OpenCode) => (Icon::OpenCode, Rgb(205, 214, 244)),
             Some(Provider::Gemini) => (Icon::Gemini, Rgb(137, 180, 250)),
             Some(Provider::Aider) => (Icon::Aider, Rgb(166, 227, 161)),
-            None => return ("Agent", Rgb(127, 132, 156)),
+            None => return ("Agent", AGENT_COLOR),
         };
         (self.get(icon), color)
     }
@@ -189,8 +247,8 @@ impl IconSet {
     }
 }
 
-fn nerd_font_coverage(inventory: &str) -> HashSet<&'static str> {
-    let mut available = HashSet::new();
+fn nerd_font_coverage(inventory: &str) -> Coverage {
+    let mut ranges = Vec::new();
     for line in inventory.lines() {
         let Some((family, charset)) = line.split_once('\t') else {
             continue;
@@ -205,14 +263,12 @@ fn nerd_font_coverage(inventory: &str) -> HashSet<&'static str> {
             else {
                 continue;
             };
-            for (glyph, _) in GLYPHS {
-                if (start..=end).contains(&(glyph.chars().next().unwrap() as u32)) {
-                    available.insert(glyph);
-                }
+            if start <= end {
+                ranges.push((start, end));
             }
         }
     }
-    available
+    Coverage(ranges)
 }
 
 #[cfg(test)]
@@ -225,8 +281,7 @@ mod tests {
             Older Nerd Font\te200-e2a9 f04b-f04c\n\
             Symbols NERD FONT,Symbols NF\tf0ecd\n\
             Broken Nerd Font\tnot-hex ec81- eab6-eab4 100000000\n";
-        let available = nerd_font_coverage(inventory);
-        let icons = IconSet::resolve(Icons::Auto, |glyph| available.contains(glyph));
+        let icons = IconSet::resolve(Icons::Auto, nerd_font_coverage(inventory));
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "\u{f04b}");
@@ -234,15 +289,16 @@ mod tests {
         assert_eq!(icons.state(State::Approval), "\u{f0ecd}");
         assert_eq!(icons.state(State::Input), "?");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
-        assert!(nerd_font_coverage("").is_empty());
-        assert!(nerd_font_coverage("malformed output").is_empty());
+        assert!(nerd_font_coverage("").0.is_empty());
+        assert!(nerd_font_coverage("malformed output").0.is_empty());
     }
 
     #[test]
     fn automatic_fallback_is_independent_for_each_glyph() {
-        let icons = IconSet::resolve(Icons::Auto, |glyph| {
-            matches!(glyph, "\u{e22c}" | "\u{f121}")
-        });
+        let icons = IconSet::resolve(
+            Icons::Auto,
+            Coverage(vec![(0xe22c, 0xe22c), (0xf121, 0xf121)]),
+        );
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Running), "▶");
@@ -250,7 +306,7 @@ mod tests {
         assert_eq!(icons.provider(Provider::OpenCode).0, "\u{f121}");
         assert_eq!(icons.provider(Provider::Gemini).0, "Gemini");
         assert_eq!(icons.provider(Provider::Aider).0, "Aider");
-        let icons = IconSet::resolve(Icons::Auto, |_| false);
+        let icons = IconSet::resolve(Icons::Auto, Coverage::default());
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.get(Icon::Collapsed), "▸");
         assert_eq!(icons.get(Icon::Manager), "⚑");
@@ -267,13 +323,46 @@ mod tests {
 
     #[test]
     fn explicit_modes_do_not_probe_local_fonts() {
-        let icons = IconSet::resolve(Icons::Nerd, |_| panic!("must not query fonts"));
+        let icons = IconSet::resolve(Icons::Nerd, Coverage::default());
         assert_eq!(icons.get(Icon::Codex), "\u{ec81}");
         assert_eq!(icons.get(Icon::Pi), "\u{e22c}");
         assert_eq!(icons.state(State::Approval), "\u{f0ecd}");
-        let icons = IconSet::resolve(Icons::Text, |_| panic!("must not query fonts"));
+        let icons = IconSet::resolve(Icons::Text, Coverage::default());
         assert_eq!(icons.get(Icon::Codex), "Codex");
         assert_eq!(icons.get(Icon::Pi), "pi");
         assert_eq!(icons.state(State::Approval), "!");
+    }
+
+    fn harness(glyph: &str, fallback: &str, color: &str) -> HarnessInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": "alpha", "name": "Alpha", "capabilities": [],
+            "icon": {"glyph": glyph, "fallback": fallback, "color": color},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_harness_shows_its_declared_glyph_where_fonts_have_it_and_unknown_ones_the_generic_icon() {
+        let alpha = harness("\u{f121}", "Alpha", "#89b4fa");
+        let nerd = IconSet::resolve(Icons::Nerd, Coverage::default());
+        assert_eq!(
+            nerd.harness(Some(&alpha)),
+            ("\u{f121}", Rgb(0x89, 0xb4, 0xfa))
+        );
+        assert_eq!(nerd.harness(None), ("\u{f06a9}", AGENT_COLOR));
+        let text = IconSet::resolve(Icons::Text, Coverage::default());
+        assert_eq!(text.harness(Some(&alpha)).0, "Alpha");
+        assert_eq!(text.harness(None).0, "Agent");
+        let covered = IconSet::resolve(Icons::Auto, Coverage(vec![(0xf100, 0xf1ff)]));
+        assert_eq!(covered.harness(Some(&alpha)).0, "\u{f121}");
+        assert_eq!(covered.harness(None).0, "Agent");
+        let bare = IconSet::resolve(Icons::Auto, Coverage::default());
+        assert_eq!(bare.harness(Some(&alpha)).0, "Alpha");
+        let blank = harness("", "", "red");
+        assert_eq!(nerd.harness(Some(&blank)), ("\u{f06a9}", AGENT_COLOR));
+        assert_eq!(Rgb::parse("#FAB387"), Some(Rgb(250, 179, 135)));
+        for bad in ["fab387", "#fab38", "#gggggg", "#fab3870", "#ÿÿÿ"] {
+            assert_eq!(Rgb::parse(bad), None, "{bad}");
+        }
     }
 }

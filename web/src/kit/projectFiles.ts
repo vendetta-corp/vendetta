@@ -3,6 +3,7 @@
 // the owner's approval (docs/project-file.md).
 import { MAX_TEAM_DEPTH } from "./chatState";
 import { arr } from "./models";
+import { knownHarnesses } from "./harnesses";
 import * as kit from "./rust";
 import type * as Wire from "./wire";
 
@@ -144,7 +145,7 @@ export function agentLine(agent: DeclaredAgent, agents: readonly DeclaredAgent[]
 
 /** When a file schedule runs and what it starts, in one line: "Schedule nightly-review: cron 0 3 * * * (Europe/Athens) · prompts lead". */
 export function scheduleLine(schedule: FileSchedule): string {
-  return `Schedule ${schedule.id}: ${kit.fileScheduleWords(JSON.stringify(schedule))[0]}`;
+  return `Schedule ${schedule.id}: ${kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[0]}`;
 }
 
 /** What approving a pending item starts, from the detail it carries. */
@@ -173,7 +174,7 @@ const views = new WeakMap<object, FileView | undefined>();
 
 export function fileView(file: ProjectFile): FileView | undefined {
   if (views.has(file)) return views.get(file);
-  const json = kit.fileView(JSON.stringify(file));
+  const json = kit.fileView(knownHarnesses(), JSON.stringify(file));
   const view = json === undefined ? undefined : (JSON.parse(json) as FileView);
   views.set(file, view);
   return view;
@@ -206,12 +207,12 @@ export const fileNeedsOwner = (file: ProjectFile): boolean => file.state === "un
  * Europe/Athens (30 10 * * *)". A cron without a timezone runs in UTC, and says so.
  */
 export function scheduleWhen(schedule: FileSchedule): string {
-  return kit.fileScheduleWords(JSON.stringify(schedule))[1];
+  return kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[1];
 }
 
 /** What a file schedule starts each run: "Prompts declared agent lead", or "A new Codex agent each run". */
 export function scheduleTarget(schedule: FileSchedule): string {
-  return kit.fileScheduleWords(JSON.stringify(schedule))[2];
+  return kit.fileScheduleWords(knownHarnesses(), JSON.stringify(schedule))[2];
 }
 
 /** A declared agent's provider, model, and effort in one line: "claude · opus · high". */
