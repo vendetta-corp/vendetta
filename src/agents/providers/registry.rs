@@ -274,7 +274,10 @@ mod tests {
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), Provider::Gemini);
-        assert_eq!(found.plugin.pane_title(" Task ", None, "p", "/"), "Task");
+        assert_eq!(
+            found.declaration.pane_title.apply(" Task ", None, "p", "/"),
+            "Task"
+        );
         assert!(found.plugin.session_roots(None).is_empty());
         assert!(detect::harness_in(&declared, "other-agent", b"other-agent\0").is_none());
         // The same declaration is the same harness; a changed one is new.

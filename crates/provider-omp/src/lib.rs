@@ -130,18 +130,6 @@ impl ProviderPlugin for Omp {
             environment: &[],
         }
     }
-    fn status_source(&self) -> &'static str {
-        "extension"
-    }
-    fn pane_title(
-        &self,
-        terminal: &str,
-        _conversation: Option<&str>,
-        _project: &str,
-        _cwd: &str,
-    ) -> String {
-        vendetta_protocol::omp_title(terminal)
-    }
     fn conversation_title(&self, file: &mut File, id: &str) -> Option<String> {
         records::conversation_title(file, id)
     }

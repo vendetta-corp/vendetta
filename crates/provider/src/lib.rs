@@ -136,24 +136,7 @@ pub trait ProviderPlugin: Send + Sync {
     /// processes are told apart, and its efforts.
     fn declaration(&self) -> Declaration;
 
-    /// Where its agent's status comes from when not its transcript.
-    fn status_source(&self) -> &'static str {
-        "hook"
-    }
-
     // Titles.
-
-    /// An agent's title from its pane's `terminal` title, the conversation's
-    /// own title, and the pane's project and working directory.
-    fn pane_title(
-        &self,
-        terminal: &str,
-        _conversation: Option<&str>,
-        _project: &str,
-        _cwd: &str,
-    ) -> String {
-        terminal.trim().to_owned()
-    }
 
     /// The index of conversation titles beside `transcript`, or with none,
     /// the default one; read as JSON lines of `id` and `thread_name`.
@@ -302,12 +285,6 @@ pub trait ProviderPlugin: Send + Sync {
     /// may record its hooks.
     fn records_hooks(&self, _name: &str, _command_line: &[u8]) -> bool {
         true
-    }
-
-    /// How its live transcript is named among an agent's open files, when it
-    /// is found there.
-    fn open_transcript_prefix(&self) -> Option<&'static str> {
-        None
     }
 
     /// Its executable on `PATH`, relative entries resolved against `cwd`.

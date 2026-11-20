@@ -205,16 +205,6 @@ impl ProviderPlugin for Claude {
         Ok(())
     }
 
-    fn pane_title(
-        &self,
-        terminal: &str,
-        _conversation: Option<&str>,
-        _project: &str,
-        _cwd: &str,
-    ) -> String {
-        vendetta_protocol::claude_title(terminal)
-    }
-
     fn unattended(&self) -> Unattended {
         Unattended {
             arguments: &["--dangerously-skip-permissions"],

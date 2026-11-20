@@ -95,7 +95,7 @@ pub(crate) fn build(
                 .filter(|harness| harness.capabilities.titles_pane)
                 .map_or_else(
                     || title.to_owned(),
-                    |harness| harness.plugin.pane_title(title, None, "", ""),
+                    |harness| harness.declaration.pane_title.apply(title, None, "", ""),
                 );
             let mut ended = json!({"id":entry["id"],"title":title,"provider":entry["provider"],
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
