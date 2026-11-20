@@ -240,6 +240,10 @@ pub(crate) struct State {
     pub notice_sent: bool,
     /// Each open connection's session, woken when output is queued.
     pub wakers: Arc<Wakers>,
+    /// The worker's harnesses, as devices get them.
+    pub harnesses: Vec<wire::Harness>,
+    /// Harness logos read from the worker, by blob ID.
+    pub logos: HashMap<String, Arc<Vec<u8>>>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -348,6 +352,8 @@ impl Hub {
                 lanes: None,
                 notice_sent: false,
                 wakers: Arc::default(),
+                harnesses: Vec::new(),
+                logos: HashMap::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),

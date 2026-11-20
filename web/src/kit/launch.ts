@@ -3,8 +3,9 @@ import type { Topic } from "./models";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
 
-export type LaunchOptions = Wire.LaunchOptions;
-export type LaunchProvider = Wire.LaunchProvider;
+/** A launchable provider's choices, with its harness's efforts and whether a running agent of it changes them (`live`). */
+export type LaunchProvider = Wire.LaunchProvider & { efforts: string[]; live?: true };
+export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers: LaunchProvider[] };
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x !== "") : []);
 const optional = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
@@ -17,19 +18,47 @@ function parseChoice(value: unknown): Wire.LaunchChoice {
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
 
-/** `agents options`, keeping only well-formed providers. */
-export function parseLaunchOptions(value: unknown): LaunchOptions {
+/** `agents options`, keeping only well-formed providers, with what `harnesses` say of each. */
+export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harness[] = []): LaunchOptions {
   const raw = (value ?? {}) as { default_provider?: unknown; ephemeral_after_ms?: unknown; providers?: unknown };
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    return [{ provider: p.provider, models: strings(p.models), efforts: strings(p.efforts), ...(p.live === true ? { live: true } : {}), team: parseChoice(p.team) }];
+    return [{ provider: p.provider, models: strings(p.models), efforts: [], team: parseChoice(p.team) }];
   });
+  return withHarnesses(
+    {
+      default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "",
+      ephemeral_after_ms: typeof raw.ephemeral_after_ms === "number" ? raw.ephemeral_after_ms : 30 * 60 * 1000,
+      providers,
+    },
+    harnesses,
+  );
+}
+
+/** Each provider's efforts and live changes, as its harness now says; none for a provider no harness has. */
+export function withHarnesses(options: LaunchOptions, harnesses: readonly Wire.Harness[]): LaunchOptions {
   return {
-    default_provider: typeof raw.default_provider === "string" ? raw.default_provider : "",
-    ephemeral_after_ms: typeof raw.ephemeral_after_ms === "number" ? raw.ephemeral_after_ms : 30 * 60 * 1000,
-    providers,
+    ...options,
+    providers: options.providers.map(({ efforts: _efforts, live: _live, ...provider }) => {
+      const harness = harnesses.find((h) => h.id === provider.provider);
+      return { ...provider, efforts: harness?.efforts ?? [], ...(harness?.capabilities.includes("changes_model_live") ? { live: true as const } : {}) };
+    }),
   };
+}
+
+/** The `harnesses` of a snapshot, welcome, or event, keeping only well-formed ones. */
+export function parseHarnesses(value: unknown): Wire.Harness[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry): Wire.Harness[] => {
+    const h = (entry ?? {}) as Record<string, unknown>;
+    if (typeof h.id !== "string" || !h.id || typeof h.name !== "string") return [];
+    const logo = (h.logo ?? undefined) as Record<string, unknown> | undefined;
+    const parsedLogo =
+      logo && typeof logo.svg === "string" && typeof logo.png === "string"
+        ? { svg: logo.svg, png: logo.png, ...(optional(logo.svg_dark) ? { svg_dark: optional(logo.svg_dark) } : {}), ...(optional(logo.png_dark) ? { png_dark: optional(logo.png_dark) } : {}) }
+        : undefined;
+    return [{ id: h.id, name: h.name, ...(parsedLogo ? { logo: parsedLogo } : {}), capabilities: strings(h.capabilities), efforts: strings(h.efforts), launchable: h.launchable === true, running: h.running === true }];
+  });
 }
 
 /** A provider's choices; the empty provider is the server's default one. */

@@ -66,6 +66,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "anchor": "0123456789abcdef",
@@ -220,6 +221,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "anchor": "0123456789abcdef",

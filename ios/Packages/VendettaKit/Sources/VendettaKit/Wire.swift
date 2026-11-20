@@ -1967,12 +1967,69 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	}
 }
 
+/// A harness's logo: blob IDs `fetch` returns, each named by its content, so
+/// a client caches by ID. The SVG for browsers, a 96×96 PNG of it for the
+/// rest; the dark variants for dark backgrounds, when the brand has them.
+public struct WireHarnessLogo: Codable, Equatable, Sendable {
+	public let svg: String
+	public let png: String
+	public let svg_dark: String?
+	public let png_dark: String?
+
+	public init(svg: String, png: String, svg_dark: String?, png_dark: String?) {
+		self.svg = svg
+		self.png = png
+		self.svg_dark = svg_dark
+		self.png_dark = png_dark
+	}
+}
+
+/// An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+/// harness has shows as itself with the generic agent icon.
+public struct WireHarness: Codable, Equatable, Sendable {
+	public let id: String
+	/// The one label every surface shows.
+	public let name: String
+	/// Absent when it has none: the generic agent icon.
+	public let logo: WireHarnessLogo?
+	/// What it can do (docs/protocol.md, "Harnesses"); clients ignore ones
+	/// they do not know.
+	public let capabilities: [String]
+	/// The efforts a launch takes, lowest first; empty for none.
+	public let efforts: [String]
+	/// New agents can run it.
+	public let launchable: Bool
+	/// Its harness is up.
+	public let running: Bool
+
+	public init(id: String, name: String, logo: WireHarnessLogo?, capabilities: [String], efforts: [String], launchable: Bool, running: Bool) {
+		self.id = id
+		self.name = name
+		self.logo = logo
+		self.capabilities = capabilities
+		self.efforts = efforts
+		self.launchable = launchable
+		self.running = running
+	}
+}
+
+/// The `harnesses` event: the whole list, replacing the last.
+public struct WireHarnesses: Codable, Equatable, Sendable {
+	public let harnesses: [WireHarness]
+
+	public init(harnesses: [WireHarness]) {
+		self.harnesses = harnesses
+	}
+}
+
 /// The full state, sent when a device cannot resume from its cursor.
 public struct WireSnapshot: Codable, Equatable, Sendable {
 	public let epoch: String
 	public let seq: UInt64
 	public let device: String
 	public let features: WireFeatures
+	/// Every harness, in the server's order.
+	public let harnesses: [WireHarness]?
 	public let groups: [WireGroup]
 	public let topics: [WireTopic]
 	public let messages: [WireMessage]
@@ -1985,11 +2042,12 @@ public struct WireSnapshot: Codable, Equatable, Sendable {
 	/// request reads them.
 	public let older: [String]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?, groups: [WireGroup], topics: [WireTopic], messages: [WireMessage], root_read: String, queues: [WireQueue], progress: [WireAgentProgress]?, older: [String]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
 		self.features = features
+		self.harnesses = harnesses
 		self.groups = groups
 		self.topics = topics
 		self.messages = messages
@@ -2046,12 +2104,14 @@ public struct WireWelcome: Codable, Equatable, Sendable {
 	public let seq: UInt64
 	public let device: String
 	public let features: WireFeatures
+	public let harnesses: [WireHarness]?
 
-	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures) {
+	public init(epoch: String, seq: UInt64, device: String, features: WireFeatures, harnesses: [WireHarness]?) {
 		self.epoch = epoch
 		self.seq = seq
 		self.device = device
 		self.features = features
+		self.harnesses = harnesses
 	}
 }
 
@@ -2124,22 +2184,17 @@ public struct WireLaunchChoice: Codable, Equatable, Sendable {
 }
 
 /// What a new agent of one provider can run with: suggested models (any
-/// other may be typed), its efforts lowest first (none for OpenCode), and
-/// what the agents a manager creates run with unless it names its own.
-/// `live`: a running agent of it takes another model and effort
-/// (`agents set_choice`).
+/// other may be typed), and what the agents a manager creates run with
+/// unless it names its own. Its efforts, and whether a running agent of it
+/// takes another model and effort (`changes_model_live`), are its [`Harness`]'s.
 public struct WireLaunchProvider: Codable, Equatable, Sendable {
 	public let provider: String
 	public let models: [String]
-	public let efforts: [String]
-	public let live: Bool?
 	public let team: WireLaunchChoice
 
-	public init(provider: String, models: [String], efforts: [String], live: Bool?, team: WireLaunchChoice) {
+	public init(provider: String, models: [String], team: WireLaunchChoice) {
 		self.provider = provider
 		self.models = models
-		self.efforts = efforts
-		self.live = live
 		self.team = team
 	}
 }

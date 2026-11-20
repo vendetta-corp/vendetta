@@ -1205,12 +1205,54 @@ export interface Features {
 	live_activities?: boolean;
 }
 
+/**
+ * A harness's logo: blob IDs `fetch` returns, each named by its content, so
+ * a client caches by ID. The SVG for browsers, a 96×96 PNG of it for the
+ * rest; the dark variants for dark backgrounds, when the brand has them.
+ */
+export interface HarnessLogo {
+	svg: string;
+	png: string;
+	svg_dark?: string;
+	png_dark?: string;
+}
+
+/**
+ * An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+ * harness has shows as itself with the generic agent icon.
+ */
+export interface Harness {
+	id: string;
+	/** The one label every surface shows. */
+	name: string;
+	/** Absent when it has none: the generic agent icon. */
+	logo?: HarnessLogo;
+	/**
+	 * What it can do (docs/protocol.md, "Harnesses"); clients ignore ones
+	 * they do not know.
+	 */
+	capabilities: string[];
+	/** The efforts a launch takes, lowest first; empty for none. */
+	efforts: string[];
+	/** New agents can run it. */
+	launchable: boolean;
+	/** Its harness is up. */
+	running: boolean;
+}
+
+/** The `harnesses` event: the whole list, replacing the last. */
+export interface Harnesses {
+	harnesses: Harness[];
+}
+
 /** The full state, sent when a device cannot resume from its cursor. */
 export interface Snapshot {
 	epoch: string;
 	seq: number;
 	device: string;
 	features: Features;
+	/** Every harness, in the server's order. */
+	harnesses?: Harness[];
 	groups: Group[];
 	topics: Topic[];
 	messages: Message[];
@@ -1263,6 +1305,7 @@ export interface Welcome {
 	seq: number;
 	device: string;
 	features: Features;
+	harnesses?: Harness[];
 }
 
 /** A conversation from Vendetta's activity history. */
@@ -1312,16 +1355,13 @@ export interface LaunchChoice {
 
 /**
  * What a new agent of one provider can run with: suggested models (any
- * other may be typed), its efforts lowest first (none for OpenCode), and
- * what the agents a manager creates run with unless it names its own.
- * `live`: a running agent of it takes another model and effort
- * (`agents set_choice`).
+ * other may be typed), and what the agents a manager creates run with
+ * unless it names its own. Its efforts, and whether a running agent of it
+ * takes another model and effort (`changes_model_live`), are its [`Harness`]'s.
  */
 export interface LaunchProvider {
 	provider: string;
 	models: string[];
-	efforts: string[];
-	live?: boolean;
 	team: LaunchChoice;
 }
 

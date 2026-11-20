@@ -105,6 +105,7 @@ connections always scan afresh.
 | `service_call {call, service}` | A [service](#services) call waits for its plugin (topic `service_calls`). |
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
+| `harnesses` | A [harness](#harnesses) was declared, went down, or came back; reread `harnesses`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -119,7 +120,7 @@ Agent tools, which `vendetta agent` calls (its `--help` describes their argument
 `wait_for_agent`, the team tools `team`, `assign_agents`, `release_agents`, and
 `mute_agents`, `keep_agents`, `ephemeral_agents`, `delete_agent`, `auto_delete_plan`, `notify_reply`,
 `set_agent_plan`, `agent_plan`,
-`launch_options`, and
+`launch_options`, `harnesses`, and
 the schedule tools: `list_schedules`, `create_schedule`,
 `update_schedule`, `delete_schedule`, `enable_schedule`, `disable_schedule`,
 `run_schedule`, `schedule_history`, `scheduler_status`, `start_scheduler`, and
@@ -199,6 +200,50 @@ sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
 window_index, window_name}` entry per session that shows the pane, ordered by
 session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 
+## Harnesses
+
+A harness is an agent program Vendetta observes and launches (Claude Code, Codex, omp, …).
+Each declares its name, look, and capabilities; clients name none themselves, and show an
+id no harness has as the id itself with their generic agent icon.
+
+`harnesses {}` answers `{harnesses: [harness]}`, in the worker's order:
+
+```json
+{"id": "claude", "name": "Claude",
+ "icon": {"glyph": "\uec82", "fallback": "Claude", "color": "#fab387",
+          "logo": {"hash": "5c1f…", "dark": "9e0a…"}},
+ "capabilities": ["launch", "transcripts", "mod_bridge", "usage_limits", …],
+ "efforts": ["low", "medium", "high", "xhigh", "max"],
+ "launchable": true, "running": true,
+ "reset_refusal": "Claude conversation reset is local-only. …"}
+```
+
+- `id`: `[a-z0-9-]{1,32}`, what every agent's, entry's, and schedule's `provider` names.
+- `icon`: what terminals draw (`glyph`, a Nerd Font glyph; `fallback` without one; `color`,
+  `#rrggbb`), and `logo` when it has one: each variant's hex SHA-256, `dark` for dark
+  backgrounds when the brand has one. Clients cache a logo by `(id, hash)`.
+- `capabilities`: strings; a client ignores ones it does not know. `launch` (Vendetta
+  starts it), `transcripts` (read, resolved, and resumed exactly), `native_images`,
+  `native_interaction` (a native bridge answers questions), `mod_bridge` (a Mod inside it
+  reports usage, tool calls, approvals, and prompt fates), `native_reports` (todos and
+  slash commands), `names_at_launch`, `resumes_from_file`, `resets_from_chat` (a chat's
+  `/new`), `queues_prompts` (a chat's `/queue`), `question_notes`, `changes_model_live`
+  (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
+  `machines` (it runs in project machines), and what the worker itself reads:
+  `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
+  `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`.
+- `efforts`: what a launch's `effort` takes, lowest first; empty for none.
+- `launchable`: it has `launch` and the config launches it.
+- `running`: its harness is up.
+- `reset_refusal`: why a chat's `/new` cannot start a new conversation of it, when it cannot.
+
+`harness_logo {id, hash, format}` answers `{data}`, base64: the logo variant `hash` names,
+as its SVG (`format: "svg"`) or a transparent 96×96 PNG of it (`"png"`). Browsers draw the
+SVG as an image, never inline in the page; other apps the PNG; terminals the glyph. The
+worker takes a logo only as a square, static SVG of at most 32 KiB: no script,
+`foreignObject`, image, animation, event handler, or reference outside itself (`href` and
+`url()` name only `#id`s). A logo it refuses leaves the harness without one.
+
 ## Teams
 
 A manager is an agent with a team: other agents it leads, usually in one project.
@@ -220,7 +265,7 @@ beneath every one of its `managers`, marking there the others it has.
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managers, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own; one whose `managers` name others is in their teams too. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
-| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models, efforts, live, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models (`[harnesses.PROVIDER] models`, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), its efforts lowest first (none for OpenCode), `live` when a running agent of it takes another model and effort (`set_agent_choice`), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). |
+| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models (`[harnesses.PROVIDER] models`, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). Its efforts, and whether a running agent of it takes another model and effort (`changes_model_live`, for `set_agent_choice`), are its [harness](#harnesses)'s. |
 | `set_agent_choice {id or conversation_key, model?, effort?}` | Moves a running agent to another model, effort, or both, checked as `create_agent`'s are, through its provider's own commands behind `send_message`'s guards: never into an open question or approval. Claude's Mod runs `/model` then `/effort`, queued behind a running turn; OMP takes `/switch` then `/effort` typed, only while idle. The saved launch a restore repeats takes them, unless the agent runs under a session profile or Vendetta did not launch it. `{id, changed: true, queued, model?, effort?, saved, save_error?}`, or `{id, changed: false, rejected: true, reason, message}` (`working` for OMP mid-turn), changing nothing. Owner and supervised plugins only; refused across a share. The agent's `agent_info` shows the new pair once the provider records it. |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this computer: a project machine's agent cannot read them, so it is refused there, as a chat's send of a document is, before the machine starts. |

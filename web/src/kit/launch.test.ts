@@ -1,15 +1,24 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
-const options = parseLaunchOptions({
-  default_provider: "claude",
-  providers: [
-    { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], team: { model: "sonnet", effort: null } },
-    { provider: "codex", models: [], efforts: ["minimal", "low", "medium", "high", "xhigh"], team: {} },
-    { provider: "opencode", models: [], efforts: [], team: {} },
-    { models: ["broken"] },
-  ],
-});
+const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
+const harnesses = [
+  harness("claude", ["low", "medium", "high", "xhigh", "max"], ["changes_model_live"]),
+  harness("codex", ["minimal", "low", "medium", "high", "xhigh"]),
+  harness("opencode", []),
+];
+const options = parseLaunchOptions(
+  {
+    default_provider: "claude",
+    providers: [
+      { provider: "claude", models: ["opus", "sonnet", "haiku"], team: { model: "sonnet", effort: null } },
+      { provider: "codex", models: [], team: {} },
+      { provider: "opencode", models: [], team: {} },
+      { models: ["broken"] },
+    ],
+  },
+  harnesses,
+);
 
 describe("launch options", () => {
   it("reads each provider's choices, dropping malformed ones and empty team parts", () => {
@@ -17,6 +26,29 @@ describe("launch options", () => {
     expect(options.providers.map((p) => p.provider)).toEqual(["claude", "codex", "opencode"]);
     expect(options.providers[0].team).toEqual({ model: "sonnet" });
     expect(parseLaunchOptions(undefined)).toEqual({ default_provider: "", ephemeral_after_ms: 30 * 60 * 1000, providers: [] });
+  });
+
+  it("takes each provider's efforts and live changes from its harness, none for one no harness has", () => {
+    expect(options.providers.map((p) => p.efforts.length)).toEqual([5, 5, 0]);
+    expect(options.providers.map((p) => p.live)).toEqual([true, undefined, undefined]);
+    const unknown = parseLaunchOptions({ providers: [{ provider: "zeta", models: [], team: {} }] }, harnesses);
+    expect(unknown.providers[0]).toMatchObject({ provider: "zeta", efforts: [] });
+    expect(unknown.providers[0].live).toBeUndefined();
+    const changed = withHarnesses(options, [harness("claude", ["low"])]);
+    expect(changed.providers.map((p) => [p.efforts, p.live])).toEqual([[["low"], undefined], [[], undefined], [[], undefined]]);
+  });
+
+  it("reads harnesses, dropping malformed ones", () => {
+    const read = parseHarnesses([
+      { id: "zeta", name: "Zeta", capabilities: ["launch", 3], efforts: ["low"], launchable: true, running: true, logo: { svg: "logo-svg-a-zeta", png: "logo-png-a-zeta" } },
+      { name: "no id" },
+      { id: "plain", name: "Plain" },
+    ]);
+    expect(read).toEqual([
+      { id: "zeta", name: "Zeta", logo: { svg: "logo-svg-a-zeta", png: "logo-png-a-zeta" }, capabilities: ["launch"], efforts: ["low"], launchable: true, running: true },
+      { id: "plain", name: "Plain", capabilities: [], efforts: [], launchable: false, running: false },
+    ]);
+    expect(parseHarnesses(undefined)).toEqual([]);
   });
 
   it("finds the default provider's choices for the empty provider", () => {
@@ -188,11 +220,10 @@ describe("the new chat screen", () => {
 });
 
 describe("a running agent's model and effort", () => {
-  const claude = { provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: {} };
+  const claude = { provider: "claude", models: ["opus"], efforts: ["low"], live: true as const, team: {} };
   const codex = { provider: "codex", models: [], efforts: ["low"], team: {} };
 
   test("are offered where the agent runs here and its provider changes them live", () => {
-    expect(parseLaunchOptions({ providers: [{ ...claude }, { ...codex, live: "yes" }] }).providers.map((p) => p.live)).toEqual([true, undefined]);
     expect(choiceOffered({ state: "running" }, claude)).toBe(true);
     expect(choiceOffered({ state: "idle" }, claude)).toBe(true);
     expect(choiceOffered({ state: "exited" }, claude)).toBe(false);

@@ -221,6 +221,13 @@ pub(super) fn handle(
                         "data":STANDARD.encode(bytes),
                     })));
                 }
+                if is_logo_blob(id) {
+                    let (bytes, mime) = logo(shared, id)?;
+                    return Ok(Some(json!({
+                        "type":"blob","blob":id,"mime":mime,
+                        "data":STANDARD.encode(bytes.as_slice()),
+                    })));
+                }
                 let blob = if id.starts_with("avatar-") {
                     shared.hub.lock().avatar(id)
                 } else {

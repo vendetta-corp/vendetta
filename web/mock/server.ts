@@ -16,7 +16,7 @@ import { hear, linkRequest, refused, resetLink, silent } from "./link";
 import { type J, newId, sockets } from "./base";
 import { emit, epoch, later, log, out, restartLog, seq, setState, setTools, snapshot, windowing } from "./engine";
 import { resetStarts, setScript } from "./start";
-import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
+import { INITIAL_STARTED_BY, INITIAL_TODOS, startedBy, todos, add, audioReply, blobs, connections, delays, deletedHistory, demoWorld, drafts, drops, failures, features, groups, HARNESSES, initial, INITIAL_FEATURES, INITIAL_KEPT, INITIAL_PROJECT_FILES, ephemeral, INITIAL_STOPPED, INITIAL_TEAM_CHOICES, kept, launches, machines, marks, messages, pageBlob, pageStates, projectFiles, queues, resumed, sentPhotos, setEmpty, setMasterInHistory, setSchedulerRunning, setSchedules, setTasks, sharing, stoppedMs, subtitled, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, managerSets, hiddenManagers, deleteRequests, topics, videoReply, voices } from "./world";
 import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
@@ -596,7 +596,7 @@ Bun.serve({
           ws.data.authed = true;
           const cursor = Number(frame.cursor ?? 0);
           if (frame.epoch === epoch && log.length && cursor >= log[0].seq - 1) {
-            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features }));
+            out(ws, JSON.stringify({ type: "welcome", epoch, seq, device: "mock-web", features, harnesses: HARNESSES }));
             // Missed events come as one batch, like the server's.
             const missed = log.filter((entry) => entry.seq > cursor).map((entry) => entry.frame);
             if (missed.length === 1) out(ws, missed[0]);

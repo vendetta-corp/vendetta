@@ -4,7 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
-import { add, deletesAt, ephemeral, features, groups, kept, keyOf, machineOf, messages, progress, queues, sharing, stoppedMs, topics } from "./world";
+import { add, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, messages, progress, queues, sharing, stoppedMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -142,6 +142,7 @@ export function snapshot(known: Set<string> = new Set()): J {
     progress: Object.entries(progress).map(([topic, p]) => ({ topic, progress: p })),
     device: "mock-web",
     features,
+    harnesses: HARNESSES,
   };
 }
 

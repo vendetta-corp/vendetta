@@ -36,6 +36,7 @@ pub(super) fn session(
                     seq: state.seq,
                     device: device.to_owned(),
                     features: shared.features(),
+                    harnesses: state.harnesses.clone(),
                 };
                 let copies = state.copies(&events, true);
                 (

@@ -544,15 +544,28 @@ export const PROJECTS = [
   { name: "docs-site", cwd: "/home/me/projects/docs-site" },
 ];
 
+/** The harnesses, as the worker's declarations list them in each snapshot and welcome. */
+export const HARNESSES = [
+  { id: "codex", name: "Codex", capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
+  { id: "omp", name: "OMP", capabilities: ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "opencode", name: "OpenCode", capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
+  { id: "gemini", name: "Gemini", capabilities: [], efforts: [], launchable: false, running: true },
+  { id: "aider", name: "Aider", capabilities: [], efforts: [], launchable: false, running: true },
+];
+
+/** A harness's efforts, lowest first; none for an id no harness has. */
+export const effortsOf = (provider: string): string[] => HARNESSES.find((h) => h.id === provider)?.efforts ?? [];
+
 /** `agents options`, as the worker's defaults list them, with a team model and effort configured for Claude. */
 export const LAUNCH_OPTIONS = {
   default_provider: "claude",
   ephemeral_after_ms: 30 * 60 * 1000,
   providers: [
-    { provider: "claude", models: ["opus", "sonnet", "haiku"], efforts: ["low", "medium", "high", "xhigh", "max"], live: true, team: { model: "sonnet", effort: "high" } },
-    { provider: "codex", models: [], efforts: ["minimal", "low", "medium", "high", "xhigh"], team: {} },
-    { provider: "omp", models: [], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], live: true, team: {} },
-    { provider: "opencode", models: [], efforts: [], team: {} },
+    { provider: "claude", models: ["opus", "sonnet", "haiku"], team: { model: "sonnet", effort: "high" } },
+    { provider: "codex", models: [], team: {} },
+    { provider: "omp", models: [], team: {} },
+    { provider: "opencode", models: [], team: {} },
   ],
 };
 

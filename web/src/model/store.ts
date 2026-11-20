@@ -15,7 +15,7 @@ import {
   parseHistory,
 } from "../kit/support";
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
-import { type LaunchOptions } from "../kit/launch";
+import { type LaunchOptions, parseHarnesses, withHarnesses } from "../kit/launch";
 import { toggleFold } from "../kit/teams";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
 import { type TaskList } from "../kit/tasks";
@@ -301,6 +301,8 @@ export class AppStore {
   projects?: ProjectSession[];
   projectsError?: string;
   projectsLoading = false;
+  /** The server's harnesses, as its snapshot, welcome, or latest `harnesses` event says. */
+  harnesses: Wire.Harness[] = [];
   /** What a new agent can start with, read once a connection needs it. */
   launchOptions?: LaunchOptions;
   launchOptionsPending: Promise<void> | undefined;
@@ -965,6 +967,10 @@ export class AppStore {
       }
       // Pushed whenever a file is found, edited, or trusted, or a declared agent's state changes.
       if (event.type === "project_files") this.projectFiles = parseProjectFiles(event.files);
+      if (event.type === "snapshot" || event.type === "welcome" || event.type === "harnesses") {
+        this.harnesses = parseHarnesses(event.harnesses);
+        if (this.launchOptions) this.launchOptions = withHarnesses(this.launchOptions, this.harnesses);
+      }
       if (event.type === "upload_status") this.videoUploads.status(event as unknown as Wire.UploadStatus);
       if (event.type !== "message") continue;
       const message = event.message as Record<string, unknown>;

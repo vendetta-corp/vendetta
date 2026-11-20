@@ -758,7 +758,7 @@ struct NewAgentSheet: View {
     }
 
     /// Asks for a model the provider does not suggest, starting from one typed before.
-    private func typeModel(_ current: String?, of choices: WireLaunchProvider, team: Bool) {
+    private func typeModel(_ current: String?, of choices: LaunchChoices, team: Bool) {
         typedModel = current.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
         typingTeam = team
         typingModel = true
@@ -1036,7 +1036,7 @@ struct LaunchChoice<Items: View>: View {
 struct ModelChoice: View {
     var title: String
     var id: String
-    var choices: WireLaunchProvider
+    var choices: LaunchChoices
     var fallback: String?
     @Binding var model: String?
     var other: () -> Void
@@ -1063,7 +1063,7 @@ struct ModelChoice: View {
 struct EffortChoice: View {
     var title: String
     var id: String
-    var choices: WireLaunchProvider
+    var choices: LaunchChoices
     var fallback: String?
     @Binding var effort: String?
 
@@ -1147,7 +1147,7 @@ struct TeamChoicesSheet: View {
     }
 
     /// One provider's model and effort, side by side; the last says what they are for.
-    private func provider(_ choices: WireLaunchProvider, last: Bool, manager: String) -> some View {
+    private func provider(_ choices: LaunchChoices, last: Bool, manager: String) -> some View {
         let name = choices.provider
         let shown = editor.shown(name)
         let layout = typeSize.isAccessibilitySize

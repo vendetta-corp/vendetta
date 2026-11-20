@@ -39,15 +39,23 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(ProjectSession(name: "root", cwd: "/srv/home/x").shortPath, "/srv/home/x")
     }
 
+    static let harnessList: JSON = [
+        ["id": "claude", "name": "Claude", "capabilities": ["launch", "changes_model_live"], "efforts": ["low", "high", "max"], "launchable": true, "running": true],
+        ["id": "codex", "name": "Codex", "capabilities": ["launch"], "efforts": ["low", "high", "xhigh"], "launchable": true, "running": true],
+        ["id": "opencode", "name": "OpenCode", "capabilities": ["launch"], "efforts": [], "launchable": true, "running": true],
+        ["name": "No id"],
+    ]
+
     let options = LaunchOptions([
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
-            ["provider": "claude", "models": ["opus", "sonnet"], "efforts": ["low", "high", "max"], "team": ["effort": "high"]],
-            ["provider": "codex", "models": [], "efforts": ["low", "high", "xhigh"], "team": [:]],
-            ["provider": "opencode", "models": ["sonnet"], "efforts": [], "team": ["model": "sonnet"]],
+            ["provider": "claude", "models": ["opus", "sonnet"], "team": ["effort": "high"]],
+            ["provider": "codex", "models": [], "team": [:]],
+            ["provider": "opencode", "models": ["sonnet"], "team": ["model": "sonnet"]],
+            ["provider": "zeta", "models": [], "team": [:]],
         ],
-    ])!
+    ], harnesses: harnesses(NewAgentTests.harnessList))!
 
     /// The default provider's choices stand for "Default".
     func testLaunchOptionsDecodeAndNameTheDefault() {
@@ -57,6 +65,17 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(options.choices(for: "claude")?.team, WireLaunchChoice(model: nil, effort: "high"))
         XCTAssertNil(options.choices(for: "omp"))
         XCTAssertNil(LaunchOptions(["sessions": []]))
+    }
+
+    /// Efforts and live changes are the harness's; a provider no harness has takes neither.
+    func testLaunchChoicesFollowTheirHarness() {
+        XCTAssertEqual(harnesses(NewAgentTests.harnessList).map(\.id), ["claude", "codex", "opencode"])
+        XCTAssertEqual(options.providers.map(\.live), [true, false, false, false])
+        XCTAssertEqual(options.choices(for: "zeta")?.efforts, [])
+        let changed = options.with(harnesses: [])
+        XCTAssertEqual(changed.choices(for: "claude")?.efforts, [])
+        XCTAssertEqual(changed.choices(for: "claude")?.live, false)
+        XCTAssertEqual(changed.choices(for: "claude")?.models, ["opus", "sonnet"])
     }
 
     /// Changing provider keeps only the choices the new one takes.
@@ -225,8 +244,8 @@ final class NewAgentTests: XCTestCase {
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
-        let claude = WireLaunchProvider(provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: team)
-        let codex = WireLaunchProvider(provider: "codex", models: [], efforts: ["low"], live: nil, team: team)
+        let claude = LaunchChoices(provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: team)
+        let codex = LaunchChoices(provider: "codex", models: [], efforts: ["low"], live: false, team: team)
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))
         XCTAssertFalse(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .exited), claude))

@@ -61,6 +61,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "format": "plain",
@@ -144,6 +145,7 @@
           "name": "vendetta"
         }
       ],
+      "harnesses": [],
       "messages": [
         {
           "format": "markdown",

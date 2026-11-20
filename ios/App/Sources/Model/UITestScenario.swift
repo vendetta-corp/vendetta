@@ -340,16 +340,33 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
         ("aquarium", "/home/me/projects/aquarium"), ("conversations", "/home/me/projects/conversations"),
     ]
+    /// The harnesses, as each snapshot and welcome lists them.
+    static let harnesses: JSON = [
+        ["id": "codex", "name": "Codex", "capabilities": ["launch", "transcripts", "usage_limits"],
+         "efforts": ["minimal", "low", "medium", "high", "xhigh"], "launchable": true, "running": true],
+        ["id": "omp", "name": "OMP", "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"],
+         "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
+        ["id": "claude", "name": "Claude",
+         "capabilities": ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"],
+         "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
+        ["id": "opencode", "name": "OpenCode", "capabilities": ["launch", "native_images", "native_interaction"], "efforts": [],
+         "launchable": true, "running": true],
+        ["id": "gemini", "name": "Gemini", "capabilities": [], "efforts": [], "launchable": false, "running": true],
+        ["id": "aider", "name": "Aider", "capabilities": [], "efforts": [], "launchable": false, "running": true],
+    ]
+    /// A harness's efforts; none for an id no harness has.
+    static func efforts(_ provider: String) -> [JSON] {
+        harnesses.array?.first { $0["id"].string == provider }?["efforts"].array ?? []
+    }
     /// What new agents can run with, as `agents options` lists it.
     static let launchOptions: JSON = [
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
-            ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "efforts": ["low", "medium", "high", "xhigh", "max"],
-             "live": true, "team": ["model": "sonnet", "effort": "high"]],
-            ["provider": "codex", "models": [], "efforts": ["minimal", "low", "medium", "high", "xhigh"], "team": ["effort": "medium"]],
-            ["provider": "omp", "models": [], "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "live": true, "team": [:]],
-            ["provider": "opencode", "models": [], "efforts": [], "team": [:]],
+            ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "team": ["model": "sonnet", "effort": "high"]],
+            ["provider": "codex", "models": [], "team": ["effort": "medium"]],
+            ["provider": "omp", "models": [], "team": [:]],
+            ["provider": "opencode", "models": [], "team": [:]],
         ],
     ]
     /// What each manager's agents run with, by chat and provider, as the
@@ -434,7 +451,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 Self.welcomes += 1
                 push([
                     "type": "welcome", "epoch": "mock", "seq": .number(Double(seq)), "device": "mock-device",
-                    "features": snapshot()["features"],
+                    "features": snapshot()["features"], "harnesses": Self.harnesses,
                 ])
                 push(uiFrame())
                 push(lanesFrame())
@@ -1186,7 +1203,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 let provider = Self.launchOptions["providers"].array?.first(where: {
                     $0["provider"].string == (args["provider"].string ?? Self.launchOptions["default_provider"].string)
                 }),
-                !(provider["efforts"].array ?? []).contains(.string(effort))
+                !Self.efforts(provider["provider"].string ?? "").contains(.string(effort))
             {
                 return refuse("\(provider["provider"].string ?? "") takes no effort \(effort)")
             }
@@ -1295,7 +1312,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             guard let provider = Self.launchOptions["providers"].array?.first(where: { $0["provider"].string == name }) else {
                 return refuse("Unknown provider \(name)")
             }
-            if let effort = args["effort"].string, !(provider["efforts"].array ?? []).contains(.string(effort)) {
+            if let effort = args["effort"].string, !Self.efforts(provider["provider"].string ?? "").contains(.string(effort)) {
                 return refuse("\(name) takes no effort \(effort)")
             }
             if let model = args["model"].string, model == "unknown-model" {

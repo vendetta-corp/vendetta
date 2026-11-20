@@ -1,10 +1,10 @@
-//! What new agents can run with, as the worker's `launch_options` says: the
-//! provider preselected, each provider's suggested models and efforts, what a
-//! manager's agents run with, and whether agents start in a terminal window of
-//! their own. The chooser keeps the last it read.
+//! What new agents can run with, as the worker's `launch_options` and
+//! `harnesses` say: the provider preselected, each provider's suggested models
+//! and efforts, what a manager's agents run with, and whether agents start in a
+//! terminal window of their own. The chooser keeps the last it read.
 use std::sync::RwLock;
 use vendetta_app_wire::LaunchOptions;
-use vendetta_protocol::{Provider, rpc::launch::Choice};
+use vendetta_protocol::{Harnesses, Provider, rpc::launch::Choice};
 
 #[derive(Clone)]
 struct Options {
@@ -25,11 +25,14 @@ pub(crate) fn read(server: &crate::server::Server) -> anyhow::Result<()> {
         .unwrap_or(vendetta_host::TMUX)
         .to_owned();
     let launch: LaunchOptions = serde_json::from_value(value)?;
-    set(&launch, terminal, host);
+    let harnesses = server
+        .request(&vendetta_protocol::rpc::harnesses::ListHarnesses {})?
+        .harnesses;
+    set(&launch, &harnesses, terminal, host);
     Ok(())
 }
 
-fn set(launch: &LaunchOptions, terminal: bool, host: String) {
+fn set(launch: &LaunchOptions, harnesses: &Harnesses, terminal: bool, host: String) {
     let mut options = OPTIONS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -39,6 +42,9 @@ fn set(launch: &LaunchOptions, terminal: bool, host: String) {
         .iter()
         .filter_map(|listed| {
             let provider = Provider::parse(&listed.provider)?;
+            let declared = harnesses
+                .get(&listed.provider)
+                .map_or(&[][..], |harness| &harness.efforts[..]);
             // Efforts are the worker's fixed lists: keep the ones already
             // held while they are the same, so nothing is leaked again.
             let efforts = known
@@ -50,15 +56,10 @@ fn set(launch: &LaunchOptions, terminal: bool, host: String) {
                         .find(|(held, ..)| *held == provider)
                         .map(|(_, _, efforts, _)| *efforts)
                 })
-                .filter(|held| {
-                    held.iter()
-                        .copied()
-                        .eq(listed.efforts.iter().map(String::as_str))
-                })
+                .filter(|held| held.iter().copied().eq(declared.iter().map(String::as_str)))
                 .unwrap_or_else(|| {
                     Box::leak(
-                        listed
-                            .efforts
+                        declared
                             .iter()
                             .map(|effort| &*Box::leak(effort.clone().into_boxed_str()))
                             .collect::<Vec<&'static str>>()
@@ -153,38 +154,62 @@ pub(crate) fn terminal() -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use vendetta_app_wire::{LaunchChoice, LaunchOptions, LaunchProvider};
+    use vendetta_protocol::{Capability, HarnessInfo, Harnesses, IconRef, ProviderId};
 
     /// The worker's options under its default config, for unit tests.
     pub(crate) fn defaults() {
-        let provider = |name: &str, efforts: &[&str], models: &[&str]| LaunchProvider {
-            provider: name.into(),
-            models: models.iter().map(|model| (*model).into()).collect(),
-            efforts: efforts.iter().map(|effort| (*effort).into()).collect(),
-            live: false,
-            team: LaunchChoice {
-                model: None,
-                effort: None,
-            },
-        };
+        let listed = [
+            (
+                "codex",
+                &["minimal", "low", "medium", "high", "xhigh"][..],
+                &[][..],
+            ),
+            (
+                "omp",
+                &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+                &[],
+            ),
+            (
+                "claude",
+                &["low", "medium", "high", "xhigh", "max"],
+                &["opus", "sonnet", "haiku"],
+            ),
+            ("opencode", &[], &[]),
+        ];
+        let owned = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
+        let providers = listed
+            .iter()
+            .map(|(name, _, models)| LaunchProvider {
+                provider: (*name).into(),
+                models: owned(models),
+                team: LaunchChoice {
+                    model: None,
+                    effort: None,
+                },
+            })
+            .collect();
+        let harnesses = Harnesses::new(
+            listed
+                .iter()
+                .map(|(name, efforts, _)| HarnessInfo {
+                    id: ProviderId::new(name).unwrap(),
+                    name: (*name).into(),
+                    icon: IconRef::default(),
+                    capabilities: vec![Capability::Launch],
+                    efforts: owned(efforts),
+                    launchable: true,
+                    running: true,
+                    reset_refusal: None,
+                })
+                .collect(),
+        );
         super::set(
             &LaunchOptions {
                 default_provider: "claude".into(),
                 ephemeral_after_ms: 0,
-                providers: vec![
-                    provider("codex", &["minimal", "low", "medium", "high", "xhigh"], &[]),
-                    provider(
-                        "omp",
-                        &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-                        &[],
-                    ),
-                    provider(
-                        "claude",
-                        &["low", "medium", "high", "xhigh", "max"],
-                        &["opus", "sonnet", "haiku"],
-                    ),
-                    provider("opencode", &[], &[]),
-                ],
+                providers,
             },
+            &harnesses,
             false,
             vendetta_host::TMUX.to_owned(),
         );

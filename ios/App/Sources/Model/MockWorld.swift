@@ -457,6 +457,7 @@ extension MockSocket {
         messages += Self.progressMessages(message)
         var snapshot: [String: JSON] = ["type": "snapshot", "epoch": "mock", "device": "mock-device"]
         snapshot["progress"] = Self.progressSnapshot()
+        snapshot["harnesses"] = Self.harnesses
         snapshot["features"] = [
             "personal_hub": true, "narration": .bool(ProcessInfo.processInfo.environment["MUX_NARRATION"] != nil),
             "narration_rewrite": false,

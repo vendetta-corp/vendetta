@@ -90,7 +90,7 @@ export class AgentsSlice {
     this.launchOptionsPending = (async () => {
       const outcome = await this.call("agents", "options");
       // Without them, new agents start on their providers' defaults.
-      if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value);
+      if (outcome.kind === "done") this.launchOptions = parseLaunchOptions(outcome.value, this.harnesses);
       this.launchOptionsPending = undefined;
       this.changed();
     })();

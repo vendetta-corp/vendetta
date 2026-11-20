@@ -294,6 +294,7 @@ impl State {
             seq: self.seq,
             device: device.to_owned(),
             features,
+            harnesses: self.harnesses.clone(),
             groups: self.wire_groups(),
             topics: self
                 .persisted
@@ -340,6 +341,7 @@ impl State {
             seq: wire::Seq,
             device: &'a str,
             features: wire::Features,
+            harnesses: &'a [wire::Harness],
             groups: Vec<wire::Group>,
             topics: Vec<wire::Topic>,
             messages: Vec<&'a wire::Message>,
@@ -356,6 +358,7 @@ impl State {
             seq: self.seq,
             device,
             features,
+            harnesses: &self.harnesses,
             groups: self.wire_groups(),
             topics: self
                 .persisted

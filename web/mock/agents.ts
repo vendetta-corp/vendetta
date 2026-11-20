@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, ephemeral, details, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
@@ -15,8 +15,9 @@ function choiceRefusal(provider: string | undefined, choice: J): string | undefi
   const launching = LAUNCH_OPTIONS.providers.find((p) => p.provider === (provider ?? LAUNCH_OPTIONS.default_provider));
   if (!launching) return `Unknown provider ${provider}`;
   if (choice.model !== undefined && (typeof choice.model !== "string" || !/^[^\s-]\S{0,255}$/.test(choice.model))) return "model must be one word of at most 256 bytes, not starting with -";
-  if (choice.effort !== undefined && !launching.efforts.includes(choice.effort)) {
-    return launching.efforts.length ? `${launching.provider}'s effort is one of ${launching.efforts.join(", ")}` : `${launching.provider} takes no effort at launch`;
+  const efforts = effortsOf(launching.provider);
+  if (choice.effort !== undefined && !efforts.includes(choice.effort)) {
+    return efforts.length ? `${launching.provider}'s effort is one of ${efforts.join(", ")}` : `${launching.provider} takes no effort at launch`;
   }
   return undefined;
 }
@@ -671,7 +672,7 @@ export function handleAgents(ws: any, frame: J) {
       if (!topic) return fail("That chat has no conversation");
       if (topic.state === "exited") return fail("The agent isn't working on a turn.");
       const provider = providers[topic.id] ?? "claude";
-      if (!LAUNCH_OPTIONS.providers.find((p) => p.provider === provider)?.live) return fail(`${provider} cannot change a running agent's model or effort`);
+      if (!HARNESSES.find((h) => h.id === provider)?.capabilities.includes("changes_model_live")) return fail(`${provider} cannot change a running agent's model or effort`);
       const choice: J = { ...(args.model !== undefined ? { model: args.model } : {}), ...(args.effort !== undefined ? { effort: args.effort } : {}) };
       if (!Object.keys(choice).length) return fail("Give a model, an effort, or both");
       const refused = choiceRefusal(provider, choice);
