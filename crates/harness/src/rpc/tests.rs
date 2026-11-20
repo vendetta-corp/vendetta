@@ -596,3 +596,38 @@ fn harness_sockets_sit_beside_the_control_socket_named_after_it() {
         Path::new("/run/user/1000/vendetta/harnesses/3f2a-echo.sock")
     );
 }
+
+/// Carries each request to a harness in this process as JSON, as the
+/// worker's `harness_call` does for a process that is not the worker.
+struct Relay(Arc<Echo>);
+
+impl Exchange for Relay {
+    fn exchange(&self, request: &Request) -> Result<Value> {
+        let request: Request = serde_json::from_value(serde_json::to_value(request)?)?;
+        answer(self.0.as_ref(), request)
+    }
+}
+
+#[test]
+fn a_relayed_harness_answers_as_the_harness_does() {
+    let local = echo();
+    let relayed = Through(Relay(local.clone()));
+    assert_eq!(relayed.hello().unwrap(), local.hello().unwrap());
+    assert_eq!(
+        relayed.messages(&read()).unwrap(),
+        local.messages(&read()).unwrap()
+    );
+    assert_eq!(
+        relayed.locate(&session("s1")).unwrap(),
+        local.locate(&session("s1")).unwrap()
+    );
+    let target = ResumeTarget {
+        session_id: "s1".into(),
+        session_file: "/t/a.jsonl".into(),
+        cwd: "/t".into(),
+    };
+    assert_eq!(
+        relayed.resume(&target).unwrap(),
+        local.resume(&target).unwrap()
+    );
+}
