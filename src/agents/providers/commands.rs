@@ -107,7 +107,7 @@ mod tests {
             name: name.into(),
             description: description.into(),
             hint: Some("  ".into()),
-            source: "builtin",
+            source: "builtin".into(),
         };
         let long = "word ".repeat(100);
         let mut commands = vec![

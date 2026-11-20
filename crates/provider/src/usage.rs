@@ -1,7 +1,6 @@
 //! What a provider's own records say about a conversation's model, context,
 //! and usage. Only numbers and model names are kept; message text never is.
 
-use serde::Serialize;
 use serde_json::Value;
 use std::{fs::File, io::Read, path::Path};
 
@@ -18,53 +17,17 @@ pub trait UsageRecords: Send + 'static {
     fn info(&self, complete: bool, transcript: &Path) -> Info;
 }
 
-/// One conversation's model, context, usage, and plan limits. Each part is
-/// absent when the provider does not record it.
-#[derive(Debug, Default, PartialEq, Serialize)]
-pub struct Info {
-    pub provider: String,
-    /// Vendetta reads this provider's records.
-    pub supported: bool,
-    /// When the newest record read was written.
-    pub as_of_ms: Option<i64>,
-    pub model: Option<Model>,
-    pub context: Option<ContextUse>,
-    pub session: Option<Session>,
-    pub limits: Vec<Limit>,
-    pub plan: Option<String>,
-    pub credits: Option<Credits>,
-}
+pub use vendetta_harness::wire::{ContextUse, Credits, Info, Limit, Model, Session};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Model {
-    pub id: String,
-    pub name: String,
-    /// Who serves the model, when the harness serves several.
-    pub provider: Option<String>,
-    /// That vendor as people write it, which apps show for the model.
-    pub provider_name: Option<String>,
-    pub effort: Option<String>,
-    pub detail: Option<String>,
-}
-
-impl Model {
-    pub fn new(id: &str) -> Self {
-        Self {
-            id: id.to_owned(),
-            name: model_name(id),
-            provider: None,
-            provider_name: None,
-            effort: None,
-            detail: None,
-        }
-    }
-}
-
-impl Model {
-    /// The model is served by `vendor`, as the harness's records name it.
-    pub fn served_by(&mut self, vendor: Option<String>) {
-        self.provider_name = vendor.as_deref().map(vendor_name);
-        self.provider = vendor;
+/// Model `id` served by `vendor`, as the harness's records name them.
+pub fn model(id: &str, vendor: Option<String>) -> Model {
+    Model {
+        id: id.to_owned(),
+        name: model_name(id),
+        provider_name: vendor.as_deref().map(vendor_name),
+        provider: vendor,
+        effort: None,
+        detail: None,
     }
 }
 
@@ -82,47 +45,6 @@ pub fn vendor_name(vendor: &str) -> String {
             })
         }
     }
-}
-
-/// Tokens the conversation occupies now, and the model's window when known.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct ContextUse {
-    pub used: u64,
-    pub window: Option<u64>,
-}
-
-/// Tokens of every response the transcript records, summed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Session {
-    /// Input read uncached.
-    pub input: u64,
-    /// Output, reasoning included.
-    pub output: u64,
-    pub cache_read: u64,
-    pub cache_write: u64,
-    /// The part of `output` spent reasoning, when recorded.
-    pub reasoning: Option<u64>,
-    pub cost_usd: Option<f64>,
-    pub responses: u64,
-}
-
-/// One rate-limit window of the account's plan.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Limit {
-    pub name: String,
-    /// The model or feature it applies to, when not to all use.
-    pub scope: Option<String>,
-    pub used_percent: f64,
-    pub window_minutes: Option<u64>,
-    pub resets_at_ms: Option<i64>,
-    /// When the provider last learned it.
-    pub as_of_ms: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Credits {
-    pub balance: Option<String>,
-    pub unlimited: bool,
 }
 
 /// Token counts as the session totals keep them.
@@ -270,12 +192,10 @@ mod tests {
 
     #[test]
     fn vendors_read_as_people_write_them() {
-        let mut model = Model::new("claude-opus-5-5");
-        model.served_by(Some("anthropic".into()));
-        assert_eq!(model.provider.as_deref(), Some("anthropic"));
-        assert_eq!(model.provider_name.as_deref(), Some("Claude"));
-        model.served_by(None);
-        assert_eq!(model.provider_name, None);
+        let served = model("claude-opus-5-5", Some("anthropic".into()));
+        assert_eq!(served.provider.as_deref(), Some("anthropic"));
+        assert_eq!(served.provider_name.as_deref(), Some("Claude"));
+        assert_eq!(model("claude-opus-5-5", None).provider_name, None);
         assert_eq!(vendor_name("openai-codex"), "OpenAI");
         assert_eq!(vendor_name("google"), "Gemini");
         assert_eq!(vendor_name("openrouter"), "Openrouter");

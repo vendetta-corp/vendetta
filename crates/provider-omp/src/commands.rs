@@ -592,7 +592,7 @@ pub(crate) fn list(reported: Option<Vec<Reported>>) -> (bool, Vec<Command>) {
             name: entry.name.into(),
             description: entry.description.into(),
             hint: entry.hint.map(str::to_owned),
-            source: "builtin",
+            source: "builtin".into(),
         });
     let reported = reported.into_iter().flatten().filter_map(|entry| {
         let source = match entry.source.as_str() {
@@ -613,7 +613,7 @@ pub(crate) fn list(reported: Option<Vec<Reported>>) -> (bool, Vec<Command>) {
             name: entry.name,
             description: entry.description,
             hint: None,
-            source,
+            source: source.into(),
         })
     });
     (live, builtins.chain(reported).collect())

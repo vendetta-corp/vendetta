@@ -2,18 +2,8 @@
 
 use serde_json::Value;
 use std::{fs::Metadata, os::unix::fs::MetadataExt, path::Path};
-use vendetta_protocol::{FinalReference, MessageImage, Provider};
-
-/// One completed reply read from a transcript.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Message {
-    pub id: String,
-    pub text: String,
-    pub images: Vec<MessageImage>,
-    pub image_refs: Vec<String>,
-    pub final_reference: Option<FinalReference>,
-    pub schedule_run: Option<String>,
-}
+pub use vendetta_harness::wire::Message;
+use vendetta_protocol::Provider;
 
 /// Position of one transcript record within the conversation's turns.
 pub enum TurnEvent {
