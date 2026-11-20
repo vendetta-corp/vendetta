@@ -14,7 +14,10 @@ const PLUGINS: [&dyn Plugin; 1] = [&vendetta_provider_claude::Claude];
 /// The worker's tests keep omp in this process as their fixture: a harness
 /// that launches, keeps transcripts, and has native reports and profiles.
 #[cfg(test)]
-const PLUGINS: [&dyn Plugin; 2] = [&vendetta_harness_omp::Omp, &vendetta_provider_claude::Claude];
+const PLUGINS: [&dyn Plugin; 2] = [
+    &vendetta_harness_omp::Omp,
+    &vendetta_provider_claude::Claude,
+];
 
 /// A registered harness: its implementation and what it declared.
 pub(crate) struct Harness {
