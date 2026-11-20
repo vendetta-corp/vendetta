@@ -16,7 +16,8 @@ admin requests refused on ana's; a project share from georgi's device; ana's
 chat in a group of its own with the sharer, georgi's with who sees it; no chat
 shares or roles; ana's prompt
 answered in ana's chat and a person card with her name in georgi's; georgi's own
-prompt a person card in ana's; a shared reply's image and page at ana, the page
+prompt a person card in ana's; the same words from both each shown as the
+other's in their chats; a shared reply's image and page at ana, the page
 kept as PERSON--MACHINE--PAGE; a push on ana's stand-in push service for a
 shared chat's finished turn; the share ended from georgi's device takes ana's
 chat away; the sharer's actions refused to ana; the project shared again, which
@@ -268,6 +269,20 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert not [m for m in georgi.messages if m.get('topic') == mine['id'] and 'hello from georgi' in m['text']
                     and m.get('origin')], 'georgi\'s own prompt became a card'
         print('PASS the sharer\'s own prompt is a person card in ana\'s chat and stays his in his')
+
+        # The same words from both: each still sees the other's, with who sent it.
+        reply(ana, topic, 'same words', 'ana\'s same words answered', lambda m: 'SYNTHETIC REPLY' in m['text'])
+        reply(georgi, mine['id'], 'same words', 'georgi\'s same words answered',
+              lambda m: 'SYNTHETIC REPLY' in m['text'])
+
+        def same_words(device, chat, sender):
+            return [m for m in device.messages if m.get('topic') == chat and m['from'] == 'owner'
+                    and m['text'].strip() == 'same words'
+                    and (m.get('origin') or {}).get('name') == sender]
+        ana.until(lambda: same_words(ana, topic, 'Georgi'), 'georgi\'s same words at ana', timeout=120)
+        georgi.until(lambda: same_words(georgi, mine['id'], 'Ana'), 'ana\'s same words at georgi', timeout=120)
+        assert same_words(ana, topic, None) and same_words(georgi, mine['id'], None), 'their own went missing'
+        print('PASS the same words from both people show in each chat as the other\'s and their own')
 
         imaged = reply(ana, topic, 'please send image', 'the image at ana',
                        lambda m: any(b['mime'] == 'image/png' for b in m.get('blobs') or []))

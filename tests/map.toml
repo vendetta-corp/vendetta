@@ -357,7 +357,7 @@ needs = "omp"
 
 [[test]]
 run = "python3 tests/sharing_app.py"
-paths = ["plugins/app/src/app_server/sharing.rs", "src/people/peers/**", "src/people/remote.rs"]
+paths = ["plugins/app/src/app_server/sharing.rs", "crates/chat-router/src/app_wire.rs", "crates/chat-router/src/receipts.rs", "src/people/peers/**", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 exclusive = true  # the container runtime and image
