@@ -211,6 +211,9 @@ def main():
                               'The echo harness is not listed running')
             assert listed['name'] == 'Echo echo' and listed['icon']['fallback'] == 'Echo', listed
             assert not listed['launchable'], listed
+            # A harness reports no health of its own: its accepted declaration is.
+            wait_for(lambda: 'harness-echo=running' in status(),
+                     lambda: f'An accepted harness plugin is not running: {status()}')
             print('PASS a harness plugin declares its harness, which the worker keeps on disk')
 
             config_file.write_text(
