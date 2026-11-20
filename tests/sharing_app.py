@@ -271,16 +271,31 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         print('PASS the sharer\'s own prompt is a person card in ana\'s chat and stays his in his')
 
         # The same words from both: each still sees the other's, with who sent it.
-        reply(ana, topic, 'same words', 'ana\'s same words answered', lambda m: 'SYNTHETIC REPLY' in m['text'])
-        reply(georgi, mine['id'], 'same words', 'georgi\'s same words answered',
-              lambda m: 'SYNTHETIC REPLY' in m['text'])
+        # A prompt sent as a turn ends may be refused (nothing submitted) until
+        # the agent takes input again: sent again then.
+        def answered(device, chat, what):
+            for _ in range(10):
+                since = device.send(chat, 'same words')
+                client = f'live-{device.counter}'
 
+                def outcome():
+                    if any(m.get('client_id') == client and m.get('outcome') == 'rejected'
+                           for m in device.messages[since:]):
+                        return 'rejected'
+                    return any('SYNTHETIC REPLY' in m['text'] for m in device.agent_messages(chat, since)) and 'ok'
+                if device.until(outcome, what, timeout=180) == 'ok':
+                    return
+                time.sleep(1)
+            raise AssertionError(f'{what}: refused every time')
         def same_words(device, chat, sender):
             return [m for m in device.messages if m.get('topic') == chat and m['from'] == 'owner'
                     and m['text'].strip() == 'same words'
                     and (m.get('origin') or {}).get('name') == sender]
-        ana.until(lambda: same_words(ana, topic, 'Georgi'), 'georgi\'s same words at ana', timeout=120)
+        answered(ana, topic, 'ana\'s same words answered')
         georgi.until(lambda: same_words(georgi, mine['id'], 'Ana'), 'ana\'s same words at georgi', timeout=120)
+        answered(georgi, mine['id'], 'georgi\'s same words answered')
+        # Hers was in her chat first: his, in the same words, still shows.
+        ana.until(lambda: same_words(ana, topic, 'Georgi'), 'georgi\'s same words at ana', timeout=120)
         assert same_words(ana, topic, None) and same_words(georgi, mine['id'], None), 'their own went missing'
         print('PASS the same words from both people show in each chat as the other\'s and their own')
 
