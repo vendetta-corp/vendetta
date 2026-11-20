@@ -509,7 +509,7 @@ fn proxy_targets(peers: &Peers, link: &Link, client: &Client) {
         .flatten()
         .filter_map(|project| project["machine"]["name"].as_str().map(str::to_owned))
         .collect();
-    if crate::claude_proxy::set_instance_machines(&person.name, machines) {
+    if crate::proxies::set_instance_machines(&person.name, machines) {
         (peers.context.publish)(&Event::ProxyTargets);
     }
 }
