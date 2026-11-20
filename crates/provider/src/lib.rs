@@ -20,7 +20,7 @@ pub use transcript::{
 };
 pub use usage::{Info, UsageRecords};
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Result, bail};
 use serde_json::Value;
 use std::{
     fs::File,
@@ -200,55 +200,6 @@ pub trait ProviderPlugin: Send + Sync {
     /// The flag that starts a launch on `effort`, one of its declared efforts.
     fn effort_argument(&self, _effort: &str) -> Option<String> {
         None
-    }
-
-    /// The flags that start a launch on `model` and `effort`.
-    fn launch_arguments(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
-        let declaration = self.declaration();
-        let provider = &declaration.id;
-        ensure!(
-            declaration.has(Capability::Launch),
-            "Unsupported launch provider: {provider}"
-        );
-        let mut arguments = Vec::new();
-        if let Some(model) = model {
-            ensure!(
-                valid_model(model),
-                "model must be one word of at most 256 bytes, not starting with -"
-            );
-            arguments.push(format!("--model={model}"));
-        }
-        if let Some(effort) = effort {
-            let efforts = &declaration.efforts;
-            ensure!(!efforts.is_empty(), "{provider} takes no effort at launch");
-            ensure!(
-                efforts.iter().any(|known| known == effort),
-                "{provider}'s effort is one of {}",
-                efforts.join(", ")
-            );
-            arguments.extend(self.effort_argument(effort));
-        }
-        Ok(arguments)
-    }
-
-    /// The provider's own commands that move a running agent to `model`, then
-    /// `effort`, as typed; checked as a launch's are.
-    fn live_commands(&self, model: Option<&str>, effort: Option<&str>) -> Result<Vec<String>> {
-        let provider = self.id();
-        ensure!(
-            self.declaration().has(Capability::ChangesModelLive),
-            "{provider} cannot change a running agent's model or effort"
-        );
-        ensure!(
-            model.is_some() || effort.is_some(),
-            "Give a model, an effort, or both"
-        );
-        // The launch's checks, so a live change takes what a launch takes.
-        self.launch_arguments(model, effort)?;
-        let mut commands = Vec::new();
-        commands.extend(model.map(|model| self.model_command(model)));
-        commands.extend(effort.map(|effort| format!("/effort {effort}")));
-        Ok(commands)
     }
 
     /// The command that moves a running agent to `model`.
@@ -538,7 +489,6 @@ mod tests {
         let plugin: &dyn ProviderPlugin = &Observed;
         assert!(!plugin.declaration().has(Capability::Launch));
         assert!(plugin.session_layout("id").is_none());
-        assert!(plugin.launch_arguments(None, None).is_err());
         let target = ResumeTarget {
             session_id: "id",
             session_file: "",
