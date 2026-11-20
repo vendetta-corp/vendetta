@@ -592,7 +592,10 @@ impl Router {
                 // Over this tick's budget: shown on a later one.
                 self.history_shown.remove(&agent.conversation_key);
             } else {
-                eprintln!("Conversation history unavailable for an app topic: {error:#}");
+                eprintln!(
+                    "Conversation history unavailable for an app topic ({}): {error:#}",
+                    crate::router::delivery_diagnostics::cause_of(&error)
+                );
             }
         }
     }

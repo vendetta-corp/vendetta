@@ -137,6 +137,14 @@ enum Cause {
     Json,
     /// The worker refused it for a project machine; nothing was sent.
     Refused,
+    /// The worker answered with an error of its own, by its code: the
+    /// harness was not reachable, refused the call, or its transcript
+    /// moved; or the agent the call named was not known.
+    HarnessUnavailable,
+    Unsupported,
+    Invalid,
+    Changed,
+    UnknownAgent,
     Unclassified,
 }
 
@@ -168,9 +176,32 @@ impl Cause {
             if source.is::<vendetta_protocol::Uncertain>() {
                 return Self::Connection;
             }
+            // Only the worker's error code is read, never its words.
+            let text = source.to_string();
+            for (prefix, cause) in [
+                ("harness_unavailable:", Self::HarnessUnavailable),
+                ("unsupported:", Self::Unsupported),
+                ("invalid:", Self::Invalid),
+                ("changed:", Self::Changed),
+                ("not_found:", Self::NotFound),
+                ("Unknown agent", Self::UnknownAgent),
+            ] {
+                if text.starts_with(prefix) {
+                    return cause;
+                }
+            }
         }
         Self::Unclassified
     }
+}
+
+/// Why a control call `error` failed, as one word that names no content:
+/// what a log line may say of it.
+pub(crate) fn cause_of(error: &anyhow::Error) -> String {
+    serde_json::to_value(Cause::from_error(error))
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_owned))
+        .unwrap_or_default()
 }
 
 // Keep the existing public error text, but retain a safe category and exact
@@ -307,6 +338,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_control_call_names_the_workers_code_and_none_of_its_words() {
+        let worker = |text: &str| {
+            let error = anyhow::anyhow!("{text}");
+            cause_of(&ControlFailure::new(&error).into())
+        };
+        assert_eq!(
+            worker("harness_unavailable: OMP did not answer in time PRIVATE"),
+            "harness_unavailable"
+        );
+        assert_eq!(worker("changed: PRIVATE_PATH moved"), "changed");
+        assert_eq!(worker("Unknown agent PRIVATE_KEY"), "unknown_agent");
+        assert_eq!(worker("PRIVATE words of no code"), "unclassified");
+    }
+
+    #[test]
     fn private_error_and_input_contents_cannot_enter_diagnostics() {
         let update = incoming();
         let original = anyhow::Error::new(std::io::Error::new(
@@ -380,6 +426,10 @@ mod tests {
         assert!(matches!(Cause::from_error(&lost), Cause::Connection));
         assert!(matches!(
             Cause::from_error(&anyhow::anyhow!("Unknown agent")),
+            Cause::UnknownAgent
+        ));
+        assert!(matches!(
+            Cause::from_error(&anyhow::anyhow!("Something else")),
             Cause::Unclassified
         ));
     }
