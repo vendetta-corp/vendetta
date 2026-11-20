@@ -6,7 +6,6 @@
 use crate::ui::Badge as _;
 use ratatui::prelude::*;
 use serde_json::{Value, json};
-use vendetta_protocol::Provider;
 use vendetta_protocol::project_file::{AgentStatus, FileStatus, Pending, ScheduleStatus};
 use vendetta_ui_common::icons::{Icon, IconSet};
 
@@ -171,10 +170,7 @@ fn target(file: &File, schedule: &ScheduleStatus) -> String {
     match &schedule.agent {
         Some(agent) => format!("prompts {}", file.name_of(agent)),
         None => {
-            let provider = Provider::parse(&schedule.provider).map_or_else(
-                || schedule.provider.clone(),
-                |provider| crate::dialog::provider_name(provider).to_owned(),
-            );
+            let provider = crate::harnesses::name(&schedule.provider);
             let which = if schedule.reuse { "the same" } else { "a new" };
             match &schedule.cwd {
                 Some(cwd) => format!("{which} {provider} agent in {cwd}"),
@@ -187,14 +183,8 @@ fn target(file: &File, schedule: &ScheduleStatus) -> String {
 /// What a decision lists of an agent: provider, model, effort, and team.
 fn agent_row(file: &File, agent: &AgentStatus, icons: &IconSet) -> Line<'static> {
     let muted = Style::default().fg(MUTED);
-    let (glyph, color) = icons.badge(agent.provider_kind());
-    let mut about = vec![
-        agent
-            .provider_kind()
-            .map_or(agent.provider.clone(), |provider| {
-                crate::dialog::provider_name(provider).to_owned()
-            }),
-    ];
+    let (glyph, color) = icons.badge(&agent.provider);
+    let mut about = vec![crate::harnesses::name(&agent.provider)];
     about.extend(agent.model.clone());
     about.extend(agent.effort.clone());
     if agent.manages {
@@ -605,7 +595,7 @@ pub(crate) fn info(
 
 /// One declared agent: its provider, state mark, name, and reason.
 pub(crate) fn agent_line(agent: &Agent, icons: &IconSet) -> Line<'static> {
-    let (glyph, color) = icons.badge(agent.provider_kind());
+    let (glyph, color) = icons.badge(&agent.provider);
     let mut spans = vec![Span::styled(
         format!("{glyph} "),
         Style::default().fg(color),
@@ -684,7 +674,7 @@ pub(crate) mod tests {
         assert_eq!(confirm.hash, "h1");
         let shown = text(&confirm);
         assert!(
-            shown.contains("Lead (lead) · Claude Code · opus · ⚑ manages a team"),
+            shown.contains("Lead (lead) · Claude · opus · ⚑ manages a team"),
             "{shown}"
         );
         assert!(
@@ -721,7 +711,7 @@ pub(crate) mod tests {
             ])
         );
         let shown = text(&confirm);
-        assert!(shown.contains("web (web) · omp"), "{shown}");
+        assert!(shown.contains("web (web) · OMP"), "{shown}");
         assert!(
             shown.contains("deps · run now only · the same Codex agent in /p/backend"),
             "{shown}"

@@ -74,6 +74,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
                     let agents = connection.call("list_agents", serde_json::json!({}))?;
                     // A worker that cannot say keeps the options last read.
+                    let _ = crate::harnesses::read(connection);
                     let _ = crate::launch_options::read(connection);
                     let entries = connection.call(
                         "list_history",
@@ -233,29 +234,26 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         app.hub_refresh = Some(refresh);
         hub_receiver = Some(hub_results);
     }
-    let requested_icons = [
-        (app.config.large_openai_icon, Icon::Codex, [203, 166, 247]),
-        (app.config.large_pi_icon, Icon::Pi, [148, 226, 213]),
-    ]
-    .map(|(enabled, icon, rgb)| {
-        let glyph = app.icons.get(icon);
-        if enabled && glyph.chars().count() == 1 {
-            Some((glyph.chars().next().unwrap(), rgb))
-        } else {
-            None
-        }
-    });
+    // Each harness's glyph drawn large, prepared off the loop whenever the
+    // worker's harnesses change.
+    let (icon_request, icon_requests) = mpsc::channel::<Vec<(String, char, [u8; 3])>>();
     let (icon_sender, icon_receiver) = mpsc::sync_channel(1);
-    if requested_icons.iter().any(Option::is_some) {
+    let mut icons_drawn = None;
+    if app.config.large_icons {
         let icon_hosts = hosts.clone();
         let icon_client = client.clone();
         std::thread::spawn(move || {
             let mut renderer = IconRenderer::new(&icon_hosts, icon_client.as_deref()).ok();
-            let large_icons = requested_icons.map(|request| {
-                let (glyph, rgb) = request?;
-                renderer.as_mut()?.prepare(glyph, rgb).ok()
-            });
-            if icon_sender.send(large_icons).is_ok() {
+            for request in icon_requests {
+                let icons: Vec<(String, LargeIcon)> = request
+                    .into_iter()
+                    .filter_map(|(provider, glyph, rgb)| {
+                        Some((provider, renderer.as_mut()?.prepare(glyph, rgb).ok()?))
+                    })
+                    .collect();
+                if icon_sender.send(icons).is_err() {
+                    return;
+                }
                 let _ = wake_sender.try_send(());
             }
         });
@@ -282,8 +280,15 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             if app.close {
                 return Ok(None);
             }
+            if app.config.large_icons && icons_drawn != Some(crate::harnesses::generation()) {
+                icons_drawn = Some(crate::harnesses::generation());
+                let _ = icon_request.send(large_icon_requests(&app.icons));
+            }
             if let Ok(icons) = icon_receiver.try_recv() {
-                app.large_icons = icons.map(|icon| icon.and_then(|icon| icon.start().ok()));
+                app.large_icons = icons
+                    .into_iter()
+                    .filter_map(|(provider, icon)| Some((provider, icon.start().ok()?)))
+                    .collect();
             }
             app.poll_screens();
             if masters.try_recv().is_ok() {
@@ -697,7 +702,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         event::DisableBracketedPaste,
         crossterm::style::Print("\x1b[>4;0m")
     );
-    app.large_icons = [None, None];
+    app.large_icons.clear();
     ratatui::restore();
     shown.store(true, std::sync::atomic::Ordering::Release);
     if let Some(target) = result? {
@@ -842,4 +847,21 @@ fn announce(
             }
         }
     }
+}
+
+/// Each listed harness whose glyph is one character, with its colour.
+fn large_icon_requests(icons: &IconSet) -> Vec<(String, char, [u8; 3])> {
+    crate::harnesses::ids()
+        .into_iter()
+        .filter_map(|provider| {
+            let (glyph, color) = icons.badge(&provider);
+            let mut chars = glyph.chars();
+            let (Some(glyph), None, Color::Rgb(red, green, blue)) =
+                (chars.next(), chars.next(), color)
+            else {
+                return None;
+            };
+            Some((provider, glyph, [red, green, blue]))
+        })
+        .collect()
 }

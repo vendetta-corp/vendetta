@@ -4,7 +4,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use vendetta_protocol::Provider;
 pub use vendetta_ui_common::icons::Icons;
 
 #[derive(Clone, Deserialize)]
@@ -15,8 +14,8 @@ pub struct Config {
     pub expand: Expand,
     pub confirm_jumps: bool,
     pub relative_jumps: bool,
-    pub large_openai_icon: bool,
-    pub large_pi_icon: bool,
+    /// Draw each provider's glyph two columns wide through Kitty graphics.
+    pub large_icons: bool,
     pub refresh_ms: u64,
     pub sort: Sort,
     pub preview: Preview,
@@ -41,8 +40,7 @@ impl Default for Config {
             expand: Expand::Tabs,
             confirm_jumps: true,
             relative_jumps: true,
-            large_openai_icon: true,
-            large_pi_icon: true,
+            large_icons: true,
             refresh_ms: 1000,
             sort: Sort::Activity,
             preview: Preview::default(),
@@ -134,61 +132,67 @@ pub enum Sort {
     Status,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+/// Which agents the tree shows: every row, only rows with agents, or one
+/// provider's agents, by its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum View {
     All,
     Agents,
-    Codex,
-    Omp,
-    Claude,
-    OpenCode,
-    Gemini,
-    Aider,
+    Provider(String),
+}
+
+impl<'de> Deserialize<'de> for View {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let view = String::deserialize(deserializer)?;
+        Ok(match view.as_str() {
+            "all" => Self::All,
+            "agents" => Self::Agents,
+            provider if vendetta_protocol::ProviderId::valid(provider) => {
+                Self::Provider(provider.to_owned())
+            }
+            _ => {
+                return Err(serde::de::Error::custom(format!(
+                    "unknown view {view:?}: all, agents, or a provider's id"
+                )));
+            }
+        })
+    }
 }
 
 impl View {
-    pub fn next(self) -> Self {
-        match self {
-            Self::All => Self::Agents,
-            Self::Agents => Self::Codex,
-            Self::Codex => Self::Omp,
-            Self::Omp => Self::Claude,
-            Self::Claude => Self::OpenCode,
-            Self::OpenCode => Self::Gemini,
-            Self::Gemini => Self::Aider,
-            Self::Aider => Self::All,
-        }
+    /// The next view: all, agents, then each of the worker's harnesses in its order.
+    pub fn next(&self) -> Self {
+        let providers = crate::harnesses::ids();
+        let after = match self {
+            Self::All => return Self::Agents,
+            Self::Agents => 0,
+            Self::Provider(provider) => providers
+                .iter()
+                .position(|id| id == provider)
+                .map_or(providers.len(), |index| index + 1),
+        };
+        providers
+            .into_iter()
+            .nth(after)
+            .map_or(Self::All, Self::Provider)
     }
-    pub fn label(self) -> &'static str {
+
+    pub fn label(&self) -> &'static str {
         match self {
             Self::All => "ALL",
-            Self::Agents => "AGENTS",
-            Self::Codex => "CODEX",
-            Self::Omp => "OMP",
-            Self::Claude => "CLAUDE",
-            Self::OpenCode => "OPENCODE",
-            Self::Gemini => "GEMINI",
-            Self::Aider => "AIDER",
+            Self::Agents | Self::Provider(_) => "AGENTS",
         }
     }
 
-    pub fn provider(self) -> Option<Provider> {
+    pub fn provider(&self) -> Option<&str> {
         match self {
             Self::All | Self::Agents => None,
-            Self::Codex => Some(Provider::Codex),
-            Self::Omp => Some(Provider::Omp),
-            Self::Claude => Some(Provider::Claude),
-            Self::OpenCode => Some(Provider::OpenCode),
-            Self::Gemini => Some(Provider::Gemini),
-            Self::Aider => Some(Provider::Aider),
+            Self::Provider(provider) => Some(provider),
         }
     }
 
-    pub fn matches_provider(self, provider: impl Into<Option<Provider>>) -> bool {
-        let provider = provider.into();
-        self.provider()
-            .is_none_or(|selected| Some(selected) == provider)
+    pub fn matches_provider(&self, provider: &str) -> bool {
+        self.provider().is_none_or(|selected| selected == provider)
     }
 }
 

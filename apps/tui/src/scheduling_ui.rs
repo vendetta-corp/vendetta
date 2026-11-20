@@ -16,7 +16,7 @@ use std::{
     sync::mpsc,
     time::Instant,
 };
-use vendetta_protocol::Provider;
+use vendetta_protocol::Capability;
 use vendetta_protocol::rpc::schedules as rpc;
 use vendetta_schedule::{self as scheduling, Record, Run, Schedule};
 
@@ -490,10 +490,15 @@ impl Manager {
                 "Only resuming one conversation takes a session ID or file".into(),
             ));
         }
-        if f[3] == "reuse" && !Provider::parse(&f[2]).is_some_and(Provider::has_transcripts) {
+        let reusable = target_providers("reuse");
+        if f[3] == "reuse" && !reusable.contains(&f[2]) {
+            let names: Vec<String> = reusable
+                .iter()
+                .map(|id| crate::harnesses::name(id))
+                .collect();
             return Err((
                 2,
-                "The same agent each time needs omp, Codex, or Claude Code".into(),
+                format!("The same agent each time needs {}", names.join(", ")),
             ));
         }
         for (index, what) in [
@@ -588,22 +593,17 @@ impl Manager {
     fn cycle(&mut self, backwards: bool) {
         match self.selected {
             2 => {
-                let reusable: Vec<Provider> = vendetta_protocol::LAUNCHABLE
-                    .into_iter()
-                    .filter(|provider| provider.has_transcripts())
-                    .collect();
-                let choices: &[Provider] = match self.fields[3].as_str() {
-                    "new" => &vendetta_protocol::LAUNCHABLE,
-                    "reuse" => &reusable,
-                    _ => &Provider::ALL,
-                };
+                let choices = target_providers(&self.fields[3]);
                 let count = choices.len();
-                let next = match choices.iter().position(|p| p.as_str() == self.fields[2]) {
+                if count == 0 {
+                    return;
+                }
+                let next = match choices.iter().position(|p| *p == self.fields[2]) {
                     Some(i) if backwards => (i + count - 1) % count,
                     Some(i) => (i + 1) % count,
                     None => 0,
                 };
-                self.fields[2] = choices[next].to_string();
+                self.fields[2].clone_from(&choices[next]);
             }
             3 => {
                 let count = MODES.len();
@@ -1050,12 +1050,7 @@ impl Manager {
                 (None, _) => "a new agent each time".into(),
             },
         ));
-        lines.push(fact(
-            "Provider",
-            Provider::parse(&schedule.provider).map_or(schedule.provider.clone(), |p| {
-                dialog::provider_name(p).to_owned()
-            }),
-        ));
+        lines.push(fact("Provider", crate::harnesses::name(&schedule.provider)));
         lines.push(fact("Project", schedule.tmux_session.clone()));
         // Home as ~, as the tree and the editor write it.
         lines.push(fact(
@@ -1235,8 +1230,7 @@ impl Manager {
             .iter()
             .enumerate()
             .map(|(index, value)| match index {
-                2 => Provider::parse(value)
-                    .map_or(value.clone(), |p| dialog::provider_name(p).to_owned()),
+                2 => crate::harnesses::name(value),
                 3 => match value.as_str() {
                     "new" => NEW_MODE,
                     "reuse" => REUSE_MODE,
@@ -1652,6 +1646,23 @@ impl crate::ui::Screen for Manager {
             context.runs,
         );
     }
+}
+
+/// The providers a schedule's target can name: a new agent any launchable
+/// one, the same agent each time a launchable one with transcripts, one
+/// conversation any harness.
+fn target_providers(mode: &str) -> Vec<String> {
+    crate::harnesses::with(|harnesses| {
+        harnesses
+            .iter()
+            .filter(|harness| match mode {
+                "new" => harness.launchable,
+                "reuse" => harness.launchable && harness.has(Capability::Transcripts),
+                _ => true,
+            })
+            .map(|harness| harness.id.to_string())
+            .collect()
+    })
 }
 
 #[cfg(test)]

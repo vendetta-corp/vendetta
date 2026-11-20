@@ -23,14 +23,13 @@ vendetta config reload   # apply it now and print what changed
 icons = "auto"         # auto, nerd, text; shared with the HUD
 
 [tui]
-view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
+view = "agents"        # all, agents, or a provider's id: codex, omp, claude, ...
 focus = "tree"         # tree (the projects, in the projects view) or history (--focus overrides)
 expand = "tabs"        # sessions, tabs, panes
 sort = "activity"      # activity, name, status
 confirm_jumps = true   # hints select; Enter opens
 relative_jumps = true  # hints count from the selection
-large_openai_icon = true  # two-column badges via Kitty graphics
-large_pi_icon = true
+large_icons = true     # two-column provider badges via Kitty graphics
 refresh_ms = 1000
 
 [tui.compact]

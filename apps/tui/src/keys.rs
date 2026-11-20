@@ -67,7 +67,7 @@ actions! {
     PreviewLeft: "Scroll preview left" => ["Alt+Left"],
     PreviewRight: "Scroll preview right" => ["Alt+Right"],
     PreviewFollow: "Follow preview cursor" => ["V"],
-    CycleView: "Cycle all / agents / Codex / omp / Claude / OpenCode / Gemini / Aider" => ["c"],
+    CycleView: "Cycle all / agents / each provider" => ["c"],
     Attention: "Toggle needs-you filter" => ["!"],
     Exited: "Hide or show exited conversations; remembered" => ["e"],
     Sort: "Cycle sort" => ["O"],

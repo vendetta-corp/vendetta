@@ -233,7 +233,7 @@ fn the_same_agent_each_time_saves_as_reuse_for_resumable_providers() {
         manager.validate().unwrap_err(),
         (
             2,
-            "The same agent each time needs omp, Codex, or Claude Code".into()
+            "The same agent each time needs Codex, OMP, Claude".into()
         )
     );
     manager.fields[2] = "claude".into();

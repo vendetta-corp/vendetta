@@ -18,19 +18,6 @@ pub const PEACH: Color = Color::Rgb(250, 179, 135);
 pub const RED: Color = Color::Rgb(243, 139, 168);
 pub const MAUVE: Color = Color::Rgb(203, 166, 247);
 
-/// A provider's name for people.
-pub fn provider_name(provider: vendetta_protocol::Provider) -> &'static str {
-    use vendetta_protocol::Provider;
-    match provider {
-        Provider::Codex => "Codex",
-        Provider::Omp => "omp",
-        Provider::Claude => "Claude Code",
-        Provider::OpenCode => "OpenCode",
-        Provider::Gemini => "Gemini",
-        Provider::Aider => "Aider",
-    }
-}
-
 /// Draws a bordered modal of at most `width` × `height` centered in the screen
 /// and returns its padded inner area. Small terminals get the whole screen.
 pub fn modal(frame: &mut Frame, title: &str, width: u16, height: u16) -> Rect {

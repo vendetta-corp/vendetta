@@ -10,6 +10,7 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/server.rs`: the chooser's connection to the worker's control socket. The chooser uses only wire types (`vendetta-protocol`, `vendetta-schedule`, `vendetta-app-wire`) and shared crates, never the worker's modules; what it needs from the worker is a method.
 - The shared kit (`crates/kit`) words and orders what the apps also show: search folding, task order and labels (through `ui-common`'s task model), schedule run labels, and cron in words.
 - `apps/tui/src/launch_options.rs`: the worker's `launch_options`, which the launch dialogs offer.
+- `apps/tui/src/harnesses.rs`: the worker's `harnesses`, read with the agents and again on its `harnesses` event: every provider's name, icon, capabilities, and efforts. The chooser names no provider itself; an id the worker did not list shows as itself with the generic icon.
 - `apps/tui/src/host.rs`: the chooser's `vendetta_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
 - `apps/tui/src/tasks_ui.rs` and `apps/tui/src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
