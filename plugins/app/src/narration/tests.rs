@@ -389,3 +389,20 @@ fn pieces_stay_within_what_the_voice_declares() {
         "{all:?}"
     );
 }
+
+#[test]
+fn a_preset_runs_only_for_a_harness_the_worker_says_completes() {
+    let settings = |provider, command: &[&str]| RewriteSettings {
+        provider,
+        model: None,
+        effort: default_effort(),
+        command: command.iter().map(|part| (*part).to_owned()).collect(),
+        timeout_seconds: 30,
+    };
+    let nowhere = std::path::Path::new("/nonexistent/vendetta-control.sock");
+    assert!(!preset_runs(
+        nowhere,
+        &settings(Some(RewriteProvider::Claude), &[])
+    ));
+    assert!(preset_runs(nowhere, &settings(None, &["rewrite"])));
+}

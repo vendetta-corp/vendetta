@@ -16,7 +16,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use vendetta_protocol::services::SPEECH;
+use vendetta_protocol::{Capability, services::SPEECH};
 
 /// The most text one request may narrate.
 pub(crate) const MAX_TEXT_CHARS: usize = 20_000;
@@ -75,12 +75,24 @@ pub(crate) struct RewriteSettings {
     pub timeout_seconds: u64,
 }
 
+/// A harness whose CLI has a rewrite preset here; one runs only while the
+/// worker lists that harness as one that `completes`.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum RewriteProvider {
     Claude,
     Codex,
     Omp,
+}
+
+impl RewriteProvider {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Omp => "omp",
+        }
+    }
 }
 
 fn default_effort() -> String {
@@ -447,8 +459,9 @@ pub(crate) fn narrator(
     rewrite: Option<&RewriteSettings>,
     piece_chars: usize,
 ) -> Narrator {
-    let rewrite =
-        rewrite.and_then(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")).ok());
+    let rewrite = rewrite
+        .filter(|rewrite| preset_runs(control, rewrite))
+        .and_then(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")).ok());
     Narrator::new(
         Box::new(ServiceVoice {
             control: control.to_owned(),
@@ -456,6 +469,24 @@ pub(crate) fn narrator(
         rewrite,
         piece_chars,
     )
+}
+
+/// A preset's harness is one the worker lists as answering one prompt
+/// headless; a rewrite command needs no harness.
+fn preset_runs(control: &std::path::Path, rewrite: &RewriteSettings) -> bool {
+    let Some(provider) = rewrite.provider else {
+        return true;
+    };
+    let completes = vendetta_protocol::Client::connect(control, "messaging")
+        .and_then(|client| client.harnesses())
+        .is_ok_and(|harnesses| harnesses.has(provider.id(), Capability::Completes));
+    if !completes {
+        eprintln!(
+            "Narration reads replies as they are: {} does not answer a rewrite",
+            provider.id()
+        );
+    }
+    completes
 }
 
 /// Whether a narrator rewrites replies for listening.

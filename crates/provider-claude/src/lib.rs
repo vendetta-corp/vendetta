@@ -113,6 +113,7 @@ impl ProviderPlugin for Claude {
                 SessionProfiles,
                 UsageLimits,
                 Machines,
+                Completes,
                 DefersBaseline,
                 TitlesPane,
                 TranscriptCwd,

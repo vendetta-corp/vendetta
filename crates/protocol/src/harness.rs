@@ -135,6 +135,9 @@ pub enum Capability {
     UsageLimits,
     /// It runs inside project machines.
     Machines,
+    /// It answers one prompt headless, with no session: the app's listening
+    /// rewrite runs it.
+    Completes,
     // What the worker reads; on the wire too, and clients ignore them.
     /// Creates the transcript only after the first input.
     DefersBaseline,

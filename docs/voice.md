@@ -89,8 +89,8 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 
 A small model can first rewrite each reply for listening, as the reading starts. The
 app plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
-MCP servers, rules, or sessions; a `command` reads the instructions and reply on stdin
-and prints the text to read.
+MCP servers, rules, or sessions, when the worker lists that harness as `completes`;
+a `command` reads the instructions and reply on stdin and prints the text to read.
 
 ```toml
 [plugins.app.narration.rewrite]
