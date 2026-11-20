@@ -193,9 +193,9 @@ impl Runtime {
                                 }
                                 thread::park_timeout(Duration::from_secs(5));
                             }
-                            Err(_) => {
+                            Err(error) => {
                                 if status.swap(2, Ordering::Release) != 2 {
-                                    eprintln!("{name} messaging connection or state unavailable; check credentials and private messaging state");
+                                    eprintln!("{name} messaging connection or state unavailable ({}); check credentials and private messaging state", diagnostic(&error));
                                 }
                                 thread::park_timeout(Duration::from_secs(5));
                             }
