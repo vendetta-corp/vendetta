@@ -133,7 +133,7 @@ def main():
     options = parser.parse_args()
     runtime = options.runtime
     plugin = BINARY.parent / 'vendetta-app'
-    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first'
+    assert BINARY.is_file() and plugin.is_file(), 'Build the test binaries first, then python3 tests/fixtures/machine_build.py'
     assert shutil.which(runtime), f'{runtime} is not installed'
     prefix = f'vendetta-test-{os.getpid()}-'
     name = 'shop'
