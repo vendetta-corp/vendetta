@@ -13,24 +13,24 @@ use std::{
     io::BufRead,
     path::{Path, PathBuf},
 };
+use vendetta_harness::{
+    Command, HookSettings, HookStatus, Message, ParseContext, Plugin, ProgressBlocks, Reported,
+    ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line, fallback_id,
+    header_identity, safe_session_id,
+};
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, PaneTitle,
     ProviderId, TitleStep,
 };
-use vendetta_provider::{
-    Command, HookSettings, HookStatus, Message, ParseContext, ProgressBlocks, ProviderPlugin,
-    Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords, complete_line,
-    fallback_id, header_identity, safe_session_id,
-};
 
 pub struct Codex;
 
-impl ProviderPlugin for Codex {
+impl Plugin for Codex {
     fn id(&self) -> &'static str {
         "codex"
     }
 
-    fn status_records(&self) -> Option<Box<dyn vendetta_provider::StatusRecords>> {
+    fn status_records(&self) -> Option<Box<dyn vendetta_harness::StatusRecords>> {
         Some(Box::new(status::Rollout::default()))
     }
 
@@ -68,10 +68,10 @@ impl ProviderPlugin for Codex {
                 IndexTitles,
             ],
             detect: Detect {
-                names: vendetta_provider::owned(&["codex"]),
+                names: vendetta_harness::owned(&["codex"]),
                 ..Detect::default()
             },
-            efforts: vendetta_provider::owned(&["minimal", "low", "medium", "high", "xhigh"]),
+            efforts: vendetta_harness::owned(&["minimal", "low", "medium", "high", "xhigh"]),
             profile_tools: Vec::new(),
             refusals: Default::default(),
             status_source: "hook".into(),
@@ -79,7 +79,7 @@ impl ProviderPlugin for Codex {
             // A spinner over a generic name is no title: the conversation's is.
             pane_title: PaneTitle {
                 steps: vec![TitleStep::Spinner],
-                generic: Some(vendetta_provider::owned(&["codex", "omp"])),
+                generic: Some(vendetta_harness::owned(&["codex", "omp"])),
                 empty_keeps_terminal: false,
             },
         }
@@ -154,7 +154,7 @@ impl ProviderPlugin for Codex {
     }
 
     fn models(&self, environment: &[String]) -> Vec<String> {
-        vendetta_provider::config_folder(environment, "CODEX_HOME", ".codex")
+        vendetta_harness::config_folder(environment, "CODEX_HOME", ".codex")
             .map(|home| models::listed(&home))
             .unwrap_or_default()
     }
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn it_conforms() {
-        use vendetta_provider::conformance::{Fixtures, run};
+        use vendetta_harness::conformance::{Fixtures, run};
         run(
             &Codex,
             &Fixtures {

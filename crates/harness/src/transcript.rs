@@ -1,8 +1,8 @@
 //! What reading a transcript yields, and what a provider says about its records.
 
+pub use crate::wire::Message;
 use serde_json::Value;
 use std::{fs::Metadata, os::unix::fs::MetadataExt, path::Path};
-pub use vendetta_harness::wire::Message;
 
 /// Position of one transcript record within the conversation's turns.
 pub enum TurnEvent {

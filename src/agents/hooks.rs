@@ -160,9 +160,9 @@ pub(crate) fn record(id: &str) -> Result<()> {
     let harness = registry::get(id).with_context(|| format!("Unknown harness: {id}"))?;
     let mut raw = Vec::new();
     std::io::stdin()
-        .take(vendetta_provider::hooks::MAX_HOOK_INPUT as u64 + 1)
+        .take(vendetta_harness::hooks::MAX_HOOK_INPUT as u64 + 1)
         .read_to_end(&mut raw)?;
-    let Some(record) = vendetta_provider::hooks::observe(harness.plugin, &raw)? else {
+    let Some(record) = vendetta_harness::hooks::observe(harness.plugin, &raw)? else {
         return Ok(());
     };
     record.write(&directory())

@@ -32,7 +32,7 @@ pub(super) fn host_name() -> &'static str {
 mod tests {
     use super::*;
     use std::io::Write;
-    use vendetta_provider::served::TitleIndex;
+    use vendetta_harness::served::TitleIndex;
 
     /// Conversation `id`'s title, as its harness reads it from `path`.
     fn conversation(path: &std::path::Path, provider: &str, id: &str) -> Option<String> {

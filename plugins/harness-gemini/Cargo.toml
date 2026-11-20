@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 serde_json.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
-vendetta-provider = { path = "../../crates/provider" }
+vendetta-harness = { path = "../../crates/harness" }
 
 [dev-dependencies]
-vendetta-provider = { path = "../../crates/provider", features = ["conformance"] }
+vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

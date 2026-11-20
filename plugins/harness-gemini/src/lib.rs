@@ -2,10 +2,10 @@
 //! observer hooks `install` merges into its settings.
 
 use serde_json::{Value, json};
+use vendetta_harness::{HookSettings, HookStatus, Plugin, owned};
 use vendetta_protocol::{
     Declaration, Detect, HarnessIcon, Logo, ProviderId, Runtime, Script, State, history::Activity,
 };
-use vendetta_provider::{HookSettings, HookStatus, ProviderPlugin, owned};
 
 const EVENTS: &[&str] = &[
     "SessionStart",
@@ -19,7 +19,7 @@ const EVENTS: &[&str] = &[
 
 pub struct Gemini;
 
-impl ProviderPlugin for Gemini {
+impl Plugin for Gemini {
     fn id(&self) -> &'static str {
         "gemini"
     }

@@ -19,14 +19,14 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+use vendetta_harness::{
+    Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext, Plugin,
+    ProgressBlocks, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended, UsageRecords,
+    complete_line, header_identity, owned, resume_from_file, session_metadata,
+};
 use vendetta_protocol::{
     Capability, Declaration, Detect, HarnessIcon, Logo, MAX_MESSAGE_ID_BYTES, MessageImage,
     PaneTitle, ProviderId, Refusals, Runtime, Script, TitleStep,
-};
-use vendetta_provider::{
-    Command, MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, Message, ParseContext,
-    ProgressBlocks, ProviderPlugin, Reported, ResumeTarget, SessionLayout, TurnEvent, Unattended,
-    UsageRecords, complete_line, header_identity, owned, resume_from_file, session_metadata,
 };
 
 /// Claude's native built-in tools, which a session profile may name.
@@ -81,7 +81,7 @@ pub const PROFILE_TOOLS: &[&str] = &[
 
 pub struct Claude;
 
-impl ProviderPlugin for Claude {
+impl Plugin for Claude {
     fn id(&self) -> &'static str {
         "claude"
     }
@@ -250,7 +250,7 @@ impl ProviderPlugin for Claude {
     }
 
     fn models(&self, environment: &[String]) -> Vec<String> {
-        vendetta_provider::config_folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
+        vendetta_harness::config_folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
             .map(|config| models::offered(&config))
             .unwrap_or_default()
     }
@@ -780,7 +780,7 @@ mod tests {
 
     #[test]
     fn it_conforms() {
-        use vendetta_provider::conformance::{Fixtures, run};
+        use vendetta_harness::conformance::{Fixtures, run};
         run(
             &Claude,
             &Fixtures {

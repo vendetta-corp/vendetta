@@ -12,9 +12,8 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 vendetta-protocol = { path = "../../crates/protocol" }
-vendetta-provider = { path = "../../crates/provider" }
+vendetta-harness = { path = "../../crates/harness" }
 
 [dev-dependencies]
-vendetta-harness = { path = "../../crates/harness" }
+vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }
 tempfile.workspace = true
-vendetta-provider = { path = "../../crates/provider", features = ["conformance"] }

@@ -6,7 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-use vendetta_provider::{
+use vendetta_harness::{
     UsageRecords,
     usage::{self as info, ContextUse, Info, Limit, Tokens},
 };

@@ -12,14 +12,14 @@ pub(crate) mod registry;
 pub(crate) use registry::capabilities;
 
 pub(crate) use sessions::{provider_executable, recover_metadata, resolve_session_file};
-pub(crate) use vendetta_provider::safe_session_id;
+pub(crate) use vendetta_harness::safe_session_id;
 
 use crate::chooser::history::Recorded as _;
 use anyhow::{Result, bail, ensure};
 use std::path::{Path, PathBuf};
 
 pub(super) fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
-    vendetta_provider::session_metadata(registry::plugin(provider), path, id)
+    vendetta_harness::session_metadata(registry::plugin(provider), path, id)
 }
 
 /// Arguments that resume this exact archived conversation.

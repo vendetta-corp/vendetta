@@ -1,7 +1,7 @@
 use super::*;
 use serde_json::json;
 use std::collections::HashMap;
-use vendetta_provider::{conformance, hooks::ancestor, install::merge};
+use vendetta_harness::{conformance, hooks::ancestor, install::merge};
 
 fn status(event: &str, value: &Value) -> (State, String, Activity) {
     let status = Gemini.hook_status(event, value).unwrap();

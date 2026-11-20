@@ -10,10 +10,10 @@
 
 use serde::Serialize;
 use std::collections::HashSet;
-use vendetta_harness::wire::CommandsRequest;
-pub(crate) use vendetta_provider::commands::{
+pub(crate) use vendetta_harness::commands::{
     Command, MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name,
 };
+use vendetta_harness::wire::CommandsRequest;
 
 const MAX_HINT_CHARS: usize = 120;
 
@@ -90,7 +90,7 @@ fn clip(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_provider::commands::MAX_NAME_BYTES;
+    use vendetta_harness::commands::MAX_NAME_BYTES;
 
     pub(super) fn reported(name: &str, source: &str) -> Reported {
         Reported {

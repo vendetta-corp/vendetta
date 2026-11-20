@@ -115,7 +115,7 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
     let executable = executable
         .to_str()
         .context("Vendetta executable path must be UTF-8")?;
-    vendetta_provider::install_extension_file(
+    vendetta_harness::install_extension_file(
         &destination.join("hooks/host.js"),
         &format!(
             "export const executable = {};\n",
@@ -124,10 +124,10 @@ pub(super) fn install_into(claude: &Path, config: &Path, executable: &Path) -> R
         None,
     )?;
     for (path, source) in FILES {
-        vendetta_provider::install_extension_file(&destination.join(path), source, None)?;
+        vendetta_harness::install_extension_file(&destination.join(path), source, None)?;
     }
     if changed {
-        vendetta_provider::install_extension_file(
+        vendetta_harness::install_extension_file(
             &settings_path,
             &format!(
                 "{}\n",

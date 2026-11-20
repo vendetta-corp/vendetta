@@ -11,12 +11,12 @@ use std::{
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
-use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage};
-use vendetta_provider::{
+use vendetta_harness::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ProgressBlocks,
     SessionLayout, TurnEvent, complete_line, fallback_id, hash_bytes, header_identity,
     safe_session_id, same_blob_metadata,
 };
+use vendetta_protocol::{MAX_MESSAGE_ID_BYTES, MessageImage};
 
 const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 const NONBLOCK: i32 = libc::O_NONBLOCK;

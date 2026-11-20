@@ -12,7 +12,7 @@ libc.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 vendetta-protocol = { path = "../protocol" }
-vendetta-provider = { path = "../provider" }
+vendetta-harness = { path = "../harness" }
 
 [dev-dependencies]
-vendetta-provider = { path = "../provider", features = ["conformance"] }
+vendetta-harness = { path = "../harness", features = ["conformance"] }

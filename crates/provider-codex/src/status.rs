@@ -2,8 +2,8 @@
 //! records, as Codex writes them while it works.
 
 use serde_json::Value;
+use vendetta_harness::{Observed, StatusRecords};
 use vendetta_protocol::State;
-use vendetta_provider::{Observed, StatusRecords};
 
 /// A rollout's status as read so far.
 #[derive(Default)]

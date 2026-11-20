@@ -1,36 +1,8 @@
-//! The contract each agent provider implements: what core asks of one
-//! provider, as a trait whose defaults mean "not supported", so a provider
-//! Vendetta only observes implements `id` and nothing else.
+//! What a harness plugin implements: a trait whose defaults mean "not
+//! supported", so a harness Vendetta only observes implements `id` and
+//! nothing else. `served` answers the worker's calls from it.
 
-pub mod commands;
-#[cfg(any(test, feature = "conformance"))]
-pub mod conformance;
-pub mod hooks;
-pub mod install;
-mod run;
-pub mod served;
-mod session;
-mod status;
-mod tools;
-mod transcript;
-pub mod usage;
-
-pub use commands::{Command, Reported};
-pub use hooks::{HookSettings, HookStatus};
-pub use install::{Extension, ExtensionFile, install_extension_file};
-pub use run::{declare, run};
-pub use session::{
-    ResumeTarget, SessionLayout, complete_line, header_identity, resume_from_file, safe_session_id,
-    session_metadata, session_metadata_file,
-};
-pub use status::{Observed, StatusRecords};
-pub use tools::{tool_call, tool_line};
-pub use transcript::{
-    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
-    ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,
-};
-pub use usage::{Info, UsageRecords};
-pub use vendetta_harness::valid_model;
+use crate::*;
 
 use anyhow::{Result, bail};
 use serde_json::Value;
@@ -134,7 +106,7 @@ impl Capabilities {
 /// One agent provider. Implementations are unit structs registered once in
 /// the core's registry; every method is a plain dispatch, so hot paths pay a
 /// virtual call and no allocation beyond what the method itself returns.
-pub trait ProviderPlugin: Send + Sync {
+pub trait Plugin: Send + Sync {
     /// Its declared id.
     fn id(&self) -> &'static str;
 
@@ -489,7 +461,7 @@ mod tests {
 
     struct Observed;
 
-    impl ProviderPlugin for Observed {
+    impl Plugin for Observed {
         fn id(&self) -> &'static str {
             "gemini"
         }
@@ -524,7 +496,7 @@ mod tests {
 
     #[test]
     fn observed_providers_support_nothing_by_default() {
-        let plugin: &dyn ProviderPlugin = &Observed;
+        let plugin: &dyn Plugin = &Observed;
         assert!(!plugin.declaration().has(Capability::Launch));
         assert!(plugin.session_layout("id").is_none());
         let target = ResumeTarget {

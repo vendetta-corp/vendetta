@@ -1,9 +1,9 @@
 //! What every harness must satisfy, run by each harness's own tests over
 //! its fixtures: `conformance::run(&Its, &Fixtures { … })`.
 
-use crate::{ProviderPlugin, served::Served};
+use crate::{Harness, detect};
+use crate::{Plugin, served::Served};
 use serde_json::Value;
-use vendetta_harness::{Harness, detect};
 use vendetta_protocol::{Declaration, State};
 
 /// What a harness's tests show it.
@@ -26,10 +26,10 @@ pub struct Fixtures<'a> {
 pub type PaneTitleCase<'a> = (&'a str, Option<&'a str>, &'a str, &'a str, &'a str);
 
 /// Panics, naming the rule, where `plugin` breaks the contract.
-pub fn run(plugin: &'static dyn ProviderPlugin, fixtures: &Fixtures<'_>) {
+pub fn run(plugin: &'static dyn Plugin, fixtures: &Fixtures<'_>) {
     let declaration = plugin.declaration();
     let id = declaration.id.clone();
-    if let Err(error) = vendetta_harness::check(&declaration) {
+    if let Err(error) = crate::check(&declaration) {
         panic!("{id}'s declaration is refused: {error:#}");
     }
     let declared: Declaration = serde_json::from_str(&crate::declare(plugin).unwrap()).unwrap();

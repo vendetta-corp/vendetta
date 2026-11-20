@@ -2,6 +2,7 @@
 //! transcripts, read incrementally, or from the transcript's own metadata.
 
 use super::Kit;
+use crate::wire::{TitleQuery, Titles};
 use anyhow::Result;
 use serde::Deserialize;
 use std::{
@@ -11,7 +12,6 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use vendetta_harness::wire::{TitleQuery, Titles};
 
 /// A title index as read so far: each conversation's name by its id.
 #[derive(Default)]

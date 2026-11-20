@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use std::path::Path;
-use vendetta_provider::{
+use vendetta_harness::{
     UsageRecords,
     usage::{self as info, ContextUse, Credits, Info, Limit, Tokens},
 };

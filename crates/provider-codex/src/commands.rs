@@ -6,7 +6,7 @@
 //! The tables are read from Codex 0.153.4 (tag `rust-v0.153.4`); its newer
 //! built-ins are missing until they are updated.
 
-use vendetta_provider::Command;
+use vendetta_harness::Command;
 
 /// A built-in of the vendored table.
 struct Builtin {
@@ -183,7 +183,7 @@ pub(crate) fn list() -> Vec<Command> {
 mod tests {
     use super::*;
     use crate::Codex;
-    use vendetta_provider::ProviderPlugin;
+    use vendetta_harness::Plugin;
 
     #[test]
     fn a_terminal_agent_gets_the_runnable_builtins() {
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn a_terminal_less_agent_gets_none() {
-        let reported = vendetta_provider::Reported {
+        let reported = vendetta_harness::Reported {
             name: "extension-command".into(),
             description: String::new(),
             source: "extension".into(),

@@ -57,7 +57,7 @@ pub(super) fn locate(
 /// The one transcript under `roots` whose header is conversation `id`'s,
 /// and the working directory it names.
 pub fn find_session(
-    plugin: &'static dyn crate::ProviderPlugin,
+    plugin: &'static dyn crate::Plugin,
     roots: &[PathBuf],
     id: &str,
 ) -> Result<Option<(PathBuf, String)>> {

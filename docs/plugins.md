@@ -720,8 +720,8 @@ It serves a Unix socket at
 directory, answering only the worker's process, one JSON line per request and per answer.
 Then it calls `set_harness {declaration}` on its control connection
 ([protocol](protocol.md#harnesses)): the worker reaches its socket as the plugin's own
-process before it accepts. Rust harnesses implement `ProviderPlugin` in
-[crates/provider](../crates/provider/src/lib.rs) and make `main` call `run`, which serves
+process before it accepts. Rust harnesses implement `Plugin` in
+[crates/harness](../crates/harness/src/plugin.rs) and make `main` call `run`, which serves
 it and declares it with no argument; `hook` records one observer hook event read on
 standard input, `install` installs its hooks and extension files (`vendetta install ID`
 runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures. A harness whose

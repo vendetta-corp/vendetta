@@ -6,7 +6,7 @@
 //! The table is read from oh-my-pi 18.12.6. Built-ins a newer release adds are
 //! missing until it is updated.
 
-use vendetta_provider::{Command, Reported};
+use vendetta_harness::{Command, Reported};
 
 /// A built-in with its aliases; its hint is the TUI's inline hint, else the
 /// ACP input hint.
