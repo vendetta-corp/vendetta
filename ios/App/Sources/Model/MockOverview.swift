@@ -25,7 +25,8 @@ extension MockSocket {
              "state": "starting", "updated_ms": 0, "topic": "t-starting", "conversation_key": "conv-starting", "kept": false, "ephemeral": false],
             ["id": "h-3", "title": "Personal coach", "provider": "claude", "project": "peak-coach", "state": "exited",
              "updated_ms": .number(now - 86_400_000), "conversation_key": "conv-coach", "kept": false, "ephemeral": false],
-            ["id": "h-4", "title": "Tesla news research", "provider": "claude", "project": "xdealer", "state": "exited",
+            // A conversation of a harness the server no longer lists.
+            ["id": "h-4", "title": "Tesla news research", "provider": "pi", "project": "xdealer", "state": "exited",
              "updated_ms": .number(now - 3 * 86_400_000), "conversation_key": "conv-tesla", "kept": false, "ephemeral": false],
             // Release lead's team: the manager, and its member in another project.
             ["id": "h-9", "title": "Release lead", "provider": "claude", "project": "vendetta", "state": "idle",
