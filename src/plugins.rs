@@ -81,6 +81,8 @@ pub(crate) struct Manifest {
     /// Inside a machine its commands register though the machine runs no such
     /// plugin: the machine's worker hands them to its host's plugin.
     pub host_commands: bool,
+    /// It serves a harness (`set_harness`, docs/plugins.md "Harnesses").
+    pub harness: bool,
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::plugins::commands::Shipped],
@@ -97,6 +99,7 @@ const NONE: Manifest = Manifest {
     live_keys: false,
     commands_only: false,
     host_commands: false,
+    harness: false,
     commands: &[],
 };
 const HOST_ONLY: Manifest = Manifest {
@@ -246,6 +249,8 @@ pub struct Plugin {
     serves_apps: bool,
     #[serde(default)]
     live_keys: bool,
+    #[serde(default)]
+    harness: bool,
     /// The `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::plugins::commands::Declared>,
@@ -284,6 +289,7 @@ impl Plugin {
             live_keys: self.live_keys,
             commands_only: false,
             host_commands: false,
+            harness: self.harness,
             commands: &[],
         })
     }
@@ -313,6 +319,29 @@ pub(crate) fn sibling(name: &str) -> Result<PathBuf> {
     let text = current.to_string_lossy();
     let current = PathBuf::from(text.strip_suffix(" (deleted)").unwrap_or(&text));
     Ok(current.with_file_name(name))
+}
+
+/// The enabled harness plugins, Vendetta's own first in `SHIPPED` order, then
+/// by name: the order a conflict between kept declarations is settled in.
+fn harness_plugins(config: &Config) -> Vec<String> {
+    let mut plugins: Vec<(usize, &String)> = enabled_plugins(config)
+        .filter(|(name, plugin)| plugin.manifest(name).harness)
+        .map(|(name, _)| {
+            let shipped = SHIPPED.iter().position(|(shipped, _)| shipped == name);
+            (shipped.unwrap_or(usize::MAX), name)
+        })
+        .collect();
+    plugins.sort();
+    plugins.into_iter().map(|(_, name)| name.clone()).collect()
+}
+
+/// Keeps the declarations of the enabled harness plugins and forgets the
+/// rest. The worker calls it as it starts its plugins and on each reload.
+pub(crate) fn configure_harnesses(config: &Config) {
+    crate::agents::harness_plugins::configure(
+        &vendetta_protocol::state_directory().join("harnesses"),
+        &harness_plugins(config),
+    );
 }
 
 /// The plugins the worker runs: enabled, and serving more than commands.
@@ -345,6 +374,7 @@ pub(crate) fn with_commands(config: &Config) -> Result<Vec<WithCommands>> {
         proxies_git: false,
         serves_apps: false,
         live_keys: false,
+        harness: false,
         commands: Vec::new(),
         settings: toml::Table::new(),
     };

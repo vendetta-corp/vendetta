@@ -171,15 +171,22 @@ fn directory_for(control: &Path) -> Result<PathBuf> {
     Ok(root.join("harnesses"))
 }
 
-fn socket_path_for(control: &Path, id: &ProviderId) -> Result<PathBuf> {
+/// Where harness `id` of the worker whose control socket is `control`
+/// serves: beside the host sockets, named after the control socket so each
+/// state directory has its own.
+pub fn socket_path_in(control: &Path, id: &ProviderId) -> Result<PathBuf> {
     let name = control.file_stem().context("Invalid control socket")?;
     Ok(directory_for(control)?.join(format!("{}-{id}.sock", name.to_string_lossy())))
 }
 
-/// Where harness `id` of this user's worker serves: beside the host
-/// sockets, named after the control socket so each state directory has its own.
+/// [`socket_path_in`] of the worker a supervised plugin was started by, else
+/// of this user's worker.
 pub fn socket_path(id: &ProviderId) -> Result<PathBuf> {
-    socket_path_for(&vendetta_protocol::socket_path()?, id)
+    let control = match std::env::var_os(vendetta_protocol::SOCKET_ENV) {
+        Some(control) => PathBuf::from(control),
+        None => vendetta_protocol::socket_path()?,
+    };
+    socket_path_in(&control, id)
 }
 
 /// Serve `harness` at its socket until the process ends, answering only

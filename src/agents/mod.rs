@@ -7,6 +7,7 @@ pub(crate) mod auto_delete;
 pub(crate) mod declared;
 pub(crate) mod deletion;
 pub(crate) mod discovery;
+pub(crate) mod harness_plugins;
 pub(crate) mod harnesses;
 pub(crate) mod hooks;
 pub(crate) mod interactive;

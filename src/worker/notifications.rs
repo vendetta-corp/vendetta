@@ -502,13 +502,16 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     };
     // Plugins a reload turns on later start here too.
     let mut supervisor = match control.as_ref() {
-        Some(server) => Some(Supervisor::start(
-            &config,
-            &current.raw,
-            server.path(),
-            config_path.as_deref(),
-            &supervision,
-        )?),
+        Some(server) => Some({
+            crate::plugins::configure_harnesses(&config);
+            Supervisor::start(
+                &config,
+                &current.raw,
+                server.path(),
+                config_path.as_deref(),
+                &supervision,
+            )?
+        }),
         None => None,
     };
     let owner_alert = control.as_ref().map(Server::owner_alert);
@@ -768,6 +771,7 @@ fn reload(
     if plan.shared || plan.sections.contains("plugins") {
         match supervisor {
             Some(supervisor) => {
+                crate::plugins::configure_harnesses(&new.config);
                 (outcome.plugins, outcome.errors) =
                     supervisor.apply(&new.config, &new.raw, plan.shared);
             }

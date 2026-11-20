@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Exercise worker supervision of the real app, Telegram, HUD, and tab plugins on owned
-state, and of the example plugin in docs/plugins.md, which holds its only copy.
+state, of the example plugin in docs/plugins.md, which holds its only copy, and of harness
+plugins (the harness-echo example of crates/harness).
 
-After cargo build --profile itest --locked:
+After cargo build --profile itest --locked and
+cargo build --profile itest --locked -p vendetta-harness --example harness-echo:
     python3 tests/plugin_supervision.py
 No credentials, network, or tmux server are used: the app plugin has no device, the
 Telegram plugin no token (it reports itself unavailable and serves its checkpoints
@@ -18,6 +20,7 @@ import socket as sock
 import subprocess
 import sys
 import tempfile
+import json
 from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,12 +52,31 @@ def plugin_of(worker, name='app'):
     return None
 
 
+def harness_plugin(worker, names):
+    """The owned worker's harness-echo plugin that declares the agent executables `names`."""
+    for child in children(worker):
+        try:
+            arguments = Path(f'/proc/{child}/cmdline').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if any(argument.endswith(b'harness-echo') for argument in arguments) and names.encode() in arguments:
+            return child
+    return None
+
+
+def harness_table(name, binary, id, names, report, enabled=True):
+    return (f'[plugins.{name}]\ncommand = {json.dumps([str(binary), id, names, str(report)])}\n'
+            f'harness = true\nenabled = {"true" if enabled else "false"}\n')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
     binary = parser.parse_args().binary.resolve(strict=True)
     for name in ('app', 'telegram', 'hud-kitty', 'host-tmux'):
         assert (binary.parent / f'vendetta-{name}').is_file(), f'Build vendetta-{name} beside vendetta'
+    echo = binary.parent / 'examples/harness-echo'
+    assert echo.is_file(), 'Build the harness-echo example: cargo build --profile itest -p vendetta-harness --example harness-echo'
     with tempfile.TemporaryDirectory(prefix='vendetta-plugin-supervision-', dir='/tmp') as temporary:
         root = Path(temporary)
         env = dict(os.environ)
@@ -71,11 +93,24 @@ def main():
         example = root / 'alert-log.py'
         example.write_text(re.search(r'```python\n(.*?)```', (ROOT / 'docs/plugins.md').read_text(), re.S).group(1))
         alerts = root / 'alerts.log'
-        (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
+        reports = root / 'harness-reports.log'
+        config_file = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
+        base_config = (
             f'[plugins.host-tmux]\nsocket = "{socket}"\n[plugins.hud-kitty]\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\npublic_url = "wss://127.0.0.1:{port}/v1"\n'
             '[plugins.telegram]\nowner_id = 1\ntoken = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
             f'[plugins.alert-log]\ncommand = ["{sys.executable}", "{example}"]\npath = "{alerts}"\n')
+        echo_table = harness_table('harness-echo', echo, 'echo', 'vendetta-echo-agent', reports)
+        config_file.write_text(base_config + echo_table)
+        kept = Path(env['XDG_STATE_HOME']) / 'vendetta/harnesses'
+
+        def reported(line):
+            return reports.exists() and reports.read_text().splitlines().count(line)
+
+        def refused(id, words):
+            return reports.exists() and any(
+                line.startswith(f'{id} refused: ') and words in line
+                for line in reports.read_text().splitlines())
         command = [str(binary), '--socket', str(socket), 'notify']
         log = (root / 'worker.log').open('w')
 
@@ -141,6 +176,33 @@ def main():
                 pass
             print('PASS a killed Telegram plugin is restarted alone; the app plugin keeps serving')
 
+            wait_for(lambda: reported('echo accepted') == 1, 'The echo harness was not accepted')
+            file = json.loads((kept / 'echo.json').read_text())
+            assert file['v'] == 1 and file['plugin'] == 'harness-echo', file
+            assert file['declaration']['detect']['names'] == ['vendetta-echo-agent'], file
+            assert (kept / 'echo.json').stat().st_mode & 0o777 == 0o600
+            print('PASS a harness plugin declares its harness, which the worker keeps on disk')
+
+            config_file.write_text(
+                base_config + echo_table
+                + harness_table('harness-copy', echo, 'echo', 'vendetta-copy-agent', reports)
+                + harness_table('harness-claim', echo, 'claim', 'vendetta-echo-agent', reports))
+            wait_for(lambda: refused('echo', 'Another harness is serving'),
+                     lambda: f'A second plugin serving echo was not refused: {reports.read_text()}')
+            wait_for(lambda: refused('claim', 'the executable name vendetta-echo-agent is claimed by echo'),
+                     lambda: f"A plugin claiming echo's executable was not refused: {reports.read_text()}")
+            assert not (kept / 'claim.json').exists()
+            assert json.loads((kept / 'echo.json').read_text())['plugin'] == 'harness-echo'
+            print("PASS another plugin may neither serve a held id nor claim its executables")
+
+            harness = wait_for(lambda: harness_plugin(worker.pid, 'vendetta-echo-agent'),
+                               'The echo harness plugin was not found')
+            os.kill(harness, signal.SIGKILL)
+            wait_for(lambda: (p := harness_plugin(worker.pid, 'vendetta-echo-agent')) and p != harness,
+                     'The echo harness plugin was not restarted')
+            wait_for(lambda: reported('echo accepted') == 2, 'The restarted echo harness was not accepted')
+            print('PASS a killed harness plugin is restarted and declares its harness again')
+
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')
             stopped = subprocess.run(command + ['stop'], env=env, capture_output=True,
                                      text=True, timeout=45)
@@ -150,8 +212,13 @@ def main():
             wait_for(lambda: not Path(f'/proc/{documented}').exists(), 'Documented plugin outlived a clean stop')
             print('PASS clean worker stop ends the plugin')
 
+            config_file.write_text(base_config + harness_table(
+                'harness-echo', echo, 'echo', 'vendetta-echo-agent', reports, enabled=False))
             worker = start()
             wait_for(running, 'Plugin did not report running')
+            wait_for(lambda: not (kept / 'echo.json').exists(),
+                     "A disabled harness plugin's kept declaration was not removed")
+            print("PASS a worker started with a harness plugin disabled forgets its declaration")
             orphan = wait_for(lambda: plugin_of(worker.pid), 'Plugin process not found')
             documented = wait_for(lambda: plugin_of(worker.pid, 'alert-log'), 'Documented plugin process not found')
             worker.kill()

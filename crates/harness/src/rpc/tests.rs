@@ -590,7 +590,7 @@ fn the_wire_names_methods_and_omits_what_is_absent() {
 fn harness_sockets_sit_beside_the_control_socket_named_after_it() {
     let control = Path::new("/run/user/1000/vendetta/control/3f2a.sock");
     assert_eq!(
-        socket_path_for(control, &id()).unwrap(),
+        socket_path_in(control, &id()).unwrap(),
         Path::new("/run/user/1000/vendetta/harnesses/3f2a-echo.sock")
     );
 }
