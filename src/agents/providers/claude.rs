@@ -9,9 +9,7 @@ use vendetta_protocol::Provider;
 pub(crate) use vendetta_provider::usage::window_name;
 #[cfg(test)]
 pub(crate) use vendetta_provider_claude::parse_final;
-pub(crate) use vendetta_provider_claude::{
-    cached_account, config_root, launches, merge_limits, trust_workspace,
-};
+pub(crate) use vendetta_provider_claude::{cached_account, config_root, merge_limits};
 
 /// Recover the working directory and transcript path from the exact root record.
 pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {

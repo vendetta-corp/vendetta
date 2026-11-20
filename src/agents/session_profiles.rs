@@ -35,19 +35,15 @@ pub(crate) fn validate(profile: &Profile) -> Result<&'static Harness> {
             harness.declaration.name
         );
     }
-    harness.plugin.check_profile(profile)?;
+    crate::agents::harness_link::held(profile.provider.as_str())?
+        .get()
+        .check_profile(profile)?;
     Ok(harness)
 }
 
 pub(super) fn arguments(profile: &Profile) -> Result<Vec<String>> {
     let harness = validate(profile)?;
-    let mut args = harness
-        .plugin
-        .profile_arguments(profile.skills.as_deref(), profile.tools.as_deref());
-    if let Some(model) = &profile.model {
-        args.push(format!("--model={model}"));
-    }
-    Ok(args)
+    crate::agents::harnesses::profile_arguments(harness.plugin.id(), profile)
 }
 
 #[derive(Deserialize, Serialize)]

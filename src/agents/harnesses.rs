@@ -1,12 +1,18 @@
-//! Process-local overrides for managed native launches, never running agents.
+//! Process-local overrides for managed native launches, never running agents,
+//! and what a launch asks its harness for: the flags of a model, an effort,
+//! a profile, or a name, a machine's unattended start, live model commands,
+//! and the models its picker offers.
 use anyhow::Result;
 use serde::{Deserialize, Deserializer, de::Error};
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+use vendetta_harness::wire::LaunchRequest;
 use vendetta_protocol::Provider;
 
+use crate::agents::harness_link;
 use crate::agents::providers::registry;
-use vendetta_provider::{Unattended, valid_model};
+use vendetta_provider::valid_model;
 
 #[derive(Clone, Debug)]
 pub(super) struct Harness {
@@ -18,6 +24,9 @@ pub(super) struct Harness {
     models: Option<Vec<String>>,
     /// What agents a manager creates run with, unless its create names one.
     team: Choice,
+    /// Start without approval prompts: a machine's agents, unless its
+    /// config names the arguments or environment itself.
+    unattended: bool,
 }
 
 pub(crate) use vendetta_protocol::rpc::launch::Choice;
@@ -60,22 +69,16 @@ impl Settings {
     /// The host's agents use each provider's own approvals, Codex its sandbox.
     /// A machine's run without prompts: the container is their boundary.
     fn defaults(machine: bool) -> Self {
-        let owned = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect();
         let harnesses = registry::launchable()
             .map(|registered| {
-                let provider = registered.plugin.id();
-                let unattended = if machine {
-                    registered.plugin.unattended()
-                } else {
-                    Unattended::default()
-                };
                 let harness = Harness {
-                    args: owned(unattended.arguments),
-                    environment: owned(unattended.environment),
+                    args: Vec::new(),
+                    environment: Vec::new(),
                     models: None,
                     team: Choice::default(),
+                    unattended: machine,
                 };
-                (provider, harness)
+                (registered.plugin.id(), harness)
             })
             .collect();
         let default = registry::launchable()
@@ -119,6 +122,7 @@ impl<'de> Deserialize<'de> for Settings {
                     )));
                 }
                 harness.args = args;
+                harness.unattended = false;
             }
             if let Some(env) = overrides.env {
                 let mut assignments = Vec::with_capacity(env.len());
@@ -131,6 +135,7 @@ impl<'de> Deserialize<'de> for Settings {
                     assignments.push(format!("{name}={value}"));
                 }
                 harness.environment = assignments;
+                harness.unattended = false;
             }
             if let Some(models) = overrides.models {
                 if let Some(model) = models.iter().find(|model| !valid_model(model)) {
@@ -141,7 +146,7 @@ impl<'de> Deserialize<'de> for Settings {
                 harness.models = Some(models);
             }
             if let Some(team) = overrides.team {
-                arguments(provider, &team).map_err(|error| {
+                check(provider, &team).map_err(|error| {
                     D::Error::custom(format!("harnesses.{provider}.team: {error}"))
                 })?;
                 harness.team = team;
@@ -151,22 +156,44 @@ impl<'de> Deserialize<'de> for Settings {
     }
 }
 
+/// How long the models a harness's picker offers are kept.
+const MODELS_KEPT: Duration = Duration::from_secs(60);
+
 impl Harness {
     /// The models offered when creating an agent: the configured ones, else
-    /// what the provider's own picker offers, read now.
+    /// what the provider's own picker offers, asked at most once a minute.
+    /// A harness that cannot answer now offers none.
     fn offered(&self, provider: Provider) -> Vec<String> {
-        match &self.models {
-            Some(models) => models.clone(),
-            None => registry::plugin(provider).models(&self.environment),
+        type Kept = BTreeMap<(Provider, Vec<String>), (Instant, Vec<String>)>;
+        static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
+        if let Some(models) = &self.models {
+            return models.clone();
         }
+        let key = (provider, self.environment.clone());
+        if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)
+            && asked.elapsed() < MODELS_KEPT
+        {
+            return models.clone();
+        }
+        let Ok(models) = harness_link::link(provider.as_str())
+            .and_then(|link| link.get().models(&self.environment))
+        else {
+            return Vec::new();
+        };
+        OFFERED
+            .lock()
+            .unwrap()
+            .insert(key, (Instant::now(), models.clone()));
+        models
     }
 }
 
-/// Borrow configuration-owned literal argv and precomputed environment assignments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LaunchPolicy<'a> {
-    pub(crate) arguments: &'a [String],
-    pub(crate) environment: &'a [String],
+/// The configuration's literal argv and environment assignments for a
+/// launch, with a machine's unattended start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LaunchPolicy {
+    pub(crate) arguments: Vec<String>,
+    pub(crate) environment: Vec<String>,
 }
 
 impl Settings {
@@ -176,26 +203,36 @@ impl Settings {
             .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))
     }
 
-    pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy<'_>> {
+    pub(crate) fn policy(&self, provider: Provider) -> Result<LaunchPolicy> {
         let harness = self.harness(provider)?;
-        Ok(LaunchPolicy {
-            arguments: &harness.args,
-            environment: &harness.environment,
-        })
+        let mut policy = LaunchPolicy {
+            arguments: harness.args.clone(),
+            environment: harness.environment.clone(),
+        };
+        if harness.unattended {
+            let unattended =
+                harness_link::held(provider.as_str())?
+                    .get()
+                    .launch(&LaunchRequest {
+                        unattended: true,
+                        ..LaunchRequest::default()
+                    })?;
+            policy.arguments.splice(0..0, unattended.arguments);
+            policy.environment.splice(0..0, unattended.environment);
+        }
+        Ok(policy)
     }
 }
 
-impl<'a> LaunchPolicy<'a> {
+impl LaunchPolicy {
     /// Native flags precede managed profile/resume arguments, without interpretation.
     /// The generated profile marker goes last so configuration cannot override it.
     pub(super) fn append_command<'command>(
-        self,
+        &'command self,
         command: &mut Vec<&'command str>,
         executable: &'command str,
         profile_environment: Option<&'command str>,
-    ) where
-        'a: 'command,
-    {
+    ) {
         if !self.environment.is_empty() || profile_environment.is_some() {
             command.extend(["env", "--"]);
             command.extend(self.environment.iter().map(String::as_str));
@@ -219,7 +256,7 @@ pub(crate) fn default_provider() -> Provider {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default
 }
 
-pub(super) fn policy(provider: Provider) -> Result<LaunchPolicy<'static>> {
+pub(super) fn policy(provider: Provider) -> Result<LaunchPolicy> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).policy(provider)
 }
 
@@ -227,19 +264,17 @@ fn settings() -> &'static Settings {
     CONFIGURATION.get().unwrap_or(&DEFAULTS)
 }
 
-/// The provider flags that start a launch on `choice`'s model and effort.
-/// They are part of the launch a restore repeats.
-pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
+/// `choice` checked against `provider`'s declaration: a launchable harness,
+/// a model that is one word, an effort it declares. Asks the harness nothing.
+pub(crate) fn check(provider: Provider, choice: &Choice) -> Result<()> {
     let harness = registry::get(provider.as_str())
         .filter(|harness| harness.capabilities.launchable)
         .ok_or_else(|| anyhow::anyhow!("Unsupported launch provider: {provider}"))?;
-    let mut arguments = Vec::new();
     if let Some(model) = &choice.model {
         anyhow::ensure!(
             valid_model(model),
             "model must be one word of at most 256 bytes, not starting with -"
         );
-        arguments.push(format!("--model={model}"));
     }
     if let Some(effort) = &choice.effort {
         let efforts = &harness.declaration.efforts;
@@ -249,9 +284,24 @@ pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<Strin
             "{provider}'s effort is one of {}",
             efforts.join(", ")
         );
-        arguments.extend(harness.plugin.effort_argument(effort));
     }
-    Ok(arguments)
+    Ok(())
+}
+
+/// The provider flags that start a launch on `choice`'s model and effort,
+/// checked, from the harness. They are part of the launch a restore repeats.
+pub(crate) fn arguments(provider: Provider, choice: &Choice) -> Result<Vec<String>> {
+    check(provider, choice)?;
+    if choice.model.is_none() && choice.effort.is_none() {
+        return Ok(Vec::new());
+    }
+    Ok(harness_link::held(provider.as_str())?
+        .get()
+        .launch(&LaunchRequest {
+            choice: wire(choice),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
 }
 
 /// The provider's own commands that move a running agent to `choice`'s
@@ -266,22 +316,87 @@ pub(crate) fn live_commands(provider: Provider, choice: &Choice) -> Result<Vec<S
         "Give a model, an effort, or both"
     );
     // The launch's checks, so a live change takes what a launch takes.
-    arguments(provider, choice)?;
-    let plugin = registry::plugin(provider);
-    let mut commands = Vec::new();
-    commands.extend(
-        choice
-            .model
-            .as_deref()
-            .map(|model| plugin.model_command(model)),
-    );
-    commands.extend(
-        choice
-            .effort
-            .as_deref()
-            .map(|effort| format!("/effort {effort}")),
-    );
-    Ok(commands)
+    check(provider, choice)?;
+    harness_link::held(provider.as_str())?
+        .get()
+        .live_commands(&wire(choice))
+}
+
+fn target(session_id: &str, session_file: &str, cwd: &str) -> vendetta_harness::wire::ResumeTarget {
+    vendetta_harness::wire::ResumeTarget {
+        session_id: session_id.into(),
+        session_file: session_file.into(),
+        cwd: cwd.into(),
+    }
+}
+
+/// Whether `provider`'s saved conversation still holds `session_id`, in its
+/// saved working directory, to resume.
+pub(crate) fn verify_resume(
+    provider: Provider,
+    session_id: &str,
+    session_file: &str,
+    cwd: &str,
+) -> Result<()> {
+    harness_link::held(provider.as_str())?
+        .get()
+        .verify_resume(&target(session_id, session_file, cwd))
+}
+
+/// The arguments that resume `provider`'s exact conversation, verified first.
+pub(crate) fn resume(
+    provider: Provider,
+    session_id: &str,
+    session_file: &str,
+    cwd: &str,
+) -> Result<Vec<String>> {
+    harness_link::held(provider.as_str())?
+        .get()
+        .resume(&target(session_id, session_file, cwd))
+}
+
+/// Readies `cwd` for a launch of `provider` there; a harness that cannot
+/// leaves the launch to ask what it would have answered.
+pub(crate) fn prepare(provider: Provider, cwd: &str) {
+    let prepared = harness_link::held(provider.as_str())
+        .and_then(|link| link.get().prepare(std::path::Path::new(cwd)));
+    if let Err(error) = prepared {
+        eprintln!("{provider} could not ready {cwd} for its launch: {error:#}");
+    }
+}
+
+/// The arguments that start `provider` under session profile `profile`, from
+/// the harness, `profile` checked first.
+pub(crate) fn profile_arguments(
+    provider: Provider,
+    profile: &vendetta_protocol::Profile,
+) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider.as_str())?
+        .get()
+        .launch(&LaunchRequest {
+            profile: Some(profile.clone()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
+/// The arguments that give `provider`'s new conversation display name `name`.
+pub(crate) fn name_arguments(provider: Provider, name: &str) -> Result<Vec<String>> {
+    Ok(harness_link::held(provider.as_str())?
+        .get()
+        .launch(&LaunchRequest {
+            name: Some(name.into()),
+            ..LaunchRequest::default()
+        })?
+        .arguments)
+}
+
+/// `choice` as a harness takes it.
+pub(crate) fn wire(choice: &Choice) -> vendetta_harness::wire::Choice {
+    vendetta_harness::wire::Choice {
+        model: choice.model.clone(),
+        effort: choice.effort.clone(),
+    }
 }
 
 /// What an agent its manager creates runs with, each part on its own: what

@@ -10,6 +10,7 @@
 
 use serde::Serialize;
 use std::collections::HashSet;
+use vendetta_harness::wire::CommandsRequest;
 use vendetta_protocol::Provider;
 pub(crate) use vendetta_provider::commands::{
     Command, MAX_COMMANDS, MAX_DESCRIPTION_CHARS, Reported, valid_name,
@@ -38,13 +39,20 @@ pub(crate) struct Agent<'a> {
     pub cwd: &'a str,
 }
 
+/// What `agent`'s harness offers; none while it cannot answer.
 pub(crate) fn list(agent: Agent<'_>) -> Commands {
-    let (live, commands) =
-        super::registry::plugin(agent.provider).commands(agent.reported, agent.terminal, agent.cwd);
+    let request = CommandsRequest {
+        reported: agent.reported,
+        terminal: agent.terminal,
+        cwd: agent.cwd.to_owned(),
+    };
+    let list = crate::agents::harness_link::link(agent.provider.as_str())
+        .and_then(|link| link.get().commands(&request))
+        .unwrap_or_default();
     Commands {
         provider: agent.provider.to_string(),
-        live,
-        commands: finish(commands),
+        live: list.from_agent,
+        commands: finish(list.commands),
     }
 }
 

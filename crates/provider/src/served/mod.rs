@@ -2,6 +2,7 @@
 //! [`ProviderPlugin`]: what a harness plugin serves on its socket, and what
 //! the worker calls in its own process for a harness it runs there.
 
+mod calls;
 mod fates;
 mod sessions;
 mod titles;
@@ -217,5 +218,37 @@ impl Harness for Served {
 
     fn titles(&self, sessions: &[TitleQuery]) -> Result<Titles> {
         titles::titles(self.transcripts()?, &self.indexes, sessions)
+    }
+
+    fn launch(&self, launch: &LaunchRequest) -> Result<Arguments> {
+        calls::launch(&self.kit, launch)
+    }
+
+    fn verify_resume(&self, target: &ResumeTarget) -> Result<()> {
+        calls::verify_resume(&self.kit, target)
+    }
+
+    fn resume(&self, target: &ResumeTarget) -> Result<Vec<String>> {
+        calls::resume(&self.kit, target)
+    }
+
+    fn live_commands(&self, choice: &Choice) -> Result<Vec<String>> {
+        calls::live_commands(&self.kit, choice)
+    }
+
+    fn models(&self, environment: &[String]) -> Result<Vec<String>> {
+        Ok(self.kit.models(environment))
+    }
+
+    fn check_profile(&self, profile: &vendetta_protocol::Profile) -> Result<()> {
+        calls::check_profile(&self.kit, profile)
+    }
+
+    fn prepare(&self, cwd: &Path) -> Result<()> {
+        calls::prepare(&self.kit, cwd)
+    }
+
+    fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
+        Ok(calls::commands(&self.kit, request))
     }
 }

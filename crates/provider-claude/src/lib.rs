@@ -237,6 +237,16 @@ impl ProviderPlugin for Claude {
         Some(format!("--effort={effort}"))
     }
 
+    fn name_arguments(&self, name: &str) -> Vec<String> {
+        vec!["--name".into(), name.into()]
+    }
+
+    /// Vendetta launches are explicit: a new project does not stop at
+    /// Claude's workspace trust dialog.
+    fn prepare(&self, cwd: &Path) -> Result<()> {
+        trust_workspace(cwd)
+    }
+
     fn models(&self, environment: &[String]) -> Vec<String> {
         vendetta_provider::config_folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
             .map(|config| models::offered(&config))
@@ -340,19 +350,6 @@ impl ProviderPlugin for Claude {
     ) -> Result<Option<Message>> {
         parse_tool_images(value, context.text_end)
     }
-}
-
-/// Whether an argument vector launches Claude Code, past any `env [--]` prefix.
-pub fn launches(command: &[&str]) -> bool {
-    command
-        .iter()
-        .find(|arg| {
-            !arg.contains('=')
-                && **arg != "--"
-                && Path::new(arg).file_name().is_none_or(|name| name != "env")
-        })
-        .and_then(|program| Path::new(program).file_name())
-        .is_some_and(|name| name == "claude")
 }
 
 /// The folder Claude keys workspace trust on: the git root, else the folder.
@@ -819,24 +816,11 @@ mod tests {
     }
 
     #[test]
-    fn launches_detects_claude_past_env_prefixes() {
-        assert!(launches(&["claude", "--resume", "x"]));
-        assert!(launches(&[
-            "/usr/bin/env",
-            "A=1",
-            "/home/u/.local/bin/claude"
-        ]));
-        // Profile and harness-environment launches, as `append_command` builds them.
-        assert!(launches(&[
-            "env",
-            "--",
-            "VENDETTA_SESSION_PROFILE=55d7d862-9829-456c-929d-09bcea736f52",
-            "/home/u/.local/bin/claude",
-            "--model=opus"
-        ]));
-        assert!(!launches(&["omp", "--provider", "claude"]));
-        assert!(!launches(&["env", "A=1"]));
-        assert!(!launches(&["env", "--", "A=1", "omp"]));
+    fn a_launch_names_its_conversation() {
+        assert_eq!(
+            Claude.name_arguments("Gym refund"),
+            ["--name", "Gym refund"]
+        );
     }
 
     #[test]

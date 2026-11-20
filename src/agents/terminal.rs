@@ -93,10 +93,7 @@ pub(crate) fn launch(
     command.extend(chosen.iter().map(String::as_str));
     command.extend(arguments.iter().map(String::as_str));
     command.extend_from_slice(extra);
-    // Vendetta launches are explicit; don't stop new projects at Claude's trust dialog.
-    if crate::agents::providers::claude::launches(&command) {
-        let _ = crate::agents::providers::claude::trust_workspace(Path::new(cwd));
-    }
+    crate::agents::harnesses::prepare(provider, cwd);
     let mut process = Command::new(&terminal[0]);
     process
         .args(terminal[1..].iter().map(|arg| arg.replace("{cwd}", cwd)))

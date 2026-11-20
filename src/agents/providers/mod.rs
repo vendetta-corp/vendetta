@@ -28,7 +28,7 @@ pub(super) fn session_metadata(
 }
 
 /// Arguments that resume this exact archived conversation.
-pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<&str>> {
+pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
     let provider = Provider::parse(&entry.provider)
@@ -51,11 +51,7 @@ pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result
         "The saved working directory is missing or unavailable: {}",
         entry.cwd
     );
-    registry::plugin(provider).resume_arguments(&vendetta_provider::ResumeTarget {
-        session_id: id,
-        session_file: &entry.session_file,
-        cwd: &entry.cwd,
-    })
+    crate::agents::harnesses::resume(provider, id, &entry.session_file, &entry.cwd)
 }
 
 /// Where the agent's local files live beside its transcript, when the provider has them.
