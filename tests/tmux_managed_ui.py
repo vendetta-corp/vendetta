@@ -59,7 +59,7 @@ def main():
                           '[tui.keys]\npreview_enter = ["F8"]\n'
                           + owned_worker.TREE_LAYOUT +
                           f'[plugins.host-tmux]\nsocket = {socket!r}\n'
-                          '[[master.sessions.profiles]]\nname = "limited"\ntools = []\nskills = []\n')
+                          '[[master.sessions.profiles]]\nname = "limited"\nprovider = "omp"\ntools = []\nskills = []\n')
 
         def tmux(*args):
             return subprocess.check_output(['tmux', '-S', socket, *args], env=env, text=True).strip()

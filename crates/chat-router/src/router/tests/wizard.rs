@@ -653,7 +653,7 @@ fn session_wizard_freepath_profile_separate_topic_and_duplicate_start() {
     let original = router.state.topics[0].destination.clone().unwrap();
     let old_key = router.state.topics[0].conversation_key.clone();
     router.configure_sessions(serde_json::from_value(json!({"profiles":[{
-            "name":"reader","description":"Read only","tools":["read"],"skills":[],"model":"fixture/model"
+            "name":"reader","provider":"omp","description":"Read only","tools":["read"],"skills":[],"model":"fixture/model"
         }]})).unwrap());
     wizard_begin(&mut router, original.clone());
     router
@@ -863,7 +863,7 @@ fn session_wizard_restart_draft_and_retired_replies_never_become_prompts() {
 fn session_wizard_paginated_projects_and_snapshot_survive_launch_restart() {
     let (directory, harness, mut router) = session_fixture();
     router.configure_sessions(serde_json::from_value(json!({
-            "profiles": [{"name":"pinned","description":"Original capabilities","tools":["read"],"skills":[]}]
+            "profiles": [{"name":"pinned","provider":"omp","description":"Original capabilities","tools":["read"],"skills":[]}]
         })).unwrap());
     let backend = std::mem::replace(
         &mut router.control,

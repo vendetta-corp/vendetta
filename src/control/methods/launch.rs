@@ -100,7 +100,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         "Session capability profile provider does not match launch provider"
     );
     if let Some(profile) = &args.session_profile {
-        profile.validate()?;
+        crate::agents::session_profiles::validate(profile)?;
     }
     let named = name_arguments(provider, args.name.as_deref())?;
     if args.manager {

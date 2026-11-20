@@ -349,7 +349,7 @@ fn close_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn bind_session_profile(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: BindSessionProfile = serde_json::from_value(arguments)?;
-    args.session_profile.validate()?;
+    crate::agents::session_profiles::validate(&args.session_profile)?;
     let (_, agent) = control.resolve(&args.id)?;
     ensure!(
         agent.provider == args.session_profile.provider.as_str() && !agent.session_id.is_empty(),

@@ -93,7 +93,7 @@ fn directory(path: &Path) -> Result<PathBuf> {
 
 /// Whether a session profile is for `provider`.
 fn profile_for(profile: &vendetta_protocol::Profile, provider: &ProviderId) -> bool {
-    profile.provider.as_str() == provider.as_str()
+    profile.provider == *provider
 }
 
 impl Wizard {
@@ -768,11 +768,10 @@ impl Router {
                     None => serde_json::to_value(vendetta_protocol::Profile {
                         name: "default".into(),
                         description: "Existing environment".into(),
-                        ..Default::default()
-                    })
-                    .map(|mut profile| {
-                        profile["provider"] = json!(wizard.provider.as_str());
-                        profile
+                        provider: wizard.provider.clone(),
+                        skills: None,
+                        tools: None,
+                        model: None,
                     }),
                 },
             )

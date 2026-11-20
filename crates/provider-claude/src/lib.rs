@@ -209,6 +209,14 @@ impl ProviderPlugin for Claude {
         }
     }
 
+    fn check_profile(&self, profile: &vendetta_protocol::Profile) -> Result<()> {
+        ensure!(
+            profile.skills.as_ref().is_none_or(Vec::is_empty),
+            "Claude skills support inheritance or [] (disable all skills and commands), not an allowlist"
+        );
+        Ok(())
+    }
+
     fn profile_arguments(
         &self,
         skills: Option<&[String]>,
@@ -771,15 +779,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn declared_profile_tools_are_those_a_profile_takes() {
-        let profile = |tools: &[&str]| vendetta_protocol::Profile {
+    fn profiles_inherit_or_disable_skills_but_never_list_them() {
+        let profile = |skills: Option<&[&str]>| vendetta_protocol::Profile {
             name: "p".into(),
-            provider: vendetta_protocol::SessionProvider::Claude,
-            tools: Some(owned(tools)),
-            ..Default::default()
+            description: String::new(),
+            provider: ProviderId::new("claude").unwrap(),
+            skills: skills.map(owned),
+            tools: Some(owned(PROFILE_TOOLS)),
+            model: None,
         };
-        assert!(profile(PROFILE_TOOLS).validate().is_ok());
-        assert!(profile(&["Bash(git *)"]).validate().is_err());
+        assert!(Claude.check_profile(&profile(None)).is_ok());
+        assert!(Claude.check_profile(&profile(Some(&[]))).is_ok());
+        assert!(Claude.check_profile(&profile(Some(&["review"]))).is_err());
     }
 
     #[test]

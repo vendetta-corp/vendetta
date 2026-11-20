@@ -223,7 +223,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [[master.sessions.profiles]]
 # name = "reader"
 # description = "Read and search without editing tools"
-# provider = "omp" # Omitted provider defaults to OMP, including older snapshots.
+# provider = "omp" # Required: a harness that takes session profiles.
 # skills = [] # Omitted inherits OMP skills; [] disables skills.
 # tools = ["read", "grep", "glob", "web_search"] # Omitted inherits; [] disables tools.
 # model = "provider/model" # Optional model from your OMP configuration.
