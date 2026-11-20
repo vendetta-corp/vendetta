@@ -165,9 +165,17 @@ fn shown(message: &Message) -> Vec<&str> {
 /// Fills what the server derives from the content: links, references
 /// (without their chats, which the hub knows), and match keys.
 pub fn derive(message: &mut Message) {
-    let sender = match message.from {
-        Sender::Agent => "agent",
-        Sender::Owner => "owner",
+    // A prompt someone else sent (another person of a shared chat, an agent,
+    // a schedule) is never one this chat sent: the same words from the owner
+    // must not hide it.
+    let sender = match (message.from, &message.origin) {
+        (Sender::Agent, _) => "agent".to_owned(),
+        (Sender::Owner, None) => "owner".to_owned(),
+        (Sender::Owner, Some(origin)) => format!(
+            "owner\n{}\n{}",
+            serde_json::to_string(&origin.kind).unwrap_or_default(),
+            origin.name.as_deref().unwrap_or_default()
+        ),
     };
     let parts: Vec<String> = shown(message).into_iter().map(str::to_owned).collect();
     let text = parts.join("\n\n");
@@ -270,6 +278,24 @@ mod tests {
         let mut agent = message(Sender::Agent, Kind::Text, TextFormat::Plain, "hello there");
         crate::app_wire::derive(&mut agent);
         assert_ne!(agent.same, prompt.same);
+        // The same words from someone else, such as another person of a
+        // shared chat, never match the owner's own prompt, or another sender's.
+        let from = |kind, name: &str| {
+            let mut theirs = message(Sender::Owner, Kind::Text, TextFormat::Plain, "hello there");
+            theirs.origin = Some(Origin {
+                kind,
+                name: Some(name.into()),
+                topic: None,
+                via: None,
+            });
+            crate::app_wire::derive(&mut theirs);
+            theirs.same
+        };
+        let georgi = from(OriginKind::Person, "Georgi");
+        assert_ne!(georgi, prompt.same);
+        assert_ne!(georgi, from(OriginKind::Person, "Ana"));
+        assert_ne!(georgi, from(OriginKind::Agent, "Georgi"));
+        assert_eq!(georgi, from(OriginKind::Person, "Georgi"));
         // Thinking responses have content keys like any other.
         let split = responses("\u{2029}\u{FDD0}Hmm\u{2029}\n\n\u{2029}Second");
         progress.responses = split.responses;

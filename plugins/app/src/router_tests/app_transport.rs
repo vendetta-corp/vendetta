@@ -3622,3 +3622,47 @@ fn app_secret_cards_settle_when_the_request_ends_elsewhere() {
     router.tick().unwrap();
     assert_eq!(secret_cards(&hub).len(), 2);
 }
+
+#[test]
+fn a_shared_chat_shows_the_other_persons_prompt_even_in_the_same_words() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    // Ana (this person) says hi from her app; Georgi, who shares the chat, says hi too.
+    app_text(&hub, &topic, "hi");
+    router.tick().unwrap();
+    {
+        let mut h = harness.lock();
+        // Each prompt with the sharer's worker's line naming who sent it.
+        h.transcript_history = vec![
+            json!({"owner":true,"text":"Vendetta: from \"Ana\".\nhi","ts_ms":1_700_000_000_000_i64,"key":7}),
+            json!({"owner":false,"text":"Hello Ana","ts_ms":1_700_000_000_500_i64,"key":8}),
+            json!({"owner":true,"text":"Vendetta: from \"Georgi\".\nhi","ts_ms":1_700_000_001_000_i64,"key":9}),
+        ];
+        h.batches.insert(
+            Some("baseline".into()),
+            batch("next", &[("m1", "Hello Georgi")], false),
+        );
+    }
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    let owner: Vec<Value> = app_messages(&hub)
+        .into_iter()
+        .filter(|message| message["from"] == "owner")
+        .collect();
+    // Hers shows once, as she sent it; his as his, with his name.
+    assert_eq!(owner.len(), 2, "{owner:?}");
+    let (theirs, hers): (Vec<&Value>, Vec<&Value>) = owner
+        .iter()
+        .partition(|message| message.get("origin").is_some());
+    assert!(
+        hers[0]["text"] == "hi" && hers[0]["history"] != true,
+        "{owner:?}"
+    );
+    assert_eq!(theirs[0]["text"], "hi");
+    assert_eq!(
+        theirs[0]["origin"],
+        json!({"kind":"person","name":"Georgi"})
+    );
+}
