@@ -1,6 +1,6 @@
 // Captions over a video and suggestions on its subtitle cues, against the mock's subtitled video.
-import { type Page, expect, test } from "@playwright/test";
-import { online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { online, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

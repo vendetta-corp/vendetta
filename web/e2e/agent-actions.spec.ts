@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the connection, refresh, status, stop, interrupt, and delete.
-import { expect, test } from "@playwright/test";
-import { MOCK, open, row, online } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, row, online, test } from "./helpers";
 
 test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
   await page.addInitScript(() => {

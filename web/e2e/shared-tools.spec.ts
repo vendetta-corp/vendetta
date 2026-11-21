@@ -1,3 +1,4 @@
+import { test } from "./helpers";
 // The admin's tools picked one by one, against the mock's made-up ones
 // (mock/sharing.ts): People has a row per `people` contribution for each person
 // and the admin's own container projects, opening the plugin's page
@@ -5,7 +6,7 @@
 // switch per tool (`toggle_row`), Everyone as its action, and a reload asked
 // for a server (`ask`). Connections lists a person's rows read-only on their
 // own screen (mock/providers.ts). TOOLS_SHOTS names a folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const SHOTS = process.env.TOOLS_SHOTS;

@@ -1,8 +1,8 @@
 // The owner's videos and large files upload in pieces before their message, which then
 // shows them as Vendetta keeps them (docs/app-protocol.md "Uploads").
 import { readFileSync } from "node:fs";
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const clip = readFileSync(new URL("../mock/fixtures/clip.mp4", import.meta.url));
 /** Where screenshots go: E2E_SHOTS, else the test results. */

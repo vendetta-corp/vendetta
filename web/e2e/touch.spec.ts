@@ -1,6 +1,7 @@
+import { test } from "./helpers";
 // The web client on a phone's touch screen: swipe actions,
 // pull to refresh, the calendar's day swipe, dragging pins, and the overview's pages.
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

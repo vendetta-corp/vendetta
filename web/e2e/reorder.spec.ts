@@ -1,7 +1,7 @@
 // A chat that moves in the list glides to its new place, as on iOS: from where it
 // was, steadily, settling where it now is, whatever the motion setting.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, test } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 1000 } });
 

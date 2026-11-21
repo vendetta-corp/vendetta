@@ -1,8 +1,8 @@
 // The overview's dashboard against the mock: lanes and their counts, cards moving between lanes,
 // questions and approvals answered on their cards, filters and search, the keyboard, the bottom
 // strip, ended conversations, and a phone's pages.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, sentFrames, online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, sentFrames, online, test } from "./helpers";
 
 const SHOTS = process.env.SHOTS;
 

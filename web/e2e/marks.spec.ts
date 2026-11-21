@@ -1,8 +1,8 @@
 // Marks on an agent's photos: the editor, the send panel, the sent pictures,
 // the marked reply, and sends kept until accepted.
 import { mkdirSync } from "node:fs";
-import { type Page, expect, test } from "@playwright/test";
-import { online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { online, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** Where screenshots go, when asked for. */

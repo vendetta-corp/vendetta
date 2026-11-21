@@ -1,7 +1,7 @@
 // A running agent's model and effort from its Usage & Context: switched where its
 // provider takes that live, queued behind a running turn, refused with the reason.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 async function usage(page: Page, topic: string, title: string) {
   await open(page, `#/topic/${topic}`);

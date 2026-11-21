@@ -1,6 +1,9 @@
 // What the end-to-end specs split from app.spec.ts share: the mock's address, opening the app on fresh fixtures, and common locators.
 import { type Page, expect } from "@playwright/test";
 
+// Every spec takes `test` from here: with E2E_IMPACT=1 it records what each test ran (e2e/impact.ts).
+export { test } from "./impact";
+
 export const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
 /** Opens the app on fresh fixtures; `delays` holds the mock's replies to those requests, as "<type>.<action>" or "launch". */

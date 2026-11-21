@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: listening to replies and voice mode.
 import { inflateRawSync } from "node:zlib";
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 /** Counts the page's `narrate` requests and lists the narration frames it receives, in order. */
 function watchNarration(page: Page) {

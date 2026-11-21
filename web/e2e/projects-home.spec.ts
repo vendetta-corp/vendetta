@@ -1,5 +1,6 @@
+import { test } from "./helpers";
 // A container project with no agents is on home the moment it is ready, on a phone and a desktop.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

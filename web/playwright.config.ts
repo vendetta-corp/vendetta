@@ -14,7 +14,10 @@ const webkitPort = Number(process.env.E2E_WEBKIT_PORT) || 8796;
 const webkitContainer = process.env.E2E_WEBKIT !== "local";
 const projects = process.argv.flatMap((arg, i, all) =>
   arg === "--project" ? [all[i + 1]] : arg.startsWith("--project=") ? [arg.slice("--project=".length)] : []);
-const webkitRuns = webkitContainer && (projects.length === 0 || projects.includes("webkit"));
+// Named specs none of which WebKit runs need no WebKit server either.
+const WEBKIT_SPECS = /(centring|qa-ui|simple|advanced-new-project)\.spec\.ts/;
+const specs = process.argv.slice(2).filter((arg) => /\.spec\.ts(:\d+)*$/.test(arg));
+const webkitRuns = webkitContainer && (projects.length === 0 || projects.includes("webkit")) && (specs.length === 0 || specs.some((spec) => WEBKIT_SPECS.test(spec)));
 const version = JSON.parse(readFileSync(new URL("node_modules/playwright-core/package.json", import.meta.url), "utf8")).version;
 
 export default defineConfig({
@@ -47,7 +50,7 @@ export default defineConfig({
     // iOS Safari and Brave draw with WebKit, whose font metrics differ: layout checks run there too.
     {
       name: "webkit",
-      testMatch: /(centring|qa-ui|simple|advanced-new-project)\.spec\.ts/,
+      testMatch: WEBKIT_SPECS,
       use: {
         browserName: "webkit",
         permissions: [],
@@ -56,7 +59,8 @@ export default defineConfig({
     },
   ],
   webServer: [
-    { command: `bun mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },
+    // E2E_IMPACT=1 records what each test ran (e2e/impact.ts); the mock notes its functions as they run.
+    { command: `bun ${process.env.E2E_IMPACT ? "--preload ./mock/impact.ts " : ""}mock/server.ts --port ${mock}`, port: mock, reuseExistingServer: false, env: { MOCK_QUIET: "1" } },
     // vite as the server process itself, so stopping the server stops vite.
     { command: `node node_modules/.bin/vite --port ${web} --strictPort`, port: web, reuseExistingServer: false, env: { VENDETTA_APP: `ws://127.0.0.1:${mock}` } },
     // Stopped by SIGTERM, on which it removes its container; a first pull takes minutes.

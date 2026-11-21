@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the overview, starting and resuming, history, renames, and pictures.
-import { expect, test } from "@playwright/test";
-import { MOCK, open, row } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, row, test } from "./helpers";
 
 test("shows the overview at home and opens what it lists", async ({ page }) => {
   await open(page);

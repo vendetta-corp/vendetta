@@ -1,5 +1,6 @@
+import { test } from "./helpers";
 // Pasting photos and files into a chat attaches them as picking them does.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

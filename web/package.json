@@ -10,7 +10,8 @@
     "build": "sh scripts/kit.sh && tsc -p . && vite build",
     "check": "sh scripts/kit.sh && tsc -p .",
     "test": "sh scripts/kit.sh && vitest run",
-    "e2e": "sh scripts/kit.sh && bun scripts/e2e.ts"
+    "e2e": "sh scripts/kit.sh && bun scripts/e2e.ts",
+    "e2e:impact": "sh scripts/kit.sh && E2E_IMPACT=1 bun scripts/e2e.ts"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.0",

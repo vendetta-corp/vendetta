@@ -1,8 +1,8 @@
 // A new agent's chat opens as soon as Create replies, and shows its start until the agent
 // is ready, played by the mock from fixtures/kit/fast_create.json: each phase, Retry, the
 // composer queuing meanwhile, leaving and coming back, and Delete while it starts.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, agentsSent, newChatScreen, open, projectGroup, sentFrames, startNewChat } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, agentsSent, newChatScreen, open, projectGroup, sentFrames, startNewChat, test } from "./helpers";
 
 /** With `START_SHOTS=DIR`, keeps a picture for review. */
 async function shot(page: Page, name: string) {

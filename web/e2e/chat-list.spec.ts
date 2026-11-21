@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
-import { expect, test } from "@playwright/test";
-import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat, online } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat, online, test } from "./helpers";
 
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");

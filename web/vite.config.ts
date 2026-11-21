@@ -49,6 +49,8 @@ export default defineConfig({
   cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
   server: {
     port: 5180,
+    // Recording what each end-to-end test ran (e2e/impact.ts) counts a module once its own code runs; Fast Refresh's registration would run in every one.
+    ...(process.env.E2E_IMPACT ? { hmr: false } : {}),
     // Media streams on the same port as the socket, as the plugin serves it.
     proxy: { "/v1": { target: backend, ws: true }, "/media": { target: backend.replace(/^ws/, "http") } },
   },

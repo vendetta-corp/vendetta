@@ -1,7 +1,7 @@
 // A project's Color from the chat list's project menu and the project page, at phone width:
 // any project, one with no live agent too, and everything in its colour follows at once.
-import { type Page, expect, test } from "@playwright/test";
-import { agentsSent, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { agentsSent, open, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

@@ -1,6 +1,6 @@
 // The composer's photos: draft attachments kept on the device, @Photo N references, and editing a photo before it goes.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, sentFrames } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, sentFrames, test } from "./helpers";
 
 const library = (page: Page) => page.locator("input[type=file][accept='image/*,video/*']:not([capture])");
 const files = (page: Page) => page.locator("input[type=file]:not([accept])");

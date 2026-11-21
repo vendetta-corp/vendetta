@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the projects view and audio files.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, projectGroup, titled, launched, projectRow } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, projectGroup, titled, launched, projectRow, test } from "./helpers";
 
 const countsOf = (scope: ReturnType<Page["locator"]>) => scope.locator(".state-counts").first();
 

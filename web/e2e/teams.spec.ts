@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: managers and their teams.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online, test } from "./helpers";
 
 test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
   await open(page);

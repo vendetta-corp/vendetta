@@ -1,7 +1,7 @@
 // The project page fits a phone from 320 to 430 pixels wide: nothing on it runs past the right edge,
 // its vendetta.toml card (Trust or Untrust, Approve) and its shortcuts included.
-import { expect, test } from "@playwright/test";
-import { open } from "./helpers";
+import { expect } from "@playwright/test";
+import { open, test } from "./helpers";
 
 for (const width of [320, 375, 430]) {
   for (const project of ["billing", "vendetta"]) {

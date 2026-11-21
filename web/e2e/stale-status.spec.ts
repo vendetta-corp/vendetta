@@ -1,7 +1,7 @@
 // An agent whose status went unreported (its native bridge stopped) says for how
 // long, quietly, on its row and in its chat's header.
-import { expect, test } from "@playwright/test";
-import { open, row } from "./helpers";
+import { expect } from "@playwright/test";
+import { open, row, test } from "./helpers";
 
 test("a stale status says for how long on the row and in the header", async ({ page }) => {
   await open(page, "#/topic/t15");

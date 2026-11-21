@@ -1,8 +1,8 @@
 // Permission dialogs as approval cards against the mock: Release notes' run of three, the tool,
 // title, folded command and edit, the provider's reason, and Allow once answering in place.
 // APPROVAL_SHOTS names a folder for pictures.
-import { expect, test } from "@playwright/test";
-import { open, row, sentFrames } from "./helpers";
+import { expect } from "@playwright/test";
+import { open, row, sentFrames, test } from "./helpers";
 
 const SHOTS = process.env.APPROVAL_SHOTS;
 

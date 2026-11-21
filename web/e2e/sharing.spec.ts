@@ -1,8 +1,9 @@
+import { test } from "./helpers";
 // People, container projects, and shares against the mock's sharing world
 // (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
 // "recipes", Boris is unreachable;
 // groceries is shared out to Ana. Only whole projects are shared, in full.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** A folder for the People screen's pictures, when set. */

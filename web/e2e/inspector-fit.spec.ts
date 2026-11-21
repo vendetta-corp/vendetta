@@ -1,7 +1,7 @@
 // The chat's inspector fits its column at every desktop width it shows at: a long
 // name ellipsized, its buttons and the status panel's within it, nothing past its edge.
-import { expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 for (const width of [1280, 1440, 1600, 1920, 2200]) {
   test(`the inspector fits at ${width} pixels`, async ({ page }) => {
