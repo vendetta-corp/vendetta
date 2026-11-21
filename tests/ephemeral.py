@@ -131,9 +131,9 @@ def main():
                                           and found)(listed()), 'The fixture conversations were not listed')
                 for name, value in conversation.items():
                     assert shown[value]['ephemeral'] is False, (name, shown[value])
-                    assert 'deletes_ms' not in shown[value], (name, shown[value])
+                # Nothing dated while off: tests/auto_delete.py.
                 assert rpc.call('launch_options')['ephemeral_after_ms'] == MINUTE
-                print('PASS listings carry ephemeral, launch_options its time, and nothing is dated while off')
+                print('PASS listings carry ephemeral, and launch_options its time')
 
                 assert 'Unknown agent' in rpc.call('ephemeral_agents', {
                     'agents': [key('conversation', 'omp', 'nobody')], 'ephemeral': True}, error=True)
