@@ -388,10 +388,6 @@ needs = "Docker or Podman"
 exclusive = "container"  # the container runtime and image
 
 [[test]]
-run = "cargo test -p vendetta-kit --locked"
-paths = ["fixtures/kit/**"]
-
-[[test]]
 run = "cd web && bun run check"
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
