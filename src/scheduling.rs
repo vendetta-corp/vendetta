@@ -906,7 +906,7 @@ fn request_at(
                                 session_id.is_none(),
                                 "Provider is required for an existing conversation"
                             );
-                            crate::agents::harnesses::default_provider().to_string()
+                            crate::agents::harnesses::default_provider()?.to_string()
                         }
                     };
                     let existing = state.records.iter().position(|r| r.schedule.id == id);

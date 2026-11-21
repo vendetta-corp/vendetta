@@ -67,7 +67,7 @@ fn screen(control: &mut Control, name: &str, arguments: Value) -> Result<Value> 
 /// What creating an agent offers: providers, models, and efforts.
 fn launch_options(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    let mut options = crate::agents::harnesses::options();
+    let mut options = crate::agents::harnesses::options()?;
     options["master_start"] = json!(crate::agents::master_start::startable());
     options["terminal"] = json!(crate::agents::terminal::configured());
     options["host"] = json!(crate::agents::terminal::default_host());

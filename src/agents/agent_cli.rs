@@ -679,12 +679,20 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                     ("ephemeral", json!(ephemeral.then_some(true))),
                     (
                         "team",
-                        json!((team_model.is_some() || team_effort.is_some()).then(|| {
-                            let provider = provider.clone().unwrap_or_else(|| {
-                                crate::agents::harnesses::default_provider().to_string()
-                            });
-                            json!({provider: {"model": team_model, "effort": team_effort}})
-                        })),
+                        json!(
+                            (team_model.is_some() || team_effort.is_some())
+                                .then(|| -> Result<Value> {
+                                    let provider = match provider.clone() {
+                                        Some(provider) => provider,
+                                        None => {
+                                            crate::agents::harnesses::default_provider()?
+                                                .to_string()
+                                        }
+                                    };
+                                    Ok(json!({provider: {"model": team_model, "effort": team_effort}}))
+                                })
+                                .transpose()?
+                        ),
                     ),
                 ]),
             )
@@ -701,8 +709,10 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             let team = client.request(&Team {
                 manager: manager.clone(),
             })?;
-            let provider = provider
-                .unwrap_or_else(|| crate::agents::harnesses::default_provider().to_string());
+            let provider = match provider {
+                Some(provider) => provider,
+                None => crate::agents::harnesses::default_provider()?.to_string(),
+            };
             let current = &team["choices"][&provider];
             if model.is_none() && effort.is_none() {
                 return Ok(json!({

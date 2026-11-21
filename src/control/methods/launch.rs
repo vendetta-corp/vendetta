@@ -95,12 +95,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
     crate::people::person::refuse_host("an agent")?;
     crate::people::machines::refuse_clone(&args.cwd)?;
-    let provider = args.provider.take().unwrap_or_else(|| {
-        args.session_profile.as_ref().map_or_else(
-            || crate::agents::harnesses::default_provider().to_string(),
-            |profile| profile.provider.as_str().to_owned(),
-        )
-    });
+    let provider = match (args.provider.take(), args.session_profile.as_ref()) {
+        (Some(provider), _) => provider,
+        (None, Some(profile)) => profile.provider.as_str().to_owned(),
+        (None, None) => crate::agents::harnesses::default_provider()?.to_string(),
+    };
     // A harness whose plugin is starting is waited for, as its launch is.
     if crate::agents::harness::registry::get(&provider).is_none() {
         let _ = crate::agents::harness_link::held(&provider);

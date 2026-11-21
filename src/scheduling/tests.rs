@@ -475,7 +475,9 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
         .unwrap();
     assert_eq!(
         fresh.schedule.provider,
-        crate::agents::harnesses::default_provider().as_str()
+        crate::agents::harnesses::default_provider()
+            .unwrap()
+            .as_str()
     );
     let before = fs::read(paths.dir.join("state.json")).unwrap();
     assert!(request_at(&paths, &socket, add("resume", Some("conversation")), None).is_err());
