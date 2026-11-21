@@ -554,11 +554,20 @@ fn known_harness(schedule: &Schedule) -> Result<()> {
 /// harnesses, which come and go with their plugins: its run fails.
 fn validate_new(schedule: &Schedule) -> Result<()> {
     validate(schedule)?;
-    let capabilities = crate::agents::providers::capabilities(&schedule.provider);
-    ensure!(
-        schedule.session_id.is_some() || capabilities.launchable,
-        "This provider supports scheduling only against an exact live conversation"
-    );
+    let launchable = || {
+        let capabilities = crate::agents::providers::capabilities(&schedule.provider);
+        ensure!(
+            schedule.session_id.is_some() || capabilities.launchable,
+            "This provider supports scheduling only against an exact live conversation"
+        );
+        Ok(capabilities)
+    };
+    // In the worker, a harness plugin that is starting has not declared yet.
+    let capabilities = if crate::people::capabilities::in_worker() {
+        crate::agents::harness_link::while_starting(&schedule.provider, launchable)?
+    } else {
+        launchable()?
+    };
     ensure!(
         !schedule.reuse || capabilities.transcripts,
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
