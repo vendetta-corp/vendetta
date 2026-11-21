@@ -1,7 +1,7 @@
 // The specs' `test`. With E2E_IMPACT=1 it records, for each test, which source files its Chrome
 // pages loaded and which of their functions ran (V8 coverage), and which mock functions answered it
 // (mock/impact.ts), into E2E_IMPACT_DIR; scripts/impact.ts folds them into e2e/impact.jsonl.
-import { test as base, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { test as base, type Browser, type BrowserContext, type CDPSession, type Page } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
 
 const ON = !!process.env.E2E_IMPACT;
@@ -28,32 +28,59 @@ function repoPath(url: string): string | null {
 /** file -> the 1-based lines, in the source as committed, where each function that ran begins (0: the module loaded). */
 type Ran = Record<string, number[]>;
 
+type Fn = { ranges: { startOffset: number; count: number }[] };
+type Script = { url: string; functions: Fn[] };
+
+// What the dev server sent for each module, to read its source map: the same bytes for the same URL.
+const sent = new Map<string, Promise<string>>();
+const sourceOf = (url: string) => {
+  if (!sent.has(url)) sent.set(url, fetch(url).then((r) => r.text()).catch(() => ""));
+  return sent.get(url)!;
+};
+
 class Tracker {
   ran: Record<string, Set<number>> = {};
-  pages = new Set<Page>();
+  pages = new Map<Page, CDPSession>();
 
+  /** Function call counts alone (`detailed: false`): block coverage would slow every page down by a third. */
   async watch(page: Page) {
     if (this.pages.has(page)) return;
-    this.pages.add(page);
-    await page.coverage.startJSCoverage({ resetOnNavigation: false });
+    const session = await page.context().newCDPSession(page);
+    this.pages.set(page, session);
+    await session.send("Profiler.enable");
+    await session.send("Profiler.startPreciseCoverage", { callCount: true, detailed: false });
+    // A navigation drops the old document's scripts: what they ran is taken first.
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) void this.collect(session).catch(() => {});
+    });
+  }
+
+  /** Takes the counts so far, which resets them. */
+  async collect(session: CDPSession) {
+    const { result } = (await session.send("Profiler.takePreciseCoverage")) as unknown as { result: Script[] };
+    for (const script of result) {
+      const file = repoPath(script.url);
+      if (!file) continue;
+      const lines = (this.ran[file] ??= new Set([0]));
+      // The first function is the module's own body, run on load.
+      const ran = script.functions.filter((fn, i) => i > 0 && fn.ranges[0]?.count > 0);
+      if (!ran.length) continue;
+      const map = lineMap(await sourceOf(script.url));
+      for (const fn of ran) {
+        const line = map(fn.ranges[0].startOffset);
+        if (line) lines.add(line);
+      }
+    }
   }
 
   async take(page: Page) {
-    if (!this.pages.delete(page) || page.isClosed()) return;
+    const session = this.pages.get(page);
+    if (!session) return;
+    this.pages.delete(page);
+    if (page.isClosed()) return;
     try {
-      for (const entry of await page.coverage.stopJSCoverage()) {
-        const file = repoPath(entry.url);
-        if (!file) continue;
-        const lines = (this.ran[file] ??= new Set([0]));
-        const source = entry.source ?? "";
-        const map = lineMap(source);
-        // The first function is the module's own body, run on load.
-        entry.functions.forEach((fn, i) => {
-          if (i === 0 || !(fn.ranges[0]?.count > 0)) return;
-          const line = map(fn.ranges[0].startOffset);
-          if (line) lines.add(line);
-        });
-      }
+      await this.collect(session);
+      await session.detach();
     } catch {
       // A page the test closed or crashed: what it had is lost, and the spec's other tests still count.
     }
@@ -192,7 +219,7 @@ export const test = base.extend<{ impact: Tracker | null }, { impactWorker: Work
       const unhook = browserName === "chromium" ? hookBrowser(browser, tracker) : () => {};
       await use(tracker);
       unhook();
-      for (const page of [...tracker.pages]) await tracker.take(page);
+      for (const page of [...tracker.pages.keys()]) await tracker.take(page);
       const spec = testInfo.file.slice(testInfo.file.lastIndexOf("/e2e/") + 1);
       writeFileSync(`${name}.json`, JSON.stringify({
         spec, title: testInfo.titlePath.slice(1).join(" › "), project: testInfo.project.name,
