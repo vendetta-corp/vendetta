@@ -146,7 +146,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
         ref={ref}
         className={cx("page-frame", full && "page-frame--full")}
         title={title}
-        sandbox="allow-scripts allow-modals"
+        sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
         referrerPolicy="no-referrer"
         srcDoc={srcDoc}
         style={{ height: full ? undefined : Math.min(height ?? 360, 520), visibility: height === undefined ? "hidden" : undefined, colorScheme: mode }}

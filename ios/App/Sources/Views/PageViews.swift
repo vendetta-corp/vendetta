@@ -493,6 +493,14 @@ struct PageWebView: UIViewRepresentable {
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
             decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
         ) {
+            // A link the owner taps opens outside the page, in Safari or the app it names;
+            // the page itself never navigates away.
+            if action.navigationType == .linkActivated, let url = action.request.url,
+               ["http", "https", "mailto", "tel"].contains(url.scheme?.lowercased() ?? "") {
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
             let local = action.request.url.map { $0.scheme == "about" || $0.scheme == "data" } ?? true
             decisionHandler(local || action.navigationType == .other ? .allow : .cancel)
         }
