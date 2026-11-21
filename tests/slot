@@ -19,6 +19,24 @@
 # on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT
 # unless they are set.
 set -u
+# Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
+# the agents and the desktop beside it, so a machine full of tests stays responsive and a
+# runaway test meets the slice's memory cap instead of the agents. VENDETTA_SLICE=0 runs bare.
+if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
+  && systemctl --user show-environment >/dev/null 2>&1; then
+  unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/vendetta_tests.slice
+  want="[Slice]
+CPUWeight=25
+IOWeight=25
+MemoryHigh=70%
+MemoryMax=80%"
+  if [ "$(cat "$unit" 2>/dev/null)" != "$want" ]; then
+    mkdir -p "${unit%/*}" && printf '%s\n' "$want" > "$unit" && systemctl --user daemon-reload
+  fi
+  VENDETTA_IN_SLICE=1 exec systemd-run --user --scope --quiet --collect --slice=vendetta_tests.slice \
+    --setenv=VENDETTA_IN_SLICE=1 "$0" "$@"
+fi
+export VENDETTA_IN_SLICE=1
 # cargo shares compiled dependencies between checkouts through sccache when it is installed.
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
@@ -67,6 +85,14 @@ if [ "${1:-}" = "--integration" ]; then
     flock 8
   fi
   flock "$dir/integration-gate" true
+  # Timing tests fail on a machine past its cores, so a new one waits (up to 5 min) while the
+  # load average is above VENDETTA_MAX_LOAD (the core count).
+  max=${VENDETTA_MAX_LOAD:-$(nproc)}
+  for _ in $(seq 150); do
+    read -r load _ < /proc/loadavg
+    [ "${load%.*}" -lt "$max" ] && break
+    sleep 2
+  done
   exec 9>"$dir/integration"
   flock -s 9
   while :; do
