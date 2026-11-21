@@ -33,6 +33,8 @@ from fixtures.waiting import free_port
 from fixtures import build  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+# Past the 10 s write timeout the app's listener sets before a media response takes over.
+PAUSE = 12
 
 
 def noise_png(side):
@@ -101,13 +103,13 @@ def read_response(sock, take=None):
     status = int(lines[0].split()[1])
     headers = {k.lower(): v.strip() for k, v in (line.split(':', 1) for line in lines[1:] if ':' in line)}
     length = int(headers.get('content-length', 0)) if take is None else take
-    body = b''
+    body = bytearray()
     while len(body) < length:
         data = sock.recv(min(65536, length - len(body)))
         if not data:
             break
         body += data
-    return status, headers, body
+    return status, headers, bytes(body)
 
 
 def get(address, url, headers=None, timeout=60):
@@ -172,22 +174,26 @@ def main():
             size = len(photo)
 
             # A player paused mid-stream: it stops reading for longer than a
-            # write waits, then reads on. The response waits for it.
+            # write waits, the connection's 10 s included, then reads on. The
+            # response waits for it.
             sock = socket.create_connection(('127.0.0.1', port))
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16 * 1024)
             sock.settimeout(60)
             sock.sendall(f'GET {url} HTTP/1.1\r\nHost: x\r\nRange: bytes=0-\r\n\r\n'.encode())
             status, headers, first = read_response(sock, take=512 * 1024)
             assert status == 206 and headers['content-range'] == f'bytes 0-{size - 1}/{size}', headers
-            time.sleep(25)
-            rest = b''
+            time.sleep(PAUSE)
+            # Read on with room again: a window smaller than loopback's segment
+            # would leave the rest to the sender's backed-off zero-window probes.
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+            rest = bytearray()
             while len(first) + len(rest) < size:
                 data = sock.recv(65536)
                 assert data, f'the paused stream was cut after {len(first) + len(rest)} of {size} bytes'
                 rest += data
             sock.close()
             assert first + rest == photo
-            print('PASS a player paused for 25 s mid-stream gets the rest of its response')
+            print(f'PASS a player paused for {PAUSE} s mid-stream gets the rest of its response')
 
             # A slow link that drops: each cut download resumes by range from
             # what it has, to the exact bytes.
