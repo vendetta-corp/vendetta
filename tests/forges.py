@@ -8,7 +8,7 @@ from an account file in owned state.
 A tmux session sits in a git folder whose remote names the GitLab repo, so its
 items carry that project; the Forgejo repo comes from `repos`. Checks: every
 forge's items appear on page `forges`; each request carries the token and the
-User-Agent; a Refresh past 30 s asks each list with its ETag and reuses the
+User-Agent; a Refresh past the minimum refresh asks each list with its ETag and reuses the
 items on 304; a 429 shows a notice, keeps the items, and is not asked again
 while it backs off; an item page's buttons carry its draft, project, and
 link; an item page shows its description and latest comments, read when
@@ -349,7 +349,10 @@ git = "http://127.0.0.1:{cls.port}"
     DETAIL = (f'{HOST}/ana/web:pull:6', [], [('bo', 'Try:\nmake')])
 
 
+# Read in this order each pass.
 FORGES = [Forgejo, Gitlab, Github]
+# Seconds a Refresh skips a repo read this recently: 30 for the owner.
+MIN_REFRESH = 3
 
 
 def main():
@@ -375,7 +378,9 @@ def main():
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
         env.update(XDG_STATE_HOME=str(stateroot), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
-                   FORGES_TEST_FORGEJO=Forgejo.TOKEN, FORGES_TEST_GITLAB=Gitlab.TOKEN, **quiet)
+                   FORGES_TEST_FORGEJO=Forgejo.TOKEN, FORGES_TEST_GITLAB=Gitlab.TOKEN,
+                   VENDETTA_TEST_FORGE_MIN_REFRESH_MS=str(MIN_REFRESH * 1000),
+                   VENDETTA_TEST_FORGE_SAVE_EVERY_MS='1000', **quiet)
         # The connected github plugin's git plumbing writes an include here.
         env['GIT_CONFIG_GLOBAL'] = str(root / 'gitconfig')
         log = root / 'worker.log'
@@ -489,8 +494,8 @@ def check(control, log):
         assert said == comments, (key, said)
     print('PASS item pages show the description and the latest comments, read when opened')
 
-    # Refresh reads a repo again only 30 s after its last read.
-    time.sleep(max(0.0, 32 - (time.monotonic() - first_read)))
+    # Refresh reads a repo again only past the minimum refresh since its last read.
+    time.sleep(max(0.0, MIN_REFRESH + 0.5 - (time.monotonic() - first_read)))
     before = {forge.KIND: len(forge.seen) for forge in FORGES}
     Gitlab.limited.set()
     refresh(control)
@@ -517,10 +522,11 @@ def check(control, log):
     shown = wait(noticed, lambda: f'No rate-limit notice: {page(control)["nodes"].get("notices")}')
     rows = {key[len('item:'):] for key in shown['nodes'] if key.startswith('item:')}
     assert set(keys) <= rows, 'a 429 dropped items'
-    count = len(Gitlab.lists())
-    time.sleep(32)
+    count, after = len(Gitlab.lists()), len(Github.seen)
+    time.sleep(MIN_REFRESH + 0.5)
     refresh(control)
-    time.sleep(4)
+    # GitHub is read after GitLab in the same pass.
+    wait(lambda: Github.lists(after), 'GitHub not read again past the minimum refresh')
     assert len(Gitlab.lists()) == count, Gitlab.lists(count)
     print('PASS a 429 shows a notice, keeps the items, and backs off')
 
@@ -530,7 +536,11 @@ def descendants(pid):
     found, queue = [], [pid]
     while queue:
         parent = queue.pop()
-        for task in Path(f'/proc/{parent}/task').iterdir():
+        try:
+            tasks = list(Path(f'/proc/{parent}/task').iterdir())
+        except OSError:
+            continue  # It exited since its parent named it.
+        for task in tasks:
             with contextlib.suppress(OSError):
                 children = [int(c) for c in (task / 'children').read_text().split()]
                 found += children
@@ -560,7 +570,7 @@ def statuses(shown):
 def restart_from_cache(control, worker, stateroot, log):
     keys = {key for forge in FORGES for key in forge.KEYS}
     cache = stateroot / 'vendetta' / 'forges' / 'cache.json'
-    # Written within 30 s of a change; the last reads were longer ago.
+    # Written within a second of a change in a test (30 s for the owner).
     wait(lambda: cache.exists(), 'No cache on disk', timeout=40)
     assert cache.stat().st_mode & 0o777 == 0o600, oct(cache.stat().st_mode)
     text = cache.read_text()

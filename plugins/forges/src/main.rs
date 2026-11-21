@@ -659,7 +659,7 @@ fn run() -> Result<()> {
             .name("forges-cache".into())
             .spawn(move || {
                 loop {
-                    thread::sleep(cache::SAVE_EVERY);
+                    thread::sleep(cache::save_every());
                     save(&state, &path);
                 }
             })?;
