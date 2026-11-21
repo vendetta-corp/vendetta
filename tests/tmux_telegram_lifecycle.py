@@ -44,7 +44,7 @@ from fixtures import omp_extension  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_lifecycle_smoke'
 # The plugin's album quiet window here (2 s in the product).
-ALBUM_QUIET = 5
+ALBUM_QUIET = 3
 MASTER_TEST = 'lifecycle_smoke::telegram_owned_master_reset_smoke'
 WIZARD_TEST = 'lifecycle_smoke::telegram_owned_session_wizard_smoke'
 PROMPT = 'Resume this exact stopped conversation. Literal #{pane_id}; once.'
