@@ -12,7 +12,8 @@
 # a time can hold: the real desktop (Hyprland panels, Kitty, PipeWire), a fixed port, the
 # container image and runtime, or timing it measures, which other tests' load would skew. Holders
 # of the `integration` lock shared are the parallel tests; exclusive ones hold it alone, as every
-# integration test did before slots.
+# integration test did before slots. `exclusive = "NAME"` (container, desktop) is exclusive only
+# among checks naming the same resource: tests/slot --integration --exclusive=NAME.
 #
 # iOS simulator/Swift has its own lock; web e2e runs up to VENDETTA_WEB_SLOTS (2) at once, each
 # on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT
@@ -27,11 +28,11 @@ dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 if [ "${1:-}" = "--integration" ]; then
   shift
-  exclusive=0
-  if [ "${1:-}" = "--exclusive" ]; then
-    exclusive=1
-    shift
-  fi
+  exclusive=0 resource=
+  case "${1:-}" in
+    --exclusive) exclusive=1; shift ;;
+    --exclusive=*) resource=${1#--exclusive=}; shift ;;
+  esac
   case "$*" in
     *isim*|*swift*|*xcodebuild*) lock=ios ;;
     *e2e*|*playwright*|*"bun run"*) lock=web ;;
@@ -59,6 +60,12 @@ if [ "${1:-}" = "--integration" ]; then
   fi
   # A parallel test: past the gate, the integration lock shared, then a counted slot.
   n=${VENDETTA_INTEGRATION_SLOTS:-6}
+  if [ -n "$resource" ]; then
+    # Exclusive to a resource (the container runtime, the desktop): one such check at a time,
+    # while other integration tests go on. It waits for the resource before taking a slot.
+    exec 8>"$dir/resource-$resource"
+    flock 8
+  fi
   flock "$dir/integration-gate" true
   exec 9>"$dir/integration"
   flock -s 9
