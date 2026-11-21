@@ -169,6 +169,35 @@ impl Plugin for Omp {
             _ => None,
         }
     }
+    /// Its print mode with no session, tools, extensions, skills, or rules,
+    /// which keeps a headless answer quick and private.
+    fn complete_command(
+        &self,
+        request: &vendetta_harness::wire::CompleteRequest,
+    ) -> Result<vendetta_harness::wire::CompleteCommand> {
+        let mut argv: Vec<String> = [
+            "omp",
+            "-p",
+            "--no-session",
+            "--no-tools",
+            "--no-extensions",
+            "--no-skills",
+            "--no-rules",
+        ]
+        .map(str::to_owned)
+        .into();
+        if let Some(model) = &request.model {
+            argv.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &request.effort {
+            argv.push(format!("--thinking={effort}"));
+        }
+        Ok(vendetta_harness::wire::CompleteCommand {
+            argv,
+            env: Vec::new(),
+            stdin: Some(request.prompt.clone()),
+        })
+    }
     fn commands(
         &self,
         reported: Option<Vec<Reported>>,

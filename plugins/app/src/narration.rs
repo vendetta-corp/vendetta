@@ -54,45 +54,24 @@ pub(crate) trait Reading {
 /// The most audio one piece may return.
 const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Extra environment for a rewrite command.
-pub(crate) type Environment = Vec<(&'static str, &'static str)>;
-
-/// Which model rewrites replies for listening: a preset for a provider CLI,
-/// or a command that reads the instructions and reply on stdin and prints the
-/// rewritten text.
+/// Which model rewrites replies for listening: a harness that answers one
+/// prompt headless (`completes`), or a command that reads the instructions
+/// and reply on stdin and prints the rewritten text.
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RewriteSettings {
+    /// The harness whose command rewrites, by id; the worker's default
+    /// harness when neither it nor `command` is set.
     #[serde(default)]
-    pub provider: Option<RewriteProvider>,
+    pub provider: Option<String>,
     pub model: Option<String>,
-    /// Reasoning effort for the presets; rewriting needs little.
+    /// Reasoning effort for a harness; rewriting needs little.
     #[serde(default = "default_effort")]
     pub effort: String,
     #[serde(default)]
     pub command: Vec<String>,
     #[serde(default = "default_rewrite_timeout")]
     pub timeout_seconds: u64,
-}
-
-/// A harness whose CLI has a rewrite preset here; one runs only while the
-/// worker lists that harness as one that `completes`.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum RewriteProvider {
-    Claude,
-    Codex,
-    Omp,
-}
-
-impl RewriteProvider {
-    fn id(self) -> &'static str {
-        match self {
-            Self::Claude => "claude",
-            Self::Codex => "codex",
-            Self::Omp => "omp",
-        }
-    }
 }
 
 fn default_effort() -> String {
@@ -103,96 +82,27 @@ fn default_rewrite_timeout() -> u64 {
     30
 }
 
-impl RewriteSettings {
-    /// The command line, without loading the user's hooks, plugins, MCP
-    /// servers, rules, or sessions, which keeps each run quick and private.
-    pub(crate) fn argv(&self) -> Result<(Vec<String>, Environment)> {
-        let model = |flag: &str, args: &mut Vec<String>| {
-            if let Some(model) = &self.model {
-                args.extend([flag.to_owned(), model.clone()]);
-            }
-        };
-        let strings = |items: &[&str]| {
-            items
-                .iter()
-                .map(|item| (*item).to_owned())
-                .collect::<Vec<_>>()
-        };
-        match (self.provider, self.command.is_empty()) {
-            (Some(RewriteProvider::Claude), true) => {
-                let mut args = strings(&[
-                    "claude",
-                    "-p",
-                    "--no-session-persistence",
-                    "--tools",
-                    "",
-                    "--setting-sources",
-                    "",
-                    "--strict-mcp-config",
-                    "--disable-slash-commands",
-                    // Streamed, so reading starts with the first sentence.
-                    "--output-format",
-                    "stream-json",
-                    "--verbose",
-                    "--include-partial-messages",
-                ]);
-                model("--model", &mut args);
-                args.extend(["--effort".into(), self.effort.clone()]);
-                Ok((
-                    args,
-                    vec![("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")],
-                ))
-            }
-            (Some(RewriteProvider::Codex), true) => {
-                let mut args = strings(&[
-                    "codex",
-                    "exec",
-                    "--ephemeral",
-                    "--ignore-user-config",
-                    "--ignore-rules",
-                    "--skip-git-repo-check",
-                    "--sandbox",
-                    "read-only",
-                    "-c",
-                ]);
-                args.push(format!("model_reasoning_effort=\"{}\"", self.effort));
-                model("-m", &mut args);
-                args.push("-".into());
-                Ok((args, Vec::new()))
-            }
-            (Some(RewriteProvider::Omp), true) => {
-                let mut args = strings(&[
-                    "omp",
-                    "-p",
-                    "--no-session",
-                    "--no-tools",
-                    "--no-extensions",
-                    "--no-skills",
-                    "--no-rules",
-                ]);
-                model("--model", &mut args);
-                args.push(format!("--thinking={}", self.effort));
-                Ok((args, Vec::new()))
-            }
-            (None, false) => Ok((self.command.clone(), Vec::new())),
-            _ => bail!("Set either a rewrite provider or a rewrite command"),
-        }
-    }
-
-    /// The Claude preset prints stream-json events; the others print plain text.
-    fn events(&self) -> bool {
-        self.provider == Some(RewriteProvider::Claude) && self.command.is_empty()
-    }
-}
-
 /// Instructions for the rewriting model; the reply follows.
 const REWRITE_PROMPT: &str = "Rewrite the reply below so it sounds natural when read aloud by a text-to-speech voice. Keep every fact, decision, and question the listener needs, and numbers that matter, such as counts, versions, and times. Leave out markdown, tables, code, links, file names and paths, line numbers, commit hashes, and other identifiers; where one matters, describe it briefly in plain words. Never say that something was left out, or why, and never mention the reply itself, reading aloud, or where a link is. Use short spoken sentences. Do not greet, comment, or add anything that is not in the reply. Answer with the rewritten text only.\n\nReply:\n";
 
 pub(crate) fn validate_rewrite(rewrite: &RewriteSettings) -> Result<()> {
-    let (argv, _) = rewrite.argv()?;
     ensure!(
-        argv.first().is_some_and(|program| !program.is_empty())
-            && argv.iter().all(|argument| !argument.contains('\0')),
+        rewrite.provider.is_none() || rewrite.command.is_empty(),
+        "Set either a rewrite provider or a rewrite command"
+    );
+    if let Some(provider) = &rewrite.provider {
+        ensure!(
+            vendetta_protocol::ProviderId::valid(provider),
+            "Invalid rewrite provider {provider:?}"
+        );
+    }
+    ensure!(
+        rewrite.command.is_empty()
+            || (!rewrite.command[0].is_empty()
+                && rewrite
+                    .command
+                    .iter()
+                    .all(|argument| !argument.contains('\0'))),
         "Invalid rewrite command"
     );
     ensure!(
@@ -235,57 +145,113 @@ pub(crate) fn without_links(text: &str) -> String {
     out
 }
 
+/// What rewrites a reply: a configured command, or the command a harness
+/// gives for each one through the worker.
+enum Rewriter {
+    Command(Vec<String>),
+    Harness {
+        control: PathBuf,
+        id: String,
+        effort: String,
+        model: Option<String>,
+    },
+}
+
 /// Turns a reply into text made for listening with a small model, read out
 /// as the model writes it.
 struct Rewrite {
-    argv: Vec<String>,
-    env: Environment,
-    events: bool,
+    rewriter: Rewriter,
     timeout: Duration,
     directory: PathBuf,
 }
 
+/// A harness's `complete_command` answer: the command that rewrites, as
+/// plain text on its standard output.
+#[derive(Deserialize)]
+struct CompleteCommand {
+    argv: Vec<String>,
+    #[serde(default)]
+    env: Vec<String>,
+    #[serde(default)]
+    stdin: Option<String>,
+}
+
+/// A rewrite to start: its argv, environment, and standard input.
+type Started = (Vec<String>, Vec<(String, String)>, String);
+
+/// How long the worker may take to give a harness's command.
+/// A harness plugin that is starting is waited for 10 s.
+const COMMAND_TIME: Duration = Duration::from_secs(15);
+
 impl Rewrite {
-    fn new(settings: &RewriteSettings, directory: PathBuf) -> Result<Self> {
-        let (argv, env) = settings.argv()?;
-        Ok(Self {
-            argv,
-            env,
-            events: settings.events(),
+    fn new(settings: &RewriteSettings, rewriter: Rewriter, directory: PathBuf) -> Self {
+        Self {
+            rewriter,
             timeout: Duration::from_secs(settings.timeout_seconds),
             directory,
-        })
+        }
+    }
+
+    /// The command for `input`: its argv, environment, and standard input.
+    fn command(&self, input: String) -> Result<Started> {
+        let Rewriter::Harness {
+            control,
+            id,
+            effort,
+            model,
+        } = &self.rewriter
+        else {
+            let Rewriter::Command(argv) = &self.rewriter else {
+                unreachable!()
+            };
+            return Ok((argv.clone(), Vec::new(), input));
+        };
+        let client = vendetta_protocol::Client::connect(control, "messaging")?;
+        let answer = client.call_timeout(
+            "harness_call",
+            serde_json::json!({"harness": id, "request": {"method": "complete_command",
+                "params": {"prompt": input, "effort": effort, "model": model}}}),
+            COMMAND_TIME,
+        );
+        client.close();
+        let command: CompleteCommand = serde_json::from_value(answer?)?;
+        ensure!(!command.argv.is_empty(), "{id} gave no rewrite command");
+        let env = command
+            .env
+            .iter()
+            .filter_map(|assignment| assignment.split_once('='))
+            .map(|(name, value)| (name.to_owned(), value.to_owned()))
+            .collect();
+        Ok((command.argv, env, command.stdin.unwrap_or_default()))
     }
 
     fn start(&self, text: &str) -> Result<Stream> {
         use std::io::Write;
         use std::process::{Command, Stdio};
         std::fs::create_dir_all(&self.directory)?;
-        let mut command = Command::new(&self.argv[0]);
+        let (argv, env, input) =
+            self.command(format!("{REWRITE_PROMPT}{}", without_links(text)))?;
+        let mut command = Command::new(&argv[0]);
         command
-            .args(&self.argv[1..])
+            .args(&argv[1..])
             // An empty private folder: no project files or instructions to pick up.
             .current_dir(&self.directory)
             // Never an agent: discovery skips processes carrying this marker.
             .env(vendetta_protocol::INTERNAL_ENV, "1")
+            .envs(env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        for (key, value) in &self.env {
-            command.env(key, value);
-        }
         let mut child = command
             .spawn()
             .map_err(|_| anyhow!("The rewrite command could not start"))?;
         let mut stdin = child.stdin.take().expect("piped");
-        let input = format!("{REWRITE_PROMPT}{}", without_links(text));
         std::thread::spawn(move || {
             let _ = stdin.write_all(input.as_bytes());
         });
         let stdout = child.stdout.take().expect("piped");
         let (sender, receiver) = mpsc::channel();
-        let events = self.events;
-        std::thread::spawn(move || read_rewrite(stdout, events, &sender));
+        std::thread::spawn(move || read_rewrite(stdout, &sender));
         Ok(Stream {
             child,
             receiver,
@@ -301,7 +267,7 @@ enum Output {
     End,
 }
 
-fn read_rewrite(stdout: ChildStdout, events: bool, sender: &mpsc::Sender<Output>) {
+fn read_rewrite(stdout: ChildStdout, sender: &mpsc::Sender<Output>) {
     const MAX_LINE: u64 = 256 * 1024;
     const MAX_TEXT: usize = 64 * 1024;
     let mut reader = BufReader::new(stdout);
@@ -319,23 +285,14 @@ fn read_rewrite(stdout: ChildStdout, events: bool, sender: &mpsc::Sender<Output>
         let Ok(line) = String::from_utf8(line) else {
             return;
         };
-        let text = if events { delta(&line) } else { Some(line) };
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
+        if !line.is_empty() {
+            let text = line;
             written += text.len();
             if written > MAX_TEXT || sender.send(Output::Text(text)).is_err() {
                 return;
             }
         }
     }
-}
-
-/// The answer text a Claude stream-json event adds, if any.
-fn delta(line: &str) -> Option<String> {
-    let event: serde_json::Value = serde_json::from_str(line).ok()?;
-    let delta = &event["event"]["delta"];
-    (event["type"] == "stream_event" && delta["type"] == "text_delta")
-        .then(|| delta["text"].as_str().map(str::to_owned))
-        .flatten()
 }
 
 /// A rewrite being written; dropping it ends the command.
@@ -459,9 +416,10 @@ pub(crate) fn narrator(
     rewrite: Option<&RewriteSettings>,
     piece_chars: usize,
 ) -> Narrator {
-    let rewrite = rewrite
-        .filter(|rewrite| preset_runs(control, rewrite))
-        .and_then(|rewrite| Rewrite::new(rewrite, directory.join("narration-rewrite")).ok());
+    let rewrite = rewrite.and_then(|settings| {
+        rewriter(control, settings)
+            .map(|rewriter| Rewrite::new(settings, rewriter, directory.join("narration-rewrite")))
+    });
     Narrator::new(
         Box::new(ServiceVoice {
             control: control.to_owned(),
@@ -471,22 +429,59 @@ pub(crate) fn narrator(
     )
 }
 
-/// A preset's harness is one the worker lists as answering one prompt
-/// headless; a rewrite command needs no harness.
-fn preset_runs(control: &std::path::Path, rewrite: &RewriteSettings) -> bool {
-    let Some(provider) = rewrite.provider else {
-        return true;
-    };
-    let completes = vendetta_protocol::Client::connect(control, "messaging")
-        .and_then(|client| client.harnesses())
-        .is_ok_and(|harnesses| harnesses.has(provider.id(), Capability::Completes));
-    if !completes {
-        eprintln!(
-            "Narration reads replies as they are: {} does not answer a rewrite",
-            provider.id()
-        );
+/// What rewrites for `settings`: its command, else its harness, or the
+/// worker's default, while the worker lists it as one that answers a prompt
+/// headless (`completes`). Without one, replies are read as they are, said
+/// once in the log.
+fn rewriter(control: &std::path::Path, settings: &RewriteSettings) -> Option<Rewriter> {
+    if !settings.command.is_empty() {
+        return Some(Rewriter::Command(settings.command.clone()));
     }
-    completes
+    let known = vendetta_protocol::Client::connect(control, "messaging").and_then(|client| {
+        let default = client.call("launch_options", serde_json::json!({}))?["default_provider"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let harnesses = client.harnesses()?;
+        client.close();
+        Ok((default, harnesses))
+    });
+    let chosen = match known {
+        Ok((default, harnesses)) => choose(settings, &default, &harnesses),
+        Err(error) => Err(format!(
+            "the worker could not say which harness rewrites ({error:#})"
+        )),
+    };
+    match chosen {
+        Ok(id) => Some(Rewriter::Harness {
+            control: control.to_owned(),
+            id,
+            effort: settings.effort.clone(),
+            model: settings.model.clone(),
+        }),
+        Err(why) => {
+            eprintln!("Narration reads replies as they are: {why}");
+            None
+        }
+    }
+}
+
+/// The harness that rewrites for `settings`, `default` when it names none,
+/// or why there is none.
+fn choose(
+    settings: &RewriteSettings,
+    default: &str,
+    harnesses: &vendetta_protocol::Harnesses,
+) -> std::result::Result<String, String> {
+    let id = settings.provider.as_deref().unwrap_or(default);
+    match harnesses.get(id) {
+        _ if id.is_empty() => Err("no harness is the default".into()),
+        None => Err(format!("{id} is no harness the worker knows")),
+        Some(harness) if !harness.has(Capability::Completes) => {
+            Err(format!("{} answers no rewrite", harness.name))
+        }
+        Some(_) => Ok(id.to_owned()),
+    }
 }
 
 /// Whether a narrator rewrites replies for listening.

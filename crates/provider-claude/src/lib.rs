@@ -255,6 +255,30 @@ impl Plugin for Claude {
             .unwrap_or_default()
     }
 
+    /// `vendetta-harness-claude complete`, beside this program: Claude's
+    /// print mode, whose streamed events it turns into plain text.
+    fn complete_command(
+        &self,
+        request: &vendetta_harness::wire::CompleteRequest,
+    ) -> Result<vendetta_harness::wire::CompleteCommand> {
+        let current = std::env::current_exe()?;
+        let current = current.to_string_lossy();
+        let program = Path::new(current.strip_suffix(" (deleted)").unwrap_or(&current))
+            .with_file_name("vendetta-harness-claude");
+        let mut argv = vec![program.to_string_lossy().into_owned(), "complete".into()];
+        if let Some(model) = &request.model {
+            argv.extend(["--model".into(), model.clone()]);
+        }
+        if let Some(effort) = &request.effort {
+            argv.extend(["--effort".into(), effort.clone()]);
+        }
+        Ok(vendetta_harness::wire::CompleteCommand {
+            argv,
+            env: Vec::new(),
+            stdin: Some(request.prompt.clone()),
+        })
+    }
+
     /// The Mod's live list when it could be asked, else the vendored built-ins;
     /// both with the command and skill files. Commands reach Claude through
     /// its bridge, so a terminal is not needed.
@@ -825,6 +849,25 @@ mod tests {
         assert!(Claude.check_profile(&profile(None)).is_ok());
         assert!(Claude.check_profile(&profile(Some(&[]))).is_ok());
         assert!(Claude.check_profile(&profile(Some(&["review"]))).is_err());
+    }
+
+    #[test]
+    fn a_rewrite_runs_its_own_complete_beside_this_program() {
+        let command = Claude
+            .complete_command(&vendetta_harness::wire::CompleteRequest {
+                prompt: "Rewrite this".into(),
+                effort: Some("low".into()),
+                model: Some("haiku".into()),
+            })
+            .unwrap();
+        let program = std::path::Path::new(&command.argv[0]);
+        assert_eq!(program.file_name().unwrap(), "vendetta-harness-claude");
+        assert_eq!(program.parent(), std::env::current_exe().unwrap().parent());
+        assert_eq!(
+            command.argv[1..],
+            ["complete", "--model", "haiku", "--effort", "low"]
+        );
+        assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
     }
 
     #[test]

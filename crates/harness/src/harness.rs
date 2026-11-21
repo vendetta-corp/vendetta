@@ -8,7 +8,7 @@ use vendetta_protocol::{FinalReference, Profile};
 
 /// The version of these calls and their types. A harness speaking another is
 /// refused at `hello`.
-pub const CONTRACT: u32 = 2;
+pub const CONTRACT: u32 = 3;
 
 /// The error of a call a harness does not answer.
 fn unsupported<T>(call: &str) -> Result<T> {
@@ -97,5 +97,12 @@ pub trait Harness: Send + Sync {
     }
     fn commands(&self, _request: &CommandsRequest) -> Result<CommandList> {
         unsupported("commands")
+    }
+
+    // Capability::Completes
+
+    /// The command that answers one prompt headless, which the caller runs.
+    fn complete_command(&self, _request: &CompleteRequest) -> Result<CompleteCommand> {
+        unsupported("complete_command")
     }
 }

@@ -87,14 +87,19 @@ fn texts(parts: &[(String, Duration)]) -> Vec<&str> {
 
 fn rewriter(script: &str, timeout: u64) -> (tempfile::TempDir, Narrator) {
     let directory = tempfile::tempdir().unwrap();
+    let command = vec!["/bin/sh".into(), "-c".into(), script.into()];
     let settings = RewriteSettings {
         provider: None,
         model: None,
         effort: default_effort(),
-        command: vec!["/bin/sh".into(), "-c".into(), script.into()],
+        command: command.clone(),
         timeout_seconds: timeout,
     };
-    let rewrite = Rewrite::new(&settings, directory.path().join("rewrite")).unwrap();
+    let rewrite = Rewrite::new(
+        &settings,
+        Rewriter::Command(command),
+        directory.path().join("rewrite"),
+    );
     (
         directory,
         Narrator::new(Box::new(Echo), Some(rewrite), CHUNK_CHARS),
@@ -259,26 +264,6 @@ fn readings_are_cached_by_reply() {
 }
 
 #[test]
-fn claude_events_give_only_the_answer_text() {
-    let delta = |kind: &str, text: &str| {
-        serde_json::json!({"type":"stream_event","event":{"type":"content_block_delta",
-                "delta":{"type":kind,"text":text,"thinking":text}}})
-        .to_string()
-    };
-    assert_eq!(
-        super::delta(&delta("text_delta", "Hi.")).as_deref(),
-        Some("Hi.")
-    );
-    assert_eq!(super::delta(&delta("thinking_delta", "Hmm")), None);
-    assert_eq!(
-        super::delta(r#"{"type":"result","result":"Hi."}"#),
-        None,
-        "the final result repeats the text"
-    );
-    assert_eq!(super::delta("not json"), None);
-}
-
-#[test]
 fn the_first_piece_is_short_and_later_ones_grow() {
     let sentence = |n: usize| format!("Sentence {n} {}. ", "x".repeat(88));
     let text: String = (0..80).map(sentence).collect();
@@ -321,48 +306,6 @@ fn links_become_words_before_the_rewrite() {
 }
 
 #[test]
-fn rewrite_presets_skip_user_configuration_and_need_one_choice() {
-    let preset = |provider, model: Option<&str>| RewriteSettings {
-        provider: Some(provider),
-        model: model.map(str::to_owned),
-        effort: default_effort(),
-        command: Vec::new(),
-        timeout_seconds: 30,
-    };
-    let (claude, env) = preset(RewriteProvider::Claude, Some("haiku"))
-        .argv()
-        .unwrap();
-    assert_eq!(claude[..2], ["claude", "-p"]);
-    assert!(
-        claude
-            .windows(2)
-            .any(|pair| pair == ["--output-format", "stream-json"])
-    );
-    assert!(claude.contains(&"--include-partial-messages".to_owned()));
-    assert!(
-        claude
-            .windows(2)
-            .any(|pair| pair == ["--setting-sources", ""])
-    );
-    assert!(claude.contains(&"--strict-mcp-config".to_owned()));
-    assert!(claude.windows(2).any(|pair| pair == ["--model", "haiku"]));
-    assert!(claude.ends_with(&["--effort".to_owned(), "low".to_owned()]));
-    assert_eq!(env, [("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")]);
-    let (codex, _) = preset(RewriteProvider::Codex, None).argv().unwrap();
-    assert!(codex.contains(&"--ignore-user-config".to_owned()) && codex.last().unwrap() == "-");
-    assert!(codex.contains(&"model_reasoning_effort=\"low\"".to_owned()));
-    let (omp, _) = preset(RewriteProvider::Omp, Some("haiku")).argv().unwrap();
-    assert!(
-        omp.contains(&"--no-extensions".to_owned()) && omp.contains(&"--thinking=low".to_owned())
-    );
-    assert!(preset(RewriteProvider::Claude, None).events());
-    assert!(!preset(RewriteProvider::Codex, None).events());
-    let mut both = preset(RewriteProvider::Claude, None);
-    both.command = vec!["x".into()];
-    assert!(both.argv().is_err());
-}
-
-#[test]
 fn a_closed_listener_ends_the_reading() {
     let narrator = Narrator::new(Box::new(Echo), None, CHUNK_CHARS);
     let text: String = (0..60).map(|n| format!("Sentence {n}. ")).collect();
@@ -391,18 +334,48 @@ fn pieces_stay_within_what_the_voice_declares() {
 }
 
 #[test]
-fn a_preset_runs_only_for_a_harness_the_worker_says_completes() {
-    let settings = |provider, command: &[&str]| RewriteSettings {
-        provider,
+fn the_rewrite_is_the_harness_named_or_the_default_one_that_completes() {
+    let harnesses: vendetta_protocol::Harnesses = serde_json::from_value(serde_json::json!([
+        {"id": "writer", "name": "Writer", "icon": {"glyph": "W", "fallback": "Writer", "color": "#000000"},
+         "capabilities": ["launch", "completes"]},
+        {"id": "watcher", "name": "Watcher", "icon": {"glyph": "V", "fallback": "Watcher", "color": "#000000"},
+         "capabilities": []},
+    ]))
+    .unwrap();
+    let settings = |provider: Option<&str>| RewriteSettings {
+        provider: provider.map(str::to_owned),
         model: None,
         effort: default_effort(),
-        command: command.iter().map(|part| (*part).to_owned()).collect(),
+        command: Vec::new(),
         timeout_seconds: 30,
     };
+    assert_eq!(
+        choose(&settings(Some("writer")), "watcher", &harnesses),
+        Ok("writer".into())
+    );
+    assert_eq!(
+        choose(&settings(None), "writer", &harnesses),
+        Ok("writer".into())
+    );
+    // One that answers no prompt headless, by name or as the default.
+    assert_eq!(
+        choose(&settings(Some("watcher")), "writer", &harnesses),
+        Err("Watcher answers no rewrite".into())
+    );
+    assert!(choose(&settings(None), "watcher", &harnesses).is_err());
+    // An id the worker does not know, or no default at all.
+    assert_eq!(
+        choose(&settings(Some("nobody")), "writer", &harnesses),
+        Err("nobody is no harness the worker knows".into())
+    );
+    assert!(choose(&settings(None), "", &harnesses).is_err());
+    // No worker to ask: replies are read as they are.
     let nowhere = std::path::Path::new("/nonexistent/vendetta-control.sock");
-    assert!(!preset_runs(
-        nowhere,
-        &settings(Some(RewriteProvider::Claude), &[])
+    assert!(super::rewriter(nowhere, &settings(Some("writer"))).is_none());
+    let mut command = settings(None);
+    command.command = vec!["rewrite".into()];
+    assert!(matches!(
+        super::rewriter(nowhere, &command),
+        Some(Rewriter::Command(_))
     ));
-    assert!(preset_runs(nowhere, &settings(None, &["rewrite"])));
 }

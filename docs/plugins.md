@@ -730,7 +730,9 @@ runs it for plugin `harness-ID`), and `declare` prints its declaration. Their te
 agents' status is their transcript declares `transcript_status` and
 `open_transcript_prefix` and gives `status_records`: the worker sends it each agent's
 open transcript (`watch`), whole set each time and again after a restart, and the harness
-writes the agent's status from the transcript's tail at once, then as it grows. Any other
+writes the agent's status from the transcript's tail at once, then as it grows. A harness
+that declares `completes` gives `complete_command`: the command that answers one prompt
+headless and prints the answer as plain text as it is written; narration runs it. Any other
 language implements the calls of `Harness` in
 [crates/harness](../crates/harness/src/harness.rs);
 [the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.

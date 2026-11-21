@@ -90,6 +90,24 @@ pub fn run(plugin: &'static dyn Plugin, fixtures: &Fixtures<'_>) {
         assert_eq!(&title, expected, "{id}'s pane title of {terminal:?}");
     }
 
+    if declaration.has(vendetta_protocol::Capability::Completes) {
+        let prompt = "Say yes.";
+        let command = Served::new(plugin)
+            .complete_command(&crate::wire::CompleteRequest {
+                prompt: prompt.into(),
+                effort: Some("low".into()),
+                model: None,
+            })
+            .unwrap_or_else(|error| {
+                panic!("{id} declares completes but gives no command: {error:#}")
+            });
+        assert!(
+            command.stdin.as_deref() == Some(prompt)
+                || command.argv.iter().any(|arg| arg.contains(prompt)),
+            "{id}'s complete_command must carry the prompt"
+        );
+    }
+
     if let Some(extension) = plugin.extension().unwrap() {
         assert!(!extension.files.is_empty(), "{id}'s extension has no files");
         assert!(

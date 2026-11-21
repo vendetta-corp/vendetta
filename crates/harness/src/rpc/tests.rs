@@ -223,6 +223,17 @@ impl Harness for Echo {
                 .collect(),
         })
     }
+    fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
+        Ok(CompleteCommand {
+            argv: vec!["rewrite".into()]
+                .into_iter()
+                .chain(request.model.clone())
+                .chain(request.effort.clone())
+                .collect(),
+            env: vec!["QUIET=1".into()],
+            stdin: Some(request.prompt.clone()),
+        })
+    }
 }
 
 fn own_start() -> String {
@@ -393,6 +404,19 @@ fn every_call_answers_over_the_socket_as_in_process() {
         assert_eq!(
             harness.commands(&commands).unwrap(),
             local.commands(&commands).unwrap()
+        );
+        let complete = CompleteRequest {
+            prompt: "Rewrite this.\nReply:\nIt works.".into(),
+            effort: Some("low".into()),
+            model: Some("small".into()),
+        };
+        assert_eq!(
+            harness.complete_command(&complete).unwrap(),
+            CompleteCommand {
+                argv: vec!["rewrite".into(), "small".into(), "low".into()],
+                env: vec!["QUIET=1".into()],
+                stdin: Some(complete.prompt.clone()),
+            }
         );
     }
 }

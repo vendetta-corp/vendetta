@@ -223,7 +223,7 @@ mod tests {
         assert!(settings.narration.rewrite.is_some());
         assert!(parse("[narration.rewrite]\ncommand = ['/bin/rewrite']\n").is_ok());
         for bad in [
-            "[narration.rewrite]\nprovider = 'gemini'\n",
+            "[narration.rewrite]\nprovider = 'Not An Id'\n",
             "[narration.rewrite]\nprovider = 'claude'\ncommand = ['x']\n",
             "[narration.rewrite]\nprovider = 'claude'\neffort = 'max'\n",
             "[narration.rewrite]\nprovider = 'claude'\ntimeout_seconds = 1\n",

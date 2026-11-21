@@ -305,10 +305,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Replies to same-chat/topic voice notes include their transcription as context.
 # Voice notes are transcribed by [plugins.speech.transcription] (below).
 # The app reads replies aloud with [plugins.speech.narration]'s voice. A small model
-# can first rewrite each reply for listening: presets run the provider's CLI without
-# user hooks, plugins, MCP servers, rules, or sessions; command = [...] reads stdin.
+# can first rewrite each reply for listening: a harness that completes (Claude, Codex,
+# omp) gives its CLI without user hooks, plugins, MCP servers, rules, or sessions;
+# command = [...] reads stdin instead.
 # [plugins.app.narration.rewrite]
-# provider = "claude" # claude | codex | omp
+# provider = "claude" # A harness id; default the default harness.
 # model = "haiku"
 # effort = "low"
 # timeout_seconds = 30 # 5–120
