@@ -18,6 +18,11 @@
 # on its own ports: slot N adds 10*(N-1) to E2E_MOCK_PORT, E2E_WEB_PORT and E2E_WEBKIT_PORT
 # unless they are set.
 set -u
+# cargo shares compiled dependencies between checkouts through sccache when it is installed.
+if [ -z "${RUSTC_WRAPPER:-}" ]; then
+  sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
+  [ -n "$sc" ] && export RUSTC_WRAPPER=$sc SCCACHE_CACHE_SIZE=${SCCACHE_CACHE_SIZE:-40G}
+fi
 dir=${VENDETTA_SLOT_LOCKS:-${XDG_RUNTIME_DIR:-/tmp}/vendetta-slots}
 mkdir -p "$dir"
 if [ "${1:-}" = "--integration" ]; then
