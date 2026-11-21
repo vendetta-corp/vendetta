@@ -560,6 +560,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     crate::agents::harness_link::forbid_calls_on_this_thread();
     let heartbeat =
         vendetta_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
+    // A stop is seen as it is asked, not at the next tick.
+    let mut stop_wake = crate::worker::file_wake::Wake::named("stop.json");
+    stop_wake.watch(&std::collections::HashSet::from([paths.dir.clone()]));
     loop {
         heartbeat.beat();
         if paths
@@ -719,11 +722,15 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             paths.save("status.json", &state)?;
             drop(launch.take());
         }
-        thread::sleep(if awaiting.held.is_empty() {
-            POLL
-        } else {
-            SHOWN_POLL
-        });
+        let now = Instant::now();
+        stop_wake.sleep(
+            now,
+            now + if awaiting.held.is_empty() {
+                POLL
+            } else {
+                SHOWN_POLL
+            },
+        );
     }
     drop(dispatcher);
     drop(supervisor);
