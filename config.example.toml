@@ -193,11 +193,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Start a missing Master for a new General/root-chat prompt; commands never launch it.
 # [master.start]
 # cwd = "/home/you/.local/share/vendetta/master" # Existing absolute directory.
-# command = ["/home/you/.local/bin/omp-master"] # argv, not a shell command.
-# Claude uses the same start command seam, with the official native UI. The
-# installed launcher runs it with no MCP servers, resumes the newest allowed
+# harness = "claude" # Its own launcher starts the Master; default the default harness.
+# Claude's runs its native UI with no MCP servers, resumes the newest allowed
 # conversation, and appends ~/.config/vendetta/master-prompt.md:
-# command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
+# arguments = ["--dangerously-skip-permissions"]
+# command = ["/home/you/bin/my-master"] # Instead: your own launcher, as argv.
 # Provider-managed MCP policy can still override native CLI settings. No trust,
 # permission or authentication is granted. The Master controls agents with `vendetta agent`.
 # Reuses a live Master; waits up to 30s, without answering local approvals/questions.

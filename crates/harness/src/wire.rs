@@ -355,6 +355,29 @@ pub struct CommandsRequest {
     pub cwd: String,
 }
 
+/// The Master's start, in its folder `cwd`: the harness's own launcher,
+/// given `arguments` from `[master.start]`, resuming `resume` when set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterRequest {
+    pub cwd: PathBuf,
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    /// The transcript file a Master schedule resumes exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<PathBuf>,
+}
+
+/// The command a host launches for a [`MasterRequest`]: its argv and
+/// `NAME=value` environment assignments.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterCommand {
+    pub argv: Vec<String>,
+    #[serde(default)]
+    pub env: Vec<String>,
+}
+
 /// One prompt answered headless, such as narration's listening rewrite.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

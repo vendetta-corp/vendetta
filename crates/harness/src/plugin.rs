@@ -65,6 +65,8 @@ pub struct Capabilities {
     pub transcript_status: bool,
     /// Answers one prompt headless (`complete_command`).
     pub completes: bool,
+    /// Runs as the Master (`master_command`).
+    pub master: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -102,6 +104,7 @@ impl Capabilities {
             idle_bookkeeping: has(Capability::IdleBookkeeping),
             transcript_status: has(Capability::TranscriptStatus),
             completes: has(Capability::Completes),
+            master: has(Capability::Master),
         }
     }
 }
@@ -307,6 +310,16 @@ pub trait Plugin: Send + Sync {
     }
 
     /// The command that answers `request` headless and prints the answer as
+    /// The command that starts the Master, for a harness that declares
+    /// `master`: its own launcher, which it may write first (see
+    /// [`crate::install::launcher`]).
+    fn master_command(
+        &self,
+        _request: &crate::wire::MasterRequest,
+    ) -> Result<crate::wire::MasterCommand> {
+        bail!("unsupported: {} runs no Master", self.id())
+    }
+
     /// plain text as it is written, for a harness that declares `completes`.
     fn complete_command(
         &self,

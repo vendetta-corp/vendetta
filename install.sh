@@ -213,7 +213,7 @@ main() {
             install_binary "target/release/vendetta-$desktop" "$HOME/.local/bin/vendetta-$desktop"
         done
     fi
-    install -m 755 integrations/claude-master "$HOME/.local/bin/claude-master"
+    install -m 755 integrations/master-autostart "$HOME/.local/bin/vendetta-master-autostart"
     if [[ "$(uname -s)" == Darwin ]]; then
         install_launch_agent notify
         install_launch_agent schedule

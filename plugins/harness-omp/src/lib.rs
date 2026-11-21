@@ -60,6 +60,7 @@ impl Plugin for Omp {
                 ChangesModelLive,
                 SessionProfiles,
                 Completes,
+                Master,
                 DefersBaseline,
                 RewritesTranscripts,
                 ConversationTitles,
@@ -115,6 +116,18 @@ impl Plugin for Omp {
     }
     fn usage(&self) -> Option<Box<dyn vendetta_harness::UsageRecords>> {
         Some(Box::<usage::Usage>::default())
+    }
+
+    /// Its launcher, `omp-master`, written to Vendetta's state directory.
+    fn master_command(
+        &self,
+        request: &vendetta_harness::wire::MasterRequest,
+    ) -> Result<vendetta_harness::wire::MasterCommand> {
+        vendetta_harness::install::master_command(
+            "omp-master",
+            include_str!("../integrations/master"),
+            request,
+        )
     }
 
     fn effort_argument(&self, effort: &str) -> Option<String> {

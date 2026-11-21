@@ -165,6 +165,8 @@ pub enum Capability {
     /// rewrite runs it.
     Completes,
     // What the worker reads; on the wire too, and clients ignore them.
+    /// It runs as the Master: `master_command` gives the launcher.
+    Master,
     /// Creates the transcript only after the first input.
     DefersBaseline,
     /// Atomically rewrites earlier transcript records during a live turn.

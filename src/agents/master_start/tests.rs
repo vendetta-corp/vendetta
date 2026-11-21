@@ -319,43 +319,31 @@ fn receipt_write_failure_preserves_launch_intent() {
 #[test]
 fn settings_reject_invalid_argv_and_cwd() {
     let dir = directory();
+    // No command: the harness's own launcher.
+    assert!(start(dir.clone(), vec![]).validate().is_ok());
     for command in [
-        vec![],
         vec!["".into()],
         vec!["--help".into()],
         vec!["KEY=value".into()],
         vec!["fixture".into(), "bad\0arg".into()],
     ] {
-        assert!(
-            Settings {
-                cwd: dir.clone(),
-                command
-            }
-            .validate()
-            .is_err()
-        );
+        assert!(start(dir.clone(), command).validate().is_err());
     }
     assert!(
-        Settings {
-            cwd: "relative".into(),
-            command: vec!["fixture".into()]
-        }
-        .validate()
-        .is_err()
+        start("relative".into(), vec!["fixture".into()])
+            .validate()
+            .is_err()
     );
     assert!(
-        Settings {
-            cwd: dir.join("missing"),
-            command: vec!["fixture".into()]
-        }
-        .validate()
-        .is_err()
+        start(dir.join("missing"), vec!["fixture".into()])
+            .validate()
+            .is_err()
     );
     assert!(
-        Settings {
-            cwd: dir.clone(),
-            command: vec!["fixture".into(), "space ; literal".into()]
-        }
+        start(
+            dir.clone(),
+            vec!["fixture".into(), "space ; literal".into()]
+        )
         .validate()
         .is_ok()
     );
@@ -369,4 +357,39 @@ fn settings_reject_invalid_argv_and_cwd() {
         .is_err()
     );
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn start(cwd: std::path::PathBuf, command: Vec<String>) -> Settings {
+    Settings {
+        cwd,
+        harness: None,
+        arguments: Vec::new(),
+        command,
+    }
+}
+
+#[test]
+fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_master() {
+    let dir = std::env::temp_dir();
+    let cwd = format!("VENDETTA_MASTER_CWD={}", dir.display());
+    let owners = start(dir.clone(), vec!["/bin/my-master".into(), "--yes".into()]);
+    assert_eq!(
+        super::command(&owners, None).unwrap(),
+        [cwd.as_str(), "/bin/my-master", "--yes"]
+    );
+    assert_eq!(
+        super::command(&owners, Some(std::path::Path::new("/s/a.jsonl"))).unwrap(),
+        [
+            cwd.as_str(),
+            "/bin/my-master",
+            "--yes",
+            "--resume",
+            "/s/a.jsonl"
+        ]
+    );
+    // The test registry's fixture harness declares no Master.
+    let mut fixture = start(dir.clone(), Vec::new());
+    fixture.harness = Some("fixture".into());
+    let error = format!("{:#}", super::command(&fixture, None).unwrap_err());
+    assert!(error.contains("runs no Master"), "{error}");
 }

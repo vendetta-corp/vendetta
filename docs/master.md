@@ -149,36 +149,39 @@ project = "vendetta-master"
 
 [master.start]
 cwd = "/home/you/.local/share/vendetta/master"
-command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
+harness = "claude"   # default: your default harness
+arguments = ["--dangerously-skip-permissions"]
 ```
 
-`cwd` must exist. `vendetta master-start` starts it in its project's Agents tab, or does
+The harness starts the Master with its own launcher, given `arguments`: Claude and omp
+have one. `command = [...]` instead runs a launcher of your own, as an argv. `cwd` must
+exist. `vendetta master-start` starts it in its project's Agents tab, or does
 nothing if one is running. Only one Master can run at a time. A message in the root
 chat of Telegram, Discord's `#control`, or the app also starts it when none is running.
 
-**Claude Master.** `install.sh` installs `claude-master` and a default
-`~/.config/vendetta/master-prompt.md`. The launcher behaves as follows:
+**Claude Master.** `install.sh` installs a default `~/.config/vendetta/master-prompt.md`.
+The launcher behaves as follows:
 
 - It runs `claude` with no MCP servers and appends the prompt file to the system
   prompt.
 - It resumes the newest conversation in `cwd`, preferring ones bound to messaging,
   and never deleted ones.
-- `--resume ID` picks a conversation, and other arguments go to `claude` as they are.
+- `--resume ID` picks a conversation, `--prompt-file PATH` another prompt, and other
+  arguments go to `claude` as they are.
 
-**omp Master.** [integrations/omp-master](../integrations/omp-master) runs an isolated
-`vendetta-master` omp profile in YOLO mode. Set it up as follows:
+**omp Master.** Its launcher runs an isolated `vendetta-master` omp profile in YOLO
+mode. Set it up as follows:
 
-- Install it as `~/.local/bin/omp-master`.
 - Install [integrations/vendetta-auth-broker.service](../integrations/vendetta-auth-broker.service)
-  as a systemd user unit, which shares model logins; `omp-master` starts it. The
+  as a systemd user unit, which shares model logins; the launcher starts it. The
   profile's `agent/config.yml` points `auth.broker.url` at
   `http://127.0.0.1:18765`. Link `auth-broker.token` from `~/.omp`.
 
-**Start with tmux.** To start the omp Master whenever the tmux server in
-`[plugins.host-tmux] socket` starts or a client attaches to it:
+**Start with tmux.** To start the Master whenever the tmux server in
+`[plugins.host-tmux] socket` starts or a client attaches to it (`install.sh` installs
+`vendetta-master-autostart`):
 
 ```sh
-install -m 755 integrations/omp-master-start ~/.local/bin/omp-master-start
 install -m 644 integrations/tmux-master.conf ~/.local/share/vendetta/tmux-master.conf
 ```
 

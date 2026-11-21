@@ -733,7 +733,9 @@ agents' status is their transcript declares `transcript_status` and
 open transcript (`watch`), whole set each time and again after a restart, and the harness
 writes the agent's status from the transcript's tail at once, then as it grows. A harness
 that declares `completes` gives `complete_command`: the command that answers one prompt
-headless and prints the answer as plain text as it is written; narration runs it. Any other
+headless and prints the answer as plain text as it is written; narration runs it. One
+that declares `master` gives `master_command`, its Master launcher (`install::master_command`
+writes it and passes the arguments). Any other
 language implements the calls of `Harness` in
 [crates/harness](../crates/harness/src/harness.rs);
 [the echo harness](../crates/harness/examples/harness-echo.rs) is the smallest.

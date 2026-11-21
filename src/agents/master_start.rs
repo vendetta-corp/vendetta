@@ -111,6 +111,42 @@ pub(crate) fn settings() -> Result<(String, Settings)> {
     Ok((project.clone(), start))
 }
 
+/// What a host launches to start the Master in `settings.cwd`, resuming
+/// `resume` when set: `NAME=value` assignments, then the argv. The owner's
+/// `command`, else the launcher of `settings.harness`, or the default
+/// harness, which declares `master`.
+pub(crate) fn command(settings: &Settings, resume: Option<&Path>) -> Result<Vec<String>> {
+    let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
+    let mut command = vec![format!("VENDETTA_MASTER_CWD={cwd}")];
+    if !settings.command.is_empty() {
+        command.extend(settings.command.iter().cloned());
+        if let Some(resume) = resume {
+            let resume = resume.to_str().context("Non-UTF8 master session path")?;
+            command.extend(["--resume".to_owned(), resume.to_owned()]);
+        }
+        return Ok(command);
+    }
+    let harness = settings
+        .harness
+        .clone()
+        .unwrap_or_else(|| crate::agents::harnesses::default_provider().to_string());
+    let link = crate::agents::harness_link::held(&harness)?;
+    ensure!(
+        crate::agents::harness::capabilities(&harness).master,
+        "{harness} runs no Master: set master.start.harness to one that does, or master.start.command"
+    );
+    let given = link
+        .get()
+        .master_command(&vendetta_harness::wire::MasterRequest {
+            cwd: settings.cwd.clone(),
+            arguments: settings.arguments.clone(),
+            resume: resume.map(Path::to_path_buf),
+        })?;
+    command.extend(given.env);
+    command.extend(given.argv);
+    Ok(command)
+}
+
 /// Whether `start_master` can launch the Master: `[master.start]` is set.
 pub(crate) fn startable() -> bool {
     CONFIGURATION

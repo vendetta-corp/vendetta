@@ -3,11 +3,21 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// The explicit directory and argv that start the Master agent.
+/// Where the Master starts and with what: its harness's own launcher, given
+/// `arguments`, or a `command` of the owner's instead.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MasterStart {
     pub cwd: PathBuf,
+    /// The harness whose launcher starts it, by id; the default harness
+    /// without, unless `command` is set.
+    #[serde(default)]
+    pub harness: Option<String>,
+    /// Passed to the harness's launcher, such as `--model`.
+    #[serde(default)]
+    pub arguments: Vec<String>,
+    /// An argv of the owner's own that starts it instead of a harness's.
+    #[serde(default)]
     pub command: Vec<String>,
 }
 
@@ -19,12 +29,28 @@ impl MasterStart {
             "Master cwd must be an existing absolute directory"
         );
         ensure!(
-            !self.command.is_empty()
-                && !self.command[0].is_empty()
-                && !self.command[0].starts_with('-')
-                && !self.command[0].contains('=')
-                && self.command.iter().all(|arg| !arg.contains('\0')),
-            "Master command must be nonempty argv with a valid executable and no NUL bytes"
+            self.command.is_empty() || (self.harness.is_none() && self.arguments.is_empty()),
+            "Set master.start.command, or a harness and its arguments, not both"
+        );
+        if let Some(harness) = &self.harness {
+            ensure!(
+                crate::ProviderId::valid(harness),
+                "Invalid master.start.harness {harness:?}"
+            );
+        }
+        ensure!(
+            self.command.is_empty()
+                || (!self.command[0].is_empty()
+                    && !self.command[0].starts_with('-')
+                    && !self.command[0].contains('=')),
+            "Master command must be argv with a valid executable"
+        );
+        ensure!(
+            self.command
+                .iter()
+                .chain(&self.arguments)
+                .all(|arg| !arg.contains('\0')),
+            "Master command and arguments must have no NUL bytes"
         );
         Ok(())
     }
@@ -109,24 +135,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn master_start_is_opt_in_and_requires_explicit_directory_command_and_project() {
+    fn master_start_is_opt_in_and_requires_explicit_directory_and_project() {
         let mut master: Master = serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(master.start.is_none());
         master.validate().unwrap();
         let directory = tempfile::tempdir().unwrap();
-        master.start = Some(MasterStart {
+        let start = |harness: Option<&str>, arguments: &[&str], command: &[&str]| MasterStart {
             cwd: directory.path().into(),
-            command: vec!["omp-master".into()],
-        });
+            harness: harness.map(str::to_owned),
+            arguments: arguments.iter().map(|part| (*part).to_owned()).collect(),
+            command: command.iter().map(|part| (*part).to_owned()).collect(),
+        };
+        master.start = Some(start(None, &[], &[]));
         assert!(master.validate().is_err());
         master.project = "master".into();
+        // The default harness's launcher, a named one with arguments, or the owner's command.
         master.validate().unwrap();
-        master.start.as_mut().unwrap().command.clear();
-        assert!(master.validate().is_err());
+        master.start = Some(start(Some("claude"), &["--model", "opus"], &[]));
+        master.validate().unwrap();
+        master.start = Some(start(None, &[], &["/bin/my-master"]));
+        master.validate().unwrap();
+        for bad in [
+            start(Some("claude"), &[], &["/bin/my-master"]),
+            start(None, &["--model"], &["/bin/my-master"]),
+            start(Some("Not An Id"), &[], &[]),
+            start(None, &[], &["--flag"]),
+        ] {
+            master.start = Some(bad);
+            assert!(master.validate().is_err());
+        }
         for value in [
-            serde_json::json!({"command":["omp-master"]}),
-            serde_json::json!({"cwd":directory.path()}),
-            serde_json::json!({"cwd":directory.path(),"command":["omp-master"],"prompt":"not allowed"}),
+            serde_json::json!({"command":["/bin/my-master"]}),
+            serde_json::json!({"cwd":directory.path(),"harness":"claude","prompt":"not allowed"}),
         ] {
             assert!(
                 serde_json::from_value::<Master>(

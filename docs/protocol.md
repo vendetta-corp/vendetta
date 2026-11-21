@@ -234,7 +234,8 @@ id no harness has as the id itself with their generic agent icon.
   `machines` (it runs in project machines), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?}`, the `{argv, env, stdin?}` that prints the
   answer as plain text: the app's listening rewrite), and what the worker itself reads:
-  `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
+  `master` (it runs as the Master: `master_command {cwd, arguments, resume?}` gives the
+  `{argv, env}` of its own launcher), `defers_baseline`, `rewrites_transcripts`, `conversation_titles`, `index_titles`,
   `titles_pane`, `transcript_cwd`, `repeats_finals`, `idle_bookkeeping`, `transcript_status`
   (its agents' status is the transcript each holds open).
 - `efforts`: what a launch's `effort` takes, lowest first; empty for none.

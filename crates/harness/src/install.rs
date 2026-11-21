@@ -39,6 +39,80 @@ pub fn interactive_helper(dir: &Path) -> ExtensionFile {
     }
 }
 
+/// A program of the harness's own, such as its Master launcher, at
+/// `$XDG_STATE_HOME/vendetta/launchers/NAME`, mode 0755: written, through a
+/// rename so a running copy is never changed under it, when it differs.
+pub fn launcher(name: &str, contents: &str) -> Result<PathBuf> {
+    launcher_in(&vendetta_protocol::state_directory(), name, contents)
+}
+
+/// The Master's command for `request`: launcher `name`, written from
+/// `contents` (see [`launcher`]), given the request's arguments, then
+/// `--resume PATH` for an exact resume. A launcher that takes them so is
+/// all a harness needs for `master_command`.
+pub fn master_command(
+    name: &str,
+    contents: &str,
+    request: &crate::wire::MasterRequest,
+) -> Result<crate::wire::MasterCommand> {
+    master_command_in(
+        &vendetta_protocol::state_directory(),
+        name,
+        contents,
+        request,
+    )
+}
+
+fn master_command_in(
+    state: &Path,
+    name: &str,
+    contents: &str,
+    request: &crate::wire::MasterRequest,
+) -> Result<crate::wire::MasterCommand> {
+    let program = launcher_in(state, name, contents)?;
+    let mut argv = vec![
+        program
+            .to_str()
+            .context("Non-UTF-8 launcher path")?
+            .to_owned(),
+    ];
+    argv.extend(request.arguments.iter().cloned());
+    if let Some(resume) = &request.resume {
+        let resume = resume.to_str().context("Non-UTF-8 resume path")?;
+        argv.extend(["--resume".to_owned(), resume.to_owned()]);
+    }
+    Ok(crate::wire::MasterCommand {
+        argv,
+        env: Vec::new(),
+    })
+}
+
+fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
+    anyhow::ensure!(
+        !name.is_empty() && !name.contains('/') && !name.starts_with('.'),
+        "Invalid launcher name {name:?}"
+    );
+    let directory = state.join("launchers");
+    fs::create_dir_all(&directory)?;
+    let path = directory.join(name);
+    let current = fs::read_to_string(&path).ok();
+    let mode = fs::metadata(&path).map(|metadata| metadata.permissions().mode() & 0o7777);
+    if current.as_deref() == Some(contents) && mode.is_ok_and(|mode| mode == 0o755) {
+        return Ok(path);
+    }
+    let written = directory.join(format!(".{name}.{}", std::process::id()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o755)
+        .open(&written)?
+        .write_all(contents.as_bytes())?;
+    fs::set_permissions(&written, fs::Permissions::from_mode(0o755))?;
+    fs::rename(&written, &path)?;
+    Ok(path)
+}
+
 /// Installs `settings` with `executable` as the hook command, then
 /// `extension`; tells the owner what changed and what to do next.
 pub fn install(
@@ -307,5 +381,53 @@ mod tests {
         assert!(install_extension_file(&path, "#!/bin/sh\nexit\n", None).unwrap());
         assert_eq!(mode(&path), 0o600);
         assert_eq!(fs::read_to_string(&path).unwrap(), "#!/bin/sh\nexit\n");
+    }
+
+    #[test]
+    fn a_launcher_is_written_once_as_a_program_and_replaced_when_it_changes() {
+        let state = tempfile::tempdir().unwrap();
+        let path = super::launcher_in(state.path(), "master", "#!/bin/sh\n").unwrap();
+        assert_eq!(path, state.path().join("launchers/master"));
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            0o755
+        );
+        let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).unwrap());
+        super::launcher_in(state.path(), "master", "#!/bin/sh\n").unwrap();
+        assert_eq!(
+            std::os::unix::fs::MetadataExt::ino(&fs::metadata(&path).unwrap()),
+            inode
+        );
+        super::launcher_in(state.path(), "master", "#!/bin/sh\nexit 1\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "#!/bin/sh\nexit 1\n");
+        assert!(super::launcher_in(state.path(), "../x", "").is_err());
+    }
+
+    #[test]
+    fn the_masters_command_is_its_launcher_then_its_arguments_then_an_exact_resume() {
+        let state = tempfile::tempdir().unwrap();
+        let command = super::master_command_in(
+            state.path(),
+            "test-master",
+            "#!/bin/sh\n",
+            &crate::wire::MasterRequest {
+                cwd: "/master".into(),
+                arguments: vec!["--model".into(), "opus".into()],
+                resume: Some("/sessions/a.jsonl".into()),
+            },
+        )
+        .unwrap();
+        let launcher = state.path().join("launchers/test-master");
+        assert_eq!(
+            command.argv,
+            [
+                launcher.to_str().unwrap(),
+                "--model",
+                "opus",
+                "--resume",
+                "/sessions/a.jsonl"
+            ]
+        );
+        assert_eq!(fs::read_to_string(launcher).unwrap(), "#!/bin/sh\n");
     }
 }

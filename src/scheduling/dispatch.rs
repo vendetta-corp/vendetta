@@ -216,7 +216,7 @@ fn launch_master(
 ) -> Result<LaunchReceipt> {
     let config = crate::config::load_current()?;
     let settings = config.master.start.as_ref()
-        .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
+        .context("A Master schedule's resume requires a configured master.start to preserve the master profile")?;
     ensure!(
         crate::agents::harness::capabilities(&schedule.provider).resumes_from_file,
         "Managed master resume requires a harness that resumes exactly from its transcript file"
@@ -238,14 +238,8 @@ fn launch_master(
                 session_id: &session.id,
             },
         );
-    let cwd_env = format!("VENDETTA_MASTER_CWD={}", schedule.cwd);
-    let mut command = Vec::with_capacity(settings.command.len() + 3);
-    command.push(cwd_env.as_str());
-    command.extend(settings.command.iter().map(String::as_str));
-    command.extend([
-        "--resume",
-        saved.to_str().context("Non-UTF8 master session path")?,
-    ]);
+    let command = crate::agents::master_start::command(settings, Some(saved))?;
+    let command: Vec<&str> = command.iter().map(String::as_str).collect();
     host.launch_command(&schedule.cwd, destination, &command)
 }
 /// What a run submits: a plugin's run is marked, so its plugin can tell the

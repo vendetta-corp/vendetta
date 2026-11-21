@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 loader = importlib.machinery.SourceFileLoader(
-    'claude_master', str(Path(__file__).resolve().parents[1] / 'integrations/claude-master'))
+    'claude_master', str(Path(__file__).resolve().parents[1] / 'plugins/harness-claude/integrations/master'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 launcher = importlib.util.module_from_spec(spec)
 loader.exec_module(launcher)
