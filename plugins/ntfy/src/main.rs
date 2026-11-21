@@ -446,7 +446,8 @@ fn run() -> Result<()> {
     while !terminating() {
         heartbeat.beat();
         ensure!(!client.closed(), "Control connection closed");
-        if client.next_event(Duration::from_secs(1))?.is_some() {
+        // Short, so the worker's SIGTERM ends it within a quarter second.
+        if client.next_event(Duration::from_millis(250))?.is_some() {
             client.drain_events()?;
             dirty = true;
         }

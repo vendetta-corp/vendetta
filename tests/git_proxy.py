@@ -200,8 +200,8 @@ prefix = "vendetta-test-gitproxy-"
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
         env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
-                   # A refused token reloads after 15 s here, not 5 minutes.
-                   VENDETTA_TEST_GIT_RELOAD_SECONDS='15')
+                   # A refused token reloads after 1 s here, not 5 minutes.
+                   VENDETTA_TEST_GIT_RELOAD_SECONDS='1')
         owned_worker.container_projects(env, {'fixture': repo})
         target = state / 'vendetta/machines/fixture/git'
         socket = target / 'git.sock'
