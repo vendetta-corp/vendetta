@@ -1108,22 +1108,22 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     }
     let link = links.start_machine(&name)?;
     // Unnamed: the image's first harness made for machines, else the default.
-    let fallback = || {
-        link.providers()
-            .iter()
-            .find(|id| {
-                crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
-                    harness
-                        .declaration
-                        .has(vendetta_protocol::Capability::Machines)
-                })
+    let fallback = || -> Result<String> {
+        match link.providers().iter().find(|id| {
+            crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
+                harness
+                    .declaration
+                    .has(vendetta_protocol::Capability::Machines)
             })
-            .cloned()
-            .unwrap_or_else(|| crate::agents::harnesses::default_provider().to_string())
+        }) {
+            Some(id) => Ok(id.clone()),
+            None => Ok(crate::agents::harnesses::default_provider()?.to_string()),
+        }
     };
-    let provider = &args["provider"]
-        .as_str()
-        .map_or_else(fallback, str::to_owned);
+    let provider = &match args["provider"].as_str() {
+        Some(provider) => provider.to_owned(),
+        None => fallback()?,
+    };
     let provider = provider.as_str();
     ensure!(
         link.providers().iter().any(|known| known == provider),

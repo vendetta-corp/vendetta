@@ -123,10 +123,10 @@ pub(crate) fn command(
     if !settings.command.is_empty() {
         return from(settings, cwd, resume, None);
     }
-    let harness = settings
-        .harness
-        .clone()
-        .unwrap_or_else(|| crate::agents::harnesses::default_provider().to_string());
+    let harness = match settings.harness.clone() {
+        Some(harness) => harness,
+        None => crate::agents::harnesses::default_provider()?.to_string(),
+    };
     let link = crate::agents::harness_link::held(&harness)?;
     ensure!(
         crate::agents::harness::capabilities(&harness).master,

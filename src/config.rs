@@ -206,13 +206,13 @@ mod tests {
         let config: Config = toml::from_str("").unwrap();
         let mut launchable = crate::agents::harness::registry::launchable();
         assert_eq!(
-            config.harnesses.default_provider(),
+            config.harnesses.default_provider().unwrap(),
             launchable.next().unwrap().id().as_str()
         );
         for harness in crate::agents::harness::registry::launchable() {
             let id = harness.id();
             let config = parse(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
-            assert_eq!(config.harnesses.default_provider(), id.as_str());
+            assert_eq!(config.harnesses.default_provider().unwrap(), id.as_str());
         }
     }
 

@@ -472,6 +472,17 @@ pub(crate) fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bo
         && ProviderId::new(id).is_ok_and(|id| !file(directory, &id).exists())
 }
 
+/// Whether an enabled harness plugin has yet to declare its harness: it is
+/// starting, or no run has declared it.
+pub(crate) fn any_starting() -> bool {
+    crate::config::load_current().is_ok_and(|config| {
+        crate::plugins::harness_plugin_names(&config)
+            .iter()
+            .filter_map(|plugin| plugin.strip_prefix("harness-"))
+            .any(starting)
+    })
+}
+
 pub(crate) fn starting(id: &str) -> bool {
     let known = REGISTRY
         .lock()

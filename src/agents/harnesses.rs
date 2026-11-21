@@ -78,16 +78,13 @@ impl Settings {
         }
     }
 
-    /// The configured default, else the first launchable harness.
-    pub(crate) fn default_provider(&self) -> vendetta_protocol::ProviderId {
-        self.default
-            .clone()
-            .or_else(|| {
-                registry::launchable()
-                    .next()
-                    .map(|harness| harness.id().clone())
-            })
-            .expect("a launchable harness")
+    /// The configured default, else the first launchable harness, waited for
+    /// while the harness plugins declare theirs (`harness_link::first_launchable`).
+    pub(crate) fn default_provider(&self) -> Result<vendetta_protocol::ProviderId> {
+        match &self.default {
+            Some(default) => Ok(default.clone()),
+            None => crate::agents::harness_link::first_launchable(),
+        }
     }
 
     /// Each harness `[harnesses]` names: in `default`, or a table of its own.
@@ -291,7 +288,7 @@ pub(crate) fn configure(settings: &Settings) {
     CONFIGURATION.set(settings.clone());
 }
 
-pub(crate) fn default_provider() -> vendetta_protocol::ProviderId {
+pub(crate) fn default_provider() -> Result<vendetta_protocol::ProviderId> {
     CONFIGURATION.get().unwrap_or(&DEFAULTS).default_provider()
 }
 
@@ -457,7 +454,7 @@ pub(crate) fn team_choice(provider: &str, chosen: Choice, manager: Option<&Choic
 /// The launchable provider `name` names, or the configured default.
 pub(crate) fn launchable(name: Option<&str>) -> Result<vendetta_protocol::ProviderId> {
     let Some(name) = name else {
-        return Ok(settings().default_provider());
+        return settings().default_provider();
     };
     registry::get(name)
         .filter(|harness| harness.capabilities.launchable)
@@ -475,7 +472,7 @@ fn launchable_ids() -> String {
 
 /// What a creating client offers: the default provider, and each launchable
 /// provider's suggested models and what its manager's agents use.
-pub(crate) fn options() -> serde_json::Value {
+pub(crate) fn options() -> Result<serde_json::Value> {
     let settings = settings();
     let providers: Vec<_> = registry::launchable()
         .filter_map(|registered| {
@@ -488,8 +485,10 @@ pub(crate) fn options() -> serde_json::Value {
             }))
         })
         .collect();
-    serde_json::json!({"default_provider": settings.default_provider().as_str(),
-        "ephemeral_after_ms": crate::agents::auto_delete::ephemeral_after_ms(), "providers": providers})
+    Ok(
+        serde_json::json!({"default_provider": settings.default_provider()?.as_str(),
+        "ephemeral_after_ms": crate::agents::auto_delete::ephemeral_after_ms(), "providers": providers}),
+    )
 }
 
 #[cfg(test)]

@@ -159,6 +159,12 @@ paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/age
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/harness_race.py"
+paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "src/agents/harness/registry.rs", "src/control/methods/agents.rs", "src/plugins.rs", "plugins/harness-codex/**", "tests/harness_race.py"]
+before = ["itest"]
+note = "A call that needs the default harness before any harness plugin declared one waits for it, or fails as harness_unavailable; the worker never panics."
+
+[[test]]
 run = "python3 tests/tmux_providers.py"
 paths = ["src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "src/listing.rs"]
 before = ["itest"]

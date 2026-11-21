@@ -7,7 +7,7 @@
 //! inside a watched loop's iteration: those threads call
 //! [`forbid_calls_on_this_thread`], and a call there fails a debug build.
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::{
     cell::Cell,
     sync::{Arc, Mutex, mpsc},
@@ -162,6 +162,40 @@ fn hold_until_kept<T>(
             attempt()
         },
         || super::harness_plugins::kept_pending(directory, plugins, id),
+    )
+}
+
+/// The first launchable harness, the default when none is configured. Just
+/// after the worker starts, no harness plugin may have declared one yet: held
+/// up to [`STARTING`] while one is starting (elsewhere, while an enabled
+/// plugin has kept no declaration), then `harness_unavailable`.
+pub(crate) fn first_launchable() -> Result<vendetta_protocol::ProviderId> {
+    let first = || {
+        super::harness::registry::launchable()
+            .next()
+            .map(|harness| harness.id().clone())
+            .context("harness_unavailable: no harness plugin has declared a harness")
+    };
+    if crate::people::capabilities::in_worker() {
+        return hold(STARTING, first, super::harness_plugins::any_starting);
+    }
+    let Ok(config) = crate::config::load_current() else {
+        return first();
+    };
+    let directory = vendetta_protocol::state_directory().join("harnesses");
+    let plugins = crate::plugins::harness_plugin_names(&config);
+    hold(
+        STARTING,
+        || {
+            crate::plugins::identify_kept_harnesses(&config);
+            first()
+        },
+        || {
+            plugins
+                .iter()
+                .filter_map(|plugin| plugin.strip_prefix("harness-"))
+                .any(|id| super::harness_plugins::kept_pending(&directory, &plugins, id))
+        },
     )
 }
 

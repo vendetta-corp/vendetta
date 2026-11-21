@@ -1348,11 +1348,27 @@ impl Control {
                         .flatten();
                     if let Some(status) = status {
                         if status["input_ready"] == true {
-                            let default = crate::agents::harnesses::default_provider();
-                            let provider = agent["provider"]
+                            let default;
+                            let provider = match agent["provider"]
                                 .as_str()
                                 .and_then(crate::agents::harness::registry::id_of)
-                                .unwrap_or(&default);
+                            {
+                                Some(provider) => provider,
+                                None => match crate::agents::harnesses::default_provider() {
+                                    Ok(provider) => {
+                                        default = provider;
+                                        &default
+                                    }
+                                    Err(why) => {
+                                        let why = format!("{why:#}");
+                                        return done(
+                                            FirstOutcome::Refused,
+                                            Some(why),
+                                            conversation,
+                                        );
+                                    }
+                                },
+                            };
                             let text = prompt.unwrap_or_default();
                             if text.is_empty() && images.is_empty() {
                                 return done(FirstOutcome::Ready, None, conversation);

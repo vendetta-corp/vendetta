@@ -299,7 +299,7 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protoco
         Some(name) => name
             .parse::<vendetta_protocol::ProviderId>()
             .with_context(|| format!("{what}: unknown provider {name:?}"))?,
-        None => crate::agents::harnesses::default_provider(),
+        None => crate::agents::harnesses::default_provider()?,
     };
     ensure!(
         crate::agents::harness::capabilities(&provider).transcripts,
@@ -503,7 +503,7 @@ pub(super) fn check(
                         .filter(|harness| harness.capabilities.launchable)
                         .map(|harness| harness.id().clone())
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
-                    None => crate::agents::harnesses::default_provider(),
+                    None => crate::agents::harnesses::default_provider()?,
                 };
                 (
                     provider,
