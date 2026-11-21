@@ -600,33 +600,14 @@ def main():
             remove('once')
             print('PASS one-time worker todo: offset-aware exact time, rendered reply, completed once across restart')
 
-            # An unclaimed one-off becomes overdue while the worker is down;
-            # unlike cron, it is delivered once on the next worker start.
-            late_at = datetime.fromtimestamp(int(time.time()) + 2, timezone.utc)
-            late_prompt = 'Owned overdue todo nudge.'
-            add('overdue', late_prompt, session_id, at=late_at.isoformat(timespec='seconds'))
-            wait_for(lambda: time.time() >= late_at.timestamp() + 1,
-                     'Owned one-off did not become overdue')
-            assert schedule('start')['running']
-            received(late_prompt, 1)
-            wait_for(lambda: ready(session_id), 'Overdue nudge did not finish')
-            schedule('stop')
-            late_history = schedule('history', '--id', 'overdue')
-            assert len(late_history) == 1 and late_history[0]['status'] == 'succeeded'
-            assert datetime.fromisoformat(late_history[0]['scheduled_at']) == late_at
-            assert schedule('start')['running']
-            schedule('tick')
-            schedule('stop')
-            assert schedule('history', '--id', 'overdue') == late_history
-            received(late_prompt, 1)
-            remove('overdue')
-            print('PASS overdue one-time CLI todo: one delivery after downtime, no replay on restart')
+            # An overdue one-off delivered once on the next worker start:
+            # src/scheduling/tests.rs overdue_one_off_catches_up_once_after_restart.
 
             # All schedules were removed, and the worker restarted twice.
             # History must retain actual durable identities, not connection handles.
             histories = {identifier: schedule('history', '--id', identifier)
                          for identifier in ('live', 'running', 'resume', 'missing',
-                                            'fresh', 'recreate', 'server-recreate', 'clock', 'once', 'overdue')}
+                                            'fresh', 'recreate', 'server-recreate', 'clock', 'once')}
             for identifier, records in histories.items():
                 assert len(records) == (2 if identifier == 'fresh' else 1), (identifier, records)
                 for record in records:
@@ -650,7 +631,7 @@ def main():
                             assert receipt['target'].startswith('$'), receipt
                             assert receipt['target'].split(':', 1)[0] != receipt['tmux_session'], receipt
                             assert receipt['placement'] == (
-                                'existing_live_agent' if identifier in ('once', 'overdue') else 'managed'), receipt
+                                'existing_live_agent' if identifier == 'once' else 'managed'), receipt
             assert histories['missing'][0]['error'], histories['missing']
             assert histories['missing'][0]['session_id'] == missing
             assert {record['receipt']['session_id'] for record in histories['fresh']} == set(fresh_ids)
