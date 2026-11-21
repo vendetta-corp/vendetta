@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from machines import RELAY, Owner  # noqa: E402
 from fixtures import build  # noqa: E402
-from project_file import PROBE, wait_for  # noqa: E402
+from project_file import PROBE, later_passes, wait_for  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 
@@ -83,12 +83,12 @@ with open(temp / ("input-" + session), "ab", buffering=0) as log:
 
 FILE = '''
 [defaults]
-idle_timeout = "4s"
+idle_timeout = "3s"
 
 [agents.lead]
 provider = "omp"
 manager = true
-idle_timeout = "5s"
+idle_timeout = "3s"
 brief = "LEAD BRIEF"
 
 [agents.member]
@@ -232,12 +232,12 @@ def run(temp, env, shop):
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent solo: stopped while idle' in status.stdout, status.stdout
     count = len(starts())
-    time.sleep(5)
+    later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff=2.5)
     assert declared('solo') is None and len(starts()) == count, 'An idle-stopped agent was restarted'
     print('PASS an agent its file lets stop is stopped once idle, shown idle-stopped, and not restarted')
 
-    # One the file keeps running stays, as does a manager whose member works, past its 5 s.
-    wait_for(lambda: time.monotonic() - busy_since > 8, 'unreachable', timeout=30)
+    # One the file keeps running stays, as does a manager whose member works, past its 3 s.
+    wait_for(lambda: time.monotonic() - busy_since > 6, 'unreachable', timeout=30)
     assert declared('always')['pid'] == always['pid'], 'An always-running agent stopped'
     assert (declared('lead') or {}).get('pid') == lead['pid'] and state('lead') == 'running', \
         f'A manager stopped while its team worked: {states()}'
@@ -291,7 +291,7 @@ def run(temp, env, shop):
     # The lead runs on: its member's question keeps its team at work.
     owner.call('close_agent', {'id': declared('lead')['id']}, timeout=60)
     wait_for(lambda: state('lead') == 'paused', lambda: f'Closing did not pause the lead: {states()}')
-    time.sleep(3)
+    later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff=2.5)
     assert declared('lead') is None, 'A paused agent was started again'
     print('PASS the owner\'s stop pauses an agent that may stop idle')
 

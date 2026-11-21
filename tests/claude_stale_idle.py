@@ -161,7 +161,7 @@ def declared(root, env, bridge, quiet):
     (project / 'vendetta.toml').write_text(f"""
 [agents.quiet]
 provider = "claude"
-idle_timeout = "10s"
+idle_timeout = "3s"
 brief = "{PROMPT}"
 """)
     (root / 'relay.py').write_text(RELAY)
@@ -200,13 +200,23 @@ listen = "{root / 'relay.sock'}"
                 return subprocess.run(['tmux', '-S', str(socket), 'capture-pane', '-p', '-t', listed['pane']],
                                       capture_output=True, text=True, env=env).stdout
 
+            def keys(*keys):
+                subprocess.run(['tmux', '-S', str(socket), 'send-keys', '-t', listed['pane'], *keys],
+                               capture_output=True, env=env, check=True)
+
             # Its brief runs first: quieted only once that turn has ended.
             wait(lambda: f'● {REPLY}' in screen(), lambda: f'The brief did not run:\n{screen()}', timeout=120)
             wait(lambda: (a := agent()) and a['state'] == 'idle' and a,
                  f'The declared Claude never read idle after its brief: {agent()}', timeout=60)
+            # Unsent text holds it while its Mod goes quiet: its stop can only come after.
+            keys('-l', UNSENT)
+            wait(lambda: UNSENT in screen(), lambda: f'The typed text never showed:\n{screen()}', timeout=15)
             bridge.write_text(quiet)
             wait(lambda: (a := agent()) and a['state'] == 'unknown' and 'bridge_stale_ms' in a,
                  f'The declared Claude\'s quiet Mod was never marked stale: {agent()}', timeout=90)
+            for _ in UNSENT:
+                keys('BSpace')
+            wait(lambda: UNSENT not in screen(), lambda: f'The typed text was not cleared:\n{screen()}', timeout=15)
             def why():
                 listed = agent()
                 status = owner.call('idle_agent_status', {'id': listed['id']}) if listed else None
