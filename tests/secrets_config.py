@@ -66,6 +66,10 @@ class Ntfy:
             return list(self.posts)
 
 
+# How long a plugin's credential lookup waits (crates/credentials).
+LOOKUP = 8
+
+
 def main():
     ntfy = Ntfy()
     world = secrets_world.World('secrets-config')
@@ -372,7 +376,8 @@ def main():
                 wait(lambda: b'vendetta-webhooks: listening on' in world.log.read_bytes()[logged:],
                      'webhooks did not start with the provider down', timeout=150, every=.5)
                 took = time.monotonic() - started
-                assert took < 60, f'4 hooks waited {took:.0f} s for a provider that is down'
+                # One lookup's wait: the first learns the provider is down, the rest fail at once.
+                assert took < 2 * LOOKUP, f'4 hooks waited {took:.0f} s for a provider that is down'
                 assert b'made no progress' not in world.log.read_bytes()[logged:], 'a heartbeat ran out'
             finally:
                 (world.vault / 'hold').unlink(missing_ok=True)
