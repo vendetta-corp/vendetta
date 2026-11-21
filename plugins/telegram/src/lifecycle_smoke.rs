@@ -163,6 +163,8 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
         .topics
         .iter()
         .any(|topic| matches!(topic.pending, Some(Pending::ConversationReset { .. })));
+    // When this tick began: whatever the tick decides on time has happened by its status.
+    let tick_ms = chrono::Utc::now().timestamp_millis();
     if let Err(error) = router.tick()
         && !reset_pending
         && !router
@@ -230,7 +232,8 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
         Value::Null
     };
     let status = json!({"router_pid": std::process::id(), "agents": agents["agents"], "history": history["entries"],
-        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets, "todos": todos});
+        "topics": topics, "offset": router.state.offset, "rejected_offsets": rejected_offsets, "todos": todos,
+        "tick_ms": tick_ms});
     fs::write(
         owned.join("status.next"),
         serde_json::to_vec(&status).unwrap(),
@@ -313,11 +316,15 @@ fn telegram_owned_idle_timeout_smoke() {
     let (owned, mut router) = owned_router("owned-master");
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut rejected_offsets = Vec::new();
+    let timeout_secs = std::env::var("VENDETTA_IDLE_SMOKE_TIMEOUT_SECS")
+        .unwrap()
+        .parse()
+        .unwrap();
     while !owned.join("idle-finish").exists() {
         assert!(Instant::now() < deadline, "Idle timeout driver timed out");
         router.configure_idle_timeout(crate::IdleTimeoutSettings {
             enabled: owned.join("idle-enabled").exists(),
-            timeout_secs: 4,
+            timeout_secs,
         });
         if owned.join("expire-pending-delivery").exists() {
             router
