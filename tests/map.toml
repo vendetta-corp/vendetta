@@ -63,8 +63,8 @@ paths = ["plugins/harness-omp/integrations/**", "plugins/harness-opencode/integr
 before = ["bun"]
 
 [[test]]
-run = "node --test integrations/claude/tests/*.test.mjs"
-paths = ["integrations/claude/**"]
+run = "node --test plugins/harness-claude/integrations/tests/*.test.mjs"
+paths = ["plugins/harness-claude/integrations/**"]
 
 [[test]]
 run = "python3 tests/aider_launcher.py"
@@ -450,7 +450,7 @@ paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/Se
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); S, a scratch folder on /home"
 note = "Each case is its own isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
-# Claude (integrations/claude/AGENTS.md)
+# Claude (plugins/harness-claude/integrations/AGENTS.md)
 
 [[test]]
 run = "python3 tests/claude_trust.py"
@@ -460,97 +460,97 @@ needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_continue.py"
-paths = ["integrations/claude/hooks/continuation.js", "integrations/claude/hooks/bridge.js"]
+paths = ["plugins/harness-claude/integrations/hooks/continuation.js", "plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_subagent.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_rename.py"
-paths = ["integrations/claude/hooks/titles.js"]
+paths = ["plugins/harness-claude/integrations/hooks/titles.js"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_reload.py"
-paths = ["integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_idle_reload.py"
-paths = ["integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "integrations/claude/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "tests/claude_idle_reload.py"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "plugins/harness-claude/integrations/hooks/host.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "tests/claude_idle_reload.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_stale_idle.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "integrations/claude/hooks/bridge.js", "tests/claude_stale_idle.py"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/composer.rs", "src/agents/hooks.rs", "src/control/methods.rs", "src/projects/reconcile.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "tests/claude_stale_idle.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_deploy.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/install.rs", "integrations/claude/hooks/**", "src/worker/notifications.rs", "src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/hooks/**", "src/worker/notifications.rs", "src/agents/agent_cli.rs", "install.sh", "tests/claude_deploy.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_upgrade.py"
-paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "integrations/claude/hooks/bridge.js", "integrations/claude/hooks/register.js", "tests/claude_upgrade.py"]
+paths = ["plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs", "src/agents/hooks.rs", "crates/protocol/src/process/**", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/integrations/hooks/register.js", "tests/claude_upgrade.py"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_owner_note.py"
-paths = ["plugins/harness-claude/src/install.rs", "integrations/claude/**", "integrations/skills/vendetta/**"]
+paths = ["plugins/harness-claude/src/install.rs", "plugins/harness-claude/integrations/**", "integrations/skills/vendetta/**"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_held.py"
-paths = ["integrations/claude/hooks/bridge.js"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_approval.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_permission.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_background.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_usage.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_model_choice.py"
-paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["src/control/methods/conversation.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "plugins/harness-claude/src/usage.rs", "plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
 [[test]]
 run = "python3 tests/claude_interrupt.py"
-paths = ["integrations/claude/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
+paths = ["plugins/harness-claude/integrations/hooks/bridge.js", "plugins/harness-claude/src/bridge.rs", "crates/harness/src/native.rs", "src/agents/native.rs"]
 before = ["itest"]
 needs = "claude"
 
@@ -713,7 +713,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "integrations/claude/hooks/bridge.js"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 

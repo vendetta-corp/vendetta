@@ -28,7 +28,7 @@ SECOND = 'SYNTHETIC SECOND PROMPT after the reload'
 TITLE = 'Synthetic fixture rename'
 REPLY = 'SYNTHETIC IDLE REPLY'
 SECOND_REPLY = 'SYNTHETIC SECOND REPLY'
-# The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
+# The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 
 

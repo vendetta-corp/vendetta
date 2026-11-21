@@ -11,39 +11,39 @@ use std::{
 const FILES: &[(&str, &str)] = &[
     (
         "hooks/questions.js",
-        include_str!("../../../integrations/claude/hooks/questions.js"),
+        include_str!("../integrations/hooks/questions.js"),
     ),
     (
         "hooks/tasks.js",
-        include_str!("../../../integrations/claude/hooks/tasks.js"),
+        include_str!("../integrations/hooks/tasks.js"),
     ),
     (
         "hooks/titles.js",
-        include_str!("../../../integrations/claude/hooks/titles.js"),
+        include_str!("../integrations/hooks/titles.js"),
     ),
     (
         "hooks/bridge.js",
-        include_str!("../../../integrations/claude/hooks/bridge.js"),
+        include_str!("../integrations/hooks/bridge.js"),
     ),
     (
         "hooks/continuation.js",
-        include_str!("../../../integrations/claude/hooks/continuation.js"),
+        include_str!("../integrations/hooks/continuation.js"),
     ),
     (
         "hooks/register.js",
-        include_str!("../../../integrations/claude/hooks/register.js"),
+        include_str!("../integrations/hooks/register.js"),
     ),
     (
         "hooks/hooks.json",
-        include_str!("../../../integrations/claude/hooks/hooks.json"),
+        include_str!("../integrations/hooks/hooks.json"),
     ),
     (
         "types/index.d.ts",
-        include_str!("../../../integrations/claude/types/index.d.ts"),
+        include_str!("../integrations/types/index.d.ts"),
     ),
     (
         ".claude-plugin/plugin.json",
-        include_str!("../../../integrations/claude/.claude-plugin/plugin.json"),
+        include_str!("../integrations/.claude-plugin/plugin.json"),
     ),
     // Claude lists the Mod's folder as the vendetta skill too.
     (

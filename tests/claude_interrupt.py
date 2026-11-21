@@ -44,7 +44,7 @@ DROPPED = 'SYNTHETIC PROMPT held when Escape stops an answer'
 TYPED_REPLY = 'SYNTHETIC REPLY to the typed prompt'
 MARKER = f'vendetta-interrupt-{os.getpid()}'
 SLOW_TOOL = f'python3 -c "import time; time.sleep(120)" {MARKER}'
-# The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
+# The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 kinds = []
 answering = threading.Event()

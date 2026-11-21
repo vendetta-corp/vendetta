@@ -16,7 +16,7 @@ type Signal = {
 };
 
 // The vendetta skill says what reaches the owner and how; this points every
-// session at it. Keep in step with integrations/claude/hooks/register.js.
+// session at it. Keep in step with plugins/harness-claude/integrations/hooks/register.js.
 const ownerNote = "The owner may follow and answer this session away from this terminal, from their phone or another computer, through Vendetta (its app, web client, Telegram, or Discord). Read the `vendetta` skill before sending them an image, asking them a question, building a page, setting an alert or timer, or scheduling a follow-up.";
 
 // Extension factories also run for in-process task agents. Only the first root
