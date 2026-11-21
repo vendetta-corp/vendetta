@@ -20,14 +20,18 @@
 # unless they are set.
 set -u
 # Every check runs in the user's vendetta_tests.slice, at a quarter of the CPU and IO weight of
-# the agents and the desktop beside it, so a machine full of tests stays responsive and a
-# runaway test meets the slice's memory cap instead of the agents. VENDETTA_SLICE=0 runs bare.
+# the agents and the desktop beside it and never more than half the cores in all, so a machine
+# full of tests stays responsive and a runaway test meets the slice's memory cap instead of the
+# agents. VENDETTA_SLICE=0 runs bare.
+# The machine's cores, counted outside the slice, where nproc already reads its quota.
+export VENDETTA_CORES=${VENDETTA_CORES:-$(nproc)}
 if [ -z "${VENDETTA_IN_SLICE:-}" ] && [ "${VENDETTA_SLICE:-1}" != 0 ] && command -v systemd-run >/dev/null \
   && systemctl --user show-environment >/dev/null 2>&1; then
   unit=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/vendetta_tests.slice
   want="[Slice]
 CPUWeight=25
 IOWeight=25
+CPUQuota=$(( VENDETTA_CORES * 50 ))%
 MemoryHigh=70%
 MemoryMax=80%"
   if [ "$(cat "$unit" 2>/dev/null)" != "$want" ]; then
@@ -37,6 +41,11 @@ MemoryMax=80%"
     --setenv=VENDETTA_IN_SLICE=1 "$0" "$@"
 fi
 export VENDETTA_IN_SLICE=1
+# A build takes a quarter of the cores and a Rust test run half, so two builds fit the slice's
+# half of the machine without a queue of runnable threads.
+quarter=$(( VENDETTA_CORES / 4 > 0 ? VENDETTA_CORES / 4 : 1 ))
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$quarter}
+export NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$(( quarter * 2 ))}
 # cargo shares compiled dependencies between checkouts through sccache when it is installed.
 if [ -z "${RUSTC_WRAPPER:-}" ]; then
   sc=$(command -v sccache || { [ -x "$HOME/.cargo/bin/sccache" ] && echo "$HOME/.cargo/bin/sccache"; })
@@ -85,9 +94,9 @@ if [ "${1:-}" = "--integration" ]; then
     flock 8
   fi
   flock "$dir/integration-gate" true
-  # Timing tests fail on a machine past its cores, so a new one waits (up to 5 min) while the
-  # load average is above VENDETTA_MAX_LOAD (the core count).
-  max=${VENDETTA_MAX_LOAD:-$(nproc)}
+  # Timing tests fail on a loaded machine, so a new one waits (up to 5 min) while the load
+  # average is above VENDETTA_MAX_LOAD (half the core count, what the slice may use).
+  max=${VENDETTA_MAX_LOAD:-$(( VENDETTA_CORES / 2 ))}
   for _ in $(seq 150); do
     read -r load _ < /proc/loadavg
     [ "${load%.*}" -lt "$max" ] && break
