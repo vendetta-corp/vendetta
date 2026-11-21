@@ -310,6 +310,8 @@ def check(config):
         for name in entry.get('before', []):
             if name not in befores:
                 problems.append(f'{entry["run"]}: no [before] {name}')
+        if entry.get('within') and entry['within'] not in {other['run'] for other in config['test']}:
+            problems.append(f'{entry["run"]}: within names no entry')
         for name in test_files(entry):
             if not (ROOT / name).exists():
                 problems.append(f'{entry["run"]}: {name} does not exist')
@@ -344,6 +346,8 @@ def main():
     else:
         selected = [(entry, why) for entry, why in select(paths, config)
                     if entry['paths'] or set(test_files(entry)) & set(paths)]
+        chosen = {entry['run'] for entry, _ in selected}
+        selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
     befores = []
     for entry, _ in selected:
         for name in entry.get('before', []):

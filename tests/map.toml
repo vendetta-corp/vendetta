@@ -5,7 +5,8 @@
 # matching its `except`; a Rust test-only file (`tests.rs`, a `tests/` folder) needs only the
 # cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the machine must have; `note`
-# is how to run it; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why). A test with no
+# is how to run it; `within = "RUN"` skips it when the entry RUN, which checks all it does, is
+# selected too; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why). A test with no
 # paths is run by hand. Each Validation paragraph in the area files says the same in prose.
 #
 # [helpers] are modules tests import: a change to one needs every test that imports it.
@@ -412,14 +413,14 @@ note = "On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when o
 
 [[test]]
 run = "cd web && bun run e2e e2e/diff.spec.ts --project=chrome"
-paths = ["web/src/ui/plugin/**", "web/src/kit/ui.ts", "web/src/ui/PageMarksReply.tsx", "web/mock/diff.ts", "web/mock/diffBig.ts", "web/e2e/diff.spec.ts"]
+paths = []  # by hand: `cd web && bun run e2e` runs it with every spec
 before = ["web"]
 needs = "Chrome"
 note = "On its own `E2E_MOCK_PORT` and `E2E_WEB_PORT` when other agents run it too."
 
 [[test]]
 run = "cd web && bun run e2e e2e/diff-perf.spec.ts --project=chrome"
-paths = ["web/src/ui/plugin/**", "web/src/kit/ui.ts", "web/src/styles/plugin.css", "web/mock/diff.ts", "web/mock/diffBig.ts", "web/e2e/diff-perf.spec.ts"]
+paths = []  # by hand: `cd web && bun run e2e` runs it with every spec
 before = ["web"]
 needs = "Chrome"
 note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=1 measures it sent with every hunk on the page. On its own ports."
@@ -435,6 +436,7 @@ note = "CI runs the app's tests and builds an unsigned IPA."
 run = "ios/scripts/linux-check.sh"
 paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
+within = "ios/scripts/linux-check.sh --isim"  # which builds the same first
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
 note = "Exits 2 when they are missing."
 
