@@ -350,10 +350,13 @@ def project_file_checks(owner, runtime, container, clone, name):
                  if (r['schedule'].get('source') or {}).get('folder') == folder}
     assert set(schedules) == {'ping', 'daily'}, schedules
     wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
-    owner.call('run_schedule', {'id': schedules['ping']['id']}, timeout=120)
+    ran = owner.call('run_schedule', {'id': schedules['ping']['id']}, timeout=120)
     wait(lambda: any('PING THE LEAD' in m['text'] for m in
                      owner.call('read_agent_history', {'id': declared('lead')['id']})['messages'] if m['owner']),
-         'the schedule\'s prompt in the lead', timeout=120)
+         lambda: f'the schedule\'s prompt in the lead: the run said {ran}; the lead is '
+                 f'{declared("lead")["state"]}, its last messages '
+                 f'{owner.call("read_agent_history", {"id": declared("lead")["id"]})["messages"][-3:]}',
+         timeout=120)
     print('PASS a file schedule for a declared agent prompts it in the machine')
 
     def reused():
