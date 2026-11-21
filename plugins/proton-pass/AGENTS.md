@@ -43,5 +43,5 @@ owner's guide is docs/plugins.md, "Proton Pass".
 ## Validation
 
 `cargo test -p vendetta-proton-pass` (every method and error against the fake);
-`python3 tests/proton_pass.py` (an owned worker supervises it; it declares the service for
-the worker alone).
+`python3 tests/proton_pass_e2e.py` (an owned worker supervises it; it declares the service for
+the worker alone, runs nothing until asked, and serves the worker's secret methods).
