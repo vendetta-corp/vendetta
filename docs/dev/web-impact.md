@@ -1,0 +1,15 @@
+# Web e2e impact
+
+`tests/run.py --changed` runs only the e2e specs that ran what changed, from the impact map
+`web/e2e/impact.jsonl`: per spec, the declarations of `web/src` and `web/mock` its tests ran
+(V8 coverage in Chrome; the mock marks its functions, routes, and request cases under
+`mock/impact.ts`), down to a class's members and the functions inside a declaration.
+`web/scripts/impact.ts` says how a change is matched; `bun scripts/impact.ts select main` prints
+what it picks and why. It runs every spec for config, helpers, the kit, assets, code that runs
+as a module loads, and a rule no class narrows; and a spec the map has not recorded at its
+current text.
+- Specs take `test` from `./helpers`, never `@playwright/test`, or nothing records them
+  (`run.py --check` says so).
+- `E2E_IMPACT=1 bun run e2e [SPEC...]` (the map's command; `bun run e2e:impact` for all)
+  records and updates the entries of the specs that passed: commit the map when it changes.
+  It merges by union (`.gitattributes`): duplicate lines for a spec both count.

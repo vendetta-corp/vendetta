@@ -26,7 +26,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
-| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `crates/chat-router/AGENTS.md` |
+| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (e2e map: `docs/dev/web-impact.md`) and `crates/chat-router/AGENTS.md` |
 | `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
