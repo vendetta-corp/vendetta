@@ -17,10 +17,6 @@ use crate::chooser::history::Recorded as _;
 use anyhow::{Result, bail, ensure};
 use std::path::Path;
 
-pub(super) fn session_metadata(path: &Path, provider: &str, id: &str) -> Option<(String, String)> {
-    vendetta_harness::session_metadata(registry::plugin(provider), path, id)
-}
-
 /// Arguments that resume this exact archived conversation.
 pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");

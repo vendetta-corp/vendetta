@@ -136,16 +136,29 @@ pub fn is_reporter(pid: u32) -> bool {
 }
 
 /// The launchable harnesses whose executable this machine's image has.
+/// Those built in, and this machine's harness plugins (`harness-ID`), which
+/// its worker, just started, may not have declared yet: of these, one known
+/// not to launch is left out.
 fn providers() -> Vec<String> {
-    crate::agents::providers::registry::launchable()
-        .filter(|harness| {
-            let program = harness.id().as_str();
-            std::env::var_os("PATH").is_some_and(|path| {
-                std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
-            })
-        })
+    use crate::agents::providers::registry;
+    let mut ids: Vec<String> = registry::launchable()
         .map(|harness| harness.id().to_string())
-        .collect()
+        .collect();
+    if let Ok(config) = crate::config::Config::load(None) {
+        crate::plugins::identify_kept_harnesses(&config);
+        for id in crate::plugins::installed_harness_ids(&config) {
+            let launches = registry::get(&id).is_none_or(|harness| harness.capabilities.launchable);
+            if launches && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids.retain(|program| {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|directory| directory.join(program).is_file())
+        })
+    });
+    ids
 }
 
 pub fn run() -> Result<()> {

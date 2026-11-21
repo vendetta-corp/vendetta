@@ -223,3 +223,18 @@ both! {
         assert_eq!(harness().composer("no composer here").unwrap(), None);
     }
 }
+
+both! {
+    fn a_completion_runs_this_plugins_own_complete_with_the_prompt_on_stdin() {
+        let command = harness()
+            .complete_command(&vendetta_harness::wire::CompleteRequest {
+                prompt: "Rewrite this".into(),
+                effort: Some("low".into()),
+                model: None,
+            })
+            .unwrap();
+        assert!(command.argv[0].ends_with("vendetta-harness-claude"));
+        assert_eq!(command.argv[1], "complete");
+        assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
+    }
+}

@@ -1,25 +1,8 @@
 use super::*;
 use crate::agents::prompts::{Origin, OriginKind};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::Value;
-use std::fs::{self, File};
-use vendetta_harness::Plugin;
 use vendetta_protocol::MAX_PROGRESS_TEXT_BYTES;
 
-const MAX_TEXT_BYTES: usize = 256 * 1024;
-const MAX_HISTORY_TEXT_BYTES: usize = 32 * 1024;
-/// What a cursor holds that these tests look at.
-#[derive(serde::Deserialize)]
-struct CursorFields {
-    #[serde(default)]
-    awaiting_user_since_ms: Option<i64>,
-}
-
-fn decode_cursor(cursor: &str) -> anyhow::Result<CursorFields> {
-    Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(cursor)?)?)
-}
-
-use base64::engine::general_purpose::STANDARD;
 use serde_json::json;
 use std::io::Write;
 
@@ -375,9 +358,6 @@ fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
     assert!(!unsupported.supported);
     assert!(unsupported.text.is_empty());
 }
-
-const PNG: &str =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
 
 #[test]
 fn unsupported_providers_return_an_empty_supported_false_result() {

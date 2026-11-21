@@ -558,7 +558,6 @@ function logo(id: string, file: string, darkFile?: string): J {
   };
   return { ...named(file, false), ...(darkFile ? named(darkFile, true) : {}) };
 }
-const crate = (id: string, dark: boolean) => logo(id, `crates/provider-${id}/logo/light.svg`, dark ? `crates/provider-${id}/logo/dark.svg` : undefined);
 const plugin = (id: string, dark: boolean) =>
   logo(id, `plugins/harness-${id}/logo/light.svg`, dark ? `plugins/harness-${id}/logo/dark.svg` : undefined);
 
