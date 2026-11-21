@@ -26,7 +26,7 @@ pub(crate) type Watcher = Arc<dyn Fn() -> Receiver<crate::control::server::Listi
 /// How often candidate roots are found again and untrusted files read.
 const COLD: Duration = Duration::from_secs(60);
 /// Files are read again at least this often; inotify wakes a trusted
-/// folder's change at once.
+/// folder's change at once. `VENDETTA_TEST_PROJECT_READ_MS` in a test.
 const WARM: Duration = Duration::from_secs(30);
 const PASS: Duration = Duration::from_secs(1);
 /// A run shorter than this is a quick exit.
@@ -309,7 +309,9 @@ impl Reconciler {
             self.runs.remove(&key);
         }
         let due = std::mem::take(&mut self.woken)
-            || self.read_at.is_none_or(|at| now.duration_since(at) >= WARM);
+            || self.read_at.is_none_or(|at| {
+                now.duration_since(at) >= crate::worker::timer("PROJECT_READ", WARM)
+            });
         let read = due || trust_changed || new_roots;
         if read {
             self.read_at = Some(now);
