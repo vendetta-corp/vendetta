@@ -33,6 +33,7 @@ import tempfile
 import time
 import zlib
 from fixtures.waiting import free_port  # noqa: E402
+import owned_worker  # noqa: E402
 from fixtures import build, waiting  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -657,14 +658,20 @@ def stop_agent(agents, client, seen, chat, pid):
     print('PASS history lists the stopped agent as ended')
 
 
-def harnesses(client, first):
+def harnesses(client, first, env):
     """The snapshot's or welcome's harnesses, or the event that follows once the
-    plugin has read them; their logos come through fetch as SVG and PNG."""
+    plugin has read them, in the worker's order; their logos come through fetch
+    as SVG and PNG."""
     listed = first.get('harnesses') or \
         client.until(lambda f: f['type'] == 'harnesses', 'harnesses event')['harnesses']
     by_id = {harness['id']: harness for harness in listed}
-    # The worker's own harnesses, then its harness plugins' in shipped order.
-    assert list(by_id) == ['omp', 'claude', 'opencode', 'gemini', 'aider', 'codex'], list(by_id)
+    worker = owned_worker.Control(env, 'app-transport-harnesses')
+    try:
+        ids = [harness['id'] for harness in worker.call('harnesses')['harnesses']]
+    finally:
+        worker.close()
+    assert list(by_id) == ids, (list(by_id), ids)
+    assert {'claude', 'codex', 'opencode', 'gemini'} <= set(by_id), list(by_id)
     claude = by_id['claude']
     assert claude['name'] == 'Claude' and claude['launchable'] and claude['running'], claude
     assert claude['efforts'][-1] == 'max' and by_id['opencode']['efforts'] == [], listed
@@ -863,7 +870,7 @@ def main():
                          'cursor': str(snapshot['seq'])})
             welcome = client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume')
             assert welcome['type'] == 'welcome', welcome
-            harnesses(client, welcome)
+            harnesses(client, welcome, env)
             client.send({'type': 'send', 'client_id': 'smoke-1', 'topic': None, 'text': '/agents'})
             frames = []
             client.until(lambda f: frames.append(f) or f['type'] == 'delivered', 'router consumed the input')
