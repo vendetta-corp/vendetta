@@ -185,7 +185,7 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert listed[ADMIN] == {'name': ADMIN, 'display_name': 'Georgi', 'admin': True, 'me': False,
                                  'state': 'linked'}, listed
         for kind, action, args in (('people', 'add', {'name': 'mira'}), ('people', 'instances', {}),
-                                   ('claude_login', None, {}), ('projects', 'list', {'instance': ADMIN})):
+                                   ('projects', 'list', {'instance': ADMIN})):
             refused = request(ana, kind, action, args)
             assert not refused['ok'] and refused['reason'] == 'admin_only' and not refused['uncertain'], refused
         print('PASS every device lists people; ana\'s devices are refused the admin\'s requests')
@@ -228,11 +228,20 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert listed['ok'], listed
         project = next(p for p in listed['value']['projects'] if p['name'] == name)
         assert project['shares'] == [{'id': share_id, 'name': 'Ana'}], project
-        login = request(georgi, 'claude_login')
-        assert login['ok'] and login['value']['plugin'] == 'running', login
-        assert any(t['id'] == f'machine:{name}' for t in login['value']['targets']), login
-        assert TOKEN not in json.dumps(login), 'the Claude login\'s status carried the token'
-        print('PASS the admin\'s device lists its container project with the share, and the Claude login\'s status')
+        # The Claude login is the proxy's Settings page, Claude Login.
+        georgi.until(lambda: next((c for f in georgi.frames if f['type'] == 'ui'
+                                   for c in f['contributions']
+                                   if c['plugin'] == 'claude-proxy' and c['slot'] == 'settings'), None),
+                     'the Claude Login settings row', timeout=60)
+        georgi.client.send({'type': 'ui_open', 'request': 'login-page', 'plugin': 'claude-proxy',
+                            'page': 'claude-login'})
+        login = georgi.until(lambda: next((f for f in georgi.frames if f['type'] == 'ui_page'
+                                           and f.get('request') == 'login-page'), None),
+                             'the Claude Login page', timeout=60)
+        assert not login.get('gone'), login
+        assert any(node.get('title') == name for node in login['nodes'].values()), login
+        assert TOKEN not in json.dumps(login), 'the Claude Login page carried the token'
+        print('PASS the admin\'s device lists its container project with the share, and the Claude Login page')
 
         assert not request(georgi, 'shares', 'set_role', {'id': share_id, 'role': 'viewer'})['ok']
         # The sharer alone stops, renames, and deletes.

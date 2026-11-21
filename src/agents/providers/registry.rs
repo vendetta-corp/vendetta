@@ -76,23 +76,23 @@ impl Plugin for Strict {
         .unwrap()
     }
     fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
-        vendetta_provider_omp::Omp.session_roots(home)
+        vendetta_harness_omp::Omp.session_roots(home)
     }
     fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
-        vendetta_provider_omp::Omp.session_layout(id)
+        vendetta_harness_omp::Omp.session_layout(id)
     }
     fn session_header(
         &self,
         reader: &mut dyn std::io::BufRead,
         id: &str,
     ) -> Option<(String, String)> {
-        vendetta_provider_omp::Omp.session_header(reader, id)
+        vendetta_harness_omp::Omp.session_header(reader, id)
     }
     fn resume_arguments<'a>(
         &self,
         target: &vendetta_harness::ResumeTarget<'a>,
     ) -> anyhow::Result<Vec<&'a str>> {
-        vendetta_provider_omp::Omp.resume_arguments(target)
+        vendetta_harness_omp::Omp.resume_arguments(target)
     }
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
@@ -229,24 +229,6 @@ pub(crate) fn capabilities(id: impl AsRef<str>) -> Capabilities {
     get(id).map_or_else(Capabilities::default, |harness| harness.capabilities)
 }
 
-/// The implementation of harness `id`; with none registered or declared (its
-/// plugin is off), the contract's defaults: it supports nothing.
-pub(crate) fn plugin(id: impl AsRef<str>) -> &'static dyn Plugin {
-    get(id).map_or(&Unsupported, |harness| harness.plugin)
-}
-
-/// A harness none serves now: every method its default.
-struct Unsupported;
-
-impl Plugin for Unsupported {
-    fn id(&self) -> &'static str {
-        ""
-    }
-    fn declaration(&self) -> Declaration {
-        unreachable!("an unsupported harness is never registered")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,7 +300,9 @@ mod tests {
                 cwd: &entry.cwd,
             };
             assert_eq!(
-                plugin(crate::agents::providers::registry::id_of(provider).unwrap())
+                get(provider)
+                    .unwrap()
+                    .plugin
                     .resume_arguments(&target)
                     .unwrap(),
                 resume_arguments(&entry).unwrap(),
@@ -366,13 +350,5 @@ mod tests {
         let changed = with_declared(vec![declaration("gemini", &["renamed"])]);
         assert!(!std::ptr::eq(changed[3], found));
         assert_eq!(with_declared(Vec::new()).len(), all().len());
-    }
-
-    #[test]
-    fn a_provider_no_harness_serves_supports_nothing() {
-        let plugin = plugin("aider");
-        assert_eq!(plugin.id(), "");
-        assert!(plugin.session_roots(None).is_empty());
-        assert!(plugin.usage().is_none());
     }
 }

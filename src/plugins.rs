@@ -392,6 +392,14 @@ pub(crate) fn configure_harnesses(config: &Config) {
     );
 }
 
+/// The ids of the enabled harness plugins installed here (`harness-ID`).
+pub(crate) fn installed_harness_ids(config: &Config) -> Vec<String> {
+    enabled_plugins(config)
+        .filter(|(name, plugin)| plugin.manifest(name).harness)
+        .filter_map(|(name, _)| name.strip_prefix("harness-").map(str::to_owned))
+        .collect()
+}
+
 /// The plugins the worker runs: enabled, and serving more than commands.
 pub(crate) fn enabled_plugins(config: &Config) -> impl Iterator<Item = (&String, &Plugin)> {
     enabled_where(config, Path::exists)
@@ -1134,6 +1142,18 @@ mod tests {
         );
         assert!(!configured(&config, "harness-gemini").unwrap().enabled);
         assert!(configured(&config, "app").is_none());
+    }
+
+    #[test]
+    fn a_machine_reports_the_harness_plugins_installed_in_it_by_id() {
+        // A table naming its own command is installed wherever it runs.
+        let config = load(
+            "[plugins.harness-mine]\ncommand = ['mine']\nharness = true\n\
+             [plugins.app]\ncommand = ['app']\n",
+        )
+        .unwrap();
+        assert!(installed_harness_ids(&config).contains(&"mine".to_owned()));
+        assert!(!installed_harness_ids(&config).contains(&"app".to_owned()));
     }
 
     #[test]

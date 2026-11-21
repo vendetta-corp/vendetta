@@ -247,9 +247,7 @@ mod tests {
         };
         let complete = serde_json::json!({"method": "complete_command",
             "params": {"prompt": "Rewrite this", "effort": "low", "model": null}});
-        let command = call("claude", complete.clone()).unwrap();
-        assert_eq!(command["argv"][1], "complete");
-        assert_eq!(command["stdin"], "Rewrite this");
+        // Claude's is its plugin's, tested there.
         let command = call("omp", complete).unwrap();
         assert_eq!(
             (&command["argv"][0], &command["argv"][1]),

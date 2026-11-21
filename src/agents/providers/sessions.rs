@@ -90,10 +90,8 @@ pub(crate) fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::agents::providers::{resume_arguments, session_metadata};
+    use crate::agents::providers::resume_arguments;
     use std::fs;
-
-    use std::fs::File;
 
     pub(crate) const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
 
@@ -243,8 +241,8 @@ pub(crate) mod tests {
             resume_arguments(&entry).unwrap(),
             ["--resume", &entry.session_file]
         );
-        assert!(session_metadata(&session, "omp", "different-thread").is_none());
-        assert!(session_metadata(&session, "claude", "thread-123").is_none());
+        let omp = registry::get("omp").unwrap().plugin;
+        assert!(vendetta_harness::session_metadata(omp, &session, "different-thread").is_none());
         fs::remove_file(&session).unwrap();
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();
