@@ -4,13 +4,15 @@
 # text, and Stop and the mic come back; holding Send opens no menu and sends;
 # Simple mode has no Queue. One isim process per case, each capped at 8 GB.
 #
-# Usage: S=<scratch dir on /home> ios/scripts/isim-composer-queue.sh [--build]
+# Usage: [S=<scratch dir on /home>] ios/scripts/isim-composer-queue.sh [--build]
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
 # shims and builds this checkout's app into $S first.
 set -uo pipefail
-S=${S:?set S to a scratch dir on /home}
-tools=~/.local/share/vendetta-ios/tools
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+# A scratch folder on /home (isim builds there), this checkout's own unless S names one.
+S=${S:-$HOME/.cache/vendetta-isim/$(basename "$repo")}
+mkdir -p "$S"
+tools=~/.local/share/vendetta-ios/tools
 mkdir -p "$S/out"
 if [ "${1:-}" = --build ]; then
   export ISIM_KIT_DIR

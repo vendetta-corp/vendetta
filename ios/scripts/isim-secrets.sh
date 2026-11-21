@@ -9,13 +9,15 @@
 # found by their words. One isim process per case, each capped at 6 GB. With
 # SHOTS set, the cases' screenshots are copied there.
 #
-# Usage: S=<scratch dir on /home> [SHOTS=<dir>] ios/scripts/isim-secrets.sh [--build]
+# Usage: [S=<scratch dir on /home>] [SHOTS=<dir>] ios/scripts/isim-secrets.sh [--build]
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
 # shims and builds this checkout's app into $S first.
 set -uo pipefail
-S=${S:?set S to a scratch dir on /home}
-tools=~/.local/share/vendetta-ios/tools
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+# A scratch folder on /home (isim builds there), this checkout's own unless S names one.
+S=${S:-$HOME/.cache/vendetta-isim/$(basename "$repo")}
+mkdir -p "$S"
+tools=~/.local/share/vendetta-ios/tools
 out=$S/out-secrets
 mkdir -p "$out"
 if [ "${1:-}" = --build ]; then
