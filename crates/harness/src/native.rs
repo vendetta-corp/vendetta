@@ -228,6 +228,58 @@ pub fn verify_child(helper: u32, root: u32) -> Result<()> {
     Ok(())
 }
 
+/// The most bytes a Unix socket's path holds, without its NUL.
+pub const MAX_SOCKET_PATH: usize = 107;
+
+/// The longest name a native bridge gives a socket in [`directory`]: a
+/// helper's control socket, `{id}-control-{pid}-{start}.sock`, for a harness
+/// id of up to 8 bytes, a 7-digit pid, and a 20-digit start.
+pub const LONGEST_SOCKET_NAME: usize = 8 + "-control-".len() + 7 + "-".len() + 20 + ".sock".len();
+
+/// `directory` can hold the native bridges' sockets: its path, a slash, and
+/// the longest socket name fit a Unix socket's path.
+pub fn check_directory(directory: &Path) -> Result<()> {
+    let length = directory.as_os_str().len() + 1 + LONGEST_SOCKET_NAME;
+    ensure!(
+        length <= MAX_SOCKET_PATH,
+        "The state folder is too long for native bridges' sockets: {} makes their paths {length} bytes, past the {MAX_SOCKET_PATH} a Unix socket path holds. Set XDG_STATE_HOME to a folder at most {} bytes long",
+        directory.display(),
+        MAX_SOCKET_PATH
+            .saturating_sub(1 + LONGEST_SOCKET_NAME)
+            .saturating_sub("/vendetta/interactive".len()),
+    );
+    Ok(())
+}
+
+/// What native helpers that could not run said, one line each, in the state
+/// directory: the worker reads it on, as a helper's own errors reach no one.
+pub const FAILURES: &str = "native-failures.log";
+
+/// The most the failures file holds before it starts over.
+const MAX_FAILURES: u64 = 64 * 1024;
+
+/// Appends a helper of harness `id`'s fatal `error` to [`FAILURES`] in
+/// `state`; best effort.
+pub fn record_failure(state: &Path, id: &str, error: &str) {
+    use std::io::Write;
+    let path = state.join(FAILURES);
+    let full = fs::metadata(&path).is_ok_and(|meta| meta.len() >= MAX_FAILURES);
+    let line = format!(
+        "{} {id} helper {}: {}\n",
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        std::process::id(),
+        error.replace(['\n', '\r'], " ")
+    );
+    let _ = fs::create_dir_all(state);
+    let _ = fs::OpenOptions::new()
+        .create(true)
+        .append(!full)
+        .write(true)
+        .truncate(full)
+        .open(&path)
+        .and_then(|mut file| file.write_all(line.as_bytes()));
+}
+
 /// The directory of the native bridges' private sockets.
 pub fn directory() -> Result<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
@@ -318,6 +370,43 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_folder_too_long_for_the_longest_socket_is_refused_naming_the_limit() {
+        // The folder, a slash, and the longest name: exactly the limit fits.
+        let fits = MAX_SOCKET_PATH - 1 - LONGEST_SOCKET_NAME;
+        let folder = |length: usize| PathBuf::from(format!("/{}", "a".repeat(length - 1)));
+        check_directory(&folder(fits)).unwrap();
+        let error = check_directory(&folder(fits + 1)).unwrap_err().to_string();
+        assert!(error.contains("107"), "{error}");
+        assert!(error.contains("XDG_STATE_HOME"), "{error}");
+        // The longest name the Claude helper binds is within the bound.
+        let control = format!("claude-control-{}-{}.sock", "9".repeat(7), "9".repeat(20));
+        assert!(control.len() <= LONGEST_SOCKET_NAME);
+    }
+
+    #[test]
+    fn a_helpers_failure_is_kept_one_line_each_and_starts_over_when_full() {
+        let state = tempfile::tempdir().unwrap();
+        record_failure(state.path(), "claude", "path must be shorter\nthan SUN_LEN");
+        record_failure(state.path(), "claude", "second");
+        let text = fs::read_to_string(state.path().join(FAILURES)).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(
+            lines[0].contains(" claude helper ")
+                && lines[0].ends_with("path must be shorter than SUN_LEN")
+        );
+        fs::write(
+            state.path().join(FAILURES),
+            "x".repeat(MAX_FAILURES as usize),
+        )
+        .unwrap();
+        record_failure(state.path(), "claude", "after");
+        let text = fs::read_to_string(state.path().join(FAILURES)).unwrap();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.trim_end().ends_with("after"));
+    }
 
     #[test]
     fn records_and_details_are_named_for_their_harness() {

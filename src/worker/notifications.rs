@@ -430,6 +430,8 @@ fn status(paths: &Paths) -> Result<()> {
 }
 
 fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) -> Result<()> {
+    // A native bridge's helper could bind no socket under a longer one.
+    vendetta_harness::native::check_directory(&vendetta_harness::native::directory()?)?;
     // The file it watches: the one it loaded, else where one would be.
     let watched = match &config_path {
         Some(path) => path.clone(),
