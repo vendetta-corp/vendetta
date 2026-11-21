@@ -1081,20 +1081,26 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
     let admin = !crate::people::person::is_person();
     let wait = std::time::Duration::from_secs(if admin { 5 } else { 10 });
     let missing = |dir: &Option<PathBuf>| dir.as_ref().is_some_and(|dir| !dir.is_dir());
-    let mut git_wanted = true;
+    let mut git_wanted;
+    let mut claude_coming = true;
     if admin {
-        // The git proxy's socket is waited for only while it serves a host.
-        git_wanted = vendetta_protocol::socket_path()
-            .and_then(|socket| {
+        let status = |method: &str| {
+            vendetta_protocol::socket_path().and_then(|socket| {
                 vendetta_protocol::Client::connect(&socket, "machines")?
-                    .call("git_login", serde_json::json!({}))
+                    .call(method, serde_json::json!({}))
             })
-            .is_ok_and(|status| crate::git_proxy::serving(&status));
-    } else if missing(&machine.claude_dir) || missing(&machine.git_dir) {
+        };
+        // The git proxy's socket is waited for only while it serves a host,
+        // the Claude proxy's only while it runs: no socket comes otherwise.
+        git_wanted = status("git_login").is_ok_and(|status| crate::git_proxy::serving(&status));
+        claude_coming = status("claude_login").is_ok_and(|status| status["plugin"] == "running");
+    } else {
         // The admin's proxies make a person's machine folders: ask them,
-        // through their worker and its link to the admin.
-        // Their link to the admin may still be coming up, as right after
+        // through their worker and its link to the admin, each time, for
+        // whether the admin's git proxy serves. While the folders are still
+        // to come, their link to the admin may be coming up, as right after
         // they were added: asked again for a while.
+        let needed = missing(&machine.claude_dir) || missing(&machine.git_dir);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let asked = loop {
             let asked = vendetta_protocol::socket_path().and_then(|socket| {
@@ -1105,7 +1111,8 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
             });
             match asked {
                 Err(error)
-                    if format!("{error:#}").contains("peer_unreachable")
+                    if needed
+                        && format!("{error:#}").contains("peer_unreachable")
                         && std::time::Instant::now() < deadline =>
                 {
                     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1113,15 +1120,18 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
                 asked => break asked,
             }
         };
-        let asked = match asked {
-            Ok(asked) => asked,
-            Err(error) => anyhow::bail!(
+        // No git folder or socket comes while the admin's git proxy serves none.
+        // Folders made before, with the admin out of reach now: waited for as
+        // though it served.
+        let git_coming = match asked {
+            Ok(asked) => asked["git_served"] == true,
+            Err(error) if needed => anyhow::bail!(
                 "proxy_unavailable: the admin's proxies cannot serve {}: {error:#}",
                 machine.name
             ),
+            Err(_) => true,
         };
-        // No git folder comes while the admin's git proxy serves none.
-        let git_coming = asked["git_served"] == true;
+        git_wanted = git_coming;
         let deadline = std::time::Instant::now() + wait;
         while (missing(&machine.claude_dir) || (git_coming && missing(&machine.git_dir)))
             && std::time::Instant::now() < deadline
@@ -1158,7 +1168,10 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
         }
     }
     let deadline = std::time::Instant::now() + wait;
-    while wanted.iter().any(|(socket, _)| !socket.exists()) && std::time::Instant::now() < deadline
+    while wanted
+        .iter()
+        .any(|(socket, proxy)| !socket.exists() && (*proxy != "claude" || claude_coming))
+        && std::time::Instant::now() < deadline
     {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
