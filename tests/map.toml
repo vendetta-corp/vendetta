@@ -295,7 +295,7 @@ needs = "omp, magick"
 
 [[test]]
 run = "python3 tests/tmux_idle_timeout.py"
-paths = ["crates/chat-router/src/idle_timeout.rs", "crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs"]
+paths = ["crates/chat-router/src/idle_timeout.rs", "crates/chat-router/src/router.rs", "crates/chat-router/src/targets.rs", "crates/chat-router/src/running.rs", "crates/chat-router/src/asking.rs", "crates/chat-router/src/reset.rs", "crates/chat-router/src/topics.rs", "crates/chat-router/src/voice.rs", "crates/chat-router/src/status.rs", "crates/chat-router/src/input.rs", "plugins/telegram/src/lifecycle_smoke.rs", "tests/tmux_idle_timeout.py"]
 before = ["itest", "test-binary"]
 needs = "omp"
 
