@@ -1033,9 +1033,15 @@ impl Session {
         if changed {
             (self.peers.context.publish)(&Event::ProxyTargets);
         }
+        // Without the admin's git proxy serving, no git folder comes: the machine needs not wait for one.
+        let git_served = self
+            .control
+            .call("git_login", json!({}))
+            .is_ok_and(|status| crate::git_proxy::serving(&status));
         Ok(json!({
             "claude": crate::claude_proxy::person_machine_dir(&self.person.name, machine),
             "git": crate::git_proxy::person_machine_dir(&self.person.name, machine),
+            "git_served": git_served,
         }))
     }
 

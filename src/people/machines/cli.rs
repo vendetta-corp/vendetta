@@ -1113,14 +1113,17 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
                 asked => break asked,
             }
         };
-        if let Err(error) = asked {
-            anyhow::bail!(
+        let asked = match asked {
+            Ok(asked) => asked,
+            Err(error) => anyhow::bail!(
                 "proxy_unavailable: the admin's proxies cannot serve {}: {error:#}",
                 machine.name
-            );
-        }
+            ),
+        };
+        // No git folder comes while the admin's git proxy serves none.
+        let git_coming = asked["git_served"] == true;
         let deadline = std::time::Instant::now() + wait;
-        while (missing(&machine.claude_dir) || missing(&machine.git_dir))
+        while (missing(&machine.claude_dir) || (git_coming && missing(&machine.git_dir)))
             && std::time::Instant::now() < deadline
         {
             std::thread::sleep(std::time::Duration::from_millis(100));
