@@ -102,3 +102,21 @@ fn only_a_harness_with_a_helper_names_native_records() {
         None
     );
 }
+
+#[test]
+fn the_worker_says_each_new_helper_failure_once_and_never_an_old_one() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let path = dir.path().join(vendetta_harness::native::FAILURES);
+    std::fs::write(&path, "old\n").unwrap();
+    let mut read = None;
+    // The first read only marks where the file ends.
+    assert!(super::new_failures(&path, &mut read).is_empty());
+    std::fs::write(&path, "old\nnew one\npartial").unwrap();
+    assert_eq!(super::new_failures(&path, &mut read), ["new one"]);
+    assert!(super::new_failures(&path, &mut read).is_empty());
+    std::fs::write(&path, "old\nnew one\npartial line\n").unwrap();
+    assert_eq!(super::new_failures(&path, &mut read), ["partial line"]);
+    // Started over: read from its start.
+    std::fs::write(&path, "fresh\n").unwrap();
+    assert_eq!(super::new_failures(&path, &mut read), ["fresh"]);
+}

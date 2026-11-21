@@ -11,7 +11,14 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
-        Some("bridge") => bridge::run(),
+        // Its errors reach no one else: the Mod reads none of its output.
+        Some("bridge") => bridge::run().inspect_err(|error| {
+            vendetta_harness::native::record_failure(
+                &vendetta_protocol::state_directory(),
+                "claude",
+                &format!("{error:#}"),
+            )
+        }),
         Some("install") => install::install(),
         Some("complete") => complete::run(&std::env::args().skip(2).collect::<Vec<_>>()),
         _ => return vendetta_harness::run(&vendetta_harness_claude::Claude),

@@ -111,6 +111,46 @@ pub(crate) fn record_fresh(path: &Path, hook: &HookRecord) -> Option<bool> {
     Some(valid().is_ok())
 }
 
+/// The lines native helpers added to [`native::FAILURES`] since the last
+/// call, said in the worker's log; none the first time, which only marks
+/// where the file ends.
+pub(crate) fn forward_failures() {
+    static READ: std::sync::Mutex<Option<u64>> = std::sync::Mutex::new(None);
+    let path = vendetta_protocol::state_directory().join(native::FAILURES);
+    let mut read = READ.lock().unwrap();
+    for line in new_failures(&path, &mut read) {
+        eprintln!("Native helper failed: {line}");
+    }
+}
+
+/// The whole lines `path` holds past `read`, which then marks its end; a
+/// file that shrank, as one that started over, is read from its start.
+fn new_failures(path: &Path, read: &mut Option<u64>) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let length = fs::metadata(path).map_or(0, |meta| meta.len());
+    let Some(from) = *read else {
+        *read = Some(length);
+        return Vec::new();
+    };
+    let from = if length < from { 0 } else { from };
+    if length == from {
+        *read = Some(length);
+        return Vec::new();
+    }
+    let mut text = String::new();
+    let opened = fs::File::open(path).and_then(|mut file| {
+        file.seek(SeekFrom::Start(from))?;
+        file.take(64 * 1024).read_to_string(&mut text)
+    });
+    if opened.is_err() {
+        return Vec::new();
+    }
+    // Only whole lines: a line being written is read next time.
+    let whole = text.rfind('\n').map_or(0, |end| end + 1);
+    *read = Some(from + whole as u64);
+    text[..whole].lines().map(str::to_owned).collect()
+}
+
 /// What a root's helper last knew once every native record of it has gone
 /// stale.
 pub(crate) struct Stale {

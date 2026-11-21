@@ -25,6 +25,7 @@ pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
     let (agents, observed) = load_from(&directory(), worker);
     if worker {
         journal(observed);
+        crate::agents::native::forward_failures();
     }
     agents
 }
