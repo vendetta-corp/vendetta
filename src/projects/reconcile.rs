@@ -37,6 +37,7 @@ const NAMED_WITHIN: Duration = Duration::from_secs(120);
 const CRASH_LOOP: u32 = 5;
 const STARTS_PER_MINUTE: usize = 4;
 /// How long a started agent has to appear and take its brief.
+/// `VENDETTA_TEST_PROJECT_STARTUP_MS` in a test.
 const STARTUP: Duration = Duration::from_secs(30);
 const MAX_ROOTS: usize = 512;
 /// A machine is told its declared agents again at least this often.
@@ -1873,7 +1874,7 @@ fn await_agent(
         },
         ready,
         true,
-        STARTUP,
+        crate::worker::timer("PROJECT_STARTUP", STARTUP),
         heartbeat,
     )
 }
