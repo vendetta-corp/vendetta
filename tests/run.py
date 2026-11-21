@@ -14,22 +14,23 @@ check leaves running, and before and after the run, fixture tmux servers whose /
 folder is gone (tests/fixtures/reaper.py).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
-paths in the map is run by hand and never selected. `--run` runs the `before` commands
-first, then the tests, several at once (`--jobs`, default VENDETTA_INTEGRATION_SLOTS or 6;
-tests/slot caps how many run across checkouts and runs a map entry with `exclusive = true`
-alone). A test's output prints when it ends. It goes on past failures and exits nonzero if any
-failed.
+paths in the map is run by hand and never selected. `--run` runs the `before` commands one
+by one and each test as soon as its own are built, several at once (`--jobs`, default
+VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
+entry with `exclusive = true` alone), the longest expected first by the timings file; the
+cargo checks wait for every build. A test's output prints when it ends. It goes on past
+failures and exits nonzero if any failed.
 """
 
 import argparse
 import ast
-import concurrent.futures
 import os
 import re
 import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import uuid
@@ -177,7 +178,7 @@ def slot():
     return os.environ.get('VENDETTA_SLOT') or str(ROOT / 'tests' / 'slot')
 
 
-PRINTING = __import__('threading').Lock()
+PRINTING = threading.Lock()
 
 
 def timings_file():
@@ -252,6 +253,33 @@ def sweep():
     """Stops fixture tmux servers of tests killed elsewhere, whose /tmp/vendetta-* folder is gone."""
     for pid, socket in reaper.sweep():
         print(f'(stopped orphaned fixture tmux server {pid}: {socket})', flush=True)
+
+
+def expected(timings_path=None):
+    """Each command's average passing time from the timings file, its last 20 runs."""
+    runs = {}
+    try:
+        with (timings_path or timings_file()).open() as file:
+            for line in file:
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) == 8 and fields[5] == '0':
+                    runs.setdefault(fields[7], []).append(float(fields[3]))
+    except (OSError, ValueError):
+        pass
+    return {command: sum(times[-20:]) / len(times[-20:]) for command, times in runs.items()}
+
+
+def order_tests(selected, config):
+    """Longest expected first; checks sharing a resource by the time of all of them, since
+    they run one after another. Unknown ones count a minute."""
+    seconds = expected()
+    time_of = lambda entry: seconds.get(entry['run'], 60.0)
+    chains = {}
+    for entry, _ in selected:
+        if isinstance(entry.get('exclusive'), str):
+            chains[entry['exclusive']] = chains.get(entry['exclusive'], 0.0) + time_of(entry)
+    selected.sort(key=lambda chosen: -(chains.get(chosen[0].get('exclusive'), 0.0)
+                                       if isinstance(chosen[0].get('exclusive'), str) else time_of(chosen[0])))
 
 
 def summary(timings):
@@ -346,22 +374,74 @@ def main():
     failed = []
     timings = []
     sweep()
-    for name in befores:
-        if run(config['before'][name], integration=False, timings=timings):
-            summary(timings)
-            print(f'\nfailed: {config["before"][name]}')
-            return 1
+    order_tests(selected, config)
+    done = {}  # before name -> passed
+    changed = threading.Condition()
+
+    def builds():
+        for name in befores:
+            ok = run(config['before'][name], integration=False, timings=timings) == 0
+            if not ok:
+                failed.append(config['before'][name])
+            with changed:
+                done[name] = ok
+                changed.notify_all()
+            if not ok:
+                break
+        with changed:
+            for name in befores:
+                done.setdefault(name, False)
+            changed.notify_all()
+
+    def needs(entry):
+        # The cargo checks wait for every build, so they never hold a build slot a test waits on.
+        return befores if builds_rust_tests(entry) else entry.get('before', [])
+
     def one(entry):
         integration = not builds_rust_tests(entry)
         exclusive = entry.get('exclusive') or False
-        if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
-            failed.append(entry['run'])
+        try:
+            if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
+                failed.append(entry['run'])
+        finally:
+            with changed:
+                running.discard(entry['run'])
+                changed.notify_all()
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        list(pool.map(one, [entry for entry, _ in selected]))
+    def ready():
+        """A test whose builds are done, longest expected first; drops those whose builds failed."""
+        for entry in list(pending):
+            state = [done.get(name) for name in needs(entry)]
+            if False in state:
+                pending.remove(entry)
+                failed.append(entry['run'])
+                broke = config['before'][next(name for name in needs(entry) if done.get(name) is False)]
+                print(f'(skipped {entry["run"]}: {broke} {"failed" if broke in failed else "did not run"})', flush=True)
+            elif all(state):
+                return entry
+        return None
+
+    # Each test starts once its own [before] commands are built, not after all of them.
+    threading.Thread(target=builds, daemon=True).start()
+    pending = [entry for entry, _ in selected]
+    running = set()
+    threads = []
+    with changed:
+        while pending or running:
+            entry = ready() if len(running) < max(1, args.jobs) else None
+            if entry is None:
+                if pending or running:
+                    changed.wait()
+                continue
+            pending.remove(entry)
+            running.add(entry['run'])
+            threads.append(threading.Thread(target=one, args=(entry,), daemon=True))
+            threads[-1].start()
+    for thread in threads:
+        thread.join()
     summary(timings)
     sweep()
-    print(f'\n{len(selected) - len(failed)} of {len(selected)} passed')
+    print(f'\n{sum(entry["run"] not in failed for entry, _ in selected)} of {len(selected)} passed')
     for command in failed:
         print(f'failed: {command}')
     return 1 if failed else 0
