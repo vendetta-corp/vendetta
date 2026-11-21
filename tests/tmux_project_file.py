@@ -81,7 +81,9 @@ def main():
         env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'),
-               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
+               'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+               # The new worker looks for project files every second, not every 5.
+               'VENDETTA_TEST_FAST_RESTARTS': '1'}
         for name in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE', 'NO_COLOR'):
             env.pop(name, None)
         worker_config = config_home / 'vendetta/config.toml'
