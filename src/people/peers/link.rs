@@ -75,6 +75,9 @@ const MAX_HISTORY: usize = 2000;
 /// A link thread beats at least this often: its longest wait is a refresh,
 /// seven calls of [`REFRESH_CALL`] and the directory's, or the backoff.
 const WATCH: Duration = Duration::from_secs(120);
+/// How often the directory is read again for people added, removed, or renamed;
+/// `VENDETTA_TEST_PEER_RELOAD_MS` in a test.
+const RELOAD_EVERY: Duration = Duration::from_secs(5);
 /// The longest frame another person's worker may send: a reply with its
 /// images fits.
 const MAX_FRAME: usize = 24 * 1024 * 1024;
@@ -306,7 +309,7 @@ pub fn supervise(peers: Arc<Peers>) {
             loop {
                 heartbeat.beat();
                 // A person added or removed, or renamed, joins or leaves here.
-                if reloaded.elapsed() >= Duration::from_secs(5) {
+                if reloaded.elapsed() >= crate::worker::timer("PEER_RELOAD", RELOAD_EVERY) {
                     peers.reload();
                     reloaded = Instant::now();
                 }

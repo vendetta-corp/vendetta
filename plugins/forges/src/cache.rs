@@ -18,8 +18,16 @@ pub const FILE: &str = "forges/cache.json";
 const VERSION: u32 = 1;
 /// A larger cache is neither written nor read.
 pub const MAX_BYTES: usize = 8 << 20;
-/// Changes are written at most this often.
+/// Changes are written at most this often; see [`save_every`].
 pub const SAVE_EVERY: Duration = Duration::from_secs(30);
+
+/// [`SAVE_EVERY`], or `VENDETTA_TEST_FORGE_SAVE_EVERY_MS`, which only tests set.
+pub fn save_every() -> Duration {
+    std::env::var("VENDETTA_TEST_FORGE_SAVE_EVERY_MS")
+        .ok()
+        .and_then(|millis| millis.parse().ok())
+        .map_or(SAVE_EVERY, Duration::from_millis)
+}
 
 pub fn path() -> PathBuf {
     vendetta_protocol::state_directory().join(FILE)
