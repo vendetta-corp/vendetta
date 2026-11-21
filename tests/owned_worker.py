@@ -190,9 +190,18 @@ def worker(binary, socket, config, env, log):
             wait_for_host(env, process, log)
         yield process
     finally:
-        subprocess.run([*notify, 'stop'], env=env, capture_output=True, timeout=45)
+        # With its state removed already, as tests do before their exit stops it, a stop
+        # cannot reach it: the owned process itself is stopped, as it is when one does not.
+        state = env.get('XDG_STATE_HOME')
+        reachable = state is None or Path(state).exists()
+        if reachable:
+            subprocess.run([*notify, 'stop'], env=env, capture_output=True, timeout=45)
         try:
-            process.wait(timeout=30)
+            try:
+                process.wait(timeout=5 if reachable else 0)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait(timeout=25)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
