@@ -114,6 +114,27 @@ def test_file(entry):
     return next(iter(test_files(entry)), None)
 
 
+def rust_test_only(path):
+    """A Rust file compiled only into tests: a `tests.rs` or `tests/` module (always behind
+    `#[cfg(test)]`) or a crate's `tests/` folder."""
+    parts = path.split('/')
+    return path.endswith('.rs') and (parts[-1] == 'tests.rs' or 'tests' in parts[:-1])
+
+
+def builds_rust_tests(entry):
+    return entry['run'].startswith(('cargo ', 'tests/rust-tests'))
+
+
+def matches(entry, path):
+    """Whether changing `path` needs `entry`: one of its `paths` matches and none of its
+    `except`. A Rust test-only file needs only the Rust checks, and an entry that names it."""
+    if any(pattern(glob).match(path) for glob in entry.get('except', [])):
+        return False
+    if rust_test_only(path) and not builds_rust_tests(entry):
+        return path in entry['paths']
+    return any(pattern(glob).match(path) for glob in entry['paths'])
+
+
 def select(paths, config):
     tests = config['test']
     by_file = {}
@@ -134,7 +155,7 @@ def select(paths, config):
             continue
         seen.add(path)
         for entry in tests:
-            if any(pattern(glob).match(path) for glob in entry['paths']):
+            if matches(entry, path):
                 add(entry, origin)
         for entry in by_file.get(path, []):
             add(entry, origin)
@@ -255,7 +276,7 @@ def check(config):
     files = [f for f in git('ls-files', '--cached', '--others', '--exclude-standard') if f]
     befores = config['before']
     for entry in config['test']:
-        for glob in entry['paths']:
+        for glob in entry['paths'] + entry.get('except', []):
             if not any(pattern(glob).match(f) for f in files):
                 problems.append(f'{entry["run"]}: {glob} matches no file')
         for name in entry.get('before', []):
@@ -331,7 +352,7 @@ def main():
             print(f'\nfailed: {config["before"][name]}')
             return 1
     def one(entry):
-        integration = not entry['run'].startswith(('cargo ', 'tests/rust-tests'))
+        integration = not builds_rust_tests(entry)
         exclusive = entry.get('exclusive') or False
         if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
             failed.append(entry['run'])

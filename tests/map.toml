@@ -1,7 +1,9 @@
 # Which checks a change needs. `python3 tests/run.py --changed` reads it.
 #
 # [[test]]: `run` is a command from the repository root; `paths` are globs (`*` within a
-# folder, `**` across folders, `{a,b}` either) of the files whose change needs it; `before`
+# folder, `**` across folders, `{a,b}` either) of the files whose change needs it, less any
+# matching its `except`; a Rust test-only file (`tests.rs`, a `tests/` folder) needs only the
+# cargo checks and entries that name it exactly; `before`
 # names [before] commands it needs first; `needs` is what the machine must have; `note`
 # is how to run it; `exclusive = true` runs it alone, `exclusive = "NAME"` one at a time among checks naming NAME (tests/slot says why). A test with no
 # paths is run by hand. Each Validation paragraph in the area files says the same in prose.
@@ -392,16 +394,19 @@ paths = ["fixtures/kit/**"]
 [[test]]
 run = "cd web && bun run check"
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
+except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 
 [[test]]
 run = "cd web && bun run test"
 paths = ["web/**", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
+except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 
 [[test]]
 run = "cd web && bun run e2e"
 paths = ["web/**", "crates/kit/**"]
+except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
 needs = "Chrome, and Podman or Docker for WebKit"
 note = "On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too; E2E_SHARDS (4) Playwright runs at once, each on those ports plus 100 * shard."
@@ -423,18 +428,21 @@ note = "Prints long tasks and frame times for a 50,000-line change; PERF_INLINE=
 [[test]]
 run = "ios/scripts/kit-test.sh"
 paths = ["ios/Packages/**", "ios/scripts/kit-test.sh", "ios/scripts/kit.sh", "fixtures/app/**", "fixtures/kit/**", "crates/kit/**", "crates/app-wire/**"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Swift"
 note = "CI runs the app's tests and builds an unsigned IPA."
 
 [[test]]
 run = "ios/scripts/linux-check.sh"
 paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
 note = "Exits 2 when they are missing."
 
 [[test]]
 run = "ios/scripts/linux-check.sh --isim"
 paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "crates/kit/**", "crates/app-wire/**"]
+except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "the above, isim, and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "VendettaTests in isim, one test per process under MemoryMax=8G; `--isim VendettaTests/Class/testName` runs one."
 
