@@ -288,7 +288,8 @@ fn run() -> Result<()> {
     while !terminating() {
         heartbeat.beat();
         ensure!(!client.closed(), "Control connection closed");
-        match client.next_event(Duration::from_secs(1))? {
+        // Short, so the worker's SIGTERM ends it within a quarter second.
+        match client.next_event(Duration::from_millis(250))? {
             Some(Event::ServiceCall {
                 call,
                 service: named,
