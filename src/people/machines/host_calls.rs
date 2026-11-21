@@ -59,6 +59,20 @@ pub fn begin(payload: Value) -> Result<(u64, Receiver<Result<Value, String>>)> {
     Ok((call, answer))
 }
 
+/// The calls the host has not taken: what a host that may have missed their
+/// announcement (a new link, or an event queue that overflowed) takes now.
+pub fn untaken() -> Vec<u64> {
+    let registry = registry().lock().unwrap();
+    let mut calls: Vec<u64> = registry
+        .calls
+        .iter()
+        .filter(|(_, call)| !call.taken)
+        .map(|(id, _)| *id)
+        .collect();
+    calls.sort_unstable();
+    calls
+}
+
 /// The host's link reads a call, once.
 pub fn take(call: u64) -> Result<Value> {
     let mut registry = registry().lock().unwrap();
@@ -104,7 +118,9 @@ mod tests {
     #[test]
     fn a_call_is_taken_once_and_answered() {
         let (call, answer) = begin(json!({"plugin": "diff"})).unwrap();
+        assert!(untaken().contains(&call));
         assert_eq!(take(call).unwrap(), json!({"plugin": "diff"}));
+        assert!(!untaken().contains(&call), "taken, it is no longer offered");
         assert!(take(call).is_err(), "taken once");
         reply(call, Ok(json!({"id": "c1"}))).unwrap();
         assert_eq!(wait(call, &answer).unwrap(), json!({"id": "c1"}));

@@ -520,7 +520,9 @@ Inside a machine, `plugin_call` for a plugin its worker does not run, such as `v
 diff`'s, waits for the host (40 s): the machine's worker publishes `host_call {call}`
 (topic `host_calls`), with the caller's work tree `top` and `branch` as its own git reads
 them, and the host's link reads it with `host_take {call}` and answers with `host_reply
-{call, result?, error?}` (both only for the host's link). The host asks its own plugin
+{call, result?, error?}`; with `host_calls {}`, `{calls}` the ones no host took, which a link
+asks once subscribed and after a `resync`, so a call announced while no link heard it is still
+answered. All three are only for the host's link. The host asks its own plugin
 with the caller's key wrapped as this machine's, `machine` its name, and `cwd` and `top`
 only inside its clone; a call from no agent is refused. Shipped plugins with commands for
 machines register them inside one though no such plugin runs there.
