@@ -398,7 +398,7 @@ run = "cd web && bun run e2e"
 paths = ["web/**", "crates/kit/**"]
 before = ["web"]
 needs = "Chrome, and Podman or Docker for WebKit"
-note = "On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too."
+note = "On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too; E2E_SHARDS (4) Playwright runs at once, each on those ports plus 100 * shard."
 
 [[test]]
 run = "cd web && bun run e2e e2e/diff.spec.ts --project=chrome"
