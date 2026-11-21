@@ -15,7 +15,7 @@ folder is gone (tests/fixtures/reaper.py).
 
 `--changed` counts committed, staged, unstaged, and untracked changes. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands
-first, then the tests, several at once (`--jobs`, default VENDETTA_INTEGRATION_SLOTS or 4;
+first, then the tests, several at once (`--jobs`, default VENDETTA_INTEGRATION_SLOTS or 6;
 tests/slot caps how many run across checkouts and runs a map entry with `exclusive = true`
 alone). A test's output prints when it ends. It goes on past failures and exits nonzero if any
 failed.
@@ -278,7 +278,7 @@ def main():
     parser.add_argument('--run', action='store_true')
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--all', action='store_true', help='every check the map selects by path')
-    parser.add_argument('--jobs', type=int, default=int(os.environ.get('VENDETTA_INTEGRATION_SLOTS') or 4),
+    parser.add_argument('--jobs', type=int, default=int(os.environ.get('VENDETTA_INTEGRATION_SLOTS') or 6),
                         help='checks run at once (1: one by one, output as it comes)')
     parser.add_argument('paths', nargs='*')
     args = parser.parse_args()
