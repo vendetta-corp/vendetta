@@ -39,6 +39,8 @@ SLASH = 'test://Agents/CI%2FCD'
 BANK = 'test://Personal/Bank'
 SCOPES = {'session', 'once', 'project', 'always'}
 DAY_MS = 24 * 60 * 60 * 1000
+# A project grant's minute, shortened for the owned worker, so one ends in seconds.
+MINUTE_MS = 2000
 VALUES = fake.values()
 
 
@@ -48,6 +50,7 @@ def hashed(reference):
 
 def main():
     world = secrets_world.World('secrets-agents')
+    world.env['VENDETTA_TEST_SECRETS_MINUTE_MS'] = str(MINUTE_MS)
     code = 1
     try:
         world.start()
@@ -181,8 +184,6 @@ def main():
                         and grant['request'] == request['id']], 'a once grant outlived its call'
         world.check('a once grant covers one call', once)
 
-        project_grant = {}
-
         def project():
             world.reset()
             world.policy(**visible)
@@ -192,22 +193,15 @@ def main():
                                                      'minutes': 7 * 24 * 60 + 1}, error=True)
             assert too_long, too_long
             decided = world.owner('secret_decide', {'request': request['id'], 'allow': True, 'scope': 'project',
-                                                    'minutes': 1})
+                                                    'minutes': 5})
             [grant] = [grant for grant in world.grants() if grant['id'] == decided['grant']]
             assert grant['subject']['kind'] == 'project' and grant['subject']['name'] == 'alpha', grant
-            assert 55_000 <= grant['expires_ms'] - grant['created_ms'] <= 65_000, grant
+            assert grant['expires_ms'] - grant['created_ms'] == 5 * MINUTE_MS, grant
             answer = revealed(a2, NPM)
             assert answer['granted'] == {'by': 'grant', 'grant': grant['id']}, answer
             assert answer['values'][0]['sha256'] == hashed(NPM)
             assert asks(b1, NPM).startswith('secrets_pending'), 'a project grant reached another project'
             world.owner('secret_decide', {'request': world.request_of(b1)['id'], 'allow': False})
-            # One more, for an item no other check reads, kept until it ends on its own.
-            a1.call('secret_request', {'references': [SLASH], 'wait_ms': 300})
-            expiring = world.owner('secret_decide', {'request': world.request_of(a1)['id'], 'allow': True,
-                                                     'scope': 'project', 'minutes': 1})
-            [kept] = [grant for grant in world.grants() if grant['id'] == expiring['grant']]
-            world.keep.add(kept['id'])
-            project_grant.update(kept)
         world.check('a project grant covers its project\'s agents for its minutes', project)
 
         def always():
@@ -425,18 +419,30 @@ def main():
         world.check('a locked provider is locked for agents and in status', locked)
 
         def project_expired():
-            if not project_grant:
-                raise secrets_world.Pending('a project grant')
-            wait(lambda: time.time() * 1000 > project_grant['expires_ms'] + 500, 'time stands still',
-                 timeout=90, every=.5)
+            world.reset()
+            world.policy(**visible)
+            # For an item no other check reads, left to end on its own.
+            a1.call('secret_request', {'references': [SLASH], 'wait_ms': 300})
+            decided = world.owner('secret_decide', {'request': world.request_of(a1)['id'], 'allow': True,
+                                                    'scope': 'project', 'minutes': 1})
+            [grant] = [grant for grant in world.grants() if grant['id'] == decided['grant']]
+            wait(lambda: time.time() * 1000 > grant['expires_ms'] + 300, 'time stands still', timeout=30, every=.1)
             refused = asks(a2, SLASH)
             assert refused.startswith('secrets_pending'), f'a project grant outlived its minutes: {refused}'
-            wait(lambda: project_grant['id'] not in [grant['id'] for grant in world.owner('secret_grants')['grants']],
-                 'an expired grant was not pruned within a minute', timeout=75, every=1)
-            # Audited by the worker's upkeep, once a minute.
+            # The worker's upkeep, once a minute and at start, last ran at the restart above: the
+            # grant is still stored, so the call itself refused it.
+            stored = json.loads((world.state / 'secrets' / 'grants.json').read_text())['grants']
+            assert grant['id'] in [stored_grant['id'] for stored_grant in stored], \
+                'the upkeep pruned the grant before the call: the call was not checked'
+            assert grant['id'] not in [listed['id'] for listed in world.owner('secret_grants')['grants']]
+            # The upkeep at the next start prunes and audits it.
+            world.restart()
+            wait(lambda: grant['id'] not in [stored_grant['id'] for stored_grant in
+                                             json.loads((world.state / 'secrets' / 'grants.json').read_text())['grants']],
+                 'an expired grant was not pruned', timeout=30, every=.2)
             wait(lambda: any(entry['action'] == 'expire' and entry.get('granted') ==
-                             {'by': 'grant', 'grant': project_grant['id']} for entry in world.audit()),
-                 'a grant ran out unaudited', timeout=75, every=1)
+                             {'by': 'grant', 'grant': grant['id']} for entry in world.audit()),
+                 'a grant ran out unaudited', timeout=30, every=.2)
         world.check('a project grant ends after its minutes and is pruned', project_expired)
 
         def audit():

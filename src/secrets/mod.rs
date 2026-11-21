@@ -37,6 +37,12 @@ pub(crate) const SESSION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// How long `secret_config` waits for its provider by default, and at most.
 pub(crate) const CONFIG_WAIT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_CONFIG_WAIT: Duration = Duration::from_secs(60);
+/// A project grant's minute; `VENDETTA_TEST_SECRETS_MINUTE_MS` in a test, which waits for one
+/// to end.
+fn project_minute_ms() -> u64 {
+    let minute = crate::worker::timer("SECRETS_MINUTE", Duration::from_secs(60));
+    u64::try_from(minute.as_millis()).unwrap_or(60_000)
+}
 /// Search results when the caller names no limit.
 const SEARCH_DEFAULT: usize = 20;
 /// A request's command as shown, at most.
@@ -1590,7 +1596,7 @@ impl Secrets {
                             name: project.clone(),
                             person: agent.person.clone(),
                         },
-                        now + u64::from(minutes) * 60_000,
+                        now + u64::from(minutes) * project_minute_ms(),
                     ),
                     Scope::Once => (
                         Subject::Conversation {
