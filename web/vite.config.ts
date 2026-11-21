@@ -45,6 +45,8 @@ export default defineConfig({
     __APP_COMMIT__: JSON.stringify(commit()),
   },
   base: "./",
+  // Each end-to-end shard's dev server optimizes its dependencies into its own folder.
+  cacheDir: process.env.VITE_CACHE_DIR ?? "node_modules/.vite",
   server: {
     port: 5180,
     // Media streams on the same port as the socket, as the plugin serves it.

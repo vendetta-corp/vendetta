@@ -2,7 +2,8 @@ import { defineConfig } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 // End-to-end tests drive the dev server against the mock endpoint on their own ports,
-// 8798 and 5181 unless E2E_MOCK_PORT and E2E_WEB_PORT name others.
+// 8798 and 5181 unless E2E_MOCK_PORT and E2E_WEB_PORT name others. `bun run e2e` runs
+// scripts/e2e.ts, which runs E2E_SHARDS of these at once, each on its own ports.
 const mock = Number(process.env.E2E_MOCK_PORT) || 8798;
 const web = Number(process.env.E2E_WEB_PORT) || 5181;
 
@@ -18,6 +19,8 @@ const version = JSON.parse(readFileSync(new URL("node_modules/playwright-core/pa
 
 export default defineConfig({
   testDir: "e2e",
+  // scripts/e2e.ts gives each shard its own.
+  outputDir: process.env.E2E_OUTPUT_DIR ?? "test-results",
   timeout: 30_000,
   fullyParallel: false,
   workers: 1,
