@@ -791,14 +791,18 @@ fn skill_description(text: &str) -> String {
     line.chars().take(300).collect()
 }
 
-/// The admin's view, refreshed now and then: each linked person's counts and
-/// clashes, which leave clashing items out of their targets.
+/// The admin's view, refreshed every 15 s (`VENDETTA_TEST_SHARED_STATUS_MS` in a
+/// test): each linked person's counts and clashes, which leave clashing items
+/// out of their targets.
 pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
     let _ = std::thread::Builder::new()
         .name("shared-status".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(Duration::from_secs(15));
+                std::thread::sleep(crate::worker::timer(
+                    "SHARED_STATUS",
+                    Duration::from_secs(15),
+                ));
                 let (mut people, mut targets) = (false, false);
                 // Items the admin deleted lose their picks.
                 match crate::claude_proxy::shared_tools::prune() {
