@@ -319,7 +319,9 @@ def project_file_checks(owner, runtime, container, clone, name):
     wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
     owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'})
     said = wait(lambda: (lambda r: r.returncode == 0 and r.stdout.count('declare') >= 2 and r.stdout)(
-        run([runtime, 'exec', container, 'cat', out], check=False)), 'the lead\'s refused commands', timeout=120)
+        run([runtime, 'exec', container, 'cat', out], check=False)),
+        lambda: f'the lead\'s refused commands: {run([runtime, "exec", container, "cat", out], check=False)}\n'
+                f'{owner.call("read_agent_history", {"id": lead["id"]})["messages"][-4:]}', timeout=120)
     still = declared('helper')
     assert still and still['process_key'] == helper['process_key'] and states()['helper'] == 'running', (said, still)
     print('PASS the machine refuses its own agents stopping or deleting a declared agent')
@@ -334,7 +336,8 @@ def project_file_checks(owner, runtime, container, clone, name):
     # The owner's stop pauses it; start_declared starts it again.
     owner.call('close_agent', {'id': again['id']}, timeout=120)
     wait(lambda: states().get('helper') == 'paused', lambda: f'the helper paused: {ours()}', timeout=60)
-    time.sleep(8)
+    # Restarts are a second apart here (VENDETTA_TEST_FAST_RESTARTS): three of them.
+    time.sleep(3)
     assert not declared('helper'), 'a paused declared agent was started again'
     owner.call('start_declared', {'folder': folder, 'id': 'helper'})
     wait(lambda: states().get('helper') == 'running' and declared('helper'), 'the helper started again', timeout=180)
@@ -402,6 +405,8 @@ def main():
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
     # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
+    # A file written inside a machine wakes no host watch: it is read every 30 s, here 2 s.
+    env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
@@ -1175,6 +1180,8 @@ def people_main(options):
     runtime_dir = people_fixture.short_runtime('mxpm-')
     # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
+    # A file written inside a machine wakes no host watch: it is read every 30 s, here 2 s.
+    env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
