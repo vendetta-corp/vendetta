@@ -1181,7 +1181,7 @@ impl Transitions {
                 };
                 if let Some(activity) = activity {
                     self.pending.push((
-                        now + HOLD,
+                        now + crate::worker::timer("ALERT_HOLD", HOLD),
                         Observed {
                             process: process.to_owned(),
                             provider: provider.to_owned(),
