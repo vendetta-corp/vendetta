@@ -15,7 +15,7 @@ hud = "cargo build --profile itest --locked -p vendetta-hud"
 harness-echo = "cargo build --profile itest --locked -p vendetta-harness --example harness-echo"
 release = "cargo build --release --locked"
 debug = "cargo build --locked"
-test-binary = "cargo test --workspace --locked --no-run"
+test-binary = "cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run"  # the chat smokes' unit-test executables
 bun = "bun install --frozen-lockfile --ignore-scripts"
 web = "cd web && bun install --frozen-lockfile"
 
