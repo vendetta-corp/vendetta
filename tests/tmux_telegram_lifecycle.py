@@ -521,6 +521,8 @@ def main():
         # Albums arrive one member per poll; on a loaded machine polls can come more than
         # the 2 s quiet window apart and split an album, so the plugin waits longer here.
         env.update(VENDETTA_TEST_ALBUM_QUIET_MS=str(ALBUM_QUIET * 1000), VENDETTA_TEST_ALBUM_DEADLINE_MS='60000')
+        # Progress edits a running turn at most every 2 s in the product.
+        env.update(VENDETTA_TEST_PROGRESS_EDIT_MS='200')
         env.update(PI_CODING_AGENT_DIR=str(root / 'agent'), XDG_STATE_HOME=str(root / 'state'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
                    XDG_CONFIG_HOME=str(root / 'config'), TERM='xterm-256color',
