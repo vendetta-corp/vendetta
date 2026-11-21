@@ -88,7 +88,7 @@ idle_timeout = "4s"
 [agents.lead]
 provider = "omp"
 manager = true
-idle_timeout = "8s"
+idle_timeout = "5s"
 brief = "LEAD BRIEF"
 
 [agents.member]
@@ -151,6 +151,7 @@ listen = "{temp / 'relay.sock'}"
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'VENDETTA_TEST_FAST_RESTARTS': '1',
                'VENDETTA_TEST_RELAY_WINDOW_MS': '1000', 'VENDETTA_TEST_ALERT_REPEAT_MS': '1000',
+               'VENDETTA_TEST_ALERT_HOLD_MS': '500', 'VENDETTA_TEST_AGENT_SCAN_MS': '250',
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
         for key in ('TMUX', 'TMUX_PANE', 'VENDETTA_SESSION_PROFILE'):
             env.pop(key, None)
@@ -235,10 +236,10 @@ def run(temp, env, shop):
     assert declared('solo') is None and len(starts()) == count, 'An idle-stopped agent was restarted'
     print('PASS an agent its file lets stop is stopped once idle, shown idle-stopped, and not restarted')
 
-    # One the file keeps running stays, as does a manager whose member works.
-    wait_for(lambda: time.monotonic() - busy_since > 12, 'unreachable', timeout=30)
+    # One the file keeps running stays, as does a manager whose member works, past its 5 s.
+    wait_for(lambda: time.monotonic() - busy_since > 8, 'unreachable', timeout=30)
     assert declared('always')['pid'] == always['pid'], 'An always-running agent stopped'
-    assert declared('lead')['pid'] == lead['pid'] and state('lead') == 'running', \
+    assert (declared('lead') or {}).get('pid') == lead['pid'] and state('lead') == 'running', \
         f'A manager stopped while its team worked: {states()}'
     print('PASS an always-running agent and a manager whose team works keep running')
 

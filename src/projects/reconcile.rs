@@ -50,7 +50,8 @@ const HELD_FOR: Duration = Duration::from_secs(5 * 60);
 /// The longest prompt the held updates make together.
 const MAX_HELD_TEXT: usize = 60 * 1024;
 
-/// Tests pace restarts a second apart and lift the start limit.
+/// Tests pace restarts a second apart, lift the start limit, check idle stops each second,
+/// and look for new project roots each second after the worker starts.
 fn fast() -> bool {
     std::env::var_os("VENDETTA_TEST_FAST_RESTARTS").is_some()
 }
@@ -287,17 +288,21 @@ impl Reconciler {
         self.last_trust = Some(trust.clone());
         // Soon after the worker starts its hosts may still be coming up.
         let every = if now.duration_since(self.born) < COLD {
-            Duration::from_secs(5)
+            Duration::from_secs(if fast() { 1 } else { 5 })
         } else {
             COLD
         };
+        // A root found since the last pass has its file read at once.
+        let mut new_roots = false;
         if trust_changed
             || self
                 .roots_at
                 .is_none_or(|at| now.duration_since(at) >= every)
         {
             self.roots_at = Some(now);
+            let before = self.roots.clone();
             self.find_roots();
+            new_roots = !self.roots.is_subset(&before);
         }
         let restarts: Vec<_> = std::mem::take(&mut *file::RESTARTS.lock().unwrap());
         for key in restarts {
@@ -305,7 +310,7 @@ impl Reconciler {
         }
         let due = std::mem::take(&mut self.woken)
             || self.read_at.is_none_or(|at| now.duration_since(at) >= WARM);
-        let read = due || trust_changed;
+        let read = due || trust_changed || new_roots;
         if read {
             self.read_at = Some(now);
             self.read_files();
