@@ -454,7 +454,7 @@ claude_json = "{scratch / 'admin-claude.json'}"
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + share_table + git_table + github_table + f'''
 [machines]
 runtime = "{runtime}"
-image = "vendetta-test-machine"
+image = "{prefix}machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
@@ -1087,7 +1087,7 @@ print(",".join(reached))
 
         built = scratch / 'state/vendetta/machines/image.json'
         real = built.read_text()
-        built.write_text(json.dumps({'tag': 'vendetta-test-machine:missing', 'id': 'none'}))
+        built.write_text(json.dumps({'tag': f'{prefix}machine:missing', 'id': 'none'}))
         failed = run([*cli, 'recreate', name, '--stop'], env=env, check=False)
         assert failed.returncode != 0 and 'gone' in failed.stderr, failed.stderr
         assert run([runtime, 'container', 'inspect', container], check=False).returncode == 0, \
@@ -1097,7 +1097,7 @@ print(",".join(reached))
 
         # An image an earlier install built reads stale, and refresh builds this install's.
         image_id = json.loads(real)['id']
-        built.write_text(json.dumps({'tag': 'vendetta-test-machine:0.0.0-000000', 'id': image_id}))
+        built.write_text(json.dumps({'tag': f'{prefix}machine:0.0.0-000000', 'id': image_id}))
         assert 'image stale' in run([*cli, 'status', name], env=env).stdout
         refreshed = run([*cli, 'image', 'refresh'], env=env, timeout=900)
         assert json.loads(built.read_text())['tag'] == tag, built.read_text()
@@ -1204,7 +1204,7 @@ def people_main(options):
     config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
 [machines]
 runtime = "docker"
-image = "vendetta-test-machine"
+image = "vendetta-test-{pid}-machine"
 registry = ""
 prefix = "vendetta-test-{pid}-"
 memory = "1g"

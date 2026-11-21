@@ -121,7 +121,7 @@ def main():
     config.write_text(f'''[machines]
 runtime = "{runtime}"
 runtime_path = "{wrapper}"
-image = "vendetta-test-machine"
+image = "{prefix}machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
