@@ -287,18 +287,27 @@ const PLACEMENT_KEPT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Where `signal`'s agent is shown, asked of its host at most once per
 /// [`PLACEMENT_KEPT`] for each process.
 fn shown_at(signal: &HookRecord, socket: Option<PathBuf>) -> Option<vendetta_host::Placement> {
-    type Kept = std::collections::HashMap<(u32, String), (std::time::Instant, Option<vendetta_host::Placement>)>;
+    type Kept = std::collections::HashMap<
+        (u32, String),
+        (std::time::Instant, Option<vendetta_host::Placement>),
+    >;
     static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let key = (signal.pid, signal.process_start.clone());
     let now = std::time::Instant::now();
-    if let Some((asked, shown)) = KEPT.lock().unwrap().as_ref().and_then(|kept| kept.get(&key))
+    if let Some((asked, shown)) = KEPT
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|kept| kept.get(&key))
         && now.duration_since(*asked) < PLACEMENT_KEPT
     {
         return shown.clone();
     }
-    let shown = crate::hosts::host::open(socket)
-        .ok()?
-        .placement(signal.pid, &signal.process_start, &signal.terminal);
+    let shown = crate::hosts::host::open(socket).ok()?.placement(
+        signal.pid,
+        &signal.process_start,
+        &signal.terminal,
+    );
     let mut kept = KEPT.lock().unwrap();
     let kept = kept.get_or_insert_with(std::collections::HashMap::new);
     kept.retain(|_, (asked, _)| now.duration_since(*asked) < PLACEMENT_KEPT);
