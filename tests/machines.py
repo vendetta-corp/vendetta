@@ -880,15 +880,21 @@ for line in open("/proc/net/route").read().splitlines()[1:]:
     fields = line.split()
     if fields[1] == "00000000":
         gateway = socket.inet_ntoa(bytes.fromhex(fields[2])[::-1])
+import threading
 reached = []
-for host in ("host.containers.internal", "host.docker.internal", gateway, "127.0.0.1"):
-    if not host:
-        continue
+def attempt(host):
     try:
         socket.create_connection((host, {port}), timeout=2).close()
         reached.append(host)
     except OSError:
         pass
+# At once: a host that drops the connection costs its whole timeout.
+tries = [threading.Thread(target=attempt, args=(host,))
+         for host in ("host.containers.internal", "host.docker.internal", gateway, "127.0.0.1") if host]
+for thread in tries:
+    thread.start()
+for thread in tries:
+    thread.join()
 print(",".join(reached))
 ''']).stdout.strip()
                 assert probe == '', f'the machine reached a host loopback port through {probe}'
@@ -944,6 +950,8 @@ print(",".join(reached))
             run(['git', 'init', '-q', '--bare', '-b', 'main', str(hub_bare)], env=quiet)
             run(['git', '-C', str(repo), 'push', '-q', str(hub_bare), 'HEAD:refs/heads/main'], env=quiet)
             github.state['approved'] = True
+            # Its slow_down is tests/github.py's to check; here it only costs its 6 s.
+            github.state['slowed'] = True
             connected = run([str(BINARY), 'providers', 'connect', 'github'], env=env, timeout=120)
             assert 'connected as octotest' in connected.stdout, connected.stdout
             mounted = scratch / 'state/vendetta/machines' / name / 'providers/github/git.sock'
@@ -1081,7 +1089,9 @@ print(",".join(reached))
         run([*cli, 'start', name], env=env, timeout=300)
         wait(lambda: run([*inside, 'true'], check=False).returncode == 0, 'the recreated machine')
         assert run([*inside, 'cat', '/home/agent/.claude/skills/own-skill/SKILL.md']).stdout.count('mine') == 1
-        assert 'own-server' in run([*inside, 'claude', 'mcp', 'list'], check=False).stdout
+        # Only its own: `mcp list` would also wait on every shared server's health.
+        own = run([*inside, 'claude', 'mcp', 'get', 'own-server'], check=False)
+        assert own.returncode == 0 and 'Command: /bin/true' in own.stdout, (own.stdout, own.stderr)
         assert run([*inside, 'own-tool']).stdout.strip() == 'own-tool'
         print('PASS an agent\'s own skill, MCP server, and installed tool stay across recreate')
 
