@@ -115,13 +115,22 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
                 if let Err(error) = reconciler.pass(&heartbeat) {
                     eprintln!("Project files: {error:#}");
                 }
-                let now = Instant::now();
-                reconciler.woken = reconciler
-                    .wake
-                    .sleep(now + Duration::from_millis(50), now + PASS);
+                if let Some(pass) = next_pass(std::mem::take(&mut reconciler.started)) {
+                    let now = Instant::now();
+                    reconciler.woken = reconciler
+                        .wake
+                        .sleep(now + Duration::from_millis(50), now + pass);
+                }
             }
         })
         .map(drop)
+}
+
+/// How long the reconciler waits before its next pass: none after one that
+/// started an agent, so the next due start (still within one in flight and
+/// [`STARTS_PER_MINUTE`]) is not a pass late; [`PASS`] otherwise.
+fn next_pass(started: bool) -> Option<Duration> {
+    (!started).then_some(PASS)
 }
 
 /// What one file was when last read.
@@ -194,6 +203,8 @@ struct Reconciler {
     first: bool,
     /// A watched folder changed.
     woken: bool,
+    /// The last pass started an agent.
+    started: bool,
     born: Instant,
 }
 
@@ -218,6 +229,7 @@ impl Reconciler {
             wake: crate::worker::file_wake::Wake::named(file::FILE_NAME),
             first: true,
             woken: false,
+            started: false,
             born: Instant::now(),
         }
     }
@@ -736,6 +748,7 @@ impl Reconciler {
         if let Some((declared, spec, project)) = start {
             self.starts.push_back(now);
             heartbeat.beat();
+            self.started = true;
             self.launch(&declared, &spec, &project, &store, heartbeat)?;
             heartbeat.beat();
         }
@@ -2369,6 +2382,12 @@ mod tests {
             never_showed(false, anyhow::anyhow!("late")),
             Failed::Uncertain(_)
         ));
+    }
+
+    #[test]
+    fn a_pass_that_started_an_agent_is_followed_at_once() {
+        assert_eq!(next_pass(true), None);
+        assert_eq!(next_pass(false), Some(PASS));
     }
 
     #[test]
