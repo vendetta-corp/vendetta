@@ -148,6 +148,20 @@ def wait_for(predicate, message, timeout=60):
     raise AssertionError(message() if callable(message) else message)
 
 
+def later_passes(path, shown, backoff=0):
+    """Returns once the reconciler has read the file at `path` in two more passes, and
+    whatever a pass would have started or synced, it has; `shown` gives the hash it
+    shows. With `backoff`, both passes begin that long after now: past a test worker's
+    restart pacing and the pass it waits for."""
+    if backoff:
+        time.sleep(backoff)
+    text, before = path.read_text(), shown()
+    path.write_text(text + '\n# a later pass\n')
+    wait_for(lambda: shown() != before, 'The reconciler did not read the file again')
+    path.write_text(text)
+    wait_for(lambda: shown() == before, 'The reconciler did not read the file back')
+
+
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
     with tempfile.TemporaryDirectory(prefix='vendetta-project-') as temporary:
@@ -263,19 +277,8 @@ def run(temp, env, shop, sessions, socket, config, log):
         return {record['schedule']['source']['id']: record for record in records
                 if record['schedule'].get('source')}
 
-    def later_passes(backoff=0):
-        """Returns once the reconciler has read the file in two more passes, and
-        whatever a pass would have started or synced, it has; with `backoff`, both
-        passes begin that long after now: past a test worker's restart pacing and the
-        pass it waits for."""
-        if backoff:
-            time.sleep(backoff)
-        path = shop / 'vendetta.toml'
-        text, shown = path.read_text(), ours()['hash']
-        path.write_text(text + '\n# a later pass\n')
-        wait_for(lambda: ours()['hash'] != shown, 'The reconciler did not read the file again')
-        path.write_text(text)
-        wait_for(lambda: ours()['hash'] == shown, 'The reconciler did not read the file back')
+    def passes(backoff=0):
+        later_passes(shop / 'vendetta.toml', lambda: ours()['hash'], backoff)
 
     # Trust gates everything.
     found = wait_for(lambda: (lambda file: file and file['agents'] and file)(ours()),
@@ -283,7 +286,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert found['state'] == 'untrusted' and found['project'] == 'shop', found
     assert {a['id']: a['state'] for a in found['agents']} == {
         'lead': 'untrusted', 'helper': 'untrusted', 'deep': 'untrusted'}, found
-    later_passes()
+    passes()
     assert not [s for s in starts() if s['pid'] != bystander_pid(temp)], 'An untrusted file started agents'
     assert not file_schedules(), 'An untrusted file synced schedules'
     print('PASS an untrusted file shows waiting for trust and runs nothing')
@@ -320,7 +323,7 @@ def run(temp, env, shop, sessions, socket, config, log):
     assert 'owner_only' in (probe.get('error') or ''), probe
     cli = subprocess.run([str(BINARY), 'project', 'trust', folder], env=env, capture_output=True, text=True)
     assert cli.returncode != 0, 'The CLI still offers trust'
-    later_passes()
+    passes()
     assert ours()['state'] == 'untrusted'
     print('PASS an agent cannot trust a project folder, even from a detached tmux window, nor a shell')
 
@@ -426,7 +429,7 @@ prompt = "EXTRA"
     assert any(file['folder'] == folder and file['pending'] for file in overview['project_files']), overview['project_files']
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent newbie (Newbie): awaiting approval' in status.stdout and 'schedule extra: awaiting approval' in status.stdout, status.stdout
-    later_passes()
+    passes()
     assert starts()[count:] == [] and 'extra' not in file_schedules(), 'An unapproved item ran'
     (temp / 'approve.json').unlink(missing_ok=True)
     (temp / f'ran-{by}').unlink(missing_ok=True)
@@ -519,7 +522,7 @@ brief = "NEWBIE BRIEF"
         assert after['conversation_key'] == keys['helper']
         (shop / 'vendetta.toml').write_text(valid)
         wait_for(lambda: ours()['state'] == 'trusted', 'The file coming back was not taken')
-        later_passes()
+        passes()
         assert all('--resume' in start['args'] for start in starts()[count:]), starts()[count:]
         assert {id: declared(id)['conversation_key'] for id in keys} == keys, 'The file coming back started fresh agents'
     print('PASS a missing or empty file keeps agents and schedules, and its return starts nothing fresh')
@@ -537,7 +540,7 @@ brief = "NEWBIE BRIEF"
     owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'deep', 'hash': ours()['hash']})
     back = wait_for(lambda: declared('deep'), 'The id back in the file was not bound')
     assert back['conversation_key'] == keys['deep'], (back, keys)
-    later_passes()
+    passes()
     assert starts()[count:] == [], starts()[count:]
     print('PASS an id leaving the file is superseded, and back it takes its own conversation')
 
@@ -546,7 +549,7 @@ brief = "NEWBIE BRIEF"
     closed = owner.call('close_agent', {'id': current['id']}, timeout=60)
     assert closed.get('terminated') is True, closed
     wait_for(lambda: agent_states()['helper']['state'] == 'paused', 'Closing did not pause it')
-    later_passes(backoff=2.5)
+    passes(backoff=2.5)
     assert declared('helper') is None, 'A paused agent was restarted'
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent helper (Helper): paused' in status.stdout, status.stdout
@@ -588,7 +591,7 @@ brief = "NEWBIE BRIEF"
     assert any('keeps exiting' in alert['text'] for alert in alerts), alerts
     notices = owner.call('notifications')['notifications']
     assert any('keeps exiting' in notice['text'] for notice in notices), notices
-    later_passes(backoff=2.5)
+    passes(backoff=2.5)
     assert len(starts()) - count == 4, 'A failed agent was started again'
     (temp / 'crash').unlink()
     listener.close()
@@ -606,7 +609,7 @@ brief = "NEWBIE BRIEF"
     reason = agent_states()['flaky']['reason']
     assert reason.startswith('start_uncertain') and 'may have started' in reason, (
         reason, starts()[count:], (temp / 'vanished').exists() and (temp / 'vanished').read_text())
-    later_passes(backoff=2.5)
+    passes(backoff=2.5)
     assert (temp / 'vanished').read_text() == 'x', 'The uncertain start was repeated'
     (temp / 'vanish').unlink()
     (shop / 'vendetta.toml').write_text(current_file)
