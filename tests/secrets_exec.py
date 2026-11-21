@@ -107,6 +107,8 @@ pathlib.Path(sys.argv[1]).write_text("ran")
 
 def main():
     world = secrets_world.World('secrets-exec')
+    # The worker's once-a-minute sweep of folders a killed CLI left, every second here.
+    world.env['VENDETTA_TEST_SECRETS_SWEEP_MS'] = '1000'
     code = 1
     try:
         world.start()
@@ -190,12 +192,13 @@ def main():
             (canary / 'kept').write_text('canary')
             (secrets_dir / 'exec-1-1').symlink_to(canary, target_is_directory=True)
             os.kill(cli, signal.SIGKILL)
+            # Checked at once: the sweep can take it only once the killed CLI is reaped.
+            assert folder.exists(), 'nothing was left to sweep'
             for pid in a1.processes(str(scripts / 'show_file.py')):
                 os.kill(pid, signal.SIGKILL)
             a1.finish(running, timeout=60)
-            assert folder.exists(), 'nothing was left to sweep'
             wait(lambda: not folder.exists() and not any(path.exists() for path in stale),
-                 'the worker did not sweep a folder whose CLI is gone', timeout=90, every=1)
+                 'the worker did not sweep a folder whose CLI is gone', timeout=30, every=.1)
             assert alive.exists(), 'the sweep removed a running CLI\'s folder'
             assert (canary / 'kept').read_text() == 'canary', 'the sweep followed a link'
             alive.rmdir()
