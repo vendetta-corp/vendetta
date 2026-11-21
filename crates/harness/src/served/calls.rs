@@ -150,21 +150,9 @@ pub(super) fn master_command(kit: &Kit, request: &MasterRequest) -> Result<Maste
         "invalid: Master arguments"
     );
     let command = kit.master_command(request)?;
-    ensure!(
-        command
-            .argv
-            .first()
-            .is_some_and(|program| !program.is_empty() && !program.starts_with('-'))
-            && command
-                .argv
-                .iter()
-                .chain(&command.env)
-                .all(|part| !part.contains('\0'))
-            && command.env.iter().all(|assignment| assignment
-                .split_once('=')
-                .is_some_and(|(name, _)| !name.is_empty())),
-        "{kit} answered an invalid command"
-    );
+    command
+        .check()
+        .map_err(|why| anyhow::anyhow!("{kit} answered an invalid command: {why}"))?;
     Ok(command)
 }
 

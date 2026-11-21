@@ -238,7 +238,8 @@ fn launch_master(
                 session_id: &session.id,
             },
         );
-    let command = crate::agents::master_start::command(settings, Some(saved))?;
+    let command =
+        crate::agents::master_start::command(settings, Path::new(&schedule.cwd), Some(saved))?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     host.launch_command(&schedule.cwd, destination, &command)
 }

@@ -111,20 +111,17 @@ pub(crate) fn settings() -> Result<(String, Settings)> {
     Ok((project.clone(), start))
 }
 
-/// What a host launches to start the Master in `settings.cwd`, resuming
-/// `resume` when set: `NAME=value` assignments, then the argv. The owner's
-/// `command`, else the launcher of `settings.harness`, or the default
-/// harness, which declares `master`.
-pub(crate) fn command(settings: &Settings, resume: Option<&Path>) -> Result<Vec<String>> {
-    let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
-    let mut command = vec![format!("VENDETTA_MASTER_CWD={cwd}")];
+/// What a host launches to start the Master in `cwd`, resuming `resume`
+/// when set: `NAME=value` assignments, then the argv. The owner's `command`,
+/// else the launcher of `settings.harness`, or the default harness, which
+/// declares `master`.
+pub(crate) fn command(
+    settings: &Settings,
+    cwd: &Path,
+    resume: Option<&Path>,
+) -> Result<Vec<String>> {
     if !settings.command.is_empty() {
-        command.extend(settings.command.iter().cloned());
-        if let Some(resume) = resume {
-            let resume = resume.to_str().context("Non-UTF8 master session path")?;
-            command.extend(["--resume".to_owned(), resume.to_owned()]);
-        }
-        return Ok(command);
+        return from(settings, cwd, resume, None);
     }
     let harness = settings
         .harness
@@ -135,13 +132,35 @@ pub(crate) fn command(settings: &Settings, resume: Option<&Path>) -> Result<Vec<
         crate::agents::harness::capabilities(&harness).master,
         "{harness} runs no Master: set master.start.harness to one that does, or master.start.command"
     );
-    let given = link
-        .get()
-        .master_command(&vendetta_harness::wire::MasterRequest {
-            cwd: settings.cwd.clone(),
-            arguments: settings.arguments.clone(),
-            resume: resume.map(Path::to_path_buf),
-        })?;
+    from(settings, cwd, resume, Some((&harness, link.get())))
+}
+
+/// [`command`] with its harness, when it has one, already found.
+fn from(
+    settings: &Settings,
+    cwd: &Path,
+    resume: Option<&Path>,
+    harness: Option<(&str, &dyn vendetta_harness::Harness)>,
+) -> Result<Vec<String>> {
+    let directory = cwd.to_str().context("Invalid Master cwd")?;
+    let mut command = vec![format!("VENDETTA_MASTER_CWD={directory}")];
+    let Some((id, harness)) = harness else {
+        command.extend(settings.command.iter().cloned());
+        if let Some(resume) = resume {
+            let resume = resume.to_str().context("Non-UTF8 master session path")?;
+            command.extend(["--resume".to_owned(), resume.to_owned()]);
+        }
+        return Ok(command);
+    };
+    let given = harness.master_command(&vendetta_harness::wire::MasterRequest {
+        cwd: cwd.to_owned(),
+        arguments: settings.arguments.clone(),
+        resume: resume.map(Path::to_path_buf),
+    })?;
+    // A harness plugin is another program: what it answers is checked here too.
+    given
+        .check()
+        .with_context(|| format!("{id} answered an invalid Master command"))?;
     command.extend(given.env);
     command.extend(given.argv);
     Ok(command)
