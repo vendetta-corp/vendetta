@@ -7,12 +7,9 @@ const DEADLINE: Duration = Duration::from_secs(10);
 
 /// An album's quiet window and longest collection, lengthened for an owned
 /// test by `VENDETTA_TEST_ALBUM_QUIET_MS` and `VENDETTA_TEST_ALBUM_DEADLINE_MS`,
-/// which only tests set, so a loaded machine's slow polls never split an album.
+/// so a loaded machine's slow polls never split an album.
 fn timer(name: &str, real: Duration) -> Duration {
-    std::env::var(format!("VENDETTA_TEST_ALBUM_{name}_MS"))
-        .ok()
-        .and_then(|millis| millis.parse::<u64>().ok())
-        .map_or(real, Duration::from_millis)
+    crate::timer(&format!("ALBUM_{name}"), real)
 }
 
 #[derive(Serialize, Deserialize)]
