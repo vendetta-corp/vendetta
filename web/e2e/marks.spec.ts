@@ -2,6 +2,7 @@
 // the marked reply, and sends kept until accepted.
 import { mkdirSync } from "node:fs";
 import { type Page, expect, test } from "@playwright/test";
+import { online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** Where screenshots go, when asked for. */
@@ -246,7 +247,7 @@ test("a marked send survives a reload before it is accepted", async ({ page }) =
     });
   await expect.poll(saved).toBe(true);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   const failed = page.getByRole("main", { name: "Checkout copy" }).locator(".message--owner").last();
   await expect(failed.getByTestId("marked-note-1")).toContainText("Brighter");
   // A write that failed may have arrived: it asks before going again.
@@ -442,7 +443,7 @@ test("a mark's note is spoken: held on the mic, sent as its voice, and shown wit
     await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
     await page.goto("/#/topic/t4");
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeVisible();
+    await online(page);
     await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
     const chat = page.getByRole("main", { name: "Checkout copy" });
     await expect(chat.locator(".tile img")).toHaveCount(1);
@@ -483,7 +484,7 @@ test("without transcription the mic is dimmed and says why", async ({ page }) =>
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
   const chat = page.getByRole("main", { name: "Checkout copy" });
   const editor = await openEditor(page, chat);
@@ -535,7 +536,7 @@ test("the whole reply is spoken in the send panel, in place of words", async ({ 
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
   await fetch(`${MOCK}/heard?text=${encodeURIComponent("please fix the header")}`);
   const chat = page.getByRole("main", { name: "Checkout copy" });
@@ -598,7 +599,7 @@ test("a dropped marked prompt is resent whole, inline and from its menu: marks, 
   await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
   await page.goto("/#/topic/t4");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await fetch(`${MOCK}/photo-reply?topic=t4&n=1`);
   const chat = page.getByRole("main", { name: "Checkout copy" });
   await expect(chat.locator(".tile img")).toHaveCount(1);

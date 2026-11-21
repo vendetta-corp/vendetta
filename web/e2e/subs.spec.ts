@@ -1,5 +1,6 @@
 // Captions over a video and suggestions on its subtitle cues, against the mock's subtitled video.
 import { type Page, expect, test } from "@playwright/test";
+import { online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -89,7 +90,7 @@ test("captions start off, follow the chosen track at the play head, and stay cho
 
   // Kept across a reload, and the track too: nothing is asked for again but the video.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await standAt(tile, 10);
   await expect(tile.getByRole("button", { name: "Captions, On-screen text · EN" })).toBeVisible();
   await expect(tile.getByTestId("captions")).toHaveText("Link in bio");

@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: managers and their teams.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, selectionBar, projectGroup, titled, launched } from "./helpers";
+import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online } from "./helpers";
 
 test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
   await open(page);
@@ -139,7 +139,7 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await expect(manager.locator(".row__folded")).toHaveAttribute("title", "2 members hidden, 1 needs you");
   // This device remembers it.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect(manager.locator(".row__folded")).toHaveText("2 hidden");
   await expect(row(page, "Web client parity")).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("vendetta.foldedTeams"))).toBe(JSON.stringify(["t2"]));
@@ -159,6 +159,8 @@ test("folds a manager's team beneath it, says what it hides, remembers it, and a
   await expect(page).toHaveURL(/#\/topic\/t7$/);
   // From the keyboard.
   await unfold.focus();
+  // Just after a navigation, a press can land before the focus does.
+  await expect(unfold).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(projectGroup(page, "vendetta").locator(".row--member")).toHaveCount(2);

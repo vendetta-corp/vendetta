@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: voice notes, recording, and the voice limit.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, holdToRecord } from "./helpers";
+import { MOCK, open, row, holdToRecord, online } from "./helpers";
 
 test("plays a voice note and shows its transcription", async ({ page }) => {
   await open(page, "#/topic/t4");
@@ -82,7 +82,7 @@ test("a voice note Vendetta refuses waits in the chat, across a reload, until Re
   await fetch(`${MOCK}/fail?request=send&clear`);
   // The page closing loses nothing: the note and its audio are still here to send.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect(failed).toHaveCount(1);
   await expect(failed.locator(".audio")).toBeVisible();
   await failed.locator(".failed-mark").click();
@@ -119,7 +119,7 @@ async function openSaying(page: Page, route: string, features: { voice_max_secon
   const query = Object.entries(features).map(([k, v]) => `${k}=${v}`).join("&");
   await fetch(`${MOCK}/features?${query}`);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
 }
 
 test("shows the time left in a recording's last minute, and sends it when the limit is reached", async ({ page }) => {
@@ -177,7 +177,7 @@ test("keeps the voice limit Vendetta last said in this browser", async ({ page }
   await expect.poll(saved).toBe("900");
   await fetch(`${MOCK}/features?voice_max_seconds=120`);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect.poll(saved).toBe("120");
   // Two minutes: the time left shows from the start of the last one.
   const mic = page.getByRole("button", { name: "Record a voice message" });
@@ -240,7 +240,7 @@ test("a voice note Vendetta rejects keeps its audio in this browser, and Retry a
   });
   await expect.poll(async () => (await kept()).length).toBe(1);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await notes.first().locator(".failed-mark").click();
   await expect(notes).toHaveCount(2);
   await expect(notes.last().locator(".transcript")).toContainText("transcribed");

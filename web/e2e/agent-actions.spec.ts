@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the connection, refresh, status, stop, interrupt, and delete.
 import { expect, test } from "@playwright/test";
-import { MOCK, open, row } from "./helpers";
+import { MOCK, open, row, online } from "./helpers";
 
 test("replaces the connection when the page returns after a while hidden", async ({ page }) => {
   await page.addInitScript(() => {
@@ -35,7 +35,7 @@ test("replaces the connection when the page returns after a while hidden", async
   await page.clock.fastForward(5_500);
   await show(true);
   await expect.poll(sockets).toBe(before + 1);
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
 });
 
 test("refreshes a chat to bring back a reply it missed", async ({ page }) => {
