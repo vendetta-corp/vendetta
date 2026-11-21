@@ -404,12 +404,18 @@ except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS b
 before = ["web"]
 
 [[test]]
-run = "cd web && bun run e2e"
-paths = ["web/**", "crates/kit/**"]
+run = "cd web && E2E_IMPACT=1 bun run e2e"
+paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
 before = ["web"]
+impact = true
 needs = "Chrome, and Podman or Docker for WebKit"
 note = "On its own `E2E_MOCK_PORT`, `E2E_WEB_PORT`, and `E2E_WEBKIT_PORT` when other agents run it too; E2E_SHARDS (4) Playwright runs at once, each on those ports plus 100 * shard."
+
+[[test]]
+run = "cd web && bun test scripts/impact.test.ts"
+paths = ["web/scripts/impact*.ts"]
+before = ["web"]
 
 [[test]]
 run = "cd web && bun run e2e e2e/diff.spec.ts --project=chrome"

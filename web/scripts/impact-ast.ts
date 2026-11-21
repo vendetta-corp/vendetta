@@ -19,6 +19,10 @@ export type Statement = {
   start: number;
   end: number;
   exported?: boolean;
+  /** A member of a class that extends another: a new one may be called without a changed caller. */
+  overrides?: boolean;
+  /** A class's field: set as the class is made. */
+  field?: boolean;
   /** For a mock's route or request case: where mock/impact.ts notes that it ran. */
   hit?: number;
 };
@@ -101,11 +105,58 @@ export function statements(source: string, file: string): { body: Statement[]; a
       const key = member.key?.name ?? member.key?.value;
       if (key === undefined) continue;
       const fn = member.type === "MethodDefinition" || FUNCTION.test(member.value?.type ?? "");
-      // A field without a function runs as the class is made: as its header does.
-      if (fn) body.push(at(member, { name: `${named.name}.${member.static ? "static " : ""}${key}`, kind: "code" }));
+      const name = `${named.name}.${member.static ? "static " : ""}${key}`;
+      if (fn) body.push(at(member, { name, kind: "code" }, inner.superClass ? { overrides: true } : {}));
+      // A field without a function runs as the class is made: a changed one is its class's.
+      else body.push(at(member, { name, kind: "code" }, { field: true }));
     }
   }
+  for (const unit of [...body]) if (unit.kind === "code" && unit.name && !unit.name.startsWith("route ")) nested(unit, ast, body, at);
   return { body, ast };
+}
+
+/** What a nested function is called: its variable, property, attribute, or the call it is given to. */
+function label(fn: Node, parent: Node | undefined, grand: Node | undefined): string {
+  if (fn.id?.name) return fn.id.name;
+  if (!parent) return "fn";
+  // `const mark = useCallback(() => ...)` is `mark`.
+  if (parent.type === "CallExpression" && grand?.type === "VariableDeclarator" && grand.id?.type === "Identifier") return grand.id.name;
+  if (parent.type === "VariableDeclarator" && parent.id?.type === "Identifier") return parent.id.name;
+  if ((parent.type === "Property" || parent.type === "MethodDefinition" || parent.type === "PropertyDefinition") && parent.key) return parent.key.name ?? String(parent.key.value);
+  if (parent.type === "JSXExpressionContainer") return "jsx";
+  if (parent.type === "CallExpression") {
+    const callee = parent.callee;
+    const name = callee?.type === "Identifier" ? callee.name : callee?.type === "MemberExpression" ? callee.property?.name : null;
+    return `${name ?? "call"}()`;
+  }
+  return "fn";
+}
+
+/**
+ * The functions directly inside a declaration's own function, as units of their own
+ * (`Chat>onScroll`, `Chat>useEffect()#2`): a handler or an effect runs for fewer specs than its component.
+ */
+function nested(unit: Statement, ast: Node, body: Statement[], at: (node: Node, named: { name: string | null; kind: Kind }, extra?: Partial<Statement>) => Statement) {
+  const seen = new Map<string, number>();
+  const walk = (node: unknown, parent: Node | undefined, depth: number, attr: string | null, grand?: Node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) return node.forEach((n) => walk(n, parent, depth, attr, grand));
+    const n = node as Node;
+    if (n.end <= unit.start || n.start >= unit.end) return;
+    const fn = /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type);
+    if (fn && depth === 1 && n.start >= unit.start && n.end <= unit.end && !(n.start === unit.start && n.end === unit.end)) {
+      const base = parent?.type === "JSXExpressionContainer" && attr ? attr : label(n, parent, grand);
+      const count = (seen.get(base) ?? 0) + 1;
+      seen.set(base, count);
+      body.push(at(n, { name: `${unit.name}>${base}${count > 1 ? `#${count}` : ""}`, kind: "code" }));
+      return;
+    }
+    const nextAttr = n.type === "JSXAttribute" ? (n.name?.name ?? null) : attr;
+    const inUnit = n.start >= unit.start && n.end <= unit.end;
+    const nextDepth = fn && inUnit ? depth + 1 : depth;
+    for (const key in n) if (key !== "type" && key !== "start" && key !== "end") walk(n[key], n, nextDepth, nextAttr, parent);
+  };
+  walk(ast.body, undefined, 0, null);
 }
 
 const isPath = (n: Node) => n?.type === "MemberExpression" && n.property?.name === "pathname";
@@ -139,6 +190,12 @@ export function holder(body: Statement[], line: number): Statement | undefined {
 
 /** A name and the names of what holds it: `Store.load` is also `Store`'s. */
 export function withHolders(name: string): string[] {
-  const dot = name.startsWith("route ") ? -1 : name.indexOf(".");
-  return dot > 0 ? [name, name.slice(0, dot)] : [name];
+  const out = [name];
+  const inner = name.lastIndexOf(">");
+  if (inner > 0) out.push(...withHolders(name.slice(0, inner)));
+  else {
+    const dot = name.startsWith("route ") ? -1 : name.indexOf(".");
+    if (dot > 0) out.push(name.slice(0, dot));
+  }
+  return out;
 }

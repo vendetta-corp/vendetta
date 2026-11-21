@@ -68,6 +68,21 @@ each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknow
 when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
 endpoint with system Chrome. `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
 machine does, to bring out timing flakes.
+
+`tests/run.py --changed` runs only the e2e specs that ran what changed, from the impact map
+`web/e2e/impact.jsonl`: per spec, the declarations of `web/src` and `web/mock` its tests ran
+(V8 coverage in Chrome; the mock marks its functions, routes, and request cases under
+`mock/impact.ts`), down to a class's members and the functions inside a declaration.
+`web/scripts/impact.ts` says how a change is matched; `bun scripts/impact.ts select main` prints
+what it picks and why. It runs every spec for config, helpers, the kit, assets, code that runs
+as a module loads, and a rule no class narrows; and a spec the map has not recorded at its
+current text.
+- Specs take `test` from `./helpers`, never `@playwright/test`, or nothing records them
+  (`run.py --check` says so).
+- `E2E_IMPACT=1 bun run e2e [SPEC...]` (the map's command; `bun run e2e:impact` for all)
+  records and updates the entries of the specs that passed: commit the map when it changes.
+  It merges by union (`.gitattributes`): duplicate lines for a spec both count.
+
 iOS changes run `ios/scripts/kit-test.sh` on Linux, which builds the kit's Linux library and runs
 VendettaKit's `swift test` with the swift.org toolchain in `~/.local/share/swift-toolchains`
 (or `IOS_SWIFT`, or `swift` on `PATH`); on a Mac, `ios/scripts/kit.sh apple` first. CI runs the app's tests and builds an unsigned IPA.

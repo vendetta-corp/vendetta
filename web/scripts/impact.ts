@@ -28,7 +28,9 @@ export type Entry = {
   tests: number;
   seconds: number;
   projects: string[];
-  ran: Record<string, string[]>; // repo path -> top-level declarations run ("" for code outside one)
+  ran: Record<string, string[]>; // repo path -> declarations run ("" for code outside one)
+  commit?: string; // HEAD when recorded: a file changed since is matched by its top-level names alone
+  dirty?: string[]; // files it ran that differed from that commit
 };
 
 // What the map cannot speak for: every spec runs.
@@ -44,7 +46,7 @@ const EVERYTHING = [
 const NOTHING = [/^web\/src\/.*\.test\.ts$/, /^web\/src\/test\//, /^web\/scripts\/(live|shots)\.ts$/, /^web\/\.hallmark\//, /(^|\/)\.gitignore$/, /\.md$/];
 
 function git(...args: string[]): string {
-  return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28 });
+  return execFileSync("git", args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "pipe"] });
 }
 
 /** A file's text at REV, or in the working tree for null; null when it is not there. */
@@ -143,6 +145,8 @@ export function merge(dir: string, path = MAP) {
     return names.get(file)!(line);
   };
   let updated = 0, failed: string[] = [];
+  const head = git("rev-parse", "HEAD").trim();
+  const dirty = new Set([...git("diff", "--name-only", "HEAD", "--", "web/src", "web/mock").split("\n"), ...git("ls-files", "--others", "--exclude-standard", "web/src", "web/mock").split("\n")].filter(Boolean));
   for (const [spec, records] of [...bySpec].sort()) {
     if (records.some((r) => r.status !== "passed" && r.status !== "skipped")) {
       failed.push(spec);
@@ -162,6 +166,7 @@ export function merge(dir: string, path = MAP) {
       }
     }
     const source = text(null, `web/${spec}`) ?? "";
+    const files = Object.keys(ran).filter((file) => dirty.has(file)).sort();
     const entry: Entry = {
       spec,
       hash: hash(source),
@@ -169,10 +174,14 @@ export function merge(dir: string, path = MAP) {
       seconds: Math.round(records.reduce((sum, r) => sum + r.ms, 0) / 1000),
       projects: [...new Set(records.map((r) => r.project))].sort(),
       ran: Object.fromEntries(Object.keys(ran).sort().map((file) => [file, [...ran[file]].sort()])),
+      commit: head,
+      ...(files.length ? { dirty: files } : {}),
     };
     const old = map.get(spec);
-    // Only what changed rewrites a line, so a passing run of the same code leaves the map as it was.
-    const same = old?.length === 1 && JSON.stringify({ ...old[0], seconds: 0 }) === JSON.stringify({ ...entry, seconds: 0 });
+    // Only what changed rewrites a line, so a passing run of the same code leaves the map as it was:
+    // what it ran, or a file it ran changing since the commit the line names.
+    const plain = (e: Entry) => JSON.stringify({ ...e, seconds: 0, commit: "", dirty: [] });
+    const same = old?.length === 1 && plain(old[0]) === plain(entry) && !drifted(old[0], head).size && !files.length;
     if (!same) {
       map.set(spec, [entry]);
       updated++;
@@ -220,11 +229,12 @@ function unitsOf(path: string, source: string): Statement[] | null {
  * code that runs as a module loads, it counts as the whole file's (`load: "file"`), or as needing
  * every spec (`load: "all"`, for a constant read into another: we do not follow the chain).
  */
-function users(re: RegExp, load: "file" | "all", skip: (path: string, unit: Statement) => boolean = () => false): Set<string> | string {
+function users(re: RegExp, load: "file" | "all", skip: (path: string, unit: Statement) => boolean = () => false, own?: { path: string; text: string }): Set<string> | string {
   const out = new Set<string>();
-  for (const { path, text: source } of webSources()) {
+  const pool = own ? [own, ...webSources().filter((s) => s.path !== own.path)] : webSources();
+  for (const { path, text: source } of pool) {
     if (!re.test(source)) continue;
-    const units = unitsOf(path, source);
+    const units = path === own?.path ? statements(source, path).body : unitsOf(path, source);
     if (!units) return `${path} does not parse`;
     const line = lineOf(source);
     for (const match of source.matchAll(new RegExp(re.source, "g"))) {
@@ -239,7 +249,7 @@ function users(re: RegExp, load: "file" | "all", skip: (path: string, unit: Stat
 }
 
 /** What a script's change needs: every spec, or the specs that ran these declarations. */
-function scriptNeeds(path: string, before: string | null, after: string | null, lines: { old: number[]; new: number[] }): Need {
+export function scriptNeeds(path: string, before: string | null, after: string | null, lines: { old: number[]; new: number[] }): Need {
   const pairs = new Set<string>();
   let old: Statement[] = [], now: Statement[] = [];
   try {
@@ -258,12 +268,15 @@ function scriptNeeds(path: string, before: string | null, after: string | null, 
     if (!s || s.kind === "inert") return null;
     // A new declaration runs only where a changed caller calls it; a new member, as its class does.
     if (s.name && !isOld && !existed.has(s.name)) {
-      const owner = withHolders(s.name)[1];
-      if (owner && existed.has(owner)) pairs.add(`${path}#${owner}`);
+      // A new function inside one runs as that one does (an effect, a memo); a new member that
+      // may override, as its class; any other new declaration only where a changed caller calls it.
+      const holders = withHolders(s.name).slice(1);
+      const owner = s.name.includes(">") ? holders.find((h) => existed.has(h)) : s.overrides && existed.has(holders[0]) ? holders[0] : undefined;
+      if (owner) pairs.add(`${path}#${owner}`);
       return null;
     }
     if (s.kind === "code" && s.name) {
-      pairs.add(`${path}#${s.name}`);
+      pairs.add(`${path}#${s.field ? withHolders(s.name)[1] : s.name}`);
       return null;
     }
     if (!s.name) return `${path}:${line} runs as the module loads`;
@@ -271,7 +284,8 @@ function scriptNeeds(path: string, before: string | null, after: string | null, 
     if (read.has(s.name)) return null;
     read.add(s.name);
     const name = new RegExp(`(^|[^\\w$.])${escape(s.name)}(?![\\w$])`);
-    const readers = users(name, "all", (file, unit) => (file === path && unit.name === s.name) || (!s.exported && file !== path));
+    const readers = users(name, "all", (file, unit) => (file === path && unit.name === s.name) || (!s.exported && file !== path),
+      { path, text: (isOld ? before : after) ?? "" });
     if (typeof readers === "string") return `${path}:${line}: ${s.name}, which ${readers}`;
     for (const pair of readers) pairs.add(pair);
     return null;
@@ -290,8 +304,11 @@ function scriptNeeds(path: string, before: string | null, after: string | null, 
 type Rule = { prelude: string; start: number; end: number; parents: string[] };
 
 /** A stylesheet's blocks, with the lines each spans from its prelude's first line to its brace. */
+/** The stylesheet with its comments blanked, lines kept. */
+const uncomment = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+
 function rules(css: string): Rule[] {
-  const clean = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
+  const clean = uncomment(css);
   const out: Rule[] = [];
   const stack: { prelude: string; start: number }[] = [];
   let line = 1, last = 0;
@@ -335,33 +352,64 @@ function splitList(prelude: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
+// The scripts a class or constant may be read in: of the working tree, or of the commit a report looks at.
+let sourcesAt: string | null = null;
 let sources: { path: string; text: string }[] | null = null;
 function webSources(): { path: string; text: string }[] {
   if (sources) return sources;
-  const files = git("ls-files", "--cached", "--others", "--exclude-standard", "web/src", "web/mock").split("\n")
-    .filter((f) => /\.(ts|tsx)$/.test(f) && f !== "web/mock/impact.ts" && !NOTHING.some((re) => re.test(f)));
-  sources = files.flatMap((path) => {
-    const t = text(null, path);
-    return t === null ? [] : [{ path, text: t }];
-  });
+  const wanted = (f: string) => /\.(ts|tsx)$/.test(f) && f !== "web/mock/impact.ts" && !NOTHING.some((re) => re.test(f));
+  if (sourcesAt === null) {
+    const files = git("ls-files", "--cached", "--others", "--exclude-standard", "web/src", "web/mock").split("\n").filter(wanted);
+    sources = files.flatMap((path) => {
+      const t = text(null, path);
+      return t === null ? [] : [{ path, text: t }];
+    });
+  } else {
+    const files = git("ls-tree", "-r", "--name-only", sourcesAt, "web/src", "web/mock").split("\n").filter(wanted);
+    const out = execFileSync("git", ["cat-file", "--batch"], { cwd: ROOT, input: files.map((f) => `${sourcesAt}:${f}`).join("\n") + "\n", maxBuffer: 1 << 28 });
+    sources = [];
+    let at = 0;
+    for (const path of files) {
+      const header = out.toString("utf8", at, out.indexOf(10, at));
+      const size = Number(header.split(" ")[2]);
+      const start = out.indexOf(10, at) + 1;
+      sources.push({ path, text: out.toString("utf8", start, start + size) });
+      at = start + size + 1;
+    }
+  }
   return sources;
 }
 
-/** The declarations that write a class: as a whole word, or as a template's literal part ("row--${state}" for "row--running"). */
+/**
+ * The declarations that write a class: as a whole word, or as a built name's literal start
+ * (`row--${state}` or `"row--" + state` for "row--running"). An empty set: nothing writes it.
+ * Null: the kit's Rust may (its Markdown HTML), which every spec draws.
+ */
+const written = new Map<string, Set<string> | null>();
 function writers(name: string): Set<string> | null {
+  if (written.has(name)) return written.get(name)!;
   const found = new Set<string>();
   const add = (re: RegExp) => {
     const pairs = users(re, "file");
     if (typeof pairs !== "string") for (const pair of pairs) found.add(pair);
   };
   add(new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`));
-  const dash = name.lastIndexOf("-");
-  if (dash > 0) add(new RegExp(`(^|[^\\w-])${escape(name.slice(0, dash + 1))}\\$\\{`));
-  return found.size ? found : null;
+  for (let i = 2; i < name.length - 1; i++) {
+    if (name[i] === "-" || name[i] === "_") add(new RegExp(`(^|[^\\w-])${escape(name.slice(0, i + 1))}(\\$\\{|["'\`]\\s*\\+)`));
+  }
+  const result = !found.size && kitWrites(name) ? null : found;
+  written.set(name, result);
+  return result;
+}
+
+let kitText: string | null = null;
+function kitWrites(name: string): boolean {
+  kitText ??= git("ls-files", "crates/kit/src").split("\n").filter((f) => f.endsWith(".rs")).map((f) => text(null, f) ?? "").join("\n");
+  return new RegExp(`(^|[^\\w-])${escape(name)}(?![\\w-])`).test(kitText);
 }
 
 /** What a stylesheet's change needs: every spec, or per changed selector the classes a spec must have written. */
-function styleNeeds(path: string, before: string | null, after: string | null, lines: { old: number[]; new: number[] }): { all: string } | { selectors: string[][] } {
+export function styleNeeds(path: string, before: string | null, after: string | null, lines: { old: number[]; new: number[] }): { all: string } | { selectors: string[][] } {
   const needs: string[][] = [];
   const side = (css: string | null, changed: number[]): string | null => {
     if (css === null) return null;
@@ -392,13 +440,13 @@ function styleNeeds(path: string, before: string | null, after: string | null, l
   for (const [css, changed] of [[before, lines.old], [after, lines.new]] as const) {
     if (css === null) continue;
     const blocks = rules(css);
-    const rows = css.split("\n");
+    const rows = uncomment(css).split("\n");
     for (const line of changed) {
       const row = rows[line - 1]?.trim() ?? "";
-      if (row && !row.startsWith("/*") && !row.startsWith("*") && !blocks.some((b) => b.start <= line && line <= b.end)) return { all: `${path}:${line}: ${row.slice(0, 40)}` };
+      if (row && !blocks.some((b) => b.start <= line && line <= b.end)) return { all: `${path}:${line}: ${row.slice(0, 40)}` };
     }
   }
-  return { selectors: needs };
+  return { selectors: [...new Map(needs.map((classes) => [classes.join(" "), classes])).values()] };
 }
 
 /** Per selector of a rule, the classes it needs; or why it needs every spec. */
@@ -407,26 +455,58 @@ function selectorNeeds(prelude: string): string | string[][] {
   for (const selector of splitList(prelude)) {
     const classes = classesOf(selector);
     if (!classes) return `"${selector}" needs no class`;
+    let dead = false;
     for (const name of classes) {
-      const files = writers(name);
-      if (!files) return `no source writes .${name}`;
+      const pairs = writers(name);
+      if (!pairs) return `the kit's Rust writes .${name}`;
+      if (!pairs.size) dead = true;
     }
-    out.push(classes);
+    // A selector that needs a class nothing writes matches nothing.
+    if (!dead) out.push(classes);
   }
   return out;
 }
 
-/** Whether a spec ran "file#Declaration", or anything in the file for "file#*". */
+const changedSince = new Map<string, Set<string> | null>();
+/** The files an entry ran whose text may differ from when it was recorded, as of BASE. */
+function drifted(entry: Entry, base: string): Set<string> {
+  const key = `${entry.commit}..${base}`;
+  if (!changedSince.has(key)) {
+    try {
+      changedSince.set(key, entry.commit ? new Set(git("diff", "--name-only", "--no-renames", entry.commit, base, "--", "web/src", "web/mock").split("\n").filter(Boolean)) : null);
+    } catch {
+      changedSince.set(key, null); // a commit this clone does not have
+    }
+  }
+  const since = changedSince.get(key);
+  return since ? new Set([...since, ...(entry.dirty ?? [])]) : new Set(Object.keys(entry.ran));
+}
+
+let driftBase = "HEAD";
+/**
+ * Whether a spec ran "file#Declaration", or anything in the file for "file#*". In a file that
+ * changed since its entry was recorded, a nested name (`Chat>useEffect()#2`) may now name
+ * another function: it counts by its top-level declaration.
+ */
 function ran(entries: Entry[], pair: string) {
   const at = pair.indexOf("#");
   const file = pair.slice(0, at), decl = pair.slice(at + 1);
-  return entries.some((e) => (decl === "*" ? (e.ran[file]?.length ?? 0) > 0 : e.ran[file]?.includes(decl)));
+  return entries.some((e) => {
+    if (decl === "*") return (e.ran[file]?.length ?? 0) > 0;
+    const names = withHolders(decl);
+    const top = names[names.length - 1];
+    return e.ran[file]?.includes(drifted(e, driftBase).has(file) ? top : decl);
+  });
 }
 
 const short = (pair: string) => pair.replace(/^web\//, "");
 
 export function select(base: string, head: string | null, only?: string[], path = MAP): Selection {
   const map = readMap(path);
+  if (sourcesAt !== head) [sourcesAt, sources] = [head, null];
+  driftBase = base;
+  parsed.clear();
+  written.clear();
   const changedFiles = only?.length ? only : (head === null
     ? [...git("diff", "--name-only", "--no-renames", base).split("\n"), ...git("ls-files", "--others", "--exclude-standard").split("\n")]
     : git("diff", "--name-only", "--no-renames", base, head).split("\n")).filter(Boolean);
@@ -489,7 +569,8 @@ export function select(base: string, head: string | null, only?: string[], path 
   if (result.full) {
     result.specs = specFiles;
   } else {
-    if (relevant) {
+    // A report looks at a commit as if the map were recorded just before it.
+    if (relevant && head === null) {
       // A spec the map has no entry for at its current text may run anything.
       for (const spec of specFiles) {
         const source = readFileSync(join(WEB, spec), "utf8");
@@ -528,12 +609,21 @@ if (import.meta.main) {
   } else if (command === "report") {
     const all = totals();
     console.log(`whole suite: ${all.specs} specs, ${all.tests} tests, ${(all.seconds / 60).toFixed(1)} min of test time`);
+    // Each commit is replayed backwards, from it to its parent: the declarations it touched are
+    // the same, and where its files have not changed since, the map names them as they were.
     for (const commit of rest) {
-      const s = select(`${commit}^`, commit);
+      const s = select(commit, `${commit}^`);
       const subject = git("log", "-1", "--format=%h %s", commit).trim().slice(0, 90);
       console.log(`\n${subject}\n  changed: ${s.changed.join(", ")}`);
       console.log(s.full ? `  runs everything: ${s.full}` : `  runs ${s.specs.length} specs, ${s.tests} tests, ${(s.seconds / 60).toFixed(1)} min of test time`);
-      if (!s.full) for (const spec of s.specs) console.log(`    ${spec}: ${s.why[spec].slice(0, 2).join("; ")}`);
+      if (!s.full) for (const spec of s.specs.slice(0, 8)) console.log(`    ${spec}: ${s.why[spec].slice(0, 2).join("; ")}`);
+      if (!s.full && s.specs.length > 8) console.log(`    … ${s.specs.length - 8} more`);
+      // What an agent editing only the app's code would run.
+      const app = s.changed.filter((f) => /^web\/src\//.test(f) && !NOTHING.some((re) => re.test(f)));
+      if (app.length && app.length < s.changed.length) {
+        const a = select(commit, `${commit}^`, app);
+        console.log(a.full ? `  its web/src alone: everything: ${a.full}` : `  its web/src alone: ${a.specs.length} specs, ${a.tests} tests, ${(a.seconds / 60).toFixed(1)} min`);
+      }
     }
   } else {
     console.error("bun scripts/impact.ts merge [DIR] | select BASE [HEAD] [PATH...] | report COMMIT...");
