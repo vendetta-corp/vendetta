@@ -4,8 +4,8 @@
 #                                   for arm64-apple-ios, linked with the Rust kit into the app and
 #                                   its test bundle
 #   scripts/linux-check.sh --isim [SELECTOR ...]
-#                                   also runs VendettaTests in isim, one test per process
-#                                   (scripts/isim-tests.py); a SELECTOR such as
+#                                   also runs VendettaTests in isim, one test per process,
+#                                   six at a time (scripts/isim-tests.py); a SELECTOR such as
 #                                   VendettaTests/AppModelTests/testName runs only those
 # Needs XCODE_PIECES (the SDK and Swift runtime from Xcode, see docs/dev/apps.md), the
 # Swift toolchain matching that Xcode at IOS_SWIFT, LLVM 23's ld64.lld (IOS_LD), and
@@ -163,7 +163,7 @@ if [ "${1:-}" = --isim ]; then
   ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-shim" || fail "isim shim"
   rsync -r --links --perms --checksum --delete --exclude /build --exclude /.build "$out/isim-shim/" "$out/isim-app/" \
     || fail "isim shim"
-  # One test per process, each capped at 8 GB: isim keeps every AppModel's memory until its process ends.
+  # One test per process, each capped at 8 GB, several at once: isim keeps every AppModel's memory until its process ends.
   python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
     || fail "isim tests"
 fi

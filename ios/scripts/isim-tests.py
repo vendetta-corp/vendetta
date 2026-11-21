@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""VendettaTests in isim, one test per process.
+"""VendettaTests in isim, one test per process, several at once.
 
 isim's runtime keeps what each AppModel allocates (1-1.5 GB) until its process ends, so the
 whole suite in one process outgrows any sane memory cap. This builds the shimmed app and its
-test bundle once with `isim test`, then starts the built host app once per test, as `isim test`
-does, each under `systemd-run --user --scope -p MemoryMax=8G` with fresh device data, in
-sequence, and ends with a summary.
+test bundle once with `isim test` (isim-incremental.py), then starts the built host app once per
+test, as `isim test` does, each under `systemd-run --user --scope -p MemoryMax=8G` with fresh
+device data, ISIM_TEST_JOBS (default 6) at a time, the longest by their last run first, and
+ends with a summary. A test starts only while the machine has ISIM_TEST_MIN_FREE (default 8G)
+of memory available, or when it would run alone.
 
   isim-tests.py APP_DIR [--skip CLASS ...] [SELECTOR ...]
 
 APP_DIR is a shimmed copy of ios/ (isim_shim.py). A SELECTOR is VendettaTests/Class or
 VendettaTests/Class/testName; with none, every test in App/Tests runs. --skip leaves a class
 out. Exits 1 when a test fails, crashes, or runs past ISIM_TEST_TIMEOUT (default 600 s);
-results land in APP_DIR/../isim-results.
+results land in APP_DIR/../isim-results, one log a test, and each test's time and peak memory
+in APP_DIR/../isim-times.json.
 """
 import argparse
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 BUNDLE = "VendettaTests"
@@ -30,6 +35,24 @@ RUNTIME = os.path.join(BIN, "isim-runtime")
 SDK = os.environ.get("ISIM_SDK") or os.path.normpath(os.path.join(BIN, "..", "sdk"))
 SWIFT = os.path.expanduser("~/.local/share/swift-toolchains")
 CAP = os.environ.get("ISIM_MEMORY_MAX", "8G")
+JOBS = int(os.environ.get("ISIM_TEST_JOBS", "6"))
+
+
+def size(text):
+    """Bytes of a size such as 8G or 512M."""
+    units = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+    return int(float(text[:-1]) * units[text[-1].upper()]) if text[-1].upper() in units else int(text)
+
+
+MIN_FREE = size(os.environ.get("ISIM_TEST_MIN_FREE", "8G"))
+
+
+def available():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024
+    return 1 << 62
 
 
 def tests_in(folder):
@@ -69,8 +92,12 @@ def build(app_dir, env):
     return host, bundle
 
 
+# Runs the test in its scope and keeps the scope's peak memory: cgroup v2's memory.peak.
+PEAK = 'cg=$(sed -n "s/^0:://p" /proc/self/cgroup); "${@:2}"; rc=$?; cat "/sys/fs/cgroup$cg/memory.peak" > "$1" 2>/dev/null; exit $rc'
+
+
 def run_one(test, host, bundle, app_dir, results, env, timeout):
-    """One test in its own capped process: passed, failed, crashed, or timed out, and its log."""
+    """One test in its own capped process: passed, failed, crashed, or timed out, its log, and its peak memory."""
     name = test.replace("/", ".")
     data = os.path.join(results, "data", name)
     shutil.rmtree(data, ignore_errors=True)
@@ -86,7 +113,11 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
         "ISIM_XCTEST_JUNIT": os.path.join(results, f"{name}.junit.xml"),
     })
     exe = os.path.join(host, "Vendetta")
-    cmd = ["systemd-run", "--user", "--scope", "-q", "-p", f"MemoryMax={CAP}", RUNTIME, "--root", SDK, exe]
+    peak_file = os.path.join(results, f"{name}.peak")
+    # In the tests slice when tests/slot started this, so its CPU and memory limits hold here too.
+    slice_ = ["--slice=vendetta_tests.slice"] if os.environ.get("VENDETTA_IN_SLICE") else []
+    cmd = ["systemd-run", "--user", "--scope", "-q", *slice_, "-p", f"MemoryMax={CAP}",
+           "bash", "-c", PEAK, "peak", peak_file, RUNTIME, "--root", SDK, exe]
     log = os.path.join(results, f"{name}.log")
     start = time.monotonic()
     with open(log, "w") as f:
@@ -96,6 +127,11 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
             rc = None
     shutil.rmtree(data, ignore_errors=True)
     took = time.monotonic() - start
+    try:
+        peak = int(open(peak_file).read())
+        os.remove(peak_file)
+    except (OSError, ValueError):
+        peak = 0
     text = open(log, errors="replace").read()
     method = test.split("/")[-1]
     passed = re.search(rf"Test Case .*{method}\]' passed", text)
@@ -110,7 +146,7 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
         state = "not found"
     else:
         state = f"crashed ({rc})"
-    return state, took, log
+    return state, took, log, peak
 
 
 def main():
@@ -121,6 +157,7 @@ def main():
     a = parser.parse_args()
     app_dir = os.path.abspath(a.app_dir)
     results = os.path.join(os.path.dirname(app_dir), "isim-results")
+    times_file = os.path.join(os.path.dirname(app_dir), "isim-times.json")
     shutil.rmtree(results, ignore_errors=True)
     os.makedirs(results)
     env = dict(os.environ)
@@ -149,15 +186,51 @@ def main():
         return 1
     host, bundle = built
     timeout = float(os.environ.get("ISIM_TEST_TIMEOUT", "600"))
-    print(f"isim-tests: {len(chosen)} tests, one process each, MemoryMax={CAP}", flush=True)
-    outcome = []
-    for i, test in enumerate(chosen, 1):
-        state, took, log = run_one(test, host, bundle, app_dir, results, env, timeout)
-        outcome.append((test, state, log))
-        print(f"[{i}/{len(chosen)}] {state:<12} {took:6.1f}s  {BUNDLE}/{test}", flush=True)
+    try:
+        with open(times_file) as f:
+            times = json.load(f)
+    except (OSError, ValueError):
+        times = {}
+    # Longest first, so the slowest test does not start last; unknown ones count a second.
+    queue = sorted(chosen, key=lambda t: -times.get(t, {}).get("seconds", 1.0))
+    jobs = max(1, min(JOBS, len(queue)))
+    print(f"isim-tests: {len(chosen)} tests, one process each, {jobs} at a time, MemoryMax={CAP}", flush=True)
+    outcome = {}
+    lock = threading.Condition()
+    running = [0]
+    started = time.monotonic()
 
-    bad = [(t, s, l) for t, s, l in outcome if s != "passed"]
-    print(f"\nisim-tests: {len(outcome) - len(bad)} passed, {len(bad)} not" + (f", {len(skipped)} skipped ({', '.join(a.skip)})" if skipped else ""))
+    def worker():
+        while True:
+            with lock:
+                # A new test waits for memory unless it would run alone.
+                while queue and running[0] and available() < MIN_FREE:
+                    lock.wait(1)
+                if not queue:
+                    return
+                test = queue.pop(0)
+                running[0] += 1
+            state, took, log, peak = run_one(test, host, bundle, app_dir, results, env, timeout)
+            with lock:
+                running[0] -= 1
+                outcome[test] = (state, log)
+                if state == "passed":
+                    times[test] = {"seconds": round(took, 2), "peak": peak}
+                print(f"[{len(outcome)}/{len(chosen)}] {state:<12} {took:6.1f}s {peak / (1 << 30):5.2f}G  {BUNDLE}/{test}", flush=True)
+                lock.notify_all()
+
+    threads = [threading.Thread(target=worker) for _ in range(jobs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    with open(times_file + ".new", "w") as f:
+        json.dump(times, f, indent=1, sort_keys=True)
+    os.replace(times_file + ".new", times_file)
+
+    bad = [(t, *outcome[t]) for t in chosen if outcome[t][0] != "passed"]
+    print(f"\nisim-tests: {len(outcome) - len(bad)} passed, {len(bad)} not, in {time.monotonic() - started:.1f}s"
+          + (f", {len(skipped)} skipped ({', '.join(a.skip)})" if skipped else ""))
     for t, s, l in bad:
         print(f"  {s:<12} {BUNDLE}/{t}  ({l})")
     return 1 if bad else 0

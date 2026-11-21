@@ -76,8 +76,11 @@ App changes (`ios/App`, `ios/Share`, `ios/Widgets`, the kit, the project) also r
 the unmodified VendettaKit, app, share and widget extensions, and VendettaTests for arm64-apple-ios against Apple's SDK and
 links the app, the extensions, and the test bundle; `--isim` then runs VendettaTests in isim
 (`scripts/isim-tests.py`): built once, then one test per process under `systemd-run --user --scope
--p MemoryMax=8G`, since isim keeps each AppModel's memory until its process ends; `--isim
-VendettaTests/Class/testName` runs only that. It needs, on this machine:
+-p MemoryMax=8G`, since isim keeps each AppModel's memory until its process ends, six at a time
+(`ISIM_TEST_JOBS`), the longest by their last run first; `--isim VendettaTests/Class/testName`
+runs only that. Both builds are incremental: the arm64 one keeps an object a source under
+`target/ios-linux/obj`, and isim's runs through `scripts/isim-incremental.py`, which gives isim's
+build swiftc's incremental driver. It needs, on this machine:
 - `~/.local/share/vendetta-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
   and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
   (`XCODE_PIECES` names another). Never commit them.
