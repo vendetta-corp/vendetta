@@ -266,7 +266,8 @@ def run(temp, env, shop, sessions, socket, config, log):
     def later_passes(backoff=0):
         """Returns once the reconciler has read the file in two more passes, and
         whatever a pass would have started or synced, it has; with `backoff`, both
-        passes begin that long after now, past the restart pacing of a test worker."""
+        passes begin that long after now: past a test worker's restart pacing and the
+        pass it waits for."""
         if backoff:
             time.sleep(backoff)
         path = shop / 'vendetta.toml'
@@ -545,7 +546,7 @@ brief = "NEWBIE BRIEF"
     closed = owner.call('close_agent', {'id': current['id']}, timeout=60)
     assert closed.get('terminated') is True, closed
     wait_for(lambda: agent_states()['helper']['state'] == 'paused', 'Closing did not pause it')
-    later_passes(backoff=1.5)
+    later_passes(backoff=2.5)
     assert declared('helper') is None, 'A paused agent was restarted'
     status = subprocess.run([str(BINARY), 'project', 'status'], env=env, capture_output=True, text=True)
     assert 'agent helper (Helper): paused' in status.stdout, status.stdout
@@ -587,7 +588,7 @@ brief = "NEWBIE BRIEF"
     assert any('keeps exiting' in alert['text'] for alert in alerts), alerts
     notices = owner.call('notifications')['notifications']
     assert any('keeps exiting' in notice['text'] for notice in notices), notices
-    later_passes(backoff=1.5)
+    later_passes(backoff=2.5)
     assert len(starts()) - count == 4, 'A failed agent was started again'
     (temp / 'crash').unlink()
     listener.close()
@@ -605,7 +606,7 @@ brief = "NEWBIE BRIEF"
     reason = agent_states()['flaky']['reason']
     assert reason.startswith('start_uncertain') and 'may have started' in reason, (
         reason, starts()[count:], (temp / 'vanished').exists() and (temp / 'vanished').read_text())
-    later_passes(backoff=1.5)
+    later_passes(backoff=2.5)
     assert (temp / 'vanished').read_text() == 'x', 'The uncertain start was repeated'
     (temp / 'vanish').unlink()
     (shop / 'vendetta.toml').write_text(current_file)
