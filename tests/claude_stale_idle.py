@@ -32,7 +32,7 @@ KEY = 'sk-ant-api03-' + 'x' * 80
 PROMPT = 'SYNTHETIC STALE PROMPT about the owned fixture'
 REPLY = 'SYNTHETIC STALE REPLY'
 UNSENT = 'works now'
-# The Mod's own title request, as integrations/claude/hooks/titles.js asks it.
+# The Mod's own title request, as plugins/harness-claude/integrations/hooks/titles.js asks it.
 TITLE_ASK = 'Write a title of 3 to 6 words'
 
 

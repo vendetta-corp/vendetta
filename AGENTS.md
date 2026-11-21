@@ -12,8 +12,8 @@ messaging is explicitly configured.
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
 - `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and pull requests across forges), `secret-exec` (what `vendetta secret exec` and `save --from` run: values in a command's environment, stdin, or private files, redacted from its output), `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`, `harness-omp`, `harness-claude` (the Claude Mod's helper and installer; not yet run by the worker). `docs/plugins.md` says how to write one.
-- `integrations/`: what runs inside providers: the Claude Mod (`claude/`), the `vendetta` skills (`skills/`), prompts, and units.
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`, `harness-omp`, `harness-claude` (the Claude Mod, its helper and installer; not yet run by the worker). `docs/plugins.md` says how to write one.
+- `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
@@ -27,7 +27,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` and `crates/chat-router/AGENTS.md` |
-| `integrations/claude`, `plugins/harness-claude`, native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `integrations/claude/AGENTS.md` |
+| `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
 | `plugins/hud-kitty` | `plugins/hud-kitty/AGENTS.md` |
