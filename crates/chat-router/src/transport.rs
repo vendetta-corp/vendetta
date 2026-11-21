@@ -13,6 +13,11 @@ use std::{sync::Arc, time::Duration};
 /// that may come and go.
 pub const VOICE_RECHECK: Duration = Duration::from_secs(10);
 
+/// [`VOICE_RECHECK`], or `VENDETTA_TEST_VOICE_RECHECK_MS` in a test.
+pub fn voice_recheck() -> Duration {
+    crate::timer("VOICE_RECHECK", VOICE_RECHECK)
+}
+
 /// The platform no longer has the resource a request named: a message, a
 /// channel. A new message reaches a live chat and is refused by a lost one.
 #[derive(Debug)]
