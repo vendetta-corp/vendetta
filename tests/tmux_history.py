@@ -68,6 +68,12 @@ def key(*keys):
     drain()
 
 
+def press(*keys):
+    """As `key`, for a key whose effect the next step waits for, or after which the
+    chooser quits: that wait separates it from any following key."""
+    tmux("send-keys", "-t", chooser, *keys)
+
+
 def text(value):
     tmux("send-keys", "-t", chooser, "-l", "--", value)
     time.sleep(0.16)
@@ -232,53 +238,53 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         for label in ("asked for input", "started working", "requested permission"):
             assert label not in screen(), label
         key("g")
-        key("1")
+        press("1")
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "history selection did not update preview")
-        key("1")
+        press("1")
         history_selected(3)
         key("g")
         key("1")
         history_selected(3)  # Tree navigation preserves the history selection.
         key("g")
         key("Home")
-        key("Tab")
+        press("Tab")
         history_selected(2)
-        key("BTab")
+        press("BTab")
         history_selected(1)  # Previous different project is alpha.
         key("Home")
-        key("!")
+        press("!")
         wait_for(lambda: "Activity history  1/2" in screen(), "needs-you filter kept non-attention history")
-        key("1")
+        press("1")
         history_selected(2)
-        key("Enter")
+        press("Enter")
         wait_for(lambda: current().endswith(second), "history jump did not open its exact pane")
         print("PASS history focus, relative hints, previews, project navigation, needs-you filter, and exact pane jump")
 
         open_history()
-        key("w")
+        press("w")
         wait_for(lambda: "Needs you" in screen() and "History task" in screen(),
                  "w did not open the dashboard's page with the live agents")
         # The selected card's agent takes the tree's keys, confirmed over the overview.
-        key("S")
+        press("S")
         wait_for(lambda: "Stop this agent?" in screen(), "S did not confirm stopping the overview's agent")
-        key("Escape")
+        press("Escape")
         wait_for(lambda: "Stop this agent?" not in screen() and "Needs you" in screen(),
                  "Esc did not return from the stop to the overview")
-        key("x")
+        press("x")
         wait_for(lambda: "Close 1 terminal" in screen(), "x did not confirm closing the overview's agent")
-        key("Escape")
+        press("Escape")
         wait_for(lambda: "Close 1 terminal" not in screen() and "Needs you" in screen(),
                  "Esc did not return from the close to the overview")
-        key("Escape")
+        press("Escape")
         wait_for(lambda: "Activity history" in screen() and "Needs you" not in screen(),
                  "Esc did not return from the overview to the chooser")
-        key("q")
+        press("q")
         print("PASS the overview shows the live agents on the dashboard's page, stops and closes one, and returns with Esc")
 
         open_history()
         key("g")
-        key("1")
+        press("1")
         history_selected(2)
         entries.insert(0, {**entries[0], "updated_ms": now + 1000, "state": "idle", "detail": "Interrupted"})
         update_agent(entries[0])
@@ -294,7 +300,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         history_selected(2)
         wait_for(lambda: f"Preview · {beta}" in screen(), "updated event lost the selected agent")
         assert "Activity history  2/3" in screen()
-        key("!")
+        press("!")
         wait_for(lambda: re.search(r"Activity history\s+\d/2", screen()), "needs-you filter revived an older request")
         assert "○ alpha" not in screen().split('Activity history', 1)[1]
         key("!")
@@ -305,12 +311,12 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("Enter")
         wait_for(lambda: "Activity history  1/1" in screen(), "history search did not match the activity")
         key("Escape")
-        key("q")
+        press("q")
         print("PASS one latest event per agent, fixed order and selection across turns, request filtering, and search")
 
         open_history('tui.confirm_jumps = false\n[tui.keys]\nfocus_history = ["F4"]\n')
         key("F4")
-        key("1")  # Alpha's latest interruption follows beta's new question.
+        press("1")  # Alpha's latest interruption follows beta's new question.
         wait_for(lambda: current().endswith(first), "remapped history focus / immediate hint failed")
 
         open_history(width=40, height=24, compact=True)
@@ -323,9 +329,9 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("0")  # Beta's latest question is first after deduplication.
         assert any(re.match(r"^[›]\s+0\s", line) and "beta:" in line for line in screen().splitlines()), screen()
         assert current().endswith(chooser)
-        key("?")
+        press("?")
         wait_for(lambda: "Move down" in screen(), "compact help missing shortcuts")
-        key("End")
+        press("End")
         wait_for(lambda: "Esc returns." in screen(), "compact help cannot reach its final line")
         key("Home")
         wait_for(lambda: "Move down" in screen(), "compact help cannot return to its first line")
@@ -340,15 +346,15 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         wait_for(lambda: "VENDETTA" in screen() and f"Preview · {second}" in screen(), "resize lost selected history target or preview")
         tmux("resize-window", "-t", chooser, "-x", "40", "-y", "24")
         wait_for(lambda: "History" in screen() and "VENDETTA" not in screen(), "compact layout did not return")
-        key("Enter")
+        press("Enter")
         wait_for(lambda: current().endswith(second), "compact history opened the wrong pane")
         open_history('[tui.compact]\nmode = "always"\n', compact=True)
         assert "VENDETTA" not in screen() and "Preview" not in screen()
-        key("q")
+        press("q")
         print("PASS compact startup, history hints, search, scrollable help, resizing, forced mode, and exact pane jump")
 
         open_history('[tui.compact]\nmode = "never"\n', width=80, height=12)
-        key("g")
+        press("g")
         wait_for(lambda: "Activity history" in screen() and "Projects / tabs / panes" not in screen(), "short terminal did not switch list areas")
         key("Home")
         key("End")  # Permission entry for second pane.
@@ -360,13 +366,13 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("0")
         assert current() == before, "confirmation-mode hint navigated to the replacement process"
         tmux("kill-pane", "-t", second)
-        key("q")
+        press("q")
         print("PASS remapped history key, immediate jumps, short-terminal layout, and retained exited agent")
         for extra, focus in [('tui.focus = "history"\n', None), ('tui.focus = "tree"\n', 'history')]:
             open_history(extra, focus=focus)
-            key('1')
+            press('1')
             history_selected(2)
-            key('q')
+            press('q')
         print('PASS configured history focus and CLI override')
 
         # A stale pane/PID is archive metadata, not permission to open that shell.
@@ -385,9 +391,10 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
 
         def search_history(query, confirm="Enter"):
             key("Escape")
-            key("/")
-            text(query)
-            key(confirm)
+            # In order, and waited on by the search result: no pause between them.
+            tmux("send-keys", "-t", chooser, "/")
+            tmux("send-keys", "-t", chooser, "-l", "--", query)
+            tmux("send-keys", "-t", chooser, confirm)
             wait_for(lambda: "Activity history  1/1" in screen() and query in screen(),
                      f"could not select unique history row {query!r}")
 
@@ -433,7 +440,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
 
         def confirm_deletion():
             wait_for(lambda: "Enter delete" in screen(), "missing explicit deletion confirmation")
-            key("Enter")
+            press("Enter")  # Each caller waits for what it deletes.
 
         def lifecycle_key(kind, *values):
             return "vendetta:" + kind + ":v1" + "".join(f"/{len(value.encode())}:{value}" for value in values)
@@ -473,7 +480,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             before = current()
             key("0")
             assert current() == before, "confirmation-mode hint opened an exited conversation"
-        key("q")
+        press("q")
         print("PASS retained stale PID/closed-pane rows, running-first order, and selection without preview or launch")
 
         # Delete only metadata, even when the historical PID is currently reused.
@@ -488,7 +495,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         search_history(deleted["title"])
         panes_before = pane_ids()
         reused_pid = deleted["pid"]
-        key("x")
+        press("x")
         wait_for(lambda: "topic 777" in screen() and "archive-reused" in screen()
                  and "app chat project / Owned app chat" in screen(),
                  "confirmation did not enumerate exact conversation, Telegram topic, and app chat")
@@ -504,13 +511,13 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         receipts = [item for item in deletion_receipts() if item["entry"]["session_id"] == "archive-reused"]
         assert all(receipt["state"] == "ready" for receipt in receipts), receipts
         assert sorted(receipt["topics"][0]["destination"]["thread"] for receipt in receipts) == ["55", "777"], receipts
-        key("q")
+        press("q")
         open_history('tui.focus = "history"\n')
         key("/")
         text(deleted["title"])
         key("Enter")
         wait_for(lambda: "Activity history  0/0" in screen(), "deleted archive resurrected on reopen")
-        key("q")
+        press("q")
         print("PASS default x, durable tombstone, live process and conversation-file preservation")
 
         open_history('tui.focus = "history"\n[tui.keys]\nclose = ["F6"]\n')
@@ -520,7 +527,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("F6")
         confirm_deletion()
         wait_for(lambda: "Activity history  0/0" in screen(), "remapped history deletion failed")
-        key("q")
+        press("q")
 
         # Live history cannot be deleted; live tree x keeps its confirmation.
         open_history('tui.focus = "history"\n')
@@ -543,7 +550,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         wait_for(lambda: "Enter close" in screen() or "Enter delete" in screen(),
                  "tree x lost its close confirmation")
         key("Escape")
-        key("q")
+        press("q")
         print("PASS configurable x, live history guards, and preserved tree close confirmation")
 
         # Invalid metadata must produce a visible error without any provider launch.
@@ -562,7 +569,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             search_history(title)
             panes_before = pane_ids()
             footer_before = screen().splitlines()[-1]
-            key("Enter")
+            press("Enter")
             wait_for(lambda: screen().splitlines()[-1] != footer_before,
                      f"restore rejection had no visible error for {title}")
             assert current().endswith(chooser) and pane_ids() == panes_before
@@ -570,7 +577,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             key("x")
             confirm_deletion()
             wait_for(lambda: "Activity history  0/0" in screen(), "invalid archive could not be deleted")
-            key("q")
+            press("q")
         print("PASS missing/unsafe resume metadata and unknown provider errors without launch")
 
         # Argument vectors and cwd are verified at the provider process boundary.
@@ -619,7 +626,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                 key("Enter")
                 assert len(launches()) == index, "remapping left default Enter enabled"
                 assert current().endswith(chooser)
-            key("F5" if remapped else "Enter")
+            press("F5" if remapped else "Enter")
             launch = wait_for(lambda: launches()[index] if len(launches()) > index else None,
                               f"{provider} restore did not launch")
             assert_native_launch(launch, provider, expected_argv)
@@ -638,7 +645,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             search_history(title)
             wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
                      "the resumed process was not its conversation before the provider reported")
-            key("q")
+            press("q")
 
             # Hook metadata may be sparse after restore. The same conversation
             # must have one live row, rather than the old PID plus the new PID.
@@ -652,7 +659,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             search_history(title)
             wait_for(lambda: "(exited)" not in screen() and f'Preview · {launch["pane"]}' in screen(),
                      "restored conversation did not replace its archived process")
-            key("q")
+            press("q")
         assert transcript.read_text() == "owned omp sentinel\n"
         print("PASS all native resume argv/cwd, remapped restore, Agents placement, original-window preservation, and conversation dedupe")
 
@@ -669,7 +676,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                      + json.dumps(native_env["VENDETTA_NATIVE_FIXTURE"]) + '}\n')
         search_history("RestoreCase1Task")
         wait_for(lambda: "(exited)" in screen(), "restored process did not return to exited history")
-        key("Enter")
+        press("Enter")
         relaunched = wait_for(lambda: launches()[5] if len(launches()) > 5 else None,
                               "sparse hook lost the saved omp resume metadata")
         assert relaunched["provider"] == "omp"
@@ -719,7 +726,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                              for line in screen().split("Activity history", 1)[0].splitlines()),
                  "archive missing at original project/window in tree")
         assert "1:" in screen().split("Activity history", 1)[0], screen()
-        key("Enter")
+        press("Enter")
         restarted = wait_for(lambda: launches()[6] if len(launches()) > 6 else None,
                              "tree restore after server restart did not launch")
         assert_native_launch(restarted, "codex", ["resume", "restart-exact-conversation"])
@@ -758,7 +765,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         wait_for(lambda: "1: ShellArchiveTask" not in screen().split("Activity history", 1)[0],
                  "new non-shell process failed to take precedence")
         assert "ShellArchiveTask" in screen().split("Activity history", 1)[1], "occupied archive lost from history"
-        key("q")
+        press("q")
         tmux("respawn-pane", "-k", "-t", shell_pane, "sh")
         open_history('tui.focus = "tree"\n')
         key("/")
@@ -774,13 +781,13 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
                  and not any("ShellArchiveTask" in line and "1:" in line for line in screen().splitlines()),
                  "tree x did not delete archive")
         assert pane_ids() == panes_before and shell_pane in pane_ids(), "tree archive deletion killed shell"
-        key("q")
+        press("q")
         open_history('tui.focus = "history"\n')
         key("/")
         text("ShellArchiveTask")
         key("Enter")
         wait_for(lambda: "Activity history  0/0" in screen(), "tree deletion was not durable")
-        key("q")
+        press("q")
         print("PASS gray shell-only archive, occupied-process precedence, history fallback and safe durable tree deletion")
 
         # Older journals omitted cwd. Recover only the exact session header,
@@ -798,7 +805,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         open_history('tui.focus = "history"\n')
         search_history("RecoverMetadataTask")
         launch_count = len(launches())
-        key("Enter")
+        press("Enter")
         recovered = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                              "old cwd-less archive failed exact metadata recovery")
         assert_native_launch(recovered, "omp", ["--resume", str(recovery_file)])
@@ -824,7 +831,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             panes_before = pane_ids()
             if explicit:
                 key("f")
-            key("0")
+            press("0")
             launched = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{focus} immediate hint did not restore the archive")
             assert_native_launch(launched, "codex", ["resume", hinted["session_id"]])
@@ -876,7 +883,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             open_history('tui.focus = "history"\n')
             search_history(title)
             launch_count = len(launches())
-            key("Enter")
+            press("Enter")
             restored = wait_for(lambda: launches()[launch_count] if len(launches()) > launch_count else None,
                                 f"{mode} placement restore did not launch")
             wait_for(lambda: opened(restored, project), "placement restore did not navigate")
@@ -927,7 +934,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             wait_for(lambda: f"cron header-cron-{index}" in screen(),
                      "archive-only project did not retain its scheduled job")
             launch_count = len(launches())
-            key("0" if immediate else "Enter")
+            press("0" if immediate else "Enter")
             wait_for(lambda: current().startswith(project + ":"),
                      "project header did not open its ordinary tmux session")
             destination = tmux("display-message", "-p", "-c", client_name, "#{session_id}")
@@ -945,7 +952,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             key("Enter")
             key("Home")
             wait_for(lambda: "ProjectHeaderTask" in screen(), "opening the project discarded its archives")
-            key("Enter")
+            press("Enter")
             wait_for(lambda: current().startswith(project + ":"), "reopened project header did not navigate")
             assert tmux("display-message", "-p", "-c", client_name, "#{session_id}") == destination
             assert len(launches()) == launch_count
@@ -974,7 +981,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
         key("Home")
         survivors = pane_ids() - {owned, sibling}
         key("t")
-        key("X")
+        press("X")
         wait_for(lambda: "local-deletion-0" in screen() and "local-deletion-1" in screen()
                  and "topic 778" in screen() and "topic 779" in screen(),
                  "tagged confirmation omitted a conversation or exact topic")
@@ -1005,7 +1012,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             if item["entry"]["session_id"].startswith("local-deletion-") and item["state"] == "ready"]) == 2,
             "worker downtime lost exact durable topic cleanup")
         assert conversation_file.read_text() == "owned conversation sentinel\n"
-        key("q")
+        press("q")
         print("PASS confirmed tagged multi-agent deletion, exact topic enumeration, stale scope rejection, offline receipts")
     finally:
         stack.close()
