@@ -120,6 +120,9 @@ struct TmuxSession {
 
 /// How long an overview peek's missing transcript goes unsearched.
 const PEEK_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long a stop waits for the signalled agent to exit before it reports an
+/// unconfirmed exit; `VENDETTA_TEST_CLOSE_EXIT_MS` in a test.
+const CLOSE_EXIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The Master's name wherever Vendetta shows it, whatever its conversation's.
 pub(crate) const MASTER: &str = "Master";
@@ -2752,7 +2755,7 @@ impl Control {
         } else {
             process.terminate()?;
         }
-        process.wait_for_exit(Duration::from_secs(5))?;
+        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         Ok(json!({"id":id,"terminated":true}))
     }
 
@@ -3039,7 +3042,7 @@ impl Control {
             let _ = crate::projects::file::idle_unstop(&marked);
             return Err(error);
         }
-        process.wait_for_exit(Duration::from_secs(5))?;
+        process.wait_for_exit(crate::worker::timer("CLOSE_EXIT", CLOSE_EXIT))?;
         Ok(json!({"id":id,"terminated":true,"rejected":false}))
     }
 

@@ -8,8 +8,16 @@ use std::collections::BTreeMap;
 
 /// How often a repo is read.
 pub const REFRESH_MS: u64 = 5 * 60 * 1000;
-/// A refresh the owner asks for reads a repo read this recently anyway.
+/// A refresh the owner asks for skips a repo read this recently; see [`min_refresh_ms`].
 pub const MIN_REFRESH_MS: u64 = 30 * 1000;
+
+/// [`MIN_REFRESH_MS`], or `VENDETTA_TEST_FORGE_MIN_REFRESH_MS`, which only tests set.
+pub fn min_refresh_ms() -> u64 {
+    std::env::var("VENDETTA_TEST_FORGE_MIN_REFRESH_MS")
+        .ok()
+        .and_then(|millis| millis.parse().ok())
+        .unwrap_or(MIN_REFRESH_MS)
+}
 /// Backoff after a failure doubles from this, up to [`MAX_BACKOFF_MS`].
 pub const BACKOFF_MS: u64 = 60 * 1000;
 pub const MAX_BACKOFF_MS: u64 = 60 * 60 * 1000;
@@ -66,11 +74,11 @@ impl Repo {
     }
 
     /// The owner's Refresh: read it at the next pass, unless it was read
-    /// within [`MIN_REFRESH_MS`] or is backing off.
+    /// within [`min_refresh_ms`] or is backing off.
     pub fn hurry(&mut self, now_ms: u64) {
         let recent = self
             .read_ms
-            .is_some_and(|read| now_ms.saturating_sub(read) < MIN_REFRESH_MS);
+            .is_some_and(|read| now_ms.saturating_sub(read) < min_refresh_ms());
         if self.failures == 0 && !recent {
             self.next_ms = now_ms;
         }
