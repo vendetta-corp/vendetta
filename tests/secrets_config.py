@@ -66,14 +66,16 @@ class Ntfy:
             return list(self.posts)
 
 
-# How long a plugin's credential lookup waits (crates/credentials).
-LOOKUP = 8
+# How long a plugin's credential lookup waits (crates/credentials), 8 s, shortened for the
+# owned worker's plugins.
+LOOKUP = 3
 
 
 def main():
     ntfy = Ntfy()
     world = secrets_world.World('secrets-config')
     world.env['VENDETTA_NTFY_ALLOW_LOCAL_HTTP'] = '1'
+    world.env['VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS'] = str(LOOKUP * 1000)
     reader = secrets_world.PluginCaller(world, 'reader')
     ntfy_table = (f'\n[plugins.ntfy]\nurl = "http://127.0.0.1:{ntfy.port}/owned-topic"\n'
                   f'token = {{ secret = "{NTFY_REF}" }}\n')
