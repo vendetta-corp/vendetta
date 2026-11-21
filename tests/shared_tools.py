@@ -138,7 +138,9 @@ def admin_env(scratch, runtime_dir):
                # The proxy's read of the admin's skills and servers (3 s) and report (2 s), and
                # how long a bridge waits for a server's socket before it is gone (10 s).
                VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_PROXY_REPORT_MS='250',
-               VENDETTA_TEST_BRIDGE_GONE_MS='2000')
+               VENDETTA_TEST_BRIDGE_GONE_MS='2000',
+               # People added are linked within a quarter second, not five.
+               VENDETTA_TEST_PEER_RELOAD_MS='250')
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     (scratch / 'host-claude/skills').mkdir(parents=True)

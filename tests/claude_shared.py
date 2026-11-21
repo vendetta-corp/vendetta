@@ -180,8 +180,6 @@ def main():
     # worker, inheriting it, reads for her own names).
     env = admin_env(scratch, runtimes[0])
     env.update(claude_env)
-    # People added are linked within a quarter second, not five.
-    env['VENDETTA_TEST_PEER_RELOAD_MS'] = '250'
     config = scratch / 'georgi.toml'
     tmux = {'georgi': runtimes[0] / 'tmux.sock', 'shop': runtimes[1] / 'tmux.sock'}
     config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch, admin, claude_json))
