@@ -79,6 +79,12 @@ module() {
 # The objects of modules, for the linker.
 objects() { local m; for m in "$@"; do cat "$out/obj/$m.objects"; done; }
 
+# isim's build needs none of the arm64 one: it starts now, beside it.
+if [ "${1:-}" = --isim ]; then
+  LINUX_CHECK_OUT=$out "$ios/scripts/isim-build.sh" > "$out/isim-build.out" 2> "$out/isim-build.log" &
+  isim_build=$!
+fi
+
 step "Rust kit (aarch64-apple-ios)"
 if PATH="$HOME/.cargo/bin:$PATH" bash -c '
   rustup target add aarch64-apple-ios > /dev/null &&
@@ -156,9 +162,10 @@ fi
 if [ "${1:-}" = --isim ]; then
   step "VendettaTests in isim"
   # One test per process, each capped at 8 GB, several at once: isim keeps every AppModel's memory until its process ends.
-  if app=$(LINUX_CHECK_OUT=$out "$ios/scripts/isim-build.sh"); then
-    ISIM_COVERAGE=1 python3 "$ios/scripts/isim-tests.py" --no-build "$app" "${@:2}" || fail "isim tests"
+  if wait "$isim_build"; then
+    ISIM_COVERAGE=1 python3 "$ios/scripts/isim-tests.py" --no-build "$(cat "$out/isim-build.out")" "${@:2}" || fail "isim tests"
   else
+    grep -v -e warning -e '^ *|' "$out/isim-build.log" | tail -40
     fail "the isim build"
   fi
 fi
