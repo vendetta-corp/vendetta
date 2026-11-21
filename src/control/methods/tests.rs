@@ -42,15 +42,11 @@ fn a_key_names_one_conversation_and_listings_say_whether_it_is_muted() {
 
 #[test]
 fn only_a_harness_naming_at_launch_takes_a_one_line_name() {
-    use crate::agents::providers::registry::BRIDGED;
+    use crate::agents::harness::registry::BRIDGED;
     assert!(name_arguments("codex", None).unwrap().is_empty());
-    assert!(name_arguments("omp", Some("Gym refund")).is_err());
+    assert!(name_arguments("fixture", Some("Gym refund")).is_err());
     assert_eq!(
-        name_arguments(
-            crate::agents::providers::registry::STRICT,
-            Some("Gym refund")
-        )
-        .unwrap(),
+        name_arguments(crate::agents::harness::registry::STRICT, Some("Gym refund")).unwrap(),
         ["--name", "Gym refund"]
     );
     let long = "x".repeat(MAX_AGENT_NAME + 1);
@@ -72,9 +68,9 @@ fn idle_activity_revision_tracks_transcript_and_exact_conversation() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: "omp".parse().unwrap(),
+        provider: "fixture".parse().unwrap(),
         session_id: "conversation".into(),
-        executable: "/bin/omp".into(),
+        executable: "/bin/fixture".into(),
     };
     let first = idle_activity_key(&identity, &path).unwrap();
     // Reading/polling the transcript must not extend grace.
@@ -113,7 +109,7 @@ fn idle_bookkeeping_records_are_not_activity() {
         pane_start: "2".into(),
         pid: 3,
         start: "4".into(),
-        provider: crate::agents::providers::registry::BRIDGED.parse().unwrap(),
+        provider: crate::agents::harness::registry::BRIDGED.parse().unwrap(),
         session_id: "conversation".into(),
         executable: "/bin/bridged-agent".into(),
     };
@@ -363,7 +359,7 @@ fn deletion_transitions_validate_before_touching_the_journal() {
 fn final_reads_and_replacement_checks_validate_their_arguments() {
     let (dir, mut control) = plugin_control(false);
     let reference = json!({
-        "provider":"omp","session_id":"s","conversation":"c",
+        "provider":"fixture","session_id":"s","conversation":"c",
         "path":dir.path().join("missing.jsonl"),"record_id":"r",
         "digest":"0".repeat(64),"offset":0,"device":0,"inode":0
     });
@@ -441,32 +437,32 @@ fn replacement_recovery_requires_exact_live_and_exited_process_evidence() {
     let boot = vendetta_ui_common::process::boot_id();
     let pid = std::process::id();
     let start = discovery::process_start(pid);
-    let current = process_key(boot, "omp", pid, &start);
-    let replaced = process_key(boot, "omp", pid, "1");
+    let current = process_key(boot, "fixture", pid, &start);
+    let replaced = process_key(boot, "fixture", pid, "1");
     assert!(replaced_process_exited(&replaced, &current));
     let other_boot = "00000000-0000-0000-0000-000000000000";
     assert!(replaced_process_exited(
-        &process_key(other_boot, "omp", pid, &start),
+        &process_key(other_boot, "fixture", pid, &start),
         &current
     ));
     for invalid in [
         current.clone(),
         "vendetta:process:v1/999999:missing".into(),
-        process_key("invalid-boot", "omp", pid, "1"),
+        process_key("invalid-boot", "fixture", pid, "1"),
         process_key(boot, "codex", pid, "1"),
-        process_key(boot, "omp", pid, &format!("0{start}")),
-        process_key(boot, "omp", pid, &format!("+{start}")),
-        serialized_key("process", &[boot, "omp", &format!("0{pid}"), &start]),
+        process_key(boot, "fixture", pid, &format!("0{start}")),
+        process_key(boot, "fixture", pid, &format!("+{start}")),
+        serialized_key("process", &[boot, "fixture", &format!("0{pid}"), &start]),
     ] {
         assert!(!replaced_process_exited(&invalid, &current), "{invalid}");
     }
     assert!(!replaced_process_exited(
         &replaced,
-        &process_key(boot, "omp", pid, "2")
+        &process_key(boot, "fixture", pid, "2")
     ));
     assert!(!replaced_process_exited(
         &replaced,
-        &process_key(other_boot, "omp", pid, &start)
+        &process_key(other_boot, "fixture", pid, &start)
     ));
 }
 
@@ -484,7 +480,7 @@ fn a_handle_whose_process_exec_d_since_it_was_listed_is_stale() {
         pane_start: String::new(),
         pid,
         start: discovery::process_start(pid),
-        provider: "omp".parse().unwrap(),
+        provider: "fixture".parse().unwrap(),
         session_id: String::new(),
         executable: "/usr/bin/python3".into(),
     });
@@ -517,8 +513,8 @@ fn agent_info_reads_an_exact_listed_conversation() {
             .collect::<String>(),
     )
     .unwrap();
-    let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
-    entry.provider = "omp".into();
+    let mut entry = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    entry.provider = "fixture".into();
     entry.session_id = id.into();
     entry.session_file = transcript.to_string_lossy().into_owned();
     let key = crate::agents::lifecycle::conversation(&entry);
@@ -526,7 +522,7 @@ fn agent_info_reads_an_exact_listed_conversation() {
     let info = control
         .call("agent_info", json!({"id":"history-1"}))
         .unwrap();
-    assert_eq!(info["provider"], "omp");
+    assert_eq!(info["provider"], "fixture");
     assert_eq!(info["id"], "history-1");
     assert_eq!(info["conversation_key"], key);
     assert_eq!(info["model"]["id"], "claude-opus-5-5");
@@ -552,14 +548,14 @@ fn agent_info_reads_an_exact_listed_conversation() {
 #[test]
 fn agent_commands_lists_a_recorded_conversations_provider_commands() {
     let (dir, mut control) = plugin_control(false);
-    let mut entry = crate::agents::providers::sessions::tests::exited_entry(dir.path());
-    entry.provider = "omp".into();
+    let mut entry = crate::agents::harness::sessions::tests::exited_entry(dir.path());
+    entry.provider = "fixture".into();
     let key = crate::agents::lifecycle::conversation(&entry);
     control.archives.insert("history-1".into(), entry);
     let listed = control
         .call("agent_commands", json!({"id":"history-1"}))
         .unwrap();
-    assert_eq!(listed["provider"], "omp");
+    assert_eq!(listed["provider"], "fixture");
     assert_eq!(listed["id"], "history-1");
     assert_eq!(listed["conversation_key"], key);
     assert_eq!(listed["live"], false);
@@ -590,7 +586,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         provider: "claude".parse().unwrap(),
         title: String::new(),
         pid: u32::MAX,
-        session_id: crate::agents::providers::sessions::tests::CLAUDE_ID.into(),
+        session_id: crate::agents::harness::sessions::tests::CLAUDE_ID.into(),
         state: State::Idle,
         question_pending: false,
         detail: String::new(),
@@ -599,7 +595,7 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
         cwd: String::new(),
         bridge_stale_ms: None,
     };
-    let mut recorded = crate::agents::providers::sessions::tests::exited_entry(dir.path());
+    let mut recorded = crate::agents::harness::sessions::tests::exited_entry(dir.path());
     recorded.session_file = "/saved/rollout.jsonl".into();
     let live_key = crate::agents::names::key(&live.provider, live.pid, &live.session_id);
     let hint = |_: &Agent| Some(PathBuf::from("/live/transcript.jsonl"));
@@ -629,27 +625,30 @@ fn conversation_keys_name_live_agents_before_recorded_conversations() {
 
 #[test]
 fn conversation_keys_follow_the_session_not_the_process_or_terminal() {
-    let before = conversation_key("boot-a", "omp", 20, "30", "thread");
+    let before = conversation_key("boot-a", "fixture", 20, "30", "thread");
     assert_eq!(
         before,
-        conversation_key("boot-b", "omp", 50, "60", "thread")
+        conversation_key("boot-b", "fixture", 50, "60", "thread")
     );
     assert_ne!(
         before,
         conversation_key("boot-b", "codex", 50, "60", "thread")
     );
-    assert_ne!(before, conversation_key("boot-b", "omp", 50, "60", "other"));
+    assert_ne!(
+        before,
+        conversation_key("boot-b", "fixture", 50, "60", "other")
+    );
 }
 
 #[test]
 fn process_keys_distinguish_restarts_and_supply_the_missing_session_fallback() {
-    let process = process_key("boot-a", "omp", 20, "30");
-    assert_eq!(process, conversation_key("boot-a", "omp", 20, "30", ""));
-    assert_ne!(process, process_key("boot-a", "omp", 20, "31"));
-    assert_ne!(process, process_key("boot-b", "omp", 20, "30"));
+    let process = process_key("boot-a", "fixture", 20, "30");
+    assert_eq!(process, conversation_key("boot-a", "fixture", 20, "30", ""));
+    assert_ne!(process, process_key("boot-a", "fixture", 20, "31"));
+    assert_ne!(process, process_key("boot-b", "fixture", 20, "30"));
     assert_ne!(
         process,
-        conversation_key("boot-a", "omp", 20, "30", "thread")
+        conversation_key("boot-a", "fixture", 20, "30", "thread")
     );
 }
 

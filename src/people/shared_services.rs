@@ -409,12 +409,11 @@ mod tests {
 
     #[test]
     fn a_persons_own_answer_wins_and_the_admins_fills_in() {
-        let admin =
-            json!({"transcription": "command", "narration": true, "rewrite": {"provider": "omp"}});
+        let admin = json!({"transcription": "command", "narration": true, "rewrite": {"provider": "fixture"}});
         let own = json!({"transcription": "chatgpt", "narration": false, "rewrite": null});
         assert_eq!(
             fill(own, admin.clone()),
-            json!({"transcription": "chatgpt", "narration": true, "rewrite": {"provider": "omp"}})
+            json!({"transcription": "chatgpt", "narration": true, "rewrite": {"provider": "fixture"}})
         );
         assert_eq!(
             fill(json!({"transcription": null}), admin.clone()),

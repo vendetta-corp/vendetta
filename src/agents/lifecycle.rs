@@ -408,7 +408,7 @@ mod tests {
             managed: false,
             pane: "%1".into(),
             tmux_session: "$1".into(),
-            provider: "omp".into(),
+            provider: "fixture".into(),
             pid: 42_424_242,
             process_start: "100".into(),
             session_id: "owned-conversation".into(),

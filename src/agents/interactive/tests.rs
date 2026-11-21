@@ -16,7 +16,7 @@ const OTHER_NONCE: &str = "fedcba9876543210fedcba9876543210";
 
 fn agent() -> Agent {
     Agent {
-        provider: "omp".parse().unwrap(),
+        provider: "fixture".parse().unwrap(),
         title: String::new(),
         pid: std::process::id(),
         session_id: "native-test-session".into(),

@@ -9,8 +9,8 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use vendetta_harness::wire::LaunchRequest;
 
+use crate::agents::harness::registry;
 use crate::agents::harness_link;
-use crate::agents::providers::registry;
 use vendetta_harness::valid_model;
 
 #[derive(Clone, Debug)]
@@ -347,7 +347,7 @@ pub(crate) fn arguments(provider: &str, choice: &Choice) -> Result<Vec<String>> 
 /// model, then its effort, as typed; checked as a launch's are.
 pub(crate) fn live_commands(provider: &str, choice: &Choice) -> Result<Vec<String>> {
     anyhow::ensure!(
-        crate::agents::providers::capabilities(provider).changes_model_live,
+        crate::agents::harness::capabilities(provider).changes_model_live,
         "{provider} cannot change a running agent's model or effort"
     );
     anyhow::ensure!(
@@ -503,15 +503,15 @@ mod tests {
             effort: effort.map(str::to_owned),
         };
         assert_eq!(
-            arguments("omp", &choice(None, Some("max"))).unwrap(),
+            arguments("fixture", &choice(None, Some("max"))).unwrap(),
             ["--thinking=max"]
         );
-        assert!(arguments("omp", &Choice::default()).unwrap().is_empty());
+        assert!(arguments("fixture", &Choice::default()).unwrap().is_empty());
         for (provider, bad) in [
-            ("omp", choice(None, Some("sideways"))),
-            ("omp", choice(Some("--dangerous"), None)),
-            ("omp", choice(Some("two words"), None)),
-            ("omp", choice(Some(""), None)),
+            ("fixture", choice(None, Some("sideways"))),
+            ("fixture", choice(Some("--dangerous"), None)),
+            ("fixture", choice(Some("two words"), None)),
+            ("fixture", choice(Some(""), None)),
             // An effort another harness declares is refused by one that does not.
             ("strict", choice(None, Some("minimal"))),
         ] {
@@ -527,16 +527,16 @@ mod tests {
         };
         assert_eq!(
             live_commands(
-                "omp",
+                "fixture",
                 &choice(Some("anthropic/claude-opus-5-5"), Some("off"))
             )
             .unwrap(),
             ["/switch anthropic/claude-opus-5-5", "/effort off"]
         );
         for (provider, wrong) in [
-            ("omp", choice(None, None)),
-            ("omp", choice(Some("two words"), None)),
-            ("omp", choice(Some("-x"), None)),
+            ("fixture", choice(None, None)),
+            ("fixture", choice(Some("two words"), None)),
+            ("fixture", choice(Some("-x"), None)),
             ("opencode", choice(Some("x"), None)),
         ] {
             assert!(
@@ -549,24 +549,27 @@ mod tests {
     #[test]
     fn team_choices_and_models_are_configured_per_provider() {
         let settings: Settings = toml::from_str(
-            "[omp]\nmodels = [\"anthropic/opus\"]\n\
+            "[fixture]\nmodels = [\"anthropic/opus\"]\n\
              team = { model = \"anthropic/claude-opus-5-5\", effort = \"low\" }",
         )
         .unwrap();
         assert_eq!(
-            settings.harness("omp").unwrap().models.as_deref(),
+            settings.harness("fixture").unwrap().models.as_deref(),
             Some(&["anthropic/opus".to_owned()][..])
         );
         assert_eq!(
-            settings.harness("omp").unwrap().team.effort.as_deref(),
+            settings.harness("fixture").unwrap().team.effort.as_deref(),
             Some("low")
         );
         assert_eq!(
-            settings.harness("omp").unwrap().team.model.as_deref(),
+            settings.harness("fixture").unwrap().team.model.as_deref(),
             Some("anthropic/claude-opus-5-5")
         );
-        assert_eq!(Settings::default().harness("omp").unwrap().models, None);
-        for bad in ["[omp]\nmodels = [\"-x\"]", "[omp]\nteam = { size = 3 }"] {
+        assert_eq!(Settings::default().harness("fixture").unwrap().models, None);
+        for bad in [
+            "[fixture]\nmodels = [\"-x\"]",
+            "[fixture]\nteam = { size = 3 }",
+        ] {
             assert!(toml::from_str::<Settings>(bad).is_err(), "{bad}");
         }
     }
@@ -575,17 +578,17 @@ mod tests {
     fn host_defaults_ask_for_approval_and_a_machine_keeps_yolo() {
         let host = Settings::defaults(false);
         let machine = Settings::defaults(true);
-        let policy = host.policy("omp").unwrap();
+        let policy = host.policy("fixture").unwrap();
         assert!(policy.arguments.is_empty());
         assert!(policy.environment.is_empty());
-        let policy = machine.policy("omp").unwrap();
+        let policy = machine.policy("fixture").unwrap();
         assert_eq!(policy.arguments, ["--approval-mode=yolo"]);
         assert!(policy.environment.is_empty());
         // Tests run on the host.
         assert!(!crate::people::machines::inside::inside());
         assert!(
             Settings::default()
-                .policy("omp")
+                .policy("fixture")
                 .unwrap()
                 .arguments
                 .is_empty()

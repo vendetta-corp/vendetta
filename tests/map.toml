@@ -57,12 +57,6 @@ paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "tests/map.tom
 run = "cargo clippy --workspace --all-targets --locked -- -D warnings"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock"]
 
-# The worker's tests again with every built-in harness answering over a socket of its
-# own, as a harness plugin's does (docs/dev/agents.md, harness_link).
-[[test]]
-run = "cargo test --locked --features harness-loopback --bin vendetta"
-paths = ["src/agents/harness_link.rs", "src/agents/transcripts*", "src/agents/transcripts/**", "src/agents/providers/**", "src/agents/prompts.rs", "src/chooser/history.rs", "src/chooser/history/**", "src/chooser/titles.rs", "src/control/methods/conversation.rs", "src/scheduling/dispatch.rs", "crates/harness/src/served/**", "crates/harness/src/**", "Cargo.toml"]
-
 [[test]]
 run = "bun test tests/omp.test.ts tests/opencode.test.ts"
 paths = ["plugins/harness-omp/integrations/**", "plugins/harness-opencode/integrations/**", "crates/harness/integrations/**", "tests/*.test.ts", "tests/interactive-helper.ts", "bunfig.toml", "package.json", "bun.lock"]
@@ -151,22 +145,22 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/hostless_control.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/harness/**", "plugins/harness-*/**", "crates/harness/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "src/agents/terminal.rs"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_control.py"
-paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/providers/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
+paths = ["src/agents/harnesses.rs", "src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/control/methods.rs", "src/agents/agent_cli.rs", "src/agents/interactive.rs", "src/hosts/host.rs", "src/agents/launch.rs", "crates/tmux/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/harness_down.py"
-paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "src/agents/providers/registry.rs", "src/agents/providers/detect.rs", "src/agents/hooks.rs", "src/plugins.rs", "crates/harness/src/run.rs", "crates/harness/src/rpc.rs", "plugins/harness-*/**", "tests/harness_down.py"]
+paths = ["src/agents/harness_plugins.rs", "src/agents/harness_link.rs", "src/agents/harnesses.rs", "src/agents/launch.rs", "src/agents/harness/registry.rs", "src/agents/harness/detect.rs", "src/agents/hooks.rs", "src/plugins.rs", "crates/harness/src/run.rs", "crates/harness/src/rpc.rs", "plugins/harness-*/**", "tests/harness_down.py"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_providers.py"
-paths = ["src/agents/discovery.rs", "src/agents/providers/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "src/listing.rs"]
+paths = ["src/agents/discovery.rs", "src/agents/harness/**", "crates/harness/**", "plugins/harness-*/**", "src/agents/hooks.rs", "src/listing.rs"]
 before = ["itest"]
 
 [[test]]

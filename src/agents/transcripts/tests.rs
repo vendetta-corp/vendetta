@@ -11,7 +11,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     let update = format!(
-        "{}\n- \"web\" (omp, vendetta, k) finished its turn.",
+        "{}\n- \"web\" (fixture, vendetta, k) finished its turn.",
         crate::agents::relay::notice::<()>(&[], false).trim_end()
     );
     let user = |id: &str, text: &str| {
@@ -20,7 +20,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
             json!({"type":"message","id":id,"message":{"role":"user","content":text}})
         )
     };
-    write!(file, "{}", omp_header("team-updates", dir.path())).unwrap();
+    write!(file, "{}", fixture_header("team-updates", dir.path())).unwrap();
     for (id, text) in [
         ("first", "PRIVATE_INPUT".to_owned()),
         // A worker's update, as a prompt of its own.
@@ -34,7 +34,7 @@ fn team_updates_carry_the_workers_origin_whether_sent_idle_or_mid_turn() {
     ] {
         write!(file, "{}", user(id, &text)).unwrap();
     }
-    let entries = history("omp", "team-updates", Some(file.path()), 10, false)
+    let entries = history("fixture", "team-updates", Some(file.path()), 10, false)
         .unwrap()
         .unwrap();
     let team = Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
@@ -76,41 +76,45 @@ fn a_peek_is_reused_until_its_transcript_changes() {
     write!(
         file,
         "{}{}{}",
-        omp_header("peeked", dir.path()),
+        fixture_header("peeked", dir.path()),
         progress_user(),
-        omp_message(Some("one"), "stop", json!([{"type":"text","text":"One"}]))
+        fixture_message(Some("one"), "stop", json!([{"type":"text","text":"One"}]))
     )
     .unwrap();
-    let peeked = peek("omp", "peeked", Some(file.path()), None)
+    let peeked = peek("fixture", "peeked", Some(file.path()), None)
         .unwrap()
         .unwrap();
     assert_eq!(peeked.messages.last().unwrap().text, "One");
     // The cached transcript is the hint, and unchanged it is not reread.
     let mut stale = peeked.clone();
     stale.messages.clear();
-    let reused = peek("omp", "peeked", None, Some(&stale)).unwrap().unwrap();
+    let reused = peek("fixture", "peeked", None, Some(&stale))
+        .unwrap()
+        .unwrap();
     assert!(reused.messages.is_empty());
     write!(
         file,
         "{}",
-        omp_message(
+        fixture_message(
             Some("two"),
             "stop",
             json!([{"type":"text","text":"Shipped"}])
         )
     )
     .unwrap();
-    let changed = peek("omp", "peeked", None, Some(&stale)).unwrap().unwrap();
+    let changed = peek("fixture", "peeked", None, Some(&stale))
+        .unwrap()
+        .unwrap();
     assert_eq!(changed.messages.last().unwrap().text, "Shipped");
     assert!(peek("aider", "x", None, None).unwrap().is_none());
     assert!(history("aider", "x", None, 10, false).unwrap().is_none());
 }
 
-fn omp_header(id: &str, cwd: &Path) -> String {
+fn fixture_header(id: &str, cwd: &Path) -> String {
     format!("{}\n", json!({"type":"session","id":id,"cwd":cwd}))
 }
 
-fn omp_message(id: Option<&str>, stop: &str, content: Value) -> String {
+fn fixture_message(id: Option<&str>, stop: &str, content: Value) -> String {
     let mut value = json!({
         "type":"message",
         "message":{"role":"assistant","stopReason":stop,"content":content},
@@ -121,7 +125,7 @@ fn omp_message(id: Option<&str>, stop: &str, content: Value) -> String {
     format!("{value}\n")
 }
 
-fn omp_tool_result(id: &str, content: Value) -> String {
+fn fixture_tool_result(id: &str, content: Value) -> String {
     format!(
         "{}\n",
         json!({
@@ -140,7 +144,7 @@ fn progress_user() -> String {
 }
 
 fn progress_comment(text: &str) -> String {
-    omp_message(
+    fixture_message(
         None,
         "toolUse",
         json!([
@@ -180,15 +184,15 @@ fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
     write!(
         file,
         "{}{}",
-        omp_header("open", dir.path()),
+        fixture_header("open", dir.path()),
         progress_user()
     )
     .unwrap();
-    write!(file, "{}", omp_message(None, "toolUse", json!([
+    write!(file, "{}", fixture_message(None, "toolUse", json!([
             {"type":"toolCall","id":"a","name":"bash","arguments":{"command":"cargo test"}},
             {"type":"toolCall","id":"b","name":"read","intent":"Reading the router","arguments":{"path":"src/router.rs"}}
         ]))).unwrap();
-    let first = read(file.path(), "omp", "open", None);
+    let first = read(file.path(), "fixture", "open", None);
     assert_eq!(
         first.tools,
         [
@@ -197,35 +201,35 @@ fn progress_lists_the_turns_open_tool_calls_or_its_newest_done() {
         ],
         "whatever content is picked"
     );
-    let mut answer: Value = serde_json::from_str(&omp_tool_result(
+    let mut answer: Value = serde_json::from_str(&fixture_tool_result(
         "r",
         json!([{"type":"text","text":"PRIVATE_OUTPUT"}]),
     ))
     .unwrap();
     answer["message"]["toolCallId"] = json!("a");
     writeln!(file, "{answer}").unwrap();
-    let next = read(file.path(), "omp", "open", Some(&first.cursor));
+    let next = read(file.path(), "fixture", "open", Some(&first.cursor));
     assert_eq!(next.tools, [call("Read", "Reading the router")]);
-    let still = read(file.path(), "omp", "open", Some(&next.cursor));
+    let still = read(file.path(), "fixture", "open", Some(&next.cursor));
     assert_eq!(still.tools, next.tools, "an unchanged poll keeps them");
     answer["message"]["toolCallId"] = json!("b");
     writeln!(file, "{answer}").unwrap();
-    let thinking = read(file.path(), "omp", "open", Some(&still.cursor));
+    let thinking = read(file.path(), "fixture", "open", Some(&still.cursor));
     assert_eq!(
         thinking.tools,
         [done("Read", "Reading the router")],
         "with none open, the newest stays until the next"
     );
-    let still = read(file.path(), "omp", "open", Some(&thinking.cursor));
+    let still = read(file.path(), "fixture", "open", Some(&thinking.cursor));
     assert_eq!(still.tools, thinking.tools);
     write!(
         file,
         "{}",
-        omp_message(None, "stop", json!([{"type":"text","text":"Done"}]))
+        fixture_message(None, "stop", json!([{"type":"text","text":"Done"}]))
     )
     .unwrap();
     assert!(
-        read(file.path(), "omp", "open", Some(&still.cursor))
+        read(file.path(), "fixture", "open", Some(&still.cursor))
             .tools
             .is_empty(),
         "the turn ended"
@@ -280,9 +284,9 @@ fn subagents_calls_join_the_agents_own_newest_last() {
 fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
-    write!(file, "{}", omp_header("bounded-progress", dir.path())).unwrap();
+    write!(file, "{}", fixture_header("bounded-progress", dir.path())).unwrap();
     let base = read_progress(
-        "omp",
+        "fixture",
         "bounded-progress",
         "conversation",
         Some(file.path()),
@@ -298,7 +302,7 @@ fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
     .unwrap();
     write!(file, "{}", progress_comment("No trustworthy turn")).unwrap();
     let unknown = read_progress(
-        "omp",
+        "fixture",
         "bounded-progress",
         "conversation",
         Some(file.path()),
@@ -322,7 +326,7 @@ fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
     )
     .unwrap();
     let result = read_progress(
-        "omp",
+        "fixture",
         "bounded-progress",
         "conversation",
         Some(file.path()),

@@ -2325,8 +2325,8 @@ fn scan_agents(
         ) else {
             continue;
         };
-        let Some(provider) = crate::agents::providers::registry::id_of(provider)
-            .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
+        let Some(provider) = crate::agents::harness::registry::id_of(provider)
+            .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
         else {
             continue;
         };
@@ -2389,7 +2389,7 @@ fn locate_later(process_key: &str, provider: &str, session_id: &str) {
         provider.to_owned(),
     );
     let queued = crate::agents::harness_link::later(move || {
-        let found = crate::agents::providers::resolve_session_file(&provider, &session, None)
+        let found = crate::agents::harness::resolve_session_file(&provider, &session, None)
             .ok()
             .flatten();
         if let Some(entry) = LOCATING

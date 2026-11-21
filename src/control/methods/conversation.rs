@@ -193,7 +193,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
     let mut tools = result.tools;
     // A Claude session's subagents run apart from its transcript; its
     // Mod tells their calls. Progress never waits on them.
-    if crate::agents::providers::capabilities(&provider).has_mod
+    if crate::agents::harness::capabilities(&provider).has_mod
         && let Ok((_, agent)) = control.resolve(&args.id)
         && let Some(identity) = control.agents.get(&args.id)
     {
@@ -537,13 +537,13 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
     };
     // Typed commands would reach a working OMP's turn: only while idle.
     let queued = agent.state == State::Running;
-    if queued && !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod {
+    if queued && !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return reject(InputBlockReason::Working);
     }
     for command in &commands {
         let target = match control.prompt_preflight(
             &id,
-            crate::agents::providers::capabilities(agent.provider.as_str()).has_mod,
+            crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
             true,
         ) {
             Ok(target) => target,
@@ -617,7 +617,7 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
     }
     // A native bridge ends the turn as Escape does, with or without
     // a terminal; others take Ctrl+C in their pinned pane.
-    if crate::agents::providers::capabilities(agent.provider.as_str()).native_interaction {
+    if crate::agents::harness::capabilities(agent.provider.as_str()).native_interaction {
         let start = &control
             .agents
             .get(&args.id)

@@ -69,7 +69,7 @@ pub(crate) fn launch(
         "Set [launch] terminal to start agents outside tmux"
     );
     let policy = crate::agents::harnesses::policy(provider)?;
-    let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let executable = executable.to_str().context("Non-UTF8 provider path")?;
     ensure!(
         profile.is_none_or(|profile| profile.model.is_none()) || choice.model.is_none(),

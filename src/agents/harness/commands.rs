@@ -150,7 +150,7 @@ mod tests {
             assert!(!commands.live && commands.commands.is_empty());
             assert_eq!(commands.provider, provider);
         }
-        for provider in ["omp", "codex"] {
+        for provider in ["fixture", "codex"] {
             let commands = list(Agent {
                 provider,
                 reported: Some(vec![reported("extension-command", "extension")]),

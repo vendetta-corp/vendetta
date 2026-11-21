@@ -110,8 +110,8 @@ impl Watch {
     /// the prompt is sent; none for a provider whose transcript is not read.
     pub(crate) fn transcript(target: &Target, text: &str) -> Option<Self> {
         // The Claude Mod reports its prompts' fates itself.
-        if !crate::agents::providers::capabilities(target.provider.as_str()).transcripts
-            || crate::agents::providers::capabilities(target.provider.as_str()).has_mod
+        if !crate::agents::harness::capabilities(target.provider.as_str()).transcripts
+            || crate::agents::harness::capabilities(target.provider.as_str()).has_mod
             || target.session_id.is_empty()
         {
             return None;
@@ -139,7 +139,7 @@ fn session_file(target: &Target) -> Option<PathBuf> {
         &target.start,
         &target.session_id,
     );
-    crate::agents::providers::resolve_session_file(
+    crate::agents::harness::resolve_session_file(
         &target.provider,
         &target.session_id,
         hint.as_deref(),
@@ -633,7 +633,7 @@ mod tests {
         )
         .unwrap();
         let (pid, start) = own();
-        let target = target(pid, &start, "omp");
+        let target = target(pid, &start, "fixture");
         let offset = std::fs::metadata(&path).unwrap().len();
         let prompts = std::sync::Mutex::new(Prompts::default());
         let watch = Watch::Transcript {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::agents::discovery::Agent;
-use crate::agents::providers::sessions::tests::exited_entry;
+use crate::agents::harness::sessions::tests::exited_entry;
 use crate::hosts::host::tests::master_pane;
 
 #[test]
@@ -11,11 +11,11 @@ fn a_restore_requires_matching_persisted_metadata() {
     let header = serde_json::json!({"type":"session","id":id,"cwd":dir.path()});
     fs::write(&path, format!("{header}\n")).unwrap();
     let mut entry = exited_entry(dir.path());
-    entry.provider = "omp".into();
+    entry.provider = "fixture".into();
     entry.session_id = id.into();
     entry.session_file = path.to_string_lossy().into_owned();
     entry.cwd.clear();
-    crate::agents::providers::recover_metadata(&mut entry).unwrap();
+    crate::agents::harness::recover_metadata(&mut entry).unwrap();
     assert_eq!(entry.cwd, dir.path().to_string_lossy());
     let saved = SavedLaunch {
         provider: entry.provider.clone(),
@@ -27,7 +27,7 @@ fn a_restore_requires_matching_persisted_metadata() {
         command: vec![
             "env".into(),
             "--".into(),
-            "OMP_FIXTURE=/isolated fixture".into(),
+            "FIXTURE_ENV=/isolated fixture".into(),
             std::env::current_exe()
                 .unwrap()
                 .to_string_lossy()
@@ -146,11 +146,11 @@ fn rejected_launch_does_not_consume_resume() {
 #[test]
 fn saved_profile_cannot_be_missing_or_substituted() {
     let profile: crate::agents::session_profiles::Profile = serde_json::from_value(
-        serde_json::json!({"name": "restricted", "provider": "omp", "tools": []}),
+        serde_json::json!({"name": "restricted", "provider": "fixture", "tools": []}),
     )
     .unwrap();
     let saved = SavedLaunch {
-        provider: "omp".into(),
+        provider: "fixture".into(),
         cwd: "/tmp".into(),
         session: Some("thread".into()),
         resumed: None,
@@ -160,7 +160,7 @@ fn saved_profile_cannot_be_missing_or_substituted() {
             "env".into(),
             "--".into(),
             format!("{}=original", crate::agents::session_profiles::MARKER),
-            "/bin/omp".into(),
+            "/bin/fixture".into(),
             "--no-tools".into(),
         ],
     };
@@ -278,7 +278,7 @@ fn real_session_controls_grouping_and_master_guard() {
         format!("{}:{}.{}", pane.session, pane.window, pane.id),
         "$1:@1.%1"
     );
-    let processes = [(100, (1, "omp".into()))].into();
+    let processes = [(100, (1, "fixture".into()))].into();
     assert!(
         ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes).is_err()
     );
@@ -296,7 +296,7 @@ fn real_session_controls_grouping_and_master_guard() {
 fn master_launch_and_old_restore_reject_live_nested_replacement() {
     let mut pane = master_pane();
     pane.agents.push(Agent {
-        provider: "omp".parse().unwrap(),
+        provider: "fixture".parse().unwrap(),
         title: "Master".into(),
         pid: 102,
         session_id: "replacement-conversation".into(),
@@ -311,7 +311,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
     let processes = [
         (100, (1, "fish".into())),
         (101, (100, "fish".into())),
-        (102, (101, "omp".into())),
+        (102, (101, "fixture".into())),
     ]
     .into();
     let error = ensure_master_panes_absent("configured-master", [&pane].into_iter(), &processes)
@@ -332,11 +332,11 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
 fn master_process_only_and_starting_children_block_launch() {
     let pane = master_pane();
     for processes in [
-        [(100, (1, "omp".into()))].into(),
+        [(100, (1, "fixture".into()))].into(),
         [
             (100, (1, "fish".into())),
             (101, (100, "fish".into())),
-            (102, (101, "omp".into())),
+            (102, (101, "fixture".into())),
         ]
         .into(),
         [(100, (1, "fish".into())), (101, (100, "env".into()))].into(),
@@ -407,14 +407,14 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
     // Only the part changed is replaced; a launch without it gets it after the executable.
     assert_eq!(
         rechosen(
-            &strings(&["env", "--", "A=1", "/bin/omp", "--model=x", "--yolo"]),
+            &strings(&["env", "--", "A=1", "/bin/fixture", "--model=x", "--yolo"]),
             &strings(&["--thinking=low"]),
         ),
         Some(strings(&[
             "env",
             "--",
             "A=1",
-            "/bin/omp",
+            "/bin/fixture",
             "--thinking=low",
             "--model=x",
             "--yolo"
@@ -434,16 +434,22 @@ fn a_live_choice_replaces_the_saved_launch_flags_in_place() {
 #[test]
 fn a_launch_readies_the_harness_its_command_runs() {
     assert_eq!(
-        launches(&["omp", "--resume", "x"]),
-        Some("omp".parse().unwrap())
+        launches(&["fixture", "--resume", "x"]),
+        Some("fixture".parse().unwrap())
     );
     assert_eq!(
-        launches(&["env", "--", "A=1", "/home/me/.local/bin/omp", "--model=big"]),
-        Some("omp".parse().unwrap())
+        launches(&[
+            "env",
+            "--",
+            "A=1",
+            "/home/me/.local/bin/fixture",
+            "--model=big"
+        ]),
+        Some("fixture".parse().unwrap())
     );
     assert_eq!(
-        launches(&["omp", "--provider", "claude"]),
-        Some("omp".parse().unwrap())
+        launches(&["fixture", "--provider", "claude"]),
+        Some("fixture".parse().unwrap())
     );
     assert_eq!(launches(&["env", "A=1"]), None);
     assert_eq!(launches(&["/bin/bash", "-l"]), None);

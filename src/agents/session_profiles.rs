@@ -14,7 +14,7 @@ pub(super) const MARKER: &str = "VENDETTA_SESSION_PROFILE";
 const LIMIT: usize = 4096;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-use crate::agents::providers::registry::{self, Harness};
+use crate::agents::harness::registry::{self, Harness};
 pub(crate) use vendetta_protocol::Profile;
 
 /// `profile`, checked as text and against its harness's declaration: a
@@ -173,7 +173,7 @@ impl Store {
             validate(&snapshot.profile)?;
             for session in &snapshot.sessions {
                 ensure!(
-                    crate::agents::providers::safe_session_id(session)
+                    crate::agents::harness::safe_session_id(session)
                         && sessions.insert((&snapshot.provider, session)),
                     "Invalid session profile binding"
                 );
@@ -241,7 +241,7 @@ impl Store {
         ensure!(
             registry::capabilities(provider).session_profiles
                 && token_valid(token)
-                && crate::agents::providers::safe_session_id(session),
+                && crate::agents::harness::safe_session_id(session),
             "Invalid session profile binding identity"
         );
         let index = self
@@ -378,7 +378,7 @@ mod tests {
         Profile {
             name: "limited".into(),
             description: String::new(),
-            provider: id("omp"),
+            provider: id("fixture"),
             skills: None,
             tools: None,
             model: None,
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn unknown_profile_fields_and_unsupported_harnesses_fail_closed() {
         for field in ["plugins", "mcp_config", "allowedTools", "permission_mode"] {
-            let mut value = serde_json::json!({"name":"native","provider":"omp"});
+            let mut value = serde_json::json!({"name":"native","provider":"fixture"});
             value[field] = serde_json::json!([]);
             assert!(serde_json::from_value::<Profile>(value).is_err());
         }
@@ -425,16 +425,16 @@ mod tests {
             };
             assert!(
                 store
-                    .bind("omp", "session", &token, Some(&changed))
+                    .bind("fixture", "session", &token, Some(&changed))
                     .is_err()
             );
             assert!(store.snapshots[0].sessions.is_empty());
-            store.bind("omp", "session", &token, Some(&p)).unwrap();
+            store.bind("fixture", "session", &token, Some(&p)).unwrap();
             token
         };
         let mut store = Store::open(&root).unwrap();
         assert_eq!(
-            arguments(&store.bind("omp", "session", &token, None).unwrap()).unwrap(),
+            arguments(&store.bind("fixture", "session", &token, None).unwrap()).unwrap(),
             arguments(&p).unwrap()
         );
     }
@@ -477,19 +477,22 @@ mod tests {
             changed.tools = Some(vec![]);
             assert!(
                 store
-                    .bind("omp", "session", &token, Some(&changed))
+                    .bind("fixture", "session", &token, Some(&changed))
                     .is_err()
             );
             assert!(store.snapshots[0].sessions.is_empty());
-            assert_eq!(store.bind("omp", "session", &token, Some(&p)).unwrap(), p);
+            assert_eq!(
+                store.bind("fixture", "session", &token, Some(&p)).unwrap(),
+                p
+            );
             token
         };
         let mut store = Store::open(&root).unwrap();
-        assert_eq!(store.bind("omp", "session", &token, None).unwrap(), p);
+        assert_eq!(store.bind("fixture", "session", &token, None).unwrap(), p);
         let other = store.prepare(&p).unwrap();
-        assert!(store.bind("omp", "session", &other, None).is_err());
+        assert!(store.bind("fixture", "session", &other, None).is_err());
         assert!(store.snapshots[1].sessions.is_empty());
-        assert!(store.bind("omp", "session", "missing", None).is_err());
+        assert!(store.bind("fixture", "session", "missing", None).is_err());
     }
 
     #[test]
@@ -525,7 +528,7 @@ mod tests {
             (server, "", server, ""),
         ] {
             let result = verify_launch(live_server, live_token, expected_server, expected_token)
-                .and_then(|()| store.bind("omp", "session", live_token, Some(&p)));
+                .and_then(|()| store.bind("fixture", "session", live_token, Some(&p)));
             assert!(result.is_err());
             assert!(
                 store
@@ -535,7 +538,10 @@ mod tests {
             );
         }
         verify_launch(server, &token, server, &token).unwrap();
-        assert_eq!(store.bind("omp", "session", &token, Some(&p)).unwrap(), p);
+        assert_eq!(
+            store.bind("fixture", "session", &token, Some(&p)).unwrap(),
+            p
+        );
     }
 
     #[test]

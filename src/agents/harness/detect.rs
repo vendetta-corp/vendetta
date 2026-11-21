@@ -59,59 +59,59 @@ mod tests {
     }
 
     #[test]
-    fn omp_service_entrypoints_are_not_conversational_agents() {
+    fn service_entrypoints_are_not_conversational_agents() {
         for args in [
-            b"/home/me/.local/bin/omp\0browser-relay\0--port\09224\0".as_slice(),
-            b"omp\0auth-broker\0serve\0",
-            b"omp\0auth-gateway\0serve\0",
-            b"omp\0__omp_worker_mnemopi_embed\0",
-            b"omp\0--profile\0master\0browser-relay\0--port\09224\0",
-            b"omp\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
+            b"/home/me/.local/bin/fixture\0browser-relay\0--port\09224\0".as_slice(),
+            b"fixture\0auth-broker\0serve\0",
+            b"fixture\0auth-gateway\0serve\0",
+            b"fixture\0__fixture_worker_mnemopi_embed\0",
+            b"fixture\0--profile\0master\0browser-relay\0--port\09224\0",
+            b"fixture\0--cwd=/tmp\0--no-session\0auth-broker\0serve\0",
         ] {
-            assert_eq!(id("omp", args), None, "{args:?}");
+            assert_eq!(id("fixture", args), None, "{args:?}");
         }
     }
 
     #[test]
-    fn omp_service_words_in_prompts_and_flag_values_remain_agents() {
+    fn service_words_in_prompts_and_flag_values_remain_agents() {
         for args in [
-            b"omp\0".as_slice(),
-            b"omp\0--continue\0",
-            b"omp\0--model\0openai-codex/gpt-6-astra\0",
-            b"omp\0launch\0browser-relay\0",
-            b"omp\0--\0browser-relay\0",
-            b"omp\0Explain browser-relay\0",
-            b"omp\0Explain\0auth-broker\0",
-            b"omp\0--prompt\0auth-gateway\0",
-            b"omp\0--model\0browser-relay\0",
-            b"omp\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
-            b"omp\0--resume\0auth-broker\0",
-            b"omp\0--prompt\0Explain __omp_worker_embed\0",
-            b"/tmp/__omp_worker_test/omp\0",
+            b"fixture\0".as_slice(),
+            b"fixture\0--continue\0",
+            b"fixture\0--model\0openai-codex/gpt-6-astra\0",
+            b"fixture\0launch\0browser-relay\0",
+            b"fixture\0--\0browser-relay\0",
+            b"fixture\0Explain browser-relay\0",
+            b"fixture\0Explain\0auth-broker\0",
+            b"fixture\0--prompt\0auth-gateway\0",
+            b"fixture\0--model\0browser-relay\0",
+            b"fixture\0--system-prompt\0--no-session\0Explain\0auth-gateway\0",
+            b"fixture\0--resume\0auth-broker\0",
+            b"fixture\0--prompt\0Explain __fixture_worker_embed\0",
+            b"/tmp/__fixture_worker_test/fixture\0",
         ] {
-            assert_eq!(id("omp", args), Some("omp"), "{args:?}");
+            assert_eq!(id("fixture", args), Some("fixture"), "{args:?}");
         }
     }
 
     /// Detection as it was before harnesses declared it, kept to prove the
     /// declared rules match exactly as narrowly.
     fn before_declarations(name: &str, command_line: &[u8]) -> Option<&'static str> {
-        if name == "omp" && omp_service(command_line) {
+        if name == "fixture" && fixture_service(command_line) {
             return None;
         }
-        (name == "omp").then_some("omp")
+        (name == "fixture").then_some("fixture")
     }
 
-    /// omp's service check as it was, over the option lists omp declares.
-    fn omp_service(command_line: &[u8]) -> bool {
-        let omp = registry::get("omp").unwrap();
-        let services = omp.declaration.detect.services.as_ref().unwrap();
+    /// The service check as it was, over the option lists the fixture declares.
+    fn fixture_service(command_line: &[u8]) -> bool {
+        let fixture = registry::get("fixture").unwrap();
+        let services = fixture.declaration.detect.services.as_ref().unwrap();
         let value_options: Vec<_> = services.value_options.iter().map(String::as_str).collect();
         let switches: Vec<_> = services.switches.iter().map(String::as_str).collect();
         let mut args = command_line.split(|byte| *byte == 0).skip(1).peekable();
         if args
             .peek()
-            .is_some_and(|arg| arg.starts_with(b"__omp_worker_"))
+            .is_some_and(|arg| arg.starts_with(b"__fixture_worker_"))
         {
             return true;
         }
@@ -143,7 +143,7 @@ mod tests {
     fn declared_rules_detect_exactly_what_detection_did_before() {
         let names = [
             "codex",
-            "omp",
+            "fixture",
             "claude",
             "opencode",
             "gemini",
@@ -162,7 +162,7 @@ mod tests {
             "sh",
             "deno",
             "Claude",
-            "omp2",
+            "fixture2",
             "",
         ];
         let entries = [
@@ -172,7 +172,7 @@ mod tests {
             "aider",
             "vendetta-aider",
             "codex",
-            "omp",
+            "fixture",
             "opencode",
             "/usr/bin/claude",
             "/opt/gemini",
@@ -204,7 +204,7 @@ mod tests {
             "browser-relay",
             "auth-broker",
             "auth-gateway",
-            "__omp_worker_embed",
+            "__fixture_worker_embed",
             "Explain browser-relay",
             "master",
             "aider.main",
@@ -248,7 +248,7 @@ mod tests {
             "MainThread",
             "python",
             "python3.13",
-            "omp",
+            "fixture",
         ] {
             assert!(needs_command_line(name), "{name}");
         }

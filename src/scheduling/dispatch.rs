@@ -148,12 +148,12 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
         .session_id
         .as_deref()
         .context("A Master schedule names the Master's conversation")?;
-    let Some(kind) = crate::agents::providers::registry::id_of(&schedule.provider)
-        .filter(|p| crate::agents::providers::capabilities(p).transcripts)
+    let Some(kind) = crate::agents::harness::registry::id_of(&schedule.provider)
+        .filter(|p| crate::agents::harness::capabilities(p).transcripts)
     else {
         return Ok(schedule.clone());
     };
-    let vendetta_harness::wire::Located { path, cwd } = crate::agents::providers::sessions::locate(
+    let vendetta_harness::wire::Located { path, cwd } = crate::agents::harness::sessions::locate(
         kind,
         session_id,
         schedule.session_file.as_deref().map(Path::new),
@@ -218,7 +218,7 @@ fn launch_master(
     let settings = config.master.start.as_ref()
         .context("A Master schedule's resume requires configured master.start.command to preserve the master profile")?;
     ensure!(
-        crate::agents::providers::capabilities(&schedule.provider).resumes_from_file,
+        crate::agents::harness::capabilities(&schedule.provider).resumes_from_file,
         "Managed master resume requires a harness that resumes exactly from its transcript file"
     );
     ensure!(
@@ -310,15 +310,15 @@ fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
     };
-    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
-        .filter(|p| crate::agents::providers::capabilities(p).transcripts);
+    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
+        .filter(|p| crate::agents::harness::capabilities(p).transcripts);
     let Some(provider) = provider else {
         bail!(
             "Cannot safely validate saved {} metadata; only exact live dispatch is supported for existing sessions",
             schedule.provider
         );
     };
-    let path = crate::agents::providers::resolve_session_file(
+    let path = crate::agents::harness::resolve_session_file(
         provider,
         id,
         schedule.session_file.as_deref().map(Path::new),
@@ -352,7 +352,7 @@ fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<
         return Ok(Some("deleted"));
     }
     Ok(
-        crate::agents::providers::resolve_session_file(provider, session_id, hint)?
+        crate::agents::harness::resolve_session_file(provider, session_id, hint)?
             .is_none()
             .then_some("missing"),
     )
@@ -366,15 +366,15 @@ pub(super) fn reusable(
     session_id: &str,
     hint: Option<&Path>,
 ) -> Result<Option<std::path::PathBuf>> {
-    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
-        .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
+    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
+        .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     if crate::chooser::history::conversation_deleted(provider, session_id)? {
         return Ok(None);
     }
     let hint = hint.filter(|file| file.is_file());
     Ok(
-        crate::agents::providers::sessions::locate(provider, session_id, hint)?
+        crate::agents::harness::sessions::locate(provider, session_id, hint)?
             .filter(|found| Path::new(&found.cwd) == Path::new(&schedule.cwd))
             .map(|found| found.path),
     )
@@ -402,8 +402,8 @@ pub(super) fn dispatch(
     let (Some(id), true) = (&schedule.session_id, schedule.reuse) else {
         return dispatch_target(host, schedule);
     };
-    let provider = crate::agents::providers::registry::id_of(&schedule.provider)
-        .filter(|provider| crate::agents::providers::capabilities(provider).transcripts)
+    let provider = crate::agents::harness::registry::id_of(&schedule.provider)
+        .filter(|provider| crate::agents::harness::capabilities(provider).transcripts)
         .with_context(|| format!("Cannot reuse a {} conversation", schedule.provider))?;
     // A transcript that moved is looked for where the provider keeps them.
     let mut target = schedule.clone();
@@ -812,12 +812,12 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
         return Ok(json!({"submitted":false,"suppressed":true,"completed":false}));
     }
     validate_prompt(&schedule.prompt)?;
-    let Some(provider) = crate::agents::providers::registry::id_of(&schedule.provider) else {
+    let Some(provider) = crate::agents::harness::registry::id_of(&schedule.provider) else {
         bail!("Unknown schedule provider: {}", schedule.provider);
     };
     if let Some(id) = &schedule.session_id {
         ensure!(
-            crate::agents::providers::safe_session_id(id),
+            crate::agents::harness::safe_session_id(id),
             "Existing mode requires a safe, nonempty exact session ID"
         );
     } else {
@@ -861,7 +861,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
         schedule.provider
     );
     ensure!(
-        crate::agents::providers::capabilities(provider).launchable,
+        crate::agents::harness::capabilities(provider).launchable,
         "Provider {} is supported only for an exact live session, not scheduled startup",
         schedule.provider
     );
@@ -1089,7 +1089,7 @@ mod tests {
             at: None,
             timezone: None,
             enabled: true,
-            provider: "omp".into(),
+            provider: "fixture".into(),
             session_id: Some("one".into()),
             session_file: None,
             reuse: false,
@@ -1137,7 +1137,7 @@ mod tests {
         let header = json!({"type":"session","id":id,"cwd":dir.path()});
         std::fs::write(&path, format!("{header}\n")).unwrap();
         let master = json!({
-            "provider":"omp","session_id":id,"session_file":path,"cwd":"/stale-pane"
+            "provider":"fixture","session_id":id,"session_file":path,"cwd":"/stale-pane"
         });
         let schedule = hub_schedule(&master, "fixture").unwrap();
         assert_eq!(schedule.cwd, dir.path().to_string_lossy());
@@ -1176,7 +1176,7 @@ mod tests {
         };
         let unidentified = [
             agent("claude", "", "p1", "%1"),
-            agent("omp", "x", "p2", "%2"),
+            agent("fixture", "x", "p2", "%2"),
         ];
         assert!(!may_already_run(&schedule, &unidentified));
         schedule.session_id = Some("977e0895-9d0d-429f-976b-2241cf573f0a".into());
@@ -1200,7 +1200,7 @@ mod tests {
         let saved = directory.path().join("omp.jsonl");
         std::fs::write(&saved, format!("{header}\n")).unwrap();
         let master = json!({
-            "provider":"omp","session_id":"owned-master","session_file":saved,
+            "provider":"fixture","session_id":"owned-master","session_file":saved,
             "cwd":pane_cwd,"pane":"%7","process_key":"owned-process",
         });
         let schedule = hub_schedule(&master, "logical-master").unwrap();
@@ -1208,7 +1208,7 @@ mod tests {
         assert_eq!(schedule.session_file.as_deref(), saved.to_str());
         assert_eq!(schedule.tmux_session, "logical-master");
         assert_eq!(
-            exact_match(&[master], "omp", "owned-master")
+            exact_match(&[master], "fixture", "owned-master")
                 .unwrap()
                 .unwrap()["pane"],
             "%7"
@@ -1230,7 +1230,7 @@ mod tests {
         )
         .unwrap();
         let master = json!({
-            "provider":"omp","session_id":"expected-master","session_file":saved,
+            "provider":"fixture","session_id":"expected-master","session_file":saved,
             "cwd":directory.path(),
         });
         assert!(
@@ -1245,26 +1245,33 @@ mod tests {
     #[test]
     fn exact_identity_ignores_placement_and_other_providers() {
         let list = vec![
-            agent("omp", "wanted-longer", "a", "%1"),
+            agent("fixture", "wanted-longer", "a", "%1"),
             agent("codex", "wanted", "b", "%2"),
-            agent("omp", "wanted", "c", "%3"),
+            agent("fixture", "wanted", "c", "%3"),
         ];
         assert_eq!(
-            exact_match(&list, "omp", "wanted").unwrap().unwrap()["pane"],
+            exact_match(&list, "fixture", "wanted").unwrap().unwrap()["pane"],
             "%3"
         );
-        assert!(exact_match(&list, "omp", "absent").unwrap().is_none());
+        assert!(exact_match(&list, "fixture", "absent").unwrap().is_none());
     }
 
     #[test]
     fn linked_panes_dedupe_but_distinct_processes_are_ambiguous() {
-        let one = agent("omp", "saved", "a", "%1");
+        let one = agent("fixture", "saved", "a", "%1");
         assert!(
-            exact_match(&[one.clone(), one.clone()], "omp", "saved")
+            exact_match(&[one.clone(), one.clone()], "fixture", "saved")
                 .unwrap()
                 .is_some()
         );
-        assert!(exact_match(&[one, agent("omp", "saved", "b", "%2")], "omp", "saved").is_err());
+        assert!(
+            exact_match(
+                &[one, agent("fixture", "saved", "b", "%2")],
+                "fixture",
+                "saved"
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -1283,7 +1290,7 @@ mod tests {
         .unwrap();
         let schedule: Schedule = serde_json::from_value(json!({
             "id": "test", "cron": "* * * * *", "enabled": true,
-            "provider": "omp", "session_id": "expected-session",
+            "provider": "fixture", "session_id": "expected-session",
             "session_file": saved, "cwd": directory.path(),
             "tmux_session": "isolated-test", "prompt": "never delivered",
         }))

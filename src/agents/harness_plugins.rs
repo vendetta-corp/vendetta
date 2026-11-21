@@ -95,7 +95,7 @@ fn changed() {
 
 /// Discovery identifies the agents of what `registry` holds now.
 fn identify(registry: &Registry) {
-    crate::agents::providers::registry::declared(
+    crate::agents::harness::registry::declared(
         registry
             .ordered()
             .into_iter()
@@ -405,7 +405,7 @@ pub(crate) fn set(
 fn check(registry: &Registry, plugin: &str, declaration: &Declaration) -> Result<()> {
     let id = &declaration.id;
     vendetta_harness::check(declaration)?;
-    let built_in = crate::agents::providers::registry::all();
+    let built_in = crate::agents::harness::registry::all();
     if built_in.iter().any(|harness| harness.declaration.id == *id) {
         bail!("{id} is built in");
     }

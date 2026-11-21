@@ -956,7 +956,11 @@ mod tests {
             ]))),
             teams: Ok(Arc::new(teams)),
             declared: Ok(crate::projects::file::Store::default()),
-            schedules: Ok(vec![("daily".into(), "omp".into(), "remembered".into())]),
+            schedules: Ok(vec![(
+                "daily".into(),
+                "fixture".into(),
+                "remembered".into(),
+            )]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
             master: Some("master".into()),
             live: HashSet::from(["running".to_owned()]),
@@ -971,7 +975,7 @@ mod tests {
         Candidate {
             conversation,
             process: "process",
-            provider: "omp",
+            provider: "fixture",
             session_id,
             project,
             since_ms: 1_000,

@@ -96,7 +96,7 @@ fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
 }
 
 fn keeps_transcripts(provider: &str) -> bool {
-    crate::agents::providers::capabilities(provider).transcripts
+    crate::agents::harness::capabilities(provider).transcripts
 }
 
 fn session(session_id: &str, hint: Option<&Path>) -> SessionRef {

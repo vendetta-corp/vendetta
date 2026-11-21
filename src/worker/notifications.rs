@@ -865,7 +865,7 @@ impl Scanner {
         {
             return None;
         }
-        if !crate::agents::providers::capabilities(&entry.provider).launchable {
+        if !crate::agents::harness::capabilities(&entry.provider).launchable {
             return None;
         }
         let bytes = [
@@ -1146,7 +1146,7 @@ impl Transitions {
             ) else {
                 continue;
             };
-            if !crate::agents::providers::capabilities(provider).launchable {
+            if !crate::agents::harness::capabilities(provider).launchable {
                 continue;
             }
             let state = agent["state"].as_str().unwrap_or("").to_owned();
@@ -1370,7 +1370,7 @@ impl Message {
 }
 
 fn provider_label(provider: &str) -> Option<&'static str> {
-    let harness = crate::agents::providers::registry::get(provider)?;
+    let harness = crate::agents::harness::registry::get(provider)?;
     harness
         .capabilities
         .launchable

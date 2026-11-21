@@ -177,8 +177,8 @@ mod tests {
 
     #[test]
     fn harness_defaults_ask_and_yolo_is_opt_in_per_provider() {
-        let providers = [("omp", "args = [\"--approval-mode=yolo\"]")];
-        for source in ["", "[harnesses]", "[harnesses.omp]"] {
+        let providers = [("fixture", "args = [\"--approval-mode=yolo\"]")];
+        for source in ["", "[harnesses]", "[harnesses.fixture]"] {
             let config: Config = toml::from_str(source).unwrap();
             for (provider, _) in providers {
                 let policy = config.harnesses.policy(provider).unwrap();
@@ -204,12 +204,12 @@ mod tests {
     #[test]
     fn harness_default_is_the_first_launchable_and_configurable() {
         let config: Config = toml::from_str("").unwrap();
-        let mut launchable = crate::agents::providers::registry::launchable();
+        let mut launchable = crate::agents::harness::registry::launchable();
         assert_eq!(
             config.harnesses.default_provider(),
             launchable.next().unwrap().id().as_str()
         );
-        for harness in crate::agents::providers::registry::launchable() {
+        for harness in crate::agents::harness::registry::launchable() {
             let id = harness.id();
             let config = parse(&format!("[harnesses]\ndefault = \"{id}\"")).unwrap();
             assert_eq!(config.harnesses.default_provider(), id.as_str());
@@ -226,14 +226,14 @@ mod tests {
             "[harnesses]\ndefault = \"Claude\"",
             "[harnesses.unknown]\nargs = []",
             "[harnesses]\nargs = []",
-            "[harnesses.omp]\nyolo = true",
+            "[harnesses.fixture]\nyolo = true",
             "[harnesses.codex]\nyolo = false",
-            "[harnesses.omp]\nargs = '--verbose'",
-            "[harnesses.omp]\nargs = [1]",
+            "[harnesses.fixture]\nargs = '--verbose'",
+            "[harnesses.fixture]\nargs = [1]",
             "[harnesses.codex]\nenv = []",
             "[harnesses.codex]\nenv = { KEY = false }",
             "[harnesses.codex]\npermission = 'allow'",
-            "[harnesses.omp]\nteam = { effort = 'sideways' }",
+            "[harnesses.fixture]\nteam = { effort = 'sideways' }",
         ] {
             assert!(parse(source).is_err(), "{source}");
         }
@@ -255,27 +255,27 @@ mod tests {
     fn harness_fields_override_independently_and_preserve_literal_values() {
         let config: Config = toml::from_str(
             r#"
-            [harnesses.omp]
+            [harnesses.fixture]
             env = { TOKEN = 'a=b $HOME "quoted"', EMPTY = '', '-odd' = 'literal' }
             "#,
         )
         .unwrap();
-        let omp = config.harnesses.policy("omp").unwrap();
-        assert!(omp.arguments.is_empty());
+        let fixture = config.harnesses.policy("fixture").unwrap();
+        assert!(fixture.arguments.is_empty());
         assert_eq!(
-            omp.environment,
+            fixture.environment,
             ["-odd=literal", "EMPTY=", "TOKEN=a=b $HOME \"quoted\""]
         );
         let config: Config = toml::from_str(
             r#"
-            [harnesses.omp]
+            [harnesses.fixture]
             args = ['', '--model', 'a model', '$HOME', '$(touch never)', '--model']
             "#,
         )
         .unwrap();
-        let omp = config.harnesses.policy("omp").unwrap();
+        let fixture = config.harnesses.policy("fixture").unwrap();
         assert_eq!(
-            omp.arguments,
+            fixture.arguments,
             [
                 "",
                 "--model",
@@ -285,18 +285,18 @@ mod tests {
                 "--model"
             ]
         );
-        assert!(omp.environment.is_empty());
+        assert!(fixture.environment.is_empty());
 
         let cleared: Config =
-            toml::from_str("[harnesses.omp]\nargs = []\nenv = { KEY = 'value' }\n").unwrap();
-        let omp = cleared.harnesses.policy("omp").unwrap();
-        assert!(omp.arguments.is_empty());
-        assert_eq!(omp.environment, ["KEY=value"]);
-        let empty: Config = toml::from_str("[harnesses.omp]\nenv = {}").unwrap();
+            toml::from_str("[harnesses.fixture]\nargs = []\nenv = { KEY = 'value' }\n").unwrap();
+        let fixture = cleared.harnesses.policy("fixture").unwrap();
+        assert!(fixture.arguments.is_empty());
+        assert_eq!(fixture.environment, ["KEY=value"]);
+        let empty: Config = toml::from_str("[harnesses.fixture]\nenv = {}").unwrap();
         assert!(
             empty
                 .harnesses
-                .policy("omp")
+                .policy("fixture")
                 .unwrap()
                 .environment
                 .is_empty()
@@ -313,7 +313,7 @@ mod tests {
             r#"env = { KEY = "a\u0000b" }"#,
             r#"args = ["a\u0000b"]"#,
         ] {
-            let source = format!("[harnesses.omp]\n{field}");
+            let source = format!("[harnesses.fixture]\n{field}");
             assert!(toml::from_str::<Config>(&source).is_err(), "{source}");
             std::fs::write(file.path(), source).unwrap();
             assert!(Config::load(Some(file.path().into())).is_err(), "{field}");

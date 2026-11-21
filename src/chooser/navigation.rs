@@ -214,7 +214,7 @@ pub(crate) fn open_project(
         return Ok(TerminalRef::new(server, id));
     }
     let mut entry = entry.clone();
-    crate::agents::providers::recover_metadata(&mut entry)?;
+    crate::agents::harness::recover_metadata(&mut entry)?;
     let cwd = entry.cwd;
     ensure!(
         !cwd.is_empty()

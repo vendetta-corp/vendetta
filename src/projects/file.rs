@@ -302,9 +302,9 @@ fn resumable_provider(what: &str, name: Option<&str>) -> Result<vendetta_protoco
         None => crate::agents::harnesses::default_provider(),
     };
     ensure!(
-        crate::agents::providers::capabilities(&provider).transcripts,
+        crate::agents::harness::capabilities(&provider).transcripts,
         "{what}: {provider} cannot be declared; use one Vendetta resumes: {}",
-        crate::agents::providers::registry::launchable()
+        crate::agents::harness::registry::launchable()
             .filter(|harness| harness.capabilities.transcripts)
             .map(|harness| harness.id().as_str())
             .collect::<Vec<_>>()
@@ -499,7 +499,7 @@ pub(super) fn check(
                     "{what}: choose new or reuse, not both"
                 );
                 let provider = match schedule.provider.as_deref() {
-                    Some(name) => crate::agents::providers::registry::get(name)
+                    Some(name) => crate::agents::harness::registry::get(name)
                         .filter(|harness| harness.capabilities.launchable)
                         .map(|harness| harness.id().clone())
                         .with_context(|| format!("{what}: unsupported provider {name:?}"))?,
@@ -1082,7 +1082,7 @@ impl Declared {
     /// The agent as its binding last recorded it, without its brief, and its
     /// project: what resumes it while its file is gone or invalid.
     pub(super) fn recorded(&self) -> Option<(Agent, String)> {
-        let provider = crate::agents::providers::registry::get(&self.provider)?
+        let provider = crate::agents::harness::registry::get(&self.provider)?
             .id()
             .clone();
         let project = self
@@ -1912,21 +1912,21 @@ mod tests {
             r#"
 [agents.lead]
 name = "Lead"
-provider = "omp"
+provider = "fixture"
 brief = "Lead it"
 [agents.backend]
-provider = "omp"
+provider = "fixture"
 manager = "lead"
 cwd = "backend"
 [agents.db]
-provider = "omp"
+provider = "fixture"
 manager = "backend"
 [schedules.nightly]
 cron = "0 3 * * *"
 agent = "lead"
 prompt = "Review"
 [schedules.deps]
-provider = "omp"
+provider = "fixture"
 reuse = true
 prompt = "Deps"
 "#,
@@ -1946,7 +1946,7 @@ prompt = "Deps"
             .find(|s| s.id.ends_with("-nightly"))
             .unwrap();
         assert!(nightly.id.starts_with(SCHEDULE_PREFIX));
-        assert_eq!(nightly.provider, "omp");
+        assert_eq!(nightly.provider, "fixture");
         assert_eq!(nightly.tmux_session, "shop");
         assert_eq!(
             nightly.source.as_ref().unwrap().agent.as_deref(),

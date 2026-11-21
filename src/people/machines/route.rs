@@ -1112,7 +1112,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         link.providers()
             .iter()
             .find(|id| {
-                crate::agents::providers::registry::get(id.as_str()).is_some_and(|harness| {
+                crate::agents::harness::registry::get(id.as_str()).is_some_and(|harness| {
                     harness
                         .declaration
                         .has(vendetta_protocol::Capability::Machines)
@@ -1330,7 +1330,7 @@ mod tests {
             .to_string();
         assert!(error.starts_with("Documents cannot reach an agent in a project machine yet"));
         assert!(refuse_in_machine(&json!({"placement": "terminal"})).is_err());
-        assert!(refuse_in_machine(&json!({"session_profile": {"provider": "omp"}})).is_err());
+        assert!(refuse_in_machine(&json!({"session_profile": {"provider": "fixture"}})).is_err());
     }
     use super::*;
 
