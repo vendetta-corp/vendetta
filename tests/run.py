@@ -13,7 +13,10 @@ average as it ended. It prints a summary, slowest first, and appends each timing
 check leaves running, and before and after the run, fixture tmux servers whose /tmp/vendetta-*
 folder is gone (tests/fixtures/reaper.py).
 
-`--changed` counts committed, staged, unstaged, and untracked changes. A test with no
+`--changed` counts committed, staged, unstaged, and untracked changes. A map entry with
+`impact = true` (the web e2e) runs only the specs whose recorded coverage the change touches
+(web/scripts/impact.ts, from web/e2e/impact.jsonl), or none, or all of them when the map cannot
+tell; `--all` runs all. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
 by one and each test as soon as its own are built, several at once (`--jobs`, default
 VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
@@ -24,6 +27,7 @@ failures and exits nonzero if any failed.
 
 import argparse
 import ast
+import json
 import os
 import re
 import shlex
@@ -164,6 +168,33 @@ def select(paths, config):
             pending.extend((user, origin) for user in importers(path, tests) - seen)
     order = [entry['run'] for entry in tests]
     return sorted(chosen.values(), key=lambda chosen: order.index(chosen[0]['run']))
+
+
+def narrow(entry, base, paths, others):
+    """The web e2e entry cut to the specs the change needs (web/scripts/impact.ts), or None for none.
+    Specs another selected entry runs (diff.spec.ts) are left to it. Its runs record coverage
+    (E2E_IMPACT=1 in the map), which keeps the entries of the specs they ran up to date."""
+    web = ROOT / 'web'
+    if not (web / 'node_modules/rolldown').exists():
+        subprocess.run(['bun', 'install', '--frozen-lockfile'], cwd=web, check=True, capture_output=True)
+    argv = ['bun', 'scripts/impact.ts', 'select', base, '-', *paths]
+    done = subprocess.run(argv, cwd=web, capture_output=True, text=True)
+    if done.returncode:
+        sys.stderr.write(done.stderr)
+        return {**entry, 'impact': f'the impact selection failed ({done.stderr.strip().splitlines()[-1:] or "?"}): every spec'}
+    chosen = json.loads(done.stdout)
+    if chosen['full']:
+        return {**entry, 'impact': f'every spec: {chosen["full"]}'}
+    taken = {word for other in others for word in shlex.split(other['run']) if word.endswith('.spec.ts')}
+    specs = [spec for spec in chosen['specs'] if spec not in taken]
+    if not specs:
+        return None
+    minutes = chosen['seconds'] / 60
+    # Each shard starts its own mock and dev server: a few specs need one or two.
+    shards = min(4, max(1, -(-chosen['seconds'] // 120)))
+    return {**entry, 'run': entry['run'].replace('E2E_IMPACT=1 bun run e2e', f'E2E_IMPACT=1 E2E_SHARDS={shards} bun run e2e {" ".join(specs)}'),
+            'impact': f'{len(specs)} of the specs ({chosen["tests"]} tests, about {minutes:.1f} min of test time): '
+                      + '; '.join(f'{spec[4:-8]} ({chosen["why"][spec][0]})' for spec in specs[:4]) + (' …' if len(specs) > 4 else '')}
 
 
 def first_line(entry):
@@ -318,6 +349,10 @@ def check(config):
     for helper in config['helpers']['files']:
         if not (ROOT / helper).exists():
             problems.append(f'helper {helper} does not exist')
+    # A spec's tests are recorded for the impact map only through helpers.ts's `test`.
+    for spec in sorted((ROOT / 'web/e2e').glob('*.spec.ts')):
+        if re.search(r'import \{[^}]*\btest\b[^}]*\} from "@playwright/test"', spec.read_text()):
+            problems.append(f'web/e2e/{spec.name}: take `test` from ./helpers, not @playwright/test, so the impact map records it')
     for problem in problems:
         print(problem)
     return 1 if problems else 0
@@ -348,6 +383,17 @@ def main():
                     if entry['paths'] or set(test_files(entry)) & set(paths)]
         chosen = {entry['run'] for entry, _ in selected}
         selected = [(entry, why) for entry, why in selected if entry.get('within') not in chosen]
+        base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
+        narrowed = []
+        for entry, why in selected:
+            if entry.get('impact'):
+                entry = narrow(entry, base, [] if args.changed else list(args.paths),
+                               [other for other, _ in selected if other is not entry])
+                if entry is None:
+                    print('The web e2e: no spec runs what changed (web/e2e/impact.jsonl).')
+                    continue
+            narrowed.append((entry, why))
+        selected = narrowed
     befores = []
     for entry, _ in selected:
         for name in entry.get('before', []):
@@ -373,6 +419,8 @@ def main():
                 print('      exclusive: runs alone')
             if entry.get('note'):
                 print(f'      note: {entry["note"]}')
+            if isinstance(entry.get('impact'), str):
+                print(f'      runs: {entry["impact"]}')
             print(f'      for: {", ".join(sorted(set(why))[:3])}{" …" if len(set(why)) > 3 else ""}')
         return 0
     failed = []
