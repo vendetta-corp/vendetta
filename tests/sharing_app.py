@@ -99,7 +99,7 @@ def main():
     configs['georgi'].write_text(owned_worker.tmux_table(tmux) + proxy_table + f'''
 [machines]
 runtime = "{runtime}"
-image = "vendetta-test-machine"
+image = "{prefix}machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
