@@ -277,15 +277,19 @@ def project_file_checks(owner, runtime, container, clone, name):
     assert '"Shop Company" is ignored' in found.get('note', ''), found
     assert states() == {'lead': 'untrusted', 'helper': 'untrusted'}, found
     assert 'LEAD BRIEF' not in json.dumps(found), found
-    time.sleep(3)
-    assert not declared('lead') and not declared('helper'), 'an untrusted file started agents'
-    print('PASS the host reads a container project\'s vendetta.toml through its machine; untrusted, it runs nothing')
+    # Nothing it declares starts for 3 s, while the agent to adopt starts.
+    untrusted = time.monotonic()
 
     # An agent already doing the lead's work is adopted before trusting:
     # trusting then starts none beside it.
     owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(clone)}, timeout=240)
     manual = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle' and a.get('session_id')),
                                None), 'the agent to adopt', timeout=120)
+    time.sleep(max(0, untrusted + 3 - time.monotonic()))
+    assert not declared('lead') and not declared('helper') and len(machine_agents(owner)) == 1 \
+        and states() == {'lead': 'untrusted', 'helper': 'untrusted'}, \
+        f'an untrusted file started agents: {states()} {machine_agents(owner)}'
+    print('PASS the host reads a container project\'s vendetta.toml through its machine; untrusted, it runs nothing')
     adopted = owner.call('adopt_declared', {'folder': folder, 'id': 'lead', 'agent': manual['conversation_key'],
                                             'hash': found['hash']})
     assert adopted['conversation_key'] == manual['conversation_key'], adopted
@@ -339,12 +343,9 @@ def project_file_checks(owner, runtime, container, clone, name):
     # The owner's stop pauses it; start_declared starts it again.
     owner.call('close_agent', {'id': again['id']}, timeout=120)
     wait(lambda: states().get('helper') == 'paused', lambda: f'the helper paused: {ours()}', timeout=60)
-    # Restarts are a second apart here (VENDETTA_TEST_FAST_RESTARTS): three of them.
-    time.sleep(3)
-    assert not declared('helper'), 'a paused declared agent was started again'
-    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
-    wait(lambda: states().get('helper') == 'running' and declared('helper'), 'the helper started again', timeout=180)
-    print('PASS the owner\'s stop pauses a machine\'s declared agent, and start_declared resumes it')
+    # Restarts are a second apart here (VENDETTA_TEST_FAST_RESTARTS): none in three of them,
+    # while the lead's schedule runs.
+    paused = time.monotonic()
 
     schedules = {r['schedule']['source']['id']: r['schedule'] for r in owner.call('list_schedules')['schedules']
                  if (r['schedule'].get('source') or {}).get('folder') == folder}
@@ -358,6 +359,13 @@ def project_file_checks(owner, runtime, container, clone, name):
                  f'{owner.call("read_agent_history", {"id": declared("lead")["id"]})["messages"][-3:]}',
          timeout=120)
     print('PASS a file schedule for a declared agent prompts it in the machine')
+
+    time.sleep(max(0, paused + 3 - time.monotonic()))
+    assert not declared('helper') and states().get('helper') == 'paused', \
+        f'a paused declared agent was started again: {ours()}'
+    owner.call('start_declared', {'folder': folder, 'id': 'helper'})
+    wait(lambda: states().get('helper') == 'running' and declared('helper'), 'the helper started again', timeout=180)
+    print('PASS the owner\'s stop pauses a machine\'s declared agent, and start_declared resumes it')
 
     def reused():
         return [a for a in machine_agents(owner) if not a.get('declared')]
