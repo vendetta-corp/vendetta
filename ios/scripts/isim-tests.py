@@ -9,7 +9,7 @@ device data, ISIM_TEST_JOBS (default 6) at a time, the longest by their last run
 ends with a summary. A test starts only while the machine has ISIM_TEST_MIN_FREE (default 8G)
 of memory available, or when it would run alone.
 
-  isim-tests.py APP_DIR [--skip CLASS ...] [SELECTOR ...]
+  isim-tests.py APP_DIR [--skip CLASS ...] [--build-only | --no-build] [SELECTOR ...]
 
 APP_DIR is a shimmed copy of ios/ (isim_shim.py). A SELECTOR is VendettaTests/Class or
 VendettaTests/Class/testName; with none, every test in App/Tests runs. --skip leaves a class
@@ -155,6 +155,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("app_dir")
     parser.add_argument("--skip", action="append", default=[], help="a test class to leave out")
+    parser.add_argument("--build-only", action="store_true", help="build, run nothing")
+    parser.add_argument("--no-build", action="store_true", help="run what isim-build.sh built")
     parser.add_argument("selectors", nargs="*")
     a = parser.parse_args()
     app_dir = os.path.abspath(a.app_dir)
@@ -181,12 +183,18 @@ def main():
     skipped = [t for t in chosen if t.split("/")[0] in a.skip]
     chosen = [t for t in chosen if t not in skipped]
 
-    print(f"isim-tests: building {BUNDLE}", flush=True)
-    built = build(app_dir, env)
-    if not built:
-        print("isim-tests: the build FAILED")
-        return 1
-    host, bundle = built
+    if a.no_build:
+        host = os.path.join(app_dir, "build", "Vendetta.app")
+        bundle = os.path.join(host, "PlugIns", f"{BUNDLE}.xctest")
+    else:
+        print(f"isim-tests: building {BUNDLE}", flush=True)
+        built = build(app_dir, env)
+        if not built:
+            print("isim-tests: the build FAILED")
+            return 1
+        host, bundle = built
+    if a.build_only:
+        return 0
     timeout = float(os.environ.get("ISIM_TEST_TIMEOUT", "600"))
     try:
         with open(times_file) as f:
