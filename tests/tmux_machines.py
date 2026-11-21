@@ -53,6 +53,8 @@ def main():
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxt-'))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir))
+    # A linked machine is read again every 5 s when nothing changed; here every second.
+    env['VENDETTA_TEST_LINK_REFRESH_MS'] = '1000'
     tmux_socket = runtime_dir / 'tmux.sock'
     repo = scratch / name
     relay_socket = runtime_dir / 'relay.sock'
@@ -353,12 +355,13 @@ listen = "{relay_socket}"
             waited(lambda: not any(e['conversation_key'] == agent['conversation_key']
                                    for e in owner.call('list_history')['entries']), 'the conversation to be deleted')
             shown(lambda s: 'Activity history  0/0' in s, 'the deleted conversation gone from the chooser')
-            # A running machine's history is the machine's own: deleted there, it never comes back.
-            deadline = time.monotonic() + 15
+            # A running machine's history is the machine's own: deleted there, it never comes back
+            # in three rereads.
+            deadline = time.monotonic() + 4
             while time.monotonic() < deadline:
                 assert not any(e['conversation_key'] == agent['conversation_key']
                                for e in owner.call('list_history')['entries']), 'the machine listed it again'
-                time.sleep(1)
+                time.sleep(.25)
             print('PASS x deletes the machine conversation through the worker\'s plan, inside its machine')
     finally:
         model.terminate()
