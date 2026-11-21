@@ -44,6 +44,9 @@ const SOCKET: &str = "claude.sock";
 const RESYNC: Duration = Duration::from_secs(10);
 /// The refresh-ahead check.
 const CHECK: Duration = Duration::from_secs(30);
+/// How often the targets' counts and states go to the worker, when they changed;
+/// `VENDETTA_TEST_PROXY_REPORT_MS` in a test.
+const REPORT: Duration = Duration::from_secs(2);
 /// A target used within this long keeps the login refreshed ahead.
 const IN_USE: u64 = 2 * 3600 * 1000;
 const ACTIVE: u64 = 2 * 60 * 1000;
@@ -402,7 +405,8 @@ fn run() -> Result<()> {
     let mut reported = String::new();
     let mut saved = String::new();
     // The first report goes at once, and again whenever the targets change.
-    let mut report_at = Instant::now() - Duration::from_secs(2);
+    let report_every = vendetta_claude_proxy::timer("PROXY_REPORT", REPORT);
+    let mut report_at = Instant::now() - report_every;
     while !terminating() {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
@@ -478,7 +482,7 @@ fn run() -> Result<()> {
                 }
             }
             if targets.keys().ne(wanted.keys()) {
-                report_at = Instant::now() - Duration::from_secs(2);
+                report_at = Instant::now() - report_every;
             }
             for (id, target) in wanted {
                 match targets.entry(id) {
@@ -509,7 +513,7 @@ fn run() -> Result<()> {
                 &bridge,
             );
             if live.share.error != before {
-                report_at = Instant::now() - Duration::from_secs(2);
+                report_at = Instant::now() - report_every;
             }
         }
         if checked.elapsed() >= CHECK {
@@ -522,7 +526,7 @@ fn run() -> Result<()> {
                 login.refresh_ahead();
             }
         }
-        if report_at.elapsed() >= Duration::from_secs(2) {
+        if report_at.elapsed() >= report_every {
             report_at = Instant::now();
             let value = report(&targets, &login);
             let text = value.to_string();

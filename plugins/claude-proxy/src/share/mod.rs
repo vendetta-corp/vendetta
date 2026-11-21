@@ -123,6 +123,8 @@ pub struct Sharing {
     reader: Reader,
     inventory: Arc<RwLock<Inventory>>,
     read_at: Option<Instant>,
+    /// [`REREAD`]; `VENDETTA_TEST_SHARE_REREAD_MS` in a test.
+    reread: Duration,
     reported: String,
     slots: Arc<Slots>,
     cwd: PathBuf,
@@ -136,6 +138,7 @@ impl Sharing {
             reader: Reader::default(),
             inventory: Arc::default(),
             read_at: None,
+            reread: crate::timer("SHARE_REREAD", REREAD),
             reported: String::new(),
             slots: Slots::new(LIMITS),
             cwd: state.join("claude-proxy/mcp"),
@@ -145,7 +148,7 @@ impl Sharing {
     /// Reads the admin's skills and servers again when due; returns the
     /// report for the worker when what it shows changed.
     pub fn refresh(&mut self) -> Option<Value> {
-        if self.read_at.is_some_and(|at| at.elapsed() < REREAD) {
+        if self.read_at.is_some_and(|at| at.elapsed() < self.reread) {
             return None;
         }
         self.read_at = Some(Instant::now());
