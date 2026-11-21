@@ -263,8 +263,10 @@ def main():
 
             # The team runs, its member beneath its manager, each with the badge.
             key('Enter')
-            wait_for(lambda: any('[Manager] Lead' in row.split('││')[0] and '└' in row
-                                 for row in screen().splitlines()),
+            # Both running: the member may start a moment after its manager.
+            wait_for(lambda: all(any(name in row.split('││')[0] and '└' in row
+                                     for row in screen().splitlines())
+                                 for name in ('[Manager] Lead', 'Helper')),
                      'the running team was not listed', timeout=30)
             rows = [row.split('││')[0] for row in screen().splitlines()]
             lead = next(row for row in rows if '[Manager] Lead' in row and '└' in row)
