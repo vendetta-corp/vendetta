@@ -162,7 +162,7 @@ def main():
 [machines]
 runtime = "{runtime}"
 {f'runtime_path = "{runtime_path}"' if runtime_path else ''}
-image = "vendetta-test-machine"
+image = "{prefix}machine"
 registry = ""
 prefix = "{prefix}"
 memory = "1g"
