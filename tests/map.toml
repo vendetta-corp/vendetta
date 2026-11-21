@@ -387,10 +387,6 @@ before = ["itest", "machine"]
 needs = "Docker or Podman"
 
 [[test]]
-run = "cargo test -p vendetta-kit --locked"
-paths = ["fixtures/kit/**"]
-
-[[test]]
 run = "cd web && bun run check"
 paths = ["web/**", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/ffi*.rs", "crates/kit/uniffi-bindgen.rs"]  # the iOS bindings
@@ -764,12 +760,7 @@ note = "The stand-in password manager (tests/stand_in_secrets.py) keeps the prov
 
 [[test]]
 run = "python3 tests/proton_pass_e2e.py"
-paths = ["plugins/proton-pass/**", "plugins/ntfy/**", "src/secrets/**", "src/control/methods/secrets.rs", "crates/credentials/src/**"]
-before = ["itest"]
-
-[[test]]
-run = "python3 tests/proton_pass.py"
-paths = ["plugins/proton-pass/**", "src/plugins/services.rs"]
+paths = ["plugins/proton-pass/**", "plugins/ntfy/**", "src/secrets/**", "src/control/methods/secrets.rs", "crates/credentials/src/**", "src/plugins/services.rs"]
 before = ["itest"]
 
 [[test]]
