@@ -558,6 +558,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     }
     let directory = history::directory();
     crate::agents::harness_link::forbid_calls_on_this_thread();
+    // `vendetta notify stop` is answered at once, not at the loop's next tick.
+    let mut stopping = crate::worker::file_wake::Wake::named("stop.json");
+    let state_dir = std::collections::HashSet::from([paths.dir.clone()]);
+    stopping.watch(&state_dir);
     let heartbeat =
         vendetta_protocol::Heartbeat::new("Notification worker", Duration::from_secs(120));
     loop {
@@ -719,11 +723,13 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             paths.save("status.json", &state)?;
             drop(launch.take());
         }
-        thread::sleep(if awaiting.held.is_empty() {
+        let poll = if awaiting.held.is_empty() {
             POLL
         } else {
             SHOWN_POLL
-        });
+        };
+        stopping.watch(&state_dir);
+        stopping.sleep(Instant::now(), Instant::now() + poll);
     }
     drop(dispatcher);
     drop(supervisor);

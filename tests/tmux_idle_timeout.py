@@ -31,6 +31,10 @@ from fixtures import openai_model, omp_extension  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = 'lifecycle_smoke::telegram_owned_idle_timeout_smoke'
+# The router's inactivity timeout here, and how much longer than it a check that an
+# agent outlives it waits: past the first tick that could start its observation.
+IDLE_TIMEOUT = 2
+IDLE_MARGIN = 1
 
 
 def main():
@@ -208,7 +212,10 @@ def main():
                 transcripts = {p: p.read_bytes() for p in (root / 'sessions').rglob('*.jsonl')}
                 smoke_env = {**env, 'VENDETTA_LIFECYCLE_SOCKET': socket,
                              'VENDETTA_LIFECYCLE_API': f'http://127.0.0.1:{servers[1].server_port}',
-                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token'}
+                             'VENDETTA_LIFECYCLE_TRANSCRIPTION_TOKEN': 'owned-unused-token',
+                             'VENDETTA_IDLE_SMOKE_TIMEOUT_SECS': str(IDLE_TIMEOUT),
+                             # The album arrives in one getUpdates response: nothing can split it.
+                             'VENDETTA_TEST_ALBUM_QUIET_MS': '300'}
                 def start():
                     # The test is the messaging plugin of an owned worker on this tmux socket.
                     (root / 'status.json').unlink(missing_ok=True)
@@ -224,10 +231,19 @@ def main():
                     path = root / 'status.json'
                     data = json.loads(path.read_text()) if path.exists() else {}
                     return data if data.get('router_pid') == smoke.pid else {}
+                checkpoint = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
+
+                def outlive_timeout():
+                    """Wait for a router tick a whole timeout and margin from now; an agent the
+                    timeout spares is still running then, with no stop asked for it."""
+                    target = (time.time() + IDLE_TIMEOUT + IDLE_MARGIN) * 1000
+                    wait_for(lambda: status().get('tick_ms', 0) >= target, 'Router stopped ticking')
+                    return not json.loads(checkpoint.read_text()).get('idle_stops')
+
                 state = wait_for(lambda: s if len((s := status()).get('topics', [])) == 1 else None, 'Topic was not bound')
                 topic = state['topics'][0]
                 thread_id = int(topic['destination']['thread'])
-                time.sleep(5)
+                assert outlive_timeout(), 'Disabled timeout asked to stop agent'
                 assert Path(f'/proc/{old_pid}').exists(), 'Disabled timeout killed agent'
                 assert status()['agents'][0]['pid'] == old_pid
                 print('PASS disabled timeout preserves actual managed process beyond configured interval')
@@ -239,14 +255,14 @@ def main():
                 with lock:
                     updates.append(inject(1, 'OWNED_HOLD_RUNNING'))
                 wait_for(lambda: len(requests) == 2, 'Running prompt not submitted')
-                time.sleep(5)
+                assert outlive_timeout(), 'Running process was asked to stop'
                 assert Path(f'/proc/{old_pid}').exists(), 'Running process was reclaimed'
                 assert any(a['state'] == 'running' for a in status()['agents'])
                 (root / 'expect-pending-delivery').touch()
                 release.set()
                 wait_for(lambda: any(a['state'] in ('idle', 'input') for a in status()['agents']), 'Held turn did not complete')
                 wait_for(lambda: any(t['pending'] for t in status()['topics']), 'Uncertain reply was not checkpointed')
-                time.sleep(5)
+                assert outlive_timeout(), 'Pending delivery did not keep its agent from a stop'
                 assert Path(f'/proc/{old_pid}').exists(), 'Pending delivery did not protect its own agent'
                 pause_call_start = len(calls)
                 paused_name = status()['topics'][0]['name']
@@ -256,8 +272,8 @@ def main():
                 assert client.poll() is None, 'Idle reclamation detached an ordinary project client'
                 assert subprocess.check_output(tmux + ['display-message', '-p', '-c',
                     os.ttyname(client_slave), '#{session_name}'], env=env, text=True).strip() == 'owned-project'
-                assert time.monotonic() - completed_at >= 2.5, 'Working-to-idle did not reset full grace'
-                checkpoint = root / 'state/vendetta/notifications/messaging-telegram-123-42.json'
+                # The full timeout runs from the expiry; an earlier start would stop it at once.
+                assert time.monotonic() - completed_at >= IDLE_TIMEOUT * 0.9, 'Working-to-idle did not reset full grace'
                 wait_for(lambda: json.loads(checkpoint.read_text())['topics'][0]['closed'],
                          'Silent timeout did not archive its local binding')
                 wait_for(lambda: any(h['session_id'] == saved_id and h['exited']
@@ -321,7 +337,9 @@ def main():
                 for request, marker in zip(requests[3:], ['OWNED_RESUME_FIRST', 'OWNED_RESUME_SECOND']):
                     last = next(m for m in reversed(request['messages']) if m['role'] == 'user')
                     assert marker in json.dumps(last), last
-                time.sleep(1)
+                # A replayed duplicate would be submitted before the last reply goes out.
+                wait_for(lambda: any(m == 'sendMessage' and 'OWNED_REPLY_5' in p.get('text', '') for m, p in calls),
+                         'Last resumed reply not delivered')
                 assert len(requests) == 5, 'Duplicate transport update replayed prompt'
                 assert not any(m in ('deleteForumTopic', 'closeForumTopic', 'reopenForumTopic') for m, _ in calls)
                 print('PASS restart provenance, single exact native resume, ordered concurrent prompts, duplicate suppression, stable topic/project tabs')
