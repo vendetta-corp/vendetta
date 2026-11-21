@@ -236,7 +236,9 @@ def main():
                          'VENDETTA_RESUME_SMOKE_SESSION_IDS': json.dumps(identities),
                          'VENDETTA_RESUME_SMOKE_TARGET_SESSION_ID': identities[0],
                          'VENDETTA_RESUME_SMOKE_REBOOT': '1',
-                         'VENDETTA_MASTER_START_SMOKE': '1'}
+                         'VENDETTA_MASTER_START_SMOKE': '1',
+                         # Progress edits a running turn at most every 2 s in the product.
+                         'VENDETTA_TEST_PROGRESS_EDIT_MS': '200'}
             # The worker starts the Master from its own [master.start].
             owned = root.resolve()
             (root / 'config/vendetta').mkdir(parents=True, exist_ok=True)

@@ -341,7 +341,7 @@ impl Router {
         }
         live.sent = Some(checksum);
         live.shown = live.text.len();
-        live.next_edit = Some(Instant::now() + Duration::from_secs(2));
+        live.next_edit = Some(Instant::now() + crate::timer("PROGRESS_EDIT", PROGRESS_EDIT));
         live.retry_at = None;
         if live.failures > 0 {
             live.failures = 0;
@@ -758,6 +758,9 @@ impl Router {
 /// The first wait after a failed progress delivery; it doubles up to the cap.
 const PROGRESS_RETRY: Duration = Duration::from_secs(2);
 const PROGRESS_RETRY_MAX: Duration = Duration::from_secs(300);
+/// The least time between edits of a running turn's progress; `VENDETTA_TEST_PROGRESS_EDIT_MS`
+/// in a test.
+const PROGRESS_EDIT: Duration = Duration::from_secs(2);
 
 /// Whether the platform refused the request (with its retry delay, if any),
 /// and whether the message to edit is gone. Anything else may have landed.

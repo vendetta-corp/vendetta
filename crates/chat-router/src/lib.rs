@@ -19,3 +19,12 @@ pub mod spoken;
 pub mod testing;
 mod transport;
 pub use transport::*;
+
+/// A product timer, changed for an owned test by `VENDETTA_TEST_<NAME>_MS`, which only
+/// tests set; `real` otherwise.
+pub(crate) fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
+    std::env::var(format!("VENDETTA_TEST_{name}_MS"))
+        .ok()
+        .and_then(|millis| millis.parse::<u64>().ok())
+        .map_or(real, std::time::Duration::from_millis)
+}
