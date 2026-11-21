@@ -194,7 +194,7 @@ vendetta secret audit         # what was read, asked, and decided
 - **Status:** integrations write small status records to `~/.local/state/vendetta`.
   A record counts only while its process is alive with the same provider and start
   time, so a reused PID never inherits stale state. Native bridges' sockets live there
-  too, so the worker refuses to start when `XDG_STATE_HOME` is too long for a Unix
+  too, so the worker warns at start when `XDG_STATE_HOME` is too long for a Unix
   socket path, and says how long it may be. A helper that cannot run logs why to
   `native-failures.log` there, and the worker repeats each line in its own log.
 - **Transcript status:** a harness whose agents' status is their transcript, as Codex's,
