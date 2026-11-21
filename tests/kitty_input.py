@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Check preview input through Kitty's key encoder, tmux, and a real popup."""
+"""Check preview input through Kitty's key encoder, tmux, and a real popup.
+
+Without --to it starts its own hidden Kitty (as tests/kitty_host.py does), loading only
+integrations/kitty.conf, with TMUX and KITTY_* unset: no window on the desktop, and nothing
+of the owner's Kitty."""
 import argparse
 import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import tempfile
 import time
 
 import owned_worker
+from fixtures import build
+from kitty_host import Kitty
 
 BOOT = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--to', required=True, help='Socket address of a running Kitty instance')
+parser.add_argument('--to', help='Socket address of a running Kitty instance; an owned hidden one if omitted')
 parser.add_argument('--socket', help='Use a live tmux server without changing its settings')
-parser.add_argument('--binary', type=Path, default=Path.home() / '.local/bin/vendetta')
+parser.add_argument('--binary', type=Path, default=build.BIN / 'vendetta')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 name = f'codex-tui-kitty-input-{os.getpid()}'
@@ -24,6 +31,11 @@ prefix = ['tmux', '-S', args.socket] if args.socket else ['tmux', '-L', name]
 env = dict(os.environ)
 env.pop('TMUX', None)
 env.pop('TMUX_PANE', None)
+owned_kitty = None
+if args.to is None:
+    kitty_env = {key: value for key, value in env.items() if not key.startswith('KITTY_')}
+    owned_kitty = Kitty(Path(tempfile.mkdtemp(prefix='vki-')), kitty_env, config=root / 'integrations/kitty.conf')
+    args.to = f'unix:{owned_kitty.socket}'
 
 
 def tmux(*command):
@@ -58,7 +70,8 @@ before = active_windows()
 window = popup = client = worker = None
 owned = False
 other_session = None
-with tempfile.TemporaryDirectory(prefix='vendetta-kitty-input-') as temporary:
+# Short: native helpers bind sockets under its state folder.
+with tempfile.TemporaryDirectory(prefix='vki-') as temporary:
     temp = Path(temporary)
     try:
         fixture = temp / 'raw.py'
@@ -271,4 +284,8 @@ min_width = 60
         if not args.socket:
             subprocess.run([*prefix, 'kill-server'], env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        assert before == active_windows(), 'Test changed the selected Kitty tab/window'
+        after = active_windows()
+        if owned_kitty:
+            owned_kitty.close()
+            shutil.rmtree(Path(owned_kitty.socket).parent, ignore_errors=True)
+        assert before == after, 'Test changed the selected Kitty tab/window'

@@ -579,11 +579,11 @@ needs = "a Wayland or X11 display, not a lit monitor"
 exclusive = "desktop"  # the real display
 
 [[test]]
-run = "python3 tests/kitty_input.py --to unix:/path/to/kitty.sock"
+run = "python3 tests/kitty_input.py"
 paths = ["integrations/kitty.conf", "integrations/tmux-master.conf", "apps/tui/src/keys.rs", "apps/tui/src/preview.rs"]
 before = ["itest"]
-needs = "an owned hidden Kitty loading only `integrations/kitty.conf`, launched with `TMUX` and `KITTY_*` unset"
-note = "Add `--socket` for the live tmux server."
+needs = "Kitty and a Wayland or X11 display; it starts its own hidden Kitty"
+note = "Add `--socket` for the live tmux server, `--to` for a running Kitty."
 exclusive = "desktop"  # an owned Kitty on the real display
 
 [[test]]
