@@ -161,10 +161,12 @@ if [ "${1:-}" = --isim ]; then
   # The shim rewrites what it patches each time: shimmed into a copy of its own, only what
   # changed reaches the app's folder, so isim's build skips the modules whose sources did not.
   ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-shim" || fail "isim shim"
+  # The app counts what each test runs, for choosing tests by what a change touches (isim-impact.py).
+  python3 "$ios/scripts/isim-coverage-shim.py" "$out/isim-shim" || fail "isim shim"
   rsync -r --links --perms --checksum --delete --exclude /build --exclude /.build "$out/isim-shim/" "$out/isim-app/" \
     || fail "isim shim"
   # One test per process, each capped at 8 GB, several at once: isim keeps every AppModel's memory until its process ends.
-  python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
+  ISIM_COVERAGE=1 python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
     || fail "isim tests"
 fi
 

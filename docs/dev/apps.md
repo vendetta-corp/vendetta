@@ -80,7 +80,12 @@ links the app, the extensions, and the test bundle; `--isim` then runs VendettaT
 (`ISIM_TEST_JOBS`), the longest by their last run first; `--isim VendettaTests/Class/testName`
 runs only that. Both builds are incremental: the arm64 one keeps an object a source under
 `target/ios-linux/obj`, and isim's runs through `scripts/isim-incremental.py`, which gives isim's
-build swiftc's incremental driver. It needs, on this machine:
+build swiftc's incremental driver. `tests/run.py --changed` runs only the VendettaTests that ran
+what changed, or the build alone: isim's build of the app counts what runs
+(`scripts/isim-coverage.c`) and each passing test's functions are recorded by the lines of the
+source they ran (`scripts/isim-impact.py`, kept in the shared git folder's `vendetta-isim-impact`
+for every worktree). A change to anything else the tests depend on (VendettaKit, the kit, the
+project, test helpers outside a test function) runs them all. It needs, on this machine:
 - `~/.local/share/vendetta-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
   and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
   (`XCODE_PIECES` names another). Never commit them.
