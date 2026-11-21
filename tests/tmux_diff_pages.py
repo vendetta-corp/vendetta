@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
         wait_for(lambda: 'Retry the run' in screen() and 'many/' in screen(),
                  'the change did not draw its commits and tree')
         show('change-top')
-        views = 'Views' in screen()
+        assert 'Views' in screen(), 'the change did not draw its views\n' + screen()
         # ] goes from file to file; the lockfile starts folded, app.rs shows its lines.
         for _ in range(60):
             if 'Cargo.lock' in selected():
@@ -320,77 +320,74 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
         assert 'M send' not in screen(), 'the sent marks left the page'
         print('PASS M sends the marks with a message; the agent gets the block the apps send')
 
-        # The change's views, when the plugin has them: Commits and one commit,
+        # The change's views: Commits and one commit,
         # Uncommitted, and a file past the first diffs loading as it opens.
-        if views:
-            key('Home')
-            for _ in range(60):
-                if 'many/f44.txt' in selected():
-                    break
-                key(']')
-            assert 'many/f44.txt' in selected(), screen()
-            # Past the first diffs, a file's lines load once it is in view.
-            wait_for(lambda: 'many line 44' in screen(), 'a lazy file did not load in view')
-            show('lazy-file')
-            held = control.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
-            lazy = next(node for node in held['nodes'].values()
-                        if node['kind'] == 'diff_file' and node['path'] == 'many/f44.txt')
-            assert lazy.get('lazy'), 'f44 is past the first diffs, so its lines came on request'
-            key('Home')  # The first option that opens a view: Commits.
-            key('Enter')
-            wait_for(lambda: 'Retry three times' in screen() and 'Many files' in screen()
-                     and 'let tries' not in screen(), 'the Commits view did not open')
-            show('commits')
-            for _ in range(10):
-                if 'Retry three times' in selected():
-                    break
-                key('Down')
-            key('Enter')
-            wait_for(lambda: 'let tries = 3;' in screen() and 'Cargo.lock' not in screen(),
-                     'a commit did not open its own diff')
-            key('Escape')
-            key('Escape')
-            wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'Many files' not in screen(),
-                     'Esc did not come back to the change')
-            (project / 'app.rs').write_text('fn main() {\n    let tries = 4;\n    run(tries);\n}\n')
-            key('Home')
-            key('Right')  # Uncommitted.
-            key('Enter')
-            wait_for(lambda: 'let tries = 4;' in screen(), 'the Uncommitted view did not show the work tree')
-            show('uncommitted')
-            key('Escape')
-            wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'let tries = 4;' not in screen(),
-                     'Esc did not come back from Uncommitted')
-            print('PASS the views: Commits and a commit, Uncommitted, and a lazy file loading as it opens')
+        key('Home')
+        for _ in range(60):
+            if 'many/f44.txt' in selected():
+                break
+            key(']')
+        assert 'many/f44.txt' in selected(), screen()
+        # Past the first diffs, a file's lines load once it is in view.
+        wait_for(lambda: 'many line 44' in screen(), 'a lazy file did not load in view')
+        show('lazy-file')
+        held = control.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
+        lazy = next(node for node in held['nodes'].values()
+                    if node['kind'] == 'diff_file' and node['path'] == 'many/f44.txt')
+        assert lazy.get('lazy'), 'f44 is past the first diffs, so its lines came on request'
+        key('Home')  # The first option that opens a view: Commits.
+        key('Enter')
+        wait_for(lambda: 'Retry three times' in screen() and 'Many files' in screen()
+                 and 'let tries' not in screen(), 'the Commits view did not open')
+        show('commits')
+        for _ in range(10):
+            if 'Retry three times' in selected():
+                break
+            key('Down')
+        key('Enter')
+        wait_for(lambda: 'let tries = 3;' in screen() and 'Cargo.lock' not in screen(),
+                 'a commit did not open its own diff')
+        key('Escape')
+        key('Escape')
+        wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'Many files' not in screen(),
+                 'Esc did not come back to the change')
+        (project / 'app.rs').write_text('fn main() {\n    let tries = 4;\n    run(tries);\n}\n')
+        key('Home')
+        key('Right')  # Uncommitted.
+        key('Enter')
+        wait_for(lambda: 'let tries = 4;' in screen(), 'the Uncommitted view did not show the work tree')
+        show('uncommitted')
+        key('Escape')
+        wait_for(lambda: 'Views' in screen() and 'many/' in screen() and 'let tries = 4;' not in screen(),
+                 'Esc did not come back from Uncommitted')
+        print('PASS the views: Commits and a commit, Uncommitted, and a lazy file loading as it opens')
 
-            # A new commit is revision 2: the page shown, revision 1's, says so and has the
-            # revision picker, which opens from the keyboard and picks in this page's place.
-            git(project, 'commit', '-qam', 'Four tries')
-            wait_for(lambda: 'r2 is newer' in screen() and 'Revision  Revision 1 ▾' in screen(),
-                     'revision 2 did not reach the change and its picker')
-            show('revision-picker-closed')
-            key('Home')  # Commits, then down to the picker.
-            for _ in range(6):
-                if 'Revision 1 ▾' in selected():
-                    break
-                key('Down')
-            assert 'Revision  Revision 1 ▾' in selected(), screen()
-            key('Enter')
-            wait_for(lambda: 'Revision 1 ▴' in screen() and 'Revision 2 · latest' in screen(),
-                     'Enter did not open the picker')
-            assert '✓ Revision 1' in selected(), 'it opens on the revision shown\n' + screen()
-            shown = screen()
-            assert shown.index('Revision 2 · latest') < shown.index('✓ Revision 1'), 'newest first\n' + shown
-            show('revision-picker')
-            key('Up')
-            assert 'Revision 2 · latest' in selected(), screen()
-            key('Enter')
-            wait_for(lambda: 'Revision  Revision 2 · latest ▾' in screen() and 'is newer' not in screen(),
-                     'picking revision 2 did not open it')
-            show('revision-2')
-            print("PASS a new commit is revision 2; its picker opens from the keyboard and picks it in the page's place")
-        else:
-            print('SKIP the views: this diff plugin has no Commits or Uncommitted yet')
+        # A new commit is revision 2: the page shown, revision 1's, says so and has the
+        # revision picker, which opens from the keyboard and picks in this page's place.
+        git(project, 'commit', '-qam', 'Four tries')
+        wait_for(lambda: 'r2 is newer' in screen() and 'Revision  Revision 1 ▾' in screen(),
+                 'revision 2 did not reach the change and its picker')
+        show('revision-picker-closed')
+        key('Home')  # Commits, then down to the picker.
+        for _ in range(6):
+            if 'Revision 1 ▾' in selected():
+                break
+            key('Down')
+        assert 'Revision  Revision 1 ▾' in selected(), screen()
+        key('Enter')
+        wait_for(lambda: 'Revision 1 ▴' in screen() and 'Revision 2 · latest' in screen(),
+                 'Enter did not open the picker')
+        assert '✓ Revision 1' in selected(), 'it opens on the revision shown\n' + screen()
+        shown = screen()
+        assert shown.index('Revision 2 · latest') < shown.index('✓ Revision 1'), 'newest first\n' + shown
+        show('revision-picker')
+        key('Up')
+        assert 'Revision 2 · latest' in selected(), screen()
+        key('Enter')
+        wait_for(lambda: 'Revision  Revision 2 · latest ▾' in screen() and 'is newer' not in screen(),
+                 'picking revision 2 did not open it')
+        show('revision-2')
+        print("PASS a new commit is revision 2; its picker opens from the keyboard and picks it in the page's place")
 
         # Esc goes back through the pages opened, past those picked in their place, then leaves.
         key('Escape')
