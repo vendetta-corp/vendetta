@@ -14,7 +14,15 @@ mod worker;
 
 pub use secret_ref::{DEFAULT_FIELD, SecretRef, SecretSource, service_for, valid_scheme};
 
+/// How long a lookup may take; `VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS` in a test.
 const CREDENTIAL_TIMEOUT: Duration = Duration::from_secs(8);
+
+fn credential_timeout() -> Duration {
+    std::env::var("VENDETTA_TEST_CREDENTIAL_TIMEOUT_MS")
+        .ok()
+        .and_then(|millis| millis.parse().ok())
+        .map_or(CREDENTIAL_TIMEOUT, Duration::from_millis)
+}
 const MAX_CREDENTIAL: usize = 256;
 const STOP_INTERVAL: Duration = Duration::from_millis(25);
 
@@ -61,7 +69,7 @@ impl TokenSource {
     }
 
     pub fn load(&self, stop: &AtomicBool) -> Result<String> {
-        self.load_with_limits(stop, Instant::now() + CREDENTIAL_TIMEOUT, MAX_CREDENTIAL)
+        self.load_with_limits(stop, Instant::now() + credential_timeout(), MAX_CREDENTIAL)
     }
 
     pub fn load_with_limits(

@@ -24,6 +24,9 @@ const SLICE: Duration = Duration::from_millis(100);
 /// this process fail at once instead of waiting again: a plugin resolving
 /// several references while its provider is down stays within its heartbeat.
 const UNAVAILABLE_FOR: Duration = Duration::from_secs(30);
+/// How much sooner than the call's deadline the worker is asked to give up waiting for
+/// the provider.
+const ANSWER_MARGIN: Duration = Duration::from_secs(1);
 
 /// Each worker socket's `secrets_unavailable`, until when it holds.
 fn unavailable() -> &'static std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Instant>>
@@ -92,8 +95,11 @@ fn ask_worker(
         stop,
         deadline,
     )?;
+    // The worker answers within the wait asked for: asked for less than what is left,
+    // its `secrets_unavailable` arrives before this call's own deadline.
     let wait_ms = deadline
         .saturating_duration_since(Instant::now())
+        .saturating_sub(ANSWER_MARGIN)
         .as_millis()
         .min(60_000) as u64;
     let answer = connection.call(
