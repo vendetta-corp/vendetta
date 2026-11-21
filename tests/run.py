@@ -173,7 +173,7 @@ def run(command, integration, timings, exclusive=False, capture=False):
     os.close(handle)
     started = Path(name)
     marked = f'date +%s.%N > {shlex.quote(str(started))}; {command}'
-    flags = ['--integration', *(['--exclusive'] if exclusive else [])] if integration else []
+    flags = ['--integration', *([f'--exclusive={exclusive}' if isinstance(exclusive, str) else '--exclusive'] if exclusive else [])] if integration else []
     argv = [slot(), *flags, 'bash', '-c', marked]
     if not capture:
         print(f'\n$ {command}', flush=True)
@@ -314,7 +314,9 @@ def main():
                 print(f'      {line}')
             if entry.get('needs'):
                 print(f'      needs: {entry["needs"]}')
-            if entry.get('exclusive'):
+            if isinstance(entry.get('exclusive'), str):
+                print(f'      exclusive: one at a time with other {entry["exclusive"]} checks')
+            elif entry.get('exclusive'):
                 print('      exclusive: runs alone')
             if entry.get('note'):
                 print(f'      note: {entry["note"]}')
@@ -330,7 +332,7 @@ def main():
             return 1
     def one(entry):
         integration = not entry['run'].startswith('cargo ')
-        exclusive = bool(entry.get('exclusive'))
+        exclusive = entry.get('exclusive') or False
         if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
             failed.append(entry['run'])
 
