@@ -380,22 +380,22 @@ def main():
     sweep()
     order_tests(selected, config)
     done = {}  # before name -> passed
-    changed = threading.Condition()
+    progress = threading.Condition()
 
     def builds():
         for name in befores:
             ok = run(config['before'][name], integration=False, timings=timings) == 0
             if not ok:
                 failed.append(config['before'][name])
-            with changed:
+            with progress:
                 done[name] = ok
-                changed.notify_all()
+                progress.notify_all()
             if not ok:
                 break
-        with changed:
+        with progress:
             for name in befores:
                 done.setdefault(name, False)
-            changed.notify_all()
+            progress.notify_all()
 
     def needs(entry):
         # The cargo checks wait for every build, so they never hold a build slot a test waits on.
@@ -408,9 +408,9 @@ def main():
             if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
                 failed.append(entry['run'])
         finally:
-            with changed:
+            with progress:
                 running.discard(entry['run'])
-                changed.notify_all()
+                progress.notify_all()
 
     def ready():
         """A test whose builds are done, longest expected first; drops those whose builds failed."""
@@ -430,12 +430,12 @@ def main():
     pending = [entry for entry, _ in selected]
     running = set()
     threads = []
-    with changed:
+    with progress:
         while pending or running:
             entry = ready() if len(running) < max(1, args.jobs) else None
             if entry is None:
                 if pending or running:
-                    changed.wait()
+                    progress.wait()
                 continue
             pending.remove(entry)
             running.add(entry['run'])
