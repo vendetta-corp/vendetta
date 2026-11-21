@@ -1943,15 +1943,19 @@ impl Observed {
     }
 }
 
-/// Follows each sent prompt until it lands, a tick at a time.
+/// Follows each sent prompt until it lands, a tick at a time, and says when
+/// one is added: a host linked to this worker in a machine reads them again.
 fn fates_loop(hub: &Mutex<Hub>, stop: &AtomicBool) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Prompt fates", Duration::from_secs(120));
+    let mut added = 0;
     while !stop.load(Ordering::Acquire) {
         heartbeat.beat();
         let prompts = hub.lock().unwrap().prompts.clone();
-        if crate::agents::prompts::refresh(&prompts) {
+        let now = prompts.lock().unwrap().added();
+        if crate::agents::prompts::refresh(&prompts) || now != added {
             hub.lock().unwrap().publish(&Event::Prompts);
         }
+        added = now;
         crate::agents::prompts::save(&prompts);
         thread::sleep(FILE_TICK);
     }
