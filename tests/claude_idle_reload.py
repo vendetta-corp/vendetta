@@ -143,7 +143,7 @@ def main():
         # The terminal shows another view than the prompt (the transcript), as a pane left that
         # way does, while the binary is replaced and the Mod rewritten.
         tmux('send-keys', '-t', 'idle', 'C-o')
-        time.sleep(2)
+        wait(lambda: 'Showing detailed transcript' in screen(), f'The transcript view did not show:\n{screen()}')
         before = helpers()
         fresh = harness.with_name('vendetta-harness-claude.new')
         shutil.copy2(BINARY.with_name(harness.name), fresh)

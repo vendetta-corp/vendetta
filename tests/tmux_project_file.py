@@ -59,7 +59,9 @@ def main():
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 44, 170, 0, 0))
     stack = contextlib.ExitStack()
     client = None
-    with tempfile.TemporaryDirectory(prefix='vendetta-tmux-project-') as temporary:
+    # Short, so the state folder holds native bridges' socket paths; vendetta-*, so the reaper
+    # (tests/fixtures/reaper.py) knows its tmux server.
+    with tempfile.TemporaryDirectory(prefix='vendetta-tpf-') as temporary:
         temp = Path(temporary).resolve()
         socket = str(temp / 'tmux.sock')
         state = temp / 'state'
