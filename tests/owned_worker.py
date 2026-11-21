@@ -54,7 +54,8 @@ def own_terminal():
         fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
         os.close(slave)
         return
-    os.close(slave)
+    # The parent keeps its end of the slave open: with none open, the master reads as hung up,
+    # select returns at once, and this loop spun a core for the whole test.
     for name in ('SIGINT', 'SIGTERM', 'SIGHUP'):
         signal.signal(getattr(signal, name), lambda number, _: os.kill(child, number))
     os.set_blocking(master, False)
