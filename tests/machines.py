@@ -410,6 +410,8 @@ def main():
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
     # A file written inside a machine wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
+    # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
+    env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
@@ -1185,6 +1187,8 @@ def people_main(options):
     env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
     # A file written inside a machine wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
+    # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
+    env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
