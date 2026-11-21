@@ -42,7 +42,7 @@ static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
 const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 /// Files are stat'ed every tick, and as soon as a live agent's transcript is
 /// written (see [`crate::worker::file_wake`]), at most once per [`WAKE_GAP`]. Status
-/// records wait for the tick: Claude's helpers rewrite theirs many times a
+/// records wait for the tick: native helpers rewrite theirs many times a
 /// second as heartbeats, which would keep the loop awake for nothing. Agent discovery queries tmux and walks /proc, so it runs on
 /// a slower cadence, or at once when a status record changes.
 const FILE_TICK: Duration = Duration::from_millis(250);

@@ -243,7 +243,7 @@ pub fn table() -> HashMap<u32, (u32, String)> {
 }
 
 /// `pid (comm) state ppid ...`. Processes may retitle comm with spaces (such
-/// as `omp daemon broker`); the first word names the program.
+/// as `agent daemon broker`); the first word names the program.
 pub fn info(pid: u32) -> Option<(u32, String)> {
     parse_info(&fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
 }

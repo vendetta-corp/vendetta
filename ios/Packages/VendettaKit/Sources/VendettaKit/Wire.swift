@@ -1672,7 +1672,7 @@ public struct WireAvatar: Codable, Equatable, Sendable {
 	}
 }
 
-/// One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+/// One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
 public struct WireToolCall: Codable, Equatable, Sendable {
 	public let name: String
 	/// Its most telling input, shortened to one line.
@@ -1898,7 +1898,7 @@ public struct WireHarnessLogo: Codable, Equatable, Sendable {
 	}
 }
 
-/// An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+/// An agent harness as the apps show it. An id no
 /// harness has shows as itself with the generic agent icon.
 public struct WireHarness: Codable, Equatable, Sendable {
 	public let id: String

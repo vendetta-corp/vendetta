@@ -37,7 +37,7 @@ fn load_from(
     clear: bool,
 ) -> (HashMap<u32, Vec<HookRecord>>, Vec<HookRecord>) {
     // A record renamed over during the listing is still read by its path:
-    // missing it would drop a live Claude's session for that scan.
+    // missing it would drop a live native-bridged agent's session for that scan.
     let json = |path: &std::path::Path| path.extension().is_some_and(|s| s == "json");
     let paths = crate::listing::list(dir, json).unwrap_or_default();
     load_paths(paths.into_iter().map(|(path, _)| path), clear)

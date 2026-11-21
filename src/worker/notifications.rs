@@ -1009,8 +1009,8 @@ struct Running {
     processes: Vec<String>,
 }
 
-/// Alerts from observed agent state, for providers whose turns record no hook
-/// activity (Claude Code, Codex). A hook alert for the same conversation wins.
+/// Alerts from observed agent state, for harnesses whose turns record no hook
+/// activity. A hook alert for the same conversation wins.
 #[derive(Default)]
 struct Transitions {
     /// The previous listing's state and pending question, by process.

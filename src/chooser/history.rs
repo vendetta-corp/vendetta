@@ -36,9 +36,9 @@ pub(crate) trait Recorded {
 
 impl Recorded for Entry {
     /// Fill the title, cwd, and transcript from the exact transcript. `false`
-    /// for a Claude session with no transcript: Claude names a session before
-    /// its first message but writes nothing until then, so a Claude opened
-    /// and closed without one leaves nothing to restore.
+    /// for a session with no transcript of a harness whose transcript holds
+    /// its directory (`transcript_cwd`): one opened and closed before its
+    /// first message leaves nothing to restore.
     fn recover_title(&mut self) -> bool {
         let Some(provider) = crate::agents::harness::registry::id_of(&self.provider)
             .filter(|p| crate::agents::harness::capabilities(p).transcripts)
@@ -1145,7 +1145,7 @@ fn refresh_journals(
         });
     }
     live.truncate(limit);
-    // An exited Claude session that never wrote a transcript is no conversation.
+    // An exited session that never wrote the transcript it resumes from is no conversation.
     live.retain_mut(|entry| !entry.exited || entry.recover_title());
     live
 }
@@ -1188,7 +1188,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
             title: if capabilities.conversation_titles {
                 String::new()
             } else if let (true, Some(pane)) = (capabilities.titles_pane, pane) {
-                // Until Claude titles its pane, tmux's is the host's name: no
+                // Until the agent titles its pane, tmux's is the host's name: no
                 // title, so the conversation keeps the one it had.
                 crate::chooser::titles::terminal(&pane.title).to_owned()
             } else {

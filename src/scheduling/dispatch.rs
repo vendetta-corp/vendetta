@@ -881,7 +881,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
     );
 
     // No provider's fuzzy picker, last-session default, or new-session fallback
-    // is allowed in existing mode. OMP and Claude resume the exact validated file.
+    // is allowed in existing mode: a harness resumes the exact validated file.
     let saved = saved_session(schedule)?;
     let arguments = match (&saved, schedule.session_id.as_deref()) {
         (Some(file), Some(id)) => crate::agents::harnesses::resume(

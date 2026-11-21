@@ -135,11 +135,11 @@ fn set_in(dir: &Path, key: &str, name: &str) -> Result<String> {
     Ok(name)
 }
 
-/// The longest name taken from a request, as the Claude Mod's fallback.
+/// The longest name taken from a request, as a Mod's fallback.
 const FROM_REQUEST: usize = 50;
 
 /// A name from a request: its first sentence, cut to 50 characters, as the
-/// Claude Mod names a session when its model writes no title.
+/// Mod names a session when its model writes no title.
 pub(crate) fn from_request(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let end = text

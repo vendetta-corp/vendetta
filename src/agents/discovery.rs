@@ -144,8 +144,9 @@ fn ancestry(pid: u32, processes: &HashMap<u32, (u32, String)>) -> Vec<u32> {
 
 pub(crate) use vendetta_protocol::agent::project;
 
-/// An agent started by another agent's tool, such as `claude -p` from a Bash
-/// call, belongs to that agent's turn: it is never an agent of its own.
+/// An agent started by another agent's tool, such as a one-shot run of a
+/// harness from a shell call, belongs to that agent's turn: it is never an
+/// agent of its own.
 fn without_nested(discovered: Vec<Discovered>) -> Vec<Discovered> {
     let pids: HashSet<u32> = discovered.iter().map(|found| found.agent.pid).collect();
     discovered

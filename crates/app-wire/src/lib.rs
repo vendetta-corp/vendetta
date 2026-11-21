@@ -1772,7 +1772,7 @@ pub struct Pin {
     pub blob: String,
 }
 
-/// One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+/// One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1850,7 +1850,7 @@ pub struct Features {
     pub live_activities: bool,
 }
 
-/// An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+/// An agent harness as the apps show it. An id no
 /// harness has shows as itself with the generic agent icon.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -2324,7 +2324,7 @@ pub fn parse_name(name: &str) -> (TopicState, &str) {
 }
 
 /// A name as people read it: without Nerd Font icons, the `project / `
-/// prefix, or provider title markers such as Claude's ✳ and spinner frames.
+/// prefix, or a harness's title markers such as ✳ and spinner frames.
 pub fn clean_title(name: &str, project: Option<&str>) -> String {
     let visible: String = name
         .chars()

@@ -68,7 +68,7 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The host's agents use each provider's own approvals, Codex its sandbox.
+    /// The host's agents use each harness's own approvals and sandbox.
     /// A machine's run without prompts: the container is their boundary.
     fn defaults(machine: bool) -> Self {
         Self {

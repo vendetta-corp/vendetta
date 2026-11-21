@@ -37,11 +37,11 @@ pub(crate) struct Inspection {
     pub(crate) images_supported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) can_submit: Option<bool>,
-    /// The bridge queues text prompts itself (omp and OpenCode).
+    /// The bridge queues text prompts itself.
     #[serde(default)]
     pub(crate) text_supported: bool,
-    /// Claude drops the bridge's prompts after Escape in the terminal until
-    /// someone types there.
+    /// The harness drops the bridge's prompts after Escape in the terminal
+    /// until someone types there.
     #[serde(default)]
     pub(crate) stopped: bool,
 }
@@ -95,12 +95,12 @@ struct Response {
     config: Option<std::path::PathBuf>,
     #[serde(default)]
     approval: Option<vendetta_harness::native::Approval>,
-    /// A Claude submission's command id, which names its fate.
+    /// A Mod bridge's submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
     #[serde(default)]
     delivery: Option<Delivery>,
-    /// The fates the Claude Mod reported of the prompts it accepted.
+    /// The fates the Mod reported of the prompts it accepted.
     #[serde(default)]
     deliveries: Option<Vec<Fate>>,
 }
@@ -220,10 +220,8 @@ pub(crate) fn read_todos(agent: &Agent, start: &str) -> Result<(bool, Option<Tod
     Ok((supported, todos))
 }
 
-/// The calls a Claude session's subagents have in flight, as shown, or with
-/// none open the newest one, done. Read-only.
-/// A Claude session's reading of its account's limits and its cost, with the
-/// Claude configuration whose account it is; none before the Mod read one.
+/// A Mod bridge's reading of its session's account limits and cost, with the
+/// configuration whose account it is; none before the Mod read one.
 pub(crate) fn read_usage(
     agent: &Agent,
     start: &str,
@@ -296,8 +294,8 @@ pub(crate) fn answer(
         .answer(question_id, answers, cancel)
 }
 
-/// Sends text through the agent's native bridge. A Claude submission answers
-/// its command id and whether Claude has read it yet.
+/// Sends text through the agent's native bridge. A Mod bridge's submission
+/// answers its command id and whether the harness has read it yet.
 pub(crate) fn send_text(
     agent: &Agent,
     process_start: &str,
@@ -328,7 +326,7 @@ pub(crate) fn send_text(
         Ok(())
     };
     preflight().map_err(|_| rejection("Native text preflight was rejected"))?;
-    // Claude's bridge enforces idleness itself; the others queue like Enter,
+    // A Mod bridge enforces idleness itself; the others queue like Enter,
     // after the caller checked the observed state.
     let operation = if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         Operation::Submit {
@@ -352,7 +350,7 @@ pub(crate) fn send_text(
         .zip(response.delivery))
 }
 
-/// The fates the Claude Mod reported of the prompts it accepted, newest last.
+/// The fates the Mod reported of the prompts it accepted, newest last.
 pub(super) fn deliveries(agent: &Agent, start: &str) -> Result<Vec<(String, Delivery)>> {
     ensure!(
         crate::agents::harness::capabilities(agent.provider.as_str()).has_mod,
@@ -377,7 +375,7 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
         .send_image(images, text)
 }
 
-/// The main loop's permission dialog a Claude agent has open now, which the
+/// The main loop's permission dialog a Mod-bridged agent has open now, which the
 /// owner can answer from Vendetta; `None` when there is none to answer.
 pub(crate) fn read_approval(
     agent: &Agent,

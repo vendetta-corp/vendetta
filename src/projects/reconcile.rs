@@ -1088,7 +1088,7 @@ impl Reconciler {
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
-        // Claude takes its name at launch; the names store names the rest.
+        // A harness that names at launch takes it there; the names store names the rest.
         if let Some(name) = spec.name.as_ref().filter(|_| {
             crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
         }) {
