@@ -164,7 +164,8 @@ def machine_target(control, people, name, machine):
         return frame.get('result')
     asked = wait(ask, f'{name}\'s worker never got a target for {machine}', timeout=60)
     folder = people.root(name) / 'targets/machines' / machine
-    assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / machine)}, asked
+    assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / machine),
+                     'git_served': False}, asked
     return folder
 
 

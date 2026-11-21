@@ -524,7 +524,7 @@ for path in {paths!r}:
         target = ana.call('proxy_target', {'machine': 'shop'})
         shop_dir = people.root('ana') / 'targets/machines/shop'
         shop_git = people.root('ana') / 'targets/git/shop'
-        assert target == {'claude': str(shop_dir), 'git': str(shop_git)}, target
+        assert target == {'claude': str(shop_dir), 'git': str(shop_git), 'git_served': False}, target
         assert ana.call('proxy_target', {'machine': '../x'}, error=True).startswith('proxy_target'), 'bad name'
         targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
                        .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
