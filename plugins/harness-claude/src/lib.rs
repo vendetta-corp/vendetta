@@ -115,6 +115,7 @@ impl Plugin for Claude {
                 UsageLimits,
                 Machines,
                 Completes,
+                Master,
                 DefersBaseline,
                 TitlesPane,
                 TranscriptCwd,
@@ -274,6 +275,18 @@ impl Plugin for Claude {
         vendetta_harness::config_folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
             .map(|config| models::offered(&config))
             .unwrap_or_default()
+    }
+
+    /// Its launcher, `claude-master`, written to Vendetta's state directory.
+    fn master_command(
+        &self,
+        request: &vendetta_harness::wire::MasterRequest,
+    ) -> Result<vendetta_harness::wire::MasterCommand> {
+        vendetta_harness::install::master_command(
+            "claude-master",
+            include_str!("../integrations/master"),
+            request,
+        )
     }
 
     /// `vendetta-harness-claude complete`, beside this program: Claude's

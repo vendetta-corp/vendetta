@@ -277,6 +277,10 @@ impl Harness for Served {
         calls::complete_command(&self.kit, request)
     }
 
+    fn master_command(&self, request: &MasterRequest) -> Result<MasterCommand> {
+        calls::master_command(&self.kit, request)
+    }
+
     fn watch(&self, agents: &[Watched]) -> Result<()> {
         ensure!(
             self.kit.capabilities.transcript_status,

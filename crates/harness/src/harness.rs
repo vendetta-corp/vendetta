@@ -119,4 +119,11 @@ pub trait Harness: Send + Sync {
     fn complete_command(&self, _request: &CompleteRequest) -> Result<CompleteCommand> {
         unsupported("complete_command")
     }
+
+    // Capability::Master
+
+    /// The command that starts the Master, which the worker launches.
+    fn master_command(&self, _request: &MasterRequest) -> Result<MasterCommand> {
+        unsupported("master_command")
+    }
 }

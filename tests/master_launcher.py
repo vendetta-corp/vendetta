@@ -11,13 +11,13 @@ import unittest
 from unittest.mock import patch
 
 loader = importlib.machinery.SourceFileLoader(
-    'master_launcher', str(Path(__file__).resolve().parents[1] / 'integrations/omp-master'))
+    'master_launcher', str(Path(__file__).resolve().parents[1] / 'plugins/harness-omp/integrations/master'))
 spec = importlib.util.spec_from_loader(loader.name, loader)
 launcher = importlib.util.module_from_spec(spec)
 loader.exec_module(launcher)
 
 hook_loader = importlib.machinery.SourceFileLoader(
-    'master_autostart', str(Path(__file__).resolve().parents[1] / 'integrations/omp-master-start'))
+    'master_autostart', str(Path(__file__).resolve().parents[1] / 'integrations/master-autostart'))
 hook_spec = importlib.util.spec_from_loader(hook_loader.name, hook_loader)
 autostart = importlib.util.module_from_spec(hook_spec)
 hook_loader.exec_module(autostart)
@@ -27,17 +27,18 @@ class AutostartCoalescing(unittest.TestCase):
     def test_overlapping_hook_does_not_launch_or_report_tmux_error(self):
         with tempfile.TemporaryDirectory(prefix='vendetta-autostart-') as temporary:
             home = Path(temporary)
-            profile = home / '.omp/profiles/vendetta-master/agent'
-            profile.mkdir(parents=True)
+            state = home / 'state/vendetta'
+            state.mkdir(parents=True)
             socket = str(home / 'owned.sock')
             (home / 'config/vendetta').mkdir(parents=True)
             (home / 'config/vendetta/config.toml').write_text(
                 f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
-            with (profile / 'master-start.lock').open('a') as lock:
+            with (state / 'master-autostart.lock').open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 with patch.object(Path, 'home', return_value=home), \
-                     patch.dict(os.environ, {'XDG_CONFIG_HOME': str(home / 'config')}), \
-                     patch.object(autostart.sys, 'argv', ['omp-master-start', socket]), \
+                     patch.dict(os.environ, {'XDG_CONFIG_HOME': str(home / 'config'),
+                                             'XDG_STATE_HOME': str(home / 'state')}), \
+                     patch.object(autostart.sys, 'argv', ['vendetta-master-autostart', socket]), \
                      patch.object(autostart.subprocess, 'run', side_effect=AssertionError('Overlapping hook replayed startup')):
                     self.assertEqual(autostart.main(), 0)
 

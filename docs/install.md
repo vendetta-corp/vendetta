@@ -23,7 +23,7 @@ bash install.sh
 
 - `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
   `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-omp`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
-  with the `vendetta-aider` and `claude-master` launchers;
+  with the `vendetta-aider` launcher and the Master's tmux autostart hook, `vendetta-master-autostart`;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
 

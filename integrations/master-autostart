@@ -21,8 +21,9 @@ def main():
     configured_socket = config.get('plugins', {}).get('host-tmux', {}).get('socket', str(default))
     if Path(socket).resolve() != Path(configured_socket).resolve():
         return 0
-    profile = home / '.omp/profiles/vendetta-master/agent'
-    with (profile / 'master-start.lock').open('a') as lock:
+    state = Path(os.environ.get('XDG_STATE_HOME', str(home / '.local/state'))) / 'vendetta'
+    state.mkdir(parents=True, exist_ok=True)
+    with (state / 'master-autostart.lock').open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -35,5 +36,5 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except (OSError, ValueError, KeyError, tomllib.TOMLDecodeError):
-        print('Master autostart failed; check the master profile and [plugins.host-tmux] socket.', file=sys.stderr)
+        print('Master autostart failed; check [master.start] and the [plugins.host-tmux] socket.', file=sys.stderr)
         sys.exit(1)

@@ -7,7 +7,7 @@ use super::Kit;
 use crate::session::ResumeTarget as Target;
 use crate::wire::{
     Arguments, Choice, CommandList, CommandsRequest, CompleteCommand, CompleteRequest,
-    LaunchRequest, ResumeTarget,
+    LaunchRequest, MasterCommand, MasterRequest, ResumeTarget,
 };
 use anyhow::{Result, ensure};
 use std::path::Path;
@@ -132,6 +132,42 @@ pub(super) fn commands(kit: &Kit, request: &CommandsRequest) -> CommandList {
     }
 }
 
+pub(super) fn master_command(kit: &Kit, request: &MasterRequest) -> Result<MasterCommand> {
+    ensure!(kit.capabilities.master, "unsupported: {kit} runs no Master");
+    ensure!(
+        request.cwd.is_absolute(),
+        "invalid: the Master's folder is an absolute path"
+    );
+    ensure!(
+        request
+            .arguments
+            .iter()
+            .all(|argument| !argument.contains('\0'))
+            && request
+                .resume
+                .as_ref()
+                .is_none_or(|path| path.is_absolute()),
+        "invalid: Master arguments"
+    );
+    let command = kit.master_command(request)?;
+    ensure!(
+        command
+            .argv
+            .first()
+            .is_some_and(|program| !program.is_empty() && !program.starts_with('-'))
+            && command
+                .argv
+                .iter()
+                .chain(&command.env)
+                .all(|part| !part.contains('\0'))
+            && command.env.iter().all(|assignment| assignment
+                .split_once('=')
+                .is_some_and(|(name, _)| !name.is_empty())),
+        "{kit} answered an invalid command"
+    );
+    Ok(command)
+}
+
 pub(super) fn complete_command(kit: &Kit, request: &CompleteRequest) -> Result<CompleteCommand> {
     ensure!(
         kit.capabilities.completes,
@@ -186,7 +222,7 @@ mod tests {
             serde_json::from_value(json!({
                 "id": "launched", "name": "Launched",
                 "icon": {"glyph": "L", "fallback": "Launched", "color": "#000000"},
-                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live", "completes"],
+                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live", "completes", "master"],
                 "detect": {"names": ["launched"]},
                 "efforts": ["low", "high"],
             }))
@@ -241,6 +277,17 @@ mod tests {
         fn prepare(&self, cwd: &Path) -> Result<()> {
             std::fs::write(cwd.join("prepared"), "")?;
             Ok(())
+        }
+        fn master_command(&self, request: &MasterRequest) -> Result<MasterCommand> {
+            let program = if request.arguments.is_empty() {
+                "launched-master"
+            } else {
+                "-x"
+            };
+            Ok(MasterCommand {
+                argv: vec![program.into()],
+                env: vec!["MASTER=1".into()],
+            })
         }
         fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
             Ok(CompleteCommand {
@@ -472,6 +519,37 @@ mod tests {
                 ..CompleteRequest::default()
             };
             assert!(error(harness.complete_command(&request)).contains("no prompt headless"));
+        });
+    }
+
+    #[test]
+    fn a_harness_that_runs_the_master_gives_its_launcher_and_one_that_does_not_refuses() {
+        dual(&Launched, |harness| {
+            let request = |arguments: &[&str], cwd: &str| MasterRequest {
+                cwd: cwd.into(),
+                arguments: arguments.iter().map(|part| (*part).to_owned()).collect(),
+                resume: None,
+            };
+            assert_eq!(
+                harness.master_command(&request(&[], "/master")).unwrap(),
+                MasterCommand {
+                    argv: vec!["launched-master".into()],
+                    env: vec!["MASTER=1".into()],
+                }
+            );
+            assert!(error(harness.master_command(&request(&[], "master"))).contains("absolute"));
+            // A launcher that reads as a flag is refused.
+            assert!(
+                error(harness.master_command(&request(&["--model"], "/master")))
+                    .contains("invalid command")
+            );
+        });
+        dual(&Observed, |harness| {
+            let request = MasterRequest {
+                cwd: "/master".into(),
+                ..MasterRequest::default()
+            };
+            assert!(error(harness.master_command(&request)).contains("runs no Master"));
         });
     }
 }
