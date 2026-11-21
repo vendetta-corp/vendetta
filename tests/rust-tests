@@ -1,0 +1,12 @@
+#!/bin/bash
+# tests/rust-tests [CARGO TEST ARGS...]: the workspace's Rust tests. With cargo-nextest installed
+# (`cargo install cargo-nextest --locked`), each test runs in its own process, all at once: the
+# workspace's 2,600 tests take about 13 s, against 76 s for `cargo test`, which runs its 100 test
+# binaries one after another. Doc tests, which nextest does not run, follow.
+set -eu
+if cargo nextest --version >/dev/null 2>&1; then
+  cargo nextest run --workspace --locked --no-fail-fast "$@"
+  cargo test --workspace --locked --doc
+else
+  cargo test --workspace --locked "$@"
+fi

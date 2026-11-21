@@ -12,7 +12,7 @@ whose /tmp/vendetta-* folder is gone).
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+tests/rust-tests                 # nextest when installed
 bun install --frozen-lockfile --ignore-scripts
 bun test tests/omp.test.ts tests/opencode.test.ts
 cargo build --profile itest --locked   # what the integration tests run
