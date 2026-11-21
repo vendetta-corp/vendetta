@@ -23,10 +23,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// How often the pass runs; `VENDETTA_TEST_SHARED_TICK_MS` in a test.
 const TICK: Duration = Duration::from_secs(2);
 /// How long a dispatched reload has to show the Mod registering again.
 const CONFIRM: Duration = Duration::from_secs(30);
-/// An idle session is reloaded once it has stayed idle this long.
+/// An idle session is reloaded once it has stayed idle this long;
+/// `VENDETTA_TEST_SHARED_SETTLED_MS` in a test.
 const SETTLED: Duration = Duration::from_secs(3);
 /// The digest of nothing shared.
 const EMPTY: &str = "e3b0c44298fc1c14";
@@ -205,7 +207,7 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
         .name("shared-reload".into())
         .spawn(move || {
             loop {
-                std::thread::sleep(TICK);
+                std::thread::sleep(crate::worker::timer("SHARED_TICK", TICK));
                 match pass() {
                     Ok(true) => {
                         publish(&vendetta_protocol::Event::Agents);
@@ -291,7 +293,9 @@ fn pass() -> Result<bool> {
                 continue;
             }
             let since = *pending.idle_since.get_or_insert_with(Instant::now);
-            if pending.dispatched.is_none() && since.elapsed() >= SETTLED {
+            if pending.dispatched.is_none()
+                && since.elapsed() >= crate::worker::timer("SHARED_SETTLED", SETTLED)
+            {
                 work.push((session.process_key.clone(), pending.clone()));
             }
         }

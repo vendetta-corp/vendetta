@@ -50,6 +50,8 @@ from shared_tools import (BINARY, PROXY, STAND_IN, admin_env, machine_target, pr
                           skill, wait)
 
 KEY = 'sk-ant-api03-' + 'x' * 80
+# The machine worker's shared-reload pass, shortened.
+TICK = .5
 HOLD = 'SYNTHETIC HOLD THIS TURN'
 requests = []
 release = threading.Event()
@@ -188,7 +190,9 @@ def main():
     machine_env.update(claude_env)
     machine_env.update(XDG_STATE_HOME=str(machine / 'state'), XDG_CONFIG_HOME=str(machine / 'config'),
                        XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(machine / 'claude'),
-                       CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_MACHINE='shop')
+                       CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_MACHINE='shop',
+                       # The reloader's 2 s pass and the 3 s a session stays idle before it reloads.
+                       VENDETTA_TEST_SHARED_TICK_MS=str(int(TICK * 1000)), VENDETTA_TEST_SHARED_SETTLED_MS='1000')
     for variable in ('VENDETTA_INSTANCE_ROOT', 'VENDETTA_INSTANCE_BIN'):
         machine_env.pop(variable, None)
     (machine / 'state/vendetta').mkdir(parents=True, mode=0o700)
@@ -264,9 +268,14 @@ def main():
         def agents(control):
             return [agent for agent in control.call('list_agents')['agents'] if agent['provider'] == 'claude']
 
-        def ready(control, pid):
+        def ready(control, pid, since_ms=0):
             return next((agent for agent in agents(control)
-                         if agent['pid'] == pid and agent['state'] in ('idle', 'input')), None)
+                         if agent['pid'] == pid and agent['state'] in ('idle', 'input')
+                         and agent['updated_ms'] > since_ms), None)
+
+        def settled(pid, sent_ms):
+            """Its turn over: idle again since the prompt went out."""
+            wait(lambda: ready(inner, pid, sent_ms), 'ana\'s session did not settle', timeout=60)
 
         def prompt(name, text, want):
             """Types `text` in the owned pane, as Claude lists skills only for a
@@ -274,10 +283,11 @@ def main():
             seen = len(requests)
             tmux_of('shop', 'send-keys', '-t', name, '-l', text)
             time.sleep(.5)
+            sent_ms = time.time() * 1000
             tmux_of('shop', 'send-keys', '-t', name, 'Enter')
             wait(lambda: any(text in text_of(r) for r in requests[seen:]),
                  f'the model never got {text!r}', timeout=60)
-            time.sleep(3)
+            settled(pid_one, sent_ms)
             return next((r for r in requests[seen:] if text in text_of(r) and want in json.dumps(r)), None)
 
         start('shop', 'one')
@@ -296,17 +306,18 @@ def main():
             'a tool she was not given'
         print('PASS ana\'s machine session lists the skill the admin shares with her, and no tool she was not given')
 
+        helper_one = lambda: sorted(p.name for p in (machine / 'state/vendetta').glob(
+            f'claude-native-{pid_one}-*.json'))
+        before_edit = helper_one()
         skill(skills, 'notes', 'NOTES-DESCRIPTION-TWO')
         wait(lambda: 'TWO' in (ana_plugin / 'skills/notes/SKILL.md').read_text(), 'the edit never reached ana')
-        time.sleep(12)
+        wait(lambda: helper_one() != before_edit, 'her session never reloaded for the edit', timeout=60)
         wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
         request = prompt('one', 'SECOND PROMPT', 'NOTES-DESCRIPTION-TWO')
         assert request, 'the edited skill did not reach her session'
         print('PASS an edited skill reaches ana\'s idle session by a plain plugin reload, the same process')
 
         # A new skill shared with her running session.
-        helper_one = lambda: sorted(p.name for p in (machine / 'state/vendetta').glob(
-            f'claude-native-{pid_one}-*.json'))
         before_probe = helper_one()
         skill(skills, 'probe', 'PROBE-DESCRIPTION-NEW')
         wait(lambda: any(s['name'] == 'probe' for s in georgi.call('share_items')['skills']),
@@ -319,11 +330,11 @@ def main():
 
         def via_mod(text):
             seen = len(requests)
+            sent_ms = time.time() * 1000
             receipt = inner.call('send_message', {'id': ready(inner, pid_one)['id'], 'text': text})
             assert receipt.get('submitted') is True, receipt
             wait(lambda: any(text in text_of(r) for r in requests[seen:]), f'{text} never ran', timeout=60)
-            time.sleep(3)
-            wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
+            settled(pid_one, sent_ms)
             return next(r for r in requests[seen:] if text in text_of(r))
 
         request = via_mod('PROBE VIA MOD')
@@ -404,7 +415,8 @@ def main():
         # Asked again: the Mod-less session is not told twice, the reloaded never.
         again = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
         assert [s['state'] for s in again['sessions']] == ['restart'], again
-        time.sleep(6)
+        # Three of the reloader's passes.
+        time.sleep(3 * TICK + 1)
         told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
         assert [n['conversation_key'] for n in told] == [three_key], told
         print('PASS a session with no Mod is told once to restart for the new tools, never again, '
