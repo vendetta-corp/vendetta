@@ -38,6 +38,8 @@ YOLO = {'--dangerously-bypass-approvals-and-sandbox', '--approval-mode=yolo', '-
 OBSERVED_SERVERS = {}
 # Owned workers serving a test's tmux host, by its state directory.
 TMUX_HOSTS = {}
+# Seconds a stop waits for the agent it signalled to exit.
+CLOSE_EXIT = 2
 
 
 def state_of(env):
@@ -195,7 +197,8 @@ class Worker(owned_worker.Control):
 
 def main():
     assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
-    env = {**os.environ, 'TERM': 'xterm-256color'}
+    # A stop waits this long for an exit it signalled (5 s for the owner).
+    env = {**os.environ, 'TERM': 'xterm-256color', 'VENDETTA_TEST_CLOSE_EXIT_MS': str(int(CLOSE_EXIT * 1000))}
     for key in ('TMUX', 'TMUX_PANE', 'OPENCODE_PERMISSION', 'VENDETTA_NATIVE_FIXTURE'):
         env.pop(key, None)
     master, slave = pty.openpty()
@@ -1397,7 +1400,7 @@ while True:
             # Discovery precedes SIGTERM; bound the actual exit wait rather
             # than charging every accumulated pane scan to its deadline.
             elapsed = time.monotonic() - float(Path(str(signals) + '.at').read_text())
-            assert 4.5 <= elapsed < 9, f'close ignored bounded exit wait: {elapsed}'
+            assert CLOSE_EXIT - .5 <= elapsed < CLOSE_EXIT + 4, f'close ignored bounded exit wait: {elapsed}'
             assert process_start(agent['pid']), 'close escalated after SIGTERM was ignored'
             assert signals.read_bytes() == b'T', 'close replayed an uncertain signal'
             assert not survived.exists(), 'timeout falsely reported a terminated agent'
