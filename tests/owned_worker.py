@@ -193,15 +193,12 @@ def worker(binary, socket, config, env, log):
         # With its state removed already, as tests do before their exit stops it, a stop
         # cannot reach it: the owned process itself is stopped, as it is when one does not.
         state = env.get('XDG_STATE_HOME')
-        reachable = state is None or Path(state).exists()
-        if reachable:
+        if state is None or Path(state).exists():
             subprocess.run([*notify, 'stop'], env=env, capture_output=True, timeout=45)
+        elif process.poll() is None:
+            process.terminate()
         try:
-            try:
-                process.wait(timeout=5 if reachable else 0)
-            except subprocess.TimeoutExpired:
-                process.terminate()
-                process.wait(timeout=25)
+            process.wait(timeout=30)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
