@@ -772,6 +772,14 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                             .name("host-call".into())
                             .spawn(move || serve_host_call(&link, &links, call));
                     }
+                    // Events were dropped, perhaps a host call's: the held ones are taken.
+                    Frame::Event {
+                        event: Event::Resync,
+                        ..
+                    } if c == EVENTS => {
+                        link.machine_event(Event::Resync);
+                        take_held(&link, &links);
+                    }
                     Frame::Event { event, .. } if c == EVENTS => link.machine_event(event),
                     _ => {}
                 },
@@ -791,10 +799,13 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                     }
                 }
             }
-            if let Some(handle) = events.take_if(|handle| handle.is_finished())
-                && let Ok(Err(error)) = handle.join()
-            {
-                bail!("Subscribing to the machine's events: {error:#}");
+            if let Some(handle) = events.take_if(|handle| handle.is_finished()) {
+                if let Ok(Err(error)) = handle.join() {
+                    bail!("Subscribing to the machine's events: {error:#}");
+                }
+                // Subscribed: the calls held while no link heard them, as across
+                // a relink; any later one is announced.
+                take_held(&link, &links);
             }
         }
         Ok(())
@@ -919,6 +930,26 @@ pub fn host_caller(machine: &Machine, caller: &Value) -> Result<Value> {
         json!({"conversation_key": wrapped, "cwd": cwd, "owner": false,
         "machine": machine.name, "top": top, "branch": branch}),
     )
+}
+
+/// Serves every plugin command the machine holds that no host took.
+fn take_held(link: &Arc<Link>, links: &Arc<Links>) {
+    let (link, links) = (link.clone(), links.clone());
+    let _ = thread::Builder::new()
+        .name("host-calls".into())
+        .spawn(move || {
+            let Ok(held) = link.call("host_calls", json!({}), Duration::from_secs(10)) else {
+                return;
+            };
+            for call in held["calls"].as_array().into_iter().flatten() {
+                if let Some(call) = call.as_u64() {
+                    let (link, links) = (link.clone(), links.clone());
+                    let _ = thread::Builder::new()
+                        .name("host-call".into())
+                        .spawn(move || serve_host_call(&link, &links, call));
+                }
+            }
+        });
 }
 
 /// Takes one of a machine's plugin commands, asks the host's plugin, and answers.

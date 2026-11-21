@@ -975,8 +975,13 @@ fn serve(
                     crate::plugins::ui::wait(call, &answer, crate::plugins::ui::COMMAND_TIME)
                 })(),
                 // In a machine, its host's link reads and answers plugin commands.
-                "host_take" | "host_reply" => (|| -> Result<Value> {
+                "host_take" | "host_reply" | "host_calls" => (|| -> Result<Value> {
                     ensure!(reporter, "{method} is only for this machine's host");
+                    if method == "host_calls" {
+                        return Ok(
+                            json!({"calls": crate::people::machines::host_calls::untaken()}),
+                        );
+                    }
                     let call = params["call"].as_u64().unwrap_or(0);
                     if method == "host_take" {
                         return crate::people::machines::host_calls::take(call);
