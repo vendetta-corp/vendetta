@@ -288,7 +288,7 @@ pub(super) fn placements(
 }
 
 /// Keeps the features devices see current: narration comes and goes with the
-/// speech service's offer, asked every [`crate::VOICE_RECHECK`], and
+/// speech service's offer, asked every [`crate::VOICE_RECHECK`] (`crate::voice_recheck()`), and
 /// transcription with the router's answer; any change reaches every device
 /// as a `features` event, so none reconnects for it.
 pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
@@ -297,9 +297,10 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
         .spawn(move || {
             let mut shown = serde_json::to_string(&shared.features()).unwrap_or_default();
             let mut checked = Instant::now();
+            let recheck = crate::voice_recheck();
             while !shared.stop.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_secs(1));
-                if checked.elapsed() >= crate::VOICE_RECHECK {
+                if checked.elapsed() >= recheck {
                     checked = Instant::now();
                     // On the plugin's shared connection, not a new one each time.
                     let client = client(&shared).ok();
