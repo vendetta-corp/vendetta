@@ -68,3 +68,32 @@ fn terminal_less_agents_get_no_commands() {
         (false, Vec::new())
     );
 }
+
+#[test]
+fn a_rewrite_runs_print_mode_with_nothing_of_the_users() {
+    let command = Omp
+        .complete_command(&vendetta_harness::wire::CompleteRequest {
+            prompt: "Rewrite this".into(),
+            effort: Some("low".into()),
+            model: Some("haiku".into()),
+        })
+        .unwrap();
+    assert_eq!(command.argv[..2], ["omp", "-p"]);
+    for flag in [
+        "--no-session",
+        "--no-tools",
+        "--no-extensions",
+        "--no-skills",
+        "--no-rules",
+        "--thinking=low",
+    ] {
+        assert!(command.argv.contains(&flag.to_owned()), "{flag}");
+    }
+    assert!(
+        command
+            .argv
+            .windows(2)
+            .any(|pair| pair == ["--model", "haiku"])
+    );
+    assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
+}

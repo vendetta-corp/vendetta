@@ -5,7 +5,10 @@
 
 use super::Kit;
 use crate::session::ResumeTarget as Target;
-use crate::wire::{Arguments, Choice, CommandList, CommandsRequest, LaunchRequest, ResumeTarget};
+use crate::wire::{
+    Arguments, Choice, CommandList, CommandsRequest, CompleteCommand, CompleteRequest,
+    LaunchRequest, ResumeTarget,
+};
 use anyhow::{Result, ensure};
 use std::path::Path;
 use vendetta_protocol::Profile;
@@ -129,6 +132,39 @@ pub(super) fn commands(kit: &Kit, request: &CommandsRequest) -> CommandList {
     }
 }
 
+pub(super) fn complete_command(kit: &Kit, request: &CompleteRequest) -> Result<CompleteCommand> {
+    ensure!(
+        kit.capabilities.completes,
+        "unsupported: {kit} answers no prompt headless"
+    );
+    if let Some(effort) = &request.effort {
+        ensure!(
+            matches!(effort.as_str(), "minimal" | "low" | "medium" | "high"),
+            "invalid: an effort is minimal, low, medium, or high"
+        );
+    }
+    if let Some(model) = &request.model {
+        ensure!(crate::valid_model(model), "invalid: a model is one word");
+    }
+    let command = kit.complete_command(request)?;
+    ensure!(
+        command
+            .argv
+            .first()
+            .is_some_and(|program| !program.is_empty())
+            && command
+                .argv
+                .iter()
+                .chain(&command.env)
+                .all(|part| !part.contains('\0'))
+            && command.env.iter().all(|assignment| assignment
+                .split_once('=')
+                .is_some_and(|(name, _)| !name.is_empty())),
+        "{kit} answered an invalid command"
+    );
+    Ok(command)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::Served;
@@ -150,7 +186,7 @@ mod tests {
             serde_json::from_value(json!({
                 "id": "launched", "name": "Launched",
                 "icon": {"glyph": "L", "fallback": "Launched", "color": "#000000"},
-                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live"],
+                "capabilities": ["launch", "names_at_launch", "session_profiles", "changes_model_live", "completes"],
                 "detect": {"names": ["launched"]},
                 "efforts": ["low", "high"],
             }))
@@ -205,6 +241,17 @@ mod tests {
         fn prepare(&self, cwd: &Path) -> Result<()> {
             std::fs::write(cwd.join("prepared"), "")?;
             Ok(())
+        }
+        fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
+            Ok(CompleteCommand {
+                argv: vec!["launched".into(), "--print".into()],
+                env: if request.model.is_some() {
+                    vec!["BROKEN".into()]
+                } else {
+                    Vec::new()
+                },
+                stdin: Some(request.prompt.clone()),
+            })
         }
         fn commands(
             &self,
@@ -392,6 +439,39 @@ mod tests {
             let profile: Profile = serde_json::from_value(json!({"provider": "gemini"})).unwrap();
             assert!(error(harness.check_profile(&profile)).contains("no session profiles"));
             assert!(harness.models(&[]).unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn a_harness_that_completes_gives_its_command_and_one_that_does_not_refuses() {
+        dual(&Launched, |harness| {
+            let request = |effort: &str, model: Option<&str>| CompleteRequest {
+                prompt: "Rewrite this".into(),
+                effort: Some(effort.into()),
+                model: model.map(str::to_owned),
+            };
+            assert_eq!(
+                harness.complete_command(&request("low", None)).unwrap(),
+                CompleteCommand {
+                    argv: vec!["launched".into(), "--print".into()],
+                    env: Vec::new(),
+                    stdin: Some("Rewrite this".into()),
+                }
+            );
+            assert!(error(harness.complete_command(&request("max", None))).contains("effort"));
+            assert!(error(harness.complete_command(&request("low", Some("-x")))).contains("model"));
+            // A command whose environment is not NAME=value is refused.
+            assert!(
+                error(harness.complete_command(&request("low", Some("small"))))
+                    .contains("invalid command")
+            );
+        });
+        dual(&Observed, |harness| {
+            let request = CompleteRequest {
+                prompt: "x".into(),
+                ..CompleteRequest::default()
+            };
+            assert!(error(harness.complete_command(&request)).contains("no prompt headless"));
         });
     }
 }

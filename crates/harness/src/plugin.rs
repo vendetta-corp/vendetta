@@ -63,6 +63,8 @@ pub struct Capabilities {
     pub idle_bookkeeping: bool,
     /// Its agents' status comes from the transcript each holds open.
     pub transcript_status: bool,
+    /// Answers one prompt headless (`complete_command`).
+    pub completes: bool,
 }
 
 /// The arguments and environment that start an agent without approval prompts.
@@ -99,6 +101,7 @@ impl Capabilities {
             repeats_finals: has(Capability::RepeatsFinals),
             idle_bookkeeping: has(Capability::IdleBookkeeping),
             transcript_status: has(Capability::TranscriptStatus),
+            completes: has(Capability::Completes),
         }
     }
 }
@@ -284,6 +287,15 @@ pub trait Plugin: Send + Sync {
         _cwd: &str,
     ) -> (bool, Vec<Command>) {
         (false, Vec::new())
+    }
+
+    /// The command that answers `request` headless and prints the answer as
+    /// plain text as it is written, for a harness that declares `completes`.
+    fn complete_command(
+        &self,
+        _request: &crate::wire::CompleteRequest,
+    ) -> Result<crate::wire::CompleteCommand> {
+        bail!("unsupported: {} answers no prompt headless", self.id())
     }
 
     // Usage.

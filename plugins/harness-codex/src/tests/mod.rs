@@ -80,3 +80,36 @@ fn codex_user_messages_count_and_other_records_do_not() {
     let item = serde_json::json!({"type":"response_item","payload":{"type":"message","role":"user","content":[]}});
     assert_eq!(Codex.user_text(&item), None);
 }
+
+#[test]
+fn a_rewrite_runs_exec_ephemeral_without_the_users_config() {
+    let command = Codex
+        .complete_command(&vendetta_harness::wire::CompleteRequest {
+            prompt: "Rewrite this".into(),
+            effort: Some("low".into()),
+            model: None,
+        })
+        .unwrap();
+    assert_eq!(command.argv[..2], ["codex", "exec"]);
+    for flag in [
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+    ] {
+        assert!(command.argv.contains(&flag.to_owned()), "{flag}");
+    }
+    assert!(
+        command
+            .argv
+            .windows(2)
+            .any(|pair| pair == ["--sandbox", "read-only"])
+    );
+    assert!(
+        command
+            .argv
+            .contains(&"model_reasoning_effort=\"low\"".to_owned())
+    );
+    assert_eq!(command.argv.last().map(String::as_str), Some("-"));
+    assert_eq!(command.stdin.as_deref(), Some("Rewrite this"));
+}

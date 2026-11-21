@@ -59,6 +59,7 @@ pub enum Request {
     CheckProfile { profile: Profile },
     Prepare { cwd: PathBuf },
     Commands(CommandsRequest),
+    CompleteCommand(CompleteRequest),
 }
 
 /// What one call may send, answer, and take.
@@ -92,6 +93,7 @@ impl Request {
             Self::CheckProfile { .. } => "check_profile",
             Self::Prepare { .. } => "prepare",
             Self::Commands(_) => "commands",
+            Self::CompleteCommand(_) => "complete_command",
         }
     }
 
@@ -123,6 +125,8 @@ impl Request {
             | Self::CheckProfile { .. }
             | Self::Prepare { .. } => limits(64 * KIB, 256 * KIB, 5),
             Self::Commands(_) => limits(256 * KIB, 512 * KIB, 2),
+            // A prompt of a reply at most narration reads, sent back as stdin.
+            Self::CompleteCommand(_) => limits(256 * KIB, 512 * KIB, 2),
         }
     }
 
@@ -318,6 +322,7 @@ pub fn answer(harness: &dyn Harness, request: Request) -> Result<Value> {
         Request::CheckProfile { profile } => json(harness.check_profile(&profile)?),
         Request::Prepare { cwd } => json(harness.prepare(&cwd)?),
         Request::Commands(request) => json(harness.commands(&request)?),
+        Request::CompleteCommand(request) => json(harness.complete_command(&request)?),
     }
 }
 
@@ -536,6 +541,9 @@ macro_rules! by_requests {
         }
         fn commands(&self, request: &CommandsRequest) -> Result<CommandList> {
             self.call(&Request::Commands(request.clone()))
+        }
+        fn complete_command(&self, request: &CompleteRequest) -> Result<CompleteCommand> {
+            self.call(&Request::CompleteCommand(request.clone()))
         }
     };
 }

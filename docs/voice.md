@@ -88,13 +88,16 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 ```
 
 A small model can first rewrite each reply for listening, as the reading starts. The
-app plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
-MCP servers, rules, or sessions, when the worker lists that harness as `completes`;
-a `command` reads the instructions and reply on stdin and prints the text to read.
+app plugin asks the harness for its command and runs it: Claude, Codex, and omp run
+their CLI without your hooks, plugins, MCP servers, rules, or sessions. `provider`
+names any harness the worker lists as `completes`, and defaults to your default
+harness. Without one that completes, replies are read as they are, and the app
+plugin's log says why. A `command` instead reads the instructions and reply on stdin
+and prints the text to read.
 
 ```toml
 [plugins.app.narration.rewrite]
-provider = "claude"   # claude | codex | omp; or command = [...] instead
+provider = "claude"   # a harness id; or command = [...] instead
 model = "haiku"
 effort = "low"        # minimal | low | medium | high
 # timeout_seconds = 30  # 5–120

@@ -159,6 +159,38 @@ impl Plugin for Codex {
             .unwrap_or_default()
     }
 
+    /// `codex exec`, ephemeral, without the user's config or rules, read-only,
+    /// the prompt on standard input.
+    fn complete_command(
+        &self,
+        request: &vendetta_harness::wire::CompleteRequest,
+    ) -> Result<vendetta_harness::wire::CompleteCommand> {
+        let mut argv: Vec<String> = [
+            "codex",
+            "exec",
+            "--ephemeral",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "read-only",
+        ]
+        .map(str::to_owned)
+        .into();
+        if let Some(effort) = &request.effort {
+            argv.extend(["-c".into(), format!("model_reasoning_effort=\"{effort}\"")]);
+        }
+        if let Some(model) = &request.model {
+            argv.extend(["-m".into(), model.clone()]);
+        }
+        argv.push("-".into());
+        Ok(vendetta_harness::wire::CompleteCommand {
+            argv,
+            env: Vec::new(),
+            stdin: Some(request.prompt.clone()),
+        })
+    }
+
     /// Codex has no live list; its built-ins are typed into its terminal.
     fn commands(
         &self,

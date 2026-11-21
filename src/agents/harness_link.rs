@@ -240,6 +240,25 @@ mod tests {
     }
 
     #[test]
+    fn harness_call_gives_each_completing_harness_its_own_command() {
+        let call = |id: &str, request: serde_json::Value| {
+            let request: vendetta_harness::rpc::Request = serde_json::from_value(request).unwrap();
+            vendetta_harness::rpc::answer(link(id).unwrap().get(), request)
+        };
+        let complete = serde_json::json!({"method": "complete_command",
+            "params": {"prompt": "Rewrite this", "effort": "low", "model": null}});
+        let command = call("claude", complete.clone()).unwrap();
+        assert_eq!(command["argv"][1], "complete");
+        assert_eq!(command["stdin"], "Rewrite this");
+        let command = call("omp", complete).unwrap();
+        assert_eq!(
+            (&command["argv"][0], &command["argv"][1]),
+            (&"omp".into(), &"-p".into())
+        );
+        assert!(link_error("no-such-harness").starts_with("Unknown harness"));
+    }
+
+    #[test]
     fn a_launch_waits_for_a_starting_plugin_then_gives_up() {
         use std::{cell::Cell, time::Instant};
         // Answers once it has started.
