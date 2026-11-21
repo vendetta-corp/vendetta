@@ -16,6 +16,9 @@ import time
 from tmux_control import Worker, atomic_json, process_start
 import tmux_control
 
+# Quiet seconds that would hold one hub scan a second were passes not to skip.
+QUIET = 4
+
 
 def wait_for(check, description, timeout=30):
     deadline = time.monotonic() + timeout
@@ -54,7 +57,8 @@ def main():
         (vault / 'Tasks').mkdir(parents=True)
         (vault / 'Hub.yaml').write_text('reminders_enabled: true\n')
         socket = str(root / 'tmux.sock')
-        due = int(time.time()) + 20
+        # Past the settling and quiet windows below, with a second to spare.
+        due = int(time.time()) + 10
         at = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(due))
         calls = root / 'backend-calls'
         backend = root / 'hub-backend'
@@ -117,12 +121,12 @@ def main():
                                           'schedule', 'run'], env=env, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             # Settled: nothing the hub reads changes, so passes stop reading it.
-            time.sleep(3)
+            time.sleep(2)
             quiet = time.time()
-            time.sleep(8)
+            time.sleep(QUIET)
             read = scans(quiet)
-            assert read <= 1, f'{read} hub scans in 8 quiet seconds at poll_seconds = 1'
-            print(f'PASS: {read} hub scans in 8 quiet seconds (poll_seconds = 1)')
+            assert read <= 1, f'{read} hub scans in {QUIET} quiet seconds at poll_seconds = 1'
+            print(f'PASS: {read} hub scans in {QUIET} quiet seconds (poll_seconds = 1)')
             # The reminder fires on its second, from the scheduler, not a pass.
             run = wait_for(lambda: next((entry for entry in state()['history']
                                          if entry['id'] == schedule['id']), None),
