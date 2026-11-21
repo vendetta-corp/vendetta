@@ -78,8 +78,28 @@ def wait_for(fn, message, timeout=10):
     raise AssertionError(message() if callable(message) else message)
 
 
+def reads_keys(pid):
+    """Whether process `pid`'s terminal is raw, as the chooser sets it to read keys."""
+    try:
+        terminal = os.readlink(f'/proc/{pid}/fd/0')
+    except OSError:
+        return False
+    mode = subprocess.run(['stty', '-F', terminal, '-a'], capture_output=True, text=True).stdout
+    return '-icanon' in mode.split()
+
+
+def parent(pid):
+    try:
+        return int(Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
 def popup_chooser():
-    """The chooser a popup runs: a vendetta-tui that is not the popup's launcher."""
+    """The chooser a popup runs: a vendetta-tui that is not the popup's launcher, under
+    this test's tmux server. Other tests run the same binary at the same time: theirs
+    are never this one's to signal."""
+    server = int(tmux('display-message', '-p', '#{pid}'))
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
             continue
@@ -87,8 +107,13 @@ def popup_chooser():
             argv = (entry / 'cmdline').read_bytes().split(b'\0')
         except OSError:
             continue
-        if argv and argv[0] == bytes(TUI) and b'popup' not in argv:
-            return int(entry.name)
+        if not argv or argv[0] != bytes(TUI) or b'popup' in argv:
+            continue
+        pid = ancestor = int(entry.name)
+        while ancestor > 1 and ancestor != server:
+            ancestor = parent(ancestor)
+        if ancestor == server:
+            return pid
     return None
 
 
@@ -406,9 +431,12 @@ while True:
                                       '--config', str(config), 'popup'], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             popups.append(popup)
             wait_for(lambda: not panels(), 'Alt+S chooser popup did not hide panel')
+            chooser_pid = wait_for(popup_chooser, 'no chooser runs in the popup')
             if killed:
-                os.kill(wait_for(popup_chooser, 'no chooser runs in the popup'), signal.SIGKILL)
+                os.kill(chooser_pid, signal.SIGKILL)
             else:
+                # A key typed before the chooser reads keys is lost on a loaded machine.
+                wait_for(lambda: reads_keys(chooser_pid), 'the popup\'s chooser never read keys')
                 os.write(master, b'q')
             wait_for(lambda: popup.poll() is not None, 'popup did not close')
             wait_for(panels, 'closing popup did not restore panel')
