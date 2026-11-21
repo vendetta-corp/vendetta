@@ -51,6 +51,9 @@ PROXY = build.BIN / 'vendetta-claude-proxy'
 STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 MARK = 'ADMIN-ONLY-MARK-' + 'm' * 16
 BEARER = 'ADMIN-ONLY-BEARER-' + 'b' * 16
+# How long a deleted item stays picked, in seconds, and (in admin_env) the admin's status pass,
+# which unpicks it and asks each person what clashes: 60 s and 15 s, shortened for owned workers.
+GRACE = 2
 
 
 def wait(predicate, what, timeout=30):
@@ -131,7 +134,11 @@ def admin_env(scratch, runtime_dir):
     home = scratch / 'g'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(scratch / 'host-claude'),
-               VENDETTA_SHARE_GRACE_TEST='5')
+               VENDETTA_SHARE_GRACE_TEST=str(GRACE), VENDETTA_TEST_SHARED_STATUS_MS='500',
+               # The proxy's read of the admin's skills and servers (3 s) and report (2 s), and
+               # how long a bridge waits for a server's socket before it is gone (10 s).
+               VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_PROXY_REPORT_MS='250',
+               VENDETTA_TEST_BRIDGE_GONE_MS='2000')
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     (scratch / 'host-claude/skills').mkdir(parents=True)
@@ -371,10 +378,28 @@ def main():
         servers(mark='SECOND-MARK')
         wait(lambda: any(s['name'] == 'web' for s in georgi.call('share_items')['mcp']),
              'the server added back never reached the picker', timeout=15)
-        time.sleep(5)
+
+        def sentinel_skill(name):
+            """A skill picked for ana, once in her plugin: the targets that brought it are the
+            worker's from after anything done before."""
+            skill(skills, name, 'A sentinel')
+            wait(lambda: any(s['name'] == name for s in georgi.call('share_items')['skills']),
+                 f'the skill {name} never reached the picker', timeout=15)
+            georgi.call('instance_share_item', {'name': 'ana', 'item': f'skill:{name}', 'on': True})
+            wait(lambda: name in (skills_of(ana_plugin) or []), f'ana never got {name}', timeout=15)
+
+        def sentinel_gone(name):
+            """Deletes the sentinel skill and waits for the status pass that unpicks it, past the
+            grace, to reach ana's plugin: what that pass would unpick or leave out, it has."""
+            shutil.rmtree(skills / name)
+            wait(lambda: name not in json.loads(picks_file.read_text())['people'].get('ana', {}).get('skills', []),
+                 f'the deleted skill {name} stayed picked', timeout=45)
+            wait(lambda: name not in (skills_of(ana_plugin) or []), f'{name} stayed in ana\'s plugin', timeout=15)
+
+        sentinel_skill('sentinel-one')
         assert set(mcp_of(ana_plugin)) == {'stand'}, 'a deleted server added back was shared again unasked'
         claude_json.write_text('{"mcpServers": {"sta')
-        time.sleep(25)
+        sentinel_gone('sentinel-one')
         assert picked() == ['stand'] and set(mcp_of(ana_plugin)) == {'stand'}, \
             'a config caught half-written unpicked or unshared a server'
         servers(mark='SECOND-MARK')
@@ -383,8 +408,10 @@ def main():
 
         # The host's Claude folders are the admin's: never a person's own, so a
         # skill there of the same name never holds the admin's pick back.
+        sentinel_skill('sentinel-two')
         skill(own_skills, 'notes', 'The admin\'s own notes')
-        time.sleep(20)
+        # The pass that unpicks the sentinel asks ana what clashes after the skill was written.
+        sentinel_gone('sentinel-two')
         assert skills_of(ana_plugin) == ['notes'], 'the host\'s skill was taken as hers'
         shutil.rmtree(own_skills / 'notes')
         # Her Connections list what she is given, from her machine's shared folder.

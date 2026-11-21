@@ -24,7 +24,8 @@ use std::{
 };
 
 const MAX_LINE: usize = 4 * 1024 * 1024;
-/// How long the bridge waits for the server before answering for it.
+/// How long the bridge waits for the server before answering for it, and its
+/// socket may be missing before it is gone (`VENDETTA_TEST_BRIDGE_GONE_MS` in a test).
 const FIRST: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(250);
 const REPLAY: &str = "vendetta-bridge-initialize";
@@ -143,12 +144,13 @@ fn connector(shared: Arc<Shared>, socket: PathBuf) {
     // connection ended (a changed definition restarts it at once).
     let mut missing_since = Instant::now();
     let mut ever = false;
+    let gone_after = crate::timer("BRIDGE_GONE", FIRST);
     loop {
         let stream = match UnixStream::connect(&socket) {
             Ok(stream) => stream,
             Err(_) => {
                 // Not there for a while: gone, and requests are answered here.
-                if missing_since.elapsed() >= FIRST {
+                if missing_since.elapsed() >= gone_after {
                     let mut state = shared.state.lock().unwrap();
                     if !state.gone {
                         state.gone = true;

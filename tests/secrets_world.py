@@ -430,8 +430,6 @@ class World:
         self.worker = None
         self.agents = []
         self.started = False
-        # Grants `reset()` leaves, such as one a check waits to see end.
-        self.keep = set()
         self.passed, self.pending, self.failed = [], [], []
 
     @property
@@ -548,16 +546,14 @@ class World:
         """No grants, no app policy, no open requests: each check starts clean."""
         self.policy()
         for grant in self.owner('secret_grants')['grants']:
-            if grant['id'] not in self.keep:
-                self.owner('secret_revoke', {'grant': grant['id']})
+            self.owner('secret_revoke', {'grant': grant['id']})
         for request in self.owner('secret_requests')['requests']:
             self.owner('secret_decide', {'request': request['id'], 'allow': False})
         fake.set_state(self.vault, 'ready')
 
     def grants(self, agent=None):
-        """The grants the owner, or `agent`, lists, less those kept."""
-        listed = (agent.call('secret_grants') if agent else self.owner('secret_grants'))['grants']
-        return [grant for grant in listed if grant['id'] not in self.keep]
+        """The grants the owner, or `agent`, lists."""
+        return (agent.call('secret_grants') if agent else self.owner('secret_grants'))['grants']
 
     def audit(self, limit=200):
         return self.owner('secret_audit', {'limit': limit})['entries']
