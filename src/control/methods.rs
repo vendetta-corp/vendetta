@@ -366,7 +366,7 @@ fn name_arguments(provider: &str, name: Option<&str>) -> Result<Vec<String>> {
         return Ok(Vec::new());
     };
     ensure!(
-        crate::agents::providers::capabilities(provider).names_at_launch,
+        crate::agents::harness::capabilities(provider).names_at_launch,
         "{provider} takes no name at launch"
     );
     ensure!(
@@ -1073,7 +1073,7 @@ impl Control {
                 Ok(())
             });
         }
-        if !crate::agents::providers::capabilities(provider).has_mod
+        if !crate::agents::harness::capabilities(provider).has_mod
             && let vendetta_harness::native::Naming::From(text) = &named.naming
         {
             let text = vendetta_protocol::sharing::without_sender(text);
@@ -1248,25 +1248,24 @@ impl Control {
         provider: &str,
         images: &[vendetta_media::Image],
     ) -> std::result::Result<(), String> {
-        let sent = if images.is_empty()
-            || crate::agents::providers::capabilities(provider).native_images
-        {
-            if images.is_empty() {
-                self.call(
-                    "send_message",
-                    json!({"id": id, "text": prompt, "require_idle": false}),
-                )
+        let sent =
+            if images.is_empty() || crate::agents::harness::capabilities(provider).native_images {
+                if images.is_empty() {
+                    self.call(
+                        "send_message",
+                        json!({"id": id, "text": prompt, "require_idle": false}),
+                    )
+                } else {
+                    self.send_image(id, images, prompt)
+                }
             } else {
-                self.send_image(id, images, prompt)
-            }
-        } else {
-            crate::people::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
-                self.call(
-                    "send_message",
-                    json!({"id": id, "text": prompt, "require_idle": false}),
-                )
-            })
-        };
+                crate::people::machines::inside::photo_prompt(images, prompt).and_then(|prompt| {
+                    self.call(
+                        "send_message",
+                        json!({"id": id, "text": prompt, "require_idle": false}),
+                    )
+                })
+            };
         sent.map_err(|error| format!("{error:#}")).and_then(|sent| {
             if sent["submitted"] == true {
                 Ok(())
@@ -1352,7 +1351,7 @@ impl Control {
                             let default = crate::agents::harnesses::default_provider();
                             let provider = agent["provider"]
                                 .as_str()
-                                .and_then(crate::agents::providers::registry::id_of)
+                                .and_then(crate::agents::harness::registry::id_of)
                                 .unwrap_or(&default);
                             let text = prompt.unwrap_or_default();
                             if text.is_empty() && images.is_empty() {
@@ -2279,8 +2278,8 @@ impl Control {
         &mut self,
         key: &str,
         recorded: Option<history::Entry>,
-    ) -> Result<crate::agents::providers::commands::Commands> {
-        use crate::agents::providers::commands;
+    ) -> Result<crate::agents::harness::commands::Commands> {
+        use crate::agents::harness::commands;
         let (_, panes) = self.snapshot()?;
         let placed = panes
             .iter()
@@ -2316,8 +2315,8 @@ impl Control {
                 .find(|entry| crate::agents::lifecycle::conversation(entry) == key)
                 .context("Unknown conversation")?,
         };
-        let provider = crate::agents::providers::registry::id_of(&entry.provider)
-            .context("Unknown provider")?;
+        let provider =
+            crate::agents::harness::registry::id_of(&entry.provider).context("Unknown provider")?;
         Ok(commands::list(commands::Agent {
             provider,
             reported: None,
@@ -2331,7 +2330,7 @@ impl Control {
     /// reading there is: its harness's cache on disk, which it refreshes only now
     /// and then, and each of the account's live sessions' Mod, which reads them
     /// from every response. Best effort.
-    fn live_usage(&mut self, id: &str, info: &mut crate::agents::providers::info::Info) {
+    fn live_usage(&mut self, id: &str, info: &mut crate::agents::harness::info::Info) {
         let Ok((_, agent)) = self.resolve(id) else {
             return;
         };
@@ -2376,7 +2375,7 @@ impl Control {
             .flat_map(|pane| pane.agents.iter().map(move |other| (Some(pane), other)))
             .chain(self.unplaced.iter().map(|found| (None, &found.agent)))
             .filter(|(_, other)| {
-                crate::agents::providers::capabilities(other.provider.as_str()).has_mod
+                crate::agents::harness::capabilities(other.provider.as_str()).has_mod
                     && Some(other.pid) != except
             });
         for (pane, other) in others {
@@ -2646,7 +2645,7 @@ impl Control {
         {
             return Err(InputBlockReason::QuestionPending);
         }
-        if crate::agents::providers::capabilities(agent.provider.as_str()).has_mod
+        if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
             && !inspection
                 .as_ref()
                 .is_some_and(|inspection| inspection.can_submit == Some(true))
@@ -2655,7 +2654,7 @@ impl Control {
         }
         // Pin the terminal, then repeat identity, foreground and state guards.
         // Native bridges queue text themselves; other agents need a terminal.
-        let native = crate::agents::providers::capabilities(agent.provider.as_str()).has_mod
+        let native = crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
             || (!command
                 && inspection
                     .as_ref()
@@ -2753,7 +2752,7 @@ impl Control {
             "protected master"
         );
         ensure!(
-            crate::agents::providers::capabilities(agent.provider.as_str()).transcripts,
+            crate::agents::harness::capabilities(agent.provider.as_str()).transcripts,
             "unsupported provider"
         );
         let identity = self
@@ -2796,7 +2795,7 @@ impl Control {
             "native question pending"
         );
         ensure!(
-            !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod
+            !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
                 || stale
                 || inspection
                     .as_ref()
@@ -2815,7 +2814,7 @@ impl Control {
             &identity.start,
             &identity.session_id,
         );
-        let file = crate::agents::providers::resolve_session_file(
+        let file = crate::agents::harness::resolve_session_file(
             &agent.provider,
             &agent.session_id,
             hint.as_deref(),
@@ -2831,7 +2830,7 @@ impl Control {
     /// A bridged agent's composer shows no unsent text, which is activity;
     /// with its bridge stale, nothing else vouches that it shows at all.
     fn composer_empty(&self, agent: &Agent, pane: &Pane, stale: bool) -> Result<()> {
-        if !crate::agents::providers::capabilities(agent.provider.as_str()).has_mod {
+        if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
             return Ok(());
         }
         let composer = self.host.screen(pane).ok().and_then(|screen| {
@@ -2969,7 +2968,7 @@ impl Control {
         match crate::agents::interactive::inspect(&inspected, start) {
             Ok(Some(inspection))
                 if inspection.question.is_some()
-                    || (crate::agents::providers::capabilities(inspected.provider.as_str())
+                    || (crate::agents::harness::capabilities(inspected.provider.as_str())
                         .has_mod
                         && !stale
                         && inspection.can_submit != Some(true)) =>
@@ -2977,7 +2976,7 @@ impl Control {
                 return Ok(rejected());
             }
             Ok(None)
-                if crate::agents::providers::capabilities(inspected.provider.as_str()).has_mod
+                if crate::agents::harness::capabilities(inspected.provider.as_str()).has_mod
                     && !stale =>
             {
                 return Ok(rejected());
@@ -3044,7 +3043,7 @@ impl Control {
         // In a machine, a provider with no native images gets them as files
         // written here, as a local agent gets them: the host has no path in it.
         if crate::people::machines::inside::inside()
-            && !crate::agents::providers::capabilities(agent.provider.as_str()).native_images
+            && !crate::agents::harness::capabilities(agent.provider.as_str()).native_images
         {
             let prompt = crate::people::machines::inside::photo_prompt(images, text)?;
             return self.call("send_message", json!({"id": id, "text": prompt}));
@@ -3175,7 +3174,7 @@ impl Control {
                     None if !vendetta_protocol::process::alive(pid) => continue,
                     None => bail!("A pane process is unreadable during scheduling discovery"),
                 };
-                if let Some(harness) = crate::agents::providers::detect::harness(name, &command) {
+                if let Some(harness) = crate::agents::harness::detect::harness(name, &command) {
                     ensure!(
                         agents.iter().any(|agent| {
                             agent["pid"].as_u64() == Some(u64::from(pid))
@@ -3564,7 +3563,7 @@ fn activity_len_cached(provider: &str, path: &Path, file: (u64, u64), len: u64) 
 /// native bridge went stale: an unknown agent whose bridge stopped reporting
 /// is judged by the state it last knew.
 fn idle_state(agent: &Agent, start: &str) -> (State, bool, bool) {
-    if crate::agents::providers::capabilities(agent.provider.as_str()).has_mod
+    if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
         && agent.state == State::Unknown
         && agent.bridge_stale_ms.is_some()
         && let Some(stale) = crate::agents::native::stale(&agent.provider, agent.pid, start)
@@ -3598,7 +3597,7 @@ pub(crate) fn stale_long_enough(agent: &Value, timeout_ms: i64, now_ms: i64) -> 
 }
 
 fn idle_bookkeeping(provider: &str) -> bool {
-    crate::agents::providers::capabilities(provider).idle_bookkeeping
+    crate::agents::harness::capabilities(provider).idle_bookkeeping
 }
 
 /// The transcript length through its last turn record. Idle, some providers
@@ -3702,7 +3701,7 @@ mod tests;
 /// sessions; unchanged when the harness cannot.
 pub(crate) fn merge_live_limits(
     provider: &str,
-    info: &mut crate::agents::providers::info::Info,
+    info: &mut crate::agents::harness::info::Info,
     config: Option<std::path::PathBuf>,
     readings: Vec<vendetta_harness::native::Usage>,
 ) {

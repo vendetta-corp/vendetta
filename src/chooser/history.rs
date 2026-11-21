@@ -40,18 +40,18 @@ impl Recorded for Entry {
     /// its first message but writes nothing until then, so a Claude opened
     /// and closed without one leaves nothing to restore.
     fn recover_title(&mut self) -> bool {
-        let Some(provider) = crate::agents::providers::registry::id_of(&self.provider)
-            .filter(|p| crate::agents::providers::capabilities(p).transcripts)
+        let Some(provider) = crate::agents::harness::registry::id_of(&self.provider)
+            .filter(|p| crate::agents::harness::capabilities(p).transcripts)
         else {
             return true;
         };
-        if !crate::agents::providers::safe_session_id(&self.session_id) {
+        if !crate::agents::harness::safe_session_id(&self.session_id) {
             return true;
         }
         let hint = (!self.session_file.is_empty()).then(|| Path::new(&self.session_file));
         // A title from a title index changes apart from the transcript;
         // the others' only from the transcript itself.
-        let capabilities = crate::agents::providers::capabilities(provider);
+        let capabilities = crate::agents::harness::capabilities(provider);
         let cached = (!capabilities.index_titles)
             .then(|| hint.and_then(|hint| Recovered::key(provider, &self.session_id, hint)))
             .flatten();
@@ -68,7 +68,7 @@ impl Recorded for Entry {
             return true;
         }
         let located =
-            match crate::agents::providers::sessions::locate(provider, &self.session_id, hint) {
+            match crate::agents::harness::sessions::locate(provider, &self.session_id, hint) {
                 Ok(Some(located)) => located,
                 Ok(None) => return !capabilities.transcript_cwd,
                 Err(_) => return true,
@@ -186,7 +186,7 @@ impl Recovered {
         }
         let path = fs::canonicalize(hint).ok()?;
         let metadata = fs::metadata(&path).ok().filter(fs::Metadata::is_file)?;
-        let provider = crate::agents::providers::registry::id_of(provider)?;
+        let provider = crate::agents::harness::registry::id_of(provider)?;
         Some(((provider, session_id.to_owned(), path), stamp(&metadata)))
     }
 
@@ -355,10 +355,8 @@ fn record_hook_in(dir: &Path, signal: &HookRecord) -> Result<()> {
         pid: signal.pid,
         process_start: signal.process_start.clone(),
         session_id: signal.session_id.clone(),
-        session_profile_id: crate::agents::providers::registry::id_of(&signal.provider)
-            .is_some_and(|provider| {
-                crate::agents::providers::capabilities(provider).session_profiles
-            })
+        session_profile_id: crate::agents::harness::registry::id_of(&signal.provider)
+            .is_some_and(|provider| crate::agents::harness::capabilities(provider).session_profiles)
             .then(|| {
                 crate::agents::session_profiles::process_marker(signal.pid, &signal.process_start)
             })
@@ -1160,7 +1158,7 @@ pub(crate) fn live_entries(panes: &[Pane], unplaced: &[Discovered]) -> Vec<Entry
         if process_start.is_empty() {
             return None;
         }
-        let capabilities = crate::agents::providers::capabilities(agent.provider.as_str());
+        let capabilities = crate::agents::harness::capabilities(agent.provider.as_str());
         let session_profile_id = capabilities
             .session_profiles
             .then(|| crate::agents::session_profiles::process_marker(agent.pid, &process_start))

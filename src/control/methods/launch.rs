@@ -80,7 +80,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
     );
     let (_, agent) = control.resolve(&id)?;
     ensure!(
-        !crate::agents::providers::capabilities(agent.provider.as_str()).transcripts
+        !crate::agents::harness::capabilities(agent.provider.as_str()).transcripts
             || !agent.session_id.is_empty(),
         "Master conversation is unknown"
     );
@@ -104,11 +104,11 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         )
     });
     // A harness whose plugin is starting is waited for, as its launch is.
-    if crate::agents::providers::registry::get(&provider).is_none() {
+    if crate::agents::harness::registry::get(&provider).is_none() {
         let _ = crate::agents::harness_link::held(&provider);
     }
-    let Some(provider) = crate::agents::providers::registry::id_of(&provider)
-        .filter(|p| crate::agents::providers::capabilities(p).launchable)
+    let Some(provider) = crate::agents::harness::registry::id_of(&provider)
+        .filter(|p| crate::agents::harness::capabilities(p).launchable)
     else {
         bail!("Unsupported provider");
     };

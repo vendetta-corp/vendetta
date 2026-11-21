@@ -28,7 +28,7 @@ fn next_run_follows_the_zone_and_skips_paused_and_consumed_schedules() {
             at: None,
             timezone: Some("Europe/Athens".into()),
             enabled: true,
-            provider: "omp".into(),
+            provider: "fixture".into(),
             session_id: None,
             session_file: None,
             reuse: false,
@@ -173,7 +173,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
         at: at.map(str::to_owned),
         timezone: None,
         enabled: true,
-        provider: "omp".into(),
+        provider: "fixture".into(),
         session_id: None,
         session_file: None,
         reuse: false,
@@ -266,7 +266,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     let socket = paths.dir.join("tmux.sock");
     let mut state = paths.state().unwrap();
     let schedule = |id: &str, at: &str| {
-        serde_json::json!({"id": id, "at": at, "enabled": true, "provider": "omp",
+        serde_json::json!({"id": id, "at": at, "enabled": true, "provider": "fixture",
                 "session_id": null, "session_file": null, "cwd": "/tmp", "tmux_session": "p",
                 "prompt": "Remind"})
     };
@@ -384,7 +384,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         at: None,
         on_demand: false,
         timezone: None,
-        provider: Some("omp".into()),
+        provider: Some("fixture".into()),
         session_id: None,
         new: true,
         reuse: false,
@@ -410,7 +410,7 @@ fn setup() -> (tempfile::TempDir, Paths) {
         at: None,
         timezone: None,
         enabled: true,
-        provider: "omp".into(),
+        provider: "fixture".into(),
         session_id: Some("exact-id".into()),
         session_file: None,
         reuse: false,
@@ -543,7 +543,13 @@ fn update(command: Command) -> Command {
 fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    let saved = request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
+    let saved = request_at(
+        &paths,
+        &socket,
+        reusing("daily", "fixture", &paths.dir),
+        None,
+    )
+    .unwrap();
     assert_eq!(saved["reuse"], true);
     assert!(saved["session_id"].is_null());
     let before = fs::read(paths.dir.join("state.json")).unwrap();
@@ -557,12 +563,12 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
         )
         .is_err()
     );
-    let mut both = reusing("both", "omp", &paths.dir);
+    let mut both = reusing("both", "fixture", &paths.dir);
     if let Command::Add { new, .. } = &mut both {
         *new = true;
     }
     assert!(request_at(&paths, &socket, both, None).is_err());
-    let mut exact = reusing("exact", "omp", &paths.dir);
+    let mut exact = reusing("exact", "fixture", &paths.dir);
     if let Command::Add { session_id, .. } = &mut exact {
         *session_id = Some("conversation".into());
     }
@@ -574,8 +580,14 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
 fn reusing_runs_remember_the_started_conversation_and_target_it() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
-    let receipt = |action: &str, session: &str| serde_json::json!({"action": action, "provider": "omp", "session_id": session});
+    request_at(
+        &paths,
+        &socket,
+        reusing("daily", "fixture", &paths.dir),
+        None,
+    )
+    .unwrap();
+    let receipt = |action: &str, session: &str| serde_json::json!({"action": action, "provider": "fixture", "session_id": session});
     let mut targets = Vec::new();
     execute_with(&paths, Some("daily"), 101 * 60, None, |schedule| {
         targets.push(schedule.session_id.clone());
@@ -592,7 +604,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     assert_eq!(remembered.session_id, "first-conversation");
     assert_eq!(
         remembered.conversation_key,
-        vendetta_protocol::conversation_key("", "omp", 0, "", "first-conversation")
+        vendetta_protocol::conversation_key("", "fixture", 0, "", "first-conversation")
     );
     // The configuration itself is unchanged, so a confirmation still matches.
     assert!(record.schedule.session_id.is_none());
@@ -699,13 +711,13 @@ fn hook(data: Option<&str>) -> Trigger {
 fn conversation_keys_name_their_provider_and_session() {
     let key = vendetta_protocol::conversation_key("", "claude", 0, "", "a-session");
     assert_eq!(conversation_of(&key), Some(("claude", "a-session")));
-    let process = vendetta_protocol::process_key("boot", "omp", 7, "99");
+    let process = vendetta_protocol::process_key("boot", "fixture", 7, "99");
     assert_eq!(conversation_of(&process), None);
     assert_eq!(conversation_of(&format!("{key}/1:x")), None);
     assert_eq!(conversation_of("a-session"), None);
 }
 
-/// An OMP transcript of `session` that ran in `cwd`, as its receipt's file.
+/// A fixture transcript of `session` that ran in `cwd`, as its receipt's file.
 fn transcript(dir: &Path, session: &str, cwd: &Path) -> String {
     let path = dir.join(format!("{session}.jsonl"));
     fs::write(
@@ -727,11 +739,11 @@ fn started(id: &str, at_ms: i64, action: &str, session: &str, file: &str) -> His
         scheduled_at: None,
         started_ms: at_ms,
         finished_ms: Some(at_ms + 1),
-        provider: "omp".into(),
+        provider: "fixture".into(),
         session_id: None,
         status: "succeeded".into(),
         receipt: Some(serde_json::json!({
-            "action": action, "provider": "omp", "session_id": session,
+            "action": action, "provider": "fixture", "session_id": session,
             "session_file": file,
         })),
         error: None,
@@ -760,7 +772,7 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
         started("daily", 5, "resumed", &id("resumed"), &resumed),
     ];
     paths.save("state.json", &state).unwrap();
-    let saved = request_at(&paths, &socket, reusing("daily", "omp", &cwd), None).unwrap();
+    let saved = request_at(&paths, &socket, reusing("daily", "fixture", &cwd), None).unwrap();
     assert_eq!(saved["conversation"]["session_id"], id("new"));
     assert_eq!(saved["conversation"]["since_ms"], 3);
     let remembered = |paths: &Paths| {
@@ -777,13 +789,19 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     assert_eq!(remembered(&paths), Some(id("new")));
     // Gone, the next newest is taken; none left, the next run starts one.
     fs::remove_file(&new).unwrap();
-    let mut fresh = reusing("daily", "omp", &cwd);
+    let mut fresh = reusing("daily", "fixture", &cwd);
     if let Command::Add { new, reuse, .. } = &mut fresh {
         (*new, *reuse) = (true, false);
     }
     request_at(&paths, &socket, update(fresh), None).unwrap();
     assert_eq!(remembered(&paths), None);
-    request_at(&paths, &socket, update(reusing("daily", "omp", &cwd)), None).unwrap();
+    request_at(
+        &paths,
+        &socket,
+        update(reusing("daily", "fixture", &cwd)),
+        None,
+    )
+    .unwrap();
     assert_eq!(remembered(&paths), Some(id("old")));
     // Another harness's conversation is another conversation.
     fs::remove_file(&old).unwrap();
@@ -802,7 +820,7 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
     let from = |provider: Option<&str>, key: String| {
-        let mut command = reusing("daily", "omp", &paths.dir);
+        let mut command = reusing("daily", "fixture", &paths.dir);
         if let Command::Add {
             provider: chosen,
             reuse,
@@ -816,13 +834,16 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
         }
         command
     };
-    let omp = vendetta_protocol::conversation_key("", "omp", 0, "", "a-session");
+    let fixture = vendetta_protocol::conversation_key("", "fixture", 0, "", "a-session");
     let before = fs::read(paths.dir.join("state.json")).unwrap();
     // Finding a named conversation reads the owner's history, so the
     // integration smoke takes one: tests/tmux_schedule.py.
     for refused in [
-        from(Some("claude"), omp),
-        from(None, vendetta_protocol::process_key("boot", "omp", 7, "99")),
+        from(Some("claude"), fixture),
+        from(
+            None,
+            vendetta_protocol::process_key("boot", "fixture", 7, "99"),
+        ),
         from(None, "not a key".into()),
     ] {
         assert!(request_at(&paths, &socket, refused, None).is_err());
@@ -834,7 +855,7 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
 fn on_demand_schedules_run_only_when_asked() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    let mut demand = reusing("demand", "omp", &paths.dir);
+    let mut demand = reusing("demand", "fixture", &paths.dir);
     if let Command::Add {
         cron, on_demand, ..
     } = &mut demand
@@ -843,7 +864,7 @@ fn on_demand_schedules_run_only_when_asked() {
     }
     let saved = request_at(&paths, &socket, demand, None).unwrap();
     assert!(saved["cron"].is_null() && saved["at"].is_null());
-    let mut both = reusing("both", "omp", &paths.dir);
+    let mut both = reusing("both", "fixture", &paths.dir);
     if let Command::Add { on_demand, .. } = &mut both {
         *on_demand = true;
     }
@@ -989,7 +1010,13 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     let socket = paths.dir.join("absent.sock");
     let other_cwd = paths.dir.join("other");
     fs::create_dir(&other_cwd).unwrap();
-    request_at(&paths, &socket, reusing("daily", "omp", &paths.dir), None).unwrap();
+    request_at(
+        &paths,
+        &socket,
+        reusing("daily", "fixture", &paths.dir),
+        None,
+    )
+    .unwrap();
     let remember = || {
         let mut state = paths.state().unwrap();
         let record = state
@@ -997,7 +1024,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
             .iter_mut()
             .find(|r| r.schedule.id == "daily")
             .unwrap();
-        record.conversation = Some(Conversation::new("omp", "kept", 1));
+        record.conversation = Some(Conversation::new("fixture", "kept", 1));
         paths.save("state.json", &state).unwrap();
     };
     let remembered = || {
@@ -1011,7 +1038,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
             .conversation
     };
     remember();
-    let mut retimed = reusing("daily", "omp", &paths.dir);
+    let mut retimed = reusing("daily", "fixture", &paths.dir);
     if let Command::Add { cron, prompt, .. } = &mut retimed {
         *cron = Some("0 10 * * *".into());
         *prompt = "another prompt".into();
@@ -1020,14 +1047,14 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     assert_eq!(remembered().unwrap().session_id, "kept");
     for changed in [
         reusing("daily", "strict", &paths.dir),
-        reusing("daily", "omp", &other_cwd),
+        reusing("daily", "fixture", &other_cwd),
     ] {
         remember();
         request_at(&paths, &socket, update(changed), None).unwrap();
         assert_eq!(remembered(), None);
     }
     remember();
-    let mut fresh = reusing("daily", "omp", &paths.dir);
+    let mut fresh = reusing("daily", "fixture", &paths.dir);
     if let Command::Add { new, reuse, .. } = &mut fresh {
         (*new, *reuse) = (true, false);
     }
@@ -1045,7 +1072,7 @@ fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
         at: at.map(str::to_owned),
         on_demand: false,
         timezone: None,
-        provider: Some("omp".into()),
+        provider: Some("fixture".into()),
         session_id: None,
         new: true,
         reuse: false,
@@ -1478,7 +1505,7 @@ fn failed_one_off_claim_persistence_never_dispatches_or_consumes() {
         scheduled_at: None,
         started_ms: 0,
         finished_ms: Some(0),
-        provider: "omp".into(),
+        provider: "fixture".into(),
         session_id: None,
         status: "succeeded".into(),
         receipt: Some(serde_json::json!("")),
@@ -1791,7 +1818,7 @@ fn history_is_ordered_bounded_and_retained_after_removal() {
             scheduled_at: None,
             started_ms: i,
             finished_ms: Some(i),
-            provider: "omp".into(),
+            provider: "fixture".into(),
             session_id: None,
             status: "succeeded".into(),
             receipt: Some(serde_json::json!({"session_id": format!("new-{i}")})),
@@ -2064,6 +2091,6 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
         "{error:#}"
     );
     let mut built_in = kept;
-    built_in.provider = "omp".into();
+    built_in.provider = "fixture".into();
     request_at(&paths, &socket, update_command(&built_in), None).unwrap();
 }

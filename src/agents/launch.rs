@@ -2,7 +2,7 @@
 //! and profiles, the durable launch journal that lets an exited conversation
 //! resume exactly, and the Master's single-launch fence. The host only places
 //! a command in a pane and reports which process started there.
-use crate::agents::providers::{resume_arguments, safe_session_id};
+use crate::agents::harness::{resume_arguments, safe_session_id};
 use crate::hosts::host::{Host, LaunchDestination, LaunchReceipt, Pane};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -464,7 +464,7 @@ pub(crate) fn validate_idle_restore(
         safe_session_id(&entry.session_id),
         "missing durable session identity"
     );
-    if let Some(provider) = crate::agents::providers::registry::id_of(&entry.provider) {
+    if let Some(provider) = crate::agents::harness::registry::id_of(&entry.provider) {
         crate::agents::harnesses::verify_resume(
             provider,
             &entry.session_id,
@@ -497,7 +497,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
     entry: &crate::chooser::history::Entry,
 ) -> Result<LaunchReceipt> {
     let mut entry = entry.clone();
-    crate::agents::providers::recover_metadata(&mut entry)?;
+    crate::agents::harness::recover_metadata(&mut entry)?;
     let server = host.server_key()?;
     ensure!(
         !server.is_empty()
@@ -542,7 +542,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
         return Ok(receipt);
     }
     let resume = resume_arguments(&entry)?;
-    let provider = crate::agents::providers::registry::id_of(&entry.provider)
+    let provider = crate::agents::harness::registry::id_of(&entry.provider)
         .with_context(|| format!("Cannot restore unknown provider: {}", entry.provider))?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let profile = crate::agents::session_profiles::restore(&entry)?;
@@ -554,8 +554,7 @@ pub(crate) fn restore<H: Host + ?Sized>(
     let profile_environment = profile
         .as_ref()
         .map(|(token, _)| format!("{}={token}", crate::agents::session_profiles::MARKER));
-    let executable =
-        crate::agents::providers::provider_executable(provider, Path::new(&entry.cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(&entry.cwd))?;
     let mut command = Vec::new();
     policy.append_command(
         &mut command,
@@ -624,7 +623,7 @@ pub(crate) fn scheduled<H: Host + ?Sized>(
         .map(|id| crate::agents::session_profiles::lookup(provider, id, None))
         .transpose()?
         .flatten();
-    let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let environment = profile
         .as_ref()
@@ -677,13 +676,13 @@ pub(crate) fn declared<H: Host + ?Sized>(
     let guard = ResumeGuard::acquire(host, provider, session_id)?;
     // The transcript's own working directory: a declared agent resumes
     // wherever its conversation began.
-    let located = crate::agents::providers::sessions::locate(provider, session_id, None)?
+    let located = crate::agents::harness::sessions::locate(provider, session_id, None)?
         .context("Its conversation's transcript is gone")?;
     let file = located.path.to_str().context("Non-UTF8 session file")?;
     let resume = crate::agents::harnesses::resume(provider, session_id, file, &located.cwd)?;
     let policy = crate::agents::harnesses::policy(provider)?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
-    let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let mut command = Vec::new();
     policy.append_command(
         &mut command,
@@ -724,7 +723,7 @@ pub(crate) fn agent<H: Host + ?Sized>(
 ) -> Result<LaunchReceipt> {
     let policy = crate::agents::harnesses::policy(provider)?;
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
-    let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     let mut command = Vec::with_capacity(
         3 + policy.environment.len() + policy.arguments.len() + chosen.len() + arguments.len(),
     );
@@ -759,7 +758,7 @@ pub(crate) fn profile<H: Host + ?Sized>(
     let chosen = crate::agents::harnesses::arguments(provider, choice)?;
     let arguments = crate::agents::session_profiles::arguments(profile)?;
     let policy = crate::agents::harnesses::policy(provider)?;
-    let executable = crate::agents::providers::provider_executable(provider, Path::new(cwd))?;
+    let executable = crate::agents::harness::provider_executable(provider, Path::new(cwd))?;
     // Persist before any launch side effect. A lost receipt must never erase
     // the launch contract; the inherited marker is recorded by lifecycle discovery.
     let token = crate::agents::session_profiles::prepare(profile)?;
@@ -997,7 +996,7 @@ fn launches(command: &[&str]) -> Option<vendetta_protocol::ProviderId> {
             && Path::new(arg).file_name().is_none_or(|name| name != "env")
     })?;
     let name = Path::new(executable).file_name()?.to_str()?;
-    crate::agents::providers::detect::named(name).map(|harness| harness.id().clone())
+    crate::agents::harness::detect::named(name).map(|harness| harness.id().clone())
 }
 
 #[cfg(test)]

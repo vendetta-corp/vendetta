@@ -91,7 +91,7 @@ pub(crate) fn build(
             // A pane title's own glyphs read without them.
             let title = entry["provider"]
                 .as_str()
-                .and_then(crate::agents::providers::registry::get)
+                .and_then(crate::agents::harness::registry::get)
                 .filter(|harness| harness.capabilities.titles_pane)
                 .map_or_else(
                     || title.to_owned(),
@@ -319,10 +319,10 @@ mod tests {
             live("approval-early","approval","gamma",2), loading,
         ]});
         let ended = |id: &str, ago_ms: i64| {
-            json!({"id":id,"title":"","tab":"1: agent","provider":"omp","project":"",
+            json!({"id":id,"title":"","tab":"1: agent","provider":"fixture","project":"",
                 "tmux_session":"delta","exited":true,"updated_ms":10_000_000_000 - ago_ms})
         };
-        let claude = json!({"id":"claude","title":"Old task","provider":"omp",
+        let claude = json!({"id":"claude","title":"Old task","provider":"fixture",
             "project":"delta","exited":true,"updated_ms":10_000_000_000_i64 - 120_000});
         let history = json!({"entries":[
             ended("recent", 60_000), ended("yesterday", 2 * ENDED_WINDOW_MS), claude,

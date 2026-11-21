@@ -282,10 +282,10 @@ fn agent_info(control: &mut Control, _name: &str, arguments: Value) -> Result<Va
         _ => bail!("Give either id or conversation_key"),
     };
     let (mut info, path) =
-        crate::agents::providers::info::read(&provider, &session_id, hint.as_deref())?;
+        crate::agents::harness::info::read(&provider, &session_id, hint.as_deref())?;
     // A bridged session's account limits are as current as its live sessions'
     // newest reading, however the conversation is named.
-    if crate::agents::providers::capabilities(&provider).has_mod {
+    if crate::agents::harness::capabilities(&provider).has_mod {
         match args
             .id
             .clone()

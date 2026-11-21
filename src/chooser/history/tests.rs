@@ -107,7 +107,7 @@ fn managed_ownership_survives_sparse_final_metadata_only_for_exact_process_locat
         other.managed = false;
         match field {
             "server" => other.server.push_str("-other"),
-            "provider" => other.provider = "omp".into(),
+            "provider" => other.provider = "fixture".into(),
             "pid" => other.pid -= 1,
             "start" => other.process_start.push('1'),
             "pane" => other.pane = "%999".into(),
@@ -177,7 +177,7 @@ fn transcript(dir: &Path, id: &str, title: &str) -> String {
 fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_journals() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut first = entry();
-    first.provider = "omp".into();
+    first.provider = "fixture".into();
     first.session_id = "first".into();
     first.server = "/tmp/socket,1,1,old-boot".into();
     first.title = "π > Use the Xdealer Browser Session".into();
@@ -218,7 +218,7 @@ fn archive_titles_recover_exact_conversations_without_mutating_transcripts_or_jo
 fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut first = entry();
-    first.provider = "omp".into();
+    first.provider = "fixture".into();
     first.session_id = "first".into();
     first.server = "/tmp/socket,1,1,old-boot".into();
     first.session_file = transcript(dir.path(), "first", "First title");
@@ -257,7 +257,7 @@ fn shared_file_never_merges_distinct_ids_but_reboot_incarnations_deduplicate() {
 fn reused_live_pane_does_not_supply_a_conversation_title() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut old = entry();
-    old.provider = "omp".into();
+    old.provider = "fixture".into();
     old.session_file = transcript(dir.path(), &old.session_id, "Old conversation");
     old.title.clear();
     append(dir.path(), "hook", &old).unwrap();
@@ -276,12 +276,12 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
         index: 0,
         active: true,
         pid: std::process::id(),
-        command: "omp".into(),
+        command: "fixture".into(),
         title: "π > New conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: "omp".parse().unwrap(),
+            provider: "fixture".parse().unwrap(),
             title: "New conversation".into(),
             pid: std::process::id(),
             session_id: old.session_id.clone(),
@@ -301,7 +301,7 @@ fn reused_live_pane_does_not_supply_a_conversation_title() {
     );
     // A harness that titles its pane is named by it.
     let mut titled = pane.clone();
-    titled.agents[0].provider = crate::agents::providers::registry::BRIDGED.parse().unwrap();
+    titled.agents[0].provider = crate::agents::harness::registry::BRIDGED.parse().unwrap();
     titled.agents[0].title = "Generic agent label".into();
     titled.title = "Observed native title".into();
     assert_eq!(
@@ -420,7 +420,7 @@ fn a_recovered_title_is_read_again_once_its_transcript_changes() {
         .unwrap();
     };
     let mut entry = entry();
-    entry.provider = "omp".into();
+    entry.provider = "fixture".into();
     entry.session_id = "recovered-1".into();
     entry.session_file = transcript.to_string_lossy().into_owned();
     let recovered = |entry: &Entry| {
@@ -439,14 +439,14 @@ fn a_recovered_title_is_read_again_once_its_transcript_changes() {
 fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut observed = entry();
-    observed.provider = "omp".into();
+    observed.provider = "fixture".into();
     observed.session_file = "/transcripts/observed.jsonl".into();
     append(dir.path(), "observed", &observed).unwrap();
     assert_eq!(
         session_file_from(
             dir.path(),
             &observed.boot,
-            "omp",
+            "fixture",
             observed.pid,
             &observed.process_start,
             &observed.session_id,
@@ -460,7 +460,7 @@ fn a_transcript_hint_comes_from_the_journal_named_for_its_process() {
 fn transcript_hint_requires_exact_observed_process_and_session() {
     let dir = crate::test_support::tempdir().unwrap();
     let mut exact = entry();
-    exact.provider = "omp".into();
+    exact.provider = "fixture".into();
     exact.session_file = dir
         .path()
         .join("custom literal transcript.jsonl")
@@ -493,7 +493,7 @@ fn transcript_hint_requires_exact_observed_process_and_session() {
         session_file_from(
             dir.path(),
             &exact.boot,
-            "omp",
+            "fixture",
             exact.pid,
             &exact.process_start,
             &exact.session_id,
@@ -505,7 +505,7 @@ fn transcript_hint_requires_exact_observed_process_and_session() {
         session_file_from(
             dir.path(),
             &exact.boot,
-            "omp",
+            "fixture",
             exact.pid,
             "",
             &exact.session_id,
@@ -517,7 +517,7 @@ fn transcript_hint_requires_exact_observed_process_and_session() {
         session_file_from(
             dir.path(),
             &exact.boot,
-            "omp",
+            "fixture",
             exact.pid,
             &exact.process_start,
             "",
@@ -725,7 +725,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
     let mut archived = current.clone();
     archived.boot = "retired-boot".into();
     archived.server = "/tmp/retired-server,123,99".into();
-    archived.provider = "omp".into();
+    archived.provider = "fixture".into();
     archived.pid = std::process::id();
     archived.process_start = crate::agents::discovery::process_start(archived.pid);
     archived.session_file = dir
@@ -749,7 +749,7 @@ fn restored_live_conversation_replaces_legacy_archive_and_keeps_resume_file() {
         index: 0,
         active: true,
         pid: archived.pid,
-        command: "omp".into(),
+        command: "fixture".into(),
         title: "Restored conversation".into(),
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
@@ -868,7 +868,7 @@ fn deletion_tombstones_prevent_late_writers_and_older_process_resurrection() {
     delete_from(dir.path(), &archived[0]).unwrap();
     assert!(!append(dir.path(), "observed", &latest).unwrap());
     assert!(!append(dir.path(), "hook", &previous).unwrap());
-    // The omp extension can finish its atomic rename after Rust deletion.
+    // A harness's extension can finish its atomic rename after Rust deletion.
     fs::write(
         dir.path().join("delayed.json"),
         serde_json::to_vec(&[latest.clone(), previous]).unwrap(),
@@ -923,18 +923,21 @@ fn a_conversations_transcript_comes_from_its_newest_entry() {
         session_file_in(dir.path(), &older.provider, &older.session_id).as_deref(),
         Some("/new/thread.jsonl")
     );
-    assert_eq!(session_file_in(dir.path(), "omp", &older.session_id), None);
+    assert_eq!(
+        session_file_in(dir.path(), "fixture", &older.session_id),
+        None
+    );
     assert_eq!(session_file_in(dir.path(), &older.provider, ""), None);
 }
 
 #[test]
 fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title() {
-    use crate::agents::providers::sessions::tests::{CLAUDE_ID, claude_record};
+    use crate::agents::harness::sessions::tests::{CLAUDE_ID, claude_record};
     let dir = crate::test_support::tempdir().unwrap();
     let transcript = dir.path().join(format!("{CLAUDE_ID}.jsonl"));
     fs::write(&transcript, format!("{}\n", claude_record(dir.path()))).unwrap();
     let mut first = entry();
-    first.provider = crate::agents::providers::registry::BRIDGED.into();
+    first.provider = crate::agents::harness::registry::BRIDGED.into();
     first.session_id = CLAUDE_ID.into();
     first.session_file = transcript.to_string_lossy().into_owned();
     first.title = "hello machine".into();
@@ -961,7 +964,7 @@ fn a_resumed_agent_seen_before_it_titles_its_pane_keeps_the_conversations_title(
         cwd: dir.path().to_string_lossy().into_owned(),
         dead: false,
         agents: vec![crate::agents::discovery::Agent {
-            provider: crate::agents::providers::registry::BRIDGED.parse().unwrap(),
+            provider: crate::agents::harness::registry::BRIDGED.parse().unwrap(),
             title: String::new(),
             pid: std::process::id(),
             session_id: CLAUDE_ID.into(),

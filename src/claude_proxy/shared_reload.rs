@@ -146,7 +146,7 @@ fn sessions(client: &vendetta_protocol::Client) -> Result<Vec<Session>> {
         .filter(|agent| {
             agent["provider"]
                 .as_str()
-                .is_some_and(|id| crate::agents::providers::capabilities(id).has_mod)
+                .is_some_and(|id| crate::agents::harness::capabilities(id).has_mod)
                 && agent.get("shared").is_none()
         })
         .filter_map(|agent| {

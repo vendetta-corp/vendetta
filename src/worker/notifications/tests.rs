@@ -8,7 +8,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
         managed: false,
         pane: "%1".into(),
         tmux_session: "$1".into(),
-        provider: "omp".into(),
+        provider: "fixture".into(),
         pid: 42,
         process_start: "100".into(),
         session_id: "conversation".into(),
@@ -28,7 +28,7 @@ fn entry(activity: Option<Activity>, updated_ms: i64) -> Entry {
 
 #[test]
 fn a_machine_sends_a_bounded_number_of_alerts() {
-    let inner = vendetta_protocol::process_key("b", "omp", 7, "9");
+    let inner = vendetta_protocol::process_key("b", "fixture", 7, "9");
     let machine = vendetta_protocol::machine_key("g", &inner).unwrap();
     let mut budget = MachineBudget::default();
     let now = Instant::now();
@@ -184,7 +184,7 @@ fn listing(agents: &[(&str, &str, bool, &str)]) -> Vec<serde_json::Value> {
     agents
         .iter()
         .map(|(process, state, question, detail)| {
-            serde_json::json!({"process_key": process, "provider": "omp",
+            serde_json::json!({"process_key": process, "provider": "fixture",
                     "conversation_key": format!("conversation-{process}"), "state": state,
                     "question_pending": question, "detail": detail, "title": "Refactor"})
         })
@@ -204,11 +204,11 @@ fn an_agent_exits_when_it_leaves_the_listing_and_its_process_is_gone() {
     let mut child = std::process::Command::new("true").spawn().unwrap();
     let dead = child.id();
     child.wait().unwrap();
-    let gone = vendetta_protocol::process_key(boot, "omp", dead, "1");
+    let gone = vendetta_protocol::process_key(boot, "fixture", dead, "1");
     let me = std::process::id();
     let alive = vendetta_protocol::process_key(
         boot,
-        "omp",
+        "fixture",
         me,
         &crate::agents::discovery::process_start(me),
     );
@@ -324,7 +324,7 @@ fn a_restarted_worker_tells_of_turns_that_ended_while_it_was_down() {
     let me = std::process::id();
     let alive = vendetta_protocol::process_key(
         boot,
-        "omp",
+        "fixture",
         me,
         &crate::agents::discovery::process_start(me),
     );
@@ -465,7 +465,7 @@ fn observed_questions_approvals_and_flickers() {
 #[test]
 fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     let notice = hud_notice(
-        "omp",
+        "fixture",
         Activity::Completed,
         ("✳ Fix the build", "vendetta", "%12"),
         false,
@@ -475,11 +475,11 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     assert_eq!(
         notice,
         serde_json::json!({"agent": "Fix the build", "project": "vendetta",
-                "pane": "%12", "provider": "OMP", "event": "finished",
+                "pane": "%12", "provider": "Fixture", "event": "finished",
                 "text": "## Done\n\n**Fixed** the `alert` path.\n- one"})
     );
     let master = hud_notice(
-        "omp",
+        "fixture",
         Activity::Approval,
         ("stale task", "home", ""),
         true,
@@ -492,14 +492,14 @@ fn hud_notices_name_the_agent_and_project_and_keep_all_it_said() {
     );
     // Untitled, it is named by its provider; very long text is cut.
     let long = hud_notice(
-        "omp",
+        "fixture",
         Activity::Input,
         ("", "p", ""),
         false,
         &"word ".repeat(1000),
     )
     .unwrap();
-    assert_eq!(long["agent"], "OMP");
+    assert_eq!(long["agent"], "Fixture");
     assert_eq!(
         long["text"].as_str().unwrap().chars().count(),
         HUD_CHARS + 1
@@ -532,7 +532,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         ..Settings::default()
     };
     let finished = Message::from_parts(
-        "omp",
+        "fixture",
         Activity::Completed,
         "Refactor",
         "k",
@@ -546,7 +546,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         ("Refactor", "All set.")
     );
     let asked = Message::from_parts(
-        "omp",
+        "fixture",
         Activity::Input,
         "Refactor",
         "k",
@@ -561,7 +561,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
         "only finished turns carry a reply"
     );
     let master = Message::from_parts(
-        "omp",
+        "fixture",
         Activity::Completed,
         "✳ Daily Kubernetes cluster health check",
         "k",
@@ -592,7 +592,7 @@ fn app_links_name_the_conversation_by_hash_alone() {
     );
     assert_eq!(
         chat,
-        chat_link("vendetta:conversation:v1/3:omp/12:019a-session")
+        chat_link("vendetta:conversation:v1/7:fixture/12:019a-session")
     );
     event.pid += 1;
     assert_eq!(

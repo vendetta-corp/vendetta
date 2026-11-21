@@ -1,8 +1,11 @@
-//! Provider-specific knowledge. Each submodule owns one harness; this module
-//! dispatches by provider so callers never match on provider names.
+//! The harness registry and what the worker reads through it: detection,
+//! sessions, commands, and models, dispatched by harness id so callers never
+//! match on harness names.
 
 pub(crate) mod commands;
 pub(crate) mod detect;
+#[cfg(test)]
+pub(crate) mod fixture;
 pub(crate) mod info;
 pub(crate) mod sessions;
 
@@ -21,7 +24,7 @@ use std::path::Path;
 pub(super) fn resume_arguments(entry: &crate::chooser::history::Entry) -> Result<Vec<String>> {
     ensure!(entry.exited, "Only exited history can be restored");
     ensure!(entry.process_exited(), "This agent is still running");
-    let provider = crate::agents::providers::registry::id_of(&entry.provider)
+    let provider = crate::agents::harness::registry::id_of(&entry.provider)
         .filter(|provider| capabilities(provider).launchable);
     let Some(provider) = provider else {
         bail!("Cannot restore unknown provider: {}", entry.provider);

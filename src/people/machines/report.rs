@@ -140,7 +140,7 @@ pub fn is_reporter(pid: u32) -> bool {
 /// its worker, just started, may not have declared yet: of these, one known
 /// not to launch is left out.
 fn providers() -> Vec<String> {
-    use crate::agents::providers::registry;
+    use crate::agents::harness::registry;
     let mut ids: Vec<String> = registry::launchable()
         .map(|harness| harness.id().to_string())
         .collect();

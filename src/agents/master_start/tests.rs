@@ -193,10 +193,10 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
     let hosts = crate::hosts::host::Hosts::new(dir.join("absent.sock"));
     let cwd = dir.to_str().unwrap();
     for (cwd, command, name) in [
-        ("relative", vec!["omp"], "configured-master"),
+        ("relative", vec!["fixture"], "configured-master"),
         (cwd, vec![], "configured-master"),
-        (cwd, vec!["omp", "bad\0arg"], "configured-master"),
-        (cwd, vec!["omp"], "bad:name"),
+        (cwd, vec!["fixture", "bad\0arg"], "configured-master"),
+        (cwd, vec!["fixture"], "bad:name"),
     ] {
         assert!(
             crate::hosts::host::Host::launch_master_command(
@@ -223,7 +223,7 @@ fn rejected_master_launch_is_atomic_and_unknown_launch_never_replays() {
             crate::hosts::host::LaunchDestination::New {
                 name: "configured-master"
             },
-            &["omp"],
+            &["fixture"],
         )
         .unwrap_err()
         .to_string()
@@ -324,7 +324,7 @@ fn settings_reject_invalid_argv_and_cwd() {
         vec!["".into()],
         vec!["--help".into()],
         vec!["KEY=value".into()],
-        vec!["omp".into(), "bad\0arg".into()],
+        vec!["fixture".into(), "bad\0arg".into()],
     ] {
         assert!(
             Settings {
@@ -338,7 +338,7 @@ fn settings_reject_invalid_argv_and_cwd() {
     assert!(
         Settings {
             cwd: "relative".into(),
-            command: vec!["omp".into()]
+            command: vec!["fixture".into()]
         }
         .validate()
         .is_err()
@@ -346,7 +346,7 @@ fn settings_reject_invalid_argv_and_cwd() {
     assert!(
         Settings {
             cwd: dir.join("missing"),
-            command: vec!["omp".into()]
+            command: vec!["fixture".into()]
         }
         .validate()
         .is_err()
@@ -354,15 +354,17 @@ fn settings_reject_invalid_argv_and_cwd() {
     assert!(
         Settings {
             cwd: dir.clone(),
-            command: vec!["omp".into(), "space ; literal".into()]
+            command: vec!["fixture".into(), "space ; literal".into()]
         }
         .validate()
         .is_ok()
     );
-    assert!(serde_json::from_value::<Settings>(serde_json::json!({"command":["omp"]})).is_err());
+    assert!(
+        serde_json::from_value::<Settings>(serde_json::json!({"command":["fixture"]})).is_err()
+    );
     assert!(
         serde_json::from_value::<Settings>(
-            serde_json::json!({"cwd":dir,"command":["omp"],"prompt":"never"})
+            serde_json::json!({"cwd":dir,"command":["fixture"],"prompt":"never"})
         )
         .is_err()
     );

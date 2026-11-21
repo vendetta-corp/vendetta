@@ -3,7 +3,7 @@
 //! records it reads.
 
 use crate::agents::discovery::{State, process_start};
-use crate::agents::providers::{detect, registry};
+use crate::agents::harness::{detect, registry};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,

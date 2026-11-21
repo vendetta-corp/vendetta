@@ -1084,13 +1084,13 @@ impl Reconciler {
     ) -> std::result::Result<Started, Failed> {
         // What would fail before the host is asked to launch, checked first:
         // any error after that may have started it.
-        crate::agents::providers::provider_executable(&spec.provider, Path::new(&spec.cwd))
+        crate::agents::harness::provider_executable(&spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
         // Claude takes its name at launch; the names store names the rest.
         if let Some(name) = spec.name.as_ref().filter(|_| {
-            crate::agents::providers::capabilities(spec.provider.as_str()).names_at_launch
+            crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
         }) {
             args["name"] = json!(name);
         }
@@ -1227,7 +1227,7 @@ impl Reconciler {
         let control = self.routed().map_err(Failed::Certain)?;
         let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": machine});
         if let Some(name) = spec.name.as_ref().filter(|_| {
-            crate::agents::providers::capabilities(spec.provider.as_str()).names_at_launch
+            crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
         }) {
             args["name"] = json!(name);
         }
@@ -2284,7 +2284,7 @@ mod tests {
         Declared {
             folder: folder.into(),
             id: "a".into(),
-            provider: "omp".into(),
+            provider: "fixture".into(),
             cwd: folder.into(),
             process_key: None,
             conversation_key: None,

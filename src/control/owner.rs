@@ -86,7 +86,7 @@ pub(crate) fn agent_among(pid: u32, processes: &Processes) -> Option<(u32, Strin
     let state = vendetta_protocol::state_directory();
     agent_among_with(pid, processes, |pid, name| {
         let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
-        let harness = crate::agents::providers::detect::harness(name, &command_line)?;
+        let harness = crate::agents::harness::detect::harness(name, &command_line)?;
         let environment = vendetta_protocol::process::environment(pid).unwrap_or_default();
         (!elsewhere(&environment, &state)).then(|| harness.id().to_string())
     })

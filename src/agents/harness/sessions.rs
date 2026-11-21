@@ -12,7 +12,7 @@ use vendetta_harness::wire::{Located, SessionRef};
 /// directory a conversation resumes in (`transcript_cwd`) needs that exact
 /// transcript and directory; others fill in what the entry lacks.
 pub(crate) fn recover_metadata(entry: &mut crate::chooser::history::Entry) -> Result<()> {
-    let provider = crate::agents::providers::registry::id_of(&entry.provider);
+    let provider = crate::agents::harness::registry::id_of(&entry.provider);
     let Some(provider) = provider.filter(|provider| registry::capabilities(provider).transcripts)
     else {
         return Ok(());
@@ -90,7 +90,7 @@ pub(crate) fn provider_executable(provider: &str, cwd: &Path) -> Result<PathBuf>
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::agents::providers::resume_arguments;
+    use crate::agents::harness::resume_arguments;
     use std::fs;
 
     pub(crate) const CLAUDE_ID: &str = "977e0895-9d0d-429f-976b-2241cf573f0a";
@@ -132,7 +132,7 @@ pub(crate) mod tests {
     fn unsafe_resume_values_are_rejected_without_a_shell_fallback() {
         let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = "omp".into();
+        entry.provider = "fixture".into();
         for id in [
             "",
             "--last",
@@ -156,7 +156,7 @@ pub(crate) mod tests {
     fn stale_exited_flag_cannot_resume_a_live_process() {
         let dir = crate::test_support::tempdir().unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = "omp".into();
+        entry.provider = "fixture".into();
         entry.pid = std::process::id();
         entry.process_start = crate::agents::discovery::process_start(entry.pid);
         assert!(resume_arguments(&entry).is_err());
@@ -171,12 +171,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn omp_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file() {
+    fn a_harness_resuming_from_its_file_uses_the_exact_saved_file_and_never_falls_back_from_a_missing_file()
+     {
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal ; 'session'.jsonl");
         std::fs::write(&session, b"").unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = "omp".into();
+        entry.provider = "fixture".into();
         entry.session_file = session.to_string_lossy().into_owned();
         assert_eq!(
             resume_arguments(&entry).unwrap(),
@@ -205,7 +206,7 @@ pub(crate) mod tests {
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{header}\n")).unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = crate::agents::providers::registry::STRICT.into();
+        entry.provider = crate::agents::harness::registry::STRICT.into();
         entry.session_file = session.to_string_lossy().into_owned();
         // The transcript's directory, and its exact path, fill in what is missing.
         entry.cwd.clear();
@@ -226,13 +227,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn recovery_reads_exact_omp_header_after_title_slot_not_messages() {
+    fn recovery_reads_exact_fixture_header_after_title_slot_not_messages() {
         let dir = crate::test_support::tempdir().unwrap();
         let session = dir.path().join("literal session.jsonl");
         let header = serde_json::json!({"type": "session", "id": "thread-123", "cwd": dir.path()});
         fs::write(&session, format!("{{\"type\":\"title\",\"title\":\"Not an identity\"}}\n{header}\nnot a JSON message\n")).unwrap();
         let mut entry = exited_entry(dir.path());
-        entry.provider = "omp".into();
+        entry.provider = "fixture".into();
         entry.session_file = session.to_string_lossy().into_owned();
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();
@@ -241,8 +242,10 @@ pub(crate) mod tests {
             resume_arguments(&entry).unwrap(),
             ["--resume", &entry.session_file]
         );
-        let omp = registry::get("omp").unwrap().plugin;
-        assert!(vendetta_harness::session_metadata(omp, &session, "different-thread").is_none());
+        let fixture = registry::get("fixture").unwrap().plugin;
+        assert!(
+            vendetta_harness::session_metadata(fixture, &session, "different-thread").is_none()
+        );
         fs::remove_file(&session).unwrap();
         entry.cwd.clear();
         recover_metadata(&mut entry).unwrap();

@@ -3,7 +3,7 @@
 //! process.
 
 use crate::agents::discovery::State;
-use crate::agents::providers::registry;
+use crate::agents::harness::registry;
 use std::{
     collections::HashMap,
     fs,

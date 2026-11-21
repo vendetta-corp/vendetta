@@ -198,7 +198,7 @@ fn conversation_started(
     let session = receipt["session_id"].as_str()?;
     (receipt["action"] == "new"
         && receipt["provider"] == provider
-        && crate::agents::providers::safe_session_id(session))
+        && crate::agents::harness::safe_session_id(session))
     .then(|| Conversation {
         session_file: receipt["session_file"]
             .as_str()
@@ -468,7 +468,7 @@ pub(crate) fn conversation_of(key: &str) -> Option<(&str, &str)> {
     }
     (rest.is_empty()
         && vendetta_protocol::ProviderId::new(parts[0]).is_ok()
-        && crate::agents::providers::safe_session_id(parts[1]))
+        && crate::agents::harness::safe_session_id(parts[1]))
     .then_some((parts[0], parts[1]))
 }
 
@@ -531,7 +531,7 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
 /// stands, and a run of one that is off says so.
 fn known_harness(schedule: &Schedule) -> Result<()> {
     if !crate::people::capabilities::in_worker()
-        || crate::agents::providers::registry::get(&schedule.provider).is_some()
+        || crate::agents::harness::registry::get(&schedule.provider).is_some()
     {
         return Ok(());
     }
@@ -555,7 +555,7 @@ fn known_harness(schedule: &Schedule) -> Result<()> {
 fn validate_new(schedule: &Schedule) -> Result<()> {
     validate(schedule)?;
     let launchable = || {
-        let capabilities = crate::agents::providers::capabilities(&schedule.provider);
+        let capabilities = crate::agents::harness::capabilities(&schedule.provider);
         ensure!(
             schedule.session_id.is_some() || capabilities.launchable,
             "This provider supports scheduling only against an exact live conversation"
@@ -656,7 +656,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         schedule
             .session_id
             .as_deref()
-            .is_none_or(crate::agents::providers::safe_session_id),
+            .is_none_or(crate::agents::harness::safe_session_id),
         "Session ID must be an exact nonempty provider conversation ID"
     );
     ensure!(

@@ -94,7 +94,7 @@ fn only_a_harness_with_a_helper_names_native_records() {
     assert_eq!(record_fresh(&path, &hook.hook), Some(false));
     // A harness without a helper keeps no native records; a hook record is none.
     assert_eq!(
-        record_fresh(&dir.path().join("omp-native-1-1-2-1.json"), &hook.hook),
+        record_fresh(&dir.path().join("fixture-native-1-1-2-1.json"), &hook.hook),
         None
     );
     assert_eq!(

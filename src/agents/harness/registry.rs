@@ -7,15 +7,8 @@ use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use vendetta_harness::{Capabilities, Plugin};
 use vendetta_protocol::{Declaration, ProviderId};
 
-/// Every harness, in the order clients list them.
-#[cfg(not(test))]
-const PLUGINS: [&dyn Plugin; 0] = [];
-
-/// The worker's tests keep omp in this process as their fixture: a harness
-/// that launches, keeps transcripts, and has native reports and profiles.
-#[cfg(test)]
-const PLUGINS: [&dyn Plugin; 1] = [&vendetta_harness_omp::Omp];
-
+/// The harnesses of this process: none in the worker, whose harnesses are
+/// its plugins'; its tests' fixtures, served over loopback sockets.
 #[cfg(not(test))]
 fn fixtures() -> Vec<&'static dyn Plugin> {
     Vec::new()
@@ -43,6 +36,7 @@ fn fixtures() -> Vec<&'static dyn Plugin> {
     }))
     .unwrap();
     vec![
+        &super::fixture::Fixture,
         Box::leak(Box::new(Declared {
             id: BRIDGED,
             declaration,
@@ -53,7 +47,7 @@ fn fixtures() -> Vec<&'static dyn Plugin> {
 
 /// The harness the tests of what the worker does for a harness whose
 /// transcript header holds the directory a conversation resumes in reach:
-/// omp's transcripts, declared `transcript_cwd`; it takes a name at launch.
+/// the fixture's transcripts, declared `transcript_cwd`; it takes a name at launch.
 #[cfg(test)]
 pub(crate) const STRICT: &str = "strict";
 
@@ -76,23 +70,23 @@ impl Plugin for Strict {
         .unwrap()
     }
     fn session_roots(&self, home: Option<&std::path::Path>) -> Vec<std::path::PathBuf> {
-        vendetta_harness_omp::Omp.session_roots(home)
+        super::fixture::Fixture.session_roots(home)
     }
     fn session_layout(&self, id: &str) -> Option<vendetta_harness::SessionLayout> {
-        vendetta_harness_omp::Omp.session_layout(id)
+        super::fixture::Fixture.session_layout(id)
     }
     fn session_header(
         &self,
         reader: &mut dyn std::io::BufRead,
         id: &str,
     ) -> Option<(String, String)> {
-        vendetta_harness_omp::Omp.session_header(reader, id)
+        super::fixture::Fixture.session_header(reader, id)
     }
     fn resume_arguments<'a>(
         &self,
         target: &vendetta_harness::ResumeTarget<'a>,
     ) -> anyhow::Result<Vec<&'a str>> {
-        vendetta_harness_omp::Omp.resume_arguments(target)
+        super::fixture::Fixture.resume_arguments(target)
     }
     fn name_arguments(&self, name: &str) -> Vec<String> {
         vec!["--name".into(), name.into()]
@@ -113,9 +107,8 @@ impl Harness {
 }
 
 static HARNESSES: LazyLock<Vec<Harness>> = LazyLock::new(|| {
-    PLUGINS
+    fixtures()
         .into_iter()
-        .chain(fixtures())
         .filter_map(|plugin| {
             let declaration = plugin.declaration();
             if let Err(error) = vendetta_harness::check(&declaration) {
@@ -232,15 +225,15 @@ pub(crate) fn capabilities(id: impl AsRef<str>) -> Capabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::providers::detect;
-    use crate::agents::providers::{resume_arguments, sessions::tests::exited_entry};
+    use crate::agents::harness::detect;
+    use crate::agents::harness::{resume_arguments, sessions::tests::exited_entry};
     use vendetta_harness::ResumeTarget;
     use vendetta_protocol::Runtime;
 
     #[test]
     fn each_harness_registers_under_its_own_id_in_order() {
         let ids: Vec<_> = all().iter().map(|harness| harness.id().as_str()).collect();
-        assert_eq!(ids, ["omp", BRIDGED, STRICT]);
+        assert_eq!(ids, ["fixture", BRIDGED, STRICT]);
         for harness in all() {
             assert_eq!(harness.plugin.id(), harness.id().as_str());
             assert_eq!(get(harness.id().as_str()).unwrap().id(), harness.id());
@@ -285,11 +278,11 @@ mod tests {
     #[test]
     fn resume_arguments_match_the_core_dispatch() {
         let dir = crate::test_support::tempdir().unwrap();
-        let session = dir.path().join("omp session.jsonl");
+        let session = dir.path().join("fixture session.jsonl");
         std::fs::write(&session, b"").unwrap();
         for (provider, file) in [
-            ("omp", String::new()),
-            ("omp", session.to_string_lossy().into_owned()),
+            ("fixture", String::new()),
+            ("fixture", session.to_string_lossy().into_owned()),
         ] {
             let mut entry = exited_entry(dir.path());
             entry.provider = provider.into();
@@ -332,7 +325,10 @@ mod tests {
             .iter()
             .map(|harness| harness.id().as_str())
             .collect();
-        assert_eq!(ids, ["omp", BRIDGED, STRICT, "gemini", "not-a-provider"]);
+        assert_eq!(
+            ids,
+            ["fixture", BRIDGED, STRICT, "gemini", "not-a-provider"]
+        );
         let found = detect::harness_in(&declared, "fixture-agent", b"fixture-agent\0").unwrap();
         assert_eq!(found.id().as_str(), "gemini");
         assert_eq!(found.plugin.id(), "gemini");
