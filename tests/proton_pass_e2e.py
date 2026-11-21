@@ -3,7 +3,7 @@
 vendetta-proton-pass plugin over its stand-in pass-cli, secret-tool, and
 busctl (plugins/proton-pass/tests/fake.py), and the test calls the worker's
 secret_* methods as the owner, as a stand-in agent, and as a supervised
-plugin: status, search in the vaults agents see, a config reference read once
+plugin: its `secrets-pass` service the worker's alone and idle until asked, status, search in the vaults agents see, a config reference read once
 confirmed, the real ntfy plugin posting to a loopback server with the token
 its `{ secret }` names, the owner's reveal, and save.
 
@@ -37,6 +37,7 @@ BANK = 'pp-e2e-bank-Zc8Vm1Qk5Tr3'
 NTFY = 'tk_pp-e2e-ntfy-Wm5Rj2Gt7Lp0'
 SAVED = 'pp-e2e-saved-Hn6Kd3Bv8Ys1'
 VALUES = [GITHUB, NPM, TELEGRAM, BANK, NTFY, SAVED, TOKEN]
+METHODS = ['status', 'search', 'describe', 'reveal', 'save']
 
 
 def sha(text):
@@ -319,6 +320,24 @@ def main():
         with owned_worker.worker(binary, temp / 'tmux.sock', config, env, log):
             owner = owned_worker.Control(env, 'e2e-owner')
 
+            # Before anyone asks: secrets-pass is declared for the worker alone, the
+            # owner's own calls to it are refused, and nothing has run pass-cli yet.
+            def declared():
+                services = owner.call('services')['services']
+                return next((service for service in services if service['name'] == 'secrets-pass'), None)
+
+            service = wait(declared, 'secrets-pass was never declared')
+            assert service['plugin'] == 'proton-pass', service
+            assert [method['name'] for method in service['methods']] == METHODS, service
+            for method in service['methods']:
+                assert method['callers'] == [] and method['deadline_ms'] == 60000, method
+            for method in METHODS:
+                error = owner.call('service_call', {'service': 'secrets-pass', 'method': method, 'args': {}},
+                                   error=True)
+                assert error.startswith('service_refused'), error
+            assert not (fake / 'calls.jsonl').exists(), (fake / 'calls.jsonl').read_text()
+            print('PASS secrets-pass is the worker\'s alone, refuses the owner, and ran nothing before it was asked')
+
             def status():
                 return owner.call('secret_status')
 
@@ -427,6 +446,7 @@ def main():
             agent.stop()
         violations = fake / 'violations'
         assert not violations.exists(), violations.read_text()
+        assert 'FAKE-STDERR-SENTINEL' not in log.read_text(errors='replace'), 'pass-cli\'s stderr reached the log'
         found = leaks([log, temp / 'state', temp / 'reader', fake / 'calls.jsonl'])
         assert not found, f'values in files: {found}'
         print('PASS no value or token in the worker\'s log, its state, or pass-cli\'s arguments')
