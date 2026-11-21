@@ -76,6 +76,9 @@ class Sharer:
         self.refuse_next = None
         self.listener = None
         self.connections = []
+        # Connections that subscribed, each with its event count; one write at a time.
+        self.subscribers = {}
+        self.writing = threading.Lock()
         inner = key('process', 'boot', 'claude', '170', '1')
         self.process_key = key('machine', self.MACHINE, inner)
         self.conversation_key = key('machine', self.MACHINE, key('conversation', 'claude', 'live'))
@@ -152,6 +155,20 @@ class Sharer:
                 return {}
             raise ValueError(f'peer_unsupported: {method} is not offered across a share')
 
+    def set_machine_state(self, state):
+        """Its machine changes state, and its listing with it: as georgi's
+        worker does, an `agents` event tells each subscriber."""
+        with self.lock:
+            self.machine_state = state
+        with self.writing:
+            for connection in list(self.subscribers):
+                self.subscribers[connection] += 1
+                frame = {'type': 'event', 'seq': self.subscribers[connection], 'event': {'kind': 'agents'}}
+                try:
+                    connection.sendall(json.dumps(frame).encode() + b'\n')
+                except OSError:
+                    pass
+
     def serve_connection(self, connection):
         stream = connection.makefile('rb')
         try:
@@ -164,7 +181,10 @@ class Sharer:
                              'result': self.answer(frame['method'], frame.get('params') or {})}
                 except ValueError as error:
                     reply = {'type': 'response', 'id': frame['id'], 'error': str(error)}
-                connection.sendall(json.dumps(reply).encode() + b'\n')
+                with self.writing:
+                    connection.sendall(json.dumps(reply).encode() + b'\n')
+                    if frame['method'] == 'subscribe':
+                        self.subscribers.setdefault(connection, 0)
         except OSError:
             pass
         finally:
@@ -406,8 +426,7 @@ def main():
             close_chooser()
 
             # A stopped machine, then the sharer gone.
-            with sharer.lock:
-                sharer.machine_state = 'stopped'
+            sharer.set_machine_state('stopped')
             open_chooser()
             shown(lambda s: any(agent_row(line) and '■' in line for line in s.splitlines()),
                   'the stopped machine\'s icon on the shared agent', timeout=30)
