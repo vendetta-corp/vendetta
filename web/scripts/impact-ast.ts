@@ -11,6 +11,9 @@ type Node = { type: string; start: number; end: number; [key: string]: any };
  * - `load`: anything else, which runs as the module loads: every spec that loads it.
  */
 export type Kind = "code" | "inert" | "load";
+
+/** How units are named. A map recorded with another runs every spec until it is recorded again. */
+export const SCHEME = 3;
 export type Statement = {
   name: string | null;
   kind: Kind;
@@ -111,7 +114,8 @@ export function statements(source: string, file: string): { body: Statement[]; a
       else body.push(at(member, { name, kind: "code" }, { field: true }));
     }
   }
-  for (const unit of [...body]) if (unit.kind === "code" && unit.name && !unit.name.startsWith("route ")) nested(unit, ast, body, at);
+  // The mock's functions are small: its routes and cases are what tell its specs apart.
+  if (!mock) for (const unit of [...body]) if (unit.kind === "code" && unit.name) nested(unit, ast, body, at);
   return { body, ast };
 }
 

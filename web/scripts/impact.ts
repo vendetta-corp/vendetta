@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { type Statement, holder, lineOf, statements, withHolders } from "./impact-ast";
+import { SCHEME, type Statement, holder, lineOf, statements, withHolders } from "./impact-ast";
 
 const WEB = join(dirname(new URL(import.meta.url).pathname), "..");
 const ROOT = join(WEB, "..");
@@ -73,6 +73,7 @@ export function readMap(path = MAP): Map<string, Entry[]> | null {
     if (!line.trim() || line.startsWith("#")) continue;
     const entry = JSON.parse(line) as Entry;
     if (entry.spec === EVERY) {
+      if ((entry as Entry & { scheme?: number }).scheme !== SCHEME) return null;
       for (const [file, decls] of Object.entries(entry.ran)) for (const decl of decls) (every[file] ??= new Set()).add(decl);
     } else map.set(entry.spec, [...(map.get(entry.spec) ?? []), entry]);
   }
@@ -101,7 +102,7 @@ function writeMap(map: Map<string, Entry[]>, path = MAP) {
   };
   const lines = [
     "# The web e2e impact map (web/scripts/impact.ts): one spec a line, and on `*` what every spec ran. `bun run e2e:impact` records it; runs with E2E_IMPACT=1 update what they ran.",
-    JSON.stringify({ spec: EVERY, ran: group(every) }),
+    JSON.stringify({ spec: EVERY, scheme: SCHEME, ran: group(every) }),
   ];
   for (const spec of specs) {
     for (const entry of map.get(spec)!) lines.push(JSON.stringify({ ...entry, ran: group([...pairs(entry)].filter((pair) => !shared.has(pair))) }));
@@ -178,6 +179,17 @@ export function merge(dir: string, path = MAP) {
       ...(files.length ? { dirty: files } : {}),
     };
     const old = map.get(spec);
+    // A run may skip what a timer or a race decides (a debounced save): what the spec ran before
+    // in a file unchanged since still counts, so its coverage shrinks only when its code changes.
+    for (const previous of old ?? []) {
+      if (previous.hash !== entry.hash) continue;
+      const moved = drifted(previous, head);
+      for (const [file, decls] of Object.entries(previous.ran)) {
+        if (moved.has(file) || dirty.has(file)) continue;
+        entry.ran[file] = [...new Set([...(entry.ran[file] ?? []), ...decls])].sort();
+      }
+    }
+    entry.ran = Object.fromEntries(Object.keys(entry.ran).sort().map((file) => [file, entry.ran[file]]));
     // Only what changed rewrites a line, so a passing run of the same code leaves the map as it was:
     // what it ran, or a file it ran changing since the commit the line names.
     const plain = (e: Entry) => JSON.stringify({ ...e, seconds: 0, commit: "", dirty: [] });
