@@ -221,7 +221,7 @@ const SHIPPED: [(&str, Manifest); 28] = [
             ..NONE
         },
     ),
-    // The order harnesses list in, as they did built in; Claude's goes after omp.
+    // The order harnesses list in, as they did built in.
     ("harness-codex", HARNESS),
     ("harness-omp", HARNESS),
     ("harness-claude", HARNESS),
