@@ -46,7 +46,9 @@ def main():
     if not shutil.which('claude'):
         print('SKIP claude is not installed')
         return
-    root = Path(tempfile.mkdtemp(prefix='vendetta-claude-stale-'))
+    # Short: the Mod's helper binds sockets under each state folder, and a Unix
+    # socket's path holds at most 107 bytes.
+    root = Path(tempfile.mkdtemp(prefix='vcs-'))
     server = anthropic_model.serve(reply)
     socket = str(root / 'tmux.sock')
     rpc = None
@@ -148,7 +150,10 @@ def main():
 def declared(root, env, bridge, quiet):
     """A declared Claude whose Mod goes quiet stops by its last known idle state."""
     socket = root / 'declared.sock'
-    state = root / 'declared-state'
+    state = root / 'ds'
+    # The helper's control socket: its pid (7 digits at most) and start (20).
+    longest = state / 'vendetta/interactive' / f'claude-control-{"9" * 7}-{"9" * 20}.sock'
+    assert len(str(longest).encode()) <= 107, f'The state folder is too long for the helper\'s sockets: {longest}'
     (state / 'vendetta').mkdir(parents=True)
     (state / 'vendetta').chmod(0o700)
     project = root / 'declared'
