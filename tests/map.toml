@@ -50,7 +50,7 @@ run = "cargo fmt --all --check"
 paths = ["**/*.rs"]
 
 [[test]]
-run = "cargo test --workspace --locked"
+run = "tests/rust-tests"
 paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "fixtures/**", "tests/map.toml", "**/AGENTS.md", "docs/dev/*.md"]
 
 [[test]]

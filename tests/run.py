@@ -331,7 +331,7 @@ def main():
             print(f'\nfailed: {config["before"][name]}')
             return 1
     def one(entry):
-        integration = not entry['run'].startswith('cargo ')
+        integration = not entry['run'].startswith(('cargo ', 'tests/rust-tests'))
         exclusive = entry.get('exclusive') or False
         if run(entry['run'], integration, timings, exclusive=exclusive, capture=args.jobs > 1):
             failed.append(entry['run'])

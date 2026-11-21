@@ -85,17 +85,22 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 
 ## Validation
 
-Run checks relevant to the change. Rust changes use `cargo fmt --all --check`,
-`cargo test --workspace --locked`, and
-`cargo clippy --workspace --all-targets --locked -- -D warnings`.
-Extension changes use `bun install --frozen-lockfile --ignore-scripts` followed by
-`bun test tests/omp.test.ts tests/opencode.test.ts`.
+- **While working:** test only what you touch: `cargo check -p CRATE`,
+  `cargo nextest run -p CRATE NAME`, and the integration test you are changing, through
+  `tests/slot --integration python3 tests/X.py`.
+- **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: every
+  check the diff needs, from `tests/map.toml`. Rerun a failed check alone; one that passes
+  alone is a flake to report, not a reason to rerun the set.
+- **Never** run `--all` or the whole suite for one change; a manager runs it once per batch.
 
-`python3 tests/run.py --changed [BASE]` lists every check a diff needs, from
-`tests/map.toml`, with what each needs first; `--run` runs them through `tests/slot`,
-which shares build and integration slots between checkouts, runs integration tests
-several at once, and times each check. A new test gets an entry in the map, marked
-`exclusive` if it holds the desktop, a fixed port, the container runtime, or timing.
+Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
+`cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes use
+`bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
+
+Run every build and test through `tests/slot`: it shares slots between checkouts and runs
+checks in a low-priority, memory-capped slice. A new test gets a map entry, marked
+`exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, and
+waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
 detach their client before removing the owned session. Wait for rendered state
