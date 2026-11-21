@@ -385,7 +385,6 @@ run = "python3 tests/sharing_app.py"
 paths = ["plugins/app/src/app_server/sharing.rs", "crates/chat-router/src/app_wire.rs", "crates/chat-router/src/receipts.rs", "src/people/peers/**", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
-exclusive = "container"  # the container runtime and image
 
 [[test]]
 run = "cargo test -p vendetta-kit --locked"
@@ -642,7 +641,6 @@ run = "python3 tests/sharing.py"
 paths = ["src/people/peers/**", "src/people/capabilities.rs", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
-exclusive = "container"  # the container runtime and image
 
 [[test]]
 run = "python3 tests/tmux_sharing.py"

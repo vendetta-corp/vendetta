@@ -34,6 +34,8 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(15);
 const SILENCE: Duration = Duration::from_secs(30);
 /// Each listing refresh's calls take at most this long.
 const REFRESH_CALL: Duration = Duration::from_secs(10);
+/// A linked machine's snapshot is read again this often when nothing said it changed.
+const REFRESH: Duration = Duration::from_secs(5);
 /// Refreshes, and the events they publish, are at least this far apart.
 const REFRESH_GAP: Duration = Duration::from_millis(300);
 /// The most entries of a machine's listing the host keeps.
@@ -834,7 +836,7 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
                 || !dirty.transcripts.is_empty());
             if idle {
                 dirty = signal
-                    .wait_timeout(dirty, Duration::from_secs(5))
+                    .wait_timeout(dirty, crate::worker::timer("LINK_REFRESH", REFRESH))
                     .unwrap()
                     .0;
             }
