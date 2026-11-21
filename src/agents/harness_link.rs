@@ -140,6 +140,12 @@ fn held_within(id: &str, wait: Duration) -> Result<HarnessLink> {
     hold(wait, || link(id), || super::harness_plugins::starting(id))
 }
 
+/// `attempt` about harness `id`, asked again while its plugin starts, up to
+/// [`STARTING`]: what it declares may not have arrived yet.
+pub(crate) fn while_starting<T>(id: &str, attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    hold(STARTING, attempt, || super::harness_plugins::starting(id))
+}
+
 /// `attempt`'s answer, asked again every 50 ms while it fails and
 /// `starting` holds, until `wait` has passed.
 fn hold<T>(
