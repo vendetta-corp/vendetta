@@ -544,7 +544,8 @@ def alerts(client, seen, env, root, binary, chat):
     assert time.monotonic() - started >= 1.5, 'the alert fired early'
     assert message.get('topic') is None and message['alert'] == 'chime', message
     for argv in (['alert', ''], ['alert', 'x', '--in', '2d'], ['alert', 'x', '--in', '25h'],
-                 ['alert', 'x', '--in', '1m', '--at', '10:00'], ['alert', 'x', '--sound', 'siren']):
+                 ['alert', 'x', '--in', '1m', '--at', '10:00'], ['alert', 'x', '--sound', 'siren'],
+                 ['timer', '2d']):
         refused = subprocess.run([str(binary), *argv], env=env, capture_output=True, text=True, timeout=20)
         assert refused.returncode != 0, (argv, refused.stdout)
     print('PASS an alert outside every agent sounds in the root chat when its time comes')
