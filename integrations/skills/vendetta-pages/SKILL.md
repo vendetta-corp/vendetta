@@ -35,7 +35,9 @@ The page must be:
 - **Self-contained.** Inline `<style>` and `<script>` only. No external URLs:
   no CDNs, web fonts, images, iframes, `fetch`, `XMLHttpRequest`, or
   `WebSocket`. The app blocks the network, so anything external silently
-  breaks. Draw diagrams with inline SVG. Links the owner taps are fine.
+  breaks. Draw diagrams with inline SVG. A link the owner taps opens outside
+  the page when it is absolute (`https:`, `http:`, `mailto:`, `tel:`), and a
+  `#id` link scrolls to it; relative links do nothing.
 - **Without browser storage.** `localStorage`, `sessionStorage`, and IndexedDB
   are not kept. Use `vendetta.state` (below).
 - **Phone first.** `<meta name="viewport" content="width=device-width,initial-scale=1">`,
