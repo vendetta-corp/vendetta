@@ -316,8 +316,11 @@ def project_file_checks(owner, runtime, container, clone, name):
     out = f'{clone}/.guard-out'
     command = (f'vendetta agent close {inner_key(helper["process_key"], name)} > {out} 2>&1; '
                f'vendetta agent delete {inner_key(helper["conversation_key"], name)} >> {out} 2>&1')
-    wait(lambda: declared('lead')['state'] == 'idle', 'the lead to idle', timeout=120)
-    owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'})
+    # A nudge of its own, as the earlier step's commits give it, can take the lead between
+    # its idle and the send, which a busy agent refuses: sent again once it is idle.
+    wait(lambda: declared('lead')['state'] == 'idle'
+         and owner.call('send_message', {'id': lead['id'], 'text': f'run: {command}'}).get('submitted'),
+         'the lead to take its commands', timeout=120)
     said = wait(lambda: (lambda r: r.returncode == 0 and r.stdout.count('declare') >= 2 and r.stdout)(
         run([runtime, 'exec', container, 'cat', out], check=False)),
         lambda: f'the lead\'s refused commands: {run([runtime, "exec", container, "cat", out], check=False)}\n'
