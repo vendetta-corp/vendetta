@@ -23,6 +23,7 @@ import sys
 import time
 
 BUNDLE = "VendettaTests"
+HERE = os.path.dirname(os.path.abspath(__file__))
 ISIM = os.path.expanduser("~/.local/bin/isim")
 BIN = os.path.dirname(os.path.realpath(ISIM))
 RUNTIME = os.path.join(BIN, "isim-runtime")
@@ -54,7 +55,9 @@ def tests_in(folder):
 
 def build(app_dir, env):
     """Builds the app and its test bundle; a selector no test has runs none of them."""
-    cmd = [ISIM, "test", "-project", "Vendetta.xcodeproj", "-scheme", "Vendetta", f"-only-testing:{BUNDLE}/IsimBuildOnly"]
+    # isim's own build, with its Swift modules compiled incrementally (isim-incremental.py).
+    cmd = [sys.executable, os.path.join(HERE, "isim-incremental.py"), "-project", "Vendetta.xcodeproj", "-scheme", "Vendetta",
+           f"-only-testing:{BUNDLE}/IsimBuildOnly"]
     out = subprocess.run(cmd, cwd=app_dir, env=env, capture_output=True, text=True, errors="replace")
     lines = [l for l in out.stdout.splitlines() + out.stderr.splitlines() if not l.startswith("Fontconfig")]
     errors = [l for l in lines if " error:" in l or "command failed" in l]

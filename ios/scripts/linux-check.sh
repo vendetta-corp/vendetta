@@ -158,7 +158,11 @@ if [ "${1:-}" = --isim ]; then
   tools=$share/tools
   [ -x "$HOME/.local/bin/isim" ] && [ -e "$tools/isim_shim.py" ] || missing "isim and $tools"
   kitdir=$("$tools/isim_kit.sh" "$root") || fail "isim kit"
-  ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-app" || fail "isim shim"
+  # The shim rewrites what it patches each time: shimmed into a copy of its own, only what
+  # changed reaches the app's folder, so isim's build skips the modules whose sources did not.
+  ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-shim" || fail "isim shim"
+  rsync -r --links --perms --checksum --delete --exclude /build --exclude /.build "$out/isim-shim/" "$out/isim-app/" \
+    || fail "isim shim"
   # One test per process, each capped at 8 GB: isim keeps every AppModel's memory until its process ends.
   python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
     || fail "isim tests"
