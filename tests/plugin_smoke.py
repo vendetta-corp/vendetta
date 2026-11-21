@@ -36,7 +36,7 @@ def test_binary(explicit, test):
         listing = subprocess.run([str(path), '--list'], capture_output=True, text=True, timeout=15)
         if listing.returncode == 0 and f'{test}: test' in listing.stdout:
             return path
-    raise AssertionError('Run cargo test --workspace --locked --no-run first, or pass --test-binary')
+    raise AssertionError('Run cargo test -p vendetta-telegram -p vendetta-chat-router --lib --locked --no-run first, or pass --test-binary')
 
 
 def children(pid):
