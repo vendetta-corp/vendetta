@@ -123,7 +123,9 @@ def main():
     runtime_dir = short_runtime('mxv-')
     home = scratch / 'admin'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
-               XDG_RUNTIME_DIR=str(runtime_dir))
+               XDG_RUNTIME_DIR=str(runtime_dir),
+               # How often a messaging plugin asks again what voice it has, 10 s.
+               VENDETTA_TEST_VOICE_RECHECK_MS='1000')
     (home / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (home / 'state').chmod(0o700)
     admin_config = scratch / 'admin.toml'
@@ -132,13 +134,17 @@ def main():
     relays = {'admin': runtime_dir / 'relay.sock', 'ana': runtime_dir / 'ana-relay.sock'}
     (scratch / 'relay.py').write_text(RELAY)
     # The admin's stand-ins: a transcription command that says what it heard
-    # (slowly while told to), and the voice service's key from a command.
-    slow = scratch / 'transcribe-slowly'
+    # (while told to be slow, once it may go on, at most 20 s on), and the voice service's
+    # key from a command.
+    slow, holding, go_on = scratch / 'transcribe-slowly', scratch / 'transcribing', scratch / 'go-on'
     transcribe = scratch / 'transcribe.py'
     transcribe.write_text(f'''import os, sys, time
 audio = sys.stdin.buffer.read()
 if os.path.exists({str(slow)!r}):
-    time.sleep(6)
+    open({str(holding)!r}, 'w').close()
+    deadline = time.monotonic() + 20
+    while not os.path.exists({str(go_on)!r}) and time.monotonic() < deadline:
+        time.sleep(.05)
 print({HEARD!r}, len(audio) > 44)
 ''')
     key = scratch / 'key.sh'
@@ -252,9 +258,10 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         running = threading.Thread(target=lambda: holder.append(
             speak(busy, 'transcribe', {'audio': audio, 'max_seconds': 60}, timeout=120)))
         running.start()
-        time.sleep(2)
+        wait(holding.exists, 'the first transcription did not start', timeout=30)
         refused = speak(ana, 'transcribe', {'audio': audio, 'max_seconds': 60}, error=True, timeout=60)
         assert 'service_busy' in refused, refused
+        go_on.touch()
         running.join()
         slow.unlink()
         assert holder and holder[0]['text'].startswith(HEARD), holder
