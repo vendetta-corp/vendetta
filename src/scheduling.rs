@@ -562,12 +562,8 @@ fn validate_new(schedule: &Schedule) -> Result<()> {
         );
         Ok(capabilities)
     };
-    // In the worker, a harness plugin that is starting has not declared yet.
-    let capabilities = if crate::people::capabilities::in_worker() {
-        crate::agents::harness_link::while_starting(&schedule.provider, launchable)?
-    } else {
-        launchable()?
-    };
+    // A harness plugin that is starting has not declared yet.
+    let capabilities = crate::agents::harness_link::while_starting(&schedule.provider, launchable)?;
     ensure!(
         !schedule.reuse || capabilities.transcripts,
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"

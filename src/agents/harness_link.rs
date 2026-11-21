@@ -125,9 +125,44 @@ fn held_within(id: &str, wait: Duration) -> Result<HarnessLink> {
 }
 
 /// `attempt` about harness `id`, asked again while its plugin starts, up to
-/// [`STARTING`]: what it declares may not have arrived yet.
-pub(crate) fn while_starting<T>(id: &str, attempt: impl FnMut() -> Result<T>) -> Result<T> {
-    hold(STARTING, attempt, || super::harness_plugins::starting(id))
+/// [`STARTING`]: what it declares may not have arrived yet. In the worker,
+/// as its registry says. Elsewhere, as `vendetta schedule` just after the
+/// worker started, while the enabled plugin has kept no declaration: the
+/// kept declarations are read again before each try.
+pub(crate) fn while_starting<T>(id: &str, mut attempt: impl FnMut() -> Result<T>) -> Result<T> {
+    if crate::people::capabilities::in_worker() {
+        return hold(STARTING, attempt, || super::harness_plugins::starting(id));
+    }
+    let Ok(config) = crate::config::load_current() else {
+        return attempt();
+    };
+    hold_until_kept(
+        &vendetta_protocol::state_directory().join("harnesses"),
+        &crate::plugins::harness_plugin_names(&config),
+        id,
+        || crate::plugins::identify_kept_harnesses(&config),
+        attempt,
+    )
+}
+
+/// `attempt`, after `reread` each time, asked again while harness `id`'s
+/// plugin among `plugins` has kept no declaration in `directory`, up to
+/// [`STARTING`].
+fn hold_until_kept<T>(
+    directory: &std::path::Path,
+    plugins: &[String],
+    id: &str,
+    mut reread: impl FnMut(),
+    mut attempt: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    hold(
+        STARTING,
+        || {
+            reread();
+            attempt()
+        },
+        || super::harness_plugins::kept_pending(directory, plugins, id),
+    )
 }
 
 /// `attempt`'s answer, asked again every 50 ms while it fails and
@@ -212,6 +247,50 @@ mod loopback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outside_the_worker_a_starting_plugins_harness_is_awaited_until_it_keeps_its_declaration() {
+        let directory = crate::test_support::tempdir().unwrap();
+        let plugins = vec!["harness-late".to_owned()];
+        let kept = directory.path().join("late.json");
+        let writer = {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                std::fs::write(kept, "{}").unwrap();
+            })
+        };
+        let started = std::time::Instant::now();
+        let mut rereads = 0;
+        let declared = hold_until_kept(
+            directory.path(),
+            &plugins,
+            "late",
+            || rereads += 1,
+            || {
+                anyhow::ensure!(kept.exists(), "Unknown harness: late");
+                Ok(())
+            },
+        );
+        writer.join().unwrap();
+        assert!(declared.is_ok(), "{declared:?}");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        assert!(
+            rereads > 1,
+            "the kept declarations are read again before each try"
+        );
+        // A harness no enabled plugin serves is refused at once.
+        let started = std::time::Instant::now();
+        let refused = hold_until_kept(
+            directory.path(),
+            &plugins,
+            "nobody",
+            || {},
+            || anyhow::bail!("Unknown harness: nobody") as Result<()>,
+        );
+        assert!(refused.is_err());
+        assert!(started.elapsed() < Duration::from_millis(200));
+    }
 
     #[test]
     fn fixture_harnesses_answer_over_loopback_sockets() {

@@ -462,6 +462,16 @@ pub(crate) fn logo(id: &str) -> Option<Option<Variants>> {
 /// plugin declared, `harness_unavailable` while its plugin is not serving it.
 /// The plugin serving harness `id` was started and has not declared it yet,
 /// or is enabled and no run has declared it.
+/// Outside the worker: harness `id`'s plugin is among `plugins`, the enabled
+/// harness plugins, and has kept no declaration in `directory` yet, as while
+/// the worker starts it.
+pub(crate) fn kept_pending(directory: &Path, plugins: &[String], id: &str) -> bool {
+    plugins
+        .iter()
+        .any(|plugin| plugin.strip_prefix("harness-") == Some(id))
+        && ProviderId::new(id).is_ok_and(|id| !file(directory, &id).exists())
+}
+
 pub(crate) fn starting(id: &str) -> bool {
     let known = REGISTRY
         .lock()
