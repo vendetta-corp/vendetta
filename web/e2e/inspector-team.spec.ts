@@ -1,7 +1,7 @@
 // The inspector's Team view: a chat's managers above it to the top and, for a
 // manager, its members beneath; the view stays as the owner moves between chats.
-import { type Page, expect, test } from "@playwright/test";
-import { open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { open, test } from "./helpers";
 
 test.use({ viewport: { width: 1600, height: 1000 } });
 

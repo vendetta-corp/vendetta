@@ -1,6 +1,7 @@
+import { test } from "./helpers";
 // The new chat screen: a big composer, its project and ephemeral at the top, chips for
 // what the agent runs on, Send to start it, and To Master.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

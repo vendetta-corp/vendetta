@@ -1,6 +1,7 @@
+import { test } from "./helpers";
 // Icons and placeholders centred by geometry, not by font metrics: measured in Chromium
 // and WebKit (iOS Safari and Brave), whose fonts differ, at phone size.
-import { type Locator, type Page, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";

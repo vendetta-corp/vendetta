@@ -1,7 +1,8 @@
+import { test } from "./helpers";
 // Notes between people in a shared chat (docs/app-protocol.md "Notes between people"),
 // against the mock's sharing world (mock/sharing.ts): Ana shares recipes with this
 // person, Georgi, and with Cara; "Meal plan" is one of its chats.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 /** A folder for the notes' pictures, when set. */

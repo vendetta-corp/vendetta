@@ -3,8 +3,8 @@
 // clipboard; its description and comments; New agent with the item's draft in its project; and Send to agent,
 // a dialog of live chats whose pick opens with the draft after its own; and the
 // same three from a row's own menu, without opening the item.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, test } from "./helpers";
 
 /** Opens the app on fresh fixtures; a phone hides the link's dot, so it is waited for attached. */
 async function open(page: Page, route: string, prefs: Record<string, string> = {}) {

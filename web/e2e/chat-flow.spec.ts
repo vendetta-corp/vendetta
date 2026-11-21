@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: pairing, sending, following a turn, tool calls, drafts, questions, and replies.
-import { expect, test } from "@playwright/test";
-import { MOCK, open, row, inFlight, holdToRecord, sentFrames } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, row, inFlight, holdToRecord, sentFrames, test } from "./helpers";
 
 test("pairs with a code and shows the chat list", async ({ page }) => {
   await fetch(`${MOCK}/reset`);

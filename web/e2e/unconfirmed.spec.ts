@@ -1,7 +1,7 @@
 // Sends a dropped connection never confirmed: they fail at once, as on iOS,
 // and Vendetta's copy, when it had one after all, takes the failure away.
-import { expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const mine = (page: import("@playwright/test").Page, text: string) => page.locator(".message--owner").filter({ hasText: text });
 

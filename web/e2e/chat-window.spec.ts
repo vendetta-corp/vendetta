@@ -1,7 +1,7 @@
 // A chat's window: it holds rows as drawn, so a long run of folded in-between
 // responses never hides a short chat's older messages behind Show earlier.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 /** The Checkout copy chat with 60 in-between responses after its few messages. */
 async function withSteps(page: Page, prefs: Record<string, string>) {

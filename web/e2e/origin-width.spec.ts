@@ -1,7 +1,7 @@
 // A card for a message someone else sent in the owner's place (From <agent>, a team
 // update) spans the chat column exactly as an agent's reply does, header and Show more kept.
-import { expect, test } from "@playwright/test";
-import { open, row } from "./helpers";
+import { expect } from "@playwright/test";
+import { open, row, test } from "./helpers";
 
 for (const size of [
   { name: "desktop", viewport: { width: 1920, height: 1000 } },

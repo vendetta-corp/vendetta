@@ -1,7 +1,7 @@
 // The web client against the mock endpoint: photos, interactive pages, pins, and page links.
 import { readFileSync } from "node:fs";
-import { expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 test("opens photos in the viewer and steps through them", async ({ page }) => {
   await open(page, "#/topic/t5");

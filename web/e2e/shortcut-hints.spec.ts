@@ -1,8 +1,8 @@
 // Shortcut hints: the sidebar's screens and chats show the letter jump mode reaches them by, the
 // same jump mode puts there; the controls that keep keys show those. Settings turns them off,
 // and a touch screen never shows them. HINT_SHOTS names a folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
-import { open, row } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { open, row, test } from "./helpers";
 
 const SHOTS = process.env.HINT_SHOTS;
 const hint = (scope: ReturnType<Page["locator"]>) => scope.locator(".key-hint");

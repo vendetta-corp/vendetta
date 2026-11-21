@@ -1,5 +1,6 @@
+import { test } from "./helpers";
 // The composer while a turn runs: Stop and the mic with nothing typed, then Send alone, held for Queue and Stop.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

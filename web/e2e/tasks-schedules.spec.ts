@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: personal tasks, the calendar, and schedules.
-import { expect, test } from "@playwright/test";
-import { open, sentFrames } from "./helpers";
+import { expect } from "@playwright/test";
+import { open, sentFrames, test } from "./helpers";
 
 test("completes, edits, snoozes, and creates personal tasks", async ({ page }) => {
   await open(page, "#/tasks");

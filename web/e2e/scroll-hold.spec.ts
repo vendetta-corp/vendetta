@@ -1,6 +1,6 @@
 // Scrolled up, the reader's place holds: nothing that arrives moves what shows. At the end, the chat follows.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const item = (id: string, text: string, status: string) => ({ id, text, status });
 const plan = {

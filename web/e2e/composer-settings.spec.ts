@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: mentions, slash commands, settings, scrolling, and links.
-import { expect, test } from "@playwright/test";
-import { MOCK, open, row, sentFrames } from "./helpers";
+import { expect } from "@playwright/test";
+import { MOCK, open, row, sentFrames, test } from "./helpers";
 
 test("mentions agents and tasks with @ and sends their references", async ({ page }) => {
   await open(page, "#/topic/t4");

@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: mute, keep, auto-delete, cards from senders, references, alerts, and timers.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, recordShown, row, shown, watchAlerts, refresh, fireAlert, titleCount } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, recordShown, row, shown, watchAlerts, refresh, fireAlert, titleCount, test } from "./helpers";
 
 test("mutes and unmutes a chat from its row and its chat: a muted glyph, no notification but its alerts, and none of the page's unread total", async ({ page }) => {
   const alerts = await watchAlerts(page);

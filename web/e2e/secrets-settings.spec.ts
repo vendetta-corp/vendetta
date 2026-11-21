@@ -4,8 +4,8 @@
 // badge, opening its page; the page's switches, asks, and row actions call the
 // worker's actions with the arguments it published. SECRETS_SHOTS names a
 // folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const SHOTS = process.env.SECRETS_SHOTS;
 

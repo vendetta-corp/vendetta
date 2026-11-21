@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
-import { type Page, expect, test } from "@playwright/test";
-import { open, row, sentFrames } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { open, row, sentFrames, test } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 

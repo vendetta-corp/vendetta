@@ -2,8 +2,8 @@
 // (a card moving lanes under its key), its filter and counts, a chat menu contribution's
 // action, home without the dashboard plugin, and nodes of kinds this client does not know.
 import { inflateRawSync } from "node:zlib";
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, sentFrames } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, sentFrames, test } from "./helpers";
 
 const dash = (page: Page) => page.getByRole("main", { name: "Overview" });
 const lane = (page: Page, name: string) => dash(page).getByRole("region", { name, exact: true });

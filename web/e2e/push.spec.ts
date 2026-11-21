@@ -1,8 +1,8 @@
 // Web Push: the Settings toggle, the subscription the server is told of on
 // each connection, and the service worker showing pushes and opening chats.
 // The browser's push service is a stand-in: no push leaves the machine.
-import { type BrowserContext, type Page, expect, test } from "@playwright/test";
-import { online } from "./helpers";
+import { type BrowserContext, type Page, expect } from "@playwright/test";
+import { online, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

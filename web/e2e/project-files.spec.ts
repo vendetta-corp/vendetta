@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: project files.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, agentsSent, projectRow, online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, agentsSent, projectRow, online, test } from "./helpers";
 
 /** A project's vendetta.toml on its page, by its folder. */
 const fileCard = (page: Page, folder: string) => page.getByRole("region", { name: `vendetta.toml in ${folder}` });

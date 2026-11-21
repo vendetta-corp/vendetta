@@ -1,7 +1,8 @@
+import { test } from "./helpers";
 // A chat whose session reloads for new tools once it is idle (`reload_pending`): a quiet
 // mark on its row and in its header, never a state of its own; plain words in Simple.
 // The mock's Release notes waits on approval with it set. RELOAD_SHOTS names a folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";

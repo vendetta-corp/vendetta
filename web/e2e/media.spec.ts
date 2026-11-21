@@ -1,6 +1,6 @@
 // Videos and their streamed copies in chats, against the mock's `media` handler (mock/media.ts).
-import { type Page, expect, test } from "@playwright/test";
-import { online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { online, test } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 

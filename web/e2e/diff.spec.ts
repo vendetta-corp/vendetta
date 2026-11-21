@@ -5,8 +5,8 @@
 // (Branch vs main, Commits and each commit, Uncommitted) joined by a segmented control,
 // and the revision picker that opens an earlier revision's in the page's place.
 import { inflateRawSync } from "node:zlib";
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, sentFrames } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, sentFrames, test } from "./helpers";
 
 const TITLE = "Reconnect the app link with backoff";
 const list = (page: Page) => page.getByRole("main", { name: "Changes" });

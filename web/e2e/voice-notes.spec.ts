@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: voice notes, recording, and the voice limit.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, holdToRecord, online } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, holdToRecord, online, test } from "./helpers";
 
 test("plays a voice note and shows its transcription", async ({ page }) => {
   await open(page, "#/topic/t4");

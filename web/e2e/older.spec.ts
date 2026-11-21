@@ -1,6 +1,6 @@
 // A snapshot carries each chat's 20 newest messages: scrolling up loads older ones without moving what shows, and a reconnect fills what it missed.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const older = async () => (await (await fetch(`${MOCK}/older`)).json()) as { topic?: string; before: string }[];
 const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));

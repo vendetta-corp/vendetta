@@ -1,7 +1,7 @@
 // Deleting asks once where Delete was chosen, then runs the agents delete action:
 // no chat opens and nothing is sent into one. Refusals show there; several go in one go.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row, selectionBar } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, selectionBar, test } from "./helpers";
 
 /** With `COMPOSER_SHOTS=DIR`, keeps a picture for review. */
 async function shot(page: Page, name: string) {

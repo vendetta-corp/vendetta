@@ -1,10 +1,11 @@
+import { test } from "./helpers";
 // Providers as plugins publish them, against the mock's made-up ones
 // (mock/providers.ts): Settings → Connections draws each `connections` page's
 // `provider` node and walks each flow from data alone, New project lists a
 // `new_project` source's items, and People draws the worker's `people` page
 // in each card: what the admin gives as switches and a person's own providers
 // as a line. PROVIDER_SHOTS names a folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const SHOTS = process.env.PROVIDER_SHOTS;

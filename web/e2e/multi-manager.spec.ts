@@ -1,7 +1,7 @@
 // An agent with several managers: listed beneath each, the others named there; Managers… adds
 // and removes them; leaving one manager's team keeps the others; a cycle is refused with its reason.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, projectGroup, titled } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, projectGroup, titled, test } from "./helpers";
 
 /** With `COMPOSER_SHOTS=DIR`, keeps a picture for review. */
 async function shot(page: Page, name: string) {

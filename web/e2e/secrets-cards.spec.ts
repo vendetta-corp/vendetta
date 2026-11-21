@@ -5,8 +5,8 @@
 // them, a save's vault picked here and sent with the choice, and the folded
 // line once it ended here or anywhere else.
 // SECRETS_SHOTS names a folder for pictures.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const SHOTS = process.env.SECRETS_SHOTS;
 

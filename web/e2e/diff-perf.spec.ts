@@ -4,8 +4,8 @@
 // and while it scrolls through, and prints them. `PERF_INLINE=1` sends the change
 // as an older plugin did (every hunk on the page, the tree in one node), to
 // measure against. Run on its own: `bunx playwright test e2e/diff-perf.spec.ts --project=chrome`.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, test } from "./helpers";
 
 const BIG = "packages/api/src/schema.generated.ts";
 const INLINE = !!process.env.PERF_INLINE;

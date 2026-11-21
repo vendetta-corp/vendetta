@@ -1,8 +1,8 @@
 // Jump mode: the leader puts a letter on every screen, project, chat, and button; the next key
 // chooses one. Calendar keeps C; a chat's letter opens it; Escape and a stray key leave; the
 // leader rebinds in Settings. JUMP_SHOTS names a folder for pictures, light and dark.
-import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, row } from "./helpers";
+import { type Page, expect } from "@playwright/test";
+import { MOCK, open, row, test } from "./helpers";
 
 const SHOTS = process.env.JUMP_SHOTS;
 const chips = (page: Page) => page.locator(".jump-hint:not(.is-out)");

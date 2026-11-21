@@ -1,5 +1,6 @@
+import { test } from "./helpers";
 // The chat composer's long text, its full-screen editor, and rich text sent as Markdown.
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
