@@ -244,6 +244,11 @@ impl Prompts {
         id
     }
 
+    /// How many prompts were ever added: what changes when one is.
+    pub(crate) fn added(&self) -> u64 {
+        self.next
+    }
+
     fn add(&mut self, mut prompt: Prompt) -> String {
         if self.epoch == 0 {
             self.epoch = prompt.changed_ms;
