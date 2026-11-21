@@ -417,8 +417,9 @@ def main():
         env.pop(variable, None)
     # Unix socket paths are short; the runtime folder stays in /tmp.
     runtime_dir = Path(tempfile.mkdtemp(prefix='mxm-'))
-    # A silent link closes after 30 s; a live one reads every 5 s, so 12 s is safe here.
-    env['VENDETTA_TEST_LINK_SILENCE_MS'] = '12000'
+    # A silent link closes after 30 s. A live one answers the worker's ping every 2 s (its
+    # longest quiet, with all five container tests at once, was under 3 s): 6 s is safe here.
+    env['VENDETTA_TEST_LINK_SILENCE_MS'] = '6000'
     # A file written inside a machine wakes no host watch: it is read every 30 s, here 2 s.
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
