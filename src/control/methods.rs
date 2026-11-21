@@ -243,8 +243,8 @@ struct Named {
 
 /// Who may say they sent a prompt in the owner's place, and what they may
 /// call themselves: a schedule or dictation, a short single-line name.
-/// A provider command that ends the session: `/exit` and `/quit` (Claude
-/// Code, Codex, omp), and their short forms.
+/// A harness command that ends the session: `/exit` and `/quit`, as the
+/// harnesses name them, and their short forms.
 /// Whether a prompt would end its agent's session, which only its owner may.
 pub(crate) fn quits(text: &str) -> bool {
     quit_command(text)
@@ -1061,8 +1061,8 @@ impl Control {
         })
     }
 
-    /// After a prompt was taken: a waiting manager is named, by its Mod for
-    /// Claude, else by Vendetta from the request.
+    /// After a prompt was taken: a waiting manager is named, by its Mod for a
+    /// harness with one, else by Vendetta from the request.
     fn named(&mut self, named: Option<Named>, provider: &str) {
         let Some(named) = named else {
             return;
@@ -2272,7 +2272,7 @@ impl Control {
 
     /// The slash commands a message can run in the live agent or recorded
     /// conversation a conversation key names, a live agent first. A live
-    /// Claude or OMP agent is asked through its bridge; a recorded
+    /// agent whose bridge reports them is asked through it; a recorded
     /// conversation resumes into a terminal.
     fn commands(
         &mut self,
@@ -3502,8 +3502,8 @@ fn idle_activity_key(identity: &Identity, path: &Path) -> Result<String> {
     let metadata = fs::metadata(path)?;
     ensure!(metadata.is_file(), "transcript is not a regular file");
     // Provider transcripts record actual turns/tool transitions by appending.
-    // Status polling and hook heartbeats do not write them, and idle Claude
-    // re-stamps its transcript's mtime, so only identity and length count.
+    // Status polling and hook heartbeats do not write them, and an idle
+    // harness may re-stamp its transcript's mtime, so only identity and length count.
     Ok(serialized_key(
         "idle-activity",
         &[

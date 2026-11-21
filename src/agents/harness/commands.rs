@@ -4,8 +4,8 @@
 //!
 //! A command is listed only when sending `/name args` as a message runs it:
 //! built-ins that open a terminal picker or dialog, are terminal-only, quit,
-//! or sign in or out are left out, as are aliases. Claude takes commands
-//! through its native bridge; the others take them typed into their terminal,
+//! or sign in or out are left out, as are aliases. A harness whose bridge
+//! reports them takes them through it; the others take them typed into their terminal,
 //! so an agent no terminal shows gets none.
 
 use serde::Serialize;

@@ -252,7 +252,7 @@ enum Action {
     /// Inside a machine: the host worker's link to this machine's worker.
     #[command(hide = true)]
     MachineReport,
-    /// Install a harness plugin's integration (`vendetta install gemini`): its
+    /// Install a harness plugin's integration (`vendetta install ID`): its
     /// observer hooks, extension, or launcher.
     Install {
         /// The harness, as its plugin `harness-ID` declares it.

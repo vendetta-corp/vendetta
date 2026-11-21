@@ -191,7 +191,7 @@ fn read_agent_progress(control: &mut Control, _name: &str, arguments: Value) -> 
         control.transcript_paths.insert(args.id.clone(), path);
     }
     let mut tools = result.tools;
-    // A Claude session's subagents run apart from its transcript; its
+    // A Mod-bridged session's subagents run apart from its transcript; its
     // Mod tells their calls. Progress never waits on them.
     if crate::agents::harness::capabilities(&provider).has_mod
         && let Ok((_, agent)) = control.resolve(&args.id)
@@ -312,7 +312,7 @@ fn read_agent_question(control: &mut Control, _name: &str, arguments: Value) -> 
     }))
 }
 
-/// The main loop's permission dialog a Claude agent has open, which
+/// The main loop's permission dialog a Mod-bridged agent has open, which
 /// the owner can answer from the app.
 fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: Id = serde_json::from_value(arguments)?;
@@ -457,11 +457,11 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
             args.require_idle,
             named.as_ref().map(|named| &named.naming),
         ) {
-            Ok(claude) => {
+            Ok(submitted) => {
                 control.prompted(&args.id);
                 control.named(named, &agent.provider);
                 let mut receipt = json!({"id":args.id,"submitted":true,"completed":false});
-                match claude {
+                match submitted {
                     Some((command, delivery)) => control.track_prompt(
                         &mut receipt,
                         tracked,
@@ -480,7 +480,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 Ok(receipt)
             }
             Err(error) if crate::agents::interactive::rejected(&error) => {
-                // Escape in its terminal: Claude itself dropped the prompt.
+                // Escape in its terminal: the harness itself dropped the prompt.
                 let stopped = crate::agents::interactive::inspect(&agent, start)
                     .ok()
                     .flatten()
@@ -510,8 +510,8 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
 
 /// Moves a running agent to another model, effort, or both through its
 /// provider's own commands, behind the same guards as a prompt: never into an
-/// open question or approval. Claude's Mod queues them behind a running turn;
-/// OMP takes them typed, only while idle. The saved launch a restore repeats
+/// open question or approval. A Mod queues them behind a running turn; a
+/// harness without one takes them typed, only while idle. The saved launch a restore repeats
 /// takes them once the agent did. The owner's and supervised plugins' alone.
 fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
@@ -535,7 +535,7 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
             "message":reason.message()}),
         )
     };
-    // Typed commands would reach a working OMP's turn: only while idle.
+    // Typed commands would reach a working agent's turn: only while idle.
     let queued = agent.state == State::Running;
     if queued && !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
         return reject(InputBlockReason::Working);

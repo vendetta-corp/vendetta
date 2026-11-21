@@ -78,7 +78,7 @@ pub const MAX_PROGRESS_TEXT_BYTES: usize = 16 * 1024;
 pub struct ProgressContent {
     pub commentary: bool,
     pub reasoning: bool,
-    /// One line per tool call, like Claude Code shows it: the tool and a short
+    /// One line per tool call, as a terminal agent shows it: the tool and a short
     /// summary of its input. Tool output never appears. Off by default.
     pub tool_calls: bool,
     /// Begin each separate assistant response with U+2029 so a client can

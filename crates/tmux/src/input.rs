@@ -138,7 +138,7 @@ impl Target {
                 stdin.write_all(text.as_bytes())?;
                 if submit {
                     // Keep Enter outside the paste, but in the same terminal input
-                    // burst. A separate key can instead accept OMP's paste menu.
+                    // burst. A separate key can instead accept an agent's paste menu.
                     if bracketed {
                         stdin.write_all(b"\x1b[201~")?;
                     }

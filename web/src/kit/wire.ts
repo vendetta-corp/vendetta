@@ -1014,7 +1014,7 @@ export interface Avatar {
 	image?: string;
 }
 
-/** One tool call, as Claude Code shows it: `⏺ Bash(cargo test)`. */
+/** One tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`. */
 export interface ToolCall {
 	name: string;
 	/** Its most telling input, shortened to one line. */
@@ -1178,7 +1178,7 @@ export interface HarnessLogo {
 }
 
 /**
- * An agent harness (Claude Code, Codex, ...) as the apps show it. An id no
+ * An agent harness as the apps show it. An id no
  * harness has shows as itself with the generic agent icon.
  */
 export interface Harness {

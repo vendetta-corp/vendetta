@@ -29,7 +29,7 @@ pub enum Block {
         rows: Vec<Vec<String>>,
     },
     Rule,
-    /// A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+    /// A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
     Tool {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -74,7 +74,7 @@ impl ToolKind {
     }
 }
 
-/// The kind of a tool by its name, as Claude Code, Codex, OMP, and OpenCode name theirs.
+/// The kind of a tool by its name, as each harness names its tools.
 pub fn tool_kind(name: &str) -> ToolKind {
     let key: String = name
         .chars()
