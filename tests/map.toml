@@ -435,7 +435,7 @@ note = "CI runs the app's tests and builds an unsigned IPA."
 
 [[test]]
 run = "ios/scripts/linux-check.sh"
-paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/App/**", "ios/Share/**", "ios/Widgets/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/project.yml", "ios/scripts/linux-check.sh", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/app-wire/**"]
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 within = "ios/scripts/linux-check.sh --isim"  # which builds the same first
 needs = "Apple's iOS SDK pieces, the matching swift.org Swift, and LLVM 23's ld64.lld (docs/dev/apps.md)"
@@ -443,7 +443,8 @@ note = "Exits 2 when they are missing."
 
 [[test]]
 run = "ios/scripts/linux-check.sh --isim"
-paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-tests.py", "ios/scripts/isim-incremental.py", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/app-wire/**"]
+paths = ["ios/App/**", "ios/Packages/**", "ios/Vendetta.xcodeproj/**", "ios/scripts/linux-check.sh", "ios/scripts/isim-*", "ios/scripts/output-file-map.py", "crates/kit/**", "crates/app-wire/**"]
+impact = "isim"  # only the tests that ran what changed (ios/scripts/isim-impact.py)
 except = ["crates/kit/src/wasm*.rs"]  # the web bindings
 needs = "the above, isim, and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "VendettaTests in isim, one test per process under MemoryMax=8G, six at a time; `--isim VendettaTests/Class/testName` runs one."

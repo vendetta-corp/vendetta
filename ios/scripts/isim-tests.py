@@ -111,6 +111,8 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
         "ISIM_XCTEST_ONLY": f"{BUNDLE}/{test}",
         "ISIM_XCTEST_SKIP": "",
         "ISIM_XCTEST_JUNIT": os.path.join(results, f"{name}.junit.xml"),
+        # What the test ran, from the app's profile counters, on a line of its log (isim-coverage.c).
+        "VENDETTA_ISIM_COVERAGE": "1",
     })
     exe = os.path.join(host, "Vendetta")
     peak_file = os.path.join(results, f"{name}.peak")
@@ -224,6 +226,9 @@ def main():
         t.start()
     for t in threads:
         t.join()
+    if os.environ.get("ISIM_COVERAGE") == "1":
+        # What each passing test ran, for choosing tests by what a change touches.
+        subprocess.run([sys.executable, os.path.join(HERE, "isim-impact.py"), "record", app_dir, results])
     with open(times_file + ".new", "w") as f:
         json.dump(times, f, indent=1, sort_keys=True)
     os.replace(times_file + ".new", times_file)

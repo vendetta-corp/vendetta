@@ -11,7 +11,8 @@ checks, and its link and archive commands get the objects themselves. Everything
   isim-incremental.py ARGS...   as `isim test ARGS...`
 
 ISIM_INCREMENTAL_JOBS (else CARGO_BUILD_JOBS, else the core count) sets the parallel compiles;
-ISIM_INCREMENTAL=0 runs isim unchanged.
+ISIM_INCREMENTAL=0 runs isim unchanged. ISIM_COVERAGE=1 builds the app's module with profile
+counters and links isim-coverage.c, which writes them at exit (isim-impact.py reads them).
 """
 import importlib.util
 import json
@@ -22,6 +23,10 @@ import time
 
 ISIM = os.path.expanduser("~/.local/bin/isim")
 BIN = os.path.dirname(os.path.realpath(ISIM))
+HERE = os.path.dirname(os.path.abspath(__file__))
+# ISIM_COVERAGE=1: the app's module counts what runs (isim-coverage.c, isim-impact.py).
+COVERAGE = os.environ.get("ISIM_COVERAGE") == "1"
+COVERED = "Vendetta"
 JOBS = os.environ.get("ISIM_INCREMENTAL_JOBS") or os.environ.get("CARGO_BUILD_JOBS") or str(os.cpu_count())
 
 
@@ -47,6 +52,9 @@ def patch(ib):
     def run_compiler(cmd):
         if len(cmd) < 2 or cmd[1] != "swiftc" or "-wmo" not in cmd or "-c" not in cmd or "-o" not in cmd[:-1]:
             return original_compile(cmd)
+        if COVERAGE and cmd[cmd.index("-module-name") + 1] == COVERED:
+            # Counters for isim-coverage.c, and line tables to place each function in its source.
+            cmd = cmd[:2] + ["-profile-generate", "-gline-tables-only"] + cmd[2:]
         obj = os.path.abspath(cmd[cmd.index("-o") + 1])
         stamp = obj + ".isimdeps"
         if ib._compile_up_to_date(stamp, cmd, ib._compile_outputs(cmd)) and parts_of(obj) is not None:
@@ -97,6 +105,11 @@ def patch(ib):
             json.dump({"cmd": cmd, "cwd": os.getcwd(), "env": ib._compile_env(), "t": started, "deps": sorted(deps)}, f)
 
     def run(cmd, **kw):
+        if COVERAGE and len(cmd) > 1 and cmd[1] == "cc" and "-o" in cmd[:-1] \
+                and cmd[cmd.index("-o") + 1].endswith(f"/{COVERED}.app/{COVERED}"):
+            stub = os.path.join(os.path.dirname(cmd[cmd.index("-o") + 1]), "..", "obj", "isim-coverage.o")
+            original_compile([ISIM, "cc", "-c", os.path.join(HERE, "isim-coverage.c"), "-o", os.path.abspath(stub)])
+            cmd = cmd + [os.path.abspath(stub)]
         out = []
         for a in cmd:
             parts = parts_of(a) if isinstance(a, str) and a.endswith(".o") else None
