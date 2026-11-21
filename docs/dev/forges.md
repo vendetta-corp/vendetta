@@ -161,7 +161,8 @@ open pulls' CI and review spans and `review` in `mine`
 `304` reuse on Refresh (Forgejo's finished CI and unmoved reviews not asked again), a `429`
 noticed and backed off, no token in the log, and a restart with the stand-ins down and the
 plugin killed showing every item, CI and review included, from the cache (no token,
-description, or comment in it). Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
+description, or comment in it). It shortens Refresh's 30 s and the cache's 30 s with
+`VENDETTA_TEST_FORGE_MIN_REFRESH_MS` and `VENDETTA_TEST_FORGE_SAVE_EVERY_MS`. Mapped to `plugins/forges/**`, `crates/forge/**`, `plugins/github/**`;
 the surfaces' own: `tests/tmux_pages.py`, web `bun run test`/`e2e`, `ios/scripts/kit-test.sh`
 and `isim`.
 

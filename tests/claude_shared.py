@@ -51,7 +51,7 @@ from shared_tools import (BINARY, PROXY, STAND_IN, admin_env, machine_target, pr
 
 KEY = 'sk-ant-api03-' + 'x' * 80
 # The machine worker's shared-reload pass, shortened.
-TICK = .5
+TICK = .25
 HOLD = 'SYNTHETIC HOLD THIS TURN'
 requests = []
 release = threading.Event()
@@ -180,6 +180,8 @@ def main():
     # worker, inheriting it, reads for her own names).
     env = admin_env(scratch, runtimes[0])
     env.update(claude_env)
+    # People added are linked within a quarter second, not five.
+    env['VENDETTA_TEST_PEER_RELOAD_MS'] = '250'
     config = scratch / 'georgi.toml'
     tmux = {'georgi': runtimes[0] / 'tmux.sock', 'shop': runtimes[1] / 'tmux.sock'}
     config.write_text(owned_worker.tmux_table(tmux['georgi']) + proxy_table(scratch, admin, claude_json))
@@ -192,7 +194,7 @@ def main():
                        XDG_RUNTIME_DIR=str(runtimes[1]), CLAUDE_CONFIG_DIR=str(machine / 'claude'),
                        CLAUDE_CODE_PLUGIN_DIRS='/run/vendetta-claude/shared/plugin', VENDETTA_MACHINE='shop',
                        # The reloader's 2 s pass and the 3 s a session stays idle before it reloads.
-                       VENDETTA_TEST_SHARED_TICK_MS=str(int(TICK * 1000)), VENDETTA_TEST_SHARED_SETTLED_MS='1000')
+                       VENDETTA_TEST_SHARED_TICK_MS=str(int(TICK * 1000)), VENDETTA_TEST_SHARED_SETTLED_MS='500')
     for variable in ('VENDETTA_INSTANCE_ROOT', 'VENDETTA_INSTANCE_BIN'):
         machine_env.pop(variable, None)
     (machine / 'state/vendetta').mkdir(parents=True, mode=0o700)
