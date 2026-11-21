@@ -1,5 +1,6 @@
 // Videos and their streamed copies in chats, against the mock's `media` handler (mock/media.ts).
 import { type Page, expect, test } from "@playwright/test";
+import { online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -293,7 +294,7 @@ test("a video played once is kept whole, and plays again with its poster and no 
   const asked = await asks(blob);
   // Back in a fresh page: the poster, the player, and the viewer's filmstrip read the copy.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   const again = lone(page.getByRole("main", { name: "Product photos" })).locator(".video-tile");
   await expect(again.locator(".video-tile__surface img")).toHaveAttribute("src", /^blob:/);
   await again.getByRole("button", { name: /^Video/ }).click();
@@ -313,7 +314,7 @@ test("an audio file played once plays again from its kept copy", async ({ page }
   const [id] = await keptIds(page);
   const asked = await asks(id);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   const again = page.getByRole("main", { name: "Checkout copy" }).getByRole("group", { name: "Audio chime-2.wav" });
   await again.getByRole("button", { name: "Play" }).click();
   await expect(again.locator("audio")).toHaveAttribute("src", /^blob:/);

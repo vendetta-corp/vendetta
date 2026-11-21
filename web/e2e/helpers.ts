@@ -16,8 +16,13 @@ export async function open(page: Page, route = "#/", prefs: Record<string, strin
   }, prefs);
   await page.goto("/" + route);
   await page.reload();
-  // A fresh load fetches every module from the dev server and connects: give it time on a busy machine.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+  await online(page);
+}
+
+/** The app's link is up. A fresh load fetches every module from the dev server and connects:
+ * on a busy machine, with the suite's shards each loading from its own, that takes a while. */
+export async function online(page: Page) {
+  await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 30_000 });
 }
 
 export const row = (page: Page, title: string) => page.locator(".sidebar .row", { hasText: title });

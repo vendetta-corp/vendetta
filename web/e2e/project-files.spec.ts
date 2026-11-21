@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: project files.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, agentsSent, projectRow } from "./helpers";
+import { MOCK, open, agentsSent, projectRow, online } from "./helpers";
 
 /** A project's vendetta.toml on its page, by its folder. */
 const fileCard = (page: Page, folder: string) => page.getByRole("region", { name: `vendetta.toml in ${folder}` });
@@ -212,7 +212,7 @@ test("folds a project's vendetta.toml to one line, remembered for its folder, op
   await expect(card.getByRole("button", { name: "Trust", exact: true })).toHaveCount(0);
   await expect(card.locator(".project-file__about")).toHaveText("vendetta.tomlWaiting for trust");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(card.locator(".declared-row")).toHaveCount(0);
   // Another folder keeps its own.
@@ -222,7 +222,7 @@ test("folds a project's vendetta.toml to one line, remembered for its folder, op
   await open(page, "#/project/shop", { foldedFiles: JSON.stringify({ "/home/demo/shop": true }) });
   await fold.click();
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(card.getByRole("button", { name: "Trust", exact: true })).toBeVisible();
   // A trusted file with nothing to approve folds by default, but not while the owner approves on the page.
@@ -235,7 +235,7 @@ test("folds a project's vendetta.toml to one line, remembered for its folder, op
   await expect(api.locator(".project-file__pending")).toHaveCount(0);
   await expect(api.locator(".project-file__fold")).toHaveAttribute("aria-expanded", "true");
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect(api.locator(".project-file__fold")).toHaveAttribute("aria-expanded", "false");
   await expect(api.locator(".project-file__about")).toHaveText("vendetta.tomlTrusted");
 });

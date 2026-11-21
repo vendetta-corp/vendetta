@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
 import { expect, test } from "@playwright/test";
-import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat } from "./helpers";
+import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat, online } from "./helpers";
 
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
   await open(page, "#/topic/t1");
@@ -343,7 +343,7 @@ test("keeps usage current while it shows, and says when its figures were read", 
   expect(reads.count).toBe(2);
   await show(true);
   // Away over 5 s, the page replaces its link as it shows, and reads once it is back.
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect.poll(() => reads.count).toBe(3);
   await expect(updated).toHaveText(/^Updated \d\d:\d\d:\d\d$/);
   await expect(updated).not.toHaveText(hidden);

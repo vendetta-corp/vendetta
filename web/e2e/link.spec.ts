@@ -1,6 +1,7 @@
 // The link going bad under the web client: a socket that goes silent while it
 // looks open, reconnects refused, and what the owner's sends become.
 import { type Page, expect, test } from "@playwright/test";
+import { online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 const SHOTS = process.env.SHOTS;
@@ -33,7 +34,7 @@ async function clearAndTapRetry(page: Page) {
   await expect(banner).toBeVisible();
   await link("clear");
   await banner.click();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await page.clock.resume();
 }
 

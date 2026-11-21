@@ -2,7 +2,7 @@
 // questions and approvals answered on their cards, filters and search, the keyboard, the bottom
 // strip, ended conversations, and a phone's pages.
 import { type Page, expect, test } from "@playwright/test";
-import { MOCK, open, sentFrames } from "./helpers";
+import { MOCK, open, sentFrames, online } from "./helpers";
 
 const SHOTS = process.env.SHOTS;
 
@@ -283,7 +283,7 @@ test.describe("desktop", () => {
     }
     // Kept on this device.
     await page.reload();
-    await expect(page.locator(".link-dot.link-online")).toBeVisible({ timeout: 15_000 });
+    await online(page);
     await expect(active.getByText("Team: Docs lead")).toBeVisible();
     await expect(card(page, "Endpoint examples")).toBeVisible();
     await expect(card(page, "Changelog sweep")).toHaveCount(0);

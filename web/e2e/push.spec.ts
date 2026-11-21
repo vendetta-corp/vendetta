@@ -2,6 +2,7 @@
 // each connection, and the service worker showing pushes and opening chats.
 // The browser's push service is a stand-in: no push leaves the machine.
 import { type BrowserContext, type Page, expect, test } from "@playwright/test";
+import { online } from "./helpers";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
 
@@ -64,7 +65,7 @@ test("push notifications subscribe with the server's key and again on each conne
   ]);
   // A reconnection names the same subscription again, without making another.
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await expect.poll(async () => (await frames()).length).toBe(2);
   expect(await page.evaluate(() => (window as unknown as { __subscribes: number }).__subscribes)).toBe(0);
   await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "true");
@@ -105,7 +106,7 @@ test("push notifications say why they cannot turn on", async ({ page, context })
   await open(page, context, "#/settings");
   await fetch(`${MOCK}/features?web_push=off`);
   await page.reload();
-  await expect(page.locator(".link-dot.link-online")).toBeVisible();
+  await online(page);
   await page.getByRole("switch", { name: "Push notifications" }).click();
   await expect(page.getByText("The server has Web Push turned off.")).toBeVisible();
   await expect(page.getByRole("switch", { name: "Push notifications" })).toHaveAttribute("aria-checked", "false");
