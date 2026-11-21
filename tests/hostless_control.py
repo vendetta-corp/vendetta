@@ -204,22 +204,7 @@ def main():
             subprocess.run([*screen, 'send-keys', '-t', '=0:', 'q'], env=env, check=True)
             print('PASS the chooser lists, previews, records, renames, and launches agents outside tmux with no tmux server')
 
-            # An alert from outside every agent is the root chat's, set through the worker.
-            alert = cli(env, 'alert', 'Hostless alert', '--in', '1h', '--sound', 'bell')
-            assert alert.returncode == 0 and 'in the root chat' in alert.stdout, alert
-            alert_id = int(alert.stdout.split()[1])
-            for bad in (['', ], ['x', '--in', '2d'], ['x', '--at', 'noon'],
-                        ['x', '--in', '1m', '--at', '10:00'], ['x', '--sound', 'siren']):
-                assert cli(env, 'alert', *bad).returncode != 0, bad
-            timer = cli(env, 'timer', '25m', 'Back to work')
-            assert timer.returncode == 0 and 'in the root chat' in timer.stdout, timer
-            timer_id = int(timer.stdout.split()[1])
-            assert timer_id > alert_id, (alert, timer)
-            for id in (alert_id, timer_id):
-                assert cli(env, 'alert', '--cancel', str(id)).returncode == 0
-            assert cli(env, 'alert', '--cancel', str(timer_id)).returncode != 0
-            assert cli(env, 'timer', '2d').returncode != 0
-            print('PASS vendetta alert and timer set alerts through the worker for the root chat, and cancel them')
+            # Alerts and timers outside every agent, with no tmux server: tests/app_transport.py.
 
             rpc.call('create_agent', {'provider': 'codex', 'cwd': str(workdir), 'project': 'x',
                                       'placement': 'terminal'}, error=True)
