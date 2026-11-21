@@ -8,3 +8,12 @@ pub mod share;
 pub mod token;
 
 pub use vendetta_git_proxy::listen;
+
+/// A product timer, shortened for a test's own proxy and bridges by
+/// `VENDETTA_TEST_<NAME>_MS`, which only tests set; `real` otherwise.
+pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
+    std::env::var(format!("VENDETTA_TEST_{name}_MS"))
+        .ok()
+        .and_then(|millis| millis.parse().ok())
+        .map_or(real, std::time::Duration::from_millis)
+}
