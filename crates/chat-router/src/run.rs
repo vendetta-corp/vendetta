@@ -2,8 +2,8 @@
 //! the event pump, ticks under a heartbeat, and reconnecting with a fresh router.
 
 use crate::{
-    IdleTimeoutSettings, Transport, VOICE_RECHECK, VoiceSettings, backend::Backend, diagnostic,
-    inbox::Inbox, router,
+    IdleTimeoutSettings, Transport, VoiceSettings, backend::Backend, diagnostic, inbox::Inbox,
+    router,
 };
 use anyhow::Result;
 use std::{
@@ -148,6 +148,7 @@ impl Runtime {
                                 // The worker's transcription is asked again now and then: a
                                 // person's comes with their link to the admin, and goes.
                                 let mut voice_checked = Instant::now();
+                                let voice_recheck = crate::voice_recheck();
                                 // A lost control connection cannot recover: reconnect with
                                 // a fresh router, which reloads its durable checkpoint.
                                 while !shutdown.load(Ordering::Acquire) && !backend.closed() {
@@ -156,7 +157,7 @@ impl Runtime {
                                     // may be taken after the step that acts on it, and must
                                     // still start the next tick at once.
                                     let seen = inbox.generation();
-                                    if voice_checked.elapsed() >= VOICE_RECHECK {
+                                    if voice_checked.elapsed() >= voice_recheck {
                                         voice_checked = Instant::now();
                                         if let Ok(client) = vendetta_protocol::Client::connect(&control, plugin) {
                                             if let Ok(offered) = vendetta_transcription::Worker::offered(&client, control.clone(), plugin) {

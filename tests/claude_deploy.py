@@ -41,7 +41,9 @@ MODEL = 'SYNTHETIC MODEL TURN held while the deploy runs'
 MODEL_REPLY = 'SYNTHETIC MODEL TURN DONE'
 TOOL = 'SYNTHETIC TOOL TURN running a command through the deploy'
 TOOL_REPLY = 'SYNTHETIC TOOL TURN DONE'
-SLEEP = 'python3 -c "import time; time.sleep(25)"'
+# The tool's command runs until the test lets it end, once the worker is back (2 min at most).
+GO = Path(tempfile.mkdtemp(prefix='vendetta-claude-deploy-go-')) / 'go'
+SLEEP = f'python3 -c "import os, time; [time.sleep(.1) for _ in range(1200) if not os.path.exists(\'{GO}\')]"'
 IDLE = 'SYNTHETIC IDLE TURN'
 AFTER = 'SYNTHETIC PROMPT AFTER THE DEPLOY to'
 release = threading.Event()
@@ -100,7 +102,9 @@ def main():
         env.update(CLAUDE_CONFIG_DIR=str(config), ANTHROPIC_API_KEY=KEY,
                    ANTHROPIC_BASE_URL=server.base_url,
                    XDG_STATE_HOME=str(root / 'state'), VENDETTA_CONFIG=str(root / 'config.toml'),
-                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+                   DISABLE_AUTOUPDATER='1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1',
+                   # The 3 s a turn's end is held before it is told, and the 2 s agent scan.
+                   VENDETTA_TEST_ALERT_HOLD_MS='300', VENDETTA_TEST_AGENT_SCAN_MS='250')
         # The Mod runs its helper from this copy, which the deploy replaces.
         installed = root / 'bin/vendetta'
         installed.parent.mkdir()
@@ -212,6 +216,8 @@ def main():
 
         wait(lambda: told('model'), 'The turn that ended while the worker was down was not told: '
              f'{rpc.call("notifications")}', timeout=30)
+        assert TOOL_REPLY not in screen('tool'), 'The tool turn ended before the worker was back'
+        GO.write_text('')
         wait(lambda: TOOL_REPLY in screen('tool'), f'The tool turn did not end:\n{screen("tool")}', timeout=60)
         wait(lambda: told('tool'), f'The tool turn was not told: {rpc.call("notifications")}', timeout=30)
         assert not told('idle'), rpc.call('notifications')
@@ -238,6 +244,7 @@ def main():
         subprocess.run(['tmux', '-S', socket, 'kill-server'], capture_output=True)
         server.shutdown()
         shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(GO.parent, ignore_errors=True)
 
 
 if __name__ == '__main__':
