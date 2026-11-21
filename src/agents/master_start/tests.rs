@@ -374,11 +374,11 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
     let cwd = format!("VENDETTA_MASTER_CWD={}", dir.display());
     let owners = start(dir.clone(), vec!["/bin/my-master".into(), "--yes".into()]);
     assert_eq!(
-        super::command(&owners, None).unwrap(),
+        super::command(&owners, &dir, None).unwrap(),
         [cwd.as_str(), "/bin/my-master", "--yes"]
     );
     assert_eq!(
-        super::command(&owners, Some(std::path::Path::new("/s/a.jsonl"))).unwrap(),
+        super::command(&owners, &dir, Some(std::path::Path::new("/s/a.jsonl"))).unwrap(),
         [
             cwd.as_str(),
             "/bin/my-master",
@@ -390,6 +390,51 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
     // The test registry's fixture harness declares no Master.
     let mut fixture = start(dir.clone(), Vec::new());
     fixture.harness = Some("fixture".into());
-    let error = format!("{:#}", super::command(&fixture, None).unwrap_err());
+    let error = format!("{:#}", super::command(&fixture, &dir, None).unwrap_err());
     assert!(error.contains("runs no Master"), "{error}");
+}
+
+/// A harness plugin that answers `master_command` with what it is given.
+struct Answers(vendetta_harness::wire::MasterCommand);
+
+impl vendetta_harness::Harness for Answers {
+    fn hello(&self) -> anyhow::Result<vendetta_harness::wire::Hello> {
+        unreachable!()
+    }
+    fn master_command(
+        &self,
+        _request: &vendetta_harness::wire::MasterRequest,
+    ) -> anyhow::Result<vendetta_harness::wire::MasterCommand> {
+        Ok(self.0.clone())
+    }
+}
+
+#[test]
+fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
+    let dir = std::env::temp_dir();
+    let settings = start(dir.clone(), Vec::new());
+    let answer = |argv: &[&str], env: &[&str]| {
+        let harness = Answers(vendetta_harness::wire::MasterCommand {
+            argv: argv.iter().map(|part| (*part).to_owned()).collect(),
+            env: env.iter().map(|part| (*part).to_owned()).collect(),
+        });
+        super::from(&settings, &dir, None, Some(("answers", &harness)))
+    };
+    assert_eq!(
+        answer(&["/state/launchers/m", "--x"], &["A=1"]).unwrap()[1..],
+        ["A=1", "/state/launchers/m", "--x"]
+    );
+    for (argv, env) in [
+        (&[][..], &[][..]),
+        (&["--flag"][..], &[][..]),
+        (&["/m", "bad\0arg"][..], &[][..]),
+        (&["/m"][..], &["NOVALUE"][..]),
+        (&["/m"][..], &["=1"][..]),
+    ] {
+        let error = format!("{:#}", answer(argv, env).unwrap_err());
+        assert!(
+            error.contains("answers answered an invalid Master command"),
+            "{error}"
+        );
+    }
 }

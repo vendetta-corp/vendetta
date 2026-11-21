@@ -378,6 +378,33 @@ pub struct MasterCommand {
     pub env: Vec<String>,
 }
 
+impl MasterCommand {
+    /// A command a host can launch: a program that is no flag, then its
+    /// arguments, with `NAME=value` assignments, and no NUL anywhere.
+    pub fn check(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.argv
+                .first()
+                .is_some_and(|program| !program.is_empty() && !program.starts_with('-')),
+            "its program is empty or a flag"
+        );
+        anyhow::ensure!(
+            self.argv
+                .iter()
+                .chain(&self.env)
+                .all(|part| !part.contains('\0')),
+            "it holds a NUL byte"
+        );
+        anyhow::ensure!(
+            self.env.iter().all(|assignment| assignment
+                .split_once('=')
+                .is_some_and(|(name, _)| !name.is_empty())),
+            "an environment entry is not NAME=value"
+        );
+        Ok(())
+    }
+}
+
 /// One prompt answered headless, such as narration's listening rewrite.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

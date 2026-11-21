@@ -51,7 +51,7 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
         None => LaunchDestination::New { name: &project },
     };
     let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
-    let command = crate::agents::master_start::command(&settings, None)?;
+    let command = crate::agents::master_start::command(&settings, &settings.cwd, None)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let receipt =
         control

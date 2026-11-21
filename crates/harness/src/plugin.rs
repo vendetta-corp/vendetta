@@ -309,7 +309,6 @@ pub trait Plugin: Send + Sync {
         (false, Vec::new())
     }
 
-    /// The command that answers `request` headless and prints the answer as
     /// The command that starts the Master, for a harness that declares
     /// `master`: its own launcher, which it may write first (see
     /// [`crate::install::launcher`]).
@@ -320,6 +319,7 @@ pub trait Plugin: Send + Sync {
         bail!("unsupported: {} runs no Master", self.id())
     }
 
+    /// The command that answers `request` headless and prints the answer as
     /// plain text as it is written, for a harness that declares `completes`.
     fn complete_command(
         &self,
