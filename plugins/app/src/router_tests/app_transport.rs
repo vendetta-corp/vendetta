@@ -5,6 +5,7 @@ use super::*;
 fn app_text(hub: &crate::app::Hub, topic: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: format!("client-{text}"),
         topic: Some(topic.into()),
         text: Some(text.into()),
@@ -467,6 +468,7 @@ fn app_voice_notes_show_their_transcription() {
         .unwrap();
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "voice".into(),
         topic: Some(topic),
         text: None,
@@ -539,6 +541,7 @@ fn app_photos_reach_native_image_providers() {
     }
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "photo".into(),
         topic: Some(topic),
         text: Some("what is this?".into()),
@@ -643,6 +646,7 @@ fn app_uploaded_videos_and_large_documents_reach_the_agent_as_private_files() {
     let id = hub
         .submit(crate::app::OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "files".into(),
             topic: Some(topic.clone()),
             text: Some("look at these".into()),
@@ -730,6 +734,7 @@ fn app_root_commands_reply_in_the_root_chat() {
     for text in ["/help extra", "/help", "/agents", "hello master"] {
         hub.submit(crate::app::OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: text.into(),
             topic: None,
             text: Some(text.into()),
@@ -1467,6 +1472,7 @@ fn an_agent_stopped_from_the_app_exits_its_chat_quietly_and_a_prompt_resumes_it(
 fn app_reply(hub: &crate::app::Hub, topic: &str, reply_to: &str, text: &str) -> String {
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: format!("reply-{text}"),
         topic: Some(topic.into()),
         text: Some(text.into()),
@@ -1595,6 +1601,7 @@ fn app_replies_to_unavailable_messages_or_responses_are_refused_not_sent_bare() 
         let error = hub
             .submit(crate::app::OwnerInput {
                 page_marks: None,
+                preamble: None,
                 client_id: target.clone(),
                 topic: Some(topic.clone()),
                 text: Some("Did you see this?".into()),
@@ -1656,6 +1663,7 @@ fn app_text_from_a_page_reaches_the_agent_after_a_line_naming_the_page() {
     let id = hub
         .submit(crate::app::OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "page-1".into(),
             topic: Some(topic.clone()),
             text: Some("EZ curl 32.5x12, 32.5x11".into()),
@@ -2103,6 +2111,7 @@ fn app_marks_reach_the_agent_after_the_message_is_gone() {
     let send = |marks: Vec<crate::app_wire::Mark>, pictures: Vec<crate::app::Attachment>| {
         hub.submit(crate::app::OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "marked".into(),
             topic: Some(topic.clone()),
             text: Some("Fix these".into()),
@@ -2241,6 +2250,7 @@ fn app_albums_go_without_waiting_for_more_members() {
     };
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "album".into(),
         topic: Some(topic),
         text: Some("compare these".into()),
@@ -2447,6 +2457,7 @@ fn send_spoken(
 ) -> Result<String> {
     spoken.hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "spoken".into(),
         topic: Some(spoken.topic.clone()),
         text: text.map(str::to_owned),
@@ -3292,6 +3303,7 @@ fn a_photo_refused_for_a_question_shows_its_card() {
     let photo = |client: &str| {
         hub.submit(crate::app::OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: client.into(),
             topic: Some(topic.clone()),
             text: None,
@@ -3390,6 +3402,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
     let resolved = crate::page_marks::resolve(&marks, |_, _| Ok(page.clone())).unwrap();
     let refused = hub.submit(crate::app::OwnerInput {
         page_marks: Some(resolved.clone()),
+        preamble: None,
         client_id: "paged-reply".into(),
         topic: Some(topic.clone()),
         text: Some("Look".into()),
@@ -3402,6 +3415,7 @@ fn app_page_marks_reach_the_agent_as_their_block_and_show_on_the_message() {
     assert!(refused.unwrap_err().to_string().contains("text alone"));
     hub.submit(crate::app::OwnerInput {
         page_marks: Some(resolved.clone()),
+        preamble: None,
         client_id: "paged".into(),
         topic: Some(topic),
         text: Some("Look".into()),

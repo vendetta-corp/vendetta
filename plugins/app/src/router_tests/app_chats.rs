@@ -289,3 +289,76 @@ fn app_chats_show_since_when_a_status_went_stale() {
     router.tick().unwrap();
     assert!(app_topic(&hub).get("stale_ms").is_none());
 }
+
+#[test]
+fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_pushes() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    router.tick().unwrap();
+    let topic = app_topic(&hub)["id"].as_str().unwrap().to_owned();
+    let hash = vendetta_protocol::reference::conversation_hash("conversation-a");
+    {
+        let mut state = hub.lock();
+        state.devices.insert(1, "device-a".into());
+        state.devices.insert(2, "device-b".into());
+        state.set_command(1, true, None);
+        assert_eq!(
+            state.command_marker(1, None).as_deref(),
+            Some("[Vendetta command mode: the owner hears your reply aloud.]")
+        );
+        state.set_command(1, true, Some(hash.clone()));
+        assert_eq!(
+            state.command_marker(1, None).unwrap(),
+            format!(
+                "[Vendetta command mode: the owner hears your reply aloud. Looking at \"Worker\" (vendetta://conversation/{hash}).]"
+            )
+        );
+        // Another agent's chat, and a device not in command mode, get no marker.
+        assert!(state.command_marker(1, Some(&topic)).is_none());
+        assert!(state.command_marker(2, None).is_none());
+    }
+    // The router puts the marker before the prompt.
+    let marker = hub.lock().command_marker(1, None);
+    hub.submit(crate::app::OwnerInput {
+        page_marks: None,
+        preamble: marker.clone(),
+        client_id: "client-marked".into(),
+        topic: Some(topic.clone()),
+        text: Some("What's going on?".into()),
+        reply_to: None,
+        progress_item: None,
+        page: None,
+        attachments: Vec::new(),
+        marks: Vec::new(),
+    })
+    .unwrap();
+    router.tick().unwrap();
+    let sent = harness
+        .lock()
+        .calls
+        .iter()
+        .rev()
+        .find(|(name, _)| name == "send_message")
+        .map(|(_, args)| args["text"].clone())
+        .unwrap();
+    assert_eq!(sent, format!("{}\nWhat's going on?", marker.unwrap()));
+    let shown = app_messages(&hub)
+        .into_iter()
+        .find(|message| message["client_id"] == "client-marked")
+        .unwrap();
+    assert_eq!(shown["text"], "What's going on?", "the chat shows the owner's words");
+    // Another chat's reply pushes to every device but the one in command mode.
+    let _ = receiver.try_iter().count();
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch("next", &[("m1", "Finished.")], false),
+    );
+    router.tick().unwrap();
+    let pushed: Vec<_> = receiver.try_iter().filter(|push| !push.is_clear()).collect();
+    assert!(!pushed.is_empty());
+    assert!(pushed.iter().all(|push| push.except.contains(&"device-a".to_owned())));
+    assert!(pushed.iter().all(|push| !push.except.contains(&"device-b".to_owned())));
+    hub.lock().set_command(1, false, None);
+    assert!(hub.lock().command_devices().is_empty());
+}

@@ -1083,9 +1083,12 @@ again after reconnecting to the worker. While a device is on:
   ```
 
   The "Looking at" sentence comes only with `looking_at`; `TITLE` is that agent's
-  title, quoted as untrusted data, one line of at most 80 characters.
-- the device gets no pushes or alert frames for chats other than the Master's; the
-  Master's arrive as usual, and it speaks the rest from the [command feed](protocol.md#command-mode).
+  title, quoted as untrusted data, one line of at most 80 characters. The chat shows
+  the owner's words without it, history copies too.
+- the device gets no pushes for chats other than the Master's (the root chat counts
+  as the Master's), and its `message` and `edit` events of those chats come without
+  `alert`, so they play no sound; the Master's arrive as usual, and it speaks the rest
+  from the [command feed](protocol.md#command-mode).
 
 In the command screen, a paragraph or list item of a Master reply whose whole content
 is one `vendetta://conversation/HASH` link (bare or `[text](…)`, no reply anchor)

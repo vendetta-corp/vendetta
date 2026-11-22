@@ -219,6 +219,7 @@ impl Hub {
         };
         let result = self.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: format!("queue-{}", item.id),
             topic: Some(topic.clone()),
             text: Some(item.text.clone()),

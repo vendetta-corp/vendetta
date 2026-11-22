@@ -127,6 +127,7 @@ fn deleted_topics_reject_output_and_input() {
     assert!(
         hub.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: destination.thread.clone(),
             text: Some("hi".into()),

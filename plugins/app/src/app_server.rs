@@ -267,6 +267,7 @@ pub(crate) fn start(
     watch_harnesses(shared.clone())?;
     watch_voice(shared.clone())?;
     watch_tasks(shared.clone())?;
+    watch_command_mode(shared.clone())?;
     if options.teams {
         watch_teams(shared.clone())?;
         watch_project_files(shared.clone())?;
