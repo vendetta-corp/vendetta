@@ -87,8 +87,14 @@ test("a reply nobody asked for comes after a tone; its agent lines are live rows
   await expect(row).toBeVisible();
   await expect(row.getByRole("img")).toHaveAccessibleName(/approval/i);
   await expect(row.locator(".agent-row__project")).toHaveText("vendetta");
-  // A conversation this client has no chat for stays a link.
-  await expect(page.locator(".command-screen__transcript .md a", { hasText: "vendetta://conversation/00000000000000000000000000000000" })).toBeVisible();
+  // A conversation this client has no chat for is a quiet line: its link text, else a stand-in; never the address, never large.
+  const unknown = page.locator(".agent-row--unknown");
+  await expect(unknown).toHaveCount(2);
+  await expect(unknown.nth(0)).toHaveText("An agent this client doesn't know");
+  await expect(unknown.nth(1).locator(".agent-row__title")).toHaveText("Old deploy");
+  await expect(page.locator(".command-screen__transcript")).not.toContainText("vendetta://conversation/");
+  const [small, large] = await Promise.all([unknown.nth(0).evaluate((el) => parseFloat(getComputedStyle(el).fontSize)), page.getByRole("region", { name: "Latest reply" }).evaluate((el) => parseFloat(getComputedStyle(el).fontSize))]);
+  expect(small).toBeLessThan(large * 0.7);
   await expect(line(page).getByRole("status")).toHaveText("Speaking", { timeout: 10_000 });
   expect((await alerts.seen()).tones).toEqual(expect.arrayContaining([660, 990]));
   await expect.poll(() => narrated.map((f) => f.text)).toEqual(["Release notes wants to push to main and waits on you."]);
