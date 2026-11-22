@@ -38,7 +38,6 @@ struct CommandScreen: View {
             CommandAgentSheet(command: command, topic: looking.topic)
                 .environment(model)
         }
-        .accessibilityIdentifier("command-screen")
     }
 
     private var lookingAt: Binding<CommandMode.LookingAt?> {
@@ -47,7 +46,7 @@ struct CommandScreen: View {
 
     private var header: some View {
         HStack {
-            Text("Command").font(Quiet.Fonts.heading)
+            Text("Command").font(Quiet.Fonts.heading).accessibilityIdentifier("command-screen")
             Spacer()
             Text(command.began, style: .timer)
                 .font(Quiet.Fonts.time)
@@ -66,6 +65,26 @@ struct CommandScreen: View {
             CommandButton(title: "End", id: "command-end", tone: Quiet.alarm, ink: .white) { model.leaveCommand() }
         }
         .padding(.top, 12)
+    }
+}
+
+/// A small text button in the app's tint.
+struct CommandLink: View {
+    let title: String
+    let id: String
+    var weight: Font.Weight = .regular
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.subheadline.weight(weight))
+                .foregroundStyle(.tint)
+                .frame(minHeight: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 }
 
@@ -192,9 +211,7 @@ struct CommandLineView: View {
                     Text(since, style: .timer).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).monospacedDigit()
                 }
                 Spacer(minLength: 4)
-                Button("Stop") { command.stopMaster() }
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("command-stop")
+                CommandLink(title: "Stop", id: "command-stop", weight: .semibold) { command.stopMaster() }
             case .speaking(let text):
                 Image(systemName: "waveform").foregroundStyle(Quiet.live)
                 Text("Speaking").font(.subheadline.weight(.semibold))
@@ -237,9 +254,7 @@ struct CommandCardView: View {
                     Text("· \(more) more waiting").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                 }
                 Spacer()
-                Button("Back to call") { command.setCardsAside() }
-                    .font(.subheadline)
-                    .accessibilityIdentifier("command-later")
+                CommandLink(title: "Back to call", id: "command-later") { command.setCardsAside() }
             }
             Spacer(minLength: 0)
             Text(headline)
@@ -248,6 +263,9 @@ struct CommandCardView: View {
                 .lineLimit(6)
                 .minimumScaleFactor(0.6)
                 .accessibilityIdentifier("command-card")
+            if card.kind == .approval, !card.text.isEmpty, card.text != card.tool {
+                Text(card.text).font(.title3).foregroundStyle(Quiet.ink2).lineLimit(3)
+            }
             if let code = card.code {
                 Text(code)
                     .font(.system(.subheadline, design: .monospaced))
@@ -272,7 +290,7 @@ struct CommandCardView: View {
     }
 
     private var headline: String {
-        card.kind == .approval ? "\(card.title) wants to run \(card.text)." : "\(card.title) asks: \(card.text)"
+        card.kind == .approval ? "\(card.title) asks to run \(card.tool ?? "a tool")" : "\(card.title) asks: \(card.text)"
     }
 
     @ViewBuilder private var answers: some View {
@@ -316,9 +334,7 @@ struct CommandPendingView: View {
                     .font(Quiet.Fonts.time)
                     .foregroundStyle(Quiet.muted)
                     .monospacedDigit()
-                Button("Cancel") { command.cancel() }
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityIdentifier("command-cancel")
+                CommandLink(title: "Cancel", id: "command-cancel", weight: .semibold) { command.cancel() }
             }
             ProgressView(value: pending.total > 0 ? pending.left / pending.total : 0)
                 .tint(pending.allow ? Quiet.live : Quiet.alarm)
@@ -343,13 +359,11 @@ struct CommandAgentSheet: View {
             ChatView(topic: topic)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { command.look(at: nil) }
-                            .accessibilityIdentifier("command-sheet-done")
+                        CommandLink(title: "Done", id: "command-sheet-done", weight: .semibold) { command.look(at: nil) }
                     }
                 }
         }
         .presentationDragIndicator(.visible)
-        .accessibilityIdentifier("command-sheet")
     }
 }
 

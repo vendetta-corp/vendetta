@@ -18,8 +18,10 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
 say() { echo "openurl vendetta://mock-say/$1"; }
 run call "wait 8; tapid command-enter; wait 6; dump views $out/card.txt; shot $out/card.png; tapid command-later; wait 8; dump views $out/call.txt; shot $out/call.png; quit"
-run voice "wait 8; tapid command-enter; wait 6; $(say allow); wait 2; dump views $out/countdown.txt; shot $out/countdown.png; $(say cancel); wait 4; dump views $out/cancelled.txt; $(say allow); wait 10; dump views $out/allowed.txt; shot $out/allowed.png; quit" \
-  MUX_COMMAND_QUIET=1 VENDETTA_TEST_APPROVAL_CANCEL_MS=3000
+# isim reads the read-back for a few seconds; "cancel" is heard once it ends, as on a phone
+# (no barge-in), so the window is longer here.
+run voice "wait 8; tapid command-enter; wait 6; $(say allow); wait 2; dump views $out/reading.txt; wait 5; dump views $out/countdown.txt; shot $out/countdown.png; $(say cancel); wait 6; dump views $out/cancelled.txt; $(say allow); wait 20; dump views $out/allowed.txt; shot $out/allowed.png; quit" \
+  MUX_COMMAND_QUIET=1 VENDETTA_TEST_APPROVAL_CANCEL_MS=10000
 run sheet "wait 8; tapid command-enter; wait 6; tapid command-later; wait 8; tapid command-row-t-running; wait 8; dump views $out/sheet.txt; shot $out/sheet.png; tapid command-sheet-done; wait 4; dump views $out/closed.txt; tapid command-end; wait 5; dump views $out/ended.txt; quit"
 run live "wait 6; shot $out/live.png; quit" MUX_LIVE_GALLERY=command
 cases_done
@@ -28,7 +30,7 @@ cases_done
 check has card command-screen
 check has card command-allow
 check has card command-deny
-check says card "Deploy wants to run"
+check says card "Deploy asks to run Bash"
 # Back to call: the Master's sentence large, three agents it named, and one more.
 check says call "Two agents are working; Deploy waits on your approval."
 check has call command-row-t-approval
@@ -39,15 +41,17 @@ check says call "and 1 more"
 check has call command-mute
 check has call command-end
 # "allow": read back, then the countdown; "cancel" stops it; "allow" again runs out and answers it.
+check says reading "Reading back"
 check has countdown command-pending
 check says countdown "Allowing for Deploy"
+check not says countdown "Reading back"
 check not has cancelled command-pending
 check has cancelled command-card
-check not says allowed "Deploy wants to run"
+check not says allowed "Deploy asks to run"
 # A row opens the agent's chat as a sheet; Done closes it; End leaves for the app as it was.
-check has sheet command-sheet
+check has sheet command-sheet-done
 check says sheet "Run the suite and fix flakes"
-check not has closed command-sheet
+check not has closed command-sheet-done
 check has closed command-screen
 check not has ended command-screen
 check has ended command-enter
