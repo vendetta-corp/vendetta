@@ -1,5 +1,6 @@
 // Chats: sending, buttons, reading, attachments, queues, narration, and agent turns.
 
+import { commandAnswer, commanding } from "./command";
 import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
@@ -229,6 +230,8 @@ export function handleSend(ws: any, frame: J) {
     later(() => turn(topic, frame.text ?? ""), 2400);
     return;
   }
+  // In command mode the Master answers to be heard, naming agents on lines of their own.
+  if (topic === "master" && commanding(ws)) return commandAnswer();
   if (topic) turn(topic, frame.text ?? "");
   else reply(null, "The root chat takes Vendetta commands.", 500, { format: "plain" });
   return;

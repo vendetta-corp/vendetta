@@ -20,6 +20,8 @@ function phaseText(phase: VoicePhase, heard: boolean): { status: string; hint: s
       return { status: "Paused", hint: "Allow the microphone to talk.", tone: "quiet" };
     case "needsScreen":
       return { status: "The agent needs you on screen", hint: "Answer in the chat.", tone: "ask" };
+    case "muted":
+      return { status: "Muted", hint: "Nothing is heard or sent.", tone: "quiet" };
   }
 }
 
@@ -30,6 +32,7 @@ function PhaseIcon({ phase }: { phase: VoicePhase }) {
     case "speaking":
       return <Volume2 size={30} />;
     case "paused":
+    case "muted":
       return <MicOff size={30} />;
     case "needsScreen":
       return <Hand size={30} />;

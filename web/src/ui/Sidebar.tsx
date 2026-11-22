@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
 import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
-import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
@@ -818,6 +818,8 @@ export function Sidebar() {
         <StatusSummary />
         <div className="sidebar__actions">
           {!selecting && <MarkAllRead />}
+          {/* A phone's dock has no room: the line starts from the corner. */}
+          {phone && voiceOn && <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />}
           {voiceOn && !simple && (
             <Hinted jump="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
@@ -892,8 +894,10 @@ export function Sidebar() {
           />
         )}
       </header>
-      {(!simple || nav.length > 0) && (
+      {(!simple || nav.length > 0 || voiceOn) && (
       <div className="sidebar__nav">
+        {/* An open line to the Master: talk, and hear what the agents did. */}
+        {voiceOn && <NavItem label="Command" jump="command" icon={<Headset size={15} />} current={route.kind === "command"} onClick={() => store.enterCommand()} />}
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
