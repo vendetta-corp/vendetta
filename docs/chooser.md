@@ -53,7 +53,7 @@ stay live and searchable. `?` shows the legend.
 
 ### Shared projects
 
-What another person shares with you (see [instances](instances.md)), a whole
+What another person shares with you (see [people](people.md)), a whole
 container project, is listed under its own project row, the project and the sharer
 (`groceries ⇄ Georgi`). Its agents show `nf-md-swap_horizontal` (fallback ⇄). Your own
 shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
