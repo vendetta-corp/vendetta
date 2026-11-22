@@ -109,7 +109,7 @@ public struct Jobs: Equatable, Sendable {
 
     /// The newest job of a kind for a target, such as the project being made.
     public func latest(_ kind: WireJobKind, target: String, instance: String? = nil) -> WireJob? {
-        all.first { $0.kind == kind && $0.target == target && (instance == nil || $0.instance == instance) }
+        all.first { $0.kind == kind && $0.target == target && (instance == nil || $0.person == instance) }
     }
 
     public var running: [WireJob] { all.filter(\.running) }
@@ -147,32 +147,6 @@ public struct People: Equatable, Sendable {
 
 extension WirePeerState {
     public var label: String { sharingPeerStateLabel(state: rawValue) }
-}
-
-extension WireInstance {
-    /// Up when the worker runs and the admin's link to it answers.
-    public var up: Bool { worker_running && link == .linked }
-
-    /// The row's second line: up or down, current or behind, and state when incomplete.
-    public var status: String {
-        sharingInstanceStatus(workerRunning: worker_running, linked: link == .linked, current: current, state: state)
-    }
-
-    /// The instances as `people` `instances` lists them.
-    public static func list(_ value: JSON) -> [WireInstance] {
-        ChatState.each(value["instances"], WireInstance.self)
-    }
-
-    /// The name the admin's own container projects take in place of a person's.
-    public static let machines = "_machines"
-}
-
-extension WireInstanceAddress {
-    /// Its tailnet name waits for a tailnet admin's approval.
-    public var waiting: Bool { state == "waiting" }
-
-    /// The plugin's sentence, led by what to do while it waits.
-    public var shown: String { sharingAddressShown(state: state, note: note) }
 }
 
 /// A display name the worker takes: 1 to 40 characters, with no newline,

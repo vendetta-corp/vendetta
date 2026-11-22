@@ -186,7 +186,7 @@ final class SharingTests: XCTestCase {
 
     func job(_ step: String, _ state: String, error: JSON = nil) -> JSON {
         [
-            "id": "j1", "kind": "project_create", "instance": "georgi", "target": "groceries", "step": .string(step),
+            "id": "j1", "kind": "project_create", "person": "georgi", "target": "groceries", "step": .string(step),
             "steps": ["config", "image", "create", "ready"],
             "labels": ["Write the configuration", "Build the image", "Create the machine", "Ready"],
             "state": .string(state), "error": error,
@@ -206,27 +206,27 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(done.progress.map(\.status), [.done, .done, .done, .done])
     }
 
-    /// As the worker gives an `instance_add` just started on the admin's own machine.
+    /// As the worker gives an `people_add` just started on the admin's own machine.
     func testAJobWithNoInstanceOrStepIsStartingWithEveryStepWaiting() throws {
         var state = ChatState()
         let events = state.apply([
             "type": "jobs", "seq": 1,
             "jobs": [
                 [
-                    "id": "j1", "kind": "instance_add", "instance": nil, "target": "mira", "step": nil,
+                    "id": "j1", "kind": "people_add", "person": nil, "target": "mira", "step": nil,
                     "steps": ["record", "units"], "state": "running", "started_ms": 10,
                 ],
                 // As the plugin sends it: both left out.
-                ["id": "j2", "kind": "instance_add", "target": "ana", "steps": ["record"], "state": "running", "started_ms": 5],
+                ["id": "j2", "kind": "people_add", "target": "ana", "steps": ["record"], "state": "running", "started_ms": 5],
             ],
         ])
         guard case .jobs(let jobs) = events.first else { return XCTFail("no jobs event: \(events)") }
         XCTAssertEqual(jobs.all.map(\.id), ["j1", "j2"])
         let job = try XCTUnwrap(jobs["j1"])
-        XCTAssertNil(job.instance)
+        XCTAssertNil(job.person)
         XCTAssertNil(job.step)
         XCTAssertEqual(job.progress.map(\.status), [.waiting, .waiting])
-        XCTAssertEqual(jobs.latest(.instanceAdd, target: "mira")?.id, "j1")
+        XCTAssertEqual(jobs.latest(.peopleAdd, target: "mira")?.id, "j1")
     }
 
     func testJobsAreAskedForAndTheirListSettlesTheRequest() {
@@ -259,50 +259,20 @@ final class SharingTests: XCTestCase {
         var titled = job("image", "running")
         if case .object(var object) = titled {
             object["id"] = "j2"
-            object["kind"] = "instance_update"
+            object["kind"] = "people_update"
             object["target"] = "ana"
             object["title"] = "Turning Claude on for Ana"
             titled = .object(object)
         }
         let jobs = Jobs(json: ["jobs": [titled, job("ready", "done")]])
-        let switched = try XCTUnwrap(jobs.all.first { $0.kind == .instanceUpdate })
+        let switched = try XCTUnwrap(jobs.all.first { $0.kind == .peopleUpdate })
         XCTAssertEqual(jobs.title(switched), "Turning Claude on for Ana")
         XCTAssertEqual(switched.kindTitle, "Updating ana")
         let plain = try XCTUnwrap(jobs.all.first { $0.kind == .projectCreate })
         XCTAssertEqual(jobs.title(plain), "Creating groceries")
     }
 
-    // MARK: People and instances
-
-    func testInstancesSayWhetherTheyAreUpAndCurrent() throws {
-        let value: JSON = [
-            "instances": [
-                [
-                    "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
-                    "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
-                    "projects": [["name": "garden", "machine": ["name": "garden", "state": "stopped"]], ["name": "notes"]],
-                ],
-                [
-                    "name": "ben", "display_name": "Ben", "port": 8745, "web_url": "https://desk:8745",
-                    "state": "incomplete: service", "worker_running": false, "endpoint_up": false, "current": false,
-                    "link": "unreachable", "projects": [],
-                    "address": [
-                        "state": "waiting", "service": "svc:vendetta-ben", "web_url": "https://desk:8745/",
-                        "port_web_url": "https://desk:8745/", "service_web_url": nil,
-                        "note": "vendetta-ben.t.ts.net is waiting for approval.", "policy": "P",
-                    ],
-                ],
-            ]
-        ]
-        let instances = WireInstance.list(value)
-        XCTAssertNil(instances[0].address)
-        XCTAssertEqual(instances[1].address?.shown, "Waiting for approval. vendetta-ben.t.ts.net is waiting for approval.")
-        XCTAssertEqual(instances[1].address?.service, "svc:vendetta-ben")
-        XCTAssertEqual(instances[1].address?.policy, "P")
-        XCTAssertEqual(instances.map(\.status), ["Up · Current", "Worker down · Update available · incomplete: service"])
-        XCTAssertEqual(instances[0].projects[0].machine?.state, .stopped)
-        XCTAssertNil(instances[0].projects[1].machine)
-    }
+    // MARK: People
 
     func testNamesAreCheckedAsTheWorkerChecksThem() {
         XCTAssertNil(displayNameProblem("Ana María"))
@@ -507,17 +477,17 @@ extension SharingTests {
 
 extension SharingTests {
     /// An added person's first code comes with their job; without one, a code is asked for.
-    func testAnAddedPersonsJobCarriesTheirPairing() throws {
+    func testAnAddedPersonsJobCarriesTheirConnectCard() throws {
         let added: JSON = [
-            "id": "j1", "kind": "instance_add", "target": "mira", "steps": ["ready"], "step": "ready", "state": "done",
+            "id": "j1", "kind": "people_add", "target": "mira", "steps": ["ready"], "step": "ready", "state": "done",
             "started_ms": 1,
-            "pairing": ["code": "ABCD", "qr": "https://w/#pair=ABCD", "web_url": "https://w/", "expires_ms": 9],
+            "connect": ["url": "https://w/", "code": "ABCD", "qr": "https://w/#pair=ABCD", "expires_ms": 9, "invite": "Open https://w/ and enter ABCD."],
         ]
         let job = try added.decode(WireJob.self)
-        XCTAssertEqual(job.pairing, WirePairing(code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9))
-        let plain: JSON = ["id": "j2", "kind": "instance_add", "target": "ana", "steps": [], "state": "done", "started_ms": 1]
+        XCTAssertEqual(job.connect?.code, "ABCD")
+        let plain: JSON = ["id": "j2", "kind": "people_add", "target": "ana", "steps": [], "state": "done", "started_ms": 1]
         let without = try plain.decode(WireJob.self)
-        XCTAssertNil(without.pairing)
+        XCTAssertNil(without.connect)
     }
 }
 

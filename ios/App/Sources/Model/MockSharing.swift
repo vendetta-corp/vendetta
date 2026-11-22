@@ -302,8 +302,8 @@ final class MockSharing: @unchecked Sendable {
 
     /// A step in words, as the server's `Job::step_title` (crates/app-wire/src/lib.rs) says it.
     static func stepTitle(_ step: String, kind: String) -> String {
-        let removing = kind == "instance_remove" || kind == "project_remove"
-        let person = kind == "instance_add" || kind == "instance_update" || kind == "instance_remove"
+        let removing = kind == "people_remove" || kind == "project_remove"
+        let person = kind == "people_add" || kind == "people_update" || kind == "people_remove"
         switch step {
         case "config": return "Write the configuration"
         case "image": return "Build the image"
@@ -312,7 +312,7 @@ final class MockSharing: @unchecked Sendable {
         case "create": return "Create the machine"
         case "recreate": return "Recreate the machine"
         case "restart": return person ? "Restart their Vendetta" : "Start it after a reboot"
-        case "ready": return kind == "instance_add" ? "Mark them ready" : "Ready"
+        case "ready": return kind == "people_add" ? "Mark them ready" : "Ready"
         case "record": return "Record them"
         case "removing": return "Mark them as leaving"
         case "units": return "Set up the services that run their Vendetta"
@@ -376,7 +376,7 @@ final class MockSharing: @unchecked Sendable {
         failStep = nil
         jobs.insert(
             [
-                "id": .string(id), "kind": .string(kind), "instance": instance.flatMap { $0 == "georgi" ? nil : .string($0) } ?? .null,
+                "id": .string(id), "kind": .string(kind), "person": instance.flatMap { $0 == "georgi" ? nil : .string($0) } ?? .null,
                 "target": .string(target), "step": .null, "steps": .array(steps.map(JSON.string)), "state": "running",
                 "started_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             ], at: 0)

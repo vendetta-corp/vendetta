@@ -24,7 +24,6 @@ final class PeopleFixturesTests: XCTestCase {
         let fixture = try JSON.parse(String(contentsOf: url, encoding: .utf8))
         let input: JSON = [
             "jobs": .array((fixture["jobs"].array ?? []).map { $0["job"] }),
-            "instances": .array((fixture["instances"].array ?? []).map { $0["instance"] }),
             "containers": .array((fixture["containers"].array ?? []).map { $0["project"] }),
             "failures": .array((fixture["failures"].array ?? []).map { [$0["kind"], $0["error"]] }),
             "names": .array((fixture["taken"].array ?? []).map { $0["typed"] }),
@@ -37,10 +36,6 @@ final class PeopleFixturesTests: XCTestCase {
             let job = try j.decode(WireJob.self)
             return ["job": j, "title": .string(job.kindTitle),
                 "progress": .array(job.progress.map { ["title": .string($0.title), "status": .string("\($0.status)")] })]
-        })
-        out["instances"] = .array(try input["instances"].array!.map { i in
-            let instance = try i.decode(WireInstance.self)
-            return ["instance": i, "status": .string(instance.status), "up": .bool(instance.up)]
         })
         var containers: [JSON] = []
         for c in input["containers"].array! {
@@ -74,8 +69,6 @@ final class PeopleFixturesTests: XCTestCase {
         out["shared"] = .array(shared)
         out["confirm"] = .array([true, false].map { r in let c = MachineUpdateConfirm(project: "groceries", running: r); return ["running": .bool(r), "title": .string(c.title), "message": .string(c.message), "button": .string(c.button)] })
         out["folders"] = .array((fixture["folders"].array ?? []).compactMap { $0["path"].string }.map { ["path": .string($0), "name": .string(ProjectSource.existing($0).typed)] })
-        out["addresses"] = .array([("waiting", "Approve it."), ("ready", "At x.ts.net")].map { a in
-            ["state": .string(a.0), "note": .string(a.1), "shown": .string(WireInstanceAddress(state: a.0, service: nil, web_url: nil, port_web_url: nil, service_web_url: nil, note: a.1, policy: nil).shown)] })
         for (key, value) in out {
             let got = value.array ?? [], want = fixture[key].array ?? []
             XCTAssertEqual(got.count, want.count, key)

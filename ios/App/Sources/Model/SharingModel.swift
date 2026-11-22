@@ -151,11 +151,11 @@ extension AppModel {
     func sharingBusy(_ target: ShareTarget, _ what: String) -> Bool { sharingBusy.contains("set:\(target.to)|\(what)") }
 
     /// What a picker offers for `target`.
-    func sharingSources(_ row: ShareRow, _ target: ShareTarget) async -> Result<SharingSources, SharingError> {
-        guard let kind = row.sourceKind else { return .success(SharingSources(plugin: nil, items: [])) }
+    func sharingSources(_ row: ShareRow, _ target: ShareTarget) async -> Result<WireSharingSources, SharingError> {
+        guard let kind = row.sourceKind else { return .success(WireSharingSources(plugin: .running, items: [])) }
         switch await sharing(.sharingSources(kind: kind, to: target.to)) {
         case .done(let value):
-            guard let sources = try? value.decode(SharingSources.self) else { return .failure(SharingError("Vendetta sent a list this app cannot read")) }
+            guard let sources = try? value.decode(WireSharingSources.self) else { return .failure(SharingError("Vendetta sent a list this app cannot read")) }
             return .success(sources)
         case .refused(let message, _), .uncertain(let message): return .failure(SharingError(message))
         }
@@ -163,11 +163,8 @@ extension AppModel {
 
     /// Single password items by title.
     func searchSharingItems(_ query: String, _ target: ShareTarget) async -> [SharingSource] {
-        guard let value = await sharing(.sharingSearch(query: query, to: target.to)).value else { return [] }
-        return (value["items"].array ?? []).compactMap { item in
-            guard let what = item["what"].string, let title = item["title"].string else { return nil }
-            return SharingSource(what: what, title: title, detail: item["detail"].string, state: "ok", reason: nil, on: item["on"].bool ?? false)
-        }
+        guard let found = try? await sharing(.sharingSearch(query: query, to: target.to)).value?.decode(WireSharingSearch.self) else { return [] }
+        return found.items.map { SharingSource(what: $0.what, title: $0.title, detail: $0.detail, state: .ok, reason: nil, on: $0.on, sources: nil) }
     }
 
     /// A fresh code for a person's devices.

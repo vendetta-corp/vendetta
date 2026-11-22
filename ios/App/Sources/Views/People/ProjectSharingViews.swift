@@ -186,8 +186,8 @@ struct SharePicker: View {
         SectionLabel(title: "Whole vaults").quietSettingsRow(separator: false)
         ForEach(vaults.filter(matches)) { option($0) }
         SectionLabel(title: "Single items").quietSettingsRow(separator: false)
-        let shared = model.sharingList(target).filter { $0.kind == "item" }.map { item in
-            SharingSource(what: item.what, title: item.title, detail: item.detail, state: "ok", on: true, sources: item.here ? nil : item.sources)
+        let shared = model.sharingList(target).filter { $0.kind == .item }.map { item in
+            SharingSource(what: item.what, title: item.title, detail: item.detail, state: .ok, reason: nil, on: true, sources: item.here ? nil : item.sources)
         }
         let shown = (shared.filter(matches) + found.filter { hit in !shared.contains { $0.what == hit.what } })
         ForEach(shown) { option($0) }
@@ -205,7 +205,7 @@ struct SharePicker: View {
         switch await model.sharingSources(row, target) {
         case .success(let result):
             sources = result.items
-            error = result.plugin == "unavailable" ? "Not available now: the service that lists these is not running." : nil
+            error = result.plugin == .unavailable ? "Not available now: the service that lists these is not running." : nil
         case .failure(let failure): error = failure.message
         }
     }
@@ -215,7 +215,7 @@ struct SharePicker: View {
         let item = model.sharingList(target).first { $0.what == source.what }
         let on = item != nil || source.on
         let elsewhere = item.map { !$0.here } ?? false
-        let blocked = !on && !["ok", "own"].contains(source.state)
+        let blocked = !on && ![.ok, .own].contains(source.state)
         return Button {
             Haptics.select()
             Task {
@@ -251,10 +251,10 @@ struct SharePicker: View {
     private func line(_ source: SharingSource, item: SharingItem?, elsewhere: Bool, blocked: Bool) -> String? {
         if elsewhere {
             if let from = item?.from(owner: owner) { return from }
-            return (source.sources ?? []).first == "everyone" ? "From Everyone" : "From \(owner ?? "their person")"
+            return (source.sources ?? []).first == .everyone ? "From Everyone" : "From \(owner ?? "their person")"
         }
-        if blocked { return source.reason ?? (source.state == "locked" ? "Locked" : "Can't be shared now") }
-        if source.state == "own" { return source.detail }
+        if blocked { return source.reason ?? (source.state == .locked ? "Locked" : "Can't be shared now") }
+        if source.state == .own { return source.detail }
         return source.detail.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
@@ -275,7 +275,7 @@ struct ProjectSharingView: View {
     var body: some View {
         let overview = model.peopleOverview
         List {
-            if let owner, let person = overview?.person(owner), let project = person.projects?.first(where: { $0.owner == owner && $0.name == name }) {
+            if let owner, let person = overview?.person(owner), let project = person.projects.first(where: { $0.owner == owner && $0.name == name }) {
                 header(whose: "\(person.display_name)'s", sharedWithMe: project.shared_with_me == true)
                 theirs(project, person: person)
             } else if owner == nil, let project = overview?.me.projects.first(where: { $0.name == name }) {
@@ -325,7 +325,7 @@ struct ProjectSharingView: View {
     }
 
     @ViewBuilder
-    private func mine(_ project: PeopleOverview.MyProject) -> some View {
+    private func mine(_ project: WireMyProject) -> some View {
         if project.container {
             SectionLabel(title: "Shared with").quietSettingsRow(separator: false)
             ForEach(project.shared_with, id: \.share) { shared in
@@ -358,7 +358,7 @@ struct ProjectSharingView: View {
     }
 
     @ViewBuilder
-    private func theirs(_ project: PersonProject, person: SharingPerson) -> some View {
+    private func theirs(_ project: WirePersonProject, person: SharingPerson) -> some View {
         let target = ShareTarget.project(owner: person.name, name: project.name)
         let list = model.sharingList(target)
         let inherited = list.filter { !$0.here }
@@ -417,7 +417,7 @@ struct ProjectSharingView: View {
     }
 
     private func leave() {
-        guard let owner, let share = model.peopleOverview?.person(owner)?.projects?.first(where: { $0.name == name && !$0.mine })?.share else { return }
+        guard let owner, let share = model.peopleOverview?.person(owner)?.projects.first(where: { $0.name == name && !$0.mine })?.share else { return }
         Task {
             if case .done = await model.change(.leave(id: share)) {
                 await model.refreshOverview()

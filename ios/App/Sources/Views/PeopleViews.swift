@@ -75,7 +75,7 @@ struct PeopleView: View {
     private func row(_ person: SharingPerson) -> some View {
         PeopleRow(
             title: person.display_name, subtitle: person.summary,
-            subtitleTone: person.needsFixing ? Quiet.ask : person.setup?.state == "failed" ? Quiet.alarm : Quiet.muted
+            subtitleTone: person.needsFixing ? Quiet.ask : person.setup?.state == .failed ? Quiet.alarm : Quiet.muted
         ) {
             PersonMark(display: person.display_name, tone: person.tone)
         }
@@ -197,7 +197,7 @@ struct PersonView: View {
                 }
 
                 SectionLabel(title: "Projects").quietSettingsRow(separator: false)
-                ForEach(person.projects ?? []) { project in
+                ForEach(person.projects) { project in
                     PersonProjectRow(person: person, project: project)
                 }
                 Button { sharingProject = true } label: { AddRowLabel(text: "Share a project with \(person.display_name)") }
@@ -319,13 +319,13 @@ struct PersonView: View {
     }
 
     @ViewBuilder
-    private func setupRow(_ person: SharingPerson, _ setup: SharingPerson.Setup) -> some View {
+    private func setupRow(_ person: SharingPerson, _ setup: WirePersonSetup) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                if setup.state == "failed" { StatusDot(tone: Quiet.alarm) } else { ProgressView() }
+                if setup.state == .failed { StatusDot(tone: Quiet.alarm) } else { ProgressView() }
                 Text(SetupWords.line(setup)).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
             }
-            if setup.state == "failed" {
+            if setup.state == .failed {
                 HStack(spacing: 10) {
                     Button("Retry") {
                         Task { await model.startJob(.addPerson(name: person.name, displayName: person.display_name)) }
@@ -423,7 +423,7 @@ struct FixRow: View {
 /// A project on a person's screen: theirs, theirs shared with me, or mine shared with them.
 struct PersonProjectRow: View {
     var person: SharingPerson
-    var project: PersonProject
+    var project: WirePersonProject
 
     var body: some View {
         NavigationLink(value: Route.projectSharing(owner: project.mine ? nil : person.name, name: project.name)) {
@@ -604,7 +604,7 @@ struct FixSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     var person: SharingPerson
-    var fix: Fix
+    var fix: WireAddressFix
 
     var body: some View {
         NavigationStack {
@@ -710,7 +710,7 @@ struct AddPersonSheet: View {
             .onAppear { focused = true }
             // Ready once they are no longer setting up: their code then.
             .task(id: person?.status) {
-                guard let person, card == nil, person.status == "online" else { return }
+                guard let person, card == nil, person.status == .online else { return }
                 if case .success(let made) = await model.connect(person.name) { card = made }
             }
         }
@@ -718,7 +718,7 @@ struct AddPersonSheet: View {
 
     @ViewBuilder
     private func progress(_ person: SharingPerson?, name: String) -> some View {
-        let failed = person?.setup?.state == "failed"
+        let failed = person?.setup?.state == .failed
         HStack(spacing: 10) {
             if failed { StatusDot(tone: Quiet.alarm) } else { ProgressView() }
             Text(person?.setup.map(SetupWords.line) ?? (person == nil ? "Setting up" : "Making a code…"))
