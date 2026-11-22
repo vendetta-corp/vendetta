@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-11-21
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -135,7 +135,12 @@ until you pick it.
   your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
   YOUR side", and it starts for them once it can. The target's Claude runs `vendetta mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
-  with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
+  you signed in to in your Claude (`/mcp`) is reached with your sign-in: the proxy sends your
+  token, renews it when it expires, and saves the new one where your Claude keeps it, so your
+  own Claude stays signed in; it never leaves the plugin. Until you sign in, or when renewing
+  fails, your picker says "Needs sign-in on your side" and their Claude is told it couldn't
+  start on YOUR side; sign in again in your Claude and it starts for them. The old SSE
+  transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.
 - Your changes reach everyone at once, with no restart: a new skill or server shows in the
   picker; an edited skill is copied again and each idle session reloads its plugins, and the
