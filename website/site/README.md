@@ -10,17 +10,14 @@ Run these in `site/`.
 | --- | --- |
 | `bun install` | Installs dependencies |
 | `bun run dev` | Dev server on http://localhost:4400 |
-| `bun run build` | Writes sized WebP copies of posters and stills to `public/m/`, builds into `dist/`, prints the missing-media list, and writes the video sizes for `functions/media/` |
+| `bun run build` | Downloads the videos from R2, writes sized WebP copies of posters and stills to `public/m/`, builds into `dist/`, prints the missing-media list, and writes the video sizes for `functions/media/` |
 | `bun run preview` | Serves `dist/` on http://localhost:4401 |
 | `bun run check:media` | Builds, then exits non-zero while any page asks for media that isn't there |
 | `bun run og` | Renders the link preview images into `public/og/` (needs Chrome; set `CHROME` to its path) |
 
 ## Deploy
 
-```sh
-bun run build
-bunx wrangler pages deploy dist --project-name vendetta-site
-```
+See [../README.md](../README.md#deploying).
 
 The form posts to `/api/waitlist` (`functions/api/waitlist.ts`), which stores each
 address in the KV namespace bound as `WAITLIST`: the key is the address, the value the
@@ -32,7 +29,8 @@ To try the function locally: `bunx wrangler pages dev dist --kv WAITLIST`.
 
 Pages ask for captures by slug: `<Media slug="question-buttons" />`. The component reads
 `../media/manifest/<slug>.json` at build and draws the frame the manifest names (phone,
-browser, terminal, or none). Files live in `public/media/`, which the media agents write.
+browser, terminal, or none). Files live in `public/media/`, which the media agents write;
+its videos are kept in R2 and the build downloads them (`../README.md`, "Media").
 
 A slug with no manifest, or whose file is absent, renders nothing. The section lays
 itself out without it, and the build lists the slug with the pages that asked for it.
