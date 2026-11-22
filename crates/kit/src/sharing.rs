@@ -286,7 +286,7 @@ pub fn machine_update_confirm(project: &str, running: bool) -> (String, String, 
 }
 
 /// What a share gives, for the share sheet.
-pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and the machine stay yours.";
+pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and its container stay yours.";
 
 /// Said in place of Share for a host project.
 pub const ONLY_CONTAINERS: &str = "Only container projects can be shared.";
