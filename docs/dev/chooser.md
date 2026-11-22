@@ -12,8 +12,7 @@ Rules for the chooser, `vendetta tui` (`apps/tui`, binary `vendetta-tui`), and t
 - `apps/tui/src/launch_options.rs`, `harnesses.rs`: the worker's `launch_options` and `harnesses`: provider names.
 - `apps/tui/src/host.rs`: the chooser's `vendetta_host::client::Hosts`, which reaches the hosts over their sockets for the pane tree, preview, typing, and navigation; launches with no place to follow go to the worker's `[launch] host`.
 - `apps/tui/src/dialog.rs`: the shared modal look: frames, fields, menus, and hints.
-- `apps/tui/src/tasks_ui.rs` and `apps/tui/src/scheduling_ui.rs`: the tasks/calendar and schedules screens.
-- `apps/tui/src/people_ui.rs`: People (`U`), read-only from `people_overview`, reread on `people`, `shares`, `sharing`, `jobs`, and `machines`; it never calls a method that changes anything.
+- `apps/tui/src/{tasks_ui,scheduling_ui,people_ui}.rs`: the tasks/calendar, schedules, and People screens.
 - `apps/tui/src/pages_ui.rs`: the overview (`w`, `--overview`): the home `nav` page (the dashboard's), other `nav` pages as tabs, through `ui_page` and `ui_call`; its cards open, message, answer, and hand the rest to the tree's flows.
 - `apps/tui/src/pages_ui/forward.rs`: a page's `forward`: the live agents to pick, then the Message prompt with the draft. `apps/tui/src/clipboard.rs`: `{copy}` through OSC 52.
 - `apps/tui/src/plugin_page.rs`: the generic [plugin page](plugin-ui.md) renderer: the kit's kinds, filter, search, and focus; nothing one plugin's. A page without lanes is a document (`plugin_page/document.rs`): rows that scroll, diffs line by line, marks.
