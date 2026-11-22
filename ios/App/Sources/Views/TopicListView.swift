@@ -77,7 +77,7 @@ struct TopicListView: View {
                         if model.simple {
                             simpleRows
                         } else {
-                            HomeTabs(tab: $tab, layout: $layout)
+                            HomeTabs(tab: $tab, layout: $layout, command: model.state.transcription ? { model.enterCommand() } : nil)
                             rows
                         }
                     }
