@@ -227,7 +227,8 @@ fn trees(
 
 /// A member's node in its manager's tree: a short, stable key, as node keys are at most 200
 /// bytes and two conversation keys (a machine's are wrapped) can pass that.
-pub(crate) fn team_key(manager: &str, member: &str) -> String {
+#[cfg(test)]
+fn team_key(manager: &str, member: &str) -> String {
     node_key("team", &format!("{manager}:{member}"))
 }
 
