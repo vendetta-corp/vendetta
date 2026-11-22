@@ -657,6 +657,12 @@ paths = ["src/people/peers/**", "src/people/remote.rs"]
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/secrets_machines.py"
+paths = ["src/people/machines/secrets.rs", "src/people/secrets/**", "src/secrets/**", "tests/secrets_machines.py"]
+before = ["itest", "machine"]
+needs = "Docker or Podman"
+
+[[test]]
 run = "python3 tests/secrets_people.py"
 paths = ["src/people/secrets/**", "src/people/peers/serve.rs", "src/people/shared_services.rs", "src/people/sharing/**", "src/secrets/mod.rs", "src/secrets/policy.rs", "tests/secrets_people.py"]
 before = ["itest"]

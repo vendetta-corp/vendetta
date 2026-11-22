@@ -340,7 +340,6 @@ pub(crate) fn selects(selectors: &[VaultSelector], scheme: &str, vault: &VaultNa
 /// place visibility is decided (a person's shared vaults hook in here).
 pub(crate) fn agent_sees(policy: &Policy, scheme: &str, vault: &VaultName) -> bool {
     selects(&policy.agent_vaults, scheme, vault)
-        || crate::people::secrets::person::admin_vault(scheme, &vault.id)
 }
 
 /// Whether an allow entry lets `project`'s agents read `field` of `item`.

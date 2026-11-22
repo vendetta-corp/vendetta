@@ -64,7 +64,7 @@ impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         self.served.lock().unwrap().clone()
     }
-    fn status(&self, _: &str, _: &AtomicBool) -> Result<ProviderStatus> {
+    fn status(&self, _: &str, _: &super::Asker, _: &AtomicBool) -> Result<ProviderStatus> {
         Ok(ProviderStatus {
             name: "Fixture".into(),
             state: *self.state.lock().unwrap(),
@@ -80,7 +80,13 @@ impl Providers for Fixture {
             ],
         })
     }
-    fn search(&self, _: &str, args: &SearchArgs, _: &AtomicBool) -> Result<SearchResult> {
+    fn search(
+        &self,
+        _: &str,
+        args: &SearchArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SearchResult> {
         self.calls.lock().unwrap().search.push(args.vaults.clone());
         Ok(SearchResult {
             items: items()
@@ -93,7 +99,13 @@ impl Providers for Fixture {
                 .collect(),
         })
     }
-    fn describe(&self, reference: &SecretRef, _: Duration, _: &AtomicBool) -> Result<Described> {
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        _: Duration,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<Described> {
         self.calls
             .lock()
             .unwrap()
