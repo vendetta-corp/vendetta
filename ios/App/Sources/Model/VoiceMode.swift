@@ -27,12 +27,21 @@ protocol VoiceInput: AnyObject {
     func cancel()
     /// Voice mode ended: the microphone and its audio session go.
     func close()
+    /// While a reply is read, listens for the owner speaking over it.
+    func monitor(_ on: Bool)
+    /// The owner spoke over the reading: their turn has begun.
+    var onBargeIn: (() -> Void)? { get set }
 }
 
 extension VoiceInput {
     var words: String { "" }
     var recognizes: Bool { false }
     var elapsed: TimeInterval { 0 }
+    func monitor(_ on: Bool) {}
+    var onBargeIn: (() -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 /// Which of the agent's messages answer the owner's last voice note: read
@@ -131,6 +140,11 @@ struct VoiceOptions {
     var intercept: (@MainActor (String) -> Bool)?
     /// While the agent works, the line still listens: words are matched, anything else is sent.
     var overhear = false
+    /// Speaking over a reading stops it and takes the turn, where the
+    /// `voiceBargeIn` setting is not set.
+    var bargeIn = false
+    /// What the phone recognized while muted: nothing is sent, but "unmute" said on its own lifts it.
+    var heardWhileMuted: (@MainActor (String) -> Void)?
     /// The phase changed.
     var onPhase: (@MainActor (VoiceMode.Phase) -> Void)?
     /// A reading ended, read through or stopped.
@@ -211,13 +225,21 @@ final class VoiceMode {
     /// An utterance this short (seconds) may be a word that always works.
     static let wordSeconds: TimeInterval = 6
     static let refusedNotice = "That voice note didn't go through."
+    /// Settings' Talk Over Replies; unset, on where the conversation asks for it (command mode).
+    static let bargeInKey = "voiceBargeIn"
+    /// Speaking over a reading stops it and takes the turn.
+    let bargeIn: Bool
 
     init(topic: String?, model: AppModel, speaker: Speaker, input: (any VoiceInput)? = nil, options: VoiceOptions = .init()) {
         self.topic = topic
         self.model = model
         self.speaker = speaker
         self.options = options
-        self.input = input ?? SpeechListener()
+        bargeIn = UserDefaults.standard.object(forKey: Self.bargeInKey) as? Bool ?? options.bargeIn
+        let input = input ?? SpeechListener()
+        // The phone's own voice is taken out of what the microphone hears, so it never barges in on itself.
+        (input as? SpeechListener)?.cancelsEcho = bargeIn
+        self.input = input
     }
 
     func start() {
@@ -226,6 +248,7 @@ final class VoiceMode {
         speaker.onFinish = { [weak self] in self?.spoke() }
         input.onHeard = { [weak self] in self?.speechBegan() }
         input.onEnded = { [weak self] in self?.send() }
+        input.onBargeIn = { [weak self] in self?.bargedIn() }
         if options.continuous, let model {
             let list = model.state.messages[ChatState.key(topic)] ?? []
             since = list.map(\.ts).max() ?? Int64(Date().timeIntervalSince1970 * 1000)
@@ -239,6 +262,7 @@ final class VoiceMode {
         listening += 1
         input.onHeard = nil
         input.onEnded = nil
+        input.onBargeIn = nil
         input.close()
         speaker.onFinish = nil
         speaker.holdsSession = false
@@ -247,6 +271,7 @@ final class VoiceMode {
     }
 
     private func set(_ new: Phase) {
+        if phase == .speaking, new != .speaking { input.monitor(false) }
         if overhearing, new != .waiting, new != .sending {
             // Leaving the agent's turn: what was being overheard goes.
             overhearing = false
@@ -306,6 +331,7 @@ final class VoiceMode {
     }
 
     private func send() {
+        if phase == .muted { return heardMuted() }
         let overheard = phase == .waiting && overhearing
         guard phase == .listening || overheard else { return }
         // Recorded while the agent works: it goes on working, so the turn's clock stays.
@@ -366,6 +392,41 @@ final class VoiceMode {
 
     // MARK: The open line
 
+    /// Muted, the phone still recognizes words on its own, for "unmute"; nothing goes anywhere.
+    private func listenMuted() {
+        guard phase == .muted, options.heardWhileMuted != nil else { return }
+        listening += 1
+        let attempt = listening
+        let limit = TimeInterval(model?.voiceLimit ?? VoiceLimit.standard)
+        Task {
+            let started = await input.start(limit: limit)
+            // Without the phone's own recognition there are no words to hear: the microphone stays off.
+            if started, attempt == listening, phase == .muted, !input.recognizes { input.cancel() }
+        }
+    }
+
+    private func heardMuted() {
+        let said = input.words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recognized = input.recognizes
+        _ = input.finish()
+        if recognized, !said.isEmpty { options.heardWhileMuted?(said) }
+        if phase == .muted { listenMuted() }
+    }
+
+    /// The owner spoke over the reader: it stops, and their turn goes on.
+    private func bargedIn() {
+        guard phase == .speaking, !ended else { return }
+        if !options.continuous { queue = [] }
+        let stopped = reading
+        reading = nil
+        readingText = nil
+        listening += 1
+        speaker.stop()
+        if let stopped { options.onRead?(stopped.id) }
+        heard = true
+        set(.listening)
+    }
+
     /// Muted, nothing is heard or sent, and replies wait to be read on
     /// unmute; what was being read is read again then.
     func setMuted(_ on: Bool) {
@@ -378,8 +439,12 @@ final class VoiceMode {
             readingText = nil
             speaker.stop()
             set(.muted)
+            listenMuted()
             return
         }
+        // What was heard while muted goes.
+        listening += 1
+        input.cancel()
         if !queue.isEmpty { return readNext() }
         afterReading()
     }
@@ -543,6 +608,7 @@ final class VoiceMode {
                     self.speaker.speak(id: id, topic: self.topic, text: text)
                 }
                 self.read.append(next.id)
+                if self.bargeIn { self.input.monitor(true) }
             }
             if tone, let earcon = options.earcon {
                 Task {

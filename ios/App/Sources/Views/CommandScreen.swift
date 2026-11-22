@@ -79,7 +79,7 @@ struct CommandLink: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(weight))
-                .foregroundStyle(.tint)
+                .foregroundStyle(Color.app)
                 .frame(minHeight: 32)
                 .contentShape(Rectangle())
         }
@@ -254,6 +254,7 @@ struct CommandCardView: View {
                     Text("· \(more) more waiting").font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
                 }
                 Spacer()
+                CommandLink(title: "Open", id: "command-open-card") { command.open(card) }
                 CommandLink(title: "Back to call", id: "command-later") { command.setCardsAside() }
             }
             Spacer(minLength: 0)
@@ -313,7 +314,7 @@ struct CommandCardView: View {
             }
         } else {
             CommandButton(title: "Open its chat", id: "command-open") {
-                command.look(at: .init(topic: card.topic, hash: command.hash(of: card.topic) ?? ""))
+                command.open(card)
             }
         }
     }

@@ -88,10 +88,15 @@ struct RootView: View {
         Binding(get: { model.command != nil }, set: { if !$0 { model.leaveCommand() } })
     }
 
-    /// `vendetta://mock-say/TEXT`: under the mock, the owner says TEXT.
+    /// `vendetta://mock-say/TEXT`: under the mock, the owner says TEXT;
+    /// `vendetta://mock-hold`: they begin speaking and go on.
     private func mockSay(_ url: URL) -> Bool {
         #if DEBUG
-            guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" else { return false }
+            guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" || url.host() == "mock-hold" else { return false }
+            if url.host() == "mock-hold" {
+                MockVoiceInput.shared.hold()
+                return true
+            }
             let text = url.pathComponents.dropFirst().joined(separator: " ")
             MockVoiceInput.shared.say(text.removingPercentEncoding ?? text)
             return true
@@ -252,23 +257,6 @@ struct InspectionSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-
-    /// Command mode's screen shows while the line is open; closing it ends the line.
-    private var commandOn: Binding<Bool> {
-        Binding(get: { model.command != nil }, set: { if !$0 { model.leaveCommand() } })
-    }
-
-    /// `vendetta://mock-say/TEXT`: under the mock, the owner says TEXT.
-    private func mockSay(_ url: URL) -> Bool {
-        #if DEBUG
-            guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" else { return false }
-            let text = url.pathComponents.dropFirst().joined(separator: " ")
-            MockVoiceInput.shared.say(text.removingPercentEncoding ?? text)
-            return true
-        #else
-            return false
-        #endif
     }
 
     @ViewBuilder
