@@ -849,6 +849,13 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         list.remove(&name);
         Ok(())
     })?;
+    // The admin's own project's sharing goes with it; a person's goes when
+    // the admin's link no longer lists it.
+    if !crate::people::person::is_person() {
+        crate::people::sharing::store::change(&state, |sharing| {
+            Ok(sharing.forget_project(None, &name))
+        })?;
+    }
     println!("{name} no longer runs in a container");
     Ok(())
 }

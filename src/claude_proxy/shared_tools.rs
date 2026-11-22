@@ -281,6 +281,29 @@ pub(super) fn prune() -> Result<bool> {
     Ok(true)
 }
 
+/// The plugin's latest report of `skills` or `mcp`; none while it has not
+/// reported.
+pub(crate) fn reported(key: &str) -> Option<Vec<Value>> {
+    reports()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|report| report[key].as_array().cloned().unwrap_or_default())
+}
+
+/// Whether the clashes kept under `key` (a person, or `PERSON/MACHINE`)
+/// name a `kind` (`skill` or `mcp`) item `name` of their own.
+pub(crate) fn has_own(key: &str, kind: &str, name: &str) -> bool {
+    let Some(kind) = Kind::parse(kind) else {
+        return false;
+    };
+    clashes()
+        .lock()
+        .unwrap()
+        .get(key)
+        .is_some_and(|set| set.has(kind, name))
+}
+
 fn items(kind: Kind) -> Vec<Value> {
     let key = match kind {
         Kind::Skill => "skills",
@@ -342,7 +365,7 @@ fn picked_from(picks: &Picks, person: &str) -> Set {
 }
 
 /// The clashes key of one machine of `person` (or of [`MACHINES`]).
-pub(super) fn machine_key(person: &str, machine: &str) -> String {
+pub(crate) fn machine_key(person: &str, machine: &str) -> String {
     format!("{person}/{machine}")
 }
 

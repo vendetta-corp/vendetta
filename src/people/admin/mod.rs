@@ -87,7 +87,7 @@ fn require_owner(control: &mut Control, name: &str) -> Result<()> {
     control.require_owner_or_worker(name)
 }
 
-fn require_admin(name: &str) -> Result<()> {
+pub(crate) fn require_admin(name: &str) -> Result<()> {
     ensure!(
         is_admin(),
         "admin_only: {name} is the admin's, who added the people"

@@ -228,7 +228,7 @@ pub(super) fn admin_shares_any() -> Option<bool> {
 
 /// Whether a listing of what people may call (`services::shared`) gives them
 /// something: a method beyond one that only says what is offered (`fill`).
-pub(super) fn gives(listing: &Value) -> bool {
+pub(crate) fn gives(listing: &Value) -> bool {
     listing["services"].as_array().is_some_and(|services| {
         services.iter().any(|service| {
             service["methods"].as_array().is_some_and(|methods| {

@@ -9,7 +9,7 @@
 
 pub(crate) mod registry;
 pub(crate) mod setup;
-mod system;
+pub(crate) mod system;
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
@@ -1197,7 +1197,10 @@ fn add(
                     applied: None,
                 });
                 shares.apply(registry.instances.last_mut().expect("just pushed"));
-                store.save(&registry)
+                store.save(&registry)?;
+                // What a new person gets before their worker or Master starts:
+                // Claude, Git, and Voice; skills, servers, and passwords off.
+                crate::people::sharing::store::defaults(&vendetta_protocol::state_directory(), name)
             }
             Internal::Units => write_units(),
             Internal::Folder => write_folder(admin, store, name),
@@ -1512,7 +1515,13 @@ fn remove(
                 remove_tree(&crate::people::person::runtime(&runtime, name))?;
                 remove_tree(&crate::people::person::links_root(&runtime).join(name))
             }
-            Internal::Forget => store.update(name, |_| false),
+            Internal::Forget => {
+                crate::people::sharing::store::change(
+                    &vendetta_protocol::state_directory(),
+                    |sharing| Ok(sharing.forget_person(name)),
+                )?;
+                store.update(name, |_| false)
+            }
             _ => Ok(()),
         },
     );
@@ -1544,7 +1553,7 @@ fn remove_tree(path: &Path) -> Result<()> {
 
 /// Where `instance`'s app endpoint is reached now: where the Tailscale
 /// plugin's report moved it, else the address it was given.
-fn address_in_use(instance: &Instance) -> String {
+pub(crate) fn address_in_use(instance: &Instance) -> String {
     let state = crate::people::person::state_directory(&root_of(&instance.name));
     crate::plugins::tailnet::in_use(
         crate::plugins::tailnet::read_moved(&state).as_ref(),
