@@ -114,4 +114,4 @@ Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` 
 it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
 `vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
 `git worktree remove` a merged branch's worktree.
-New rules go in the area's file (the table above), never here; a new area gets its own file and a row.
+New rules go in the area's file, never here; a new area gets its own file and a row.
