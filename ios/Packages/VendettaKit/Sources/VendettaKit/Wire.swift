@@ -1789,8 +1789,12 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// A new agent's start, until it is ready: clients show it in place of
 	/// the agent's state, and queue what the owner writes meanwhile.
 	public let start: WireStart?
+	/// The 32-hex hash of the chat's conversation, as
+	/// `vendetta://conversation/HASH` and `command {looking_at}` name it;
+	/// absent while the chat has no conversation bound.
+	public let conversation: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -1814,6 +1818,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.shared = shared
 		self.shares = shares
 		self.start = start
+		self.conversation = conversation
 	}
 }
 

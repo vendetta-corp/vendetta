@@ -132,6 +132,8 @@ export interface Topic {
   reloadPending: boolean;
   /** When its status was last reported, while it reports no more (its native bridge stopped): live state, never saved. */
   staleMs?: number;
+  /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
+  conversation?: string;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */
