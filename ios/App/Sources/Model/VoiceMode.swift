@@ -12,6 +12,12 @@ protocol VoiceInput: AnyObject {
     var onHeard: (() -> Void)? { get set }
     /// The owner stopped speaking, or the turn reached its longest.
     var onEnded: (() -> Void)? { get set }
+    /// The words the phone recognized in this turn so far; empty when it recognizes none.
+    var words: String { get }
+    /// The phone recognizes words itself in this turn, so `words` is what was said.
+    var recognizes: Bool { get }
+    /// Seconds of speech in this turn so far.
+    var elapsed: TimeInterval { get }
     /// Starts a turn of at most `limit` seconds of recording, the most one
     /// voice note carries; false when the microphone is unavailable.
     func start(limit: TimeInterval) async -> Bool
@@ -21,6 +27,12 @@ protocol VoiceInput: AnyObject {
     func cancel()
     /// Voice mode ended: the microphone and its audio session go.
     func close()
+}
+
+extension VoiceInput {
+    var words: String { "" }
+    var recognizes: Bool { false }
+    var elapsed: TimeInterval { 0 }
 }
 
 /// Which of the agent's messages answer the owner's last voice note: read
@@ -38,9 +50,11 @@ struct VoiceTurn {
     /// The note's refusal was said.
     private var refusalSaid = false
 
-    mutating func sent(_ clientId: String) {
+    /// `keep` holds on to what was taken before, for a conversation that also
+    /// reads replies nobody asked for.
+    mutating func sent(_ clientId: String, keep: Bool = false) {
         note = clientId
-        handled = []
+        if !keep { handled = [] }
         sawRunning = false
         refusalSaid = false
     }
@@ -67,10 +81,21 @@ struct VoiceTurn {
             let list = state.messages[ChatState.key(topic)],
             let index = list.lastIndex(where: { $0.id == sent.id })
         else { return [] }
+        return take(state, list[(index + 1)...], since: sent.ts)
+    }
+
+    /// The agent's replies after `since` (a message time) not yet taken,
+    /// prompted or not: what an open line reads as it arrives. Each is taken once.
+    mutating func arrived(in state: ChatState, topic: String?, since: Int64) -> [Message] {
+        let list = state.messages[ChatState.key(topic)] ?? []
+        return take(state, list.filter { $0.ts > since }[...], since: since)
+    }
+
+    private mutating func take(_ state: ChatState, _ list: ArraySlice<Message>, since: Int64) -> [Message] {
         var due: [Message] = []
-        for message in list[(index + 1)...] where message.from == .agent && !handled.contains(message.id) {
+        for message in list where message.from == .agent && !handled.contains(message.id) {
             // A transcript copy older than the note answers something else.
-            if message.isHistory && message.ts < sent.ts { continue }
+            if message.isHistory && message.ts < since { continue }
             switch message.format {
             case .question:
                 break
@@ -87,6 +112,31 @@ struct VoiceTurn {
     }
 }
 
+/// How a conversation differs from a turn-by-turn one: command mode's open line.
+struct VoiceOptions {
+    /// An open line: replies nobody asked for (to the worker's prompts) are
+    /// read as they arrive, after a tone, never over the owner; what arrives
+    /// while they speak or while muted waits its turn instead of staying only
+    /// on screen.
+    var continuous = false
+    /// Played before a reply the owner did not prompt and before an agent
+    /// that needs them; returns when done.
+    var earcon: (@MainActor () async -> Void)?
+    /// What of a reply is read: the chat's speakable text, narrowed.
+    var spoken: (@MainActor (Message, String) -> String)?
+    /// Where the phone recognizes no words itself: Vendetta transcribes a
+    /// short note, so it can be matched; nil when it could not.
+    var transcribe: (@MainActor (OutgoingAttachment) async -> String?)?
+    /// A short utterance's words: true when they were handled here, so nothing is sent.
+    var intercept: (@MainActor (String) -> Bool)?
+    /// While the agent works, the line still listens: words are matched, anything else is sent.
+    var overhear = false
+    /// The phase changed.
+    var onPhase: (@MainActor (VoiceMode.Phase) -> Void)?
+    /// A reading ended, read through or stopped.
+    var onRead: (@MainActor (String) -> Void)?
+}
+
 /// Hands-free conversation with one agent: listen, send what was said as a
 /// voice note, then read the agent's reply aloud and listen again.
 @MainActor
@@ -96,6 +146,8 @@ final class VoiceMode {
         case listening, sending, waiting, speaking, paused
         /// The agent asks a question or needs approval, which takes the screen.
         case needsScreen
+        /// Nothing is heard or sent; replies wait to be read on unmute.
+        case muted
     }
 
     let topic: String?
@@ -104,28 +156,67 @@ final class VoiceMode {
     private(set) var heard = false
     let input: any VoiceInput
     var level: Float { input.level }
+    /// When the last note went, for how long the agent has been at it.
+    private(set) var sentAt: Date?
+    /// What arrived and waits to be read: while muted, the count the line shows.
+    private(set) var waiting = 0
+    /// What is being read now.
+    private(set) var readingText: String?
     @ObservationIgnored private weak var model: AppModel?
     @ObservationIgnored private let speaker: Speaker
+    @ObservationIgnored let options: VoiceOptions
     @ObservationIgnored private(set) var turn = VoiceTurn()
     /// What waits its turn to be read: a reply, or a line of voice mode's own.
+    /// A reply nobody asked for, and a `priority` notice (an agent needs the
+    /// owner), come after a tone.
     enum Reading {
-        case reply(Message)
-        case notice(id: String, text: String)
+        case reply(Message, unprompted: Bool)
+        case notice(id: String, text: String, priority: Bool)
+
+        var id: String {
+            switch self {
+            case .reply(let message, _): message.id
+            case .notice(let id, _, _): id
+            }
+        }
+
+        var isPriority: Bool {
+            if case .notice(_, _, true) = self { return true }
+            return false
+        }
+
+        var isNotice: Bool {
+            if case .notice = self { return true }
+            return false
+        }
     }
-    @ObservationIgnored private var queue: [Reading] = []
+    @ObservationIgnored private var queue: [Reading] = [] {
+        didSet { if waiting != queue.count { waiting = queue.count } }
+    }
+    /// The reading under way, and the last one, for Repeat.
+    @ObservationIgnored private var reading: Reading?
+    @ObservationIgnored private(set) var last: Reading?
     /// Every message read aloud, in order, for tests.
     @ObservationIgnored private(set) var read: [String] = []
     /// Bumped by each new turn, so a start that finishes late is dropped.
     @ObservationIgnored private var listening = 0
+    /// An open line reads what arrives after the newest message there was when it opened.
+    @ObservationIgnored private var since: Int64 = 0
+    /// The agent works and the line listens all the same (`overhear`).
+    @ObservationIgnored private var overhearing = false
+    @ObservationIgnored private var ended = false
 
     /// A turn this long sends even without a pause.
     static let longestTurn: TimeInterval = 90
+    /// An utterance this short (seconds) may be a word that always works.
+    static let wordSeconds: TimeInterval = 6
     static let refusedNotice = "That voice note didn't go through."
 
-    init(topic: String?, model: AppModel, speaker: Speaker, input: (any VoiceInput)? = nil) {
+    init(topic: String?, model: AppModel, speaker: Speaker, input: (any VoiceInput)? = nil, options: VoiceOptions = .init()) {
         self.topic = topic
         self.model = model
         self.speaker = speaker
+        self.options = options
         self.input = input ?? SpeechListener()
     }
 
@@ -135,10 +226,16 @@ final class VoiceMode {
         speaker.onFinish = { [weak self] in self?.spoke() }
         input.onHeard = { [weak self] in self?.speechBegan() }
         input.onEnded = { [weak self] in self?.send() }
+        if options.continuous, let model {
+            let list = model.state.messages[ChatState.key(topic)] ?? []
+            since = list.map(\.ts).max() ?? Int64(Date().timeIntervalSince1970 * 1000)
+        }
         listen()
     }
 
     func end() {
+        ended = true
+        overhearing = false
         listening += 1
         input.onHeard = nil
         input.onEnded = nil
@@ -149,8 +246,23 @@ final class VoiceMode {
         AudioUse.hold(self, false)
     }
 
+    private func set(_ new: Phase) {
+        if overhearing, new != .waiting, new != .sending {
+            // Leaving the agent's turn: what was being overheard goes.
+            overhearing = false
+            listening += 1
+            input.cancel()
+        }
+        let changed = new != phase
+        phase = new
+        if changed { options.onPhase?(new) }
+    }
+
     private func listen() {
-        phase = .listening
+        guard !ended else { return }
+        // An open line reads what waited while the owner spoke.
+        if options.continuous, !queue.isEmpty { return readNext() }
+        set(.listening)
         heard = false
         listening += 1
         let attempt = listening
@@ -159,14 +271,30 @@ final class VoiceMode {
             let started = await input.start(limit: limit)
             guard attempt == listening, phase == .listening else { return }
             if !started {
-                phase = .paused
+                set(.paused)
                 model?.toast = .init(text: "Allow the microphone in Settings to talk to agents.", isError: true)
             }
         }
     }
 
+    /// The agent works on the turn; with `overhear` the line listens meanwhile.
+    private func wait() {
+        if phase == .waiting, overhearing { return }
+        set(.waiting)
+        guard options.overhear, !ended else { return }
+        overhearing = true
+        heard = false
+        listening += 1
+        let attempt = listening
+        let limit = TimeInterval(model?.voiceLimit ?? VoiceLimit.standard)
+        Task {
+            let started = await input.start(limit: limit)
+            if !started, attempt == listening { overhearing = false }
+        }
+    }
+
     private func speechBegan() {
-        guard phase == .listening else { return }
+        guard phase == .listening || (phase == .waiting && overhearing) else { return }
         heard = true
         Haptics.select()
     }
@@ -178,59 +306,193 @@ final class VoiceMode {
     }
 
     private func send() {
-        guard phase == .listening else { return }
+        let overheard = phase == .waiting && overhearing
+        guard phase == .listening || overheard else { return }
+        // Recorded while the agent works: it goes on working, so the turn's clock stays.
+        overhearing = false
+        let said = input.words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let recognized = input.recognizes
+        let short = input.elapsed <= Self.wordSeconds
         guard let note = input.finish(), let model else {
-            listen()
+            overheard ? wait() : listen()
             return
         }
-        phase = .sending
+        // A word handled here may have the line speak, mute, or end: else it listens on.
+        let resume = { [weak self] in
+            guard let self, !self.ended, self.phase == .sending else { return }
+            if overheard { wait() } else { afterReading() }
+            update()
+        }
+        // A short utterance may be a word that always works: it is handled here and never sent.
+        if let intercept = options.intercept, short {
+            if recognized {
+                set(.sending)
+                if !said.isEmpty, intercept(said) { return resume() }
+            } else if let transcribe = options.transcribe {
+                set(.sending)
+                Task {
+                    let text = (await transcribe(note))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    guard !self.ended else { return }
+                    if !text.isEmpty, intercept(text) { return resume() }
+                    // Once Vendetta transcribed it, what was said goes as that text.
+                    self.post(text.isEmpty ? .voice(note) : .text(text), model: model)
+                }
+                return
+            }
+        }
+        post(.voice(note), model: model)
+    }
+
+    private enum Said {
+        case voice(OutgoingAttachment)
+        case text(String)
+    }
+
+    private func post(_ said: Said, model: AppModel) {
+        set(.sending)
         Haptics.send()
         VoiceCue.turnTaken()
         let clientId = UUID().uuidString
-        turn.sent(clientId)
-        queue = []
-        model.send(text: "", topic: topic, attachments: [note], clientId: clientId)
-        phase = .waiting
+        turn.sent(clientId, keep: options.continuous)
+        if !options.continuous { queue = [] }
+        switch said {
+        case .voice(let note): model.send(text: "", topic: topic, attachments: [note], clientId: clientId)
+        case .text(let text): model.send(text: text, topic: topic, clientId: clientId)
+        }
+        sentAt = Date()
+        wait()
         update()
+    }
+
+    // MARK: The open line
+
+    /// Muted, nothing is heard or sent, and replies wait to be read on
+    /// unmute; what was being read is read again then.
+    func setMuted(_ on: Bool) {
+        guard !ended, on != (phase == .muted) else { return }
+        if on {
+            listening += 1
+            input.cancel()
+            if phase == .speaking, let reading { queue.insert(reading, at: 0) }
+            reading = nil
+            readingText = nil
+            speaker.stop()
+            set(.muted)
+            return
+        }
+        if !queue.isEmpty { return readNext() }
+        afterReading()
+    }
+
+    /// Reads the last reply again, unless the owner is speaking.
+    func repeatLast() {
+        guard !ended, var again = last, phase != .muted, phase != .needsScreen, !(phase == .listening && heard) else { return }
+        if case .reply(let message, _) = again { again = .reply(message, unprompted: false) }
+        listening += 1
+        input.cancel()
+        speaker.stop()
+        queue.insert(again, at: 0)
+        readNext()
+    }
+
+    /// An agent needs the owner: read at once, after a tone, but never over
+    /// the owner (it waits for the end of what they are saying); it cuts in
+    /// on a reply being read, which is read again after it.
+    func announce(id: String, text: String) {
+        guard !ended else { return }
+        let notice = Reading.notice(id: id, text: text, priority: true)
+        let after = queue.firstIndex { !$0.isPriority } ?? queue.count
+        if phase == .speaking {
+            if reading?.isNotice == true { return queue.insert(notice, at: after) }
+            if let reading { queue.insert(reading, at: 0) }
+            queue.insert(notice, at: 0)
+            reading = nil
+            listening += 1
+            speaker.stop()
+            return readNext()
+        }
+        queue.insert(notice, at: after)
+        guard phase != .muted else { return }
+        if (phase == .listening && !heard) || (phase == .waiting && !(overhearing && heard)) || phase == .paused {
+            listening += 1
+            if phase == .listening { input.cancel() }
+            readNext()
+        }
+        // The owner is speaking, or what they said is on its way: read once it is.
+    }
+
+    /// Reads `text` now, in answer to what the owner just said: a read-back,
+    /// or which approvals wait.
+    func say(id: String, text: String) {
+        guard !ended, phase != .muted else { return }
+        queue.insert(.notice(id: id, text: text, priority: false), at: 0)
+        reading = nil
+        listening += 1
+        if phase == .listening { input.cancel() }
+        speaker.stop()
+        readNext()
+    }
+
+    /// Stops what is being read, as Skip does: the line listens, or waits on the agent.
+    func stopReading() {
+        guard phase == .speaking else { return }
+        let stopped = reading
+        reading = nil
+        readingText = nil
+        listening += 1
+        speaker.stop()
+        if let stopped { options.onRead?(stopped.id) }
+        if options.continuous { queue = queue.filter(\.isPriority) }
+        if !queue.isEmpty { readNext() } else { afterReading() }
     }
 
     /// Called after every frame: reads the agent's new replies to the last
     /// note, says when it was refused, and listens again once the agent is done.
     func update() {
-        guard let model else { return }
+        guard !ended, let model else { return }
         let state = model.state
         // A manager whose team works is idle itself: its turn has ended.
         let agent = topic.flatMap { state.topics[$0]?.state.own }
         if agent == .running { turn.sawRunning = true }
-        if agent == .approval, phase != .needsScreen {
+        let muted = phase == .muted
+        if agent == .approval, phase != .needsScreen, !muted {
             takeScreen("The agent needs your approval in its terminal.", id: "voice-approval")
             return
         }
         // Answered on screen: the agent works on.
-        if phase == .needsScreen, agent == .running { phase = .waiting }
+        if phase == .needsScreen, agent == .running { wait() }
         if turn.refused(in: state, topic: topic) {
-            queue = [.notice(id: "voice-refused-\(turn.note ?? "")", text: Self.refusedNotice)]
+            queue = [.notice(id: "voice-refused-\(turn.note ?? "")", text: Self.refusedNotice, priority: false)]
         }
         for reply in turn.replies(in: state, topic: topic) {
-            if reply.format == .question {
+            if reply.format == .question, !muted {
                 takeScreen("The agent has a question for you on screen.", id: reply.id)
                 return
             }
-            queue.append(.reply(reply))
+            queue.append(.reply(reply, unprompted: false))
         }
+        if options.continuous {
+            for message in turn.arrived(in: state, topic: topic, since: since) {
+                queue.append(.reply(message, unprompted: true))
+            }
+        }
+        if muted { return }
         if !queue.isEmpty {
+            // Overheard while the agent works: the owner finishes first.
+            if phase == .waiting, overhearing, heard { return }
             switch phase {
             case .waiting, .sending:
                 readNext()
             case .listening where !heard:
                 // A reply that came after the agent went quiet: read before the owner speaks.
+                listening += 1
                 input.cancel()
                 readNext()
-            case .listening, .paused, .needsScreen:
-                // The owner is talking, or the screen has them: the reply stays on screen.
-                queue = []
             case .speaking:
                 break
+            case .listening, .paused, .needsScreen, .muted:
+                // The owner is talking, or the screen has them: the reply stays on screen.
+                if !options.continuous { queue = [] }
             }
             return
         }
@@ -243,7 +505,7 @@ final class VoiceMode {
         queue = []
         input.cancel()
         listening += 1
-        phase = .needsScreen
+        set(.needsScreen)
         speaker.speak(id: id, topic: topic, text: text)
         read.append(id)
     }
@@ -251,23 +513,59 @@ final class VoiceMode {
     private func readNext() {
         guard let model else { return }
         while !queue.isEmpty {
-            switch queue.removeFirst() {
-            case .reply(let reply):
-                guard speaker.speak(reply, text: model.state.spokenText(reply)) else { continue }
-                read.append(reply.id)
-            case .notice(let id, let text):
-                speaker.speak(id: id, topic: topic, text: text)
-                read.append(id)
+            let next = queue.removeFirst()
+            let text: String
+            let tone: Bool
+            switch next {
+            case .reply(let reply, let unprompted):
+                let spoken = model.state.spokenText(reply)
+                text = options.spoken.map { $0(reply, spoken) } ?? spoken
+                tone = unprompted
+            case .notice(_, let notice, let priority):
+                text = notice
+                tone = priority
             }
-            phase = .speaking
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            reading = next
+            last = next
+            readingText = text
+            set(.speaking)
+            listening += 1
+            let attempt = listening
+            let say = { [weak self] in
+                guard let self, !self.ended, attempt == self.listening, self.phase == .speaking else { return }
+                switch next {
+                case .reply(let reply, _) where self.options.spoken == nil:
+                    self.speaker.speak(reply, text: text)
+                case .reply(let reply, _):
+                    self.speaker.speak(id: reply.id, topic: reply.topic, text: text)
+                case .notice(let id, _, _):
+                    self.speaker.speak(id: id, topic: self.topic, text: text)
+                }
+                self.read.append(next.id)
+            }
+            if tone, let earcon = options.earcon {
+                Task {
+                    await earcon()
+                    say()
+                }
+            } else {
+                say()
+            }
             return
         }
+        reading = nil
+        readingText = nil
         afterReading()
     }
 
     /// A reading ended: the next reply, or listen again unless the agent works on.
     private func spoke() {
         guard phase == .speaking else { return }
+        let done = reading
+        reading = nil
+        readingText = nil
+        if let done { options.onRead?(done.id) }
         if !queue.isEmpty {
             readNext()
         } else {
@@ -278,7 +576,7 @@ final class VoiceMode {
     private func afterReading() {
         let agent = topic.flatMap { model?.state.topics[$0]?.state.own }
         if agent == .running {
-            phase = .waiting
+            wait()
         } else {
             listen()
         }
@@ -300,6 +598,10 @@ final class LevelListener: VoiceInput {
     @ObservationIgnored private var listeningSince = Date()
 
     static let idleRestart: TimeInterval = 60
+
+    var elapsed: TimeInterval {
+        gate.heardAt.map { max(0, Date().timeIntervalSince(listeningSince) - $0) } ?? 0
+    }
 
     func start(limit: TimeInterval) async -> Bool {
         timer?.invalidate()

@@ -159,6 +159,15 @@ final class MicTap: @unchecked Sendable {
 final class SpeechListener: VoiceInput {
     private(set) var ownLevel: Float = 0
     var level: Float { fallback?.level ?? ownLevel }
+    /// The recognizer's words in this turn so far.
+    private(set) var heardWords = ""
+    var words: String { fallback == nil ? heardWords : "" }
+    var recognizes: Bool { fallback == nil && recognizer != nil && gate == nil }
+    var elapsed: TimeInterval {
+        if let fallback { return fallback.elapsed }
+        guard let tap, let first = turn.firstWord ?? gate?.heardAt else { return 0 }
+        return max(0, tap.seconds - first)
+    }
     @ObservationIgnored var onHeard: (() -> Void)?
     @ObservationIgnored var onEnded: (() -> Void)?
     @ObservationIgnored private var fallback: LevelListener?
@@ -305,6 +314,7 @@ final class SpeechListener: VoiceInput {
 
     private func beginTurn() {
         turn = WordTurn()
+        heardWords = ""
         gate = nil
         restarts = 0
         inTurn = true
@@ -346,6 +356,7 @@ final class SpeechListener: VoiceInput {
 
     private func recognized(_ text: String?, over: Bool, attempt: Int) {
         guard attempt == self.attempt, inTurn, let tap else { return }
+        if let text, !text.isEmpty, text != heardWords { heardWords = text }
         if let text, turn.words(text, at: tap.seconds) { onHeard?() }
         guard over else { return }
         if turn.heard {

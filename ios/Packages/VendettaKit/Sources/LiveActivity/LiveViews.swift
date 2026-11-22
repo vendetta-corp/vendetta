@@ -90,7 +90,7 @@ public struct LivePresentation {
                 tone = "muted"
                 symbol = "checkmark"
             }
-        case .agent:
+        case .agent, .command:
             tone = content.tone ?? content.status?.tone
             symbol = symbolOK ? content.icon! : "sparkles"
             if let timer = content.timer {
