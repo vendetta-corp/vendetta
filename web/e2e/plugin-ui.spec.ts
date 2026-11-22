@@ -81,7 +81,9 @@ test("a chat menu contribution calls its plugin with the chat and shows its noti
   await row(page, "Checkout copy").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Add note" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Noted" })).toBeVisible();
-  await expect.poll(async () => (await fetch(`${MOCK}/ui-actions`)).json()).toEqual([{ plugin: "notes", node: "note", context: { topic: "t4" } }]);
+  // The notes plugin's calls; the inspector asks the diff plugin for the chat's changes on its own.
+  const notes = async () => ((await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string }[]).filter((call) => call.plugin === "notes");
+  await expect.poll(notes).toEqual([{ plugin: "notes", node: "note", context: { topic: "t4" } }]);
   // The chat's own menu has it too.
   await page.getByRole("main").getByRole("button", { name: "More", exact: true }).click();
   await expect(page.getByRole("menuitem", { name: "Add note" })).toBeVisible();
