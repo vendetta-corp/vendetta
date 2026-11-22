@@ -36,4 +36,10 @@ for tmux's passthrough) and says "Copied"; `new_agent`'s `draft` is the launch d
 First message, focused; `forward` lists the live agents to pick from (typing narrows),
 then opens the Message prompt with `draft`, sent with `send_message` on Enter. A focused
 row's `actions` are its actions menu (`a`, Menu, Shift+F10, right-click), titled by the row,
-the hint bar naming the key. It skips `usage`, `connections`, `new_project`, `people`, and animation.
+the hint bar naming the key. A `toggle` facet draws as a two-way switch in the bar,
+`t` (`switch`) flipping the page's first; an `agent`'s `team` draws as a disclosure line
+in the card (the kit's `Visible.trees` counts), Space opening the tree beneath it,
+members indented a level each, a node once per lane; the lane's cards then include the
+open trees' for the arrows. Open trees are kept per page as `page_trees:PLUGIN/PAGE`,
+beside the filter. State `team_working` is the team glyph in the running colour, here and
+in the tree, history, and project counts (`Shown` in `apps/tui/src/ui.rs`). It skips `usage`, `connections`, `new_project`, `people`, and animation.

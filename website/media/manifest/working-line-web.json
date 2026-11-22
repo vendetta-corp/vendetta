@@ -1,0 +1,12 @@
+{
+  "slug": "working-line-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/working-line-web.mp4",
+  "poster": "/media/working-line-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 11,
+  "alt": "Above the composer a line says how long the agent has worked, the command it is running, and that it is on step 5 of 6; a tap opens its whole plan",
+  "frame": "phone"
+}

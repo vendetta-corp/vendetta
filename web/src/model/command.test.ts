@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as chat from "../kit/chatState";
 import type * as Wire from "../kit/wire";
 import { engineState } from "../test/messages";
-import { agentLine, agentLines, commandFrame, withoutAgentLines } from "./command";
+import { agentLine, agentLineLabel, agentLines, commandFrame, withoutAgentLines } from "./command";
 
 const A = "0123456789abcdef0123456789abcdef";
 const B = "fedcba9876543210fedcba9876543210";
@@ -46,5 +46,12 @@ describe("the command request", () => {
     expect(commandFrame(true, A)).toEqual({ type: "command", on: true, looking_at: A });
     expect(commandFrame(true)).toEqual({ type: "command", on: true });
     expect(commandFrame(false, A)).toEqual({ type: "command", on: false });
+  });
+});
+
+describe("agentLineLabel", () => {
+  it("is a link line's own text, never the address", () => {
+    expect(agentLineLabel("[Old deploy](vendetta://conversation/11111111111111111111111111111111)")).toBe("Old deploy");
+    expect(agentLineLabel("vendetta://conversation/00000000000000000000000000000000")).toBeUndefined();
   });
 });

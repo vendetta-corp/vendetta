@@ -530,3 +530,67 @@ fn unrepresentable_rename_deferral_never_retries_early() {
     assert_eq!(resumed.state.topics[0].rename_after_ms, Some(i64::MAX));
     assert!(resumed.state.topics[0].rename.is_none());
 }
+
+#[test]
+fn an_idle_manager_whose_team_works_shows_it_and_still_takes_messages() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    let notices = harness.lock().sent.len();
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("idle");
+        h.agents[0]["manager"] = json!(true);
+        h.agents[0]["team_working"] = json!(true);
+    }
+    router.tick().unwrap();
+    assert_eq!(harness.lock().renamed.last().unwrap(), "▷ project / Worker");
+    // The state's change is the name's, never a notice.
+    assert_eq!(harness.lock().sent.len(), notices);
+    update(&mut router, &harness, 1, "/agents", true);
+    update(&mut router, &harness, 2, "/status", false);
+    router.tick().unwrap();
+    let sent = sent_text(&harness);
+    assert!(
+        sent.iter()
+            .any(|text| text.contains("Worker [omp] — team working")),
+        "{sent:?}"
+    );
+    assert!(
+        sent.iter()
+            .any(|text| text.starts_with("Team working: its team is still at work.")),
+        "{sent:?}"
+    );
+    // Delivery reads its own state: idle.
+    update(&mut router, &harness, 3, "next step", false);
+    router.tick().unwrap();
+    assert!(
+        mutations(&harness)
+            .iter()
+            .any(|(name, _)| name == "send_message"),
+        "{:?}",
+        mutations(&harness)
+    );
+    harness.lock().agents[0]["team_working"] = json!(false);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().renamed.last().unwrap(), "✓ project / Worker");
+}
+
+#[test]
+fn a_running_manager_shows_running_whatever_its_team_does() {
+    let (_directory, harness, mut router) = fixture("running");
+    harness.lock().agents[0]["team_working"] = json!(true);
+    router.tick().unwrap();
+    assert!(router.state.topics[0].name.starts_with("▶ "));
+}
+
+#[test]
+fn an_archived_team_working_topic_loses_its_marker() {
+    let (_directory, harness, mut router) = fixture("running");
+    router.tick().unwrap();
+    router.state.topics[0].name = "▷ project / Worker".into();
+    router.state.topics[0].closed = true;
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(harness.lock().renamed, ["■ project / Worker"]);
+}

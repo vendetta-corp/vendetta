@@ -263,10 +263,14 @@ export const AgentCard = memo(function AgentCard({ agent, cardKey, lane, answers
               <Todo done={agent.todo.done} total={agent.todo.total} />
             </span>
           )}
-          {team && <span className="dash-meta dash-team">{team}</span>}
+          {team && (
+            <span className="dash-meta dash-team">
+              <span className="dash-meta__name">{team}</span>
+            </span>
+          )}
           {agent.schedule && (
             <span className="dash-meta dash-schedule" title={`Started by the schedule ${agent.schedule}`}>
-              ⏱ <span className="dash-schedule__id">{agent.schedule}</span>
+              ⏱ <span className="dash-schedule__id dash-meta__name">{agent.schedule}</span>
             </span>
           )}
           <span className="dash-card__actions">

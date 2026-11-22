@@ -32,7 +32,12 @@ export function id(value: unknown): string | undefined {
 }
 
 export type AgentState = Wire.TopicState;
-const STATES: AgentState[] = ["running", "idle", "question", "approval", "starting", "unknown", "exited"];
+const STATES: AgentState[] = ["running", "idle", "question", "approval", "starting", "team_working", "unknown", "exited"];
+
+/** Idle for delivery and turn ends: idle, or an idle manager whose team still works. */
+export function idleLike(state: AgentState | undefined): boolean {
+  return state === "idle" || state === "team_working";
+}
 
 export function agentState(value: unknown): AgentState {
   return STATES.includes(value as AgentState) ? (value as AgentState) : "unknown";
@@ -40,17 +45,17 @@ export function agentState(value: unknown): AgentState {
 
 /** Whether a chat takes a prompt now: idle or at work, or exited, which a prompt resumes; never with a question or approval open. */
 export function takesInput(state: AgentState): boolean {
-  return state === "idle" || state === "running" || state === "exited";
+  return idleLike(state) || state === "running" || state === "exited";
 }
 
 /**
  * A chat's state as Simple mode shows it: working, a question, an approval,
- * or else ready. Whether its agent still runs is never shown: an exited
+ * its team at work, or else ready. Whether its agent still runs is never shown: an exited
  * conversation resumes with the next message.
  */
 export function simpleState(state: AgentState): AgentState {
   if (state === "running" || state === "starting") return "running";
-  if (state === "question" || state === "approval") return state;
+  if (state === "question" || state === "approval" || state === "team_working") return state;
   return "idle";
 }
 
@@ -88,6 +93,7 @@ export const stateLabel: Record<AgentState, string> = {
   question: "Question waiting",
   approval: "Approval required",
   starting: "Starting…",
+  team_working: "Team working",
   unknown: "Unknown",
   exited: "Exited",
 };
@@ -132,6 +138,8 @@ export interface Topic {
   reloadPending: boolean;
   /** When its status was last reported, while it reports no more (its native bridge stopped): live state, never saved. */
   staleMs?: number;
+  /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
+  conversation?: string;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */

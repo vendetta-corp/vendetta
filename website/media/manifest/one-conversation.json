@@ -1,0 +1,17 @@
+{
+  "slug": "one-conversation",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/one-conversation.mp4",
+  "poster": "/media/one-conversation.jpg",
+  "width": 1920,
+  "height": 760,
+  "seconds": 11,
+  "alt": "One agent's question on three screens side by side: its terminal pane, a phone, and a browser. Redis is tapped on the phone, and the terminal and the browser show the answer and the agent working on",
+  "frame": "none",
+  "phone": [
+    "agent-question",
+    "question-arrives",
+    "question-arrives-web"
+  ]
+}

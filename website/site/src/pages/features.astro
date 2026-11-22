@@ -1,0 +1,75 @@
+---
+import Base from "../layouts/Base.astro";
+import Section from "../components/Section.astro";
+import Tiles from "../components/Tiles.astro";
+import { docs } from "../lib/site";
+import { groups, rest, plugins } from "../data/features";
+
+const tiles = (group: (typeof groups)[number]) =>
+  group.features.map((feature) => ({
+    slug: feature.slug,
+    title: feature.title,
+    text: feature.text,
+    link: { href: docs(feature.docs), label: "Docs", aria: `${feature.title} in the docs` },
+  }));
+---
+<Base
+  title="Features: everything Vendetta does"
+  description="Every Vendetta feature, grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins."
+>
+  <section class="page-head">
+    <div class="col">
+      <h1 class="rise">Everything Vendetta does</h1>
+      <p class="lead rise" style="--i:1">Grouped by where you are: at your desk, away from it, with other people, on a schedule, and what you can add with plugins.</p>
+      <nav class="toc rise" style="--i:2" aria-label="Feature groups">
+        <ul class="ruled" style="--n:3">
+          {groups.map((group) => <li><a href={`#${group.id}`}>{group.title}</a></li>)}
+          <li><a href="#plugins">Plugins</a></li>
+          <li><a href="#rest">The rest</a></li>
+        </ul>
+      </nav>
+    </div>
+  </section>
+
+  {groups.map((group, g) => (
+    <Section title={group.title} id={group.id} wide>
+      <p>{group.intro}</p>
+      <Tiles slot="visual" items={tiles(group)} n={3} eager={g === 0} />
+    </Section>
+  ))}
+
+  <Section title="Plugins" id="plugins" slug="plugin-page" link={{ href: docs("building/write-a-plugin"), label: "Write a plugin" }}>
+    <p>Most of Vendetta is plugins. Each is a separate program that the worker starts, keeps running, and stops with itself, and each reaches Vendetta only through the worker's private control socket. Yours can be written in any language.</p>
+    <p>A plugin can add buttons and pages to the iPhone and web apps as data the apps draw with their own pieces, serve a command your agents call, and react when an agent asks, finishes, or fails.</p>
+  </Section>
+  <div class="col shipped">
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ships with Vendetta</th><th>What it does</th></tr></thead>
+        <tbody>
+          {plugins.map(([name, what]) => <tr><td><code>{name}</code></td><td>{what}</td></tr>)}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <Section title="The rest" id="rest">
+    <dl slot="visual" class="rows">
+      {rest.map(([name, text]) => (
+        <div>
+          <dt>{name}</dt>
+          <dd set:html={text} />
+        </div>
+      ))}
+    </dl>
+  </Section>
+</Base>
+
+<style>
+  .toc {
+    margin-top: 28px;
+  }
+  .shipped {
+    margin-top: 32px;
+  }
+</style>

@@ -6,6 +6,7 @@
 //! here and never reach the plugin.
 use crate::dialog::{self, BLUE, FG, GREEN, MUTED, RED, SURFACE, YELLOW};
 use crate::ui::Badge as _;
+use crate::ui::Shown;
 use chrono::{DateTime, Datelike, Local, Utc};
 use ratatui::{
     prelude::*,
@@ -17,7 +18,6 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
 };
 use vendetta_kit::ui::{Filter, Page, Visible};
-use vendetta_protocol::State;
 use vendetta_ui_common::icons::{Icon, IconSet};
 use vendetta_ui_common::team;
 
@@ -231,26 +231,27 @@ fn tone(value: &Value) -> Option<Color> {
     })
 }
 
-/// An overview state's glyph state.
-pub(crate) fn state(name: &str) -> Option<State> {
+/// An overview state's glyph state; `team_working`, an idle manager whose
+/// tree works, the team glyph in the running colour.
+pub(crate) fn state(name: &str) -> Option<Shown> {
     Some(match name {
-        "running" | "starting" => State::Running,
-        "question" => State::Input,
-        "approval" => State::Approval,
-        "idle" => State::Idle,
-        "unknown" => State::Unknown,
+        "running" | "starting" => Shown::Running,
+        "team_working" => Shown::TeamWorking,
+        "question" => Shown::Input,
+        "approval" => Shown::Approval,
+        "idle" => Shown::Idle,
+        "unknown" => Shown::Unknown,
         _ => return None,
     })
 }
 
-pub(crate) fn state_color(state: Option<State>) -> Color {
-    match state {
-        Some(State::Running) => GREEN,
-        Some(State::Input) => YELLOW,
-        Some(State::Approval) => RED,
-        Some(State::Idle) => BLUE,
-        _ => MUTED,
-    }
+pub(crate) fn state_color(state: Option<Shown>) -> Color {
+    state.map_or(MUTED, Shown::color)
+}
+
+/// A state's glyph, the exited one for none.
+fn state_icon(state: Option<Shown>, icons: &IconSet) -> &'static str {
+    state.map_or(icons.get(Icon::Exited), |state| state.icon(icons))
 }
 
 /// How long ago, briefly.
@@ -401,6 +402,10 @@ pub(crate) struct View {
     spots: RefCell<Vec<(String, Option<usize>, Rect)>>,
     /// Switches whose flip is on its way: they show busy until it answers.
     pub busy: HashSet<String>,
+    /// The agent cards whose team shows as a tree beneath them, by node key.
+    pub open_trees: HashSet<String>,
+    /// While a tree's card draws, its manager's conversation.
+    beneath: RefCell<Option<String>>,
 }
 
 impl View {
@@ -493,6 +498,7 @@ impl View {
                     .map(|facet| Facet {
                         id: text(&facet["id"]).to_owned(),
                         label: text(&facet["label"]).to_owned(),
+                        toggle: facet["style"] == "toggle",
                         options: facet["options"]
                             .as_array()
                             .into_iter()
@@ -543,13 +549,96 @@ impl View {
             .filter(|lane| self.page.nodes[lane]["kind"] == "lane")
             .map(|lane| {
                 let cards = self
-                    .children(&self.page.nodes[&lane], "children", look)
+                    .cards(&lane, look)
                     .into_iter()
-                    .filter(|card| self.page.nodes[card]["kind"] == "agent")
+                    .map(|(card, _)| card)
                     .collect();
                 (lane, cards)
             })
             .collect()
+    }
+
+    /// A lane's agent cards in the order drawn, each with its depth: a card,
+    /// then, while its tree is open, its team's, theirs within. A node shows
+    /// once in a lane, where it comes first.
+    fn cards(&self, lane: &str, look: &Look) -> Vec<(String, u16)> {
+        let mut cards = Vec::new();
+        let mut seen = HashSet::new();
+        let top: Vec<String> = self
+            .children(&self.page.nodes[lane], "children", look)
+            .into_iter()
+            .filter(|card| self.page.nodes[card]["kind"] == "agent")
+            .collect();
+        let mut stack: Vec<(String, u16)> = top.into_iter().rev().map(|key| (key, 0)).collect();
+        while let Some((key, depth)) = stack.pop() {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            if self.open_trees.contains(&key) {
+                stack.extend(
+                    self.team(&key, look)
+                        .into_iter()
+                        .rev()
+                        .map(|member| (member, depth + 1)),
+                );
+            }
+            cards.push((key, depth));
+        }
+        cards
+    }
+
+    /// The members of an agent card's team that pass the filter.
+    pub(crate) fn team(&self, key: &str, look: &Look) -> Vec<String> {
+        let Some(node) = self.page.nodes.get(key) else {
+            return Vec::new();
+        };
+        self.children(node, "team", look)
+            .into_iter()
+            .filter(|member| self.page.nodes[member]["kind"] == "agent")
+            .collect()
+    }
+
+    /// Whether an agent card shows a team disclosure: a member of its tree
+    /// passes the filter.
+    pub(crate) fn has_tree(&self, key: &str, look: &Look) -> bool {
+        self.tree_shown(key) && !self.team(key, look).is_empty()
+    }
+
+    /// Whether the filter lets a member of `key`'s tree show.
+    pub(crate) fn tree_shown(&self, key: &str) -> bool {
+        self.visible.trees.get(key).is_some_and(|tree| tree.shown)
+    }
+
+    /// Opens or closes the focused card's tree; false when it has no team
+    /// to show.
+    pub(crate) fn toggle_tree(&mut self, look: &Look) -> bool {
+        let Some(focus) = self.focus.clone() else {
+            return false;
+        };
+        if self.open_trees.remove(&focus) {
+            return true;
+        }
+        if !self.has_tree(&focus, look) {
+            return false;
+        }
+        self.open_trees.insert(focus);
+        true
+    }
+
+    /// The filter with the page's first switch, a `toggle` facet, flipped;
+    /// none when it has none.
+    pub(crate) fn switched(&self) -> Option<Filter> {
+        let facet = self.facets().into_iter().find(|facet| facet.toggle)?;
+        let (value, _) = facet.options.first()?;
+        let mut filter = self.filter.clone();
+        let picked = filter.facets.entry(facet.id.clone()).or_default();
+        if let Some(at) = picked.iter().position(|known| known == value) {
+            picked.remove(at);
+        } else {
+            picked.push(value.clone());
+        }
+        filter.facets.retain(|_, picked| !picked.is_empty());
+        Some(filter)
     }
 
     fn count(&self, key: &str, node: &Value, look: &Look) -> usize {
@@ -885,6 +974,29 @@ impl View {
     fn draw_filter_bar(&self, buf: &mut Buffer, area: Rect, _look: &Look) {
         let mut spans = Vec::new();
         for facet in self.facets() {
+            if facet.toggle
+                && let Some((value, on_label)) = facet.options.first()
+            {
+                let on = self
+                    .filter
+                    .facets
+                    .get(&facet.id)
+                    .is_some_and(|picked| picked.contains(value));
+                let side = |label: &str, active: bool| {
+                    Span::styled(
+                        format!(" {label} "),
+                        if active {
+                            Style::default().fg(BLUE).bold().reversed()
+                        } else {
+                            Style::default().fg(MUTED)
+                        },
+                    )
+                };
+                spans.push(side(&facet.label, !on));
+                spans.push(side(on_label, on));
+                spans.push(Span::raw("   "));
+                continue;
+            }
             let picked = self
                 .filter
                 .facets
@@ -1284,10 +1396,7 @@ impl View {
             });
             let mut spans = vec![
                 Span::styled(
-                    format!(
-                        "{} ",
-                        glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s))
-                    ),
+                    format!("{} ", state_icon(glyph, look.icons)),
                     Style::default().fg(color),
                 ),
                 Span::styled(
@@ -1310,6 +1419,7 @@ impl View {
             area.height = area.height.saturating_sub(1);
         }
         let children = self.children(node, "children", look);
+        let cards = self.cards(key, look);
         let footer = self.children(node, "footer", look);
         let footer_rows: u16 = footer
             .iter()
@@ -1332,7 +1442,26 @@ impl View {
                 Rect { height: 1, ..body },
             );
         } else {
-            self.draw_cards(buf, body, key, &children, look);
+            // Its cards with their open trees, and anything else it holds.
+            let mut drawn: Vec<(String, u16)> = Vec::new();
+            for child in &children {
+                if self.page.nodes[child]["kind"] == "agent" {
+                    // A card shown in an open tree above stays there.
+                    if let Some(at) = cards
+                        .iter()
+                        .position(|(card, depth)| card == child && *depth == 0)
+                    {
+                        let end = cards[at + 1..]
+                            .iter()
+                            .position(|(_, depth)| *depth == 0)
+                            .map_or(cards.len(), |next| at + 1 + next);
+                        drawn.extend(cards[at..end].iter().cloned());
+                    }
+                } else {
+                    drawn.push((child.clone(), 0));
+                }
+            }
+            self.draw_cards(buf, body, key, &drawn, look);
         }
         let mut y = area.y + body.height;
         for child in footer {
@@ -1357,9 +1486,10 @@ impl View {
         buf: &mut Buffer,
         area: Rect,
         lane: &str,
-        children: &[String],
+        entries: &[(String, u16)],
         look: &Look,
     ) {
+        let children: Vec<&String> = entries.iter().map(|(key, _)| key).collect();
         let heights: Vec<u16> = children
             .iter()
             .map(|child| match self.height(child, look) {
@@ -1377,7 +1507,7 @@ impl View {
         let focused = self
             .focus
             .as_ref()
-            .and_then(|focus| children.iter().position(|child| child == focus));
+            .and_then(|focus| children.iter().position(|child| *child == focus));
         // Room for a line above and below when they say more.
         let fits = |from: usize, to: usize| {
             let more_above = u16::from(from > 0);
@@ -1421,7 +1551,27 @@ impl View {
                 );
                 break;
             }
-            self.draw_node(buf, Rect::new(area.x, y, area.width, rows), child, look);
+            // A tree's member, indented beneath its manager, the card above
+            // at one level less.
+            let depth = entries[index].1;
+            let indent = (depth * 2).min(area.width / 2);
+            *self.beneath.borrow_mut() = (depth > 0)
+                .then(|| {
+                    entries[..index]
+                        .iter()
+                        .rev()
+                        .find(|(_, above)| *above < depth)
+                })
+                .flatten()
+                .and_then(|(manager, _)| self.page.nodes.get(manager))
+                .map(|manager| text(&manager["agent"]["conversation_key"]).to_owned());
+            self.draw_node(
+                buf,
+                Rect::new(area.x + indent, y, area.width - indent, rows),
+                child,
+                look,
+            );
+            self.beneath.borrow_mut().take();
             y += rows;
         }
     }
@@ -1435,8 +1585,9 @@ impl View {
         }
         let detail = u16::from(!detail_of(agent).is_empty());
         let answers = u16::from(self.focused(key) && look.answers.is_some());
-        // Its title, its project and provider, what it does, and a gap.
-        2 + detail + answers + 1
+        let team = u16::from(self.has_tree(key, look));
+        // Its title, its project and provider, what it does, its team, and a gap.
+        2 + detail + answers + team + 1
     }
 
     /// The chooser's agent card: the state glyph, title, and age; its
@@ -1447,7 +1598,7 @@ impl View {
         let focused = self.focused(key);
         let width = usize::from(area.width.saturating_sub(1));
         let glyph = state(text(&agent["state"]));
-        let icon = glyph.map_or(look.icons.get(Icon::Exited), |s| look.icons.state(s));
+        let icon = state_icon(glyph, look.icons);
         let provider = text(&agent["provider"]);
         let named;
         let title = match text(&agent["title"]) {
@@ -1458,7 +1609,12 @@ impl View {
             title => title,
         };
         let age = ago(agent["updated_ms"].as_i64().unwrap_or_default(), look.now);
-        let tags = look.teams.tags(text(&agent["conversation_key"]));
+        let tags = match self.beneath.borrow().as_deref() {
+            Some(manager) => look
+                .teams
+                .tags_beneath(text(&agent["conversation_key"]), manager),
+            None => look.teams.tags(text(&agent["conversation_key"])),
+        };
         let room = width.saturating_sub(dialog::width(icon) + 2 + dialog::width(&age));
         let fitted = team::fit(
             &dialog::one_line(title),
@@ -1512,14 +1668,15 @@ impl View {
                     " {}",
                     dialog::head(&dialog::one_line(&detail), width.saturating_sub(1))
                 ),
-                Style::default().fg(
-                    if glyph == Some(State::Input) || glyph == Some(State::Approval) {
-                        FG
-                    } else {
-                        MUTED
-                    },
-                ),
+                Style::default().fg(if matches!(glyph, Some(Shown::Input | Shown::Approval)) {
+                    FG
+                } else {
+                    MUTED
+                }),
             ));
+        }
+        if !look.asks.contains_key(text(&agent["conversation_key"])) && self.has_tree(key, look) {
+            lines.push(self.disclosure(key, look));
         }
         if focused
             && !look.asks.contains_key(text(&agent["conversation_key"]))
@@ -1552,6 +1709,40 @@ impl View {
         };
         render(buf, Paragraph::new(lines), card);
         self.drawn.borrow_mut().push((key.to_owned(), card));
+    }
+
+    /// A card's team disclosure: open or closed, how many members its tree
+    /// has at any depth, and how many of them work, as the kit counts them.
+    fn disclosure(&self, key: &str, look: &Look) -> Line<'static> {
+        let open = self.open_trees.contains(key);
+        let tree = self.visible.trees.get(key).copied().unwrap_or_default();
+        let working = tree.working;
+        let members = match tree.members {
+            1 => "1 member".to_owned(),
+            count => format!("{count} members"),
+        };
+        let mut spans = vec![
+            Span::raw(" "),
+            Span::styled(
+                format!(
+                    "{} ",
+                    look.icons.get(if open {
+                        Icon::Expanded
+                    } else {
+                        Icon::Collapsed
+                    })
+                ),
+                Style::default().fg(BLUE),
+            ),
+            Span::styled(members, Style::default().fg(MUTED)),
+        ];
+        if working > 0 {
+            spans.push(Span::styled(
+                format!(" · {working} working"),
+                Style::default().fg(GREEN),
+            ));
+        }
+        Line::from(spans)
     }
 
     // MARK: Keys
@@ -1791,6 +1982,8 @@ impl View {
 pub(crate) struct Facet {
     pub id: String,
     pub label: String,
+    /// A two-way switch: its label off, its one option's on.
+    pub toggle: bool,
     pub options: Vec<(String, String)>,
 }
 

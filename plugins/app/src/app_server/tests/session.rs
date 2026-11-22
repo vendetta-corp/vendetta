@@ -205,3 +205,46 @@ fn chats_of_the_project_kept_for_a_master_that_is_off_reach_no_device() {
     assert!(hub.hidden(hub.topic(&old).unwrap()));
     assert!(!hub.hidden(hub.topic(&shown).unwrap()));
 }
+
+/// A project whose only chat was deleted, as auto-delete does, stays a group
+/// devices list, so the apps keep it on their projects view. A shared project
+/// whose share ended, and the project kept for a Master that is off, do not.
+#[test]
+fn a_project_with_no_chats_left_is_still_listed() {
+    let fixture = fixture();
+    {
+        let mut state = fixture.hub.lock();
+        state.has_master = false;
+        state.kept_master = "master".into();
+    }
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let calendar = app.create_group("shkolo-calendar").unwrap();
+    let only = app
+        .create("✓ shkolo-calendar / calendar", Some(&calendar))
+        .unwrap();
+    app.delete_topic(&only).unwrap();
+    app.create_group("master").unwrap();
+    let ended = crate::shared_project("ana", "groceries");
+    app.create_group(&ended).unwrap();
+    let (_socket, _, snapshot) = pair(&fixture);
+    let groups: Vec<(&str, &str)> = snapshot["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| {
+            (
+                group["id"].as_str().unwrap(),
+                group["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        groups,
+        [(calendar.as_str(), "shkolo-calendar")],
+        "{snapshot}"
+    );
+    assert!(
+        snapshot["topics"].as_array().unwrap().is_empty(),
+        "{snapshot}"
+    );
+}

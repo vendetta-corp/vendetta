@@ -64,7 +64,7 @@ struct HomeStatus: View {
         return Counts(
             asking: states.filter { $0 == .question }.count,
             approvals: states.filter { $0 == .approval }.count,
-            running: states.filter { $0 == .running || $0 == .starting }.count,
+            running: states.filter(\.working).count,
             due: due)
     }
 

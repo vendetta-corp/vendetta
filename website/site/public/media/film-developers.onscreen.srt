@@ -1,0 +1,53 @@
+1
+00:00:00,227 --> 00:00:02,304
+Run several agents.
+Answer them from your phone.
+
+2
+00:00:02,489 --> 00:00:03,828
+The chooser lists every agent
+
+3
+00:00:04,012 --> 00:00:07,197
+One of them stops to ask a question
+
+4
+00:00:07,843 --> 00:00:10,889
+Away from the desk, its question arrives
+
+5
+00:00:11,212 --> 00:00:14,536
+Tap an answer
+The agent works on
+
+6
+00:00:14,951 --> 00:00:17,190
+Read the command, allow it once
+
+7
+00:00:17,628 --> 00:00:19,959
+Read the diff and mark a line
+
+8
+00:00:20,397 --> 00:00:23,074
+Start a new agent from the phone
+
+9
+00:00:23,351 --> 00:00:26,582
+At the desk, the answer is in its terminal
+
+10
+00:00:27,090 --> 00:00:28,798
+In the chooser it is working again
+
+11
+00:00:29,998 --> 00:00:33,229
+Vendetta
+
+12
+00:00:30,921 --> 00:00:33,229
+Free and open source. Runs on your computer.
+
+13
+00:00:31,844 --> 00:00:33,229
+vendetta.sh

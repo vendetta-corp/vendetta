@@ -1,0 +1,39 @@
+---
+// A capture from the media manifest. From 760 px it shows the take the slug names; under
+// that, the take made at phone size that the manifest's `phone` names, with a control that
+// opens the wide one enlarged. A slug with no manifest renders nothing and is listed in
+// the build's missing-media report.
+import Take from "./Take.astro";
+import { getMedia, isDesktopTake, phoneTakes } from "../lib/media";
+interface Props {
+  slug: string;
+  /** "loop" plays muted while in view; "player" shows controls. Clips loop, films play. */
+  mode?: "loop" | "player";
+  title?: string;
+  caption?: string;
+  eager?: boolean;
+  /** A clip shows as its poster only. */
+  still?: boolean;
+  /** How wide the wide take is drawn, for the browser's choice of file. */
+  sizes?: string;
+  class?: string;
+}
+const { slug, mode, title, caption, eager, still, sizes, class: cls } = Astro.props;
+const page = Astro.url.pathname;
+const m = getMedia(slug, page);
+const phones = m ? phoneTakes(m, page) : [];
+const desktop = m !== undefined && isDesktopTake(m);
+// Several takes of one moment stand as stills, so they show the same instant.
+const label: Record<string, string> = { terminal: "Your terminal", iphone: "Your iPhone", "web-phone": "A browser" };
+---
+{m && !desktop && <Take m={m} mode={mode} title={title} caption={caption} eager={eager} still={still} sizes={sizes} class={cls} />}
+{m && desktop && (
+  <div class:list={["takes", cls]}>
+    <Take m={m} skip={phones.length > 0 ? "phone" : undefined} zoom mode={mode} title={title} caption={caption} eager={eager} still={still} sizes={sizes} />
+    {phones.map((take) => (
+      <Take m={take} skip="wide" eager={eager} still={still || phones.length > 1} mode={take.kind === "film" ? mode : undefined}
+        caption={phones.length > 1 ? label[take.surface ?? ""] : caption} />
+    ))}
+    <button class="desk-view" type="button">Desktop view</button>
+  </div>
+)}

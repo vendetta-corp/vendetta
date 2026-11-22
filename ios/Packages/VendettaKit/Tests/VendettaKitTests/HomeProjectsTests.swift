@@ -75,6 +75,36 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(tree.withProjects([container("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
     }
 
+    /// Auto-delete removed a project's only agent; its group stays, and so does
+    /// the project, opening to its history and New Agent. The Master's project
+    /// and a share that ended are still no project.
+    func testAProjectWhoseChatsAreAllGoneIsStillListed() {
+        let groups = [
+            "g-cal": ProjectGroup(id: "g-cal", name: "shkolo-calendar"),
+            "g-master": ProjectGroup(id: "g-master", name: "master"),
+            "g-shared": ProjectGroup(id: "g-shared", name: "recipes", sharedBy: "Ana"),
+        ]
+        let shop = TreeSection(id: "g-shop", title: "shop", rows: [])
+        let home = Tree(master: nil, sections: [shop]).withProjects([], jobs: Jobs(), groups: groups, masterProject: "master")
+        XCTAssertEqual(home.sections.map(\.id), ["g-shop", "g-cal"])
+        // The Master's group holds its chat even where the Master's project is not known.
+        XCTAssertEqual(
+            Tree(master: nil, sections: [shop]).withProjects([], jobs: Jobs(), groups: groups, chatGroups: ["g-master"]).sections.map(\.id),
+            ["g-shop", "g-cal"])
+        XCTAssertEqual(home.sections.last?.title, "shkolo-calendar")
+        XCTAssertTrue(home.sections.last?.topics.isEmpty ?? false)
+        let ended = HistoryEntry(wire: WireHistoryEntry(
+            id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: .exited, updated_ms: 1, topic: nil,
+            conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
+        let summaries = ProjectSummary.list(tree: home, history: [ended], masterProject: "master")
+        XCTAssertEqual(summaries.map(\.name), ["shop", "shkolo-calendar"])
+        XCTAssertEqual(summaries.last?.exited, 1)
+        // A search finds it by name with the rest.
+        XCTAssertEqual(
+            Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: groups, filter: "SHK", masterProject: "master").sections.map(\.id),
+            ["g-cal"])
+    }
+
     func testProjectsAreRereadAsAProjectJobStartsAndEnds() {
         XCTAssertEqual(Jobs([job("j1", .running)]).changedProjects(since: Jobs()), [nil])
         XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .running)])), [nil])

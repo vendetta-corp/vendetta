@@ -90,8 +90,18 @@ pub enum TopicState {
     Idle,
     /// Started, and its provider has yet to report anything.
     Starting,
+    /// An idle manager with an agent beneath it, at any depth, still working;
+    /// idle wherever a turn's end or what may be sent is decided.
+    TeamWorking,
     Unknown,
     Exited,
+}
+
+impl TopicState {
+    /// Its agent's own turn has ended: idle, or idle while its team works.
+    pub fn turn_ended(self) -> bool {
+        matches!(self, TopicState::Idle | TopicState::TeamWorking)
+    }
 }
 
 /// A button that confirms something irreversible, or backs out.
@@ -2076,6 +2086,10 @@ pub struct Topic {
     /// the agent's state, and queue what the owner writes meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Start>,
+    /// The hash of the chat's conversation, as `vendetta://conversation/HASH`
+    /// and command mode's `looking_at` name it; absent while none is bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// A page pinned to a chat, as its file now is.
@@ -2636,6 +2650,7 @@ pub fn parse_name(name: &str) -> (TopicState, &str) {
         "▶" => TopicState::Running,
         "✓" => TopicState::Idle,
         "◌" => TopicState::Starting,
+        "▷" => TopicState::TeamWorking,
         "○" => TopicState::Unknown,
         "■" => TopicState::Exited,
         _ => return (TopicState::Unknown, name),

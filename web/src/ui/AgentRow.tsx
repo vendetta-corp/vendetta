@@ -23,6 +23,21 @@ export function useLinkedTopics(topic?: string): ReadonlyMap<string, string> {
   }, [list]);
 }
 
+/** Whether this is the command screen, where agent lines are rows. */
+export function useInCommand(): boolean {
+  return useContext(AgentRows) !== null;
+}
+
+/** An agent line naming a conversation this client has no chat for: its link text, else a plain stand-in, never the address. */
+export function UnknownAgentRow({ label }: { label?: string }) {
+  return (
+    <span className="agent-row agent-row--unknown" title="An agent this client doesn't know">
+      <span className="agent-row__title">{label ?? "An agent this client doesn't know"}</span>
+      {label && <span className="agent-row__now">not on this client</span>}
+    </span>
+  );
+}
+
 /** The chat an agent line names, in the command screen: none outside it, or for a hash this client does not know. */
 export function useAgentRow(hash: string | undefined): string | undefined {
   const linked = useContext(AgentRows);

@@ -1,0 +1,154 @@
+{
+ "render": "promo.mp4",
+ "measured_on": "2026-11-18",
+ "pipeline": {
+  "remotion": "4.0.544",
+  "audio": "AAC, 48 kHz, stereo",
+  "container": "mp4, re-encoded by ffmpeg libx264 + aac for publishing",
+  "method": "normalised cross-correlation of the bed and of sharp effects against the published file"
+ },
+ "fps": 30,
+ "probes": [
+  {
+   "what": "the plunge lands in the terminal",
+   "file": "promo/audio/sfx/fs-671375.mp3",
+   "offset_ms": -0.02083333333313675,
+   "offset_frames": -0.0006249999999941025,
+   "score": 0.7797372341156006
+  },
+  {
+   "what": "the question reaches the phone",
+   "file": "promo/audio/sfx/fs-476836.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.5290364027023315
+  },
+  {
+   "what": "the crash zoom lands on the options",
+   "file": "promo/audio/sfx/fs-671375.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.6402298212051392
+  },
+  {
+   "what": "rise through the gather, the mark lands",
+   "file": "promo/audio/sfx/fs-757581.mp3",
+   "offset_ms": 0.0,
+   "offset_frames": 0.0,
+   "score": 0.5023318529129028
+  }
+ ],
+ "bed": {
+  "offset_ms": 0.0,
+  "offset_frames": 0.0,
+  "score": 0.9024493098258972
+ },
+ "grid": {
+  "designed": {
+   "T": 0.46155287488626057,
+   "beat0": -0.002
+  },
+  "measured": {
+   "T": 0.46145704255117925,
+   "beat0": 0.009585311765992331,
+   "bpm": 130.0229370610278,
+   "kicks_used": 37,
+   "mean_residual_ms": 5.596212665324497
+  }
+ },
+ "cuts": [
+  {
+   "what": "cut to left",
+   "frame": 111,
+   "beat": 8,
+   "error_frames_vs_grid": -0.03724956526279133
+  },
+  {
+   "what": "cut to adds",
+   "frame": 332,
+   "beat": 24,
+   "error_frames_vs_grid": -0.5366299898288318
+  },
+  {
+   "what": "cut to harness",
+   "frame": 554,
+   "beat": 40,
+   "error_frames_vs_grid": -0.03601041439491581
+  },
+  {
+   "what": "cut to apps",
+   "frame": 831,
+   "beat": 60,
+   "error_frames_vs_grid": 0.08976405489761419
+  },
+  {
+   "what": "cut to outro",
+   "frame": 1108,
+   "beat": 80,
+   "error_frames_vs_grid": 0.21553852418982444
+  },
+  {
+   "what": "crash zoom lands",
+   "frame": 443,
+   "beat": 32,
+   "error_frames_vs_grid": -0.2863202021118205
+  },
+  {
+   "what": "last card lands",
+   "frame": 748,
+   "beat": 54,
+   "error_frames_vs_grid": 0.15203171410988148
+  },
+  {
+   "what": "mark lands",
+   "frame": 1163,
+   "beat": 84,
+   "error_frames_vs_grid": -0.15930658195166814
+  },
+  {
+   "what": "apps stop 1 lands",
+   "frame": 872,
+   "beat": 63,
+   "error_frames_vs_grid": -0.4413697747085976
+  },
+  {
+   "what": "apps stop 2 lands",
+   "frame": 914,
+   "beat": 66,
+   "error_frames_vs_grid": 0.027496395685240316
+  },
+  {
+   "what": "apps stop 3 lands",
+   "frame": 955,
+   "beat": 69,
+   "error_frames_vs_grid": -0.5036374339208649
+  },
+  {
+   "what": "apps stop 4 lands",
+   "frame": 997,
+   "beat": 72,
+   "error_frames_vs_grid": -0.034771263527133556
+  },
+  {
+   "what": "apps stop 5 lands",
+   "frame": 1038,
+   "beat": 75,
+   "error_frames_vs_grid": -0.5659050931332388
+  },
+  {
+   "what": "apps stop 6 lands",
+   "frame": 1080,
+   "beat": 78,
+   "error_frames_vs_grid": -0.09703892273940085
+  }
+ ],
+ "summary": {
+  "max_abs_cut_error_frames": 0.5659050931332388,
+  "mean_abs_cut_error_frames": 0.22736213789013027
+ },
+ "level": {
+  "sample_peak_dbfs_per_channel": -0.4351329712465938,
+  "mono_sum_peak_dbfs": 1.9532241821289062,
+  "rms_dbfs": -15.361075401306152
+ }
+}

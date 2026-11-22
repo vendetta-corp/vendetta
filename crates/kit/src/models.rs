@@ -16,17 +16,20 @@ pub enum AgentState {
     Question,
     Approval,
     Starting,
+    /// Idle, while an agent in its team, at any depth, works.
+    TeamWorking,
     Unknown,
     Exited,
 }
 
 impl AgentState {
-    pub const ALL: [AgentState; 7] = [
+    pub const ALL: [AgentState; 8] = [
         AgentState::Running,
         AgentState::Idle,
         AgentState::Question,
         AgentState::Approval,
         AgentState::Starting,
+        AgentState::TeamWorking,
         AgentState::Unknown,
         AgentState::Exited,
     ];
@@ -45,6 +48,7 @@ impl AgentState {
             AgentState::Question => "question",
             AgentState::Approval => "approval",
             AgentState::Starting => "starting",
+            AgentState::TeamWorking => "team_working",
             AgentState::Unknown => "unknown",
             AgentState::Exited => "exited",
         }
@@ -57,6 +61,7 @@ impl AgentState {
             AgentState::Question => "Question waiting",
             AgentState::Approval => "Approval required",
             AgentState::Starting => "Starting…",
+            AgentState::TeamWorking => "Team working",
             AgentState::Unknown => "Unknown",
             AgentState::Exited => "Exited",
         }
@@ -65,6 +70,20 @@ impl AgentState {
     /// Approval and questions need the owner; they sort and badge first.
     pub fn needs_attention(self) -> bool {
         matches!(self, AgentState::Approval | AgentState::Question)
+    }
+
+    /// Its own turn has ended, so what waits for one may go: idle, or idle
+    /// while its team works.
+    pub fn turn_ended(self) -> bool {
+        matches!(self, AgentState::Idle | AgentState::TeamWorking)
+    }
+
+    /// It or its team works: running, starting, or team working.
+    pub fn working(self) -> bool {
+        matches!(
+            self,
+            AgentState::Running | AgentState::Starting | AgentState::TeamWorking
+        )
     }
 }
 
@@ -77,6 +96,7 @@ impl From<wire::TopicState> for AgentState {
             W::Running => AgentState::Running,
             W::Idle => AgentState::Idle,
             W::Starting => AgentState::Starting,
+            W::TeamWorking => AgentState::TeamWorking,
             W::Unknown => AgentState::Unknown,
             W::Exited => AgentState::Exited,
         }
@@ -148,6 +168,9 @@ pub struct Topic {
     /// A new agent's start, until it is ready.
     #[serde(default)]
     pub start: Option<wire::Start>,
+    /// Its conversation's hash, while it has one.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 impl Topic {
@@ -186,6 +209,7 @@ impl Topic {
             shared: topic.shared,
             shares: topic.shares,
             start: topic.start,
+            conversation: topic.conversation,
         }
     }
 

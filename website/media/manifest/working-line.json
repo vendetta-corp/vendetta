@@ -1,0 +1,12 @@
+{
+  "slug": "working-line",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/working-line.mp4",
+  "poster": "/media/working-line.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 9.0,
+  "alt": "On iPhone, the working line above the composer opens to the command running now and the agent's plan. Shown as a sequence of states.",
+  "frame": "phone"
+}

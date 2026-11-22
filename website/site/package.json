@@ -1,0 +1,25 @@
+{
+  "name": "vendetta-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/sync-shared.mjs",
+    "media": "node ../scripts/media.mjs",
+    "dev": "node ../scripts/media.mjs pull site/ && node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro dev --port 4400",
+    "build": "node ../scripts/media.mjs pull site/ && node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build && node scripts/media-ranges.mjs",
+    "preview": "astro preview --port 4401",
+    "check:media": "node ../scripts/media.mjs pull site/ && node scripts/sync-shared.mjs && node scripts/media-sizes.mjs && astro build && node scripts/check-media.mjs",
+    "check:overflow": "node scripts/check-overflow.mjs",
+    "og": "node scripts/og.mjs"
+  },
+  "dependencies": {
+    "astro": "^7.4.12"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "playwright-core": "^1.65.1",
+    "sharp": "0.35.5",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.164.0"
+  }
+}

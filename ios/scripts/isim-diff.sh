@@ -4,7 +4,7 @@
 # the segmented control moves between them; a commit opens from Commits; a lazy
 # lockfile loads its hunks by patch; a line and a file marked and sent reach the
 # chat with their page marks; a thread shows under its line. One isim process per
-# case, all at once, each capped at 8 GB. With SHOTS set, the cases' screenshots are copied there.
+# case, all at once, each capped at 8 GB, driven from here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] [SHOTS=<dir>] ios/scripts/isim-diff.sh [--build]
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
@@ -20,13 +20,64 @@ change=vendetta://page/diff/change-c7f3a
 # Nothing is touched by its place on the screen: a control by its identifier (the views'
 # segments by the markers over them), the first row by its title, as isim gives the first
 # control the page's identifier.
+# Each step waits for what it needs on the screen, as isim's frames and the in-app mock
+# share the main thread and take longer the busier the machine is.
+open() { until_says Master; to "openurl $1"; until_has "$2"; }
+list() {
+  open vendetta://page/diff/changes ui-row-row:b21e0
+  look list; to "shot $out/list.png; taptext Backoff for the link"
+  until_has plugin-page-diff-change-c7f3a
+  look list-open
+}
+picker() {
+  open $change ui-picker
+  until_says "Revision 3 · latest"
+  look picker; to "tapid ui-picker"
+  until_has ui-picker-sheet
+  until_says "Revision 1"
+  look picker-open; to "shot $out/picker-open.png; tapid ui-pick-1"
+  until_says "r3 is newer"
+  look picker-r2; to "shot $out/picker-r2.png"
+}
+branch() {
+  open $change diff-thread-t:1
+  look branch; to "shot $out/branch.png; tapid ui-segment-1"
+  until_has ui-row-commit:8e1d4c0b7a6f
+  look commits; to "shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4"
+  until_has plugin-page-diff-commit-c7f3a-3b9c2f71a0d4
+  until_says crates/link/src/link.rs
+  look commit; to "shot $out/commit.png"
+}
+work() {
+  open $change diff-views
+  to "tapid ui-segment-2"
+  until_says "Not committed yet"
+  until_has diff-file-f:0
+  look work; to "shot $out/work.png"
+}
+lazy() {
+  open $change diff-reason-f:3
+  to "tapid diff-file-f:0; wait 1; tapid diff-file-f:1; wait 1; tapid diff-file-f:2; wait 1"
+  look lazy-closed; to "tapid diff-file-f:3"
+  until_has diff-line-h:3:0-0
+  wait_for not grep -q 'id=diff-loading-f:3\b'
+  look lazy; to "shot $out/lazy.png"
+}
+marks() {
+  open $change diff-line-h:0:0-4
+  to "tapid diff-line-h:0:0-4; wait 1; tapid diff-line-h:0:0-2"
+  until_has page-note
+  to "type Read this from the config"
+  until_says "Read this from the config"
+  look drafting; to "shot $out/drafting.png; key return; wait 1; tapid diff-comment-f:0; wait 1; type Split this file; key return"
+  until_says "Send 2 marks"
+  look drafted; to "shot $out/drafted.png; tapid page-marks-send"
+  until_has page-mark-note-2
+  wait_for not grep -q 'id=delivery-sending\b'
+  look sent; to "shot $out/sent.png"
+}
 # Every case at once, each its own isim process with its own device data; then the checks.
-run list "wait 8; openurl vendetta://page/diff/changes; wait 4; dump views $out/list.txt; shot $out/list.png; taptext Backoff for the link; wait 4; dump views $out/list-open.txt; quit"
-run picker "wait 6; openurl $change; wait 5; dump views $out/picker.txt; tapid ui-picker; wait 3; dump views $out/picker-open.txt; shot $out/picker-open.png; tapid ui-pick-1; wait 5; dump views $out/picker-r2.txt; shot $out/picker-r2.png; quit"
-run branch "wait 6; openurl $change; wait 5; dump views $out/branch.txt; shot $out/branch.png; tapid ui-segment-1; wait 4; dump views $out/commits.txt; shot $out/commits.png; tapid ui-row-commit:3b9c2f71a0d4; wait 9; dump views $out/commit.txt; shot $out/commit.png; quit"
-run work "wait 6; openurl $change; wait 5; tapid ui-segment-2; wait 5; dump views $out/work.txt; shot $out/work.png; quit"
-run lazy "wait 6; openurl $change; wait 5; tapid diff-file-f:0; wait 1; tapid diff-file-f:1; wait 1; tapid diff-file-f:2; wait 1; dump views $out/lazy-closed.txt; tapid diff-file-f:3; wait 0.3; dump views $out/lazy-loading.txt; wait 4; dump views $out/lazy.txt; shot $out/lazy.png; quit"
-run marks "wait 6; openurl $change; wait 5; tapid diff-line-h:0:0-4; wait 1; tapid diff-line-h:0:0-2; wait 1; type Read this from the config; wait 1; dump views $out/drafting.txt; shot $out/drafting.png; key return; wait 1; tapid diff-comment-f:0; wait 1; type Split this file; wait 1; key return; wait 1; dump views $out/drafted.txt; shot $out/drafted.png; tapid page-marks-send; wait 12; dump views $out/sent.txt; shot $out/sent.png; quit"
+for name in list picker branch work lazy marks; do drive $name $name; done
 cases_done
 
 check has list plugin-page-diff-changes

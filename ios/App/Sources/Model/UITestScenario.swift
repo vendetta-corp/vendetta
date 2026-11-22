@@ -306,6 +306,28 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     /// a member's managers are listed in this order, unlisted ones first.
     nonisolated(unsafe) static var joined: [String] = ["t-lead>t-checklist", "t-boss>t-checklist"]
 
+    /// As the worker marks them (docs/protocol.md `team_working`): an idle
+    /// manager with an agent beneath it, at any depth, working, asking, or
+    /// starting is `team_working`.
+    static func teamWorking(_ topics: [JSON]) -> [JSON] {
+        var states: [String: String] = [:]
+        for topic in topics { states[topic["id"].string ?? ""] = topic["state"].string }
+        func works(_ manager: String) -> Bool {
+            var stack = teams[manager] ?? [], seen: Set<String> = [manager]
+            while let member = stack.popLast() {
+                guard seen.insert(member).inserted else { continue }
+                if ["running", "question", "approval", "starting"].contains(states[member] ?? "") { return true }
+                stack += teams[member] ?? []
+            }
+            return false
+        }
+        return topics.map { topic in
+            guard topic["state"] == "idle", let id = topic["id"].string, works(id), case .object(var marked) = topic else { return topic }
+            marked["state"] = "team_working"
+            return .object(marked)
+        }
+    }
+
     /// A chat's managers, oldest first, as the worker lists them.
     static func managers(of id: String) -> [String] {
         teams.filter { $0.value.contains(id) }.map(\.key)

@@ -1,0 +1,11 @@
+{
+  "slug": "end-share",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/end-share-dark.png",
+  "srcLight": "/media/end-share-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "Ending a share on iPhone: the Share sheet for trail-maps asks Stop sharing trail-maps with Rui? Its chats go from their devices at once, with Remove and Cancel",
+  "frame": "phone"
+}

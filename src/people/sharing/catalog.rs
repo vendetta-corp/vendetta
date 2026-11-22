@@ -212,6 +212,11 @@ fn tool(what: &What, name: &str, to: &To) -> Shown {
     };
     let detail = if state == State::Own {
         "Their own of this name wins".to_owned()
+    } else if state == State::Unavailable
+        && let Some(reason) = item["reason"].as_str()
+    {
+        // Why the admin's side has none now, such as a sign-in it needs.
+        reason.to_owned()
     } else {
         detail
     };

@@ -145,12 +145,16 @@ you, managers' own turns, and every agent's approvals (format and timing:
 [protocol](protocol.md#command-mode)). The Master tells you what needs you; the other
 alerts of that device stay silent. Your words reach it with a marker line saying you
 hear the reply aloud and which agent you have open, so "tell it…" means that one
-([app protocol](app-protocol.md#command-mode)).
+([app protocol](app-protocol.md#command-mode)). Events still waiting for the feed's
+next prompt come below your words instead, so "what's new?" hears everything pending,
+and nothing twice.
 
 The default Master prompt asks it, for marked prompts and feed prompts, to reply in one
 or two plain sentences, what needs you first, agents by title, then one line per agent
 it names holding only that agent's chat link, which the command screen shows as a live
 row. It answers an agent's question only on your explicit words and never an approval.
+Asked what's new with nothing pending below your words, it checks `vendetta agent list`
+and says what is working.
 
 ## Running a Master
 
