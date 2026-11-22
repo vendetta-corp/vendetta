@@ -207,8 +207,9 @@ where the CLI runs the command with them; `--file` writes under the container's 
 directory, swept by its worker. The container never reaches the provider or vault; it
 holds only what was granted, for as long as the command runs.
 
-`src/people/machines/secrets.rs` is both ends; `src/people/secrets/seam.rs` holds the
-calls into the core until it serves them.
+`src/people/machines/secrets.rs` is both ends: the host names the agent from its own
+listing of the machine, never the machine's word; `src/people/secrets/seam.rs` holds the
+calls into the core.
 
 ## People
 
@@ -221,10 +222,12 @@ calls into the core until it serves them.
   drops theirs first.
 - A person's worker with no plugin for a scheme the admin shares uses the admin's provider
   over their link (`admin_secret_status/search/describe/reveal/save`): only the shared
-  vaults, never the admin's account name. The person's own worker keeps the policy,
+  vaults, never the admin's account name. Its `secret_status` lists it as plugin `admin`;
+  a local plugin for the scheme wins. The admin answers only from a provider it trusts
+  itself. The person's own worker keeps the policy,
   cards, grants, and audit: they approve their own agents, and the shared vaults are ones
   their agents see without a switch. Their Connections show the vaults shared with them.
-- The admin's worker audits each reveal and save with the person's name and their agent
+- The admin's worker audits each reveal and save with the person's name (`person`) and their agent
   as their worker described it, and passes the provider `Shared with NAME: REASON`. The
   admin's provider session never leaves the admin; a value crosses only in the answer.
 - Files: `src/people/secrets/` (`shares.rs`, `admin.rs`, `person.rs`).
