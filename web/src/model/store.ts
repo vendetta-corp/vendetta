@@ -34,6 +34,7 @@ import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
+import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { VadListener } from "./vadListener";
 import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
@@ -63,7 +64,8 @@ export type Route =
   | { kind: "settings"; section?: "connections" | "shortcuts" }
   | { kind: "people" }
   | { kind: "sharing" }
-  | { kind: "items"; plugin: string; page: string };
+  | { kind: "items"; plugin: string; page: string }
+  | { kind: "command" };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
 export function applyAccent(choice: string, custom: string) {
@@ -140,6 +142,7 @@ export function parseRoute(hash: string): Route {
     case "history":
     case "people":
     case "sharing":
+    case "command":
       return { kind: head };
     case "settings":
       return { kind: "settings" };
@@ -363,6 +366,8 @@ export class AppStore {
   /** The chat whose managers are being changed: its dialog outlives the row it opened from, which moves as they change. */
   editingManagers?: string;
   voiceMode?: VoiceMode;
+  /** Command mode: an open line to the Master on this device, since when, and the agent open beside it by chat and conversation hash. */
+  command?: { since: number; lookingAt?: { topic: string; hash: string } };
   readonly speaker = new Speaker();
   readonly blobs = new BlobCache();
   /** Streaming URLs for videos and audio files, one per blob, reused until near expiry. */
@@ -545,6 +550,8 @@ export class AppStore {
     window.addEventListener("hashchange", () => {
       if (this.voiceLink() || this.conversationLink()) return;
       this.route = parseRoute(location.hash);
+      if (this.route.kind === "command") this.enterCommand();
+      else if (this.command) this.leaveCommand();
       // A reference's reply is shown only by the chat it opened.
       if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
       this.sendPresence();
@@ -727,7 +734,9 @@ export class AppStore {
   }
 
   isViewing(topic?: string): boolean {
-    return this.foreground && this.route.kind === "topic" && this.route.topic === topic;
+    if (!this.foreground) return false;
+    if (this.route.kind === "command") return !!topic && (topic === this.masterTopic || topic === this.command?.lookingAt?.topic);
+    return this.route.kind === "topic" && this.route.topic === topic;
   }
 
   // MARK: Connection
@@ -890,6 +899,8 @@ export class AppStore {
       this.videoUploads.online();
       // Agents may have changed while away: each chat asks again for its commands.
       this.dropCommands();
+      // A dropped connection took this device out of command mode.
+      if (this.command) this.sendFrame(commandFrame(true, this.command.lookingAt?.hash));
       this.sendPresence();
       if (this.pageLink) void this.openPageLink(this.pageLink);
       this.openLinkedReference();
@@ -1123,6 +1134,7 @@ export class AppStore {
     }
     // Voice mode reads the chat as this frame left it.
     this.voiceMode?.update();
+    if (this.route.kind === "command" && !this.command) this.enterCommand();
     // Read here or anywhere, or answered: those notices are done.
     const clears = events.flatMap((e): webPush.Cleared[] => {
       const topic = typeof e.topic === "string" ? e.topic : null;
@@ -1827,6 +1839,7 @@ export class AppStore {
   sendPresence() {
     const frame: Record<string, unknown> = { type: "presence", foreground: this.foreground };
     if (this.route.kind === "topic") frame.topic = this.route.topic ?? null;
+    else if (this.route.kind === "command") frame.topic = this.command?.lookingAt?.topic ?? this.masterTopic ?? null;
     this.sendFrame(frame);
   }
 
@@ -2087,9 +2100,11 @@ export class AppStore {
     return typeof parts === "number" ? parts : undefined;
   }
 
-  startVoiceMode(topic?: string) {
+  startVoiceMode(topic?: string, options?: import("./speech").VoiceOptions) {
     // Without transcription nothing said reaches an agent.
     if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
+    // Talking to one agent ends the open line.
+    if (this.command && !options) this.leaveCommand(false);
     this.voiceMode?.end();
     const mode = new VoiceMode(
       topic,
@@ -2100,6 +2115,7 @@ export class AppStore {
       },
       this.speaker,
       new VadListener(),
+      options,
     );
     mode.onChange = () => this.changed();
     this.voiceMode = mode;
@@ -2111,6 +2127,62 @@ export class AppStore {
     this.voiceMode?.end();
     this.voiceMode = undefined;
     this.changed();
+  }
+
+  // MARK: Command mode
+
+  /** Opens the line to the Master: the Command screen, listening and reading what arrives. */
+  enterCommand() {
+    if (this.route.kind !== "command") return this.show({ kind: "command" });
+    if (this.command) return;
+    // Opened by its address: once the chats are known.
+    if (!this.state.epoch) return;
+    const master = this.masterTopic;
+    if (!master || !this.state.transcription) {
+      this.showToast(master ? "Command mode needs voice: Vendetta has no transcription set up." : "Command mode needs the Master running.", true);
+      return this.show(master ? { kind: "topic", topic: master } : { kind: "home" }, true);
+    }
+    this.command = { since: Date.now() };
+    this.sendFrame(commandFrame(true));
+    this.startVoiceMode(master, {
+      continuous: true,
+      earcon,
+      spoken: (message, text) => withoutAgentLines(markdownOf(message), text),
+    });
+    this.sendPresence();
+    this.changed();
+  }
+
+  /** Ends the line; `leave` goes from the Command screen to the Master's chat. */
+  leaveCommand(leave = true) {
+    if (!this.command) return;
+    this.command = undefined;
+    this.sendFrame(commandFrame(false));
+    this.voiceMode?.end();
+    this.voiceMode = undefined;
+    if (leave && this.route.kind === "command") {
+      const master = this.masterTopic;
+      this.show(master ? { kind: "topic", topic: master } : { kind: "home" });
+    }
+    this.changed();
+  }
+
+  /** The agent open beside the Master, or none: the Master is told whom "it" means. */
+  lookAt(target?: { topic: string; hash: string }) {
+    if (!this.command || this.command.lookingAt?.topic === target?.topic) return;
+    this.command = { ...this.command, lookingAt: target };
+    this.sendFrame(commandFrame(true, target?.hash));
+    this.sendPresence();
+    if (target) this.markRead(target.topic);
+    this.changed();
+  }
+
+  /** The chat a conversation hash names: the one a message's `refs` give, else one another reference gave. */
+  topicOfHash(hash: string, refs?: Ref[]): string | undefined {
+    const link = `vendetta://conversation/${hash}`;
+    const given = refTopic(refs, link);
+    if (given && this.state.topics[given]) return given;
+    return this.referencedTopic(hash);
   }
 
   /** Master's chat: the newest live Master topic. */

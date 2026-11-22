@@ -1,7 +1,7 @@
 // The home list: Master, projects and their agents, history, and search. Its rows
 // and dialogs are TopicRow, HistoryRow, NewAgentDialog, AddToManagerDialog, and PinsDialog.
 import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin/slots";
-import { AudioLines, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
+import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
@@ -687,9 +687,12 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
+  const voiceOn = useApp((s) => s.state.transcription);
+  const command = voiceOn ? [{ label: "Command", icon: <Headset size={20} />, jump: "command" as const, onClick: () => store.enterCommand() }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...command, ...nav, settings] : [
     chats,
+    ...command,
     ...nav,
     ...(personalHub
       ? [
@@ -892,8 +895,10 @@ export function Sidebar() {
           />
         )}
       </header>
-      {(!simple || nav.length > 0) && (
+      {(!simple || nav.length > 0 || voiceOn) && (
       <div className="sidebar__nav">
+        {/* An open line to the Master: talk, and hear what the agents did. */}
+        {voiceOn && <NavItem label="Command" jump="command" icon={<Headset size={15} />} current={route.kind === "command"} onClick={() => store.enterCommand()} />}
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
