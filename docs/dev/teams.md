@@ -43,6 +43,15 @@ These rules are the owner's: change them only when asked, and add new ones here.
   release, or deletion of it from that manager, and no owner prompt) brings that
   manager one reminder team update `[teams] remind_after` later (default 15m, `off`
   never), a newer event replacing it; kept in memory only.
+- A manager that is idle while any agent beneath it, at any depth, runs, asks, needs
+  approval, or starts is "Team working" (owner, 2026-11-22): the worker derives it once,
+  in `list_agents` (`team_working`, docs/protocol.md), and every surface that shows an
+  agent's status shows it as its own state: the Overview (in Working), the apps' chat lists
+  and headers, the chooser, Telegram and Discord topic names, Live Activities, and
+  notifications that word a state. Its own `state` stays `idle` for delivery, idle checks,
+  and turn ends. A manager is done only when it and its whole tree are idle.
+  Its mark is the team glyph in the running tone (iOS `person.3.fill`, the web and chooser
+  their team icon); Telegram and Discord topic names lead with `▷`.
 
 ## Validation
 
