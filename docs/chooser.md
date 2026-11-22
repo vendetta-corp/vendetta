@@ -93,6 +93,9 @@ no `↳`.
 - Tag agents, select another, and press **m**: the selected agent manages them too;
   they keep their other managers.
 - **M** takes the selected or tagged agents out of every team.
+- **Space** on a manager folds its team, as the apps do; the chooser remembers it. A
+  folded manager shows how many it hides (`▸3`) and the icon of an approval or
+  question among them.
 
 Managers are told who joined or left. A change stands even when its manager could
 not be told; the footer says why.
@@ -108,6 +111,7 @@ not be told; the footer says why.
 | Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
+| Ctrl+k | Jump to any agent, live or exited, or project by a few letters of its name or project. With nothing typed, the ones you last went to from this chooser come first, the one you are in second, so Ctrl+k Enter goes back; then the rest, most recently active first. An agent opens as Enter opens its row; a project is selected in the tree |
 | / | Search names, paths, commands, providers, states, ignoring case and accents as the apps do; in the projects view, the list you are in: the projects by name, or one project's agents. Enter keeps the filter and the selection where they are |
 | Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |
@@ -121,7 +125,7 @@ not be told; the footer says why.
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
-| +, = / - / Space | Expand all / collapse all / toggle branch |
+| +, = / - / Space | Expand all / collapse all / toggle branch; Space on a manager folds or unfolds its team |
 | O / r | Cycle sort / reverse |
 | t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |

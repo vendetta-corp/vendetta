@@ -120,6 +120,38 @@ fn row_of(app: &App, label: &str) -> usize {
 }
 
 #[test]
+fn space_on_a_manager_folds_its_team_and_shows_what_it_hides() {
+    let mut app = team_fixture();
+    app.panes[2].agents[0].state = State::Approval;
+    app.rebuild();
+    app.selected = row_of(&app, "Lead");
+    let lead = app.rows[app.selected].key.clone();
+    assert_eq!(app.row_team(app.selected).as_deref(), Some("k-200"));
+    // Members are not teams: Space there does what it did.
+    assert!(app.row_team(row_of(&app, "Fix A")).is_none());
+    app.selected = row_of(&app, "Lead");
+    app.toggle_team("k-200".into());
+    let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    // Folded, the members stay out of their own places too.
+    assert_eq!(labels, ["other", "project", "0: Lead *"]);
+    assert_eq!(app.rows[app.selected].key, lead);
+    let screen = rendered(&mut app, 120, 30);
+    let row = screen
+        .lines()
+        .find(|line| line.contains("Lead") && !line.contains("other"))
+        .unwrap_or_else(|| panic!("{screen}"))
+        .to_owned();
+    // How many it hides, and the approval among them.
+    assert!(
+        row.contains(&format!("{}2", app.icons.get(Icon::Collapsed))),
+        "{row}"
+    );
+    assert!(row.contains(app.icons.state(State::Approval)), "{row}");
+    app.toggle_team("k-200".into());
+    assert!(app.rows.iter().any(|row| row.label.contains("Fix A")));
+}
+
+#[test]
 fn members_nest_beneath_their_manager_and_leave_their_own_place() {
     let mut app = team_fixture();
     let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();

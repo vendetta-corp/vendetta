@@ -3,15 +3,16 @@ import { Keyboard, RotateCcw, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import * as chat from "../kit/chatState";
-import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, fuzzy, hint, jumpLabels, jumpLetter, label, match, navLetters, refusal, resolve, warning } from "../kit/keymap";
+import { ACTIONS, type ActionId, FIXED, JUMP_FIXED, JUMP_FIXED_NAMES, type JumpFixed, MAC, type Overrides, conflicts, fromEvent, hint, jumpLabels, jumpLetter, label, match, navLetters, refusal, resolve, warning } from "../kit/keymap";
 import { stateLabel, type Topic } from "../kit/models";
 import { groupTitle } from "../kit/sharing";
 import { arrange } from "../kit/support";
+import { type SwitcherEntry, chatVisit, projectVisit, rankSwitcher } from "../kit/switcher";
 import { above, foldTeams } from "../kit/teams";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { mediaOpen } from "../model/viewer";
-import { Button, ChatMark, Dialog, ProviderIcon, SectionLabel, StateDot, Switch, cx, providerName } from "./common";
+import { Button, ChatMark, Dialog, ProjectTile, ProviderIcon, SectionLabel, StateDot, Switch, cx, providerName } from "./common";
 import { isTextField, keyboardAtHand, mayFocusComposer } from "./viewport";
 
 // MARK: Actions
@@ -645,19 +646,18 @@ export function useJumpHint(key: string | undefined): string | undefined {
 
 // MARK: Switcher
 
-interface Choice {
-  topic: Topic;
-  title: string;
-  project?: string;
-  score: number;
-}
+/** A chat or a project the switcher lists. */
+type Choice = ({ kind: "chat"; topic: Topic } | { kind: "project"; agents: number }) & { key: string; title: string; project?: string; activity: number; exited: boolean };
 
-/** Jumps to any chat by its name, or its project's, from the keyboard. */
+/** Jumps to any chat or project by its name, or a chat's project's, from the keyboard; with nothing typed, the last visited first. */
 function Switcher({ onClose }: { onClose: () => void }) {
   const state = useApp((s) => s.state);
   const starting = useApp((s) => s.resuming);
   const history = useApp((s) => s.history);
   const simple = useApp((s) => s.simple);
+  const containers = useApp((s) => s.containers[""]);
+  const visits = useApp((s) => s.visits);
+  const route = useApp((s) => s.route);
   const hintsShown = useHintsShown();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -671,40 +671,45 @@ function Switcher({ onClose }: { onClose: () => void }) {
   }, []);
   const all = useMemo(() => {
     void starting;
-    const tree = chat.tree(store.view, "", true);
+    const view = store.view;
+    const tree = chat.withProjects(chat.tree(view, "", true), view, containers ?? []);
     const seen = new Set<string>();
-    const out: Omit<Choice, "score">[] = [];
+    const out: Choice[] = [];
     for (const topic of [...(tree.master ? [tree.master] : []), ...tree.sections.flatMap((s) => s.rows.map((r) => r.topic))]) {
       if (seen.has(topic.id)) continue;
       seen.add(topic.id);
       const group = topic.group ? state.groups[topic.group] : undefined;
-      out.push({ topic, title: chat.displayName(state, topic.id), project: group ? groupTitle(group) : undefined });
+      out.push({ kind: "chat", key: `chat:${topic.id}`, topic, title: chat.displayName(state, topic.id), project: group ? groupTitle(group) : undefined, activity: chat.activity(state, topic), exited: topic.state === "exited" });
+    }
+    const projects = new Set<string>();
+    for (const section of tree.sections) {
+      if (projects.has(section.title)) continue;
+      projects.add(section.title);
+      const ids = new Set(section.topics.map((t) => t.id));
+      const activity = Math.max(0, ...section.topics.map((t) => chat.activity(state, t)));
+      out.push({ kind: "project", key: `project:${section.id}`, title: section.title, agents: ids.size, activity, exited: false });
     }
     return out;
-  }, [state, starting]);
+  }, [state, starting, containers]);
   const providers = useMemo(() => new Map((history ?? []).map((e) => [e.topic, e.provider] as const)), [history]);
   const shown = useMemo(() => {
-    const q = query.trim();
-    const scored: Choice[] = [];
-    all.forEach((c) => {
-      // With nothing typed, the most recently active chat first.
-      if (!q) return scored.push({ ...c, score: chat.activity(state, c.topic) });
-      const byName = fuzzy(q, c.title);
-      const byProject = c.project ? fuzzy(q, `${c.project} ${c.title}`) : undefined;
-      const score = Math.max(byName ?? -Infinity, byProject === undefined ? -Infinity : byProject - 200);
-      // Exited agents rank below live ones that match as well.
-      if (score > -Infinity) scored.push({ ...c, score: score - (c.topic.state === "exited" ? 300 : 0) });
+    const shownTopic = route.kind === "topic" ? route.topic : undefined;
+    const shownProject = route.kind === "project" ? route.project : undefined;
+    const entries: SwitcherEntry[] = all.map((c) => {
+      const visit = c.kind === "chat" ? chatVisit(c.topic.id) : projectVisit(c.title);
+      const current = c.kind === "chat" ? !!shownTopic && c.topic.id === shownTopic : c.title === shownProject;
+      return { title: c.title, project: c.project, activity: c.activity, exited: c.exited, isProject: c.kind === "project", visited: visits[visit], current };
     });
-    // Equal matches go most recently active first.
-    return scored.sort((a, b) => b.score - a.score || chat.activity(state, b.topic) - chat.activity(state, a.topic)).slice(0, 60);
-  }, [all, query, state]);
+    return rankSwitcher(entries, query, 60).map((i) => all[i]);
+  }, [all, query, visits, route]);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
   }, [active]);
-  const open = (id: string) => {
+  const open = (pick: Choice) => {
     onClose();
-    store.show({ kind: "topic", topic: id });
+    if (pick.kind === "project") return store.show({ kind: "project", project: pick.title });
+    store.show({ kind: "topic", topic: pick.topic.id });
     focusComposerSoon(true);
   };
   const optionId = (i: number) => `switcher-option-${i}`;
@@ -734,27 +739,38 @@ function Switcher({ onClose }: { onClose: () => void }) {
             } else if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();
               const pick = shown[active];
-              if (pick) open(pick.topic.id);
+              if (pick) open(pick);
             }
           }}
         />
       </span>
-      <div className="switcher__list" role="listbox" id="switcher-list" aria-label="Chats" ref={list}>
-        {!shown.length && <p className="muted switcher__none">{all.length ? "No chat matches." : "No chats yet."}</p>}
+      <div className="switcher__list" role="listbox" id="switcher-list" aria-label="Chats and projects" ref={list}>
+        {!shown.length && <p className="muted switcher__none">{all.length ? "Nothing matches." : "No chats yet."}</p>}
         {shown.map((c, i) => {
+          const common = {
+            id: optionId(i),
+            "data-index": i,
+            role: "option",
+            "aria-selected": i === active,
+            onMouseMove: () => i !== active && setActive(i),
+            onClick: () => open(c),
+          } as const;
+          if (c.kind === "project") {
+            return (
+              <div key={c.key} {...common} className={cx("switcher__option", "is-project", i === active && "is-active")}>
+                <ProjectTile project={c.title} />
+                <span className="switcher__text">
+                  <span className="switcher__title">{c.title}</span>
+                  <span className="switcher__where small muted">Project</span>
+                </span>
+                <span className="switcher__state small">{c.agents === 1 ? "1 agent" : `${c.agents} agents`}</span>
+              </div>
+            );
+          }
           const provider = providers.get(c.topic.id);
           const state = c.topic.state;
           return (
-            <div
-              key={c.topic.id}
-              id={optionId(i)}
-              data-index={i}
-              role="option"
-              aria-selected={i === active}
-              className={cx("switcher__option", i === active && "is-active", state === "exited" && "is-exited")}
-              onMouseMove={() => i !== active && setActive(i)}
-              onClick={() => open(c.topic.id)}
-            >
+            <div key={c.key} {...common} className={cx("switcher__option", i === active && "is-active", state === "exited" && "is-exited")}>
               <ChatMark state={state} master={c.topic.master} avatar={c.topic.avatar} />
               <span className="switcher__text">
                 <span className="switcher__title">{c.title}</span>

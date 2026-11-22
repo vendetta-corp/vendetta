@@ -1384,3 +1384,42 @@ pub fn photo_edit_colors() -> Vec<String> {
 pub fn photo_edit_widths() -> Vec<f64> {
     crate::photo_edit::WIDTHS.to_vec()
 }
+
+/// The jump dialog's order, as `switcher::rank` gives it: `projects[i]` is
+/// entry i's project, empty for none; `flags[i]` bit 0 marks it exited, bit 1
+/// a project, bit 2 the one shown now; `visited[i]` when this device last
+/// showed it, negative for never.
+#[wasm_bindgen(js_name = switcherRank)]
+pub fn switcher_rank(
+    titles: Vec<String>,
+    projects: Vec<String>,
+    activity: Vec<f64>,
+    visited: Vec<f64>,
+    flags: Vec<u8>,
+    query: &str,
+    limit: usize,
+) -> Vec<u32> {
+    let choices: Vec<crate::switcher::Choice> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let flag = flags.get(i).copied().unwrap_or_default();
+            crate::switcher::Choice {
+                title,
+                project: projects
+                    .get(i)
+                    .map(String::as_str)
+                    .filter(|p| !p.is_empty()),
+                activity: activity.get(i).copied().unwrap_or_default() as i64,
+                exited: flag & 1 != 0,
+                is_project: flag & 2 != 0,
+                current: flag & 4 != 0,
+                visited: visited.get(i).filter(|at| **at >= 0.0).map(|at| *at as i64),
+            }
+        })
+        .collect();
+    crate::switcher::rank(&choices, query, limit)
+        .into_iter()
+        .map(|i| i as u32)
+        .collect()
+}

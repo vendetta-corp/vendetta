@@ -162,8 +162,9 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
 function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; summary?: ProjectSummary; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   const simple = useApp((s) => s.simple);
+  const current = useApp((s) => s.route.kind === "project" && s.route.project === section.title);
   return (
-    <div className={cx("project", simple && "is-simple")} onContextMenu={menu.fromContext}>
+    <div className={cx("project", simple && "is-simple", current && "is-current")} data-project={section.title} onContextMenu={menu.fromContext}>
       <button
         type="button"
         className="icon-button project__fold"
@@ -173,7 +174,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
       >
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
       </button>
-      <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
+      <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents" aria-current={current ? "page" : undefined}>
         <ProjectBar project={section.title} />
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
@@ -295,7 +296,8 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
       {tree.sections.map((section) => {
         const hidden = !query && s.collapsedProjects.includes(section.title);
         const { shown, hidden: more_ } = chat.simpleChats(state, section);
-        const all = more.has(section.id) || query;
+        // The chat on screen is always listed.
+        const all = more.has(section.id) || query || (!!selected && more_.some((t) => t.id === selected));
         const listed = all ? [...shown, ...more_].sort((a, b) => chat.activity(state, b) - chat.activity(state, a)) : shown;
         return (
           <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
@@ -363,7 +365,11 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const shownRows = useMemo(() => new Map(tree.sections.map((section) => [section.id, foldTeams(section.rows, filtering ? [] : s.foldedTeams)])), [tree, filtering, s.foldedTeams]);
   const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
   const expanded = (section: chat.TreeSection) => s.expandedProjects.includes(section.title);
-  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 || expanded(section) ? rowsOf(section).length : s.projectLimit);
+  const limitOf = (section: chat.TreeSection) => {
+    if (searching || s.projectLimit <= 0 || expanded(section)) return rowsOf(section).length;
+    // The chat on screen is always listed, past the limit too.
+    return Math.max(s.projectLimit, rowsOf(section).findIndex((row) => row.topic.id === selected) + 1);
+  };
   /** The agents' rows as listed, for choosing a range of them. */
   const order = useRef<string[]>([]);
   order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : rowsOf(section).slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
@@ -773,6 +779,47 @@ export function Sidebar() {
   const list = useRef<HTMLDivElement>(null);
   // Chats and projects that change places glide there, as on iOS.
   useFlip(list);
+  // The list shows where the app is: the chat on screen unfolded and scrolled to, its project
+  // entered in the projects layout; back home on a phone, the chat it came from in view.
+  const shownTopic = route.kind === "topic" ? route.topic : undefined;
+  const shownProject = route.kind === "project" ? route.project : undefined;
+  /** The shown chat's project: "" for none, undefined while the chat is not known yet. */
+  const placeOf = useApp((s) => {
+    const topic = shownTopic ? s.state.topics[shownTopic] : undefined;
+    if (!topic) return undefined;
+    const group = topic.group ? s.state.groups[topic.group] : undefined;
+    return group && !topic.master ? groupTitle(group) : "";
+  });
+  const lastShown = useRef<string>(undefined);
+  useEffect(() => {
+    if (shownTopic && placeOf === undefined) return;
+    if (shownTopic) {
+      lastShown.current = shownTopic;
+      store.reveal(shownTopic);
+    } else if (shownProject) store.revealProject(shownProject);
+    const project = shownTopic ? placeOf : shownProject;
+    if (!simple && layout === "projects" && project && project !== entered) setEntered(project);
+    const chatId = shownTopic ?? (route.kind === "home" ? lastShown.current : undefined);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const box = list.current;
+        // A phone's list is hidden while a chat is open.
+        if (!box || !box.getClientRects().length) return;
+        const target = shownProject
+          ? box.querySelector(`.project[data-project="${CSS.escape(shownProject)}"]`)
+          : chatId
+            ? (box.querySelector(".row.is-selected") ?? box.querySelector(`.row[data-flip="${CSS.escape(chatId)}"], .row[data-flip$="/${CSS.escape(chatId)}"]`))
+            : null;
+        if (!target) return;
+        const outer = box.getBoundingClientRect();
+        const inner = target.getBoundingClientRect();
+        if (inner.top < outer.top) box.scrollTop += inner.top - outer.top - 8;
+        else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom + 8;
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownTopic, shownProject, placeOf, layout, tab, route.kind, simple]);
   const more = useMenu();
   const online = link.kind === "online";
   useEffect(() => {

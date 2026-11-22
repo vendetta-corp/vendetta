@@ -356,3 +356,13 @@ fn terminal_shift_encodings_match_without_ignoring_other_modifiers() {
         None
     );
 }
+
+#[test]
+fn ctrl_k_opens_the_switcher_unless_bound_elsewhere() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+    assert_eq!(Keys::default().action(ctrl_k), Some(Action::Switcher));
+    let keys: Keys = toml::from_str("keep = ['Ctrl+k']").unwrap();
+    assert_eq!(keys.action(ctrl_k), Some(Action::Keep));
+    assert_eq!(keys.label(Action::Switcher), "");
+}

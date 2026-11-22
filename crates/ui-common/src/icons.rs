@@ -128,6 +128,20 @@ const GLYPHS: [(&str, &str); 38] = [
     ("\u{f06a9}", "Agent"), // nf-md-robot
 ];
 
+/// The code point ranges local Nerd Fonts cover, from fontconfig.
+pub fn nerd_fonts() -> Vec<(u32, u32)> {
+    // Request only these properties so fontconfig deduplicates faces with
+    // identical family/coverage. Keep the inventory per-glyph: matching a
+    // combined charset would exclude fonts covering only some icons.
+    Command::new("fc-list")
+        .args([":", "family", "charset", "-f", "%{family}\t%{charset}\n"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| nerd_font_coverage(&String::from_utf8_lossy(&output.stdout)).0)
+        .unwrap_or_default()
+}
+
 /// The colour of the generic agent icon.
 const AGENT_COLOR: Rgb = Rgb(127, 132, 156);
 
@@ -155,22 +169,28 @@ impl Coverage {
 
 impl IconSet {
     pub fn detect(mode: Icons) -> Self {
-        // Request only these properties so fontconfig deduplicates faces with
-        // identical family/coverage. Keep the inventory per-glyph: matching a
-        // combined charset would exclude fonts covering only some icons.
         // Explicit modes never query local fonts.
         let coverage = if matches!(mode, Icons::Auto) {
-            Command::new("fc-list")
-                .args([":", "family", "charset", "-f", "%{family}\t%{charset}\n"])
-                .output()
-                .ok()
-                .filter(|output| output.status.success())
-                .map(|output| nerd_font_coverage(&String::from_utf8_lossy(&output.stdout)))
-                .unwrap_or_default()
+            Coverage(nerd_fonts())
         } else {
             Coverage::default()
         };
         Self::resolve(mode, coverage)
+    }
+
+    /// The set for `mode` with the Nerd Font coverage read before, as
+    /// [`IconSet::ranges`] gave it, where asking fontconfig again would be slow.
+    pub fn with_ranges(mode: Icons, ranges: Vec<(u32, u32)>) -> Self {
+        Self::resolve(mode, Coverage(ranges))
+    }
+
+    /// The code point ranges local Nerd Fonts cover, as detected.
+    pub fn ranges(&self) -> &[(u32, u32)] {
+        &self.coverage.0
+    }
+
+    pub fn mode(&self) -> Icons {
+        self.mode
     }
 
     fn resolve(mode: Icons, coverage: Coverage) -> Self {

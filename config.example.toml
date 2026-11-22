@@ -606,6 +606,7 @@ collapse_all = ["-"]
 toggle_branch = ["Space"]
 search = ["/"]
 jump = ["f"]
+switcher = ["Ctrl+k"]
 help = ["?"]
 preview = ["v"]
 preview_enter = ["Shift+Enter"] # toggle terminal focus in/out

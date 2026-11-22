@@ -50,7 +50,7 @@ Press <kbd>?</kbd> outside a text box to see every shortcut. **Change shortcuts*
 | Key | Does |
 | --- | --- |
 | :kbd[Alt+G] | Jump mode: a key on everything |
-| :kbd[Ctrl+K] | Jump to a chat by a few letters of its name or project |
+| :kbd[Ctrl+K] | Jump to a chat or project by a few letters of its name; with nothing typed, the last opened first |
 | :kbd[Ctrl+Shift+K] | Search chats |
 | :kbd[Alt+↓] / :kbd[Alt+↑] | Next chat / previous chat |
 | :kbd[Alt+I] | Go to the message box |

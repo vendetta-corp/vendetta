@@ -41,7 +41,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/harness-opencode` | `plugins/harness-opencode/AGENTS.md` |
 | `plugins/harness-codex` | `plugins/harness-codex/AGENTS.md` |
 | `plugins/harness-omp` | `plugins/harness-omp/AGENTS.md` |
-| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
+| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
 | teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
