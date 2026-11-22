@@ -498,15 +498,6 @@ struct Menu {
 /// The items for an agent in overview `state`: each with its label and
 /// whether it can act. Interrupt only while it runs, as in the apps; an
 /// ended agent is restored or deleted from the history.
-/// A node field's strings; none when it is missing.
-fn strings_of(value: Option<&Value>) -> impl Iterator<Item = &str> {
-    value
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-}
-
 pub(crate) fn menu_items(state: &str) -> Vec<(Action, &'static str, bool)> {
     let ended = state == "exited";
     MENU.iter()
@@ -2983,9 +2974,7 @@ impl Screen {
         }
         if let Some(view) = &self.view
             && let Some(focus) = &view.focus
-            && strings_of(view.node(focus).map(|node| &node["team"]))
-                .next()
-                .is_some()
+            && view.tree_shown(focus)
         {
             hints.push((
                 Action::ToggleBranch,

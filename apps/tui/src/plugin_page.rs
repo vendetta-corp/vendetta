@@ -596,6 +596,17 @@ impl View {
             .collect()
     }
 
+    /// Whether an agent card shows a team disclosure: a member of its tree
+    /// passes the filter.
+    pub(crate) fn has_tree(&self, key: &str, look: &Look) -> bool {
+        self.tree_shown(key) && !self.team(key, look).is_empty()
+    }
+
+    /// Whether the filter lets a member of `key`'s tree show.
+    pub(crate) fn tree_shown(&self, key: &str) -> bool {
+        self.visible.trees.get(key).is_some_and(|tree| tree.shown)
+    }
+
     /// Opens or closes the focused card's tree; false when it has no team
     /// to show.
     pub(crate) fn toggle_tree(&mut self, look: &Look) -> bool {
@@ -605,7 +616,7 @@ impl View {
         if self.open_trees.remove(&focus) {
             return true;
         }
-        if self.team(&focus, look).is_empty() {
+        if !self.has_tree(&focus, look) {
             return false;
         }
         self.open_trees.insert(focus);
@@ -1555,7 +1566,7 @@ impl View {
         }
         let detail = u16::from(!detail_of(agent).is_empty());
         let answers = u16::from(self.focused(key) && look.answers.is_some());
-        let team = u16::from(!self.team(key, look).is_empty());
+        let team = u16::from(self.has_tree(key, look));
         // Its title, its project and provider, what it does, its team, and a gap.
         2 + detail + answers + team + 1
     }
@@ -1641,9 +1652,8 @@ impl View {
             ));
         }
         if !look.asks.contains_key(text(&agent["conversation_key"])) {
-            let team = self.team(key, look);
-            if !team.is_empty() {
-                lines.push(self.disclosure(key, &team, look));
+            if self.has_tree(key, look) {
+                lines.push(self.disclosure(key, look));
             }
         }
         if focused
@@ -1679,20 +1689,13 @@ impl View {
         self.drawn.borrow_mut().push((key.to_owned(), card));
     }
 
-    /// A card's team disclosure: open or closed, how many members show, and
-    /// how many of them work.
-    fn disclosure(&self, key: &str, team: &[String], look: &Look) -> Line<'static> {
+    /// A card's team disclosure: open or closed, how many members its tree
+    /// has at any depth, and how many of them work, as the kit counts them.
+    fn disclosure(&self, key: &str, look: &Look) -> Line<'static> {
         let open = self.open_trees.contains(key);
-        let working = team
-            .iter()
-            .filter(|member| {
-                matches!(
-                    state(text(&self.page.nodes[*member]["agent"]["state"])),
-                    Some(Shown::Running | Shown::TeamWorking)
-                )
-            })
-            .count();
-        let members = match team.len() {
+        let tree = self.visible.trees.get(key).copied().unwrap_or_default();
+        let working = tree.working;
+        let members = match tree.members {
             1 => "1 member".to_owned(),
             count => format!("{count} members"),
         };
