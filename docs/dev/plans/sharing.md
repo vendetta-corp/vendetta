@@ -276,7 +276,9 @@ ITEM, one resolved entry:
 - `state`: `ok`, `own` (their machine has its own of that name, which wins; `detail` says
   where), `unavailable` (the admin's side has none now: no Claude proxy report, a server
   that would not start, a locked provider), or `gone`.
-- `restart`: Claude's running machines that take it at their next recreate.
+- `restart`: Claude's running machines that take it at their next recreate. Known gap: what
+  each machine was given at create is kept in memory, so after the admin's worker restarts
+  `restart` stays empty until that machine asks `proxy_target` again.
 
 `projects`: each of the admin's container projects' resolved list. `everyone.line` and
 `me.line` ("3 projects · 1 shared with Ana") follow the same rules. `me.projects`: every project of the admin's,
