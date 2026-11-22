@@ -271,7 +271,7 @@ impl Plugin for Claude {
         composer::holds_text(screen)
     }
 
-    fn models(&self, environment: &[String]) -> Vec<String> {
+    fn models(&self, environment: &[String]) -> Vec<vendetta_harness::wire::OfferedModel> {
         vendetta_harness::config_folder(environment, "CLAUDE_CONFIG_DIR", ".claude")
             .map(|config| models::offered(&config))
             .unwrap_or_default()

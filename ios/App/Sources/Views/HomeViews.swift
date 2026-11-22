@@ -752,7 +752,7 @@ struct NewAgentSheet: View {
 
     /// Asks for a model the provider does not suggest, starting from one typed before.
     private func typeModel(_ current: String?, of choices: LaunchChoices, team: Bool) {
-        typedModel = current.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+        typedModel = current.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
         typingTeam = team
         typingModel = true
     }
@@ -1036,11 +1036,11 @@ struct ModelChoice: View {
 
     var body: some View {
         let unset = LaunchPick.defaultLabel(fallback)
-        LaunchChoice(title: title, value: model ?? unset, id: id) {
+        LaunchChoice(title: title, value: model.map(choices.name) ?? unset, id: id) {
             Picker(title, selection: $model) {
                 Text(unset).tag(String?.none)
-                ForEach(choices.models, id: \.self) { Text($0).tag(Optional($0)) }
-                if let typed = model, !choices.models.contains(typed) {
+                ForEach(choices.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                if let typed = model, !choices.suggests(typed) {
                     Text(typed).tag(Optional(typed))
                 }
             }
@@ -1151,7 +1151,7 @@ struct TeamChoicesSheet: View {
                     title: "Model", id: "team-model-\(name)", choices: choices, fallback: choices.team.model,
                     model: Binding { editor.shown(name).model } set: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
                 ) {
-                    typedModel = shown.model.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+                    typedModel = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
                     typingFor = name
                     typingModel = true
                 }

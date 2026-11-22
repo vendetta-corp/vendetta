@@ -617,7 +617,17 @@ export const LAUNCH_OPTIONS = {
   default_provider: "claude",
   ephemeral_after_ms: 30 * 60 * 1000,
   providers: [
-    { provider: "claude", models: ["opus", "sonnet", "haiku"], team: { model: "sonnet", effort: "high" } },
+    {
+      provider: "claude",
+      models: [
+        { id: "claude-opus-5-5", name: "Opus 5.5" },
+        { id: "claude-fable-5-2", name: "Fable 5.2" },
+        { id: "claude-sonnet-5-5", name: "Sonnet 5.5" },
+        { id: "claude-haiku-5-5", name: "Haiku 5.5" },
+        { id: "claude-fable-5-2[1m]", name: "Fable 5.2 (1M context)" },
+      ],
+      team: { model: "sonnet", effort: "high" },
+    },
     { provider: "codex", models: [], team: {} },
     { provider: "omp", models: [], team: {} },
     { provider: "opencode", models: [], team: {} },

@@ -99,7 +99,7 @@ pub trait Harness: Send + Sync {
         unsupported("live_commands")
     }
     /// What its own model picker offers, given a launch's environment.
-    fn models(&self, _environment: &[String]) -> Result<Vec<String>> {
+    fn models(&self, _environment: &[String]) -> Result<Vec<crate::wire::OfferedModel>> {
         unsupported("models")
     }
     fn check_profile(&self, _profile: &Profile) -> Result<()> {

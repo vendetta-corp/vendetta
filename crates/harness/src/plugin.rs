@@ -229,7 +229,7 @@ pub trait Plugin: Send + Sync {
     }
 
     /// What its own model picker offers, given a launch's environment assignments.
-    fn models(&self, _environment: &[String]) -> Vec<String> {
+    fn models(&self, _environment: &[String]) -> Vec<crate::wire::OfferedModel> {
         Vec::new()
     }
 

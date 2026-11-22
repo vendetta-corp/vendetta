@@ -4,7 +4,7 @@
 import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelName, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { withDraft } from "../kit/forward";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
@@ -166,7 +166,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     onSelect: () => changeProvider(p),
   }));
   const providerLabel = chosenProvider ? providerName(chosenProvider) : options?.default_provider ? providerName(options.default_provider) : "Default";
-  const modelLabel = choice.model || "Default model";
+  const modelLabel = choice.model ? modelName(choices, choice.model) : "Default model";
   const effortLabel = choice.effort || "default effort";
 
   return (
@@ -277,7 +277,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
               </button>
               {choices && (
                 <button type="button" className={cx("q-chip new-chat__chip", !!problem && "is-wrong")} onClick={() => setChoosing(true)} aria-label={`Model and effort: ${modelLabel}, ${effortLabel}`}>
-                  <span className="mono">{modelLabel}</span> · {effortLabel} <ChevronDown size={12} aria-hidden />
+                  <span className={cx(modelLabel === choice.model && "mono")}>{modelLabel}</span> · {effortLabel} <ChevronDown size={12} aria-hidden />
                 </button>
               )}
               <button type="button" className="q-chip new-chat__chip" onClick={kindMenu.fromButton} aria-label={`Type: ${managing ? "Manager" : "Agent"}`} aria-haspopup="menu">
