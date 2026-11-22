@@ -273,10 +273,7 @@ impl Router {
         let requests = self.deletions()?;
         // Requests that only wait for an exit or exit proof resume on events.
         let mut settled = true;
-        self.local_deletions = requests
-            .iter()
-            .map(|request| request.conversation_key.clone())
-            .collect();
+        self.local_deletions = withheld(&requests);
         for mut request in requests {
             if !matches!(
                 request.state,
@@ -650,4 +647,15 @@ impl Router {
         self.state.update = None;
         self.save()
     }
+}
+
+/// The conversations no chat may be made for: each with a deletion still under
+/// way. A finished deletion whose process is gone withholds nothing, so the
+/// conversation resumed later gets a new chat; its deleted topic stays deleted.
+pub(super) fn withheld(requests: &[Deletion]) -> std::collections::HashSet<String> {
+    requests
+        .iter()
+        .filter(|request| !(request.state == DeletionState::Deleted && request.process_exited))
+        .map(|request| request.conversation_key.clone())
+        .collect()
 }
