@@ -136,9 +136,16 @@ fn space_on_a_manager_folds_its_team_and_shows_what_it_hides() {
     assert_eq!(labels, ["other", "project", "0: Lead *"]);
     assert_eq!(app.rows[app.selected].key, lead);
     let screen = rendered(&mut app, 120, 30);
-    let row = screen.lines().find(|line| line.contains("Lead") && !line.contains("other")).unwrap_or_else(|| panic!("{screen}")).to_owned();
+    let row = screen
+        .lines()
+        .find(|line| line.contains("Lead") && !line.contains("other"))
+        .unwrap_or_else(|| panic!("{screen}"))
+        .to_owned();
     // How many it hides, and the approval among them.
-    assert!(row.contains(&format!("{}2", app.icons.get(Icon::Collapsed))), "{row}");
+    assert!(
+        row.contains(&format!("{}2", app.icons.get(Icon::Collapsed))),
+        "{row}"
+    );
     assert!(row.contains(app.icons.state(State::Approval)), "{row}");
     app.toggle_team("k-200".into());
     assert!(app.rows.iter().any(|row| row.label.contains("Fix A")));
