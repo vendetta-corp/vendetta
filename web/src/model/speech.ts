@@ -1,7 +1,8 @@
 // Reading responses aloud, and hands-free voice mode.
-import { type AgentState, type Message, said } from "../kit/models";
+import * as chat from "../kit/chatState";
+import { type Message, said } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
-import { narrationCache } from "./storage";
+import { narrationCache, readLocal } from "./storage";
 
 /** A narration's piece: its own recording, played after the one before. */
 interface Piece {
@@ -349,48 +350,141 @@ export class Speaker {
 export type VoicePhase = "listening" | "sending" | "waiting" | "speaking" | "paused" | "needsScreen";
 
 export interface VoiceHost {
-  sendVoice(topic: string | undefined, note: VoiceNote): void;
-  agentState(topic: string | undefined): AgentState | undefined;
-  /** What a message reads aloud. */
-  spokenText(message: Message): string;
+  /** Sends the note; its client ID, or undefined when it could not go. */
+  sendVoice(topic: string | undefined, note: VoiceNote): string | undefined;
+  /** The chat as the latest frame left it. */
+  state(): chat.ChatState;
   toast(text: string, error?: boolean): void;
 }
+
+/** What voice mode reads aloud through: the page's Speaker. */
+export type VoiceSpeaker = Pick<Speaker, "speak" | "speakText" | "stop" | "onFinish">;
+
+/** What voice mode listens with: it hears when the owner starts speaking and stops, and hands over what they said. */
+export interface VoiceInput {
+  /** 0 to 1, for the orb. */
+  readonly level: number;
+  /** Seconds recorded this turn. */
+  readonly elapsed: number;
+  /** Speech began in this turn. */
+  onHeard?: () => void;
+  /** The owner stopped speaking, or the turn reached its longest. */
+  onEnded?: () => void;
+  onChange?: () => void;
+  /** Starts a turn; false when the microphone is unavailable. */
+  start(): Promise<boolean>;
+  /** The turn so far as a note, or undefined when nothing was said. */
+  finish(): Promise<VoiceNote | undefined>;
+  /** Drops the turn. */
+  cancel(): void;
+  /** Voice mode ended: the microphone goes. */
+  close(): void;
+  /** While a reply is read, listens for the owner speaking over it. */
+  monitor?(on: boolean): void;
+  /** The owner spoke over the reader: their turn has begun. */
+  onBargeIn?: () => void;
+}
+
+/**
+ * Which of the agent's messages answer the owner's last voice note, read
+ * from the chat as it is after each frame: the order in which the note's
+ * echo, the agent's state, its progress, and its reply arrive does not
+ * matter, nor do edits of a reply or a history refresh bringing it again.
+ */
+export class VoiceTurn {
+  /** The note's client ID; undefined before the first. */
+  note?: string;
+  /** The agent ran since the note was sent, so its going quiet means done. */
+  sawRunning = false;
+  private handled = new Set<string>();
+  private refusalSaid = false;
+
+  sent(clientId: string) {
+    this.note = clientId;
+    this.sawRunning = false;
+    this.handled.clear();
+    this.refusalSaid = false;
+  }
+
+  /** The note as the chat holds it: the local copy, then the server's. */
+  noteMessage(state: chat.ChatState, topic: string | undefined): Message | undefined {
+    if (!this.note) return undefined;
+    const list = state.messages[chat.key(topic)] ?? [];
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].clientId === this.note && list[i].from === "owner") return list[i];
+    return undefined;
+  }
+
+  /** True once, when Vendetta refused or failed the note. */
+  refused(state: chat.ChatState, topic: string | undefined): boolean {
+    const note = this.noteMessage(state, topic);
+    if (this.refusalSaid || !note || (note.delivery !== "rejected" && note.delivery !== "failed")) return false;
+    this.refusalSaid = true;
+    return true;
+  }
+
+  /** The agent's replies to the note not yet taken, oldest first: final replies with something to read, and questions. Each is taken once. */
+  replies(state: chat.ChatState, topic: string | undefined): Message[] {
+    const note = this.noteMessage(state, topic);
+    if (!note) return [];
+    const list = state.messages[chat.key(topic)] ?? [];
+    const index = list.findIndex((m) => m.id === note.id);
+    const due: Message[] = [];
+    for (const message of list.slice(index + 1)) {
+      if (message.from !== "agent" || this.handled.has(message.id)) continue;
+      // A transcript copy older than the note answers something else.
+      if (message.history && message.ts < note.ts) continue;
+      if (message.format === "progress" || message.format === "progress_card" || message.format === "progress_update") continue;
+      // A reply with nothing to read yet may be filled by an edit: looked at again then.
+      if (message.format !== "question" && !chat.spokenText(state, message)) continue;
+      this.handled.add(message.id);
+      due.push(message);
+    }
+    return due;
+  }
+}
+
+type Reading = { kind: "reply"; message: Message } | { kind: "notice"; id: string; text: string };
 
 /**
  * Hands-free conversation with one agent: listen, send what was said as a voice
  * note, then read the agent's reply aloud and listen again.
  */
 export class VoiceMode {
-  /** Speech and pauses are judged against the room's own level, learned while nobody speaks. */
-  static readonly speechMargin = 0.2;
-  static readonly silenceMargin = 0.1;
   static readonly longestTurn = 90;
-  static readonly endSilence = 1.4;
-  static readonly idleRestart = 60;
+  static readonly refusedNotice = "That voice note didn't go through.";
 
   phase: VoicePhase = "listening";
   heard = false;
-  readonly recorder = new Recorder();
+  /** Speaking over a reply stops it and takes the turn: `vendetta.voiceBargeIn`, off unless set, as only headphones or a page's own echo cancellation keep the reader from interrupting itself. */
+  bargeIn = readLocal<boolean>("voiceBargeIn", false) === true;
+  readonly turn = new VoiceTurn();
+  /** Every message read aloud, in order, for tests. */
+  readonly read: string[] = [];
   onChange?: () => void;
 
-  private timer?: ReturnType<typeof setInterval>;
-  private loudSince?: number;
-  private quietSince?: number;
-  private listeningSince = 0;
+  private queue: Reading[] = [];
   private ended = false;
-  private heardSince = 0;
-  private floor?: number;
-  private sawRunning = false;
+  /** Bumped by each new turn, so a start that finishes late is dropped. */
+  private listening = 0;
 
   constructor(
     readonly topic: string | undefined,
     private host: VoiceHost,
-    private speaker: Speaker,
+    private speaker: VoiceSpeaker,
+    readonly input: VoiceInput = new LevelListener(),
   ) {
-    this.recorder.onChange = () => this.onChange?.();
+    this.input.onChange = () => this.onChange?.();
+    this.input.onHeard = () => this.speechBegan();
+    this.input.onEnded = () => this.send();
+    this.input.onBargeIn = () => this.bargedIn();
+  }
+
+  get level(): number {
+    return this.input.level;
   }
 
   private set(phase: VoicePhase) {
+    if (this.phase === "speaking" && phase !== "speaking") this.input.monitor?.(false);
     this.phase = phase;
     this.onChange?.();
   }
@@ -402,114 +496,236 @@ export class VoiceMode {
 
   end() {
     this.ended = true;
-    clearInterval(this.timer);
-    this.recorder.finish(true);
+    this.listening++;
+    this.input.onHeard = this.input.onEnded = undefined;
+    this.input.close();
     this.speaker.onFinish = undefined;
     this.speaker.stop();
   }
 
   private listen() {
     this.heard = false;
-    this.loudSince = undefined;
-    this.quietSince = undefined;
-    this.floor = undefined;
-    this.listeningSince = performance.now();
     this.set("listening");
-    this.recorder.start().then((ok) => {
-      if (!ok) {
-        this.set("paused");
-        this.host.toast("Allow the microphone to talk to agents.", true);
-        return;
-      }
-      clearInterval(this.timer);
-      this.timer = setInterval(() => this.watch(), 100);
+    const attempt = ++this.listening;
+    void this.input.start().then((ok) => {
+      if (ok || attempt !== this.listening || this.phase !== "listening") return;
+      this.set("paused");
+      this.host.toast("Allow the microphone to talk to agents.", true);
     });
   }
 
-  /** Speech starts when the level stays up; it ends after a quiet stretch. */
-  private watch() {
-    if (this.phase !== "listening" || !this.recorder.active) return;
-    const now = performance.now();
-    const level = this.recorder.level;
-    if (this.floor === undefined) {
-      this.floor = level;
+  private speechBegan() {
+    if (this.phase !== "listening") return;
+    this.heard = true;
+    this.onChange?.();
+  }
+
+  /** Sends what was said so far without waiting for a pause. */
+  sendNow() {
+    if (this.phase !== "listening" || this.input.elapsed < Recorder.minDuration) return;
+    this.send();
+  }
+
+  private send() {
+    if (this.phase !== "listening") return;
+    this.set("sending");
+    void this.input.finish().then((note) => {
+      // What was said is sent even if voice mode ended while the recording closed.
+      const clientId = note ? this.host.sendVoice(this.topic, note) : undefined;
+      if (this.ended) return;
+      if (!clientId) return this.listen();
+      this.turn.sent(clientId);
+      this.queue = [];
+      this.set("waiting");
+      this.update();
+    });
+  }
+
+  /** Called after every frame: reads the agent's new replies to the last note, says when it was refused, and listens again once the agent is done. */
+  update() {
+    if (this.ended) return;
+    const state = this.host.state();
+    const agent = this.topic ? state.topics[this.topic]?.state : undefined;
+    if (agent === "running") this.turn.sawRunning = true;
+    if (agent === "approval" && this.phase !== "needsScreen") return this.takeScreen("voice-approval", "The agent needs your approval in its terminal.");
+    // Answered on screen: the agent works on.
+    if (this.phase === "needsScreen" && agent === "running") this.set("waiting");
+    if (this.turn.refused(state, this.topic)) this.queue = [{ kind: "notice", id: `voice-refused-${this.turn.note}`, text: VoiceMode.refusedNotice }];
+    for (const message of this.turn.replies(state, this.topic)) {
+      if (message.format === "question") return this.takeScreen(message.id, "The agent has a question for you on screen.");
+      this.queue.push({ kind: "reply", message });
+    }
+    if (this.queue.length) {
+      if (this.phase === "waiting" || this.phase === "sending") this.readNext();
+      else if (this.phase === "listening" && !this.heard) {
+        // A reply that came after the agent went quiet: read before the owner speaks.
+        this.listening++;
+        this.input.cancel();
+        this.readNext();
+      } else if (this.phase !== "speaking") this.queue = []; // The owner is talking, or the screen has them: the reply stays on screen.
       return;
     }
+    if (this.phase === "waiting" && this.turn.sawRunning && agent && agent !== "running" && agent !== "starting") this.listen();
+  }
+
+  private takeScreen(id: string, text: string) {
+    this.queue = [];
+    this.listening++;
+    this.input.cancel();
+    this.set("needsScreen");
+    this.speaker.speakText(id, this.topic, text);
+    this.read.push(id);
+  }
+
+  private readNext() {
+    while (this.queue.length) {
+      const next = this.queue.shift()!;
+      if (next.kind === "reply") {
+        if (!this.speaker.speak(next.message, chat.spokenText(this.host.state(), next.message))) continue;
+        this.read.push(next.message.id);
+      } else {
+        this.speaker.speakText(next.id, this.topic, next.text);
+        this.read.push(next.id);
+      }
+      this.set("speaking");
+      if (this.bargeIn) this.input.monitor?.(true);
+      return;
+    }
+    this.afterReading();
+  }
+
+  /** The owner spoke over the reader: it stops, and their turn goes on. */
+  private bargedIn() {
+    if (this.phase !== "speaking") return;
+    this.queue = [];
+    this.listening++;
+    this.speaker.stop();
+    this.heard = true;
+    this.set("listening");
+  }
+
+  /** A reading ended: the next reply, or listen again unless the agent works on. */
+  private spoke() {
+    if (this.phase !== "speaking") return;
+    if (this.queue.length) this.readNext();
+    else this.afterReading();
+  }
+
+  private afterReading() {
+    const agent = this.topic ? this.host.state().topics[this.topic]?.state : undefined;
+    if (agent === "running") this.set("waiting");
+    else this.listen();
+  }
+}
+
+/**
+ * The microphone level against the room's own, learned while nobody speaks:
+ * speech starts when the level stays up, and ends after a quiet stretch.
+ */
+export class LevelGate {
+  /** Levels are 0 at -50 dB and 1 at 0 dB, so 0.1 is 5 dB. */
+  static readonly speechMargin = 0.2;
+  static readonly silenceMargin = 0.1;
+  static readonly endSilence = 1.4;
+  heardAt?: number;
+  private floor?: number;
+  private loudSince?: number;
+  private quietSince?: number;
+
+  /** `time` in seconds. */
+  feed(level: number, time: number): "heard" | "ended" | undefined {
+    if (this.floor === undefined) {
+      this.floor = level;
+      return undefined;
+    }
     const floor = this.floor;
-    if (!this.heard) {
-      if (level > Math.max(floor + VoiceMode.speechMargin, 0.3)) {
-        this.loudSince ??= now;
-        if (now - this.loudSince > 250) {
-          this.heard = true;
-          this.heardSince = now;
-          this.onChange?.();
+    if (this.heardAt === undefined) {
+      if (level > Math.max(floor + LevelGate.speechMargin, 0.3)) {
+        this.loudSince ??= time;
+        if (time - this.loudSince > 0.25) {
+          this.heardAt = time;
+          return "heard";
         }
       } else {
         this.loudSince = undefined;
         // Follow the room slowly; brief noises barely move it.
         this.floor = level < floor ? floor * 0.7 + level * 0.3 : floor * 0.97 + level * 0.03;
-        // A long silence restarts the recording so it never grows large.
-        if (now - this.listeningSince > VoiceMode.idleRestart * 1000) {
-          this.recorder.finish(true);
-          this.listen();
-        }
       }
-      return;
+      return undefined;
     }
-    if (level < floor + VoiceMode.silenceMargin) {
-      this.quietSince ??= now;
-      if (now - this.quietSince > VoiceMode.endSilence * 1000) this.send();
+    if (level < floor + LevelGate.silenceMargin) {
+      this.quietSince ??= time;
+      if (time - this.quietSince > LevelGate.endSilence) return "ended";
     } else {
       this.quietSince = undefined;
     }
-    if (now - this.heardSince > VoiceMode.longestTurn * 1000) this.send();
+    return undefined;
+  }
+}
+
+/** Voice notes recorded as outside voice mode, with the level detector telling when the owner speaks and stops. */
+export class LevelListener implements VoiceInput {
+  static readonly idleRestart = 60;
+  readonly recorder = new Recorder();
+  onHeard?: () => void;
+  onEnded?: () => void;
+  onChange?: () => void;
+  private timer?: ReturnType<typeof setInterval>;
+  private gate = new LevelGate();
+  private since = 0;
+
+  constructor() {
+    this.recorder.onChange = () => this.onChange?.();
   }
 
-  /** Sends what was said so far without waiting for a pause. */
-  sendNow() {
-    if (this.phase !== "listening" || this.recorder.elapsed < Recorder.minDuration) return;
-    this.send();
+  get level() {
+    return this.recorder.level;
   }
 
-  private send() {
+  get elapsed() {
+    return this.recorder.elapsed;
+  }
+
+  async start(): Promise<boolean> {
     clearInterval(this.timer);
-    this.set("sending");
-    void this.recorder.finish().then((note) => {
-      // What was said is sent even if voice mode ended while the recording closed.
-      if (note) this.host.sendVoice(this.topic, note);
-      if (this.ended) return;
-      if (!note) return this.listen();
-      this.sawRunning = false;
-      this.set("waiting");
-    });
+    if (this.recorder.active) await this.recorder.finish(true);
+    this.gate = new LevelGate();
+    this.since = performance.now();
+    if (!(await this.recorder.start())) return false;
+    this.timer = setInterval(() => this.watch(), 100);
+    return true;
   }
 
-  /** Called for every new message; reads the agent's replies to this chat. */
-  received(message: Message) {
-    if (message.topic !== this.topic || message.from !== "agent" || message.history) return;
-    if (message.format === "question") {
-      this.speaker.speakText(message.id, this.topic, "The agent has a question for you on screen.");
-      this.set("needsScreen");
-    } else if (message.format !== "progress") {
-      if ((this.phase === "waiting" || this.phase === "speaking") && this.speaker.speak(message, this.host.spokenText(message))) this.set("speaking");
+  finish(): Promise<VoiceNote | undefined> {
+    clearInterval(this.timer);
+    return this.recorder.finish();
+  }
+
+  cancel() {
+    clearInterval(this.timer);
+    void this.recorder.finish(true);
+  }
+
+  close() {
+    this.cancel();
+  }
+
+  private watch() {
+    if (!this.recorder.active) return;
+    const now = (performance.now() - this.since) / 1000;
+    const event = this.gate.feed(this.recorder.level, now);
+    if (event === "heard") this.onHeard?.();
+    if (event === "ended") return this.end();
+    if (this.gate.heardAt !== undefined) {
+      if (now - this.gate.heardAt > VoiceMode.longestTurn) this.end();
+    } else if (now > LevelListener.idleRestart) {
+      // A long silence restarts the recording so it never grows large.
+      void this.start();
     }
   }
 
-  /** After a reply, listen again unless the agent is still working. */
-  private spoke() {
-    if (this.phase !== "speaking") return;
-    if (this.host.agentState(this.topic) === "running") this.set("waiting");
-    else this.listen();
-  }
-
-  /** The agent's state changed; listen again once it stops working and nothing is read. */
-  agentState(state: AgentState) {
-    if (state === "running") this.sawRunning = true;
-    if (state === "approval" && this.phase !== "needsScreen") {
-      this.set("needsScreen");
-      this.speaker.speakText("voice-approval", this.topic, "The agent needs your approval in its terminal.");
-    } else if (this.phase === "waiting" && this.sawRunning && state !== "running") {
-      this.listen();
-    }
+  private end() {
+    clearInterval(this.timer);
+    this.onEnded?.();
   }
 }
