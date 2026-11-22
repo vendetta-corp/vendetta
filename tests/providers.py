@@ -8,7 +8,8 @@ Checks: the declaration keeps only what the worker uses and refuses the rest;
 the provider nodes and source are listed; a call reaches the plugin with the
 caller's typed context and its answer comes back; a call nobody answers times
 out and is never resent; one call per node and action at a time; the secret
-reaches the plugin and no log; a plugin's end takes its UI; and
+reaches the plugin and no log; a plugin's end takes its UI; the worker puts
+no provider of its own there; and
 `vendetta providers` drives the secret flow from standard input and lists a
 source's items, as an agent would.
 
@@ -167,7 +168,11 @@ command = ["{sys.executable}", "{root / 'plugin.py'}", "{plugin_log}"]
                             ('new_project', 'vault-source')}, listed
             page = control.call('ui_page', {'plugin': 'scripted', 'page': 'vault'})
             assert page['nodes']['provider']['state']['status'] == 'not_connected', page
-            print('PASS a plugin declares a git host alone and puts its providers into the connections slot')
+            # What the admin gives people is People's, never a provider of the worker's own.
+            worker_own = [c for c in listed if c['plugin'] == 'vendetta' and c['slot'] in ('connections', 'people')]
+            assert worker_own == [], worker_own
+            print('PASS a plugin declares a git host alone and puts its providers into the connections slot; '
+                  'the worker gives none of its own')
 
             items = control.call('ui_call', {'plugin': 'scripted', 'node': 'vault-source',
                                              'context': {'query': 'al'}})

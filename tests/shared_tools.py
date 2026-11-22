@@ -5,7 +5,7 @@ stand-ins only.
 The admin is the test's login name, whose owned worker supervises the real
 `vendetta-claude-proxy` reading fixture skills and a fixture `.claude.json`
 (never the owner's). ana and bo are people added by the real `vendetta
-instance add` (tests/people.py): workers under the test's account, with no
+people add` (tests/people.py): workers under the test's account, with no
 host Claude. What is shared reaches a person's machines: each asks the
 admin's proxies for its targets (`proxy_target`, through her worker), and the
 proxy keeps the target's `shared/` folder, which the machine mounts at
@@ -13,18 +13,20 @@ proxy keeps the target's `shared/` folder, which the machine mounts at
 its environment gave it, and a loopback streamable-HTTP one that answers only
 the admin's bearer token.
 
-Checks: the inventory lists names and states only; nothing is shared until
-picked; a picked skill is copied into ana's machine target and a picked server
-bridged, run as the admin with the admin's environment and headers, which never
-reach her side; a skill holding a secret is never shared; the admin's changes
-reach her without restarts (a new skill listed, an edited one copied again, a
-changed server listed again through `list_changed`, a removed one empty and
-refused, and unpicked once gone past the grace; one that cannot start told as such,
-its cause only in the admin's log; so adding it back shares nothing,
-while a config caught half-written unpicks nothing); the host's Claude folders are never taken as hers, and her Connections
-list what she is given; everyone's
-picks reach her and bo but ana's alone never reach bo; a reload asked for her
-answers; unsharing takes it away; and no mark or token reaches a log.
+Checks: the inventory (`sharing_sources`) lists names and states only;
+nothing is shared until set in the sharing store (`sharing_set`); a shared
+skill is copied into ana's machine target and a shared server bridged, run as
+the admin with the admin's environment and headers, which never reach her
+side; a skill holding a secret cannot be shared; the admin's changes reach her
+without restarts (a new skill listed, an edited one copied again, a changed
+server listed again through `list_changed`, a removed one empty, refused, and
+shown gone in her list while the store keeps it, served again once back; one
+that cannot start told as such, its cause only in the admin's log; a config
+caught half-written takes nothing); the host's Claude folders are never taken
+as hers, and her own People view lists what she is given; Everyone's entries
+reach her and bo but ana's own never reach bo; a server change answers with
+the reloads it asked for; turning off takes it away; and no mark or token
+reaches a log.
 
 Usage: tests/shared_tools.py
 """
@@ -51,9 +53,6 @@ PROXY = build.BIN / 'vendetta-claude-proxy'
 STAND_IN = Path(__file__).resolve().parent / 'stand_in_mcp.py'
 MARK = 'ADMIN-ONLY-MARK-' + 'm' * 16
 BEARER = 'ADMIN-ONLY-BEARER-' + 'b' * 16
-# How long a deleted item stays picked, in seconds, and (in admin_env) the admin's status pass,
-# which unpicks it and asks each person what clashes: 60 s and 15 s, shortened for owned workers.
-GRACE = 2
 
 
 def wait(predicate, what, timeout=30):
@@ -124,6 +123,22 @@ class Bridge:
         self.process.wait(timeout=10)
 
 
+def share_items(control):
+    """The admin's skills and servers as the pickers list them: names, states, reasons."""
+    out = {'plugin': 'unavailable'}
+    for kind, key in (('skill', 'skills'), ('mcp', 'mcp')):
+        listed = control.call('sharing_sources', {'kind': kind, 'to': 'everyone'})
+        out['plugin'] = listed['plugin']
+        out[key] = [{'name': item['title'], 'state': item['state'], 'reason': item.get('reason')}
+                    for item in listed['items']]
+    return out
+
+
+def share(control, to, what, on=True, error=False):
+    """One switch: `to` gets `what`, or no longer."""
+    return control.call('sharing_set', {'to': to, 'what': what, 'on': on}, error=error, timeout=90)
+
+
 def admin_env(scratch, runtime_dir):
     """The admin's environment: the test's own state, config, and runtime,
     and a Claude folder of the test's (a person's worker, which inherits it,
@@ -134,7 +149,7 @@ def admin_env(scratch, runtime_dir):
     home = scratch / 'g'
     env.update(XDG_STATE_HOME=str(home / 'state'), XDG_CONFIG_HOME=str(home / 'config'),
                XDG_RUNTIME_DIR=str(runtime_dir), CLAUDE_CONFIG_DIR=str(scratch / 'host-claude'),
-               VENDETTA_SHARE_GRACE_TEST=str(GRACE), VENDETTA_TEST_SHARED_STATUS_MS='500',
+               VENDETTA_TEST_SHARED_STATUS_MS='500',
                # The proxy's read of the admin's skills and servers (3 s) and report (2 s), and
                # how long a bridge waits for a server's socket before it is gone (10 s).
                VENDETTA_TEST_SHARE_REREAD_MS='500', VENDETTA_TEST_PROXY_REPORT_MS='250',
@@ -174,7 +189,7 @@ def machine_target(control, people, name, machine):
     asked = wait(ask, f'{name}\'s worker never got a target for {machine}', timeout=60)
     folder = people.root(name) / 'targets/machines' / machine
     assert asked == {'claude': str(folder), 'git': str(people.root(name) / 'targets/git' / machine),
-                     'git_served': False}, asked
+                     'git_served': False, 'claude_login': True}, asked
     return folder
 
 
@@ -247,7 +262,7 @@ def main():
         log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
 
         items = wait(lambda: (lambda listed: listed if listed['plugin'] == 'running' and listed['mcp'] else None)(
-            georgi.call('share_items')), lambda: f'No inventory from the plugin:\n{log()}')
+            share_items(georgi)), lambda: f'No inventory from the plugin:\n{log()}')
         text = json.dumps(items)
         assert [s['name'] for s in items['skills']] == ['leaky', 'linked', 'notes'], items['skills']
         leaky = next(s for s in items['skills'] if s['name'] == 'leaky')
@@ -271,8 +286,10 @@ def main():
         print('PASS nothing is shared until picked: a person\'s machine target, made through her worker\'s '
               'proxy_target, starts empty and private')
 
-        for item in ('skill:notes', 'mcp:stand', 'mcp:web', 'skill:leaky'):
-            georgi.call('instance_share_item', {'name': 'ana', 'item': item, 'on': True})
+        for item in ('skill:notes', 'mcp:stand', 'mcp:web'):
+            share(georgi, 'person:ana', item)
+        refused = share(georgi, 'person:ana', 'skill:leaky', error=True)
+        assert refused.startswith('sharing_unknown'), refused
         wait(lambda: skills_of(ana_plugin) == ['notes'] and set(mcp_of(ana_plugin) or {}) == {'stand', 'web'},
              lambda: f'ana did not get her picks: {skills_of(ana_plugin)} {mcp_of(ana_plugin)}\n{log()}')
         assert 'Take notes well' in (ana_plugin / 'skills/notes/SKILL.md').read_text()
@@ -316,7 +333,7 @@ def main():
         print('PASS the proxy counts each shared server\'s sessions in ana\'s machine, counts only')
 
         skill(skills, 'fresh', 'Written just now')
-        wait(lambda: any(s['name'] == 'fresh' for s in georgi.call('share_items')['skills']),
+        wait(lambda: any(s['name'] == 'fresh' for s in share_items(georgi)['skills']),
              'a new skill never reached the picker', timeout=15)
         skill(skills, 'notes', 'Take notes better')
         wait(lambda: 'Take notes better' in (ana_plugin / 'skills/notes/SKILL.md').read_text(),
@@ -331,10 +348,9 @@ def main():
         print('PASS a changed server reaches ana\'s connected bridge, which lists it again with no restart')
 
         servers(mark='SECOND-MARK', broken='missing')
-        wait(lambda: any(s['name'] == 'broken' for s in georgi.call('share_items')['mcp']),
+        wait(lambda: any(s['name'] == 'broken' for s in share_items(georgi)['mcp']),
              'the server that cannot start never reached the picker', timeout=15)
-        for person in ('ana', '_machines'):
-            georgi.call('instance_share_item', {'name': person, 'item': 'mcp:broken', 'on': True})
+        share(georgi, 'person:ana', 'mcp:broken')
         wait(lambda: 'broken' in (mcp_of(ana_plugin) or {}), 'the server never reached ana\'s plugin', timeout=15)
         broken_socket = inside(ana_shop, mcp_of(ana_plugin)['broken']['args'][1])
         wait(lambda: broken_socket.is_socket(), 'the broken server\'s socket in ana\'s target')
@@ -346,20 +362,19 @@ def main():
         assert refused['error']['message'] == 'broken couldn\'t start on Georgi\'s side', refused
         assert 'changed while' not in json.dumps(refused) and 'BROKEN-PATH' not in json.dumps(refused)
         wait(lambda: 'broken: start the server' in log(), 'the cause is not in the admin\'s log', timeout=15)
-        item = wait(lambda: next((s for s in georgi.call('share_items')['mcp']
+        item = wait(lambda: next((s for s in share_items(georgi)['mcp']
                                   if s['name'] == 'broken' and s['state'] == 'failed'), None),
                     'the picker never said the server would not start', timeout=15)
         assert item['reason'].startswith('Couldn\'t start') and 'BROKEN-PATH' not in item['reason'], item
-        row = next(i for i in georgi.call('share_picker', {'name': '_machines'})['items'] if i['id'] == 'mcp:broken')
-        assert row['status'] == 'unavailable' and row['detail'].startswith('Couldn\'t start'), row
-        assert 'unshare' in row['actions'], 'a server that would not start can no longer be unshared'
+        row = next(i for i in georgi.call('sharing_sources', {'kind': 'mcp', 'to': 'person:ana'})['items']
+                   if i['what'] == 'mcp:broken')
+        assert row['state'] == 'failed' and row['on'] is True and row['reason'].startswith('Couldn\'t start'), row
         servers(mark='SECOND-MARK', broken='fixed')
-        wait(lambda: any(s['name'] == 'broken' and s['state'] == 'ok' for s in georgi.call('share_items')['mcp']),
+        wait(lambda: any(s['name'] == 'broken' and s['state'] == 'ok' for s in share_items(georgi)['mcp']),
              'a fixed server still reads as failing', timeout=15)
         broken.close()
         bridges.remove(broken)
-        for person in ('ana', '_machines'):
-            georgi.call('instance_share_item', {'name': person, 'item': 'mcp:broken', 'on': False})
+        share(georgi, 'person:ana', 'mcp:broken', on=False)
         print('PASS a server that cannot start is told as such on ana\'s side, its cause only in the admin\'s '
               'log, and the picker shows it unavailable until it can start')
 
@@ -370,43 +385,43 @@ def main():
         assert webby.tools() == []
         refused = webby.call('tools/call', {'name': 'web_tool', 'arguments': {}})
         assert 'not shared' in refused['error']['message'], refused
-        assert not any(s['name'] == 'web' for s in georgi.call('share_items')['mcp'])
+        assert not any(s['name'] == 'web' for s in share_items(georgi)['mcp'])
         print('PASS a server the admin removes leaves ana: empty, refused, and gone from her plugin')
 
-        picks_file = scratch / 'g/state/vendetta/shared-items.json'
-        picked = lambda: json.loads(picks_file.read_text())['people'].get('ana', {}).get('mcp', [])
-        wait(lambda: 'web' not in picked(), 'a deleted server stayed picked', timeout=45)
-        assert 'stand' in picked(), picked()
+        # The store keeps it: her list shows it gone, and back it is served again.
+        listed = lambda: next(p for p in georgi.call('people_overview', timeout=90)['people']
+                              if p['name'] == 'ana')['sharing']
+        web_item = lambda: next((i for i in listed() if i['what'] == 'mcp:web'), None)
+        wait(lambda: (web_item() or {}).get('state') == 'gone', lambda: f'web is not gone: {web_item()}',
+             timeout=30)
         servers(mark='SECOND-MARK')
-        wait(lambda: any(s['name'] == 'web' for s in georgi.call('share_items')['mcp']),
+        wait(lambda: any(s['name'] == 'web' for s in share_items(georgi)['mcp']),
              'the server added back never reached the picker', timeout=15)
+        wait(lambda: 'web' in (mcp_of(ana_plugin) or {}), 'the server added back was not served again',
+             timeout=15)
 
         def sentinel_skill(name):
-            """A skill picked for ana, once in her plugin: the targets that brought it are the
+            """A skill shared with ana, once in her plugin: the targets that brought it are the
             worker's from after anything done before."""
             skill(skills, name, 'A sentinel')
-            wait(lambda: any(s['name'] == name for s in georgi.call('share_items')['skills']),
+            wait(lambda: any(s['name'] == name for s in share_items(georgi)['skills']),
                  f'the skill {name} never reached the picker', timeout=15)
-            georgi.call('instance_share_item', {'name': 'ana', 'item': f'skill:{name}', 'on': True})
+            share(georgi, 'person:ana', f'skill:{name}')
             wait(lambda: name in (skills_of(ana_plugin) or []), f'ana never got {name}', timeout=15)
 
         def sentinel_gone(name):
-            """Deletes the sentinel skill and waits for the status pass that unpicks it, past the
-            grace, to reach ana's plugin: what that pass would unpick or leave out, it has."""
+            """Deletes the sentinel skill and waits for it to leave ana's plugin, then turns it off."""
             shutil.rmtree(skills / name)
-            wait(lambda: name not in json.loads(picks_file.read_text())['people'].get('ana', {}).get('skills', []),
-                 f'the deleted skill {name} stayed picked', timeout=45)
-            wait(lambda: name not in (skills_of(ana_plugin) or []), f'{name} stayed in ana\'s plugin', timeout=15)
+            wait(lambda: name not in (skills_of(ana_plugin) or []), f'{name} stayed in ana\'s plugin', timeout=30)
+            share(georgi, 'person:ana', f'skill:{name}', on=False)
 
         sentinel_skill('sentinel-one')
-        assert set(mcp_of(ana_plugin)) == {'stand'}, 'a deleted server added back was shared again unasked'
         claude_json.write_text('{"mcpServers": {"sta')
         sentinel_gone('sentinel-one')
-        assert picked() == ['stand'] and set(mcp_of(ana_plugin)) == {'stand'}, \
-            'a config caught half-written unpicked or unshared a server'
+        assert {'stand', 'web'} <= set(mcp_of(ana_plugin)), 'a config caught half-written unshared a server'
         servers(mark='SECOND-MARK')
-        print('PASS a deleted server is unpicked after the grace, so adding it back shares nothing; '
-              'a config caught half-written unpicks nothing')
+        print('PASS a removed server shows gone in her list and is served again once back; a config caught '
+              'half-written takes nothing')
 
         # The host's Claude folders are the admin's: never a person's own, so a
         # skill there of the same name never holds the admin's pick back.
@@ -416,27 +431,25 @@ def main():
         sentinel_gone('sentinel-two')
         assert skills_of(ana_plugin) == ['notes'], 'the host\'s skill was taken as hers'
         shutil.rmtree(own_skills / 'notes')
-        # Her Connections list what she is given, from her machine's shared folder.
-        given = wait(lambda: (lambda page: page['nodes']['provider'] if page else None)(
-            next((ana.call('ui_page', {'plugin': 'vendetta', 'page': c['on']['page']})
-                  for c in ana.call('ui_contributions')['contributions']
-                  if c['plugin'] == 'vendetta' and c['id'] == 'shared-tools'), None)),
-            'her Connections never listed what she is given', timeout=15)
-        assert given and any(i['title'] == 'notes' for i in given['items']), given
-        print('PASS the host\'s Claude folders are never hers; her Connections list what she is given')
+        # Her own People view lists what the admin gives her, read-only.
+        given = wait(lambda: (ana.call('people_overview', timeout=90).get('admin') or {}).get('sharing'),
+                     'her People view never listed what she is given', timeout=30)
+        notes = next(i for i in given if i['what'] == 'skill:notes')
+        assert notes['here'] is False and notes['sources'] == ['person'], notes
+        assert not any(c['plugin'] == 'vendetta' and c['id'] == 'shared-tools'
+                       for c in ana.call('ui_contributions')['contributions']), 'a given provider is still shown'
+        print('PASS the host\'s Claude folders are never hers; her People view lists what she is given')
 
-        georgi.call('instance_share_item', {'everyone': True, 'item': 'skill:linked', 'on': True})
+        share(georgi, 'everyone', 'skill:linked')
         wait(lambda: skills_of(ana_plugin) == ['linked', 'notes'] and skills_of(bo_plugin) == ['linked'],
              lambda: f'everyone\'s pick: {skills_of(ana_plugin)} {skills_of(bo_plugin)}', timeout=15)
         assert mcp_of(bo_plugin) == {}, 'bo got ana\'s servers'
-        print('PASS everyone\'s picks reach every person\'s machines; ana\'s own picks never reach bo')
+        print('PASS Everyone\'s entries reach every person\'s machines; ana\'s own never reach bo')
 
-        reloaded = georgi.call('instance_reload', {'name': 'ana'}, timeout=60)
-        assert reloaded['name'] == 'ana' and reloaded['sessions'] == [], reloaded
-        print('PASS a reload asked for ana answers (no machine of hers runs a session)')
-
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': False})
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:notes', 'on': False})
+        share(georgi, 'person:ana', 'mcp:web', on=False)
+        said = share(georgi, 'person:ana', 'mcp:stand', on=False)
+        assert said['reloads'] == [{'name': 'ana', 'sessions': 0}], said
+        share(georgi, 'person:ana', 'skill:notes', on=False)
         wait(lambda: mcp_of(ana_plugin) == {} and skills_of(ana_plugin) == ['linked'],
              'unsharing left something behind', timeout=15)
         stand.until(lambda m: m.get('method') == 'notifications/tools/list_changed',
