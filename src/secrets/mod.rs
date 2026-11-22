@@ -23,12 +23,13 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode,
-        Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES,
-        MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
-        ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
-        RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs, SearchResult, SecretRef,
-        SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
+        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DESCRIBE, DecideArgs,
+        DescribeArgs, Described, ErrorCode, Found, Grant, GrantItem, GrantedBy, Item,
+        MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, MAX_WAIT_MS,
+        Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus, ProviderSummary,
+        REQUEST_LIFETIME_MS, REVEAL, RequestState, RequestedItem, RevealArgs, Revealed,
+        RevealedValue, SAVE, SEARCH, STATUS, SaveArgs, SaveTarget, Saved, Scope, SearchArgs,
+        SearchResult, SecretRef, SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
     },
 };
 
@@ -77,8 +78,48 @@ pub(crate) trait Providers: Send + Sync {
         wait: Duration,
         stop: &AtomicBool,
     ) -> Result<Described>;
-    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue>;
-    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item>;
+    /// `asker` says who asked and how, for an audit the provider's side keeps
+    /// (the admin's, for a vault it shares with this person).
+    fn reveal(
+        &self,
+        scheme: &str,
+        args: &RevealArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue>;
+    fn save(&self, scheme: &str, args: &SaveArgs, asker: &Asker, stop: &AtomicBool)
+    -> Result<Item>;
+}
+
+/// Who asked for a reveal or save, and what let it through.
+pub(crate) type Asker = crate::people::secrets::Context;
+
+/// The admin's provider stands in for a scheme none of this worker's own
+/// plugins serves, on a person's worker (`people::secrets::person`).
+fn admin_serves(scheme: &str) -> bool {
+    crate::people::secrets::person::admin_serves(scheme)
+}
+
+fn from_admin<R: serde::de::DeserializeOwned>(
+    scheme: &str,
+    method: &str,
+    args: &impl serde::Serialize,
+    asker: Option<&Asker>,
+    stop: &AtomicBool,
+) -> Result<R> {
+    let answer = crate::people::secrets::person::admin_call(
+        scheme,
+        method,
+        serde_json::to_value(args)?,
+        asker,
+        stop,
+    )?;
+    serde_json::from_value(answer).map_err(|_| {
+        error(
+            ErrorCode::Failed,
+            &format!("the admin's {scheme} provider answered {method} wrongly"),
+        )
+    })
 }
 
 struct Served;
@@ -88,9 +129,15 @@ impl Providers for Served {
         providers::served()
     }
     fn status(&self, scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
+        if admin_serves(scheme) {
+            return from_admin(scheme, STATUS, &serde_json::json!({}), None, stop);
+        }
         providers::status(scheme, stop)
     }
     fn search(&self, scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult> {
+        if admin_serves(scheme) {
+            return from_admin(scheme, SEARCH, args, None, stop);
+        }
         providers::search(scheme, args, stop)
     }
     fn describe(
@@ -99,12 +146,41 @@ impl Providers for Served {
         wait: Duration,
         stop: &AtomicBool,
     ) -> Result<Described> {
+        if admin_serves(reference.scheme()) {
+            let args = DescribeArgs {
+                reference: reference.clone(),
+            };
+            return from_admin(reference.scheme(), DESCRIBE, &args, None, stop);
+        }
         providers::describe(reference, wait, stop)
     }
-    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        scheme: &str,
+        args: &RevealArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue> {
+        if admin_serves(scheme) {
+            let revealed: Revealed = from_admin(scheme, REVEAL, args, Some(asker), stop)?;
+            if revealed.value.expose().len() > MAX_VALUE {
+                return Err(error(ErrorCode::TooLarge, ""));
+            }
+            return Ok(revealed.value);
+        }
         Ok(providers::reveal(scheme, args, stop)?.value)
     }
-    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item> {
+    fn save(
+        &self,
+        scheme: &str,
+        args: &SaveArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<Item> {
+        if admin_serves(scheme) {
+            let saved: Saved = from_admin(scheme, SAVE, args, Some(asker), stop)?;
+            return Ok(saved.item);
+        }
         Ok(providers::save(scheme, args, stop)?.item)
     }
 }
@@ -402,11 +478,18 @@ impl Secrets {
         let confirmed = self
             .with_store(|store| Ok(store.confirmed.providers.clone()))
             .unwrap_or_default();
-        claims
+        let mut trusted: Vec<(String, String)> = claims
             .into_iter()
             .filter(|claim| policy::provider_trusted(claim, &confirmed))
             .map(|claim| (claim.scheme, claim.plugin))
-            .collect()
+            .collect();
+        // The admin's, on a person's worker: their link is the trust.
+        for scheme in crate::people::secrets::person::admin_schemes() {
+            if !trusted.iter().any(|(served, _)| *served == scheme) {
+                trusted.push((scheme, crate::people::secrets::person::ADMIN_PLUGIN.into()));
+            }
+        }
+        trusted
     }
 
     /// Refuses a scheme no trusted provider serves now.
@@ -1139,6 +1222,11 @@ impl Secrets {
                     field: resolved.described.field.clone(),
                     reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
                 },
+                &Asker {
+                    actor: Some(actor.clone()),
+                    granted: Some(granted.clone()),
+                    program: program.clone(),
+                },
                 stop,
             ) {
                 Ok(value) => values.push(RevealedValue {
@@ -1359,6 +1447,11 @@ impl Secrets {
                 fields: held.fields,
                 note: held.note.clone(),
                 reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
+            },
+            &Asker {
+                actor: Some(actor_of(who)),
+                granted: Some(granted.clone()),
+                program: None,
             },
             stop,
         );
@@ -1907,10 +2000,6 @@ impl Secrets {
     /// Appends an audit entry (its `seq` and, when zero, `at_ms` assigned)
     /// and tells subscribers: for callers outside this module, such as a
     /// person's use of the admin's vaults.
-    #[allow(
-        dead_code,
-        reason = "for a person's use of the admin's vaults (phase 4)"
-    )]
     pub(crate) fn record(&self, mut entry: AuditEntry) -> Result<u64> {
         if entry.at_ms == 0 {
             entry.at_ms = now_ms();
@@ -2013,6 +2102,11 @@ impl Secrets {
                         item: described.item.id.clone(),
                         field: described.field.clone(),
                         reason: format!("Vendetta config: plugins.{name}.{}", path.join(".")),
+                    },
+                    &Asker {
+                        actor: Some(actor.clone()),
+                        granted: None,
+                        program: None,
                     },
                     stop,
                 )?;

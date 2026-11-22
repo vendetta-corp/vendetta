@@ -627,13 +627,20 @@ impl Providers for Fixture {
             field: reference.field_or_default().to_owned(),
         })
     }
-    fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        _: &str,
+        _: &RevealArgs,
+        _: &crate::secrets::Asker,
+        _: &AtomicBool,
+    ) -> Result<SecretValue> {
         bail!("the page never reveals")
     }
     fn save(
         &self,
         _: &str,
         _: &vendetta_protocol::secrets::SaveArgs,
+        _: &crate::secrets::Asker,
         _: &AtomicBool,
     ) -> Result<Item> {
         bail!("the page never saves")

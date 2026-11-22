@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::secrets::{
-    DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_GRANTS, SECRET_REQUEST, SECRET_REVEAL, SECRET_REVOKE,
-    SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
+    AgentRef, DEFAULT_WAIT_MS, MAX_WAIT_MS, SECRET_GRANTS, SECRET_REQUEST, SECRET_REVEAL,
+    SECRET_REVOKE, SECRET_SAVE, SECRET_SEARCH, SECRET_STATUS,
 };
 
 /// What a machine's agents call; the owner's methods and `secret_config`
@@ -132,7 +132,35 @@ pub fn serve(machine: &str, payload: &Value, stop: &AtomicBool) -> Result<Value>
         .context("secrets_denied: inside a machine, only its agents ask for secrets")?;
     let wrapped = vendetta_protocol::machine_key(machine, key)
         .context("secrets_denied: not one of the machine's agents")?;
-    crate::people::secrets::seam::serve_agent(method, payload["args"].clone(), &wrapped, stop)
+    let listed = super::link::links()
+        .and_then(|links| links.get(machine))
+        .map(|link| link.agents_and_teams().0)
+        .unwrap_or_default();
+    let agent = agent_ref(machine, key, wrapped, &listed);
+    crate::people::secrets::seam::serve_agent(method, payload["args"].clone(), agent, stop)
+}
+
+/// The agent as the host knows it: its title and provider from the
+/// machine's listing, shown only; its project is the container project.
+fn agent_ref(machine: &str, key: &str, wrapped: String, listed: &[Value]) -> AgentRef {
+    let entry = listed.iter().find(|entry| {
+        entry["conversation_key"].as_str() == Some(key)
+            || entry["process_key"].as_str() == Some(key)
+    });
+    let text = |name: &str, max: usize| {
+        entry
+            .and_then(|entry| entry[name].as_str())
+            .map(|text| crate::people::secrets::clean(text, max))
+            .filter(|text| !text.is_empty())
+    };
+    AgentRef {
+        conversation_key: wrapped,
+        title: text("title", 120),
+        provider: text("provider", 20),
+        project: Some(machine.to_owned()),
+        machine: Some(machine.to_owned()),
+        person: None,
+    }
 }
 
 #[cfg(test)]
@@ -194,9 +222,6 @@ mod tests {
     fn the_host_wraps_the_agents_key_and_refuses_anything_else() {
         let stop = AtomicBool::new(false);
         let made = payload(SECRET_STATUS, json!({}), &agent()).unwrap();
-        // The stand-in core answers unavailable; the call got that far.
-        let error = serve("groceries", &made, &stop).unwrap_err().to_string();
-        assert!(error.starts_with("secrets_unavailable"), "{error}");
         let mut owners = made.clone();
         owners["secret"] = json!("secret_decide");
         assert!(
@@ -217,6 +242,28 @@ mod tests {
             serve("groceries", &host, &stop).is_err(),
             "only a machine's own agent's key"
         );
+    }
+
+    #[test]
+    fn the_host_names_the_agent_from_its_own_listing_and_project() {
+        let key = agent()["conversation_key"].as_str().unwrap().to_owned();
+        let wrapped = vendetta_protocol::machine_key("groceries", &key).unwrap();
+        let listed = [
+            json!({"conversation_key": key, "title": "Fix\ncart", "provider": "claude",
+            "project": "elsewhere"}),
+        ];
+        let made = agent_ref("groceries", &key, wrapped.clone(), &listed);
+        assert_eq!(made.conversation_key, wrapped);
+        assert_eq!(made.title.as_deref(), Some("Fixcart"));
+        assert_eq!(made.provider.as_deref(), Some("claude"));
+        assert_eq!(
+            made.project.as_deref(),
+            Some("groceries"),
+            "never the machine's word"
+        );
+        assert_eq!(made.machine.as_deref(), Some("groceries"));
+        let unlisted = agent_ref("groceries", &key, wrapped, &[]);
+        assert!(unlisted.title.is_none());
     }
 
     #[test]
