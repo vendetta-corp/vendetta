@@ -182,13 +182,21 @@ list, never numbered.
 ## App methods
 
 All are the admin's worker's. Callers: owner callers (the apps through the app plugin, the
-chooser, the owner's terminal) and the admin's host agents (`vendetta people`, `vendetta
-share`), except `sharing_set` and `sharing_search` on `vault:`/`item:`, which are the
-owner's (`owner_only` for an agent). A machine's agents get `machine_unsupported`. On a
-person's worker, `people_overview` and `share`/`unshare`/`leave_share` work (their own view
-and projects); the rest answer `admin_only`. Errors start with a code and `: ` as
-elsewhere. This replaces the rule that only the owner changes what people take: the owner
-asked for the CLI for agents (2026-11-22); passwords stay the owner's.
+chooser, the owner's terminal) may call every one. The admin's host agents may:
+
+- read everything: `people_overview`, `sharing_sources`, `sharing_search`, `shares`, `jobs`;
+- run `vendetta people` (`people_add`, `people_connect`, `people_rename`, `people_master`,
+  `people_update`, `people_remove_plan`, `people_remove`), as today's `instance` rule allows;
+- share and unshare projects (`share`, `unshare`, `leave_share`);
+- `sharing_set` for `skill:` only.
+
+`sharing_set` for `claude`, `git`, `voice`, `mcp:`, `vault:`, and `item:` is the owner's
+(`owner_only` for an agent): each acts with the owner's credentials (their Claude login,
+git login, voice service, a server running as them, their password manager), which is what
+the old rule, only the owner changes what people take, meant. A machine's agents get
+`machine_unsupported`. On a person's worker, `people_overview` and
+`share`/`unshare`/`leave_share` work (their own view and projects); the rest answer
+`admin_only`. Errors start with a code and `: ` as elsewhere.
 
 ### `people_overview {}`
 

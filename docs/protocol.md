@@ -906,9 +906,11 @@ A share ends when its project stops being a container project or its person is r
 
 ### People
 
-Admin only (`admin_only` elsewhere). Callers: owner callers and the admin's host agents,
-except vault and item sharing (`sharing_set`, `sharing_search`), which is the owner's
-(`owner_only`); a machine's agents get `machine_unsupported`. On a person's worker,
+Admin only (`admin_only` elsewhere). Callers: owner callers, all of them; the admin's host
+agents, the reads (`people_overview`, `sharing_sources`, `sharing_search`), the `people_*`
+methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`, `voice`,
+`mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
+the owner's credentials. A machine's agents get `machine_unsupported`. On a person's worker,
 `people_overview` answers their own view. The design and every field's rules are
 [People and sharing](dev/plans/sharing.md); `vendetta people` and `vendetta share` call
 these. None needs root.
