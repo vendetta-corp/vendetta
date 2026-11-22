@@ -11,7 +11,10 @@ use crate::agents::relay::{Event, Kind, line, quoted};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{Condvar, Mutex, MutexGuard},
+    sync::{
+        Condvar, Mutex, MutexGuard,
+        atomic::{AtomicI64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +32,16 @@ const TITLE_CHARS: usize = 80;
 /// Characters of an approval's tool and command.
 const APPROVAL_CHARS: usize = 200;
 
+/// When command mode last began, in Unix milliseconds: an event from before
+/// it happened while no device listened, and is never told.
+static SINCE: AtomicI64 = AtomicI64::new(0);
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
 /// Devices in command mode, by the control connection that set each.
 static DEVICES: Mutex<BTreeSet<(u64, String)>> = Mutex::new(BTreeSet::new());
 
@@ -43,20 +56,36 @@ fn devices_held<T>(change: impl FnOnce(&mut BTreeSet<(u64, String)>) -> T) -> T 
 /// Puts `device`, as connection `connection` names it, in or out of command
 /// mode: how many devices are in it now.
 pub(crate) fn set(connection: u64, device: &str, on: bool) -> usize {
-    devices_held(|devices| {
+    let left = devices_held(|devices| {
         let key = (connection, device.to_owned());
         if on {
+            if devices.is_empty() {
+                SINCE.store(now_ms(), Ordering::Release);
+            }
             devices.insert(key);
         } else {
             devices.remove(&key);
         }
         devices.len()
-    })
+    });
+    ended(left);
+    left
 }
 
 /// The connection ended: its devices leave command mode.
 pub(crate) fn forget(connection: u64) {
-    devices_held(|devices| devices.retain(|(held, _)| *held != connection));
+    ended(devices_held(|devices| {
+        devices.retain(|(held, _)| *held != connection);
+        devices.len()
+    }));
+}
+
+/// With no device left in command mode, what waited is nobody's to hear:
+/// dropped now, so command mode coming back never reports it.
+fn ended(left: usize) {
+    if left == 0 {
+        waiting().clear();
+    }
 }
 
 /// How many devices are in command mode.
@@ -212,7 +241,9 @@ impl Feed {
     /// Hands an event to the Master's next prompt, while command mode is on;
     /// one that finds the queue full is dropped.
     pub(crate) fn tell(&self, event: Event<()>) {
-        if devices() == 0 {
+        // Out of command mode when it happened: decided late, as an alert's
+        // hold makes it, it still goes untold.
+        if devices() == 0 || event.at_ms > 0 && event.at_ms < SINCE.load(Ordering::Acquire) {
             return;
         }
         let mut waiting = waiting();
@@ -474,6 +505,40 @@ mod tests {
         assert!(take().is_none());
         let held = waiting();
         assert!(held.urgent.is_none() && held.batch.is_none());
+    }
+
+    #[test]
+    fn what_waits_goes_when_the_last_device_leaves() {
+        set(9101, "phone", true);
+        Feed(()).tell(event(Kind::Question, "Asked while on"));
+        forget(9101);
+        if devices() == 0 {
+            assert!(take().is_none(), "an event outlived command mode");
+        }
+        set(9102, "phone", true);
+        Feed(()).tell(event(Kind::Question, "Asked again"));
+        set(9102, "phone", false);
+        if devices() == 0 {
+            assert!(take().is_none(), "an event outlived command mode");
+        }
+    }
+
+    #[test]
+    fn an_event_from_before_command_mode_began_is_never_told() {
+        let mut before = event(Kind::Question, "Asked while off");
+        before.at_ms = now_ms() - 1000;
+        set(9201, "phone", true);
+        let feed = Feed(());
+        feed.tell(before);
+        assert!(
+            take().is_none(),
+            "an event from before command mode was told"
+        );
+        let mut after = event(Kind::Question, "Asked while on");
+        after.at_ms = now_ms() + 1;
+        feed.tell(after);
+        assert!(take().is_some_and(|notice| notice.contains("Asked while on")));
+        set(9201, "phone", false);
     }
 
     #[test]

@@ -1290,6 +1290,8 @@ fn serve(
                         },
                     )?)
                 })(),
+                // How many devices are in command mode now.
+                "command_mode" => Ok(json!({"devices": crate::agents::command_feed::devices()})),
                 // The owner speaks to the Master: what the feed holds goes with their words.
                 "command_feed_take" => (|| -> Result<Value> {
                     supervision
