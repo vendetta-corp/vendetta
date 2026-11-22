@@ -67,6 +67,7 @@ targets:
         LSSupportsOpeningDocumentsInPlace: false
         NSCameraUsageDescription: Scan pairing codes and take photos to send to your agents.
         NSMicrophoneUsageDescription: Record voice messages for your agents.
+        NSSpeechRecognitionUsageDescription: Hear on this iPhone when you stop talking in voice mode.
         NSPhotoLibraryAddUsageDescription: Save photos and videos from your agents to your library.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
