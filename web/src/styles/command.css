@@ -7,6 +7,9 @@
 }
 
 /* The line: state, what is said or heard, and its three controls. */
+:root {
+  --line-strip: 56px;
+}
 .line-bar {
   display: flex;
   align-items: center;
@@ -127,7 +130,8 @@
 /* On a narrow window, a sheet over the line. */
 .command-column--sheet {
   position: fixed;
-  inset: 12% 0 0 0;
+  /* The line stays below it, as a strip: the owner can always mute or end. */
+  inset: 12% 0 var(--line-strip) 0;
   z-index: var(--z-modal);
   border-left: 0;
   border-top: var(--rule-hair) solid var(--q-rule-2);
@@ -168,4 +172,21 @@
 .md-item:has(> .agent-row) {
   flex: 1;
   min-width: 0;
+}
+
+/* Under the agent's sheet on a narrow window, the line is one strip: its state, Mute, and End. */
+.shell.is-narrow:has(.command-column--sheet) .line-bar {
+  flex-wrap: nowrap;
+  height: var(--line-strip);
+  min-height: 0;
+  padding-block: 0;
+}
+.shell.is-narrow:has(.command-column--sheet) .line-bar__detail,
+.shell.is-narrow:has(.command-column--sheet) .line-bar__extra,
+.shell.is-narrow:has(.command-column--sheet) .line-bar .key-hint {
+  display: none;
+}
+.shell.is-narrow:has(.command-column--sheet) .line-bar__actions {
+  width: auto;
+  margin-left: auto;
 }

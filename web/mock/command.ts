@@ -2,7 +2,8 @@
 // one to the owner's voice and one to the command feed, with agent lines.
 import type { J } from "./base";
 import { emit, later, setState } from "./engine";
-import { add, keyOf, referenceLink, topics } from "./world";
+import { turns } from "./chat";
+import { add, delays, keyOf, referenceLink, topics } from "./world";
 
 /** Each connection's last `command` request. */
 export const commandOn = new Map<unknown, { on: boolean; looking_at?: string }>();
@@ -23,14 +24,19 @@ export function handleCommand(ws: unknown, frame: J) {
 /** The connection is in command mode. */
 export const commanding = (ws: unknown) => commandOn.get(ws)?.on === true;
 
-/** A Master turn that ends in a spoken reply; `prompt`, when given, is the worker's prompt that starts it. */
+/**
+ * A Master turn that ends in a spoken reply; `prompt`, when given, is the worker's prompt that starts it.
+ * It works `/delay?request=commandTurn` ms (900 unless set), and an interrupted turn says nothing.
+ */
 function masterReply(text: string, prompt?: string, delay = 400) {
   if (prompt) emit({ type: "message", message: add({ topic: "master", from: "owner", ts: Date.now(), text: prompt, format: "plain", origin: { kind: "worker", name: "Command feed" } }) });
+  const run = (turns.master = (turns.master ?? 0) + 1);
   later(() => setState("master", "running"), delay);
   later(() => {
+    if (turns.master !== run) return;
     emit({ type: "message", message: add({ topic: "master", from: "agent", ts: Date.now(), text }) });
     setState("master", "idle");
-  }, delay + 900);
+  }, delay + (delays.commandTurn ?? 900));
 }
 
 /** What the Master says to the owner's voice in command mode. */

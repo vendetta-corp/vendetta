@@ -1,5 +1,5 @@
 // Command mode's line: its state, what is said or heard, and Mute, Repeat, and End.
-import { Mic, MicOff, Repeat2, SkipForward, X } from "lucide-react";
+import { Mic, MicOff, Repeat2, SkipForward, Square, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import * as chat from "../kit/chatState";
 import { store, useApp } from "../model/store";
@@ -48,6 +48,10 @@ export function LineBar() {
   const looking = useApp((s) => (s.command?.lookingAt ? chat.displayName(s.state, s.command.lookingAt.topic) : undefined));
   const column = useApp((s) => !!s.command?.lookingAt);
   const thinking = phase === "sending" || phase === "waiting";
+  // Stop ends the Master's turn, as the composer's Stop does.
+  const master = useApp((s) => s.masterTopic);
+  const masterRunning = useApp((s) => (s.masterTopic ? s.state.topics[s.masterTopic]?.state === "running" : false));
+  const stopping = useApp((s) => !!s.masterTopic && s.interrupting.has(s.masterTopic));
   const now = useNow(1000, thinking);
   const muted = phase === "muted";
 
@@ -131,15 +135,20 @@ export function LineBar() {
         {detail}
       </span>
       <span className="line-bar__actions">
+        {thinking && master && (
+          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<Square size={12} fill="currentColor" />} busy={stopping} disabled={!masterRunning} title="Stop: end the Master's turn" onClick={() => void store.interruptAgent(master)}>
+            Stop
+          </Button>
+        )}
         {phase === "speaking" && (
-          <Button size="sm" variant="ghost" icon={<SkipForward size={14} />} onClick={() => store.speaker.stop(true)}>
+          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<SkipForward size={14} />} onClick={() => store.speaker.stop(true)}>
             Skip
           </Button>
         )}
         <Button size="sm" variant={muted ? "primary" : "secondary"} icon={muted ? <Mic size={14} /> : <MicOff size={14} />} pressed={muted} onClick={() => voice.setMuted(!muted)}>
           {muted ? "Unmute" : "Mute"} <kbd className="key-hint">M</kbd>
         </Button>
-        <Button size="sm" variant="secondary" icon={<Repeat2 size={14} />} disabled={!canRepeat || muted} onClick={() => voice.repeat()}>
+        <Button size="sm" variant="secondary" className="line-bar__extra" icon={<Repeat2 size={14} />} disabled={!canRepeat || muted} onClick={() => voice.repeat()}>
           Repeat <kbd className="key-hint">R</kbd>
         </Button>
         <Button size="sm" variant="secondary" icon={<X size={14} />} onClick={() => store.leaveCommand()}>
