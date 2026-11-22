@@ -90,7 +90,8 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
   `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: every
   check the diff needs, from `tests/map.toml`. Rerun a failed check alone; one that passes
-  alone is a flake to report, not a reason to rerun the set.
+  alone is a flake to report, not a reason to rerun the set. A manager's team member skips
+  this: its manager runs it once on the integration branch, after merging the members.
 - **Never** run `--all` or the whole suite for one change; a manager runs it once per batch.
 
 Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
