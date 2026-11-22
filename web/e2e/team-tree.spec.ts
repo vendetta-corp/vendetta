@@ -33,7 +33,7 @@ test.describe("desktop", () => {
     await expect(working.getByRole("group", { name: "API reference lead", exact: true }).getByRole("img", { name: "Team working" })).toBeVisible();
     await expect(card(page, "Endpoint examples")).toBeVisible();
     await expect(card(page, "Changelog sweep")).toBeVisible();
-    await expect(dash(page).locator(".dash-team__toggle")).toHaveCount(0);
+    await expect(dash(page).locator(".dash-tree__toggle")).toHaveCount(0);
     if (SHOTS) {
       await settled(page);
       await page.screenshot({ path: `${SHOTS}/web-overview-all.png` });
@@ -65,6 +65,14 @@ test.describe("desktop", () => {
     const x = async (title: string) => (await card(page, title).boundingBox())!.x;
     expect(await x("API reference lead")).toBeGreaterThan(await x("Docs lead"));
     expect(await x("Endpoint examples")).toBeGreaterThan(await x("API reference lead"));
+    // A manager card's meta stays one line: its tag beside the project, not stacked under a separator.
+    for (const title of ["Docs lead", "API reference lead"]) {
+      const middle = async (selector: string) => {
+        const box = (await card(page, title).locator(selector).boundingBox())!;
+        return box.y + box.height / 2;
+      };
+      expect(Math.abs((await middle(".dash-team")) - (await middle(".dash-meta.is-project")))).toBeLessThan(2);
+    }
     if (SHOTS) {
       await settled(page);
       await page.screenshot({ path: `${SHOTS}/web-overview-top.png` });
@@ -80,7 +88,7 @@ test.describe("desktop", () => {
     await page.keyboard.press("/");
     await page.keyboard.type("Checkout");
     await expect(card(page, "Checkout copy")).toBeVisible();
-    await expect(dash(page).locator(".dash-team__toggle")).toHaveCount(0);
+    await expect(dash(page).locator(".dash-tree__toggle")).toHaveCount(0);
     await dash(page).getByRole("searchbox", { name: "Search agents" }).fill("");
     await expect(disclosure(page, "Docs lead")).toBeVisible();
 
@@ -91,7 +99,7 @@ test.describe("desktop", () => {
 
     // Back to all: no trees, every card.
     await level(page).getByRole("radio", { name: "All agents" }).click();
-    await expect(dash(page).locator(".dash-team__toggle")).toHaveCount(0);
+    await expect(dash(page).locator(".dash-tree__toggle")).toHaveCount(0);
     await expect(card(page, "Endpoint examples")).toHaveCount(1);
   });
 

@@ -404,47 +404,51 @@
   font-size: var(--text-xs);
   font-weight: 600;
 }
+/* Its parts wrap to a second line in a narrow column, each kept whole, as on iOS. Each part's
+   separator sits in its left padding; the meta reaches one separator's width left of the card's
+   content and clips that strip, so a part starting a line shows no separator. */
 .dash-card__meta {
+  --sep: 13px;
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  row-gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  margin-left: calc(-1 * var(--sep));
+  clip-path: inset(0 0 0 var(--sep));
   color: var(--q-muted);
   font-size: var(--q-meta);
 }
 .dash-meta {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   flex: none;
   min-width: 0;
+  max-width: 100%;
+  padding-left: var(--sep);
   white-space: nowrap;
 }
-.dash-meta.is-project {
-  flex: 0 0 auto;
-  max-width: 50%;
+.dash-meta::before {
+  content: "·";
+  position: absolute;
+  left: 0;
+  width: var(--sep);
+  text-align: center;
+  color: var(--q-faint);
 }
-.dash-meta.dash-team {
+.dash-meta.is-project {
   flex: 0 1 auto;
-  min-width: 4ch;
 }
 .dash-meta__name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dash-meta + .dash-meta::before {
-  content: "·";
-  margin: 0 6px;
-  color: var(--q-faint);
-}
 .dash-schedule__id {
   font-family: var(--font-mono);
-}
-.dash-team {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .dash-todo {
   display: inline-flex;
@@ -721,13 +725,13 @@
 }
 
 /* A manager's team as a tree beneath its card: a disclosure, then its members indented on a rule. */
-.dash-team {
+.dash-tree {
   display: flex;
   flex-direction: column;
   flex: none;
   gap: 4px;
 }
-.dash-team__toggle {
+.dash-tree__toggle {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
@@ -744,22 +748,22 @@
   font-weight: 500;
   cursor: pointer;
 }
-.dash-team__toggle:hover {
+.dash-tree__toggle:hover {
   background: var(--color-hover);
   color: var(--q-ink-2);
 }
-.dash-team__toggle:focus-visible {
+.dash-tree__toggle:focus-visible {
   outline: 2px solid var(--color-focus, var(--color-accent));
   outline-offset: 1px;
 }
-.dash-team__chevron {
+.dash-tree__chevron {
   transform: rotate(-90deg);
   transition: transform var(--q-dur) var(--q-ease);
 }
-.dash-team.is-open > .dash-team__toggle .dash-team__chevron {
+.dash-tree.is-open > .dash-tree__toggle .dash-tree__chevron {
   transform: none;
 }
-.dash-team__members {
+.dash-tree__members {
   display: flex;
   flex-direction: column;
   gap: 6px;
