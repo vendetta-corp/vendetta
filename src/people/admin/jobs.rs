@@ -1,4 +1,4 @@
-//! Slow work the apps start: an instance's add, update, or removal, and a
+//! Slow work the apps start: a person's add, update, or removal, and a
 //! container project's creation, removal, or recreation. Each job runs the
 //! CLI command that does the same in a terminal, in a process of its own,
 //! and follows its `== TARGET: STEP` lines. The newest 32 are kept in memory;
@@ -25,9 +25,9 @@ const TAIL: usize = 4096;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    InstanceAdd,
-    InstanceUpdate,
-    InstanceRemove,
+    PeopleAdd,
+    PeopleUpdate,
+    PeopleRemove,
     ProjectCreate,
     ProjectRemove,
     MachineRecreate,
@@ -45,7 +45,8 @@ pub enum State {
 pub struct Job {
     pub id: String,
     pub kind: Kind,
-    pub instance: Option<String>,
+    /// The person whose Vendetta it acts in; none for this one's own.
+    pub person: Option<String>,
     pub target: String,
     pub step: Option<String>,
     pub steps: Vec<String>,
@@ -109,14 +110,14 @@ fn now_ms() -> i64 {
 }
 
 /// A new running job.
-pub fn begin(kind: Kind, instance: Option<&str>, target: &str, steps: &[&str]) -> Result<Job> {
+pub fn begin(kind: Kind, person: Option<&str>, target: &str, steps: &[&str]) -> Result<Job> {
     let job = Job {
         id: format!(
             "j-{}",
             &vendetta_protocol::process::uuid()?.replace('-', "")[..12]
         ),
         kind,
-        instance: instance.map(str::to_owned),
+        person: person.map(str::to_owned),
         target: target.to_owned(),
         step: steps.first().map(|step| (*step).to_owned()),
         steps: steps.iter().map(|step| (*step).to_owned()).collect(),
@@ -400,7 +401,7 @@ mod tests {
     #[test]
     fn only_the_newest_are_kept() {
         for index in 0..40 {
-            let job = begin(Kind::InstanceUpdate, None, &format!("t{index}"), &["copy"]).unwrap();
+            let job = begin(Kind::PeopleUpdate, None, &format!("t{index}"), &["copy"]).unwrap();
             update(&job.id, |job| job.state = State::Done);
         }
         assert!(list().len() <= KEPT + 4);

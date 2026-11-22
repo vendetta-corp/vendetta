@@ -37,6 +37,13 @@ const METHODS: &[&str] = &[
     "instance_remove_plan",
     "instance_remove",
     "instance_rename",
+    "people_add",
+    "people_connect",
+    "people_rename",
+    "people_master",
+    "people_update",
+    "people_remove_plan",
+    "people_remove",
     "container_projects",
     "container_project_create",
     "container_project_finish",
@@ -121,12 +128,9 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         std::env::var_os(crate::people::machines::INSIDE_ENV).is_none(),
         "machine_unsupported: {name} is the host's, never a machine's"
     );
-    if let Some(instance) = args.get("instance").filter(|value| !value.is_null()) {
-        let instance = instance
-            .as_str()
-            .context("instance names a person")?
-            .to_owned();
-        return remote(control, name, &instance, args).map(Some);
+    if let Some(person) = args.get("person").filter(|value| !value.is_null()) {
+        let person = person.as_str().context("person names a person")?.to_owned();
+        return remote(control, name, &person, args).map(Some);
     }
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
@@ -135,6 +139,34 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             require_owner(control, name)?;
             require_admin(name)?;
             instances()
+        }
+        "people_add" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_add(args)
+        }
+        "people_connect" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            crate::people::sharing::overview::connect(text(args, "name")?)
+        }
+        "people_update" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_update(args)
+        }
+        "people_master" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            let person = instance_name(args)?;
+            let on = args["on"].as_bool().context("on is required")?;
+            let job = share_capability(person, "master", on)?;
+            Ok(json!({ "job": job }))
+        }
+        "people_remove" => {
+            require_owner(control, name)?;
+            require_admin(name)?;
+            instance_remove(args)
         }
         "instance_add" => {
             require_owner(control, name)?;
@@ -217,7 +249,7 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             );
             reload(person)
         }
-        "instance_remove_plan" => {
+        "instance_remove_plan" | "people_remove_plan" => {
             require_owner(control, name)?;
             require_admin(name)?;
             let name = instance_name(args)?;
@@ -232,7 +264,7 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             require_admin(name)?;
             instance_remove(args)
         }
-        "instance_rename" => {
+        "instance_rename" | "people_rename" => {
             require_owner(control, name)?;
             require_admin(name)?;
             let instance = instance_name(args)?;
@@ -404,7 +436,7 @@ fn instance_add(args: &Value) -> Result<Value> {
         argv.extend(["--port", port.as_str()]);
     }
     argv.extend(["--", &name]);
-    let job = jobs::begin(Kind::InstanceAdd, None, &name, &ADD_STEPS)?;
+    let job = jobs::begin(Kind::PeopleAdd, None, &name, &ADD_STEPS)?;
     let added = name.clone();
     jobs::run(&job.id, jobs::vendetta(&argv), SLOW, move |ok| {
         if let Some(peers) = crate::people::peers::peers() {
@@ -420,8 +452,9 @@ fn instance_add(args: &Value) -> Result<Value> {
             .clone();
         // The code to hand over comes with Done: their Vendetta is linked
         // first, so the apps never show the new person unreachable.
-        let pairing = first_pairing(&added);
-        Some(json!({"name": added, "web_url": web, "pairing": pairing}))
+        let connect = first_pairing(&added)
+            .map(|paired| crate::people::sharing::overview::connect_answer(&paired));
+        Some(json!({"name": added, "web_url": web, "connect": connect}))
     })?;
     Ok(json!({ "job": job }))
 }
@@ -436,7 +469,7 @@ fn instance_update(args: &Value) -> Result<Value> {
         argv.extend(["--", name.as_str()]);
     }
     let job = jobs::begin(
-        Kind::InstanceUpdate,
+        Kind::PeopleUpdate,
         None,
         name.as_deref().unwrap_or("all"),
         &UPDATE_STEPS,
@@ -470,7 +503,7 @@ pub(super) fn share_capability(name: &str, capability: &str, on: bool) -> Result
         "--",
         name.as_str(),
     ];
-    let mut job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
+    let mut job = jobs::begin(Kind::PeopleUpdate, None, &name, &UPDATE_STEPS)?;
     let title = format!(
         "Turning {} {} for {display}",
         capability.shown().0,
@@ -502,7 +535,7 @@ fn instance_remove(args: &Value) -> Result<Value> {
         "--",
         name,
     ]);
-    let job = jobs::begin(Kind::InstanceRemove, None, name, &INSTANCE_REMOVE_STEPS)?;
+    let job = jobs::begin(Kind::PeopleRemove, None, name, &INSTANCE_REMOVE_STEPS)?;
     jobs::run(&job.id, argv, SLOW, |_| {
         if let Some(peers) = crate::people::peers::peers() {
             peers.reload();
@@ -779,7 +812,7 @@ fn linked(
 fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Result<Value> {
     ensure!(
         name.starts_with("container_project") || name.starts_with("machine_"),
-        "{name} takes no instance"
+        "{name} takes no person"
     );
     require_admin(name)?;
     if matches!(
@@ -793,7 +826,7 @@ fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Re
     let link = linked(&peers, instance)?;
     let mut forwarded = args.clone();
     if let Some(map) = forwarded.as_object_mut() {
-        map.remove("instance");
+        map.remove("person");
     }
     let result = link.call(&peers, name, forwarded, QUICK)?;
     // A job there is followed here, so the admin's apps see its steps.

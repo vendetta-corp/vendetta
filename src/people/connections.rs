@@ -522,9 +522,9 @@ fn person_page(person: &str) -> Value {
         // An update for them under way: every switch waits for it.
         let busy = crate::people::admin::jobs::list().iter().any(|job| {
             job.target == person
-                && job.instance.is_none()
+                && job.person.is_none()
                 && matches!(job.state, crate::people::admin::jobs::State::Running)
-                && matches!(job.kind, crate::people::admin::jobs::Kind::InstanceUpdate)
+                && matches!(job.kind, crate::people::admin::jobs::Kind::PeopleUpdate)
         });
         children.push("takes".to_owned());
         nodes.insert(

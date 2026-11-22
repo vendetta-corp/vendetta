@@ -867,32 +867,38 @@ request with `make_git: true`), and `admin_only`.
 ### People
 
 `people {request, action, args?}` replies `people_result {request, action, ok, value?,
-message?, reason?, uncertain?}` as `schedule` does. `list` (every device) replies
-`{people: [{name, display_name, admin, me, state}]}`, `state` `linked` or `unreachable`:
-whom a share can name; a `people {people}` event follows each change. The rest are the admin's devices' only (`admin_only`
-elsewhere), the worker's [instance methods](protocol.md#instances):
+message?, reason?, uncertain?}` as `schedule` does. Every device:
 
-- `instances` → `{instances: [{name, display_name, port, web_url, state,
-  worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}],
-  address?}]}`: each person's projects and machines, never their chats. `address`, while the
-  [Tailscale plugin](plugins.md#tailscale) runs: `{state: "answering"|"waiting"|"unavailable"|"off",
-  service?, web_url?, port_web_url?, service_web_url?, note, policy?}`; show `note` as is,
-  say "Waiting for approval" while `waiting`, and `policy` as code.
-- `add {name, display_name?}` → `{job}`; then `jobs` events until it is `done`, which
-  waits for their Vendetta to link and carries its first `pairing` (as `pair` gives it):
-  show it at once. A job done without one (their Vendetta was slow to start) offers `pair`.
-- `pair {name}` → `{code, qr, web_url, expires_ms}`: show the code and a QR of `qr` to
-  hand over, with the web address and that their phone needs tailnet access.
-- `update {name?}` → `{job}`.
-- What a person takes from the admin (Claude, Git, Services, their Master, each a switch)
-  and their own connections' state come from the worker's `people`
-  [contribution](#plugin-ui), drawn in their card; their skills and MCP servers from the
-  Claude proxy's, a row opening its page. For each person, and "Your container projects"
-  (`_machines`), open `PREFIX-NAME` ([the `people` slot](dev/plugin-ui-providers.md)).
-- `remove_plan {name}` → `{plan, lines}`; show the lines (their folder goes: their
-  conversations, chats, paired devices, and container projects), have the name typed,
-  then `remove {plan}` → `{job}`.
-- `rename {name, display_name}`.
+- `list` → `{people: [{name, display_name, admin, me, state}]}`, `state` `linked` or
+  `unreachable`: whom a share can name; a `people {people}` frame follows each change.
+- `overview` → [`people_overview`](protocol.md#people) (`PeopleOverview` in the wire
+  types): People, Everyone, each person and each project's Sharing list. A
+  `{type: "people_overview", value}` frame follows every change (an identical one is not
+  resent); a device asks `overview` when it connects. On a person's devices it carries
+  `admin`, what the admin gives them, never a switch.
+
+The admin's devices only (`admin_only` elsewhere):
+
+- `add {name, display_name?}` → `{job}`; when the job is `done` it carries `connect`
+  (below), or none when their Vendetta was slow to link: offer Connect a device.
+- `connect {name}` → `{url, code, qr, expires_ms, invite, fallback_url?}`: show the code,
+  a QR of `qr`, and Copy invite (`invite`); `fallback_url` only while their address needs
+  fixing.
+- `rename {name, display_name}`, `master {name, on}` → `{job}` (ask
+  `master_off_confirm` first when turning off), `update {name?}` → `{job}`.
+- `remove_plan {name}` → `{plan, lines}`; show the lines, have the name typed, then
+  `remove {plan}` → `{job}`.
+
+`sharing {request, action, args?}` replies `sharing_result`, admin devices only:
+
+- `set {to, what, on}` → `{entry, on, reloads}`: one switch. `to` `everyone`,
+  `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` as an item's.
+- `sources {kind, to}` → `{plugin, items}`: a picker's skills, servers, or vaults.
+- `search {query, to, limit?}` → `{items}`: single password items by title.
+
+Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_master`,
+`sharing_unknown`, `sharing_busy`, `not_container`. The rules are
+[People and sharing](dev/plans/sharing.md).
 
 A paired admin device can add and remove people and their containers: revoke a lost one
 at once.
@@ -900,7 +906,7 @@ at once.
 ### Container projects
 
 `projects {request, action, args?}` replies `projects_result` the same way; `args` takes
-`instance` for another person's (admin only):
+`person` for another person's (admin only):
 
 - `list` → `{projects: [{name, state, repo, origin, image_current, memory, agents,
   unfetched?, shares?, error?}]}`, `state` `running`, `stopped`, `unreachable`,
@@ -927,12 +933,12 @@ linked again): read the container projects shown again.
   once the machine is gone they are deleted as a confirmed deletion, their chats with
   `topic_deleted`.
 
-`jobs {jobs}` events carry every job's progress, `[{id, kind, instance?, target, step?,
-steps, labels, step_label, state, error?, started_ms, ended_ms?, title?, pairing?}]`: show
+`jobs {jobs}` events carry every job's progress, `[{id, kind, person?, target, step?,
+steps, labels, step_label, state, error?, started_ms, ended_ms?, title?, connect?}]`: show
 `title` ("Turning Claude on for Ana") in place of the kind's words when present, each
 step by its `labels` entry (the words for that step in this kind of job) and the current
 one by `step_label` ("Starting" before the first), the failing one's
-`error`, and offer Retry, the same request again. A job with no `instance` acts on the
+`error`, and offer Retry, the same request again. A job with no `person` acts on the
 admin's own machine (adding a person is one); one with no `step` is starting. Events
 are not replayed: a device asks `jobs {request, action: "list"}` when it connects, as it
 does `people` and `shares`, and `jobs_result`'s `value` is `{jobs}`.

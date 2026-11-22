@@ -1177,7 +1177,7 @@ public struct WireShares: Codable, Equatable, Sendable {
 	}
 }
 
-/// A person on this computer: an instance, or the admin.
+/// A person on this computer: one the admin added, or the admin.
 public struct WirePerson: Codable, Equatable, Sendable {
 	/// Their name on this computer; what shares name.
 	public let name: String
@@ -1197,9 +1197,9 @@ public struct WirePerson: Codable, Equatable, Sendable {
 }
 
 public enum WireJobKind: String, Codable, Equatable, Sendable {
-	case instanceAdd = "instance_add"
-	case instanceUpdate = "instance_update"
-	case instanceRemove = "instance_remove"
+	case peopleAdd = "people_add"
+	case peopleUpdate = "people_update"
+	case peopleRemove = "people_remove"
 	case projectCreate = "project_create"
 	case projectRemove = "project_remove"
 	case machineRecreate = "machine_recreate"
@@ -1211,31 +1211,37 @@ public enum WireJobState: String, Codable, Equatable, Sendable {
 	case failed
 }
 
-/// A new instance's pairing code, to hand over.
-public struct WirePairing: Codable, Equatable, Sendable {
+/// `people` `connect`: how a person connects a device.
+public struct WireConnect: Codable, Equatable, Sendable {
+	public let url: String
 	public let code: String
 	/// What the QR code holds.
 	public let qr: String
-	public let web_url: String
 	public let expires_ms: Int64
+	/// What Copy invite copies.
+	public let invite: String
+	/// The port address, only while their address needs fixing.
+	public let fallback_url: String?
 
-	public init(code: String, qr: String, web_url: String, expires_ms: Int64) {
+	public init(url: String, code: String, qr: String, expires_ms: Int64, invite: String, fallback_url: String?) {
+		self.url = url
 		self.code = code
 		self.qr = qr
-		self.web_url = web_url
 		self.expires_ms = expires_ms
+		self.invite = invite
+		self.fallback_url = fallback_url
 	}
 }
 
-/// A slow step's job: an instance or a container project being made,
+/// A slow step's job: a person or a container project being added,
 /// updated, or removed.
 public struct WireJob: Codable, Equatable, Sendable {
 	public let id: String
 	public let kind: WireJobKind
-	/// The person whose instance it acts in; none for the admin's own
-	/// machine, such as an instance being added.
-	public let instance: String?
-	/// The instance or project it makes or removes.
+	/// The person whose Vendetta it acts in; none for the admin's own,
+	/// such as a person being added.
+	public let person: String?
+	/// The person or project it makes or removes.
 	public let target: String
 	/// The step it is on, or ended on; one of `steps`. None until the
 	/// first step starts.
@@ -1253,14 +1259,14 @@ public struct WireJob: Codable, Equatable, Sendable {
 	/// What it does in words, when its kind's are not enough: "Turn on
 	/// Claude for Ana". Shown in place of the kind's.
 	public let title: String?
-	/// An added person's first pairing code, on their `instance_add` once
-	/// done and their Vendetta linked; `pair` makes a new one.
-	public let pairing: WirePairing?
+	/// How an added person connects a device, on their `people_add` once
+	/// done and their Vendetta linked; `connect` makes a new code.
+	public let connect: WireConnect?
 
-	public init(id: String, kind: WireJobKind, instance: String?, target: String, step: String?, steps: [String], labels: [String]?, step_label: String?, state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, title: String?, pairing: WirePairing?) {
+	public init(id: String, kind: WireJobKind, person: String?, target: String, step: String?, steps: [String], labels: [String]?, step_label: String?, state: WireJobState, error: String?, started_ms: Int64, ended_ms: Int64?, title: String?, connect: WireConnect?) {
 		self.id = id
 		self.kind = kind
-		self.instance = instance
+		self.person = person
 		self.target = target
 		self.step = step
 		self.steps = steps
@@ -1271,94 +1277,433 @@ public struct WireJob: Codable, Equatable, Sendable {
 		self.started_ms = started_ms
 		self.ended_ms = ended_ms
 		self.title = title
-		self.pairing = pairing
+		self.connect = connect
 	}
 }
 
-public struct WireInstanceProject: Codable, Equatable, Sendable {
+public enum WireContainerState: String, Codable, Equatable, Sendable {
+	case running
+	case stopped
+	case unreachable
+	case unavailable
+	/// Listed, not made yet (a job may be making it).
+	case absent
+}
+
+/// Someone a project is shared with, and the share's id.
+public struct WireSharedWith: Codable, Equatable, Sendable {
+	public let person: String
+	public let display_name: String
+	public let share: String
+
+	public init(person: String, display_name: String, share: String) {
+		self.person = person
+		self.display_name = display_name
+		self.share = share
+	}
+}
+
+/// One of this person's projects.
+public struct WireMyProject: Codable, Equatable, Sendable {
 	public let name: String
-	public let machine: WireAgentMachine?
-	/// Its machine runs on an image an earlier install built: true until it
-	/// is recreated, which an update does only for a stopped one.
-	public let old_image: Bool?
+	public let container: Bool
+	/// A container project's machine.
+	public let state: WireContainerState?
+	/// A host project's folder, which "Move into a container" passes to
+	/// `projects` `create {from: {existing}}`.
+	public let folder: String?
+	public let shared_with: [WireSharedWith]
 
-	public init(name: String, machine: WireAgentMachine?, old_image: Bool?) {
+	public init(name: String, container: Bool, state: WireContainerState?, folder: String?, shared_with: [WireSharedWith]) {
 		self.name = name
-		self.machine = machine
-		self.old_image = old_image
-	}
-}
-
-/// Where the Tailscale plugin serves an instance: by port, and at its own
-/// name once a tailnet admin approved it.
-public struct WireInstanceAddress: Codable, Equatable, Sendable {
-	/// `answering` (at its name), `waiting` (for approval), `unavailable`
-	/// (its name cannot be served), or `off` (by port only).
-	public let state: String
-	/// `svc:vendetta-NAME`.
-	public let service: String?
-	/// The address in use.
-	public let web_url: String?
-	public let port_web_url: String?
-	public let service_web_url: String?
-	/// A sentence to show as is: the address, or the one step the owner
-	/// takes for an approval.
-	public let note: String
-	/// While it waits: the tailnet policy that approves every current name
-	/// at once, to show as code.
-	public let policy: String?
-
-	public init(state: String, service: String?, web_url: String?, port_web_url: String?, service_web_url: String?, note: String, policy: String?) {
+		self.container = container
 		self.state = state
-		self.service = service
-		self.web_url = web_url
-		self.port_web_url = port_web_url
-		self.service_web_url = service_web_url
-		self.note = note
-		self.policy = policy
+		self.folder = folder
+		self.shared_with = shared_with
 	}
 }
 
-/// One person, as the admin's People screen lists it.
-public struct WireInstance: Codable, Equatable, Sendable {
+/// This device's person and their projects.
+public struct WireOverviewMe: Codable, Equatable, Sendable {
 	public let name: String
 	public let display_name: String
-	public let port: UInt16
-	/// Their web client's address.
-	public let web_url: String
-	/// `ready`, `incomplete: STEP`, or `removing: STEP`.
-	public let state: String
-	public let worker_running: Bool
-	public let endpoint_up: Bool
-	/// Their installed Vendetta matches the admin's.
-	public let current: Bool
-	public let link: WirePeerState
-	/// Their projects' names and machines; never their chats.
-	public let projects: [WireInstanceProject]
-	/// Their tailnet address, while the Tailscale plugin serves it.
-	public let address: WireInstanceAddress?
+	public let admin: Bool
+	/// "3 projects · 1 shared with Ana".
+	public let line: String
+	/// Container projects first; never the Master's.
+	public let projects: [WireMyProject]
 
-	public init(name: String, display_name: String, port: UInt16, web_url: String, state: String, worker_running: Bool, endpoint_up: Bool, current: Bool, link: WirePeerState, projects: [WireInstanceProject], address: WireInstanceAddress?) {
+	public init(name: String, display_name: String, admin: Bool, line: String, projects: [WireMyProject]) {
 		self.name = name
 		self.display_name = display_name
-		self.port = port
-		self.web_url = web_url
-		self.state = state
-		self.worker_running = worker_running
-		self.endpoint_up = endpoint_up
-		self.current = current
-		self.link = link
+		self.admin = admin
+		self.line = line
 		self.projects = projects
-		self.address = address
 	}
 }
 
-/// The People `instances` answer: each person's instance.
-public struct WireInstancesResult: Codable, Equatable, Sendable {
-	public let instances: [WireInstance]
+public enum WireSharingKind: String, Codable, Equatable, Sendable {
+	case claude
+	case git
+	case voice
+	case skill
+	case mcp
+	case vault
+	case item
+}
 
-	public init(instances: [WireInstance]) {
-		self.instances = instances
+/// Where a shared item comes from, widest first.
+public enum WireSharingSource: String, Codable, Equatable, Sendable {
+	case everyone
+	case person
+	case project
+}
+
+public enum WireSharingState: String, Codable, Equatable, Sendable {
+	case ok
+	/// Their machine has its own of that name, which wins.
+	case own
+	/// The admin's side has none now.
+	case unavailable
+	/// The admin no longer has it; it serves nothing.
+	case gone
+}
+
+/// One resolved entry of a Sharing list.
+public struct WireSharingItem: Codable, Equatable, Sendable {
+	/// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
+	public let what: String
+	public let kind: WireSharingKind
+	public let title: String
+	public let detail: String?
+	public let sources: [WireSharingSource]
+	/// Set on the target this list belongs to: its switch turns it off.
+	/// One that is not is dimmed ("From Everyone").
+	public let here: Bool
+	public let state: WireSharingState
+	/// Running machines that take it when next restarted.
+	public let restart: [String]?
+
+	public init(what: String, kind: WireSharingKind, title: String, detail: String?, sources: [WireSharingSource], here: Bool, state: WireSharingState, restart: [String]?) {
+		self.what = what
+		self.kind = kind
+		self.title = title
+		self.detail = detail
+		self.sources = sources
+		self.here = here
+		self.state = state
+		self.restart = restart
+	}
+}
+
+/// The Everyone row: what every person and container project gets.
+public struct WireEveryoneSharing: Codable, Equatable, Sendable {
+	public let sharing: [WireSharingItem]
+	public let line: String
+
+	public init(sharing: [WireSharingItem], line: String) {
+		self.sharing = sharing
+		self.line = line
+	}
+}
+
+public enum WirePersonStatus: String, Codable, Equatable, Sendable {
+	/// Their Vendetta is linked.
+	case online
+	/// Their workers are stopped or cannot be reached.
+	case offline
+	/// An add job runs or failed: `setup` says which.
+	case settingUp = "setting_up"
+	case removing
+}
+
+/// The add job of a person being set up.
+public struct WirePersonSetup: Codable, Equatable, Sendable {
+	public let job: String
+	public let step: String?
+	public let state: WireJobState
+	public let error: String?
+
+	public init(job: String, step: String?, state: WireJobState, error: String?) {
+		self.job = job
+		self.step = step
+		self.state = state
+		self.error = error
+	}
+}
+
+public enum WireAddressState: String, Codable, Equatable, Sendable {
+	case live
+	/// Served, but not live yet: `fix` says what to do.
+	case fix
+	case offline
+}
+
+/// A person's one address.
+public struct WireAddress: Codable, Equatable, Sendable {
+	public let state: WireAddressState
+	public let url: String
+
+	public init(state: WireAddressState, url: String) {
+		self.state = state
+		self.url = url
+	}
+}
+
+/// One thing to do: open `url`, or copy `copy`.
+public struct WireFixStep: Codable, Equatable, Sendable {
+	public let label: String
+	public let detail: String?
+	public let url: String?
+	public let copy: String?
+
+	public init(label: String, detail: String?, url: String?, copy: String?) {
+		self.label = label
+		self.detail = detail
+		self.url = url
+		self.copy = copy
+	}
+}
+
+/// What makes a person's address live, as a list (never numbered).
+public struct WireAddressFix: Codable, Equatable, Sendable {
+	public let title: String
+	public let steps: [WireFixStep]
+	public let note: String?
+
+	public init(title: String, steps: [WireFixStep], note: String?) {
+		self.title = title
+		self.steps = steps
+		self.note = note
+	}
+}
+
+/// A project of a person's, or one of this person's shared with them.
+public struct WirePersonProject: Codable, Equatable, Sendable {
+	public let name: String
+	/// Their name, or `me` for one of this person's shared with them.
+	public let owner: String
+	/// Theirs and shared with this person.
+	public let shared_with_me: Bool?
+	/// The share's id: received for theirs, given for this person's.
+	public let share: String?
+	public let state: WireContainerState
+
+	public init(name: String, owner: String, shared_with_me: Bool?, share: String?, state: WireContainerState) {
+		self.name = name
+		self.owner = owner
+		self.shared_with_me = shared_with_me
+		self.share = share
+		self.state = state
+	}
+}
+
+/// A person on People. On a person's own devices only `name`,
+/// `display_name`, `status`, and `projects` are set; on the admin's, all.
+public struct WireOverviewPerson: Codable, Equatable, Sendable {
+	public let name: String
+	public let display_name: String
+	public let status: WirePersonStatus
+	public let setup: WirePersonSetup?
+	/// Their Vendetta runs another build than the admin's: offer Update.
+	public let outdated: Bool?
+	/// "Their own Master".
+	public let master: Bool?
+	/// What to ask before turning their Master off.
+	public let master_off_confirm: String?
+	public let address: WireAddress?
+	/// While `address.state` is `fix`: the steps, drawn as a list.
+	public let fix: WireAddressFix?
+	/// Their connected accounts in one line ("GitHub ana-k"); none when
+	/// none is connected.
+	public let account: String?
+	/// What People prints under the name.
+	public let line: String?
+	/// Theirs, then the admin's shared with them. Never their Master's.
+	public let projects: [WirePersonProject]
+	/// Each of their projects' resolved list.
+	public let project_sharing: [String: [WireSharingItem]]?
+	/// Their resolved list: Everyone's and theirs.
+	public let sharing: [WireSharingItem]?
+
+	public init(name: String, display_name: String, status: WirePersonStatus, setup: WirePersonSetup?, outdated: Bool?, master: Bool?, master_off_confirm: String?, address: WireAddress?, fix: WireAddressFix?, account: String?, line: String?, projects: [WirePersonProject], project_sharing: [String: [WireSharingItem]]?, sharing: [WireSharingItem]?) {
+		self.name = name
+		self.display_name = display_name
+		self.status = status
+		self.setup = setup
+		self.outdated = outdated
+		self.master = master
+		self.master_off_confirm = master_off_confirm
+		self.address = address
+		self.fix = fix
+		self.account = account
+		self.line = line
+		self.projects = projects
+		self.project_sharing = project_sharing
+		self.sharing = sharing
+	}
+}
+
+/// Which rows a Sharing list shows at all.
+public struct WireSharingAvailable: Codable, Equatable, Sendable {
+	public let claude: Bool
+	public let git: Bool
+	public let voice: Bool
+	public let skills: Bool
+	public let passwords: Bool
+
+	public init(claude: Bool, git: Bool, voice: Bool, skills: Bool, passwords: Bool) {
+		self.claude = claude
+		self.git = git
+		self.voice = voice
+		self.skills = skills
+		self.passwords = passwords
+	}
+}
+
+/// On a person's devices: what the admin gives them, never a switch.
+public struct WireAdminSharing: Codable, Equatable, Sendable {
+	public let name: String
+	public let display_name: String
+	public let sharing: [WireSharingItem]
+	public let project_sharing: [String: [WireSharingItem]]?
+
+	public init(name: String, display_name: String, sharing: [WireSharingItem], project_sharing: [String: [WireSharingItem]]?) {
+		self.name = name
+		self.display_name = display_name
+		self.sharing = sharing
+		self.project_sharing = project_sharing
+	}
+}
+
+/// `people_overview` (People `overview` and the `people_overview` frame): one
+/// read for People, a person, and each project screen. On the admin's
+/// devices `everyone`, `projects`, `available`, and `jobs` are set; on a
+/// person's, `admin` (what the admin gives them, read-only) instead.
+public struct WirePeopleOverview: Codable, Equatable, Sendable {
+	public let me: WireOverviewMe
+	public let everyone: WireEveryoneSharing?
+	public let people: [WireOverviewPerson]
+	/// Each of the admin's container projects' resolved list.
+	public let projects: [String: [WireSharingItem]]?
+	public let available: WireSharingAvailable?
+	public let jobs: [WireJob]?
+	public let admin: WireAdminSharing?
+
+	public init(me: WireOverviewMe, everyone: WireEveryoneSharing?, people: [WireOverviewPerson], projects: [String: [WireSharingItem]]?, available: WireSharingAvailable?, jobs: [WireJob]?, admin: WireAdminSharing?) {
+		self.me = me
+		self.everyone = everyone
+		self.people = people
+		self.projects = projects
+		self.available = available
+		self.jobs = jobs
+		self.admin = admin
+	}
+}
+
+/// One store entry: `to` gets `what`.
+public struct WireSharingEntry: Codable, Equatable, Sendable {
+	public let to: String
+	public let what: String
+
+	public init(to: String, what: String) {
+		self.to = to
+		self.what = what
+	}
+}
+
+public struct WireSharingReload: Codable, Equatable, Sendable {
+	public let name: String
+	public let sessions: UInt32
+
+	public init(name: String, sessions: UInt32) {
+		self.name = name
+		self.sessions = sessions
+	}
+}
+
+/// `sharing` `set`'s answer.
+public struct WireSharingSetResult: Codable, Equatable, Sendable {
+	public let entry: WireSharingEntry
+	public let on: Bool
+	/// People whose chats reload once idle, and how many.
+	public let reloads: [WireSharingReload]?
+
+	public init(entry: WireSharingEntry, on: Bool, reloads: [WireSharingReload]?) {
+		self.entry = entry
+		self.on = on
+		self.reloads = reloads
+	}
+}
+
+public enum WireSourcesPlugin: String, Codable, Equatable, Sendable {
+	case running
+	case unavailable
+}
+
+public enum WireSourceState: String, Codable, Equatable, Sendable {
+	case ok
+	/// Cannot be shared: `reason` says why.
+	case refused
+	case failed
+	/// The target has its own of that name.
+	case own
+	/// A vault of a locked provider.
+	case locked
+}
+
+public struct WireSourceItem: Codable, Equatable, Sendable {
+	public let what: String
+	public let title: String
+	public let detail: String?
+	public let state: WireSourceState
+	public let reason: String?
+	/// Resolved for the target asked about.
+	public let on: Bool
+	public let sources: [WireSharingSource]?
+
+	public init(what: String, title: String, detail: String?, state: WireSourceState, reason: String?, on: Bool, sources: [WireSharingSource]?) {
+		self.what = what
+		self.title = title
+		self.detail = detail
+		self.state = state
+		self.reason = reason
+		self.on = on
+		self.sources = sources
+	}
+}
+
+/// `sharing` `sources`: what a picker lists.
+public struct WireSharingSources: Codable, Equatable, Sendable {
+	public let plugin: WireSourcesPlugin
+	public let items: [WireSourceItem]
+
+	public init(plugin: WireSourcesPlugin, items: [WireSourceItem]) {
+		self.plugin = plugin
+		self.items = items
+	}
+}
+
+public struct WireSearchItem: Codable, Equatable, Sendable {
+	public let what: String
+	public let title: String
+	public let detail: String?
+	public let on: Bool
+
+	public init(what: String, title: String, detail: String?, on: Bool) {
+		self.what = what
+		self.title = title
+		self.detail = detail
+		self.on = on
+	}
+}
+
+/// `sharing` `search`: single password items by title, never a value.
+public struct WireSharingSearch: Codable, Equatable, Sendable {
+	public let items: [WireSearchItem]
+
+	public init(items: [WireSearchItem]) {
+		self.items = items
 	}
 }
 
@@ -1432,15 +1777,6 @@ public struct WireProviderItem: Codable, Equatable, Sendable {
 		self.updated_ms = updated_ms
 		self.clone_url = clone_url
 	}
-}
-
-public enum WireContainerState: String, Codable, Equatable, Sendable {
-	case running
-	case stopped
-	case unreachable
-	case unavailable
-	/// Listed, not made yet (a job may be making it).
-	case absent
 }
 
 /// How a container project began.
@@ -1859,7 +2195,7 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	/// The VAPID public key (base64url) a browser subscribes to Web Push
 	/// with; absent while Web Push is off.
 	public let web_push_key: String?
-	/// This device's person is the admin: it manages instances (People).
+	/// This device's person is the admin: it manages people (People).
 	public let admin: Bool?
 	/// The project the Master runs in: the apps list it as no project, as the
 	/// Master's own row stands for it. Absent without a Master.
@@ -2425,8 +2761,19 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case notContainer = "not_container"
 	/// The folder is not a git repository; `make_git` makes it one.
 	case notGit = "not_git"
-	/// Only the admin's devices manage instances.
+	/// Only the admin's devices manage people.
 	case adminOnly = "admin_only"
 	/// The chat's agent is still starting: clients queue the message instead.
 	case starting
+	/// Only the owner changes this, never an agent.
+	case ownerOnly = "owner_only"
+	/// What this target never takes: Claude or Git on the admin's project,
+	/// Voice on any project.
+	case sharingNotHere = "sharing_not_here"
+	/// A person's Master's project takes what the person has.
+	case sharingMaster = "sharing_master"
+	/// No such person, project, skill, server, vault, or item.
+	case sharingUnknown = "sharing_unknown"
+	/// Sharing is being changed elsewhere; nothing was changed.
+	case sharingBusy = "sharing_busy"
 }
