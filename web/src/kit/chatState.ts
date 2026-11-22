@@ -753,8 +753,9 @@ export function changedProjectJobs(before: readonly Job[] | undefined, after: re
 }
 
 /**
- * Home with every project of this person's that has no agents yet: their own
- * container projects, with how each machine is, and projects shared with them.
+ * Home with every project of this person's that has no agents: their own
+ * container projects, with how each machine is, projects shared with them,
+ * and every other project the app knows whose chats are all gone.
  * They follow the projects with agents, which keep their place.
  */
 export function withProjects(tree: Tree, state: ChatState, containers: readonly Wire.ContainerProject[], filter = ""): Tree {
@@ -782,6 +783,9 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
   }
+  // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.
+  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== state.masterProject);
+  for (const group of own.sort((a, b) => a.name.localeCompare(b.name))) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   return extra.length ? { ...tree, sections: [...tree.sections, ...extra] } : tree;
 }
 
