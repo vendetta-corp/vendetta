@@ -1377,11 +1377,15 @@ struct ComposerField: UIViewRepresentable {
                 view.finishEdit(NSRange(location: chip.location, length: 0))
                 return false
             }
-            return view.handleBlockEdit(range, replacement: text)
+            guard view.handleBlockEdit(range, replacement: text) else { return false }
+            return view.typeInSwitchedStyle(range, text)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
-            (view as? PastingTextView)?.changedFormats()
+            guard let view = view as? PastingTextView else { return }
+            // The caret moved: a style switched where it was no longer holds.
+            if view.switchedStyle != nil, view.selectedRange != view.switchedAt { view.switchedStyle = nil }
+            view.changedFormats()
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -1412,6 +1416,11 @@ struct ComposerField: UIViewRepresentable {
 /// reads and writes its styled text as Markdown.
 final class PastingTextView: UITextView {
     var pasted: ((PastedItems) -> Void)?
+    /// A style switched at the caret, for what is typed there next: UIKit types with the
+    /// style of the text before the caret, not `typingAttributes`, so this view inserts it.
+    var switchedStyle: [NSAttributedString.Key: Any]?
+    /// Where the caret was when the style was switched.
+    var switchedAt = NSRange(location: NSNotFound, length: 0)
     /// People's names drawn as chips beside `@Photo N`, longest first.
     var chipNames: [String] = [] {
         didSet {
