@@ -39,6 +39,12 @@ final class StyledTextTests: XCTestCase {
         let coordinator = field.makeCoordinator()
         let view = self.field()
         view.delegate = coordinator
+        // As in the composer: in a window and editing, where UIKit keeps the typing style.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.becomeFirstResponder()
         view.insertText("the ")
         view.apply(.bold)
         view.insertText("flaky")
