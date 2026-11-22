@@ -147,12 +147,7 @@ export function machineError(project: Pick<ContainerProject, "error" | "state">,
 
 /** What a job does, as its row says: its own title ("Turning the shared login on for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
 export function jobTitle(job: Pick<Job, "kind" | "target" | "title">): string {
-  if (job.title) return job.title;
-  // People's jobs as docs/dev/plans/sharing.md names them; the kit words the rest.
-  if (job.kind === ("people_add" as Job["kind"])) return `Adding ${job.target}`;
-  if (job.kind === ("people_update" as Job["kind"])) return !job.target || job.target === "all" ? "Updating everyone" : `Updating ${job.target}`;
-  if (job.kind === ("people_remove" as Job["kind"])) return `Removing ${job.target}`;
-  return kit.sharingJobTitle(job.kind, job.target);
+  return job.title || kit.sharingJobTitle(job.kind, job.target);
 }
 
 /** The People screen's In progress: every person's add, update, or removal still running or failed, from any device, newest first. */

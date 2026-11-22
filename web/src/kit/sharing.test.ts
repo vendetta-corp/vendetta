@@ -278,7 +278,7 @@ describe("plainJobFailure", () => {
 });
 
 describe("people's jobs and machines, as iOS words them", () => {
-  const job = (kind: string, target: string, state: Job["state"] = "running", started_ms = 1): Job => ({ id: `${kind}-${target}`, kind: kind as Job["kind"], target, steps: [], state, started_ms });
+  const job = (kind: Job["kind"], target: string, state: Job["state"] = "running", started_ms = 1): Job => ({ id: `${kind}-${target}`, kind, target, steps: [], state, started_ms });
   test("titles each job", () => {
     expect(jobTitle(job("people_add", "ana"))).toBe("Adding ana");
     expect(jobTitle(job("people_update", ""))).toBe("Updating everyone");
