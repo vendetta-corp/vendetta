@@ -4,9 +4,20 @@ import Foundation
 
 public enum AgentState: String, Codable, Sendable, CaseIterable {
     case running, idle, question, approval, starting, unknown, exited
+    /// An idle manager with an agent beneath it, at any depth, still working
+    /// (docs/dev/teams.md): shown as its own state, idle for everything that
+    /// waits for a turn to end or decides what may be sent.
+    case teamWorking = "team_working"
 
     /// Approval and questions need the owner; they sort and badge first.
     public var needsAttention: Bool { agentNeedsAttention(state: rawValue) }
+
+    /// The agent's own state, for turn ends and what may be sent: a manager
+    /// whose team works is idle itself.
+    public var own: AgentState { self == .teamWorking ? .idle : self }
+
+    /// Working, starting, or a manager whose team works: what Working counts.
+    public var working: Bool { self == .running || self == .starting || self == .teamWorking }
 
     public init(_ wire: WireTopicState) {
         self = AgentState(rawValue: wire.rawValue) ?? .unknown
@@ -19,6 +30,7 @@ public enum AgentState: String, Codable, Sendable, CaseIterable {
         case .question: return "Question waiting"
         case .approval: return "Approval required"
         case .starting: return "Starting…"
+        case .teamWorking: return "Team working"
         case .unknown: return "Unknown"
         case .exited: return "Exited"
         }

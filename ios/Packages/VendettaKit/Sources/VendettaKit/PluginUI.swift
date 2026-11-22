@@ -199,14 +199,31 @@ public struct UiFilter: Codable, Equatable, Hashable, Sendable {
     public var narrows: Bool { picks || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 }
 
-/// What a filter hides on a page, and each counting layout's visible children.
+/// What a filter hides on a page, each counting layout's visible children,
+/// and each `agent` with a `team`'s tree.
 public struct UiVisible: Equatable, Sendable {
+    /// An agent's team as its disclosure shows it: its members at any depth,
+    /// each once, how many of them work, and whether one passes the filter.
+    public struct Tree: Equatable, Sendable {
+        public var members: Int
+        public var working: Int
+        public var shown: Bool
+
+        public init(members: Int, working: Int, shown: Bool) {
+            self.members = members
+            self.working = working
+            self.shown = shown
+        }
+    }
+
     public var hidden: Set<String>
     public var counts: [String: Int]
+    public var trees: [String: Tree]
 
-    public init(hidden: Set<String> = [], counts: [String: Int] = [:]) {
+    public init(hidden: Set<String> = [], counts: [String: Int] = [:], trees: [String: Tree] = [:]) {
         self.hidden = hidden
         self.counts = counts
+        self.trees = trees
     }
 }
 
@@ -289,7 +306,13 @@ public struct UiPage: Equatable, Sendable {
         for (key, node) in nodes {
             var fields: [String: JSON] = ["kind": node["kind"]]
             if !node["facets"].isNull { fields["facets"] = node["facets"] }
+            if !node["only"].isNull { fields["only"] = node["only"] }
             if !node["search"].isNull { fields["search"] = node["search"] }
+            // A team's tree counts its members' states.
+            if node["kind"] == "agent" {
+                if !node["team"].isNull { fields["team"] = node["team"] }
+                fields["agent"] = ["state": node["agent"]["state"]]
+            }
             if !node["count"].isNull {
                 fields["count"] = node["count"]
                 fields["children"] = node["children"]
@@ -301,14 +324,22 @@ public struct UiPage: Equatable, Sendable {
 
     /// What `filter` hides, from the kit.
     public func visible(_ filter: UiFilter) -> UiVisible {
-        guard filter.narrows || nodes.values.contains(where: { $0["count"] == "visible" }) else { return UiVisible() }
+        // Nodes shown only for some picks, and teams' trees, need the kit even with nothing picked.
+        guard filter.narrows || nodes.values.contains(where: { $0["count"] == "visible" || !$0["only"].isNull || !$0["team"].isNull })
+        else { return UiVisible() }
         let filterJSON = (try? JSONEncoder().encode(filter)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         let read = (try? JSON.parse(uiVisible(page: filtered.serialized(), filter: filterJSON))) ?? .null
         var counts: [String: Int] = [:]
         if case .object(let object) = read["counts"] {
             for (key, value) in object { counts[key] = value.int ?? 0 }
         }
-        return UiVisible(hidden: Set((read["hidden"].array ?? []).compactMap(\.string)), counts: counts)
+        var trees: [String: UiVisible.Tree] = [:]
+        if case .object(let object) = read["trees"] {
+            for (key, tree) in object {
+                trees[key] = UiVisible.Tree(members: tree["members"].int ?? 0, working: tree["working"].int ?? 0, shown: tree["shown"] == true)
+            }
+        }
+        return UiVisible(hidden: Set((read["hidden"].array ?? []).compactMap(\.string)), counts: counts, trees: trees)
     }
 
     /// A node this app draws: its kind known and its click one it can follow.
