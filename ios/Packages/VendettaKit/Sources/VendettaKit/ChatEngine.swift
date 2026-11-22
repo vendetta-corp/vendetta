@@ -200,7 +200,8 @@ extension ChatState {
                 let data = frame["data"].string.flatMap({ Data(base64Encoded: $0) })
             else { return [] }
             return [.narrationPart(request: request, index: Int(index), data: data, length: frame["length"].number)]
-        case "narration_result":
+        case "narration_result", "transcribe_result":
+            // A transcription's words are in the frame's `text`.
             guard let request = frame["request"].string else { return [] }
             let ok = frame["ok"].bool == true
             return [.result(RequestResult(request: request, ok: ok, value: frame, message: ok ? nil : frame["message"].string))]

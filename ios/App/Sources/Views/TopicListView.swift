@@ -787,6 +787,17 @@ struct TopicListChrome: ViewModifier {
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 Haptics.select()
+                // An open line to Master, over the app: where you are stays under it.
+                model.enterCommand()
+            } label: {
+                Image(systemName: "headphones")
+            }
+            .accessibilityLabel("Command Mode")
+            .accessibilityIdentifier("command-enter")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                Haptics.select()
                 // Talk to Master without leaving the screen you are on.
                 model.startVoiceMode(topic: listing.tree(filter: "").master?.id)
             } label: {

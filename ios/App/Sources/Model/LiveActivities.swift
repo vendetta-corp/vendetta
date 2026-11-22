@@ -101,7 +101,9 @@ final class LiveActivities {
 
     private var activities: [JSON] {
         #if canImport(ActivityKit)
+            // Command mode's is the app's own: the server never pushes to it.
             return Activity<VendettaActivity>.activities
+                .filter { $0.attributes.kind != .command }
                 .filter { $0.activityState == .active || $0.activityState == .stale }
                 .map { activity in
                     var entry: [String: JSON] = ["key": .string(activity.attributes.key)]
@@ -165,6 +167,62 @@ final class LiveActivities {
             }
         }
     #endif
+
+    // MARK: Command mode
+
+    /// Command mode's activity ended on the phone (swiped away, or by iOS).
+    var commandEnded: (() -> Void)?
+    private var lastCommand: LiveContent?
+
+    /// Command mode's activity is on the lock screen.
+    var commandShowing: Bool {
+        #if canImport(ActivityKit)
+            Activity<VendettaActivity>.activities.contains {
+                $0.attributes.kind == .command && $0.activityState == .active
+            }
+        #else
+            false
+        #endif
+    }
+
+    /// Starts command mode's activity, or updates the one running: started
+    /// here with no push token, since only the app updates it.
+    func command(_ content: LiveContent) {
+        guard content != lastCommand else { return }
+        lastCommand = content
+        #if canImport(ActivityKit)
+            let running = Activity<VendettaActivity>.activities.filter {
+                $0.attributes.kind == .command && $0.activityState == .active
+            }
+            if let activity = running.first {
+                Task { await activity.update(ActivityContent(state: content, staleDate: nil, relevanceScore: 100)) }
+                return
+            }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            let key = "command@\(Int64(Date().timeIntervalSince1970 * 1000))"
+            guard
+                let activity = try? Activity.request(
+                    attributes: VendettaActivity(kind: .command, key: key),
+                    content: ActivityContent(state: content, staleDate: nil, relevanceScore: 100), pushType: nil)
+            else { return }
+            Task { @MainActor in
+                for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                    if self.lastCommand != nil { self.commandEnded?() }
+                    break
+                }
+            }
+        #endif
+    }
+
+    /// Command mode ended: its activity goes at once.
+    func endCommand() {
+        lastCommand = nil
+        #if canImport(ActivityKit)
+            for activity in Activity<VendettaActivity>.activities where activity.attributes.kind == .command {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
+        #endif
+    }
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
