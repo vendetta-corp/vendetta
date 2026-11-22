@@ -1,6 +1,6 @@
 //! A person on this computer: a Vendetta worker, its state, and an app port,
 //! all under the admin's Linux account, whose agents run only in their
-//! container projects. The admin's `vendetta instance` makes the layout here;
+//! container projects. The admin's `vendetta people` makes the layout here;
 //! the `vendetta-person-*@NAME` units run `vendetta person NAME …` in it.
 //!
 //! ```text
@@ -212,7 +212,7 @@ pub(crate) fn run(name: &str, command: &[String]) -> Result<()> {
         "A person's Vendetta cannot start another person's"
     );
     let admin_state = vendetta_protocol::state_directory();
-    let registry = crate::people::instances::registry::Store::peek(&admin_state)?;
+    let registry = crate::people::members::registry::Store::peek(&admin_state)?;
     let entry = registry
         .get(name)
         .with_context(|| format!("{name} is not a person Vendetta added"))?;
@@ -226,7 +226,7 @@ pub(crate) fn run(name: &str, command: &[String]) -> Result<()> {
         ["notify", "run", ..] | ["schedule", "run", ..]
     );
     ensure!(
-        !starts || entry.state != crate::people::instances::registry::State::Removing,
+        !starts || entry.state != crate::people::members::registry::State::Removing,
         "{name} is being removed"
     );
     let root = root(&admin_state, name);

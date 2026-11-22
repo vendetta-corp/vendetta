@@ -35,7 +35,7 @@ fn reached(to: &To) -> Vec<String> {
     match to {
         To::Everyone => {
             let mut people: Vec<String> =
-                crate::people::instances::registry::Store::peek(&super::admin_state())
+                crate::people::members::registry::Store::peek(&super::admin_state())
                     .map(|registry| {
                         registry
                             .instances

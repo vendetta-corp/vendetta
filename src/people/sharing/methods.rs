@@ -22,7 +22,7 @@ fn publish(events: &[Event]) {
 /// The people Vendetta added, by name.
 fn person_known(name: &str) -> Result<bool> {
     Ok(
-        crate::people::instances::registry::Store::peek(&super::admin_state())?
+        crate::people::members::registry::Store::peek(&super::admin_state())?
             .instances
             .iter()
             .any(|instance| instance.name == name),
@@ -68,7 +68,7 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
                 "sharing_unknown: no person called {owner}"
             );
             ensure!(
-                name != crate::people::instances::setup::MASTER,
+                name != crate::people::members::setup::MASTER,
                 "sharing_master: their Master gets what {owner} has; share it with them"
             );
             let known = crate::proxies::reported_machines()

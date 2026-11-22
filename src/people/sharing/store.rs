@@ -38,7 +38,7 @@ impl To {
         }
         if let Some(name) = text.strip_prefix("person:") {
             ensure!(
-                crate::people::instances::valid_name(name),
+                crate::people::members::valid_name(name),
                 "sharing_unknown: {name:?} is not a person's name"
             );
             return Ok(Self::Person(name.to_owned()));
@@ -47,7 +47,7 @@ impl To {
             let (owner, name) = match project.split_once('/') {
                 Some((owner, name)) => {
                     ensure!(
-                        crate::people::instances::valid_name(owner),
+                        crate::people::members::valid_name(owner),
                         "sharing_unknown: {owner:?} is not a person's name"
                     );
                     (Some(owner.to_owned()), name)
@@ -437,7 +437,7 @@ pub(crate) fn change<T>(state: &Path, edit: impl FnOnce(&mut Store) -> Result<T>
     let result = edit(&mut store)?;
     if store != before {
         let text = format!("{}\n", serde_json::to_string_pretty(&store.to_raw())?);
-        crate::people::instances::setup::write_replacing(&file, &text, 0o600)?;
+        crate::people::members::setup::write_replacing(&file, &text, 0o600)?;
     }
     Ok(result)
 }

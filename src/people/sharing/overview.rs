@@ -311,7 +311,7 @@ fn overview(control: &mut Control) -> Result<Value> {
     let received: Vec<Value> = shares["received"].as_array().cloned().unwrap_or_default();
     let jobs = control.call_local("jobs", json!({}))?["jobs"].take();
     let (my_projects, my_states) = my_projects(control, &given);
-    let registry = crate::people::instances::registry::Store::peek(&state)?;
+    let registry = crate::people::members::registry::Store::peek(&state)?;
     let tailnet = crate::plugins::tailnet::status();
     let mine = crate::people::sharing::build();
     let mut people = Vec::new();
@@ -333,7 +333,7 @@ fn overview(control: &mut Control) -> Result<Value> {
         let setup = jobs.as_array().into_iter().flatten().find(|job| {
             job["kind"] == "people_add" && job["target"] == name.as_str() && job["state"] != "done"
         });
-        use crate::people::instances::registry::State as Registered;
+        use crate::people::members::registry::State as Registered;
         let status = match instance.state {
             Registered::Removing => "removing",
             Registered::Adding => "setting_up",
@@ -351,10 +351,10 @@ fn overview(control: &mut Control) -> Result<Value> {
             .and_then(|link| link.build.lock().unwrap().clone())
             .is_some_and(|theirs| !mine.is_empty() && theirs != mine);
         let target = crate::plugins::tailnet::target(&tailnet, &format!("instance:{name}"));
-        let up = linked || crate::people::instances::system::endpoint_up(instance.port);
+        let up = linked || crate::people::members::system::endpoint_up(instance.port);
         let address = super::address::of(
             &display,
-            &crate::people::instances::address_in_use(instance),
+            &crate::people::members::address_in_use(instance),
             target.filter(|_| tailnet["plugin"] == "running"),
             up,
         );
@@ -369,7 +369,7 @@ fn overview(control: &mut Control) -> Result<Value> {
             .cloned()
             .unwrap_or_default()
             .into_iter()
-            .filter(|(project, _)| project != crate::people::instances::setup::MASTER)
+            .filter(|(project, _)| project != crate::people::members::setup::MASTER)
             .collect();
         let mut projects = Vec::new();
         let mut project_sharing = serde_json::Map::new();
@@ -469,7 +469,7 @@ pub(crate) fn sharing_for(person: &str) -> Result<Value> {
     let sharing = read_only(list(&store, &To::Person(person.to_owned()), &restart));
     let mut project_sharing = serde_json::Map::new();
     for (project, _) in &theirs {
-        if project == crate::people::instances::setup::MASTER {
+        if project == crate::people::members::setup::MASTER {
             continue;
         }
         let to = To::Project {
@@ -560,7 +560,7 @@ pub(crate) fn connect(name: &str) -> Result<Value> {
     let mut answer = connect_answer(&paired);
     // Their one address, and the port address while it needs fixing.
     let state = super::admin_state();
-    let registry = crate::people::instances::registry::Store::peek(&state)?;
+    let registry = crate::people::members::registry::Store::peek(&state)?;
     if let Some(instance) = registry.get(name) {
         let tailnet = crate::plugins::tailnet::status();
         let target = crate::plugins::tailnet::target(&tailnet, &format!("instance:{name}"))
@@ -568,7 +568,7 @@ pub(crate) fn connect(name: &str) -> Result<Value> {
         let display = instance.display_name.as_deref().unwrap_or(name);
         let address = super::address::of(
             display,
-            &crate::people::instances::address_in_use(instance),
+            &crate::people::members::address_in_use(instance),
             target,
             true,
         );

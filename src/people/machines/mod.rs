@@ -247,13 +247,14 @@ pub(crate) struct Machine {
     pub(crate) directory: PathBuf,
     pub(super) memory: String,
     /// The Claude proxy target's folder, mounted at /run/vendetta-claude:
-    /// the socket, and what the admin shares (a person with their own Claude
-    /// gets only that).
+    /// the socket while it gets the admin's Claude, and what the admin
+    /// shares with it.
     pub(super) claude_dir: Option<PathBuf>,
-    /// The git proxy target's folder, mounted at /run/vendetta-git; none for
-    /// a person with their own git.
+    /// The git proxy target's folder, mounted at /run/vendetta-git: its
+    /// socket while it gets the admin's git.
     pub(super) git_dir: Option<PathBuf>,
-    /// A person's own Claude login, inside the machine.
+    /// Its own Claude login, inside the machine: a person's machine the
+    /// admin's resolver gives no Claude.
     pub(super) own_claude: bool,
     /// Its CPUs and processes, when limited.
     pub(super) cpus: Option<f64>,
@@ -286,7 +287,8 @@ impl Machine {
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
             git_dir: crate::git_proxy::machine_target_dir(&directory, name),
-            own_claude: crate::claude_proxy::own_claude(),
+            // Decided when its container is made (`cli::proxies_ready`).
+            own_claude: false,
             cpus: settings.cpus,
             pids: settings.pids,
             directory,
@@ -309,7 +311,7 @@ impl Machine {
         let dir = self.instructions_dir();
         let file = dir.join("CLAUDE.md");
         let master = crate::people::person::is_person()
-            && self.name == crate::people::instances::setup::MASTER;
+            && self.name == crate::people::members::setup::MASTER;
         let text = if master { "" } else { text.trim() };
         if text.is_empty() {
             if file.exists() {
