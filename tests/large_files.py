@@ -10,7 +10,7 @@ LIMIT = 500 * 1024
 # Tracked before the rule, each with its own ceiling.
 ALLOWED = {
     'web/src/model/vad/silero_vad_v5.onnx': 3 * 1024 * 1024,  # the voice detector's model
-    'web/e2e/impact.jsonl': 4 * 1024 * 1024,  # the e2e impact map, re-recorded by its run
+    'web/e2e/impact.jsonl': 8 * 1024 * 1024,  # the e2e impact map, re-recorded by its run; grows
 }
 MEDIA = re.compile(r'\.(mp4|m4v|mov|webm|mkv|mp3|m4a|wav|ogg|opus|aac|flac|zip|gz|tgz|xz|7z)$', re.I)
 
