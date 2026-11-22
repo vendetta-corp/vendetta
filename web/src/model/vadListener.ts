@@ -83,6 +83,10 @@ export class VadListener implements VoiceInput {
     return true;
   }
 
+  get track(): MediaStreamTrack | undefined {
+    return this.stream?.getAudioTracks()[0];
+  }
+
   get usesLevel(): boolean {
     return !!this.fallback;
   }

@@ -63,3 +63,23 @@ export function commandFeed() {
   masterReply(text, prompt);
   return topics.t3 ? "ok" : "no t3";
 }
+
+/** `/command-approval?topic=`: the agent opens a permission dialog now: a deploy, with Allow once and Deny bound to it. */
+export function commandApproval(topic: string): string {
+  if (!topics[topic]) return "no such topic";
+  setState(topic, "approval");
+  const id = `${topic}dialog${Date.now()}`;
+  emit({
+    type: "message",
+    message: add({
+      topic,
+      from: "agent",
+      ts: Date.now(),
+      text: "Approval needed\n\nBash: ./deploy.sh --env staging\nDeploy to staging",
+      format: "plain",
+      approval: { tool: "Bash", title: "Deploy to staging", code: "./deploy.sh --env staging", reason: "Running a deploy needs approval." },
+      buttons: [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
+    }),
+  });
+  return "asked";
+}
