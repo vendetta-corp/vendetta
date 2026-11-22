@@ -3,8 +3,9 @@ import * as chat from "../kit/chatState";
 import type { Message } from "../kit/models";
 import type * as Wire from "../kit/wire";
 import { engineState } from "../test/messages";
+import { markdownOf, withoutAgentLines } from "./command";
 import type { VoiceNote } from "./recorder";
-import { type VoiceInput, VoiceMode, type VoiceSpeaker } from "./speech";
+import { type VoiceInput, VoiceMode, type VoiceOptions, type VoiceSpeaker } from "./speech";
 
 vi.mock("./storage", () => ({ narrationCache: { get: vi.fn(async () => undefined), put: vi.fn() }, readLocal: (_: string, fallback: unknown) => fallback }));
 
@@ -59,8 +60,11 @@ class FakeSpeaker implements VoiceSpeaker {
     this.current = message.id;
     return true;
   }
-  speakText(id: string) {
+  /** What `speakText` was last asked to read. */
+  text?: string;
+  speakText(id: string, _topic?: string, text?: string) {
     this.current = id;
+    this.text = text;
   }
   stop() {
     this.current = undefined;
@@ -80,7 +84,7 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
  * them: each `frame` applies to the chat, then voice mode reads it, as the
  * store does after every frame.
  */
-function conversation() {
+function conversation(options: VoiceOptions = {}) {
   const start = Date.now() - 60_000;
   let state = engineState([{ id: "100", topic, from: "agent", ts: start, kind: "text", text: "Good morning.", format: "markdown" } as Wire.Message]);
   let seq = 1;
@@ -102,6 +106,7 @@ function conversation() {
     },
     speaker,
     input,
+    options,
   );
   const frame = (event: Record<string, unknown>) => {
     state = chat.apply(state, { ...event, seq: ++seq })[0];
@@ -246,5 +251,101 @@ describe("voice mode", () => {
     c.speaker.done();
     await tick();
     expect(c.voice.phase).toBe("listening");
+  });
+});
+
+describe("an open line", () => {
+  const open = () => {
+    const tones: string[] = [];
+    const c = conversation({
+      continuous: true,
+      earcon: async () => void tones.push("tone"),
+      spoken: (message, text) => withoutAgentLines(markdownOf(message), text),
+    });
+    return { ...c, tones };
+  };
+
+  it("reads a reply nobody asked for after a tone, and listens again", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    const feed = c.reply("Login refactor asks about the token format.\n\nvendetta://conversation/0123456789abcdef0123456789abcdef");
+    expect(c.voice.phase).toBe("speaking");
+    await tick();
+    expect(c.tones).toEqual(["tone"]);
+    expect(c.voice.read).toEqual([feed.id]);
+    // The link line is shown, not read.
+    expect(c.speaker.text).toBe("Login refactor asks about the token format.");
+    c.speaker.done();
+    await tick();
+    expect(c.voice.phase).toBe("listening");
+  });
+
+  it("never reads over the owner: a reply that comes while they speak waits for their turn to go", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    c.input.onHeard?.();
+    const feed = c.reply("Deploy finished.");
+    expect(c.voice.read).toEqual([]);
+    c.input.onEnded?.();
+    await tick();
+    await tick();
+    expect(c.voice.read).toEqual([feed.id]);
+  });
+
+  it("keeps what arrives while muted, counts it, and reads it on unmute", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    c.voice.setMuted(true);
+    expect(c.voice.phase).toBe("muted");
+    expect(c.input.listening).toBe(false);
+    const first = c.reply("One finished.");
+    const second = c.reply("Another finished.");
+    expect(c.voice.read).toEqual([]);
+    expect(c.voice.waiting).toBe(2);
+    c.voice.setMuted(false);
+    await tick();
+    expect(c.voice.read).toEqual([first.id]);
+    c.speaker.done();
+    await tick();
+    expect(c.voice.read).toEqual([first.id, second.id]);
+  });
+
+  it("muting while it reads stops the reading and reads it again on unmute", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    const feed = c.reply("A long batch.");
+    await tick();
+    c.voice.setMuted(true);
+    expect(c.speaker.current).toBeUndefined();
+    c.voice.setMuted(false);
+    await tick();
+    expect(c.voice.read).toEqual([feed.id, feed.id]);
+  });
+
+  it("repeats the last reply without a tone", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    const answer = c.reply("Two agents work.");
+    c.speaker.done();
+    await tick();
+    expect(c.voice.phase).toBe("listening");
+    c.voice.repeat();
+    await tick();
+    expect(c.voice.read).toEqual([answer.id, answer.id]);
+    expect(c.tones).toEqual([]);
+  });
+
+  it("does not read a reply the chat held before the line opened", async () => {
+    const c = open();
+    c.voice.start();
+    await tick();
+    c.frame({ type: "messages", messages: [{ id: "90", topic, from: "agent", ts: Date.now() - 120_000, kind: "text", text: "Old news.", format: "markdown", history: true }] });
+    expect(c.voice.read).toEqual([]);
   });
 });
