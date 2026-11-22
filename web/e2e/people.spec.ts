@@ -86,9 +86,9 @@ for (const phone of [false, true]) {
     });
 
     test("Connect a device: the address, a code, its QR, New code, and Copy invite", async ({ page }) => {
-      await open(page, "#/people/ana");
       const sent: Record<string, unknown>[] = [];
       page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(JSON.parse(f.payload))));
+      await open(page, "#/people/ana");
       await page.getByRole("button", { name: "Connect a device" }).click();
       const card = sheet(page);
       await expect(card.getByLabel("Code", { exact: true })).toHaveText("K7Q-2MX");
@@ -227,6 +227,6 @@ test("a device that is not the admin's sees what the admin gives, read-only, and
   await expect(page.getByRole("button", { name: "Add person" })).toHaveCount(0);
   await rowOf(page, "Georgi").click();
   const georgi = page.getByRole("article", { name: "Georgi" });
-  await expect(georgi.locator(".q-chip", { hasText: "humanizer" })).toBeVisible();
+  await expect(georgi.locator(".q-chip", { hasText: "humanizer" }).first()).toBeVisible();
   await expect(georgi.getByRole("switch")).toHaveCount(0);
 });

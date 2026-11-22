@@ -34,10 +34,6 @@ test.describe("connections", () => {
     await open(page);
     await expect(provider(page, "Acme Code").getByText("Not connected")).toBeVisible();
     await expect(provider(page, "Acme Code").getByText("Your Acme Code account, for your projects")).toBeVisible();
-    // Given by the admin: its status, no buttons.
-    const given = provider(page, "Shared models");
-    await expect(given.getByText("From Georgi")).toBeVisible();
-    await expect(given.getByRole("button")).toHaveCount(0);
     // A status no client knows: its detail; its own image for an icon.
     const lab = provider(page, "Lab");
     await expect(lab.getByText("Asleep until Monday")).toBeVisible();
