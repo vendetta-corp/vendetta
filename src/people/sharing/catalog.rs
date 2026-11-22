@@ -261,32 +261,42 @@ pub(crate) fn vaults(scheme: &str) -> Option<Vaults> {
     vaults
 }
 
-fn title_cache() -> &'static Cache<String> {
-    static CACHE: OnceLock<Cache<String>> = OnceLock::new();
+fn item_cache() -> &'static Cache<(String, String)> {
+    static CACHE: OnceLock<Cache<(String, String)>> = OnceLock::new();
     CACHE.get_or_init(Mutex::default)
 }
 
-/// An item's title, by its ids; none when the provider no longer has it.
-fn item_title(scheme: &str, vault: &str, item: &str) -> Option<String> {
+/// An item's id and title as its provider describes it, named by id (or a
+/// title the provider matches) within a vault id; none when the provider
+/// has no such item in that vault.
+fn described(scheme: &str, vault: &str, item: &str) -> Option<(String, String)> {
     let key = format!("{scheme}://{vault}/{item}");
-    if let Some((at, title)) = title_cache().lock().unwrap().get(&key)
+    if let Some((at, found)) = item_cache().lock().unwrap().get(&key)
         && at.elapsed() < FRESH * 6
     {
-        return title.clone();
+        return found.clone();
     }
     let reference = vendetta_protocol::secrets::SecretRef::new(scheme, vault, item, None).ok()?;
-    let title = crate::secrets::providers::describe(
+    let found = crate::secrets::providers::describe(
         &reference,
         Duration::ZERO,
         &std::sync::atomic::AtomicBool::new(false),
     )
     .ok()
-    .map(|described| described.item.title);
-    title_cache()
+    .filter(|described| described.item.vault.id == vault)
+    .map(|described| (described.item.id, described.item.title));
+    item_cache()
         .lock()
         .unwrap()
-        .insert(key, (Instant::now(), title.clone()));
-    title
+        .insert(key, (Instant::now(), found.clone()));
+    found
+}
+
+/// An item's title, by its ids.
+fn item_title(scheme: &str, vault: &str, item: &str) -> Option<String> {
+    described(scheme, vault, item)
+        .filter(|(id, _)| id == item)
+        .map(|(_, title)| title)
 }
 
 /// A vault by name or id: `vault:SCHEME://NAME` as the store keeps it, by
@@ -311,8 +321,9 @@ pub(crate) fn vault_by_name(scheme: &str, reference: &str) -> anyhow::Result<Str
 
 /// An item by name or id within a vault (already an id), its id.
 pub(crate) fn item_by_name(scheme: &str, vault: &str, reference: &str) -> anyhow::Result<String> {
-    if item_title(scheme, vault, reference).is_some() {
-        return Ok(reference.to_owned());
+    // By id, or a title the provider matches: kept by its id either way.
+    if let Some((id, _)) = described(scheme, vault, reference) {
+        return Ok(id);
     }
     let found = crate::secrets::providers::search(
         scheme,

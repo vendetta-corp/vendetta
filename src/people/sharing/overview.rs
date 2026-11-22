@@ -73,6 +73,27 @@ pub(crate) fn keep_projects(person: &str, projects: &Value) -> bool {
     before != Some(machines)
 }
 
+/// A person's projects: as their link listed them, and those their machines
+/// asked the proxies for before their container exists (`absent`).
+fn projects_of(person: &str) -> Vec<(String, String)> {
+    let mut projects = listed()
+        .lock()
+        .unwrap()
+        .get(person)
+        .cloned()
+        .unwrap_or_default();
+    for machine in crate::proxies::reported_machines()
+        .get(person)
+        .into_iter()
+        .flatten()
+    {
+        if !projects.iter().any(|(name, _)| name == machine) {
+            projects.push((machine.clone(), "absent".to_owned()));
+        }
+    }
+    projects
+}
+
 /// Whether each person's machine took the admin's Claude login when its
 /// container was made, as `proxy_target` last answered: `PERSON/MACHINE`.
 fn claude_given() -> &'static Mutex<BTreeMap<String, bool>> {
@@ -330,9 +351,13 @@ fn overview(control: &mut Control) -> Result<Value> {
         let linked = link
             .as_ref()
             .is_some_and(|link| link.state() == crate::people::peers::link::State::Linked);
-        let setup = jobs.as_array().into_iter().flatten().find(|job| {
-            job["kind"] == "people_add" && job["target"] == name.as_str() && job["state"] != "done"
-        });
+        // Their newest add, while it has not finished.
+        let setup = jobs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|job| job["kind"] == "people_add" && job["target"] == name.as_str())
+            .filter(|job| job["state"] != "done");
         use crate::people::members::registry::State as Registered;
         let status = match instance.state {
             Registered::Removing => "removing",
@@ -362,12 +387,7 @@ fn overview(control: &mut Control) -> Result<Value> {
             .as_ref()
             .map(|link| link.snapshot().providers)
             .unwrap_or_default();
-        let theirs: Vec<(String, String)> = listed()
-            .lock()
-            .unwrap()
-            .get(name)
-            .cloned()
-            .unwrap_or_default()
+        let theirs: Vec<(String, String)> = projects_of(name)
             .into_iter()
             .filter(|(project, _)| project != crate::people::members::setup::MASTER)
             .collect();
@@ -389,6 +409,20 @@ fn overview(control: &mut Control) -> Result<Value> {
             };
             let restart = claude_restart(&store, name, &theirs, Some(project));
             project_sharing.insert(project.clone(), json!(list(&store, &to, &restart)));
+        }
+        // A project of theirs shared with this one that their link has not listed.
+        for share in received
+            .iter()
+            .filter(|share| share["person"] == name.as_str())
+        {
+            let project = share["project"].as_str().unwrap_or_default();
+            if !theirs.iter().any(|(listed, _)| listed == project) {
+                projects.push(
+                    json!({"name": project, "owner": name, "shared_with_me": true,
+                    "share": share["id"],
+                    "state": if share["state"] == "linked" { "running" } else { "unreachable" }}),
+                );
+            }
         }
         for share in given
             .iter()
@@ -450,12 +484,7 @@ fn overview(control: &mut Control) -> Result<Value> {
 /// only, nothing `here`.
 pub(crate) fn sharing_for(person: &str) -> Result<Value> {
     let store = store::read(&super::admin_state())?;
-    let theirs: Vec<(String, String)> = listed()
-        .lock()
-        .unwrap()
-        .get(person)
-        .cloned()
-        .unwrap_or_default();
+    let theirs = projects_of(person);
     let read_only = |items: Vec<Value>| -> Vec<Value> {
         items
             .into_iter()
