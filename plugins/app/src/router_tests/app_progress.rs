@@ -23,6 +23,7 @@ fn reply(hub: &crate::app::Hub, topic: &str, plan: &str, item: &str) -> Result<S
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: format!("reply-{item}"),
         topic: Some(topic.into()),
         text: Some("Did you also cover the expired-token case?".into()),
@@ -142,6 +143,7 @@ fn a_reply_to_an_item_resolves_against_the_current_plan() {
     let both = hub.submit(crate::app::OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: "both".into(),
         topic: Some(topic.clone()),
         text: Some("both".into()),

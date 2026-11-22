@@ -362,3 +362,153 @@ describe("an open line", () => {
     expect(c.voice.read).toEqual([]);
   });
 });
+
+/** Words heard on the device: each turn takes what the test says was said. */
+class FakeWords {
+  available = true;
+  said = "";
+  begun = 0;
+  async open() {
+    return true;
+  }
+  begin() {
+    this.begun++;
+  }
+  async take() {
+    const said = this.said;
+    this.said = "";
+    return said;
+  }
+  close() {}
+}
+
+describe("command mode's line", () => {
+  function line(extra: VoiceOptions = {}) {
+    const words = new FakeWords();
+    const intercepted: string[] = [];
+    const phases: string[] = [];
+    const c = conversation({
+      continuous: true,
+      overhear: true,
+      bargeIn: true,
+      words,
+      intercept: (text) => {
+        if (!/^(stop|allow)$/.test(text)) return false;
+        intercepted.push(text);
+        return true;
+      },
+      onPhase: (phase) => phases.push(phase),
+      ...extra,
+    });
+    return { ...c, words, intercepted, phases };
+  }
+
+  it("handles a word here and sends nothing", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    c.words.said = "allow";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.intercepted).toEqual(["allow"]);
+    expect(c.voice.turn.note).toBeUndefined();
+    expect(c.voice.phase).toBe("listening");
+    expect(c.input.listening).toBe(true);
+  });
+
+  it("listens while the Master works: a word is handled, anything else is sent", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    expect(c.voice.phase).toBe("waiting");
+    expect(c.input.listening).toBe(true);
+    c.words.said = "stop";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.intercepted).toEqual(["stop"]);
+    expect(c.voice.phase).toBe("waiting");
+    expect(c.input.listening).toBe(true);
+    const first = c.voice.turn.note;
+    c.words.said = "and also check the deploy";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.voice.turn.note).not.toBe(first);
+    expect(c.voice.phase).toBe("waiting");
+  });
+
+  it("announces at once while listening, never over the owner, and cuts in on a reading", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    c.voice.announce("p1", "Deploy wants to run Bash.");
+    expect(c.voice.phase).toBe("speaking");
+    expect(c.speaker.text).toBe("Deploy wants to run Bash.");
+    c.speaker.done();
+    await tick();
+    // The owner speaks: the next one waits for the end of what they say.
+    c.input.onHeard?.();
+    c.voice.announce("p2", "Docs asks: which port?");
+    expect(c.voice.phase).toBe("listening");
+    expect(c.voice.read).toEqual(["p1"]);
+  });
+
+  it("cuts in on the Master's reading, which is read again after", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    const reply = c.reply("All quiet.");
+    expect(c.speaker.current).toBe(reply.id);
+    c.voice.announce("p3", "Photos wants to run Edit.");
+    expect(c.speaker.current).toBe("p3");
+    c.speaker.done();
+    await tick();
+    expect(c.speaker.current).toBe(reply.id);
+    expect(c.voice.read).toEqual([reply.id, "p3", reply.id]);
+  });
+
+  it("ticks only while thinking: the phases say so", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    c.reply("Done.");
+    expect(c.phases).toEqual(["sending", "waiting", "speaking"]);
+  });
+
+  it("barges in by default here, and not when the setting says off", () => {
+    expect(line().voice.bargeIn).toBe(true);
+    expect(conversation().voice.bargeIn).toBe(false);
+  });
+});
+
+describe("command mode's line without on-device words", () => {
+  it("has the server transcribe a short note and handles a word without sending it", async () => {
+    const intercepted: string[] = [];
+    const transcribed: string[] = [];
+    const c = conversation({
+      continuous: true,
+      transcribe: async () => {
+        transcribed.push("note");
+        return "Mute.";
+      },
+      intercept: (text) => {
+        intercepted.push(text);
+        return true;
+      },
+    });
+    c.voice.start();
+    await tick();
+    c.input.say();
+    await tick();
+    await tick();
+    expect(transcribed).toEqual(["note"]);
+    expect(intercepted).toEqual(["Mute."]);
+    expect(c.voice.turn.note).toBeUndefined();
+  });
+});

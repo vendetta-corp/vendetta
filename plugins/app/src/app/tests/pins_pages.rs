@@ -279,6 +279,7 @@ fn pages_send_text_with_their_title_and_file() {
     let input = |text: Option<&str>, page: &str| OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: "from-page".into(),
         topic: Some(chat.clone()),
         text: text.map(str::to_owned),
@@ -317,6 +318,7 @@ fn pages_send_text_with_their_title_and_file() {
         .submit(OwnerInput {
             page_marks: None,
             preamble: None,
+            postscript: None,
             page: None,
             ..input(Some("plain"), &blob)
         })
@@ -341,6 +343,7 @@ fn a_page_prompt_in_history_is_the_message_the_page_sent() {
     hub.submit(OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: "page".into(),
         topic: Some(chat.clone()),
         text: Some("Squat 100x5".into()),

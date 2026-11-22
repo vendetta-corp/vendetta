@@ -1,7 +1,7 @@
 // Command mode: which connections are on, and the Master's spoken replies:
 // one to the owner's voice and one to the command feed, with agent lines.
 import type { J } from "./base";
-import { emit, later, setState } from "./engine";
+import { emit, later, out, setState } from "./engine";
 import { turns } from "./chat";
 import { add, delays, keyOf, referenceLink, topics } from "./world";
 
@@ -13,6 +13,8 @@ export const commandLog: J[] = [];
 export function resetCommand() {
   commandOn.clear();
   commandLog.length = 0;
+  transcripts.length = 0;
+  transcribed.length = 0;
 }
 
 export function handleCommand(ws: unknown, frame: J) {
@@ -62,4 +64,38 @@ export function commandFeed() {
   ].join("\n");
   masterReply(text, prompt);
   return topics.t3 ? "ok" : "no t3";
+}
+
+/** `/command-approval?topic=`: the agent opens a permission dialog now: a deploy, with Allow once and Deny bound to it. */
+export function commandApproval(topic: string): string {
+  if (!topics[topic]) return "no such topic";
+  setState(topic, "approval");
+  const id = `${topic}dialog${Date.now()}`;
+  emit({
+    type: "message",
+    message: add({
+      topic,
+      from: "agent",
+      ts: Date.now(),
+      text: "Approval needed\n\nBash: ./deploy.sh --env staging\nDeploy to staging",
+      format: "plain",
+      approval: { tool: "Bash", title: "Deploy to staging", code: "./deploy.sh --env staging", reason: "Running a deploy needs approval." },
+      buttons: [[{ text: "Allow once", data: `a:${id}:allow` }, { text: "Deny", data: `a:${id}:deny`, role: "cancel" }]],
+    }),
+  });
+  return "asked";
+}
+
+/** What the next `transcribe` requests hear, in order (`/transcripts?text=`); with none left, a sentence of its own. */
+export const transcripts: string[] = [];
+/** Each `transcribe` request's voice, for tests. */
+export const transcribed: J[] = [];
+
+/** `transcribe {voice}`: the note's text, from the transcriber, sent nowhere. */
+export function handleTranscribe(ws: unknown, frame: J) {
+  const voice = frame.voice ?? {};
+  transcribed.push({ mime: voice.mime, size: String(voice.data ?? "").length });
+  if (!voice.data) return out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: false, message: "A voice note is needed." }));
+  const text = transcripts.shift() ?? "This is what the voice note said, transcribed.";
+  later(() => out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: true, text })), delays.transcribe ?? 200);
 }

@@ -35,6 +35,7 @@ import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
 import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
+import { CommandLine } from "./commandLine";
 import { VadListener } from "./vadListener";
 import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
@@ -367,7 +368,9 @@ export class AppStore {
   editingManagers?: string;
   voiceMode?: VoiceMode;
   /** Command mode: an open line to the Master on this device, since when, and the agent open beside it by chat and conversation hash. */
-  command?: { since: number; lookingAt?: { topic: string; hash: string } };
+  command?: { since: number; lookingAt?: { topic: string; hash?: string } };
+  /** Command mode's cards, words, read-backs, and tick, while it is on. */
+  commandLine?: CommandLine;
   readonly speaker = new Speaker();
   readonly blobs = new BlobCache();
   /** Streaming URLs for videos and audio files, one per blob, reused until near expiry. */
@@ -629,6 +632,7 @@ export class AppStore {
 
   /** The chat another message's reference already named for this conversation. */
   private referencedTopic(hash: string): string | undefined {
+    for (const topic of Object.values(this.state.topics)) if (topic.conversation === hash) return topic.id;
     for (const list of Object.values(this.state.messages)) {
       for (const message of list) {
         for (const ref of message.refs ?? []) if (ref.topic && this.state.topics[ref.topic] && parseReference(ref.link)?.hash === hash) return ref.topic;
@@ -1134,6 +1138,7 @@ export class AppStore {
     }
     // Voice mode reads the chat as this frame left it.
     this.voiceMode?.update();
+    this.commandLine?.update();
     // Opened by its address; not on the way out, before the address change is heard.
     if (this.route.kind === "command" && !this.command && parseRoute(location.hash).kind === "command") this.enterCommand();
     // Read here or anywhere, or answered: those notices are done.
@@ -2101,6 +2106,16 @@ export class AppStore {
     return typeof parts === "number" ? parts : undefined;
   }
 
+  /** What a voice note says, as the server transcribes it without sending it anywhere; undefined when it could not. */
+  async transcribe(note: VoiceNote): Promise<string | undefined> {
+    if (!this.state.transcription) return undefined;
+    const voice = { mime: note.mime, data: await blobToBase64(note.data) };
+    const outcome = await this.request({ type: "transcribe", voice }, 60);
+    if (outcome.kind !== "done") return undefined;
+    const text = (outcome.value as { text?: unknown } | null)?.text;
+    return typeof text === "string" ? text : undefined;
+  }
+
   startVoiceMode(topic?: string, options?: import("./speech").VoiceOptions) {
     // Without transcription nothing said reaches an agent.
     if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
@@ -2111,6 +2126,7 @@ export class AppStore {
       topic,
       {
         sendVoice: (t, note) => this.sendVoice(t, note),
+        sendText: (t, text) => this.send(text, t),
         state: () => this.state,
         toast: (text, error) => this.showToast(text, error),
       },
@@ -2145,11 +2161,32 @@ export class AppStore {
     }
     this.command = { since: Date.now() };
     this.sendFrame(commandFrame(true));
+    const line = new CommandLine({
+      state: () => this.state,
+      voice: () => this.voiceMode,
+      lookingAt: () => this.command?.lookingAt?.topic,
+      press: (button, message) => this.press(button, message),
+      stopMaster: () => {
+        if (this.masterTopic) void this.interruptAgent(this.masterTopic);
+      },
+      masterRunning: () => !!this.masterTopic && this.state.topics[this.masterTopic]?.state === "running",
+      leave: () => this.leaveCommand(),
+      changed: () => this.changed(),
+    });
+    this.commandLine = line;
     this.startVoiceMode(master, {
       continuous: true,
       earcon,
       spoken: (message, text) => withoutAgentLines(markdownOf(message), text),
+      bargeIn: true,
+      overhear: true,
+      words: line.words,
+      transcribe: (note) => this.transcribe(note),
+      intercept: (text) => line.intercept(text),
+      onPhase: (phase) => line.onPhase(phase),
+      onRead: (id) => line.onRead(id),
     });
+    line.start();
     this.sendPresence();
     this.changed();
   }
@@ -2158,6 +2195,8 @@ export class AppStore {
   leaveCommand() {
     if (!this.command) return;
     this.command = undefined;
+    this.commandLine?.close();
+    this.commandLine = undefined;
     this.sendFrame(commandFrame(false));
     this.voiceMode?.end();
     this.voiceMode = undefined;
@@ -2169,13 +2208,22 @@ export class AppStore {
   }
 
   /** The agent open beside the Master, or none: the Master is told whom "it" means. */
-  lookAt(target?: { topic: string; hash: string }) {
+  lookAt(target?: { topic: string; hash?: string }) {
     if (!this.command || this.command.lookingAt?.topic === target?.topic) return;
     this.command = { ...this.command, lookingAt: target };
     this.sendFrame(commandFrame(true, target?.hash));
     this.sendPresence();
     if (target) this.markRead(target.topic);
     this.changed();
+  }
+
+  /** A chat's conversation hash: its own, else as a reference to it gave it; undefined while it has none. */
+  hashOfTopic(topic: string): string | undefined {
+    const own = this.state.topics[topic]?.conversation;
+    if (own) return own;
+    for (const list of Object.values(this.state.messages))
+      for (const message of list) for (const ref of message.refs ?? []) if (ref.topic === topic) return parseReference(ref.link)?.hash;
+    return undefined;
   }
 
   /** The chat a conversation hash names: the one a message's `refs` give, else one another reference gave. */
