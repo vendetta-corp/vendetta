@@ -200,7 +200,7 @@ const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building
 
 const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
   building: "Its machine is being made; agents can start in it once it is ready",
-  failed: "Its machine was never finished; its Machine sheet finishes creating it, or removes it",
+  failed: "Its machine was never finished; its Container sheet finishes creating it, or removes it",
   running: "Its machine runs; no agents in it yet",
   stopped: "Its machine is stopped; starting an agent starts it",
   unreachable: "Its machine cannot be reached",

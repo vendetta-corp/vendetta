@@ -223,14 +223,14 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   const absent = p?.state === "absent";
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
-      {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
+      {!list && !error && <SkeletonRows count={2} label="Loading the container" />}
       {error && !list && <p className="tone-alarm-text small">{error}</p>}
       {list && !p && !removing && <p className="muted">{project} isn’t a container project.</p>}
       {p && (
         <>
           <dl className="facts">
             <div>
-              <dt>Machine</dt>
+              <dt>Container</dt>
               <dd className={cx(expecting ? "muted" : running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
                 {expecting ? expecting.label : kit.machineStateLabel(p.state)}
               </dd>
@@ -258,7 +258,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </div>
             )}
           </dl>
-          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the machine to use it." : "Vendetta was updated: recreate the machine to run its new image."}</p>}
+          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the container to use it." : "Vendetta was updated: recreate the container to run its new image."}</p>}
           {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
@@ -267,7 +267,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
           {machineError(p, !!expecting) && <p className="small tone-alarm-text">{machineError(p, !!expecting)}</p>}
           {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
-          {absent && !job && (creating ? <p className="small muted">Its machine is being made.</p> : <p className="small tone-alarm-text">Its machine was never finished. Finish creating it, or remove it.</p>)}
+          {absent && !job && (creating ? <p className="small muted">Its container is being made.</p> : <p className="small tone-alarm-text">Its container was never finished. Finish creating it, or remove it.</p>)}
           {said && (
             <p className="small muted machine-panel__said" role="status">
               <Check size={13} aria-hidden /> {said}
@@ -306,7 +306,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             {/* Simple mode recreates only to update an old image, and says so. */}
             {!absent && (!simple || !p.image_current) && (
               <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
-                {simple ? "Update the machine" : "Recreate"}
+                {simple ? "Update the container" : "Recreate"}
               </Button>
             )}
             <span className="screen__spacer" />
@@ -379,7 +379,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   };
   return (
     <Dialog
-      title={`Remove ${project.name}’s machine?`}
+      title={`Remove ${project.name}’s container?`}
       onClose={job?.state === "done" ? onRemoved : onClose}
       footer={
         job ? (
@@ -512,7 +512,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
     if (job?.state !== "done") return;
     void store.refreshContainers(instance || undefined);
     if (instance) void store.refreshOverview();
-    store.showToast(`${job.target} runs in its machine`);
+    store.showToast(`${job.target} runs in its container`);
   }, [job?.state]);
   return (
     <Dialog
@@ -724,7 +724,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   const [sheet, setSheet] = useState(false);
   const [container, setContainer] = useState(false);
   const received = useReceived(group);
-  // One's own container project has its Machine sheet, made or not.
+  // One's own container project has its Container sheet, made or not.
   const recorded = useApp((s) => s.containers[""]?.find((p) => p.name === project)?.state);
   if (sharedBy) {
     return (
@@ -739,7 +739,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
       {machine || recorded ? (
         <>
           <Button variant="ghost" icon={<Container size={16} />} onClick={() => setPanel(true)}>
-            Machine
+            Container…
           </Button>
           {(machine || recorded !== "absent") && (
             <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
