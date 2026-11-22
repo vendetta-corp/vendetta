@@ -42,19 +42,19 @@ export function CommandScreen({ narrow }: { narrow: boolean }) {
   const looking = useApp((s) => s.command?.lookingAt?.topic);
   const linked = useLinkedTopics(master);
   return (
-    <div className={cx("command", narrow && "is-narrow", looking && !narrow && "has-column")}>
-      <main className="command__main" aria-label="Command" aria-busy={!on || !master}>
-        <header className="command__head">
-          <span className="command__mark" aria-hidden>
+    <div className={cx("command-screen", narrow && "is-narrow", looking && !narrow && "has-column")}>
+      <main className="command-screen__main" aria-label="Command" aria-busy={!on || !master}>
+        <header className="command-screen__head">
+          <span className="command-screen__mark" aria-hidden>
             <Headset size={16} />
           </span>
-          <div className="command__title">
+          <div className="command-screen__title">
             <h1>Command</h1>
             <p>
               Master <CommandSince />
             </p>
           </div>
-          <div className="command__actions">
+          <div className="command-screen__actions">
             {master && (
               <Button size="sm" variant="ghost" icon={<MessageSquareText size={14} />} title="Leave command mode for the Master's chat" onClick={() => store.leaveCommand({ kind: "topic", topic: master })}>
                 {narrow ? "Chat" : "Master's chat"}
@@ -112,21 +112,21 @@ function Transcript({ master }: { master: string }) {
   }, [turns]);
   if (!turns.length)
     return (
-      <div className="command__transcript" ref={scroller}>
-        <p className="command__empty">Say what you need. The Master answers aloud, and tells you what your agents did.</p>
+      <div className="command-screen__transcript" ref={scroller}>
+        <p className="command-screen__empty">Say what you need. The Master answers aloud, and tells you what your agents did.</p>
       </div>
     );
   return (
-    <div className="command__transcript" ref={scroller} aria-live="off">
-      <div className="command__turns">
+    <div className="command-screen__transcript" ref={scroller} aria-live="off">
+      <div className="command-screen__turns">
         {turns.map((turn, index) =>
           turn.from === "owner" ? (
-            <p key={turn.id} className="command__said">
+            <p key={turn.id} className="command-screen__said">
               <span className="visually-hidden">You: </span>
               {turn.text}
             </p>
           ) : (
-            <section key={turn.id} className={cx("command__reply", index === latest ? "is-latest" : "is-earlier")} aria-label={index === latest ? "Latest reply" : "Earlier reply"}>
+            <section key={turn.id} className={cx("command-screen__reply", index === latest ? "is-latest" : "is-earlier")} aria-label={index === latest ? "Latest reply" : "Earlier reply"}>
               <Markdown text={turn.text} />
             </section>
           ),
