@@ -246,7 +246,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
   const [removing, setRemoving] = useState<RemovalPlan>();
   const [confirm, setConfirm] = useState<Confirmation>();
   const busy = useApp((s) => s.sharingBusy);
-  const masterJob = useApp((s) => !!s.state.jobs?.some((j) => j.kind === ("people_update" as Job["kind"]) && j.target === person.name && j.state === "running"));
+  const masterJob = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "people_update" && j.target === person.name && j.state === "running"));
   const setupJob = useApp((s) => (person.setup ? (s.state.jobs?.find((j) => j.id === person.setup!.job) ?? overview.jobs.find((j) => j.id === person.setup!.job)) : undefined));
   const admin = overview.me.admin;
   const tone = toneOf(person);
