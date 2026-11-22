@@ -1,12 +1,13 @@
 import { test } from "./helpers";
-// People, container projects, and shares against the mock's sharing world
+// Container projects, shares, and what is shared against the mock's sharing world
 // (mock/sharing.ts): this device's person is the admin, Georgi; Ana shares
-// "recipes", Boris is unreachable;
-// groceries is shared out to Ana. Only whole projects are shared, in full.
+// "recipes", Boris is unreachable; groceries is shared out to Ana. Only whole
+// projects are shared, in full. The Sharing lists, pickers, and project screens
+// read the shared fixture (fixtures/kit/people_overview.json, mock/people.ts).
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
-/** A folder for the People screen's pictures, when set. */
+/** A folder for the sharing screens' pictures, when set. */
 const SHOTS = process.env.PEOPLE_SHOTS;
 
 async function open(page: Page, route = "#/", setup: string[] = []) {
@@ -26,174 +27,6 @@ const dialog = (page: Page) => page.getByRole("dialog");
 
 test.afterAll(async () => {
   await fetch(`${MOCK}/sharing?off`);
-});
-
-test.describe("people", () => {
-  test("the admin's Settings opens People: each person's state, version, and projects", async ({ page }) => {
-    await open(page, "#/settings");
-    await page.locator(".setting", { hasText: "People" }).getByRole("button", { name: "Open" }).click();
-    const ana = page.getByRole("region", { name: "Ana" });
-    // As iOS words it: up or down, then current or behind.
-    await expect(ana.getByText("Up · Current")).toBeVisible();
-    await expect(ana.getByRole("button", { name: "recipes machine" })).toBeVisible();
-    const boris = page.getByRole("region", { name: "Boris" });
-    await expect(boris.getByText(/^Worker down · Update available/)).toBeVisible();
-    // A tailnet name still waiting for approval says so, with the one step it needs.
-    await expect(ana.getByText("Waiting for approval.")).toBeVisible();
-    await expect(ana.getByText(/First define svc:vendetta-ana at https:\/\/login\.tailscale\.com\/admin\/services/)).toBeVisible();
-    await expect(boris.getByText("Waiting for approval.")).toHaveCount(0);
-    await ana.getByText("Policy snippet for every name").click();
-    await expect(ana.locator("pre")).toContainText('"svc:vendetta-ana": ["tag:server"]');
-    await expect(ana.locator("pre")).toContainText('"ip": ["tcp:443"]');
-    // A person's project opens its machine panel, never their chats.
-    await ana.getByRole("button", { name: "recipes machine" }).click();
-    await expect(dialog(page).getByText("Ana’s recipes")).toBeVisible();
-    await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
-  });
-
-  test("adds a person, shows each step, then the code, QR, and address to hand over", async ({ page }) => {
-    await open(page, "#/people");
-    await page.getByRole("button", { name: "Add person" }).click();
-    // Capitals become lowercase as they are typed; a leading digit is refused.
-    await dialog(page).getByLabel("Name", { exact: true }).fill("Cara");
-    await expect(dialog(page).getByLabel("Name", { exact: true })).toHaveValue("cara");
-    await dialog(page).getByLabel("Name", { exact: true }).fill("1cara");
-    await expect(dialog(page).getByText("starting with a letter")).toBeVisible();
-    await dialog(page).getByLabel("Name", { exact: true }).fill("cara");
-    await dialog(page).getByLabel("Display name", { exact: true }).fill("Cara");
-    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
-    // As the worker's: no instance (the admin's own machine) and no step until the first.
-    await expect(dialog(page).getByLabel("Starting: running")).toBeVisible();
-    await expect(dialog(page).locator(".job__step").first()).toBeVisible();
-    await expect(dialog(page).getByText("Pairing code for Cara")).toBeVisible({ timeout: 30_000 });
-    await expect(dialog(page).getByRole("img", { name: "Pairing QR code" })).toBeVisible();
-    await expect(dialog(page).getByText("needs access to this tailnet")).toBeVisible();
-    await dialog(page).getByRole("button", { name: "Done" }).click();
-    await expect(page.getByRole("region", { name: "Cara" })).toBeVisible();
-  });
-
-  test("adding a person whose Vendetta is slow to link offers a new code, never a refusal", async ({ page }) => {
-    await open(page, "#/people");
-    await page.getByRole("button", { name: "Add person" }).click();
-    await dialog(page).getByLabel("Name", { exact: true }).fill("slowstart");
-    await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
-    await expect(dialog(page).getByText("Vendetta is still starting")).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByText("cannot be reached")).toHaveCount(0);
-    await dialog(page).getByRole("button", { name: "New pairing code" }).click();
-    await expect(dialog(page).getByText("Pairing code for Slowstart")).toBeVisible();
-  });
-
-  test("removing a person shows the plan and needs their name typed", async ({ page }) => {
-    await open(page, "#/people");
-    await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "Remove" }).click();
-    // The worker's plan says what goes, once.
-    await expect(dialog(page).getByText("Ana's folder goes")).toHaveCount(1);
-    const remove = dialog(page).getByRole("button", { name: "Remove Ana" });
-    await expect(remove).toBeDisabled();
-    await dialog(page).getByLabel("Type ana to confirm").fill("ana");
-    await remove.click();
-    await expect(dialog(page).locator(".job")).toBeVisible();
-    // Once done its title says so, no longer asking.
-    await expect(page.getByRole("dialog", { name: "Ana was removed" })).toBeVisible({ timeout: 15_000 });
-    await dialog(page).getByRole("button", { name: "Done" }).click();
-    await expect(page.getByRole("region", { name: "Ana" })).toHaveCount(0, { timeout: 15_000 });
-  });
-
-  test("what a person takes from the admin is the worker's page in their card: Services off runs its titled job, busy until it ends", async ({ page }) => {
-    await open(page, "#/people");
-    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
-    const services = takes.getByRole("switch", { name: "Services" });
-    await expect(takes.getByText("Takes from you", { exact: true })).toBeVisible();
-    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
-    await expect(services).toBeChecked();
-    // The admin has no git hosts: the switch shows, and says so.
-    await expect(takes.getByRole("listitem", { name: "Git" }).getByText("Not set up on your side")).toBeVisible();
-    await expect(takes.getByText("Your shared services, such as transcription and narration")).toBeVisible();
-    // Their own providers, as the worker words them.
-    await expect(takes.getByText("Acme Code: connected as ana-cooks")).toBeVisible();
-    await expect(takes.getByText("Lab: unavailable")).toBeVisible();
-    // Boris was turned off, his side not updated yet.
-    const boris = page.getByRole("group", { name: "Takes from you: Boris" });
-    await expect(boris.getByRole("switch", { name: "Services" })).not.toBeChecked();
-    await expect(boris.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
-    // Their own machines take nothing here: no group in that card.
-    await expect(page.getByRole("group", { name: "Takes from you: your container projects" })).toHaveCount(0);
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-advanced.png`, fullPage: true });
-    await services.click();
-    // Its job shows under In progress with the worker's title.
-    const progress = page.getByRole("region", { name: "In progress" });
-    await expect(progress.getByText("Turning Services off for Ana")).toBeVisible();
-    await expect(progress.getByLabel("Build the image: running")).toBeVisible();
-    // Busy while their update runs: every switch of theirs waits.
-    await expect(services).toBeDisabled();
-    await expect(takes.getByRole("switch", { name: "Claude" })).toBeDisabled();
-    await expect(takes.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
-    await expect(progress).toHaveCount(0, { timeout: 15_000 });
-    await expect(services).toBeEnabled();
-    await expect(services).not.toBeChecked();
-    await expect(takes.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toHaveCount(0);
-    const asked = (await (await fetch(`${MOCK}/sharing/jobs`)).json()) as { kind: string; target: string; state: string; title?: string }[];
-    expect(asked[0]).toMatchObject({ kind: "instance_update", target: "ana", state: "done", title: "Turning Services off for Ana" });
-    const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as Record<string, unknown>[];
-    expect(actions.at(-1)).toMatchObject({ plugin: "vendetta", page: "people-ana", node: "cap:services" });
-    // Reopened, it is what the page says.
-    await page.reload();
-    await expect(page.getByRole("group", { name: "Takes from you: Ana" }).getByRole("switch", { name: "Services" })).not.toBeChecked();
-  });
-
-  test("turning off the Master asks first; Cancel leaves it on", async ({ page }) => {
-    await open(page, "#/people");
-    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
-    const master = takes.getByRole("switch", { name: "Master" });
-    await master.click();
-    await expect(dialog(page).getByText("Turn off Master?")).toBeVisible();
-    await expect(dialog(page).getByText("Their Master stops and its chats end until you turn it on again.")).toBeVisible();
-    await dialog(page).getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog(page)).toHaveCount(0);
-    await expect(master).toBeChecked();
-    expect(((await (await fetch(`${MOCK}/ui-actions`)).json()) as unknown[]).length).toBe(0);
-    await master.click();
-    await dialog(page).getByRole("button", { name: "Turn off" }).click();
-    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turning Master off for Ana")).toBeVisible();
-    await expect(master).not.toBeChecked();
-    // Turning it on again asks nothing.
-    await expect(master).toBeEnabled({ timeout: 15_000 });
-    await master.click();
-    await expect(dialog(page)).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "In progress" }).getByText("Turning Master on for Ana")).toBeVisible();
-  });
-
-  test("a refused switch says why and stays as it was", async ({ page }) => {
-    await open(page, "#/people", ["/sharing/share-refuse"]);
-    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
-    const services = takes.getByRole("switch", { name: "Services" });
-    await services.click();
-    await expect(page.locator(".toast")).toContainText("not a person Vendetta added");
-    await expect(services).toBeChecked();
-    await expect(services).toBeEnabled();
-    expect(((await (await fetch(`${MOCK}/sharing/jobs`)).json()) as unknown[]).length).toBe(0);
-  });
-
-  test("Simple shows the same switches", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("vendetta.simple", "true"));
-    await open(page, "#/people");
-    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
-    await expect(takes.getByRole("switch")).toHaveCount(4);
-    await expect(takes.getByText("Not set up on your side")).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-simple.png`, fullPage: true });
-  });
-
-  test("a new pairing code for a person", async ({ page }) => {
-    await open(page, "#/people");
-    await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "New pairing code" }).click();
-    await expect(dialog(page).getByText("Pairing code for Ana")).toBeVisible();
-  });
-
-  test("a device that is not the admin's has no People", async ({ page }) => {
-    await open(page, "#/settings", ["/features?admin=false"]);
-    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-    await expect(page.locator(".setting", { hasText: "People" })).toHaveCount(0);
-  });
 });
 
 test.describe("a project shared before any agent ran in it", () => {
@@ -396,37 +229,13 @@ test.describe("container projects", () => {
 });
 
 test.describe("shares", () => {
-  test("a project's share sheet: person and Share, then who has it with Remove, and no role or chat choice", async ({ page }) => {
-    await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(dialog(page).getByRole("radio")).toHaveCount(0);
-    await expect(dialog(page).getByText(/Viewer|Collaborator|this chat/)).toHaveCount(0);
-    const list = dialog(page).getByRole("list", { name: "Shared with" });
-    await expect(list.locator("li", { hasText: "Ana" })).toBeVisible();
-    // Ana has it already, so Boris is the one left to give it to.
-    const person = dialog(page).getByLabel("Person", { exact: true });
-    await expect(person.locator("option")).toHaveText(["Choose a person", "Boris (not reachable)"]);
-    // Nobody is picked for them: Share waits for a person.
-    await expect(person).toHaveValue("");
-    await expect(dialog(page).getByRole("button", { name: "Share", exact: true })).toBeDisabled();
-    await person.selectOption("boris");
-    await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
-    await expect(page.getByText("Shared groceries with Boris")).toBeVisible();
-    await expect(list.locator("li", { hasText: "Boris" })).toBeVisible();
-    await list.getByRole("button", { name: "Stop sharing with Boris" }).click();
-    const ask = page.locator(".dialog--confirm");
-    await expect(ask.getByRole("heading", { name: "Stop sharing groceries with Boris?" })).toBeVisible();
-    await expect(ask.getByText("Its chats go from their devices at once. A turn they started runs on.")).toBeVisible();
-    await ask.getByRole("button", { name: "Remove" }).click();
-    await expect(page.getByText("groceries is no longer shared with Boris")).toBeVisible();
-    await expect(list.locator("li", { hasText: "Boris" })).toHaveCount(0);
-  });
-
-  test("a chat in a shared project says who has the project, and opens the project's sheet", async ({ page }) => {
+  test("a chat in a shared project says who has the project, and its Share picks a person", async ({ page }) => {
     await open(page, "#/topic/t9");
     await expect(page.locator(".chat__head").getByText("Shared with Ana")).toBeVisible();
     await page.locator(".chat__head").getByRole("button", { name: "Share project" }).click();
     await expect(dialog(page).getByRole("heading", { name: "Share groceries" })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: /Boris/ })).toBeVisible();
+    await expect(dialog(page).getByRole("button", { name: "Sharing for groceries" })).toBeVisible();
   });
 
   test("a host chat has no Share", async ({ page }) => {
@@ -512,38 +321,6 @@ test.describe("shares", () => {
     await expect(page.getByText(/stopped sharing/)).toHaveCount(0);
   });
 
-  test("Settings → Sharing lists what is shared with you and by you, and asks before Leave and Remove", async ({ page }) => {
-    await open(page, "#/settings");
-    await page.locator(".setting", { hasText: "Projects shared with you" }).getByRole("button", { name: "Open" }).click();
-    await expect(page).toHaveURL(/#\/sharing$/);
-    const mine = page.getByRole("region", { name: "Shared with me" });
-    const recipes = mine.locator("li", { hasText: "recipes" });
-    await expect(recipes.getByText("Shared by Ana")).toBeVisible();
-    await expect(mine.locator("li")).toHaveCount(3);
-    const theirs = page.getByRole("region", { name: "Shared by me" });
-    await expect(theirs.locator("li", { hasText: "garden" })).toBeVisible();
-    await recipes.getByRole("button", { name: "Leave" }).click();
-    const ask = page.locator(".dialog--confirm");
-    await expect(ask.getByRole("heading", { name: "Leave recipes?" })).toBeVisible();
-    await ask.getByRole("button", { name: "Cancel" }).click();
-    await expect(recipes).toBeVisible();
-    const garden = theirs.locator("li", { hasText: "garden" });
-    await garden.getByRole("button", { name: "Remove" }).click();
-    await expect(ask.getByRole("heading", { name: "Stop sharing garden with Boris?" })).toBeVisible();
-    await ask.getByRole("button", { name: "Remove" }).click();
-    await expect(garden).toHaveCount(0);
-    await recipes.getByRole("button", { name: "Leave" }).click();
-    await ask.getByRole("button", { name: "Leave" }).click();
-    await expect(recipes).toHaveCount(0);
-    await expect(mine.locator("li")).toHaveCount(2);
-  });
-
-  test("Settings → Sharing says when nothing is shared either way", async ({ page }) => {
-    await open(page, "#/sharing", ["/empty"]);
-    await expect(page.getByRole("region", { name: "Shared by me" }).getByText("Share a container project from its menu.")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Shared with me" }).getByText("Nobody shares a project with you yet.")).toBeVisible();
-  });
-
   test("a revoked project is said once, by the app itself", async ({ page }) => {
     const toasts: string[] = [];
     await open(page, "#/topic/ts1");
@@ -573,5 +350,139 @@ test.describe("shares", () => {
     await expect(agent).toBeVisible();
     await agent.locator(".dash-card__title").click();
     await expect(page).toHaveURL(/#\/topic\//);
+  });
+});
+
+test.describe("sharing lists", () => {
+  const sentFrames = (page: Page) => {
+    const sent: Record<string, any>[] = [];
+    page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(JSON.parse(f.payload))));
+    return sent;
+  };
+  const sharing = (page: Page) => page.getByRole("region", { name: "Sharing" });
+
+  test("a switch shares at once with sharing set; Everyone's shows on everywhere and says so", async ({ page }) => {
+    await open(page, "#/people/ana");
+    const sent = sentFrames(page);
+    const claude = sharing(page).getByRole("switch", { name: "Claude" });
+    await claude.click();
+    await expect(claude).not.toBeChecked();
+    expect(sent.find((f) => f.type === "sharing" && f.action === "set")?.args).toEqual({ to: "person:ana", what: "claude", on: false });
+    await expect(page.getByRole("navigation", { name: "People" }).getByRole("button", { name: /^Ana/ })).toContainText("Git · Voice · humanizer · 3 more");
+    // On for everyone: Boris's Claude stays on, dimmed, and is turned off where it was set.
+    await page.goto("/#/people/everyone");
+    await sharing(page).getByRole("switch", { name: "Voice" }).click();
+    await page.goto("/#/people/boris");
+    await expect(sharing(page).getByRole("switch", { name: "Voice" })).toBeChecked();
+    await sharing(page).getByRole("switch", { name: "Voice" }).click();
+    const voice = sharing(page).locator(".q-grow", { hasText: "Voice" });
+    await expect(voice.getByText("From Everyone")).toBeVisible();
+    await expect(sharing(page).getByRole("switch", { name: "Voice" })).toBeDisabled();
+  });
+
+  test("Claude on a person whose project runs applies when it restarts", async ({ page }) => {
+    await open(page, "#/people/boris");
+    const claude = sharing(page).getByRole("switch", { name: "Claude" });
+    await claude.click();
+    await claude.click();
+    await expect(sharing(page).locator(".q-grow", { hasText: "Claude" }).getByText("Applies when shop restarts")).toBeVisible();
+  });
+
+  test("the skills picker: search, tick, Everyone's ticked and marked, a refusal and a clash said", async ({ page }) => {
+    await open(page, "#/people/ana");
+    const sent = sentFrames(page);
+    await sharing(page).getByRole("button", { name: /^Skills/ }).click();
+    const picker = dialog(page);
+    await expect(picker.getByRole("heading", { name: "Skills for Ana" })).toBeVisible();
+    await expect(picker.getByRole("checkbox", { name: "humanizer" })).toBeChecked();
+    const plans = picker.getByRole("checkbox", { name: "writing-plans" });
+    await expect(plans).toBeChecked();
+    await expect(plans).toBeDisabled();
+    await expect(picker.locator(".picker-row", { hasText: "writing-plans" }).getByText("Everyone")).toBeVisible();
+    await expect(picker.getByRole("checkbox", { name: "proton-pass" })).toBeDisabled();
+    await expect(picker.getByText("proton-pass/session.key is named like a credential or a database")).toBeVisible();
+    await expect(picker.getByText("Ana has one of the same name; it wins")).toBeVisible();
+    await picker.getByLabel("Search skills").fill("refero");
+    await expect(picker.locator(".picker-row")).toHaveCount(1);
+    await picker.getByText("refero-design").click();
+    await expect(picker.getByRole("checkbox", { name: "refero-design" })).toBeChecked();
+    expect(sent.find((f) => f.type === "sharing" && f.action === "set")?.args).toEqual({ to: "person:ana", what: "skill:refero-design", on: true });
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/picker-skills.png` });
+    await picker.getByRole("button", { name: "Done" }).click();
+    await expect(sharing(page).getByRole("button", { name: "Skills: 3" })).toBeVisible();
+  });
+
+  test("a refused share says why and stays off", async ({ page }) => {
+    await open(page, "#/people/cleo");
+    await sharing(page).getByRole("button", { name: /^MCP servers/ }).click();
+    const brave = dialog(page).getByRole("checkbox", { name: "brave" });
+    await dialog(page).getByText("brave").click();
+    await expect(page.getByText(/sharing_busy/)).toBeVisible();
+    await expect(brave).not.toBeChecked();
+  });
+
+  test("the passwords picker: whole vaults, the single items shared, and a search for one more", async ({ page }) => {
+    await open(page, "#/people/ana");
+    await sharing(page).getByRole("button", { name: /^Passwords/ }).click();
+    const picker = dialog(page);
+    await expect(picker.getByRole("checkbox", { name: "Team" })).toBeChecked();
+    await expect(picker.getByRole("checkbox", { name: "Personal" })).not.toBeChecked();
+    await expect(picker.locator(".picker-row", { hasText: "Personal" })).toContainText("208 items");
+    await expect(picker.getByRole("checkbox", { name: "GitHub PAT" })).toBeChecked();
+    await expect(picker.getByText("Agents ask when they need one; Ana approves each read.", { exact: false })).toBeVisible();
+    await picker.getByLabel("Search items").fill("npm");
+    await picker.getByText("npm token").click();
+    await expect(picker.getByRole("checkbox", { name: "npm token" })).toBeChecked();
+    await picker.getByLabel("Search items").fill("");
+    await expect(picker.getByRole("checkbox", { name: "npm token" })).toBeChecked();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/picker-passwords.png` });
+  });
+});
+
+test.describe("project sharing", () => {
+  test("my project: who has it with Stop sharing, Share with someone, and its own Sharing list", async ({ page }) => {
+    await open(page, "#/people/ana");
+    await page.locator(".person-projects").getByRole("button", { name: /vendetta/ }).click();
+    await expect(page).toHaveURL(/#\/project\/vendetta\/sharing$/);
+    const screen = page.getByRole("article", { name: "vendetta sharing" });
+    await expect(screen.getByText("Claude and Git are your own login.", { exact: false })).toBeVisible();
+    await expect(screen.getByRole("switch")).toHaveCount(0);
+    await expect(screen.getByRole("button", { name: "MCP servers: 1" })).toContainText("gateway");
+    await expect(screen.getByRole("button", { name: "Skills: 1" })).toContainText("1 from Everyone");
+    await screen.getByRole("button", { name: "Share with someone" }).click();
+    await dialog(page).getByRole("button", { name: /Boris/ }).click();
+    await expect(page.getByText("Shared vendetta with Boris")).toBeVisible();
+    await expect(screen.locator(".q-grow", { hasText: "Boris" })).toBeVisible();
+    await screen.locator(".q-grow", { hasText: "Ana" }).getByRole("button", { name: "Stop sharing" }).click();
+    await page.locator(".dialog--confirm").getByRole("button", { name: "Remove" }).click();
+    await expect(screen.locator(".q-grow", { hasText: "Ana" })).toHaveCount(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-mine.png` });
+  });
+
+  test("their project: what comes from them dimmed, extras for it alone, and Leave", async ({ page }) => {
+    await open(page, "#/people/ana/pinebox");
+    const screen = page.getByRole("article", { name: "pinebox sharing" });
+    await expect(screen.locator(".people-chips .q-chip.is-dim")).toHaveText(["Claude", "Git", "humanizer", "writing-plans", "Team", "GitHub PAT"]);
+    await expect(screen.getByRole("button", { name: "MCP servers: 1" })).toContainText("gateway");
+    await screen.getByRole("button", { name: "Add Skills or Passwords" }).click();
+    await dialog(page).getByRole("button", { name: "Passwords" }).click();
+    await expect(dialog(page).getByRole("heading", { name: "Passwords for pinebox" })).toBeVisible();
+    await expect(dialog(page).getByRole("checkbox", { name: "Team" })).toBeDisabled();
+    await dialog(page).locator(".picker-row", { hasText: "31 items" }).click();
+    await expect(dialog(page).getByRole("checkbox", { name: "Agents" })).toBeChecked();
+    await dialog(page).getByRole("button", { name: "Done" }).click();
+    await expect(screen.getByRole("button", { name: "Passwords: 1" })).toContainText("Agents");
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/project-theirs.png` });
+    await screen.getByRole("button", { name: "Leave pinebox" }).click();
+    await page.locator(".dialog--confirm").getByRole("button", { name: "Leave" }).click();
+    await expect(screen.getByRole("button", { name: "Leave pinebox" })).toHaveCount(0);
+  });
+
+  test("sharing a project from a person: a host project moves into a container first", async ({ page }) => {
+    await open(page, "#/people/boris");
+    await page.getByRole("button", { name: "Share a project with Boris" }).click();
+    await expect(dialog(page).getByRole("button", { name: /xdealer/ })).toContainText("Only you");
+    await dialog(page).getByRole("button", { name: /dotfiles/ }).click();
+    await expect(dialog(page).getByRole("heading", { name: "Run dotfiles in a container" })).toBeVisible();
   });
 });

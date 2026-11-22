@@ -425,8 +425,6 @@ export function createSharing(d: SharingDeps) {
               d.later(() => {
                 entry.state = "running";
               }, 4000);
-              const instance = instanceOf(owner);
-              if (instance) instance.projects.push({ name, machine: { name, state: "running" } });
             });
             return ok({ job: job.id }), true;
           }
