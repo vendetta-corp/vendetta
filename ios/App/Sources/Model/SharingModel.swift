@@ -91,9 +91,11 @@ extension AppModel {
         async let people = sharing(.people)
         async let shares = sharing(.shares)
         async let jobs = refreshJobs()
+        // The admin's people and every list they get; a person's own view on their devices.
+        async let overview: Void = refreshOverview()
         // Home lists every container project, those without agents too.
         async let containers: Void = refreshContainerProjects()
-        let (who, what, _, _) = await (people, shares, jobs, containers)
+        let (who, what, _, _, _) = await (people, shares, jobs, containers, overview)
         adoptSharing(people: who.value.map(People.init(json:)), shares: what.value.map(WireShares.init(json:)))
     }
 
@@ -112,13 +114,69 @@ extension AppModel {
         if let value = await sharing(.shares).value { adoptSharing(shares: WireShares(json: value)) }
     }
 
-    func refreshInstances() async {
-        switch await sharing(.instances) {
+    // MARK: People and sharing
+
+    /// People, Everyone, and every project's sharing in one read.
+    func refreshOverview() async {
+        switch await sharing(.overview) {
+        case .done(let value): adoptOverview(value)
+        case .refused(let message, _), .uncertain(let message): peopleOverviewError = message
+        }
+    }
+
+    /// An overview as read or pushed; one the app cannot read keeps the last.
+    func adoptOverview(_ value: JSON) {
+        guard let overview = try? value.decode(PeopleOverview.self) else {
+            peopleOverviewError = "Vendetta sent people this app cannot read"
+            return
+        }
+        peopleOverviewError = nil
+        if peopleOverview != overview { peopleOverview = overview }
+    }
+
+    /// One thing shared or not with `target`; the overview that follows shows it.
+    @discardableResult
+    func setSharing(_ target: ShareTarget, _ what: String, on: Bool) async -> Bool {
+        let key = "set:\(target.to)|\(what)"
+        sharingBusy.insert(key)
+        defer { sharingBusy.remove(key) }
+        let outcome = await change(.sharingSet(to: target.to, what: what, on: on))
+        if case .done = outcome {
+            await refreshOverview()
+            return true
+        }
+        return false
+    }
+
+    func sharingBusy(_ target: ShareTarget, _ what: String) -> Bool { sharingBusy.contains("set:\(target.to)|\(what)") }
+
+    /// What a picker offers for `target`.
+    func sharingSources(_ row: ShareRow, _ target: ShareTarget) async -> Result<SharingSources, SharingError> {
+        guard let kind = row.sourceKind else { return .success(SharingSources(plugin: nil, items: [])) }
+        switch await sharing(.sharingSources(kind: kind, to: target.to)) {
         case .done(let value):
-            instances = WireInstance.list(value)
-            instancesError = nil
-        case .refused(let message, _), .uncertain(let message):
-            instancesError = message
+            guard let sources = try? value.decode(SharingSources.self) else { return .failure(SharingError("Vendetta sent a list this app cannot read")) }
+            return .success(sources)
+        case .refused(let message, _), .uncertain(let message): return .failure(SharingError(message))
+        }
+    }
+
+    /// Single password items by title.
+    func searchSharingItems(_ query: String, _ target: ShareTarget) async -> [SharingSource] {
+        guard let value = await sharing(.sharingSearch(query: query, to: target.to)).value else { return [] }
+        return (value["items"].array ?? []).compactMap { item in
+            guard let what = item["what"].string, let title = item["title"].string else { return nil }
+            return SharingSource(what: what, title: title, detail: item["detail"].string, state: "ok", reason: nil, on: item["on"].bool ?? false)
+        }
+    }
+
+    /// A fresh code for a person's devices.
+    func connect(_ name: String) async -> Result<ConnectCard, SharingError> {
+        switch await sharing(.connect(name: name)) {
+        case .done(let value):
+            guard let card = try? value.decode(ConnectCard.self) else { return .failure(SharingError("Vendetta sent a code this app cannot read")) }
+            return .success(card)
+        case .refused(let message, _), .uncertain(let message): return .failure(SharingError(message))
         }
     }
 

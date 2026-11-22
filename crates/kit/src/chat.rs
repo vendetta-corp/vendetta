@@ -547,6 +547,7 @@ impl Chat {
             | "shares_result"
             | "notes_result"
             | "jobs_result"
+            | "sharing_result"
             | "media_result"
             | "push_registered"
             | "web_push_registered"
