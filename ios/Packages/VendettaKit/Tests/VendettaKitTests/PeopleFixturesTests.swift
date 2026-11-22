@@ -5,6 +5,18 @@ import XCTest
 /// Replays fixtures/kit/people.json: jobs, people, machines, shares, token
 /// counts, and times as this kit words them, through the shared Rust kit.
 final class PeopleFixturesTests: XCTestCase {
+    /// The app's mock answers from a copy of fixtures/kit/people_overview.json
+    /// (ios/scripts/people-fixture.py writes it): the copy is the file.
+    func testTheAppsMockHoldsTheSharedPeopleFixture() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../").standardized
+        let fixture = try String(contentsOf: root.appendingPathComponent("fixtures/kit/people_overview.json"), encoding: .utf8)
+        let copy = try String(contentsOf: root.appendingPathComponent("ios/App/Sources/Model/MockPeopleFixture.swift"), encoding: .utf8)
+        let start = try XCTUnwrap(copy.range(of: "#\"\"\"\n")), end = try XCTUnwrap(copy.range(of: "\n\"\"\"#", options: .backwards))
+        XCTAssertEqual(
+            String(copy[start.upperBound..<end.lowerBound]), fixture.trimmingCharacters(in: .newlines),
+            "fixtures/kit/people_overview.json changed: run ios/scripts/people-fixture.py")
+    }
+
     func s(_ v: String?) -> JSON { v.map { .string($0) } ?? .null }
     func testWordsAsBefore() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
