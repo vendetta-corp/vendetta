@@ -213,8 +213,17 @@ function Detail({ overview, view }: { overview: Overview; view: PeopleView }) {
   if (view.person === EVERYONE && overview.everyone) return <EveryoneScreen overview={overview} />;
   if (overview.admin && view.person === overview.admin.name) return <AdminScreen overview={overview} />;
   const person = overview.people.find((p) => p.name === view.person);
-  if (!person) return <Empty title="Not found">Nobody here is called {view.person}.</Empty>;
+  if (!person) return <Gone name={view.person ?? ""} />;
   return <PersonScreen key={person.name} overview={overview} person={person} />;
+}
+
+/** Someone no longer here (removed, here or elsewhere): back to the list. */
+function Gone({ name }: { name: string }) {
+  useEffect(() => {
+    const t = setTimeout(() => go(undefined), 1500);
+    return () => clearTimeout(t);
+  }, []);
+  return <Empty title="Not found">Nobody here is called {name}.</Empty>;
 }
 
 function Head({ mark, title, status }: { mark: React.ReactNode; title: string; status: React.ReactNode }) {

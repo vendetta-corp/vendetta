@@ -224,7 +224,7 @@ test.describe("container projects", () => {
     await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
     await page.getByRole("menuitem", { name: "New project" }).click();
     const whose = dialog(page).getByLabel("Whose project");
-    await expect(whose.locator("option")).toHaveText(["Georgi (you)", "Ana", "Boris"]);
+    await expect(whose.locator("option")).toHaveText(["Georgi (you)", "Ana", "Boris", "Cleo"]);
   });
 });
 
@@ -362,8 +362,8 @@ test.describe("sharing lists", () => {
   const sharing = (page: Page) => page.getByRole("region", { name: "Sharing" });
 
   test("a switch shares at once with sharing set; Everyone's shows on everywhere and says so", async ({ page }) => {
-    await open(page, "#/people/ana");
     const sent = sentFrames(page);
+    await open(page, "#/people/ana");
     const claude = sharing(page).getByRole("switch", { name: "Claude" });
     await claude.click();
     await expect(claude).not.toBeChecked();
@@ -389,8 +389,8 @@ test.describe("sharing lists", () => {
   });
 
   test("the skills picker: search, tick, Everyone's ticked and marked, a refusal and a clash said", async ({ page }) => {
-    await open(page, "#/people/ana");
     const sent = sentFrames(page);
+    await open(page, "#/people/ana");
     await sharing(page).getByRole("button", { name: /^Skills/ }).click();
     const picker = dialog(page);
     await expect(picker.getByRole("heading", { name: "Skills for Ana" })).toBeVisible();

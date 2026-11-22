@@ -232,7 +232,10 @@ export function createPeople(d: PeopleDeps) {
     switch (action) {
       case "add": {
         if (!/^[a-z][a-z0-9_-]{0,31}$/.test(name)) return no("invalid", "invalid: a name is lowercase letters, digits, dashes, and underscores, starting with a letter");
-        if (p || name === overview.me.name) return no("exists", `exists: ${name} is already here`);
+        // Retry reruns an add that failed: each step checks before it acts.
+        const retry = p?.status === "setting_up" && p.setup?.state === "failed";
+        if (retry) overview.people = overview.people.filter((x: J) => x.name !== name);
+        if ((p && !retry) || name === overview.me.name) return no("exists", `exists: ${name} is already here`);
         const display = String(args.display_name ?? "") || name[0].toUpperCase() + name.slice(1);
         const url = `https://vendetta-${name}.example.ts.net/`;
         const added: J = { name, display_name: display, status: "setting_up", setup: null, outdated: false, master: true, master_off_confirm: fixture.overview.people[0].master_off_confirm, address: { state: "offline", url }, fix: null, account: null, line: "", projects: [], project_sharing: {}, sharing: [] };
@@ -244,7 +247,7 @@ export function createPeople(d: PeopleDeps) {
         }, `Adding ${display}`);
         added.setup = { job: job.id, step: null, state: "running" };
         overview.people.push(added);
-        for (const what of ["claude", "git", "voice"]) entries.push({ to: `person:${name}`, what });
+        for (const what of ["claude", "git", "voice"]) if (!entries.some((e) => e.to === `person:${name}` && e.what === what)) entries.push({ to: `person:${name}`, what });
         push();
         return ok({ job });
       }
