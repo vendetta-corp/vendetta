@@ -542,7 +542,9 @@ impl App {
                 .keys()
                 .filter_map(|anchor| {
                     let manager = self.anchor_manager(*anchor)?;
-                    self.folded_teams.contains(&manager).then_some((*anchor, manager))
+                    self.folded_teams
+                        .contains(&manager)
+                        .then_some((*anchor, manager))
                 })
                 .collect();
             for (anchor, manager) in folded {
