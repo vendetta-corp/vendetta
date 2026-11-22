@@ -39,25 +39,31 @@ fi
 tail -5 "$OUT/kit.log"
 
 UDID=$([ $simulators = 1 ] && bounded 120 xcrun simctl list devices available -j | /usr/bin/python3 -c '
-import json, sys
+import json, re, sys
 devices = json.load(sys.stdin)["devices"]
 best = None
 for runtime, items in devices.items():
-    if "iOS" not in runtime:
+    # A plain iOS runtime only (SimRuntime.iOS-27-2): a device-specific one (iOS-27-2-iPhone19-4)
+    # carries a device of another shape, whose numbers once ranked it first.
+    plain = re.search(r"\.iOS-(\d+)-(\d+)$", runtime)
+    if not plain:
         continue
-    version = tuple(int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit())
+    version = tuple(int(x) for x in plain.groups())
     for d in items:
         if d["name"].startswith("iPhone") and d.get("isAvailable"):
-            key = (version, "Pro" in d["name"], d["name"])
+            # An ordinary phone the tests are written for: "iPhone 17 Pro" over Max, Air, or others.
+            model = re.fullmatch(r"iPhone (\d+) Pro", d["name"])
+            key = (version, model is not None, int(model.group(1)) if model else 0, d["name"])
             if best is None or key > best[0]:
                 best = (key, d["udid"], d["name"], runtime)
 print(best[1] if best else "")
-print(best[2] if best else "", file=sys.stderr)
+print(f"device: {best[2]} on {best[3]}" if best else "device: none", file=sys.stderr)
 ' 2>>"$OUT/summary.txt")
 if [ -z "$UDID" ]; then
   echo "app tests: FAILED, not run: no iPhone simulator" | tee -a "$OUT/summary.txt"; status=1
 else
 echo "simulator: $UDID" | tee -a "$OUT/summary.txt"
+grep "^device:" "$OUT/summary.txt" | tail -1
 bounded 120 xcrun simctl boot "$UDID" 2>/dev/null || true
 bounded 300 xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
 
