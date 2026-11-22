@@ -612,7 +612,8 @@ impl Session {
             "peer_hello" => {
                 let me = self.directory().me;
                 Ok(json!({"name": me.name, "display_name": me.display_name,
-                    "admin": me.admin, "version": env!("CARGO_PKG_VERSION")}))
+                    "admin": me.admin, "version": env!("CARGO_PKG_VERSION"),
+                    "build": crate::people::sharing::build()}))
             }
             "list_agents" => self.listing("list_agents", "agents", params, false),
             "list_history" => self.listing("list_history", "entries", params, true),
@@ -635,6 +636,14 @@ impl Session {
                 Ok(json!({"providers": crate::people::connections::summaries()}))
             }
             "proxy_target" => self.proxy_target(params),
+            // What the admin gives this person, for their own People screen.
+            "sharing_for" => {
+                ensure!(
+                    self.directory().me.admin && !self.person.admin,
+                    "admin_only: only the admin says what it gives a person"
+                );
+                crate::people::sharing::overview::sharing_for(&self.person.name)
+            }
             // Notes between the people of a shared chat, written as the
             // person this socket names.
             "chat_people" | "person_notes" | "add_person_note" => {
@@ -1038,10 +1047,21 @@ impl Session {
             .control
             .call("git_login", json!({}))
             .is_ok_and(|status| crate::git_proxy::serving(&status));
+        // Whether this machine's container takes the admin's Claude login,
+        // as the resolver says now: asked at each create and recreate.
+        let claude_login = crate::people::sharing::gets(
+            &crate::people::sharing::To::Project {
+                owner: Some(self.person.name.clone()),
+                name: machine.to_owned(),
+            },
+            &crate::people::sharing::What::Claude,
+        );
+        crate::people::sharing::overview::record_claude(&self.person.name, machine, claude_login);
         Ok(json!({
             "claude": crate::claude_proxy::person_machine_dir(&self.person.name, machine),
             "git": crate::git_proxy::person_machine_dir(&self.person.name, machine),
             "git_served": git_served,
+            "claude_login": claude_login,
         }))
     }
 
