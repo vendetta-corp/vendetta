@@ -122,10 +122,7 @@ export function App() {
   const narrow = width < 900;
   const home = useHome();
   const advancedPage = useAdvancedPage(route.kind === "plugin" ? route.plugin : "", route.kind === "plugin" ? route.page : "");
-  // A `people` contribution names the pages it opens by prefix: `share-ana` is its page for Ana.
-  const pageLabel = useApp((s) =>
-    route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && (c.on.page === route.page || (c.slot === "people" && route.page.startsWith(`${c.on.page}-`))))?.label : undefined,
-  );
+  const pageLabel = useApp((s) => (route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && c.on.page === route.page)?.label : undefined));
 
   // A `settings` page goes back to Settings.
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));

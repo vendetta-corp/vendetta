@@ -731,7 +731,7 @@ export const marks = createMarks({ add, emit, out, later, blobs, messages, featu
 /** People, shares, container projects, and jobs (mock/sharing.ts). */
 export const sharing = createSharing({ add, emit, out, later, blob, svg, groups, topics, messages, features, sockets, machines });
 /** Made-up providers' plugins for Settings → Connections, New project, and People (mock/providers.ts). */
-export const connections = createProviders({ tools: sharing.tools, given: sharing.takes });
+export const connections = createProviders();
 sharing.install();
 
 // MARK: The demo world
