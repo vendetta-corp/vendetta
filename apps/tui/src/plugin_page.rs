@@ -1444,7 +1444,11 @@ impl View {
             let mut drawn: Vec<(String, u16)> = Vec::new();
             for child in &children {
                 if self.page.nodes[child]["kind"] == "agent" {
-                    if let Some(at) = cards.iter().position(|(card, _)| card == child) {
+                    // A card shown in an open tree above stays there.
+                    if let Some(at) = cards
+                        .iter()
+                        .position(|(card, depth)| card == child && *depth == 0)
+                    {
                         let end = cards[at + 1..]
                             .iter()
                             .position(|(_, depth)| *depth == 0)
