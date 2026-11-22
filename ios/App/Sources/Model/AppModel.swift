@@ -21,10 +21,14 @@ enum Route: Hashable {
     case projectSchedules(String)
     case schedule(String)
     case settings
-    /// The admin's people: instances, their projects and machines.
+    /// The admin's people: You, Everyone, and each person.
     case people
-    /// Every share this person gave and received.
-    case sharing
+    /// One person: their address, projects, and sharing.
+    case person(String)
+    /// What every person and container project gets.
+    case everyone
+    /// A project's sharing: mine (owner nil) or a person's.
+    case projectSharing(owner: String?, name: String)
     /// What this person can connect or is given.
     case connections
     /// A `provider` element's read-only rows, on its plugin's page.
@@ -46,7 +50,10 @@ enum Route: Hashable {
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
         case .people: return "people"
-        case .sharing: return "sharing"
+        case .person(let name): return "person/\(name)"
+        case .everyone: return "everyone"
+        case .projectSharing(nil, let name): return "sharing/\(name)"
+        case .projectSharing(let owner?, let name): return "sharing/\(name)/\(owner)"
         case .connections: return "connections"
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
@@ -67,7 +74,13 @@ enum Route: Hashable {
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
         case "people": self = .people
-        case "sharing": self = .sharing
+        case "person" where parts.count == 2 && !parts[1].isEmpty: self = .person(parts[1])
+        case "everyone": self = .everyone
+        case "sharing" where parts.count == 2:
+            // `sharing/PROJECT` is mine, `sharing/PROJECT/OWNER` a person's.
+            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
+            guard let name = rest.first, !name.isEmpty else { return nil }
+            self = .projectSharing(owner: rest.count == 2 && !rest[1].isEmpty ? rest[1] : nil, name: name)
         case "connections": self = .connections
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
@@ -326,6 +339,8 @@ final class AppModel {
     private(set) var people: People?
     private(set) var shares: WireShares?
     var jobs = Jobs()
+    /// People, Everyone, and every project's sharing, as the people screens show them.
+    let peopleStore = PeopleStore()
     /// Every person's instance, as the admin's People screen last read them.
     var instances: [WireInstance]?
     var instancesError: String?

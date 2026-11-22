@@ -117,6 +117,7 @@
 		C2A8E0E559BF54D558E7140E /* QuestionCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F0BC58C5DA41571E5F50A1 /* QuestionCardView.swift */; };
 		C63A030AA8B1F54C17DAE901 /* AudioMarkSendTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC50492B4D9850A2D4BEBCFE /* AudioMarkSendTests.swift */; };
 		C96A146E072419E2D7678AE7 /* SharingModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BB3B8D321E4C26BBA1B2BB7 /* SharingModel.swift */; };
+		B5771BB7A1B57993673410EB /* PeopleModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BEDCEC2E90FA1FCF4F53352 /* PeopleModel.swift */; };
 		CA9F32C2587F541584AFA6DE /* PagesModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 210D7FC664E964826929DF06 /* PagesModel.swift */; };
 		CB7968D9AADFAF0F4D87F028 /* ShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B571565301ECD1DDF4DA32 /* ShareTests.swift */; };
 		CE62699015367DA8A37B4E1F /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22EA8D1B019467094777513 /* Speech.swift */; };
@@ -135,6 +136,7 @@
 		DF5244845C745AA805EB3BFF /* alert-ping.wav in Resources */ = {isa = PBXBuildFile; fileRef = D7EFD773BF5C22DF9DC8A732 /* alert-ping.wav */; };
 		E09C78E0DB86E60CA290E043 /* MediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E86769D60DE221BCED5C0FAB /* MediaViews.swift */; };
 		E12CF184B37A49E5D0777D75 /* PeopleViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6F702C901ABF0683173548 /* PeopleViews.swift */; };
+		F45891A2C72F7378B2BFE20D /* ProjectSharingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F7E8564218983DFA85BC933 /* ProjectSharingViews.swift */; };
 		E14E7494BF96AA253CE713AC /* VendettaKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1BA88E75BCB4E782B67F0C76 /* VendettaKit */; };
 		E1CDDCCB64869CA6DCB96B9A /* MockPluginUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37CBE1B85EE41247B8729D67 /* MockPluginUI.swift */; };
 		E51F0FF1A1A6AC1388D2DEBE /* alert-bell.wav in Resources */ = {isa = PBXBuildFile; fileRef = 573ADC886985ED2E070BAE14 /* alert-bell.wav */; };
@@ -214,6 +216,7 @@
 		B6857C947DA5B0A1AA38D5ED /* VoiceModeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceModeTests.swift; sourceTree = "<group>"; };
 		57BFE90E7F97E73336BAD6C1 /* VoiceListenerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceListenerTests.swift; sourceTree = "<group>"; };
 		0BB3B8D321E4C26BBA1B2BB7 /* SharingModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingModel.swift; sourceTree = "<group>"; };
+		8BEDCEC2E90FA1FCF4F53352 /* PeopleModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleModel.swift; sourceTree = "<group>"; };
 		10C9C5EA4F015741D8CA22F7 /* UITestScenario.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UITestScenario.swift; sourceTree = "<group>"; };
 		138E462EF23EFE3C36FBC45B /* VendettaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VendettaApp.swift; sourceTree = "<group>"; };
 		197FE4BC5235F3A8E848324B /* alert-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-chime.wav"; sourceTree = "<group>"; };
@@ -324,6 +327,7 @@
 		CB77D47E5AB6D347C812577D /* MarkEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkEditor.swift; sourceTree = "<group>"; };
 		CC56923ECE9202866D0A11B2 /* TopicListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopicListView.swift; sourceTree = "<group>"; };
 		CC6F702C901ABF0683173548 /* PeopleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PeopleViews.swift; sourceTree = "<group>"; };
+		9F7E8564218983DFA85BC933 /* ProjectSharingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSharingViews.swift; sourceTree = "<group>"; };
 		CF13CEA12F9642022B693B8C /* MessageRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageRow.swift; sourceTree = "<group>"; };
 		CFB277725D6316203499C256 /* NTSCFrameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NTSCFrameTests.swift; sourceTree = "<group>"; };
 		D7EFD773BF5C22DF9DC8A732 /* alert-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "alert-ping.wav"; sourceTree = "<group>"; };
@@ -464,6 +468,7 @@
 				8D00547046B8ED7E12A7F0F9 /* PageViews.swift */,
 				B18BDE941713A45EFF480E3B /* PairingView.swift */,
 				CC6F702C901ABF0683173548 /* PeopleViews.swift */,
+				9F7E8564218983DFA85BC933 /* ProjectSharingViews.swift */,
 				4A566A524EE098B576B92B41 /* PhotoEditor.swift */,
 				46EE59086ED1CC3104401589 /* PinnedPages.swift */,
 				4D7F72D25AFCB859D5F7DB43 /* PluginPageViews.swift */,
@@ -620,6 +625,7 @@
 				68AFE3FAA297C04021975D22 /* SchedulesModel.swift */,
 				1995938FBFD5653E13027930 /* Shares.swift */,
 				0BB3B8D321E4C26BBA1B2BB7 /* SharingModel.swift */,
+				8BEDCEC2E90FA1FCF4F53352 /* PeopleModel.swift */,
 				A22EA8D1B019467094777513 /* Speech.swift */,
 				B85A3C7D86C7F26F4998E1BC /* VoiceMode.swift */,
 				6CE21FD1D8EDF2073D4520E1 /* VoiceListener.swift */,
@@ -894,6 +900,7 @@
 				CA9F32C2587F541584AFA6DE /* PagesModel.swift in Sources */,
 				E83A951DEA1E8E270485E6C9 /* PairingView.swift in Sources */,
 				E12CF184B37A49E5D0777D75 /* PeopleViews.swift in Sources */,
+				F45891A2C72F7378B2BFE20D /* ProjectSharingViews.swift in Sources */,
 				2E12CD30CFEDEE485B60950A /* PhotoEditor.swift in Sources */,
 				459C780CC8CF9D334D81A5A5 /* PinnedPages.swift in Sources */,
 				030FDE7CB84575DCF284663B /* PluginPageViews.swift in Sources */,
@@ -911,6 +918,7 @@
 				C1C53D19A4FF9DC26467EDFA /* SettingsView.swift in Sources */,
 				3C16062496A77D3609B6B771 /* Shares.swift in Sources */,
 				C96A146E072419E2D7678AE7 /* SharingModel.swift in Sources */,
+				B5771BB7A1B57993673410EB /* PeopleModel.swift in Sources */,
 				DC932C8D68E15D79DCC14455 /* SharingViews.swift in Sources */,
 				CE62699015367DA8A37B4E1F /* Speech.swift in Sources */,
 				89D2974EE4875CB0B14946D6 /* VoiceMode.swift in Sources */,
