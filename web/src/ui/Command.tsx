@@ -1,31 +1,137 @@
-// Command mode: the Master's chat as an open line, its replies' agents as live
-// rows, the line's state at the bottom, and one agent's chat beside it.
-import { useApp } from "../model/store";
+// Command mode: its own screen over the whole app, like a call. The Master's
+// latest reply large with its agents as live rows, its earlier replies smaller
+// above, what needs the owner pinned on top, the line at the foot, and one
+// agent's chat beside it (a sheet on a narrow window).
+import { Headset, MessageSquareText, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import * as chat from "../kit/chatState";
+import { type Message, isFinal } from "../kit/models";
+import { markdownOf } from "../model/command";
+import { store, useApp } from "../model/store";
 import { AgentRows, useLinkedTopics } from "./AgentRow";
 import { Chat } from "./Chat";
-import { cx } from "./common";
+import { Button, cx } from "./common";
+import { CommandSince, LineBar } from "./LineBar";
+import { Markdown } from "./Markdown";
 import { PriorityCards } from "./PriorityCards";
 
-/** The command screen's middle: the Master's chat, voice only. */
-export function CommandScreen() {
+/** How many of the Master's turns the screen keeps above the latest reply. */
+const EARLIER = 12;
+
+type Turn = { id: string; from: "owner" | "master"; text: string };
+
+/** The Master's replies and what the owner said to it, oldest first; the feed's own prompts left out. */
+export function commandTurns(list: readonly Message[] | undefined): Turn[] {
+  const out: Turn[] = [];
+  for (const message of list ?? []) {
+    if (message.from === "owner") {
+      if (message.origin || !message.text.trim()) continue;
+      out.push({ id: message.id, from: "owner", text: message.text });
+    } else if (isFinal(message)) {
+      const text = markdownOf(message);
+      if (text.trim()) out.push({ id: message.id, from: "master", text });
+    }
+  }
+  return out;
+}
+
+/** The whole screen while command mode is on. */
+export function CommandScreen({ narrow }: { narrow: boolean }) {
   const master = useApp((s) => s.masterTopic);
   const on = useApp((s) => !!s.command);
+  const looking = useApp((s) => s.command?.lookingAt?.topic);
   const linked = useLinkedTopics(master);
-  if (!on || !master) return <main className="screen screen--empty" aria-label="Command" aria-busy="true" />;
   return (
-    <AgentRows.Provider value={linked}>
-      <Chat key={master} topic={master} inspector={false} command="master" pinned={<PriorityCards />} />
-    </AgentRows.Provider>
+    <div className={cx("command", narrow && "is-narrow", looking && !narrow && "has-column")}>
+      <main className="command__main" aria-label="Command" aria-busy={!on || !master}>
+        <header className="command__head">
+          <span className="command__mark" aria-hidden>
+            <Headset size={16} />
+          </span>
+          <div className="command__title">
+            <h1>Command</h1>
+            <p>
+              Master <CommandSince />
+            </p>
+          </div>
+          <div className="command__actions">
+            {master && (
+              <Button size="sm" variant="ghost" icon={<MessageSquareText size={14} />} title="Leave command mode for the Master's chat" onClick={() => store.leaveCommand({ kind: "topic", topic: master })}>
+                {narrow ? "Chat" : "Master's chat"}
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" icon={<X size={14} />} onClick={() => store.leaveCommand()}>
+              End
+            </Button>
+          </div>
+        </header>
+        {on && master && (
+          <AgentRows.Provider value={linked}>
+            <PriorityCards />
+            <Transcript master={master} />
+          </AgentRows.Provider>
+        )}
+        <LineBar />
+      </main>
+      {looking && (
+        <aside className={cx("command-column", narrow && "command-column--sheet")} aria-label="Agent">
+          <Chat key={looking} topic={looking} inspector={false} command="column" />
+        </aside>
+      )}
+    </div>
   );
 }
 
-/** The agent open beside the Master: its own chat, live, with its composer; a sheet on a narrow window. */
-export function AgentColumn({ sheet }: { sheet?: boolean }) {
-  const topic = useApp((s) => s.command?.lookingAt?.topic);
-  if (!topic) return null;
+/** The Master's turns: the latest reply large at the foot, the earlier ones smaller above it. */
+function Transcript({ master }: { master: string }) {
+  const list = useApp((s) => s.state.messages[chat.key(master)]);
+  const turns = useMemo(() => commandTurns(list).slice(-EARLIER), [list]);
+  const latest = turns.findLastIndex((t) => t.from === "master");
+  const scroller = useRef<HTMLDivElement>(null);
+  const last = turns.at(-1)?.id;
+  // A new turn brings the foot into view, as a call's last words are.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [last]);
+  // Rows grow as agents report: stay at the foot while the owner has not scrolled up.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let atFoot = true;
+    const onScroll = () => (atFoot = el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+    const watch = new ResizeObserver(() => {
+      if (atFoot) el.scrollTop = el.scrollHeight;
+    });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    for (const child of el.children) watch.observe(child);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      watch.disconnect();
+    };
+  }, [turns]);
+  if (!turns.length)
+    return (
+      <div className="command__transcript" ref={scroller}>
+        <p className="command__empty">Say what you need. The Master answers aloud, and tells you what your agents did.</p>
+      </div>
+    );
   return (
-    <aside className={cx("command-column", sheet && "command-column--sheet")} aria-label="Agent">
-      <Chat key={topic} topic={topic} inspector={false} command="column" />
-    </aside>
+    <div className="command__transcript" ref={scroller} aria-live="off">
+      <div className="command__turns">
+        {turns.map((turn, index) =>
+          turn.from === "owner" ? (
+            <p key={turn.id} className="command__said">
+              <span className="visually-hidden">You: </span>
+              {turn.text}
+            </p>
+          ) : (
+            <section key={turn.id} className={cx("command__reply", index === latest ? "is-latest" : "is-earlier")} aria-label={index === latest ? "Latest reply" : "Earlier reply"}>
+              <Markdown text={turn.text} />
+            </section>
+          ),
+        )}
+      </div>
+    </div>
   );
 }

@@ -1,9 +1,111 @@
-/* Command mode: the open line to the Master. Quiet tokens only. */
-.shell.has-command-column {
-  grid-template-columns: var(--sidebar) minmax(0, 1fr) clamp(380px, 32vw, 560px);
+/* Command mode: the open line to the Master, its own screen over the whole app. Quiet tokens only. */
+.command {
+  --command-inline: max(var(--q-gutter), calc((100% - var(--measure)) / 2));
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--q-paper);
+  color: var(--q-ink);
 }
-.chat__head--command h1 {
+/* The agent beside the Master: a column on the right, where the inspector sits. */
+.command.has-column {
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 32vw, 560px);
+}
+.command__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.command__head {
+  display: flex;
+  align-items: center;
+  gap: var(--q-mark-gap);
+  padding: var(--space-sm) var(--q-gutter);
+  padding-top: max(var(--space-sm), env(safe-area-inset-top));
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.command__mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--q-mark);
+  height: var(--q-mark);
+  border-radius: var(--radius-round);
+  background: var(--q-paper-3);
+  color: var(--q-ink);
+}
+.command__title {
+  min-width: 0;
+}
+.command__title h1 {
+  margin: 0;
+  font-size: var(--q-heading);
   font-weight: 600;
+}
+.command__title p {
+  margin: 0;
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+}
+.command__actions {
+  display: flex;
+  gap: var(--space-2xs);
+  margin-left: auto;
+}
+.command .priority {
+  padding-inline: var(--command-inline);
+}
+/* The Master's turns: the earlier ones small, the latest reply large at the foot. */
+.command__transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-lg) var(--command-inline);
+}
+.command__turns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  min-height: 100%;
+}
+.command__turns > :first-child {
+  margin-top: auto;
+}
+.command__said {
+  margin: 0;
+  padding-left: var(--space-sm);
+  border-left: 2px solid var(--q-rule-2);
+  color: var(--q-ink-2);
+  font-size: var(--q-label);
+}
+.command__reply.is-earlier {
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+}
+.command__reply.is-latest {
+  font-size: var(--text-3xl);
+  line-height: 1.35;
+}
+.command__reply.is-latest .agent-row {
+  margin-top: var(--space-xs);
+  font-size: var(--q-row-title);
+  line-height: var(--line);
+}
+.command__reply.is-latest .md-list .agent-row {
+  margin-top: 0;
+}
+.command__empty {
+  margin: auto 0 0;
+  color: var(--q-muted);
+  font-size: var(--text-xl);
+}
+.command .line-bar {
+  border-top: var(--rule-hair) solid var(--q-rule);
+  padding-inline: var(--command-inline);
 }
 
 /* The line: state, what is said or heard, and its three controls. */
@@ -175,18 +277,18 @@
 }
 
 /* Under the agent's sheet on a narrow window, the line is one strip: its state, Mute, and End. */
-.shell.is-narrow:has(.command-column--sheet) .line-bar {
+.command.is-narrow:has(.command-column--sheet) .line-bar {
   flex-wrap: nowrap;
   height: var(--line-strip);
   min-height: 0;
   padding-block: 0;
 }
-.shell.is-narrow:has(.command-column--sheet) .line-bar__detail,
-.shell.is-narrow:has(.command-column--sheet) .line-bar__extra,
-.shell.is-narrow:has(.command-column--sheet) .line-bar .key-hint {
+.command.is-narrow:has(.command-column--sheet) .line-bar__detail,
+.command.is-narrow:has(.command-column--sheet) .line-bar__extra,
+.command.is-narrow:has(.command-column--sheet) .line-bar .key-hint {
   display: none;
 }
-.shell.is-narrow:has(.command-column--sheet) .line-bar__actions {
+.command.is-narrow:has(.command-column--sheet) .line-bar__actions {
   width: auto;
   margin-left: auto;
 }
