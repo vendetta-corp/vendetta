@@ -34,6 +34,7 @@ import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
 import { Speaker, VoiceMode } from "./speech";
+import { VadListener } from "./vadListener";
 import { type ActionId, MAC, type Overrides, readOverrides, rebind } from "../kit/keymap";
 import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, draftAttachmentsLabel, keptVoice, persistStorage, persistence, readLocal, writeLocal } from "./storage";
 import { Subtitles } from "./subtitles";
@@ -2098,6 +2099,7 @@ export class AppStore {
         toast: (text, error) => this.showToast(text, error),
       },
       this.speaker,
+      new VadListener(),
     );
     mode.onChange = () => this.changed();
     this.voiceMode = mode;
