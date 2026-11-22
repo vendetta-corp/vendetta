@@ -108,8 +108,8 @@ public struct Jobs: Equatable, Sendable {
     public subscript(id: String) -> WireJob? { all.first { $0.id == id } }
 
     /// The newest job of a kind for a target, such as the project being made.
-    public func latest(_ kind: WireJobKind, target: String, instance: String? = nil) -> WireJob? {
-        all.first { $0.kind == kind && $0.target == target && (instance == nil || $0.instance == instance) }
+    public func latest(_ kind: WireJobKind, target: String, person: String? = nil) -> WireJob? {
+        all.first { $0.kind == kind && $0.target == target && (person == nil || $0.person == person) }
     }
 
     public var running: [WireJob] { all.filter(\.running) }
@@ -149,49 +149,22 @@ extension WirePeerState {
     public var label: String { sharingPeerStateLabel(state: rawValue) }
 }
 
-extension WireInstance {
-    /// Up when the worker runs and the admin's link to it answers.
-    public var up: Bool { worker_running && link == .linked }
-
-    /// The row's second line: up or down, current or behind, and state when incomplete.
-    public var status: String {
-        sharingInstanceStatus(workerRunning: worker_running, linked: link == .linked, current: current, state: state)
-    }
-
-    /// The instances as `people` `instances` lists them.
-    public static func list(_ value: JSON) -> [WireInstance] {
-        ChatState.each(value["instances"], WireInstance.self)
-    }
-
-    /// The name the admin's own container projects take in place of a person's.
-    public static let machines = "_machines"
-}
-
-extension WireInstanceAddress {
-    /// Its tailnet name waits for a tailnet admin's approval.
-    public var waiting: Bool { state == "waiting" }
-
-    /// The plugin's sentence, led by what to do while it waits.
-    public var shown: String { sharingAddressShown(state: state, note: note) }
-}
-
 /// A display name the worker takes: 1 to 40 characters, with no newline,
 /// quote, or control character. Nil when it is fine.
 public func displayNameProblem(_ name: String) -> String? {
     nameDisplayProblem(name: name)
 }
 
-/// A person's name on this computer, as `vendetta instance add` takes it: lowercase
+/// A person's name on this computer, as `vendetta people add` takes it: lowercase
 /// letters, digits, `-` and `_`, starting with a letter, at most 31, never `root`. Nil when fine.
-public func instanceNameProblem(_ name: String) -> String? {
+public func personNameProblem(_ name: String) -> String? {
     nameInstanceProblem(name: name)
 }
 
-/// Whether a name typed for a new person is someone's already: a name
-/// or a display name of a person or an instance, ignoring case.
-public func personNameTaken(_ typed: String, people: [WirePerson], instances: [WireInstance]) -> Bool {
-    sharingNameTaken(
-        typed: typed, taken: people.flatMap { [$0.name, $0.display_name] } + instances.flatMap { [$0.name, $0.display_name] })
+/// Whether a name typed for a new person is someone's already: any of `taken`
+/// (names and display names), ignoring case.
+public func personNameTaken(_ typed: String, taken: [String]) -> Bool {
+    sharingNameTaken(typed: typed, taken: taken)
 }
 
 /// What Add Person says of a name someone has already.
@@ -326,32 +299,43 @@ public enum ProjectSource: Equatable, Sendable {
 /// without its `request` ID.
 public enum SharingRequest: Equatable, Sendable {
     case people
-    case instances
+    /// `people_overview`: People, each person, and each project's sharing.
+    case overview
     case addPerson(name: String, displayName: String?)
-    case pair(name: String)
+    /// A fresh pairing code with the address, QR text, and invite.
+    case connect(name: String)
+    /// Their own Master, on or off: a job.
+    case master(name: String, on: Bool)
     case update(name: String?)
     case removePersonPlan(name: String)
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
-    case projects(instance: String?)
-    case createProject(instance: String?, from: ProjectSource, makeGit: Bool)
+    case projects(person: String?)
+    case createProject(person: String?, from: ProjectSource, makeGit: Bool)
     /// `start`, `stop`, `fetch`, or `update` of a machine.
-    case machine(String, instance: String?, name: String)
+    case machine(String, person: String?, name: String)
     /// Recreates a machine, stopping it first when it runs: asked only once the person confirmed that.
-    case recreate(instance: String?, name: String)
+    case recreate(person: String?, name: String)
     /// Finishes creating a recorded project that has no machine, from its own record.
-    case finish(instance: String?, name: String)
+    case finish(person: String?, name: String)
     /// The container, its volumes and clone, and its folder when Vendetta made it;
     /// one the person brought only with `deleteFolder`.
-    case removeProjectPlan(instance: String?, name: String, deleteFolder: Bool)
+    case removeProjectPlan(person: String?, name: String, deleteFolder: Bool)
     /// As confirmed: the plan is the consent, what would be lost included.
-    case removeProject(instance: String?, plan: String)
+    case removeProject(person: String?, plan: String)
     case shares
     /// Every job now: asked on each connection, since missed events are not replayed.
     case jobs
     case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
+    /// One entry of the sharing store on or off: `to` is `everyone`, `person:NAME`,
+    /// `project:NAME`, or `project:PERSON/NAME`.
+    case sharingSet(to: String, what: String, on: Bool)
+    /// What a picker offers: `skill`, `mcp`, or `vault`, as resolved for `to`.
+    case sharingSources(kind: String, to: String)
+    /// Single password items by title.
+    case sharingSearch(query: String, to: String)
 
     public var fields: [String: JSON] {
         func frame(_ type: String, _ action: String, _ args: [String: JSON] = [:]) -> [String: JSON] {
@@ -359,38 +343,43 @@ public enum SharingRequest: Equatable, Sendable {
             if !args.isEmpty { fields["args"] = .object(args) }
             return fields
         }
-        func at(_ instance: String?, _ args: [String: JSON]) -> [String: JSON] {
+        func at(_ person: String?, _ args: [String: JSON]) -> [String: JSON] {
             var args = args
-            if let instance { args["instance"] = .string(instance) }
+            if let person { args["person"] = .string(person) }
             return args
         }
         switch self {
         case .people: return frame("people", "list")
-        case .instances: return frame("people", "instances")
+        case .overview: return frame("people", "overview")
+        case .connect(let name): return frame("people", "connect", ["name": .string(name)])
+        case .master(let name, let on): return frame("people", "master", ["name": .string(name), "on": .bool(on)])
+        case .sharingSet(let to, let what, let on):
+            return frame("sharing", "set", ["to": .string(to), "what": .string(what), "on": .bool(on)])
+        case .sharingSources(let kind, let to): return frame("sharing", "sources", ["kind": .string(kind), "to": .string(to)])
+        case .sharingSearch(let query, let to): return frame("sharing", "search", ["query": .string(query), "to": .string(to)])
         case .addPerson(let name, let displayName):
             var args: [String: JSON] = ["name": .string(name)]
             if let displayName { args["display_name"] = .string(displayName) }
             return frame("people", "add", args)
-        case .pair(let name): return frame("people", "pair", ["name": .string(name)])
         case .update(let name): return frame("people", "update", name.map { ["name": .string($0)] } ?? [:])
         case .removePersonPlan(let name): return frame("people", "remove_plan", ["name": .string(name)])
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
         case .rename(let name, let displayName):
             return frame("people", "rename", ["name": .string(name), "display_name": .string(displayName)])
-        case .projects(let instance): return frame("projects", "list", at(instance, [:]))
-        case .createProject(let instance, let from, let makeGit):
-            var args = at(instance, ["from": from.json])
+        case .projects(let person): return frame("projects", "list", at(person, [:]))
+        case .createProject(let person, let from, let makeGit):
+            var args = at(person, ["from": from.json])
             if makeGit { args["make_git"] = true }
             return frame("projects", "create", args)
-        case .machine(let action, let instance, let name): return frame("projects", action, at(instance, ["name": .string(name)]))
-        case .recreate(let instance, let name): return frame("projects", "recreate", at(instance, ["name": .string(name), "stop": true]))
-        case .finish(let instance, let name): return frame("projects", "finish", at(instance, ["name": .string(name)]))
-        case .removeProjectPlan(let instance, let name, let deleteFolder):
-            var args = at(instance, ["name": .string(name)])
+        case .machine(let action, let person, let name): return frame("projects", action, at(person, ["name": .string(name)]))
+        case .recreate(let person, let name): return frame("projects", "recreate", at(person, ["name": .string(name), "stop": true]))
+        case .finish(let person, let name): return frame("projects", "finish", at(person, ["name": .string(name)]))
+        case .removeProjectPlan(let person, let name, let deleteFolder):
+            var args = at(person, ["name": .string(name)])
             if deleteFolder { args["delete_folder"] = true }
             return frame("projects", "remove_plan", args)
-        case .removeProject(let instance, let plan):
-            return frame("projects", "remove", at(instance, ["plan": .string(plan)]))
+        case .removeProject(let person, let plan):
+            return frame("projects", "remove", at(person, ["plan": .string(plan)]))
         case .shares: return frame("shares", "list")
         case .jobs: return frame("jobs", "list")
         case .share(let project, let person):
@@ -403,7 +392,7 @@ public enum SharingRequest: Equatable, Sendable {
     /// Slow requests wait longer for their reply; jobs report the rest.
     public var timeout: Double {
         switch self {
-        case .pair, .removePersonPlan, .removeProjectPlan, .instances, .projects: 30
+        case .connect, .removePersonPlan, .removeProjectPlan, .projects: 30
         case .machine, .recreate, .finish: 120
         default: 45
         }
