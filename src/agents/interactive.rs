@@ -19,7 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use vendetta_harness::native::{connect, directory};
-use vendetta_protocol::{Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce};
+use vendetta_protocol::{
+    Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
+};
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 /// A command list is larger than any other reply.
@@ -44,6 +46,9 @@ pub(crate) struct Inspection {
     /// until someone types there.
     #[serde(default)]
     pub(crate) stopped: bool,
+    /// The slash command whose dialog waits for an answer in the terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_prompt: Option<String>,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -95,6 +100,8 @@ struct Response {
     config: Option<std::path::PathBuf>,
     #[serde(default)]
     approval: Option<vendetta_harness::native::Approval>,
+    #[serde(default)]
+    terminal_prompt: Option<String>,
     /// A Mod bridge's submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
@@ -495,6 +502,7 @@ impl Client {
             can_submit: response.can_submit,
             text_supported: response.text_supported,
             stopped: response.stopped,
+            terminal_prompt: response.terminal_prompt,
         }))
     }
 
@@ -694,6 +702,10 @@ impl Client {
                 return Err(rejection(
                     "Native interaction was rejected before submission",
                 ));
+            }
+            // Run, and a dialog it opened waits in the terminal.
+            if response.error.as_deref() == Some("terminal_prompt") {
+                return Err(InputBlockReason::TerminalPrompt.into());
             }
             bail!("Native interaction outcome is unknown");
         }

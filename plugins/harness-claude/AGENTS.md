@@ -64,6 +64,12 @@ These rules are the owner's: change them only when asked, and add new ones here,
   within two minutes, allowed only where Claude would ask; either way the turn reads running. A subagent's dialog, a tool
   that needs the person, and one under a ceiling stay the terminal's. Agents, the
   Master, schedules, Telegram, and Discord never answer one.
+  A model switch Vendetta runs for the owner (`/model` from an app) passes
+  Claude's PreModelSwitch check: the Mod answers `allow` for that exact switch
+  alone, so Claude's prompt-cache warning is not asked again in the terminal;
+  another hook's ask or block stands. A Vendetta command still unsettled while
+  a dialog holds Claude's keys settles `terminal` (`terminal_prompt` to the
+  worker), and the session takes no Vendetta input until someone answers it there.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
@@ -115,6 +121,10 @@ reads idle again after the subagent's report wakes it into a new turn.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.
+Claude Mod command or model-switch changes also run `python3 tests/claude_model_choice.py`,
+which checks an agent moves to another model and effort idle and mid-turn, passes Claude's
+switch check once a reply warmed its cache, and that a dialog the Mod cannot settle is told
+as `terminal_prompt` and holds input until answered in the terminal.
 Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
 turn is interrupted while its model answers and while its tool runs (the command
 stops, as with Escape), and the session takes its next prompt; and after Escape in

@@ -7,6 +7,11 @@ effort, the idle agent moves to sonnet at low: its agent_info shows the new pair
 before any response, and the launch a restore repeats names them instead. While a
 turn runs, a change waits for the turn and never interrupts it; then it shows.
 A level Claude does not take is refused before anything is sent.
+Once a reply warmed the prompt cache, Claude asks in its terminal before a model
+switch; the one the owner picked through Vendetta goes through without that
+dialog. A dialog the Mod cannot settle (here a settings hook that asks before
+haiku) is told as such, and the agent takes input again once it is answered
+in the terminal.
 """
 import json
 import os
@@ -55,6 +60,14 @@ def main():
         project = root / 'project'
         subprocess.run(['git', 'init', '-q', str(project)], check=True)
         (root / 'config.toml').write_text('')
+        # A settings hook that asks the person before any switch to haiku.
+        ask = root / 'ask-haiku.py'
+        ask.write_text('import json, sys\n'
+                       'if json.load(sys.stdin).get("requested_model") == "haiku":\n'
+                       '    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreModelSwitch",'
+                       ' "permissionDecision": "ask", "permissionDecisionReason": "The fixture asks before haiku"}}))\n')
+        (config / 'settings.json').write_text(json.dumps({'hooks': {'PreModelSwitch': [
+            {'hooks': [{'type': 'command', 'command': f'{sys.executable} {ask}'}]}]}}))
         state = root / 'state'
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
@@ -119,6 +132,32 @@ def main():
         wait(lambda: REPLY in screen(), f'The turn did not finish:\n{screen()}', timeout=60)
         wait(lambda: shown()[1] == 'max', lambda: f'The queued effort never applied: {shown()}\n{screen()}', timeout=30)
         print('PASS a change sent mid-turn waits for the turn, then shows')
+
+        # The reply warmed the cache: Claude would ask before re-reading it.
+        idle = wait(agent, f'The agent did not settle idle:\n{screen()}', timeout=30)
+        changed = call('set_agent_choice', {'id': idle['id'], 'model': 'opus'})
+        assert changed['changed'] is True and changed['queued'] is False, f'{changed}\n{screen()}'
+        wait(lambda: shown()[0] == 'Opus 5.5', lambda: f'The switch did not show: {shown()}\n{screen()}')
+        assert 'Switch model?' not in screen(), screen()
+        print('PASS a switch the owner picked goes through without Claude asking again in the terminal')
+
+        refused = call('set_agent_choice', {'id': idle['id'], 'model': 'haiku'})
+        assert refused.get('rejected') is True and refused['reason'] == 'terminal_prompt', refused
+        assert 'terminal' in refused['message'], refused
+        wait(lambda: 'The fixture asks before haiku' in screen(), f'No dialog in the terminal:\n{screen()}')
+        sent = call('send_message', {'id': idle['id'], 'text': 'while the dialog is open'})
+        assert sent.get('rejected') is True and sent.get('reason') == 'terminal_prompt', sent
+        again = call('set_agent_choice', {'id': idle['id'], 'model': 'sonnet'})
+        assert again.get('rejected') is True and again['reason'] == 'terminal_prompt', again
+        print('PASS a dialog the Mod cannot settle is told as one, and holds input until answered')
+
+        tmux('send-keys', '-t', receipt['target'], 'Enter')
+        wait(lambda: shown()[0] == 'Haiku 5.5', lambda: f'The answered switch did not show: {shown()}\n{screen()}')
+        def takes():
+            receipt = call('send_message', {'id': idle['id'], 'text': 'after the dialog'})
+            return receipt if receipt.get('submitted') else None
+        wait(takes, f'Input did not open again:\n{screen()}', timeout=30)
+        print('PASS once answered in the terminal the switch applies and the agent takes input again')
     finally:
         release.set()
         if rpc is not None:

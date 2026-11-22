@@ -491,6 +491,12 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
                 }
                 Ok(receipt)
             }
+            // A slash command whose dialog waits in the terminal.
+            Err(error) if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) => {
+                let reason = InputBlockReason::TerminalPrompt;
+                Ok(json!({"id":args.id,"submitted":false,"rejected":true,
+                    "reason":reason,"message":reason.message()}))
+            }
             Err(error) => Err(error),
         };
     };
@@ -572,6 +578,13 @@ fn set_agent_choice(control: &mut Control, name: &str, arguments: Value) -> Resu
                         } else {
                             InputBlockReason::Unavailable
                         });
+                    }
+                    // Claude asks in its terminal to confirm the change, which
+                    // waits for that answer.
+                    Err(error)
+                        if error.downcast_ref() == Some(&InputBlockReason::TerminalPrompt) =>
+                    {
+                        return reject(InputBlockReason::TerminalPrompt);
                     }
                     Err(error) => return Err(error),
                 }
