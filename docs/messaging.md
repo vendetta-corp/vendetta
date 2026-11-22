@@ -152,8 +152,11 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   Finished calls are not kept.
 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
-  custom answers, and cancel. For a custom answer, use **Reply** on the bot's
-  prompt. A receipt confirms what was accepted. Answering locally removes the
+  custom answers, and cancel. For a custom answer, reply to the question, or
+  choose **Other / custom**: the app puts your message box in reply to the card,
+  Telegram opens a reply, and Discord posts a prompt to reply to. In the app, a
+  message sent while a question is open waits, shown Waiting, and goes once the
+  question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
   - omp and OpenCode receive them natively;
