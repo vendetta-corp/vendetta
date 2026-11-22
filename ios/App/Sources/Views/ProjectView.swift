@@ -173,7 +173,7 @@ struct ProjectView: View {
                                 }
                                 .accessibilityIdentifier("project-share")
                             }
-                            Button("Machine…", systemImage: "shippingbox") { machinePanel = true }
+                            Button("Container…", systemImage: "shippingbox") { machinePanel = true }
                                 .accessibilityIdentifier("project-machine")
                         } else {
                             // Only container projects can be shared: this one first runs in one.

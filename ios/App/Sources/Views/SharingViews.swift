@@ -214,7 +214,7 @@ struct MachinePanel: View {
                         }
                         LabeledContent("Agents", value: "\(machine.agents)")
                         if !machine.image_current && machine.state != .absent && model.simple {
-                            Label("A newer machine is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
+                            Label("A newer container is ready. Update it when it suits you.", systemImage: "arrow.triangle.2.circlepath")
                                 .font(.footnote).foregroundStyle(.orange)
                                 .accessibilityIdentifier("machine-image-stale")
                         } else if !machine.image_current && machine.state != .absent {
@@ -234,7 +234,7 @@ struct MachinePanel: View {
                         } header: {
                             Text("Not Fetched")
                         } footer: {
-                            Text("Branches in the machine not yet fetched into \(machine.repo). Fetch brings them over.")
+                            Text("Branches in the container not yet fetched into \(machine.repo). Fetch brings them over.")
                         }
                     }
                     if machine.state == .absent {
@@ -246,9 +246,9 @@ struct MachinePanel: View {
                             if let id = finishJob, let job = model.jobs[id] {
                                 JobProgressView(job: job) { finish() }
                             } else if creating {
-                                HStack { ProgressView(); Text("Its machine is being made.").foregroundStyle(.secondary) }
+                                HStack { ProgressView(); Text("Its container is being made.").foregroundStyle(.secondary) }
                             } else {
-                                Text("Its machine was never finished. Finish creating it, or remove it.")
+                                Text("Its container was never finished. Finish creating it, or remove it.")
                                     .foregroundStyle(.red)
                                 Button { finish() } label: { Label("Finish Creating", systemImage: "play.fill") }
                                     .disabled(busy != nil)
@@ -268,7 +268,7 @@ struct MachinePanel: View {
                             // Recreating, offered only when there is something newer to run.
                             if !machine.image_current {
                                 Button { confirmRecreate = true } label: {
-                                    Label("Update the Machine…", systemImage: "arrow.triangle.2.circlepath")
+                                    Label("Update the Container…", systemImage: "arrow.triangle.2.circlepath")
                                 }
                                 .disabled(busy != nil)
                                 .accessibilityIdentifier("machine-update-simple")
@@ -317,8 +317,8 @@ struct MachinePanel: View {
                                 }
                                 Text(
                                     machine.origin == .existing
-                                        ? "Its machine, volumes, and clone go; your folder stays unless you say so. Anyone it is shared with loses it first."
-                                        : "Its machine, volumes, clone, and folder go. Anyone it is shared with loses it first.")
+                                        ? "Its container, volumes, and clone go; your folder stays unless you say so. Anyone it is shared with loses it first."
+                                        : "Its container, volumes, clone, and folder go. Anyone it is shared with loses it first.")
                             }
                         }
                     }
@@ -330,7 +330,7 @@ struct MachinePanel: View {
                     Section { HStack { ProgressView(); Text("Loading…").foregroundStyle(.secondary) } }
                 }
             }
-            .navigationTitle("Machine")
+            .navigationTitle("\(project) container")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .refreshable { await model.refreshContainerProjects(instance: instance) }
@@ -607,7 +607,7 @@ struct NewContainerProjectSheet: View {
                     } header: {
                         Text(model.jobs.title(job))
                     } footer: {
-                        if job.state == .done { Text("\(job.target) is ready. New agents in it start in its machine.") }
+                        if job.state == .done { Text("\(job.target) is ready. New agents in it start in its container.") }
                     }
                 } else if job != nil {
                     Section { HStack { ProgressView(); Text("Starting…").foregroundStyle(.secondary) } }
@@ -649,7 +649,7 @@ struct NewContainerProjectSheet: View {
                 Button("Make it a git repository") { if let sent { create(sent, makeGit: true) } }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("\(path) is not a git repository. Vendetta runs git init and commits what is there, once, so the machine can clone it.")
+                Text("\(path) is not a git repository. Vendetta runs git init and commits what is there, once, so the container can clone it.")
             }
         }
     }
@@ -713,7 +713,7 @@ struct NewContainerProjectSheet: View {
                 switch source {
                 case .existing:
                     let machine = folded.flatMap { $0 == chosen?.typed ? nil : $0 }
-                    Text("The machine\(machine.map { ", \($0)," } ?? "") clones this repository; its own agents keep running here, and new ones start in the machine.")
+                    Text("The container\(machine.map { ", \($0)," } ?? "") clones this repository; its own agents keep running here, and new ones start in the container.")
                 case .new:
                     Text(folded.map { "Makes ~/projects/\($0), an empty repository with one empty commit." } ?? "An empty repository in ~/projects, under the name you type, with one empty commit.")
                         .accessibilityIdentifier("container-name-preview")
@@ -745,7 +745,7 @@ struct NewContainerProjectSheet: View {
         Section {
             EmptyView()
         } footer: {
-            Text("The first machine builds its image, which takes a few minutes. You can close this; the progress stays here.")
+            Text("The first container builds its image, which takes a few minutes. You can close this; the progress stays here.")
         }
     }
 
