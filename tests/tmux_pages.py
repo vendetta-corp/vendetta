@@ -217,8 +217,10 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         # The filter's options narrow them by project.
         key('f')
         wait_for(lambda: '[ ] alpha' in screen() or '[ ] beta' in screen(), 'f did not open the filter')
-        options = [line for line in screen().splitlines() if '[ ]' in line]
-        if 'beta' not in options[0]:
+        # The level switch's option comes first; move to beta.
+        for _ in range(8):
+            if any('▌[ ] beta' in line for line in screen().splitlines()):
+                break
             key('Down')
         key('Enter')
         wait_for(lambda: '[x] beta' in screen(), 'Enter did not pick the option')
@@ -270,6 +272,67 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         key('Escape')
         wait_for(lambda: 'Needs you 1' not in screen(), 'Esc did not leave the overview for the tree')
         print('PASS narrow, the lanes are tabs and Left and Right switch them')
+
+        # A team: beta, idle, manages second, which runs. All agents lists both;
+        # Top level only beta, Team working in Working, its team a tree that
+        # Space opens beneath it.
+        control = owned_worker.Control(ENV, 'pages-test', drain)
+        listed = {agent['pid']: agent for agent in control.call('list_agents')['agents']}
+        key_of = {pane: listed[int(tmux('display-message', '-p', '-t', pane, '#{pane_pid}'))]['conversation_key']
+                  for pane in (second, beta)}
+        control.call('assign_agents', {'manager': key_of[beta], 'members': [key_of[second]]})
+        tmux('resize-window', '-t', chooser, '-x', '200', '-y', '50')
+        key('w')
+        wait_for(lambda: 'Working 2' in screen() and 'Ready 0' in screen(),
+                 'the idle manager whose member works did not move to Working')
+
+        def card(title):
+            """The line of the card titled `title`, not a member's line naming it its manager."""
+            return next((line for line in screen().splitlines()
+                         if title in line and f'↳ {title}' not in line), '')
+
+        assert '⚑ [Manager] Pages beta' in card('Pages beta'), screen()
+        shots = os.environ.get('VENDETTA_TEST_SHOTS')
+
+        def shot(name):
+            if shots:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                (Path(shots) / f'{name}.txt').write_text(screen() + '\n')
+                (Path(shots) / f'{name}.ansi').write_text(tmux('capture-pane', '-p', '-e', '-t', chooser) + '\n')
+
+        shot('tui-overview-all')
+        print('PASS an idle manager whose member works shows Team working in Working')
+        key('t')
+        wait_for(lambda: 'Working 1' in screen() and 'Pages second' not in screen()
+                 and '▸ 1 member · 1 working' in screen(),
+                 't did not switch to Top level with the manager\'s team closed')
+        # Lanes sit side by side: the manager's card is the one in Working.
+        for _ in range(4):
+            if '▌⚑ [Manager] Pages beta' in screen():
+                break
+            key('Right')
+        assert '▌⚑ [Manager] Pages beta' in screen(), screen()
+        key('Space')
+        wait_for(lambda: '▾ 1 member · 1 working' in screen() and 'Pages second' in screen(),
+                 'Space did not open the manager\'s team')
+        lines = screen().splitlines()
+        lead = next(line for line in lines if 'Pages beta' in line)
+        member = next(line for line in lines if 'Pages second' in line)
+        assert member.index('▶ Pages second') == lead.index('⚑ [Manager] Pages beta') + 2, screen()
+        # Beneath its manager, the member's tag no longer names it.
+        assert '↳ Pages beta' not in member, member
+        shot('tui-overview-top-level-tree')
+        key('Down')
+        wait_for(lambda: '▌▶ Pages second' in screen(), 'Down did not reach the tree\'s card')
+        print('PASS t shows Top level, Space opens the team beneath its manager, the arrows reach it')
+        key('t')
+        wait_for(lambda: 'Working 2' in screen() and '1 member' not in screen(),
+                 't did not switch back to all agents')
+        key('Escape')
+        wait_for(lambda: 'Needs you' not in screen(), 'Esc did not leave the overview')
+        wait_for(lambda: '⚑' in card('Pages beta'), 'the tree did not show the manager Team working')
+        shot('tui-agents-team-working')
+        print('PASS the tree shows the manager Team working')
     except BaseException:
         if 'worker_log' in dir() and worker_log.exists():
             sys.stderr.write(worker_log.read_text(errors='replace')[-4000:])
