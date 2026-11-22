@@ -1057,7 +1057,6 @@ export class AppStore {
           this.settlePageSend(effect.clientId, { kind: "done", value: effect.id });
           break;
         case "incoming":
-          this.voiceMode?.received(effect.message);
           if (this.isViewing(effect.message.topic)) this.markRead(effect.message.topic);
           // An alert that sounds says so itself.
           else if (!soundFor(effect.message, Date.now())) this.notify(effect.message);
@@ -1121,11 +1120,8 @@ export class AppStore {
       clearTimeout(this.historyRecheck);
       this.historyRecheck = setTimeout(() => this.refreshHistory(), 500);
     }
-    const voice = this.voiceMode;
-    if (voice?.topic) {
-      const state = this.state.topics[voice.topic]?.state;
-      if (state) voice.agentState(state);
-    }
+    // Voice mode reads the chat as this frame left it.
+    this.voiceMode?.update();
     // Read here or anywhere, or answered: those notices are done.
     const clears = events.flatMap((e): webPush.Cleared[] => {
       const topic = typeof e.topic === "string" ? e.topic : null;
@@ -1324,8 +1320,8 @@ export class AppStore {
     pending.resolve(outcome);
   }
 
-  sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: ReplyTarget) {
-    this.send("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
+  sendVoice(topic: string | undefined, note: VoiceNote, replyTo?: ReplyTarget): string | undefined {
+    return this.send("", topic, replyTo, [{ kind: "voice", mime: note.mime, data: note.data, fileName: note.fileName, duration: note.duration }]);
   }
 
   private failLocal(clientId: string, message: string) {
@@ -2098,8 +2094,7 @@ export class AppStore {
       topic,
       {
         sendVoice: (t, note) => this.sendVoice(t, note),
-        agentState: (t) => (t ? this.state.topics[t]?.state : undefined),
-        spokenText: (message) => chat.spokenText(this.state, message),
+        state: () => this.state,
         toast: (text, error) => this.showToast(text, error),
       },
       this.speaker,
