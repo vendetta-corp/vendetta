@@ -1,27 +1,15 @@
 //! Watches the repos with open changes for moved refs, with inotify: a
 //! thread blocks until a ref file changes and marks that repo, so an idle
-//! plugin wakes for nothing. Where inotify is unavailable, the main loop's
-//! own recheck still finds moves, late.
+//! plugin wakes for nothing. Where inotify is unavailable (it is Linux's, so
+//! everywhere else too), the main loop's own recheck still finds moves, late.
 
 use std::{
-    collections::{HashMap, HashSet},
-    ffi::CString,
-    os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
-        unix::ffi::OsStrExt,
-    },
+    collections::HashMap,
+    os::fd::OwnedFd,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
-const MASK: u32 = libc::IN_MODIFY
-    | libc::IN_CLOSE_WRITE
-    | libc::IN_CREATE
-    | libc::IN_MOVED_TO
-    | libc::IN_MOVED_FROM
-    | libc::IN_DELETE
-    | libc::IN_ONLYDIR;
 
 /// Each watch's repo, and each watched folder's watch.
 type Watches = (HashMap<i32, PathBuf>, HashMap<PathBuf, i32>);
@@ -64,8 +52,7 @@ fn folders(common: &Path) -> Vec<PathBuf> {
 
 impl Watch {
     pub fn new() -> Self {
-        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
-        let fd = (fd >= 0).then(|| Arc::new(unsafe { OwnedFd::from_raw_fd(fd) }));
+        let fd = sys::init().map(Arc::new);
         let watch = Self {
             fd,
             watches: Arc::default(),
@@ -76,7 +63,7 @@ impl Watch {
             let moved = watch.moved.clone();
             std::thread::Builder::new()
                 .name("ref-watch".into())
-                .spawn(move || read_events(&fd, &watches, &moved))
+                .spawn(move || sys::read_events(&fd, &watches, &moved))
                 .expect("a thread");
         }
         watch
@@ -103,7 +90,7 @@ impl Watch {
         by_dir.retain(|dir, wd| {
             let keep = wanted.contains_key(dir);
             if !keep {
-                unsafe { libc::inotify_rm_watch(fd.as_raw_fd(), *wd) };
+                sys::remove(fd, *wd);
                 by_wd.remove(wd);
             }
             keep
@@ -112,11 +99,7 @@ impl Watch {
             if by_dir.contains_key(&dir) {
                 continue;
             }
-            let Ok(path) = CString::new(dir.as_os_str().as_bytes()) else {
-                continue;
-            };
-            let wd = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), MASK) };
-            if wd >= 0 {
+            if let Some(wd) = sys::add(fd, &dir) {
                 by_wd.insert(wd, repo);
                 by_dir.insert(dir, wd);
             }
@@ -146,47 +129,108 @@ impl Watch {
     }
 }
 
-fn read_events(fd: &OwnedFd, watches: &Mutex<Watches>, moved: &Mutex<Moved>) {
-    let mut buffer = [0u8; 16 * 1024];
-    let header = std::mem::size_of::<libc::inotify_event>();
-    loop {
-        // Blocks until a watched folder changes: no wakeups while idle.
-        let read = unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
-        let Ok(read) = usize::try_from(read) else {
-            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
-                continue;
-            }
-            return;
-        };
-        let mut offset = 0;
-        let mut repos = HashSet::new();
-        let mut watches = watches.lock().unwrap();
-        while offset + header <= read {
-            let event = unsafe {
-                std::ptr::read_unaligned(buffer[offset..].as_ptr().cast::<libc::inotify_event>())
-            };
-            if event.mask & libc::IN_IGNORED != 0 {
-                if let Some(_repo) = watches.0.remove(&event.wd) {
-                    watches.1.retain(|_, wd| *wd != event.wd);
+/// inotify, on Linux.
+#[cfg(target_os = "linux")]
+mod sys {
+    use super::{Instant, Moved, Mutex, Watches};
+    use std::collections::HashSet;
+    use std::{
+        ffi::CString,
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::ffi::OsStrExt,
+        },
+        path::Path,
+    };
+
+    const MASK: u32 = libc::IN_MODIFY
+        | libc::IN_CLOSE_WRITE
+        | libc::IN_CREATE
+        | libc::IN_MOVED_TO
+        | libc::IN_MOVED_FROM
+        | libc::IN_DELETE
+        | libc::IN_ONLYDIR;
+
+    pub(super) fn init() -> Option<OwnedFd> {
+        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
+        (fd >= 0).then(|| unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    /// The folder's watch, if it could be added.
+    pub(super) fn add(fd: &OwnedFd, dir: &Path) -> Option<i32> {
+        let path = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let wd = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), MASK) };
+        (wd >= 0).then_some(wd)
+    }
+
+    pub(super) fn remove(fd: &OwnedFd, wd: i32) {
+        unsafe { libc::inotify_rm_watch(fd.as_raw_fd(), wd) };
+    }
+
+    pub(super) fn read_events(fd: &OwnedFd, watches: &Mutex<Watches>, moved: &Mutex<Moved>) {
+        let mut buffer = [0u8; 16 * 1024];
+        let header = std::mem::size_of::<libc::inotify_event>();
+        loop {
+            // Blocks until a watched folder changes: no wakeups while idle.
+            let read =
+                unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
+            let Ok(read) = usize::try_from(read) else {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
                 }
-            } else if let Some(repo) = watches.0.get(&event.wd) {
-                repos.insert(repo.clone());
+                return;
+            };
+            let mut offset = 0;
+            let mut repos = HashSet::new();
+            let mut watches = watches.lock().unwrap();
+            while offset + header <= read {
+                let event = unsafe {
+                    std::ptr::read_unaligned(
+                        buffer[offset..].as_ptr().cast::<libc::inotify_event>(),
+                    )
+                };
+                if event.mask & libc::IN_IGNORED != 0 {
+                    if let Some(_repo) = watches.0.remove(&event.wd) {
+                        watches.1.retain(|_, wd| *wd != event.wd);
+                    }
+                } else if let Some(repo) = watches.0.get(&event.wd) {
+                    repos.insert(repo.clone());
+                }
+                if event.mask & libc::IN_Q_OVERFLOW != 0 {
+                    repos.extend(watches.0.values().cloned());
+                }
+                offset += header + event.len as usize;
             }
-            if event.mask & libc::IN_Q_OVERFLOW != 0 {
-                repos.extend(watches.0.values().cloned());
+            drop(watches);
+            let now = Instant::now();
+            let mut moved = moved.lock().unwrap();
+            for repo in repos {
+                moved.repos.insert(repo, now);
             }
-            offset += header + event.len as usize;
-        }
-        drop(watches);
-        let now = Instant::now();
-        let mut moved = moved.lock().unwrap();
-        for repo in repos {
-            moved.repos.insert(repo, now);
         }
     }
 }
 
-#[cfg(test)]
+/// No inotify: nothing is watched, and the main loop's recheck finds moves.
+#[cfg(not(target_os = "linux"))]
+mod sys {
+    use super::{Moved, Mutex, Watches};
+    use std::{os::fd::OwnedFd, path::Path};
+
+    pub(super) fn init() -> Option<OwnedFd> {
+        None
+    }
+
+    pub(super) fn add(_fd: &OwnedFd, _dir: &Path) -> Option<i32> {
+        None
+    }
+
+    pub(super) fn remove(_fd: &OwnedFd, _wd: i32) {}
+
+    pub(super) fn read_events(_fd: &OwnedFd, _watches: &Mutex<Watches>, _moved: &Mutex<Moved>) {}
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
