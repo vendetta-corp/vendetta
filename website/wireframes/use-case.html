@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vendetta use case wireframe</title><link rel="stylesheet" href="wire.css"></head><body>
+<div class="wrap">
+  <nav class="nav"><a class="logo">VT<i></i></a><div class="links"><a style="color:var(--ink)">Use cases</a><a>Features</a><a>Docs</a><a>GitHub <span class="mono muted">1.2k</span></a></div><div class="sp"></div><a class="btn">Install</a></nav>
+
+  <div class="split" style="padding-top:72px">
+    <div>
+      <div class="label">For developers</div>
+      <h1 style="font-size:52px">Run eight agents and answer them from the train</h1>
+      <p class="lead">Vendetta lists every agent across your projects by what it needs. The ones that wait for you reach your phone.</p>
+      <p><a class="btn">Install Vendetta</a></p>
+    </div>
+    <div class="frame ph" style="height:420px">use case film · 50 s<br>desk → train → desk</div>
+  </div>
+
+  <div class="path" style="margin-top:128px">
+    <div class="step"><div><h3>Open the chooser</h3><p><span class="key">Alt</span> <span class="key">s</span> shows every project with how many agents wait, work, and are ready.</p></div><div class="frame ph" style="height:240px">clip: chooser, jump</div></div>
+    <div class="step"><div><h3>See who's waiting</h3><p>The overview puts the agents that need you in the first lane.</p></div><div class="frame ph" style="height:240px">clip: overview lanes</div></div>
+    <div class="step"><div><h3>Answer on your phone</h3><p>The question is a card with buttons. Your answer goes to that exact process.</p></div><div class="frame ph" style="height:240px">clip: question card</div></div>
+    <div class="step"><div><h3>Approve the command</h3><p>Read what Claude wants to run and why, then Allow once or Deny.</p></div><div class="frame ph" style="height:240px">clip: approval</div></div>
+    <div class="step"><div><h3>Read the diff</h3><p>Mark a line and the agent gets your comment.</p></div><div class="frame ph" style="height:240px">clip: change, marked line</div></div>
+    <div class="step" style="padding-bottom:0"><div><h3>Restore yesterday's conversation</h3><p>Ended conversations stay listed. Enter brings back the exact one.</p></div><div class="frame ph" style="height:240px">clip: history, restore</div></div>
+  </div>
+
+  <section>
+    <h2>What it needs</h2>
+    <table style="margin-top:32px;max-width:760px">
+      <tr><td>A computer that stays on</td><td>Linux or macOS</td></tr>
+      <tr><td>The agents you already use</td><td>Claude Code, Codex, omp, OpenCode, Gemini CLI, Aider</td></tr>
+      <tr><td>A phone</td><td>iPhone app on TestFlight, or any browser</td></tr>
+    </table>
+    <p style="margin-top:24px"><a class="link">Read the guide</a></p>
+  </section>
+
+  <section class="split">
+    <div><h2>Install it and open the chooser</h2></div>
+    <div class="code"><span class="cp">Copy</span><span class="p">$ </span>git clone https://github.com/…/vendetta.git
+<span class="p">$ </span>cd vendetta &amp;&amp; bash install.sh
+<span class="p">$ </span>vendetta notify start &amp;&amp; vendetta tui</div>
+  </section>
+</div>
+<footer><div class="wrap">Footer as on the landing page</div></footer>
+</body></html>

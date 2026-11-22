@@ -1,0 +1,53 @@
+1
+00:00:00,227 --> 00:00:02,074
+The family's shopping list.
+Peter hosts. Ani joins.
+
+2
+00:00:02,258 --> 00:00:04,335
+One list for the Saturday shop
+
+3
+00:00:04,705 --> 00:00:07,197
+Peter adds Ani as a person
+
+4
+00:00:07,566 --> 00:00:09,343
+The groceries project, shared with her
+
+5
+00:00:09,782 --> 00:00:11,651
+Simple mode shows only the chats
+
+6
+00:00:12,089 --> 00:00:14,766
+Ani asks for olive oil in a voice note
+
+7
+00:00:15,228 --> 00:00:18,274
+The agent answers with the list
+A page pinned in the chat
+
+8
+00:00:18,597 --> 00:00:21,920
+Tick items as you shop
+
+9
+00:00:22,428 --> 00:00:26,582
+Advanced is one switch in Settings
+
+10
+00:00:27,090 --> 00:00:28,798
+The list stays pinned in the chat
+
+11
+00:00:29,998 --> 00:00:33,229
+Vendetta
+
+12
+00:00:30,921 --> 00:00:33,229
+Free and open source. Runs on your computer.
+
+13
+00:00:31,844 --> 00:00:33,229
+vendetta.sh

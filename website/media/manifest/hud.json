@@ -1,0 +1,11 @@
+{
+  "slug": "hud",
+  "kind": "still",
+  "surface": "desktop",
+  "src": "/media/hud.png",
+  "width": 802,
+  "height": 1171,
+  "alt": "The desktop HUD: a card listing eight agents with their states, a to-do card with four tasks, and a notifications card where one agent needs approval and another asks a question",
+  "frame": "none",
+  "phone": "hud"
+}

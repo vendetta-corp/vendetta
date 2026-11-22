@@ -1,0 +1,68 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import Section from "../components/Section.astro";
+import Sharing from "../components/Sharing.astro";
+import Path from "../components/Path.astro";
+import Close from "../components/Close.astro";
+import Arrow from "../components/Arrow.astro";
+import { hasMedia } from "../lib/media";
+import { docs } from "../lib/site";
+import { usecases, type UseCase } from "../data/usecases";
+
+export function getStaticPaths() {
+  return usecases.map((usecase) => ({ params: { usecase: usecase.id }, props: { usecase } }));
+}
+interface Props { usecase: UseCase }
+const { usecase } = Astro.props;
+const film = hasMedia(usecase.film, Astro.url.pathname);
+// The pages about adding people say what goes with a shared project.
+const sharing = usecase.id === "friends" || usecase.id === "families";
+---
+<Base title={usecase.title} description={usecase.description}>
+  <section class="page-head">
+    <div class="col">
+      <h1 class="rise">{usecase.h1}</h1>
+      <p class="lead rise" style="--i:1">{usecase.sub}</p>
+      <div class="actions rise" style="--i:2">
+        <a class="btn" href="/install">Install Vendetta</a>
+        <a class="more" href={docs(usecase.guide.slug)}>Read the guide<Arrow /></a>
+      </div>
+    </div>
+    {film && <div class="col wide page-film rise" style="--i:2"><Media slug={usecase.film} eager sizes="(max-width: 1264px) 100vw, 1200px" /></div>}
+  </section>
+
+  <Section title="How it goes" quiet>
+    <Fragment slot="visual">
+      <Path steps={usecase.beats} />
+      {usecase.note && <p class="uc-note">{usecase.note}</p>}
+    </Fragment>
+  </Section>
+
+  {sharing && <Sharing />}
+
+  <Section title="What it needs" link={{ href: docs(usecase.guide.slug), label: usecase.guide.label }}>
+    <div slot="visual" class="table-wrap">
+      <table class="pairs">
+        <tbody>
+          {usecase.needs.map(([need, detail]) => <tr><td>{need}</td><td set:html={detail} /></tr>)}
+        </tbody>
+      </table>
+    </div>
+  </Section>
+  {usecase.after && <div class="col"><p class="sec-more after"><a class="more" href={usecase.after.href}>{usecase.after.label}<Arrow /></a></p></div>}
+
+  <Close title={usecase.close.title} text={usecase.close.text} code={usecase.close.code} lang={usecase.close.lang} file={usecase.close.file} />
+</Base>
+
+<style>
+  .uc-note {
+    margin-top: 32px;
+    padding-left: 16px;
+    border-left: 2px solid var(--color-ink);
+    color: var(--color-ink-2);
+  }
+  .after {
+    margin-top: 0;
+  }
+</style>

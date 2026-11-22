@@ -40,6 +40,7 @@ fn agent_instructions_stay_small() {
         "web",
         "ios",
         "tests",
+        "website",
     ] {
         area_files(&repo.join(dir), &mut files);
     }

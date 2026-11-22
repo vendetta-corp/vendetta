@@ -1,0 +1,12 @@
+{
+  "slug": "forges-item",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/forges-item-dark.png",
+  "srcLight": "/media/forges-item-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "One issue's page: New agent, Send to agent, Copy link, and Open above its description and latest comments",
+  "frame": "browser",
+  "phone": "forges-item-web"
+}

@@ -1,0 +1,17 @@
+---
+import Base from "../layouts/Base.astro";
+import { DOCS_URL } from "../lib/site";
+---
+<Base title="Page not found: Vendetta" description="This page doesn't exist." noindex>
+  <section class="page-head">
+    <div class="col">
+      <p class="label"><span class="mono">404</span></p>
+      <h1>This page doesn't exist.<br />The docs and the install guide do.</h1>
+      <div class="actions">
+        <a class="btn" href="/install">Install Vendetta</a>
+        <a class="link" href={DOCS_URL}>Docs</a>
+        <a class="link" href="/">Home</a>
+      </div>
+    </div>
+  </section>
+</Base>

@@ -1,0 +1,356 @@
+{
+ "server": "wss://workstation.example.ts.net/v1",
+ "project_files": [],
+ "tasks": [],
+ "schedules": [],
+ "groups": [
+  {
+   "id": "g-hub",
+   "name": "home"
+  },
+  {
+   "id": "g-groceries",
+   "name": "groceries",
+   "machine": {
+    "name": "groceries",
+    "state": "running"
+   }
+  }
+ ],
+ "topics": [
+  {
+   "id": "t-master",
+   "title": "Master",
+   "state": "idle",
+   "group": "g-hub",
+   "master": true,
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-grocery",
+   "title": "Grocery list",
+   "state": "idle",
+   "group": "g-groceries",
+   "machine": {
+    "name": "groceries",
+    "state": "running"
+   },
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-dinner",
+   "title": "Saturday dinner",
+   "state": "idle",
+   "group": "g-groceries",
+   "machine": {
+    "name": "groceries",
+    "state": "running"
+   },
+   "read": "9000000000000000000"
+  }
+ ],
+ "teams": {},
+ "muted": [],
+ "kept": [
+  "conv-t-grocery"
+ ],
+ "tools": {},
+ "queues": {},
+ "sessions": [
+  {
+   "name": "groceries",
+   "cwd": "/home/peter/projects/groceries"
+  }
+ ],
+ "pins": {
+  "t-grocery": [
+   {
+    "page": "2026-11-17-groceries",
+    "title": "Groceries",
+    "blob": "page-list"
+   }
+  ]
+ },
+ "pages": {
+  "page-list": {
+   "page": "2026-11-17-groceries",
+   "title": "Groceries",
+   "blob": "page-list"
+  }
+ },
+ "page_state": {
+  "2026-11-17-groceries": {
+   "done": {
+    "rice": true,
+    "coffee": true,
+    "milk": true
+   }
+  }
+ },
+ "blobs": {
+  "page-list": {
+   "file": "assets/groceries.html",
+   "mime": "text/html"
+  },
+  "b-voice-ani": {
+   "file": "assets/voice-ani.m4a",
+   "mime": "audio/mp4"
+  },
+  "b-recipe": {
+   "file": "assets/recipe.jpg",
+   "mime": "image/jpeg"
+  }
+ },
+ "people": [
+  {
+   "name": "peter",
+   "display_name": "Peter",
+   "admin": true,
+   "me": true,
+   "state": "linked"
+  },
+  {
+   "name": "ani",
+   "display_name": "Ani",
+   "admin": false,
+   "me": false,
+   "state": "linked"
+  }
+ ],
+ "given": [
+  {
+   "id": "s-groceries",
+   "project": "groceries",
+   "person": "ani",
+   "name": "Ani",
+   "ago_min": 50
+  }
+ ],
+ "received": [],
+ "received_groups": [],
+ "received_topics": [],
+ "instances": [
+  {
+   "name": "ani",
+   "display_name": "Ani",
+   "port": 8801,
+   "web_url": "https://workstation.example.ts.net:8801",
+   "state": "ready",
+   "worker_running": true,
+   "endpoint_up": true,
+   "current": true,
+   "link": "linked",
+   "projects": []
+  }
+ ],
+ "projects": {
+  "peter": [
+   {
+    "name": "groceries",
+    "state": "running",
+    "repo": "/home/peter/projects/groceries",
+    "origin": "new",
+    "image_current": true,
+    "memory": "4g",
+    "agents": 2,
+    "shares": [
+     {
+      "id": "s-groceries",
+      "name": "Ani"
+     }
+    ]
+   }
+  ],
+  "ani": []
+ },
+ "shared_projects": {
+  "g-groceries": "groceries"
+ },
+ "messages": [
+  {
+   "n": 1,
+   "topic": "t-master",
+   "from": "agent",
+   "min": 1,
+   "text": "Good evening. Nothing needs you."
+  },
+  {
+   "n": 2,
+   "topic": "t-grocery",
+   "from": "owner",
+   "min": -200,
+   "text": "",
+   "kind": "voice",
+   "transcript": "We're out of olive oil, and I need lemons for Saturday.",
+   "blobs": [
+    {
+     "id": "b-voice-ani",
+     "mime": "audio/mp4",
+     "size": 24000,
+     "duration": 4
+    }
+   ],
+   "origin": {
+    "kind": "person",
+    "name": "Ani",
+    "via": {
+     "kind": "app"
+    }
+   }
+  },
+  {
+   "n": 3,
+   "topic": "t-grocery",
+   "from": "agent",
+   "min": -199,
+   "text": "Added **olive oil** and **lemons**. The list has 10 items; it's pinned at the top.",
+   "blobs": [
+    {
+     "id": "page-list",
+     "mime": "text/html",
+     "size": 3100,
+     "file_name": "2026-11-17-groceries.html"
+    }
+   ]
+  },
+  {
+   "n": 4,
+   "topic": "t-grocery",
+   "from": "owner",
+   "min": -120,
+   "text": "",
+   "kind": "image",
+   "origin": {
+    "kind": "person",
+    "name": "Ani",
+    "via": {
+     "kind": "app"
+    }
+   },
+   "blobs": [
+    {
+     "id": "b-recipe",
+     "mime": "image/jpeg",
+     "size": 71000,
+     "width": 1200,
+     "height": 1500,
+     "file_name": "recipe.jpg"
+    }
+   ]
+  },
+  {
+   "n": 5,
+   "topic": "t-grocery",
+   "from": "owner",
+   "min": -119.8,
+   "text": "This is Saturday's dinner. Add what we don't have.",
+   "origin": {
+    "kind": "person",
+    "name": "Ani",
+    "via": {
+     "kind": "app"
+    }
+   }
+  },
+  {
+   "n": 6,
+   "topic": "t-grocery",
+   "from": "agent",
+   "min": -119,
+   "text": "Ani, the lemon chicken needs **fresh thyme**, **baby potatoes**, and a **whole chicken**. I added all three; you already have garlic."
+  },
+  {
+   "n": 7,
+   "topic": "t-grocery",
+   "from": "owner",
+   "min": -30,
+   "text": "Ask both of us: anything for the weekend?",
+   "origin": {
+    "kind": "schedule",
+    "name": "friday-list"
+   }
+  },
+  {
+   "n": 8,
+   "topic": "t-grocery",
+   "from": "agent",
+   "min": -29.5,
+   "text": "Peter, Ani: anything for the weekend? I'll close the list at 18:00."
+  },
+  {
+   "n": 9,
+   "topic": "t-grocery",
+   "from": "owner",
+   "min": -12,
+   "text": "Coffee. We have two days left."
+  },
+  {
+   "n": 10,
+   "topic": "t-grocery",
+   "from": "agent",
+   "min": -11.5,
+   "text": "Added **coffee**. Rice and oat milk are ticked off already."
+  },
+  {
+   "n": 11,
+   "topic": "t-dinner",
+   "from": "owner",
+   "min": 2,
+   "text": "The chicken is in. Start a 20 minute timer, then remind me to baste it."
+  },
+  {
+   "n": 12,
+   "topic": "t-dinner",
+   "from": "agent",
+   "min": 2.2,
+   "text": "Baste the chicken",
+   "format": "plain",
+   "timer": {
+    "id": "timer-baste",
+    "ends_in": 1127,
+    "state": "running"
+   }
+  },
+  {
+   "n": 13,
+   "topic": "t-dinner",
+   "from": "agent",
+   "min": -58,
+   "text": "Preheat to 200 °C",
+   "format": "plain",
+   "timer": {
+    "id": "timer-preheat",
+    "ends_in": -3000,
+    "state": "done"
+   },
+   "alert": "chime"
+  },
+  {
+   "n": 14,
+   "topic": "t-dinner",
+   "from": "agent",
+   "min": -45,
+   "text": "The oven is hot: the chicken can go in.",
+   "format": "plain",
+   "alert": "alarm"
+  }
+ ],
+ "rename": [
+  [
+   "Search the homelab gateway's tools",
+   "Search the repository's issues"
+  ],
+  [
+   "gateway:search",
+   "github:search"
+  ],
+  [
+   "desk.tail1234.ts.net",
+   "workstation.example.ts.net"
+  ],
+  [
+   "\"mock-device\"",
+   "\"Peter’s iPhone\""
+  ]
+ ]
+}

@@ -1,0 +1,26 @@
+---
+import Text from "../layouts/Text.astro";
+import { GITHUB_URL } from "../lib/site";
+import { releases } from "../data/changelog";
+---
+<Text
+  title="Changelog: Vendetta"
+  description="What changed in Vendetta, newest first."
+  h1="Changes"
+  lead="What changed, newest first. There are no version numbers yet, so each entry is a day."
+>
+  {releases.length === 0 && (
+    <p class="none">Nothing is listed yet. Every change is in <a class="link" href={`${GITHUB_URL}/commits/main`}>the commit history</a>.</p>
+  )}
+  {releases.map((release) => (
+    <section>
+      <h2>{release.title} <span class="mono muted">{release.date}</span></h2>
+      <ul>{release.changes.map((change) => <li set:html={change} />)}</ul>
+    </section>
+  ))}
+</Text>
+<style>
+  .none {
+    margin-top: 32px;
+  }
+</style>

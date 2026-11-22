@@ -1,0 +1,12 @@
+{
+  "slug": "new-agent",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/new-agent.mp4",
+  "poster": "/media/new-agent.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 8.0,
+  "alt": "On iPhone, the new agent composer with a first message typed and chips for type, provider, model, and effort; the provider menu opens with Claude, Codex, OMP, and OpenCode. Shown as a sequence of states.",
+  "frame": "phone"
+}

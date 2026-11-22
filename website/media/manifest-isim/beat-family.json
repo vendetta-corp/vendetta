@@ -1,0 +1,11 @@
+{
+  "slug": "beat-family",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/beat-family-dark.png",
+  "srcLight": "/media/beat-family-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The shared Grocery list chat on Peter's iPhone: a pinned Groceries page, Ani's message from her own phone, a scheduled question to both, and the agent's replies",
+  "frame": "phone"
+}
