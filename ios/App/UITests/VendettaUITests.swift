@@ -169,7 +169,7 @@ final class VendettaUITests: XCTestCase {
 
     /// The new chat's text, which the full-screen composer focuses.
     func newChatText(_ app: XCUIApplication) -> XCUIElement {
-        let text = app.textViews["composer"]
+        let text = app.textViews["full-composer"]
         XCTAssertTrue(text.waitForExistence(timeout: 5))
         return text
     }
