@@ -4,6 +4,10 @@ import { executable } from './host.js';
 import { generateTitle } from './titles.js';
 
 const MAX_HELD = 16;
+// How often, and how many times, a command Vendetta runs is checked for a
+// dialog it opened in Claude's terminal while it has not finished.
+const COMMAND_LOOK_MS = 700;
+const COMMAND_LOOKS = 10;
 // Characters the band above the prompt shows of each held prompt.
 const SHOWN_HELD = 500;
 // Permission asks awaiting their dialog or their call's end.
@@ -184,6 +188,10 @@ export class NativeBridge {
     this.asks = new Map();
     // A call the owner approved from Vendetta, awaiting being made again.
     this.approved = null;
+    // The model switch Vendetta runs for the owner, and the command whose
+    // dialog waits for an answer in Claude's terminal.
+    this.switching = null;
+    this.terminalPrompt = null;
     // Subagents Claude lists as working, and their calls in flight.
     this.working = new Set();
     this.calls = new Map();
@@ -291,7 +299,7 @@ export class NativeBridge {
   // so ordinary running tools allow it; questions and permission checks do not.
   canSubmit() {
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
-    return !this.suspended && !this.pending && this.activePrompts === 0 && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
+    return !this.suspended && !this.pending && !this.terminalPrompt && this.activePrompts === 0 && !blocking && !this.asking() && (this.state === 'idle' || this.state === 'running');
   }
   // A permission dialog, the main loop's or a subagent's, holds the session
   // until the owner answers it in the terminal. Claude tells only when one
@@ -494,7 +502,7 @@ export class NativeBridge {
     return { v: 1, seq: ++this.seq, session_id: this.session, cwd: this.cwd, state: this.shownState(),
       can_submit: this.canSubmit(), question, todos: this.tasks.snapshot(), todos_supported: true,
       tools: this.suspended || this.state !== 'running' ? [] : this.subagentTools(), usage: this.usage, stopped: this.stopped,
-      ...(approval ? { approval } : {}) };
+      ...(approval ? { approval } : {}), ...(this.terminalPrompt ? { terminal_prompt: this.terminalPrompt } : {}) };
   }
   async post(api, socket, path, body) {
     const response = await api.http.fetch(`http://localhost/${path}`, {
@@ -826,19 +834,61 @@ export class NativeBridge {
   async runCommand(api, command, socket, name, args) {
     this.pending = command;
     let status = 'rejected';
+    let run = null;
     try {
       // Claude leaves /reload-plugins out of the list mods read, yet runs it:
       // Vendetta reloads the plugin of what the admin shares.
       const known = name === 'reload-plugins' || (await api.command.list()).some(entry => entry.name === name);
       if (known && this.pending === command && command.session_id === this.session && !this.suspended) {
         status = 'uncertain';
-        const result = await api.command.run({ command: name, args });
-        if (result && typeof result === 'object') status = 'accepted';
+        // The owner picked this model in an app: Claude's warning that the
+        // switch re-reads the conversation is answered (switchChosen).
+        if (name === 'model') this.switching = { command: command.id, model: args.trim().toLowerCase() };
+        run = api.command.run({ command: name, args }).then(result => !!result && typeof result === 'object', () => false);
+        status = await this.awaitCommand(api, run, command);
       }
     } catch { /* A failed run is never retried. */ }
+    if (status === 'terminal') {
+      // A dialog the command opened holds Claude's keys: told, and the session
+      // takes nothing from Vendetta until someone answers it in the terminal.
+      this.terminalPrompt = name;
+      await this.settle(api, command, status, socket);
+      void this.publish(api);
+      await run;
+      if (this.terminalPrompt === name) this.terminalPrompt = null;
+    }
+    if (this.switching?.command === command.id) this.switching = null;
     if (this.pending === command) this.pending = null;
-    await this.settle(api, command, status, socket);
+    if (status !== 'terminal') await this.settle(api, command, status, socket);
     void this.publish(api);
+  }
+  // A command's run, or 'terminal' once a dialog it opened holds Claude's
+  // keys: one that runs this long without one is only slow, and the helper's
+  // deadline decides it.
+  async awaitCommand(api, run, command) {
+    for (let look = 0; ; look++) {
+      let timer = null;
+      const tick = new Promise(resolve => {
+        // Past its looks, or with no timer, the run alone decides.
+        try { if (look < COMMAND_LOOKS) timer = api.clock.after(COMMAND_LOOK_MS, () => resolve(null)); } catch { /* Awaited alone. */ }
+      });
+      const ran = await Promise.race([run, tick]);
+      timer?.cancel();
+      if (ran !== null) return ran ? 'accepted' : 'uncertain';
+      if (this.pending !== command) return 'uncertain';
+      let probe = null;
+      // An empty append changes nothing; Claude refuses it while a dialog
+      // holds the keys.
+      try { probe = await api.prompt.fill({ text: '', mode: 'append' }); } catch { /* Unknown is no dialog. */ }
+      if (probe?.refusal === 'dialog') return 'terminal';
+    }
+  }
+  // Whether Claude's check of a model switch is the one Vendetta ran for the
+  // owner, who chose it in an app.
+  switchChosen(e) {
+    const asked = typeof e.requested_model === 'string' ? e.requested_model.toLowerCase() : 'default';
+    return this.switching !== null && this.pending?.id === this.switching.command &&
+      e.source === 'command' && asked === this.switching.model;
   }
   // Claude runs a mod's prompt only once idle, but folds typed prompts into the
   // running turn at the next tool result. Held prompts live in native session

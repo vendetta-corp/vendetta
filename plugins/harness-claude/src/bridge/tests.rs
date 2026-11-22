@@ -60,6 +60,7 @@ fn host() -> Host {
             usage: None,
             stopped: false,
             approval: None,
+            terminal_prompt: None,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -522,6 +523,51 @@ fn http_rejects_ambiguous_framing() {
         write!(client, "POST /state HTTP/1.1\r\n{header}\r\n\r\n{{}}").unwrap();
         assert!(http(&mut server).is_err());
     }
+}
+#[test]
+fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut host = host();
+    host.hook = dir.path().join("claude-native.json");
+    let (stream, client) = UnixStream::pair().unwrap();
+    host.pending = Some(Pending {
+        id: "0123456789abcdef0123456789abcdef".into(),
+        session_id: "session".into(),
+        command: None,
+        stream,
+        deadline: Instant::now() + SLASH_TIME,
+        dispatched: true,
+        queued: None,
+        submit: true,
+    });
+    host.control("/settle", br#"{"v":1,"id":"0123456789abcdef0123456789abcdef","session_id":"session","status":"terminal"}"#).unwrap();
+    assert!(host.pending.is_none());
+    let mut reply = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(client), &mut reply).unwrap();
+    let reply: Value = serde_json::from_str(&reply).unwrap();
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["rejected"], false);
+    assert_eq!(reply["error"], "terminal_prompt");
+    let inspect = |host: &Host| {
+        let mut response = host.response();
+        let request = External {
+            v: 1,
+            identity: host.identity.clone(),
+            op: Operation::Inspect,
+        };
+        assert!(host.operation(request, &mut response).unwrap().is_none());
+        response
+    };
+    host.control("/state", br#"{"v":1,"seq":2,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"terminal_prompt":"model"}"#).unwrap();
+    let response = inspect(&host);
+    assert_eq!(response["terminal_prompt"], "model");
+    assert_eq!(response["can_submit"], false);
+    // Answered: gone with the next state; a stale one is never served.
+    host.control("/state", br#"{"v":1,"seq":3,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    assert!(inspect(&host).get("terminal_prompt").is_none());
+    host.control("/state", br#"{"v":1,"seq":4,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"terminal_prompt":"model"}"#).unwrap();
+    host.healthy = None;
+    assert!(inspect(&host).get("terminal_prompt").is_none());
 }
 #[test]
 fn settlement_requires_dispatch_and_never_replays() {

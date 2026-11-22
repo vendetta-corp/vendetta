@@ -986,6 +986,48 @@ test('unknown slash text is rejected before dispatch; a failed run is uncertain'
   assert.equal(bridge.pending, null);
 });
 
+test('a command whose dialog holds the terminal is told, and the session takes nothing until it is answered', async () => {
+  const { bridge, $, calls } = fixture();
+  const run = deferred();
+  let fills = 0;
+  let dialog = false;
+  $.clock = { after: (ms, callback) => { const timer = setTimeout(callback, 1); return { cancel: () => clearTimeout(timer) }; } };
+  $.prompt.fill = async ({ text, mode }) => { fills++; assert.equal(text, ''); assert.equal(mode, 'append'); return dialog ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: '' }; };
+  $.command = { list: async () => [{ name: 'model' }], run: () => run.promise };
+  const settled = () => calls.filter(c => c.url.endsWith('/settle')).map(c => c.body.status);
+  const states = () => calls.filter(c => c.url.endsWith('/state')).map(c => c.body);
+  const dispatched = bridge.dispatch($, { id, session_id: 'session', op: 'submit', text: '/model opus', require_idle: false }, bridge.socket);
+  // Slow, with no dialog: the run is awaited, the switch is the owner's.
+  while (fills < 2) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(settled(), []);
+  assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'Opus' }), true);
+  assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'sonnet' }), false);
+  assert.equal(bridge.switchChosen({ source: 'picker', requested_model: 'opus' }), false);
+  dialog = true;
+  while (!settled().length) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual(settled(), ['terminal']);
+  assert.equal(bridge.canSubmit(), false);
+  assert.equal(bridge.snapshot().terminal_prompt, 'model');
+  // Answered in the terminal: nothing more is told, and input opens again.
+  run.resolve({ text: 'Set model to Opus 5.5' });
+  await dispatched;
+  assert.deepEqual(settled(), ['terminal']);
+  assert.equal(bridge.pending, null);
+  assert.equal(bridge.canSubmit(), true);
+  assert.equal(bridge.snapshot().terminal_prompt, undefined);
+  assert.equal(bridge.switchChosen({ source: 'command', requested_model: 'opus' }), false);
+  assert.ok(states().length);
+});
+
+test('a model switch Vendetta did not run is checked as Claude would', async () => {
+  const hooks = [];
+  register((event, matcher, fn) => { hooks.push({ event, matcher: fn ? matcher : null, fn: fn ?? matcher }); });
+  const hook = hooks.find(h => h.event === 'classic.PreModelSwitch').fn;
+  const e = { hook_event_name: 'PreModelSwitch', source: 'command', requested_model: 'opus', from_model: 'claude-fable-5-2[1m]', to_model: 'claude-opus-5-5' };
+  assert.deepEqual(await hook({}, e, async () => ({})), {});
+  assert.deepEqual(await hook({}, e, async () => ({ permissionDecision: 'ask' })), { permissionDecision: 'ask' });
+});
+
 test('questions beyond the described header and label limits stay remotely answerable', () => {
   const e = input();
   e.questions[0].header = 'Design system';

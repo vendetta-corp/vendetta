@@ -18,7 +18,7 @@ function nativeApi($) {
       every: (ms, callback) => $.clock.every(ms, callback),
       after: (ms, callback) => $.clock.after(ms, callback),
     },
-    prompt: { submit: input => $.prompt.submit(input) },
+    prompt: { submit: input => $.prompt.submit(input), fill: input => $.prompt.fill(input) },
     turn: { abort: input => $.turn.abort(input) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
@@ -216,6 +216,15 @@ export const register = on => {
     const api = nativeApi($);
     if (await bridge.measured(api, e, true)) void bridge.publish(api);
     return result;
+  });
+
+  // The owner chose the model Vendetta switches to in an app, after the
+  // switch's cost was theirs to weigh: Claude does not ask again in the
+  // terminal. Another hook's ask or block stands.
+  on('classic.PreModelSwitch', async ($, e, next) => {
+    const result = await next(e);
+    if (!bridge.switchChosen(e) || result.block !== undefined || result.permissionDecision !== undefined) return result;
+    return { ...result, permissionDecision: 'allow' };
   });
 
   on('classic.StopFailure', async ($, e, next) => {
