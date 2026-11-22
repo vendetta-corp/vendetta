@@ -428,3 +428,24 @@
   transform-origin: left;
   transition: transform 100ms linear;
 }
+
+/* An agent line this client has no chat for: a quiet row, never the address, never large. */
+.agent-row--unknown,
+.command-screen__reply.is-latest .agent-row--unknown {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  border-style: dashed;
+  background: none;
+  color: var(--q-muted);
+  font-size: var(--q-row-secondary);
+  cursor: default;
+}
+.agent-row--unknown:hover {
+  background: none;
+}
+.agent-row--unknown .agent-row__title {
+  font-weight: 400;
+}
+.agent-row--unknown .agent-row__now {
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+}

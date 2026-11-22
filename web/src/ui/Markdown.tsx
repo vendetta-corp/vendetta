@@ -1,7 +1,7 @@
 // Agent Markdown: headings, lists, quotes, tables, tool lines, and code with
 // copy. Long text shows a part (the start, or for live progress the end).
-import { agentLine } from "../model/command";
-import { AgentRow, useAgentRow } from "./AgentRow";
+import { agentLine, agentLineLabel } from "../model/command";
+import { AgentRow, UnknownAgentRow, useAgentRow, useInCommand } from "./AgentRow";
 import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
@@ -259,7 +259,11 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
 function AgentLine({ text, children }: { text: string; children: ReactNode }) {
   const hash = agentLine(text);
   const topic = useAgentRow(hash);
-  return topic && hash ? <AgentRow topic={topic} hash={hash} /> : <>{children}</>;
+  const inCommand = useInCommand();
+  if (topic && hash) return <AgentRow topic={topic} hash={hash} />;
+  // One this client has no chat for: a quiet line, never the raw address.
+  if (hash && inCommand) return <UnknownAgentRow label={agentLineLabel(text)} />;
+  return <>{children}</>;
 }
 
 function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler; index: number }) {

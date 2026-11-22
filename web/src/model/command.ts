@@ -15,6 +15,11 @@ export function agentLine(text: string): string | undefined {
   return labelled ? labelled[2].toLowerCase() : undefined;
 }
 
+/** An agent line's own link text, when it is `[text](vendetta://conversation/…)`. */
+export function agentLineLabel(text: string): string | undefined {
+  return LABELLED.exec(text.trim())?.[1].trim() || undefined;
+}
+
 /** How speech may read an agent line, as a sentence: a link as its text; a bare address as itself or as "link". */
 function spokenLine(line: string): string[] {
   const labelled = LABELLED.exec(line);
