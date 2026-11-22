@@ -230,6 +230,8 @@ pub fn run(
     unsafe {
         use std::os::unix::process::CommandExt;
         command.pre_exec(move || {
+            // Linux's alone; elsewhere a job outlives a worker that dies.
+            #[cfg(target_os = "linux")]
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
                 return Err(std::io::Error::last_os_error());
             }
