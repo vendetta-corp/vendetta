@@ -1222,9 +1222,9 @@ function AgentNode({ k, node, path = k, above }: { k: string; node: UiNode; path
   return (
     <div className={cx("dash-tree", open && "is-open")}>
       {card}
-      <button type="button" className="dash-tree__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${words}`} onClick={() => c.onTree(k)}>
+      <button type="button" className="dash-tree__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${words}`} title={words} onClick={() => c.onTree(k)}>
         <ChevronDown size={13} className="dash-tree__chevron" aria-hidden />
-        <span className="num">{words}</span>
+        <span className="dash-tree__words num">{words}</span>
       </button>
       {open && (
         <div id={tree} className="dash-tree__members" role="group" aria-label={`Team of ${agent.title}`}>
