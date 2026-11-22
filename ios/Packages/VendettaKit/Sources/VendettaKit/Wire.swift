@@ -1,10 +1,13 @@
 // Generated from crates/app-wire/src/lib.rs by its wire_types_are_current test; do not edit.
 import Foundation
 
-/// A button that confirms something irreversible, or backs out.
+/// A button that confirms something irreversible, or backs out; or a
+/// question's Other / custom or note, which also makes the composer reply to
+/// its card: the reply is that answer.
 public enum WireButtonRole: String, Codable, Equatable, Sendable {
 	case destructive
 	case cancel
+	case reply
 }
 
 public struct WireButton: Codable, Equatable, Sendable {

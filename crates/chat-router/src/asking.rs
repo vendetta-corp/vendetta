@@ -75,7 +75,18 @@ impl Router {
         Ok(cleared)
     }
 
+    /// Posts the question's current page as its one live menu: menus shown
+    /// for it before lose their buttons first.
     pub(super) fn show_question(&mut self, key: &str, destination: &Destination) -> Result<()> {
+        ensure!(
+            self.questions.contains_key(key),
+            "Question is no longer active"
+        );
+        if let Some(index) = self.state.topics.iter().position(|topic| {
+            topic.conversation_key == key && topic.destination.as_ref() == Some(destination)
+        }) {
+            self.clear_question_menus(index)?;
+        }
         let draft = self
             .questions
             .get(key)
@@ -106,7 +117,37 @@ impl Router {
     ) -> Result<()> {
         self.sync_question(index, agent, false)?;
         if self.questions.contains_key(&agent.conversation_key) {
-            self.show_question(&agent.conversation_key, destination)?;
+            self.show_open_question(index, &agent.conversation_key, destination)?;
+        }
+        Ok(())
+    }
+
+    /// The question's menu again below a refusal; a client that draws cards
+    /// already shows its live card, which stays the only one.
+    fn show_open_question(
+        &mut self,
+        index: usize,
+        key: &str,
+        destination: &Destination,
+    ) -> Result<()> {
+        if self.transport.question_cards() && !self.state.topics[index].question_menus.is_empty() {
+            return Ok(());
+        }
+        self.show_question(key, destination)
+    }
+
+    /// Holds owner input sent while the agent waits on a question, shown
+    /// waiting, until the question ends; `retry_held_prompts` sends it then,
+    /// through every normal guard. Held only in memory, like a resume's.
+    fn hold_behind_question(&mut self, update: &Incoming, agent: &Agent) -> Result<()> {
+        let key = agent.conversation_key.clone();
+        self.hold_question_input(update, &key, &agent.process_key)?;
+        if let Some(message) = update.message_id.as_deref() {
+            let _ = self.transport.input_delivery(
+                &update.destination,
+                message,
+                Some(crate::app_wire::Receipt::Waiting),
+            );
         }
         Ok(())
     }
@@ -418,6 +459,20 @@ impl Router {
         let pending = self.sync_question(index, agent, false);
         let pending = self.input_preflight(update, pending)?;
         let key = &agent.conversation_key;
+        let holds = self.transport.holds_input_behind_questions()
+            && update.callback.is_none()
+            && update.reply_to.is_none()
+            && update.voice.is_none()
+            && update.reply_voice.is_none();
+        if holds && pending {
+            self.hold_behind_question(update, agent)?;
+            return Ok(true);
+        }
+        // A reply to this question's live menu is its custom answer.
+        let to_menu = update
+            .reply_to
+            .as_ref()
+            .is_some_and(|id| self.state.topics[index].question_menus.contains(id));
         let Some(draft) = self.questions.get_mut(key) else {
             if update.callback.is_some() {
                 self.callback_notice(update, "This question is no longer active.");
@@ -440,7 +495,7 @@ impl Router {
             || update.reply_document.is_some()
         {
             self.rejected_input(update, Refusal::QuestionOpen, "Attachments are not structured question answers. Answer or cancel this question first, then send the attachment.")?;
-            self.show_question(key, &update.destination)?;
+            self.show_open_question(index, key, &update.destination)?;
             return Ok(true);
         }
         let nonce = draft.nonce().to_owned();
@@ -450,10 +505,11 @@ impl Router {
             draft.text(
                 update.reply_to.as_deref(),
                 update.text.as_deref().unwrap_or_default(),
+                to_menu,
             )
         } else {
             self.refuse_input(update, Refusal::QuestionOpen)?;
-            self.show_question(key, &update.destination)?;
+            self.show_open_question(index, key, &update.destination)?;
             return Ok(true);
         };
         let action = match action {
@@ -464,7 +520,7 @@ impl Router {
                     update,
                     "Question view changed. Use the latest question buttons.",
                 );
-                self.show_question(key, &update.destination)?;
+                self.show_open_question(index, key, &update.destination)?;
                 if update.callback.is_none() {
                     self.notice(&update.destination, "That text does not match the current reply prompt. Choose Other or Note again; nothing was submitted.")?;
                 }
@@ -492,10 +548,15 @@ impl Router {
             Action::Selected(text) => self.callback_notice(update, &text),
             Action::Render => {
                 self.callback_notice(update, "Question updated.");
-                // A card turns its page in place, so one menu stays live.
-                let turned = match &update.callback {
-                    Some(callback) if self.transport.question_cards() => {
-                        self.turn_question_page(key, &update.destination, &callback.message_id)
+                // A card turns its page in place, so one menu stays live:
+                // the one pressed, or the one a note replied to.
+                let menu = match &update.callback {
+                    Some(callback) => Some(callback.message_id.clone()),
+                    None => update.reply_to.clone().filter(|_| to_menu),
+                };
+                let turned = match menu {
+                    Some(menu) if self.transport.question_cards() => {
+                        self.turn_question_page(key, &update.destination, &menu)
                     }
                     _ => false,
                 };
@@ -504,20 +565,24 @@ impl Router {
                 }
             }
             Action::AwaitText(text) => {
-                self.callback_notice(update, "Reply to the new question prompt.");
-                let id = self.request_reply(&update.destination, &text)?;
+                let menu = update
+                    .callback
+                    .as_ref()
+                    .context("Question text requires a selected menu")?
+                    .message_id
+                    .clone();
+                // A card's client replies to the card from its composer.
+                let id = if self.transport.question_cards() {
+                    self.callback_notice(update, "Type your answer below.");
+                    menu.clone()
+                } else {
+                    self.callback_notice(update, "Reply to the new question prompt.");
+                    self.request_reply(&update.destination, &text)?
+                };
                 self.questions
                     .get_mut(key)
                     .context("Question changed")?
-                    .set_reply_target(
-                        id,
-                        update
-                            .callback
-                            .as_ref()
-                            .context("Question text requires a selected menu")?
-                            .message_id
-                            .clone(),
-                    );
+                    .set_reply_target(id, menu);
             }
             Action::Submit(_) | Action::Cancel => {
                 let (answers, cancel) = match action {
