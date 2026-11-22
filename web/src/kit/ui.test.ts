@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   type UiPage,
+  keptTrees,
+  pathNode,
+  teamOf,
+  teamWords,
+  treePath,
+  withTrees,
   URL_MAX,
   applyPatch,
   chatOf,
@@ -302,5 +308,49 @@ describe("plugin UI", () => {
     expect(pageLink("vendetta://page/diff/change%3Ac-7f3a")).toEqual({ plugin: "diff", page: "change:c-7f3a" });
     expect(pageLink("vendetta://page/diff")).toBeUndefined();
     expect(pageLink("vendetta://conversation/abc")).toBeUndefined();
+  });
+});
+
+describe("team trees", () => {
+  const card = (state: string, team?: string[]) => ({ kind: "agent", agent: { title: state, state }, ...(team ? { team } : {}) });
+  const page: UiPage = {
+    rev: 1,
+    title: "Overview",
+    root: "lane",
+    nodes: {
+      lane: { kind: "lane", children: ["agent:lead", "agent:solo"] },
+      "agent:lead": card("team_working", ["team:lead:sub", "team:lead:docs", "gone"]),
+      "agent:solo": card("idle"),
+      "team:lead:sub": card("team_working", ["team:sub:ex", "team:sub:lead"]),
+      "team:lead:docs": card("idle"),
+      "team:sub:ex": card("running"),
+      // A member that names its manager back: never drawn beneath itself.
+      "team:sub:lead": { ...card("idle", ["team:lead:sub"]) },
+    },
+  };
+
+  it("lists a card's members the page holds, and words them with how many work", () => {
+    expect(teamOf(page, page.nodes["agent:lead"])).toEqual(["team:lead:sub", "team:lead:docs"]);
+    expect(teamWords(page, ["team:lead:sub", "team:lead:docs"])).toBe("2 members · 1 working");
+    expect(teamWords(page, ["team:lead:docs"])).toBe("1 member");
+  });
+
+  it("walks the open trees depth first, by place", () => {
+    const all = () => true;
+    expect(withTrees(page, ["agent:lead", "agent:solo"], new Set(), all)).toEqual(["agent:lead", "agent:solo"]);
+    const open = withTrees(page, ["agent:lead", "agent:solo"], new Set(["agent:lead", "team:lead:sub"]), all);
+    expect(open).toEqual(["agent:lead", treePath("agent:lead", "team:lead:sub"), treePath(treePath("agent:lead", "team:lead:sub"), "team:sub:ex"), treePath(treePath("agent:lead", "team:lead:sub"), "team:sub:lead"), treePath("agent:lead", "team:lead:docs"), "agent:solo"]);
+    expect(open.map(pathNode)).toEqual(["agent:lead", "team:lead:sub", "team:sub:ex", "team:sub:lead", "team:lead:docs", "agent:solo"]);
+    expect(withTrees(page, ["agent:lead"], new Set(["agent:lead"]), (k) => k !== "team:lead:docs")).toEqual(["agent:lead", treePath("agent:lead", "team:lead:sub")]);
+  });
+
+  it("keeps only node keys as open trees", () => {
+    expect([...keptTrees(["agent:lead", 3, null])]).toEqual(["agent:lead"]);
+    expect(keptTrees("nope").size).toBe(0);
+  });
+
+  it("hands the kit each node's only", () => {
+    const narrowed = filtered({ ...page, nodes: { x: { kind: "agent", only: { level: ["top"] }, agent: {} } } });
+    expect(narrowed.nodes.x).toEqual({ kind: "agent", only: { level: ["top"] } });
   });
 });

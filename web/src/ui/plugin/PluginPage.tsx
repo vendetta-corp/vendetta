@@ -6,7 +6,7 @@ import { ArrowLeft, Check, ChevronDown, ListFilter, MoreHorizontal } from "lucid
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pickerOptions, segmentOptions, showsAt, visible } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, segmentOptions, showsAt, teamOf, teamWords, treePath, treesKey, visible, withTrees } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
@@ -14,7 +14,7 @@ import { routePath, store, useApp } from "../../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, Menu, type MenuItem, ProjectBar, SkeletonRows, StateGlyph, Spinner, Switch, cx, useMenu } from "../common";
 import { NewChat } from "../NewChat";
 import { AgentCard, type CardAction } from "./AgentCard";
-import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf } from "./filters";
+import { type Facet, FilterBar, FilterSheetBody, SearchField, facetsOf, narrowsMore } from "./filters";
 import { UiIcon } from "./icons";
 import { Age, Count, useFlip, useNow } from "./motion";
 import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesProvider, PageMarks, ThreadNode } from "./Diff";
@@ -46,7 +46,7 @@ const cameFrom = new Map<string, string>();
 /** Opens a web link outside the app. */
 const openUrl = (url: string) => void window.open(url, "_blank", "noopener,noreferrer");
 
-/** A lane and the keys of the cards it shows now, in order. */
+/** A lane and the places of the cards it shows now, in order, its open trees' included. */
 interface LaneCards {
   key: string;
   id: string;
@@ -67,6 +67,9 @@ interface PageContext {
   answered: ReadonlyMap<string, number>;
   focused?: string;
   onFocus: (key: string) => void;
+  /** The cards whose team trees are open, by node key. */
+  trees: ReadonlySet<string>;
+  onTree: (key: string) => void;
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
   /** Follows a node's `on`; `inPlace` opens a page in this one's place, as a picker's choice does. */
@@ -134,6 +137,15 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
   const [dialog, setDialog] = useState<AppDialog>();
   const [filtering, setFiltering] = useState(false);
   const [focused, setFocused] = useState<string>();
+  // Each device keeps the trees open on each page.
+  const treesStorage = treesKey(plugin, pageId);
+  const [trees, setTrees] = useState<ReadonlySet<string>>(() => keptTrees(readLocal<unknown>(treesStorage, null)));
+  useEffect(() => writeLocal(treesStorage, trees.size ? [...trees] : null), [treesStorage, trees]);
+  const onTree = useCallback((key: string) => setTrees((open) => {
+    const next = new Set(open);
+    if (!next.delete(key)) next.add(key);
+    return next;
+  }), []);
   /** Cards answered here, collapsed until the page moves them on, by when. */
   const [answered, setAnswered] = useState<ReadonlyMap<string, number>>(new Map());
   const search = useRef<HTMLInputElement>(null);
@@ -198,12 +210,13 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
   const lanes = useMemo<LaneCards[]>(() => {
     if (!page || !lanesKey) return [];
     const c = { ...base, page } as PageContext;
+    const member = (k: string) => !!shown(c, k) && !answered.has(k);
     return shownChildren(c, page.nodes[lanesKey])
       .filter((k) => page.nodes[k].kind === "lane")
-      .map((k) => ({ key: k, id: text(page.nodes[k].id) || k, cards: shownChildren(c, page.nodes[k]).filter((card) => page.nodes[card].kind === "agent") }));
+      .map((k) => ({ key: k, id: text(page.nodes[k].id) || k, cards: withTrees(page, shownChildren(c, page.nodes[k]).filter((card) => page.nodes[card].kind === "agent"), trees, member) }));
     // `base` is made of the values listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, lanesKey, narrow, vis, answered]);
+  }, [page, lanesKey, narrow, vis, answered, trees]);
 
   const order = lanes.length ? `${narrow}|${lanes.map((l) => `${l.key}:${l.cards.join(",")}`).join("|")}` : "";
   useFlip(root, layer, order);
@@ -253,7 +266,14 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
       }
       if (!at || laneIndex < 0) return;
       const card = root.current?.querySelector<HTMLElement>(`[data-card="${CSS.escape(at)}"]`);
-      const agent = page?.nodes[at]?.agent as OverviewAgent | undefined;
+      const node = pathNode(at);
+      const agent = page?.nodes[node]?.agent as OverviewAgent | undefined;
+      // Space opens or closes the card's team tree.
+      if (event.key === " " && page && teamOf(page, page.nodes[node]).length) {
+        event.preventDefault();
+        onTree(node);
+        return;
+      }
       if (event.key === "Enter") {
         event.preventDefault();
         if (agent?.topic) store.show({ kind: "topic", topic: agent.topic });
@@ -269,11 +289,11 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [page, filter.query]);
+  }, [page, filter.query, onTree]);
 
   const context = useMemo<PageContext | undefined>(
-    () => (page ? { plugin, pageId, page, narrow, vis, filter, setFilter, facets, lanes, answered, focused, onFocus, onConfirm, onAnswered, follow, openFilters: () => setFiltering(true), search } : undefined),
-    [plugin, pageId, page, narrow, vis, filter, facets, lanes, answered, focused, onFocus, onConfirm, onAnswered, follow],
+    () => (page ? { plugin, pageId, page, narrow, vis, filter, setFilter, facets, lanes, answered, focused, onFocus, trees, onTree, onConfirm, onAnswered, follow, openFilters: () => setFiltering(true), search } : undefined),
+    [plugin, pageId, page, narrow, vis, filter, facets, lanes, answered, focused, onFocus, trees, onTree, onConfirm, onAnswered, follow],
   );
 
   let body: React.ReactNode;
@@ -377,6 +397,8 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
       lanes: [],
       answered: new Map(),
       onFocus: () => {},
+      trees: new Set(),
+      onTree: () => {},
       onConfirm: setConfirm,
       onAnswered: () => {},
       follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace),
@@ -604,7 +626,7 @@ function TabsNode({ node }: { node: UiNode }) {
 
 function HeaderNode({ node }: { node: UiNode }) {
   const c = usePage();
-  const picked = Object.values(c.filter.facets).some((v) => v.length > 0);
+  const picked = narrowsMore(c.facets, c.filter);
   // Narrow, a page of lanes has no room for it; any other page shows it whole under the title, as iOS does.
   const subtitle = text(node.subtitle) && (!c.narrow || !Object.values(c.page.nodes).some((n) => n.kind === "lanes"));
   // Opened from another of the plugin's pages, without a way back of its own: one to that page (a phone has its own back).
@@ -1173,14 +1195,43 @@ const actionsOf = (node: UiNode): CardAction[] =>
     return on && typeof a.label === "string" ? [{ label: a.label, icon: a.icon && typeof a.icon === "object" ? a.icon : typeof a.icon === "string" ? { symbol: a.icon } : undefined, on, item, ...(typeof a.aria === "string" ? { aria: a.aria } : {}) }] : [];
   });
 
-function AgentNode({ k, node }: { k: string; node: UiNode }) {
+/**
+ * An agent's card, and its team's tree beneath when it has one: a disclosure
+ * with the members' count and how many work, and, open, their cards indented,
+ * each with its own tree. `path` is the card's place: its own key, or in a tree
+ * its managers' and its own; `above` the keys on it, which a tree never repeats.
+ */
+function AgentNode({ k, node, path = k, above }: { k: string; node: UiNode; path?: string; above?: ReadonlySet<string> }) {
   const c = usePage();
   const place = useContext(Place);
   const agent = node.agent as OverviewAgent | undefined;
   const actions = useMemo(() => actionsOf(node), [node]);
   const onAction = useCallback((a: CardAction) => c.follow(a.on, k, a.item), [c.follow, k]);
+  // An answer hides the agent's card wherever it draws.
+  const onAnswered = useCallback(() => c.onAnswered(k), [c.onAnswered, k]);
+  const tree = useId();
   if (!agent || typeof agent !== "object" || typeof agent.title !== "string") return null;
-  return <AgentCard agent={agent} cardKey={k} lane={place.lane} answers={node.answers === true} actions={actions} focused={c.focused === k} onFocus={c.onFocus} onConfirm={c.onConfirm} onAnswered={c.onAnswered} onAction={onAction} />;
+  const on = new Set(above).add(k);
+  const members = teamOf(c.page, node).filter((m) => !on.has(m) && shown(c, m) && !c.answered.has(m));
+  const open = members.length > 0 && c.trees.has(k);
+  const card = <AgentCard agent={agent} cardKey={path} lane={place.lane} answers={node.answers === true} actions={actions} focused={c.focused === path} onFocus={c.onFocus} onConfirm={c.onConfirm} onAnswered={path === k ? c.onAnswered : onAnswered} onAction={onAction} />;
+  if (!members.length) return card;
+  return (
+    <div className={cx("dash-team", open && "is-open")}>
+      {card}
+      <button type="button" className="dash-team__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${teamWords(c.page, members)}`} onClick={() => c.onTree(k)}>
+        <ChevronDown size={13} className="dash-team__chevron" aria-hidden />
+        <span className="num">{teamWords(c.page, members)}</span>
+      </button>
+      {open && (
+        <div id={tree} className="dash-team__members" role="group" aria-label={`Team of ${agent.title}`}>
+          {members.map((m) => (
+            <AgentNode key={m} k={m} node={c.page.nodes[m]} path={treePath(path, m)} above={on} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** A lane's cards (and other children), or its empty line, then its footer. */

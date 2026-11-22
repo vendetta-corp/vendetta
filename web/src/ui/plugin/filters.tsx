@@ -4,7 +4,7 @@
 import { ChevronDown, Search, X } from "lucide-react";
 import { UiIcon } from "./icons";
 import { useRef } from "react";
-import { type UiFilter, NO_UI_FILTER, narrows } from "../../kit/ui";
+import { type UiFilter, NO_UI_FILTER } from "../../kit/ui";
 import { Menu, type MenuItem, ProviderIcon, cx, providerName, useMenu } from "../common";
 import { ProjectSquare } from "./AgentCard";
 
@@ -18,7 +18,8 @@ export interface FacetOption {
 export interface Facet {
   id: string;
   label: string;
-  style: "chips" | "menu";
+  /** `toggle`: one option, a two-way switch between `label` (nothing picked) and the option's label. */
+  style: "chips" | "menu" | "toggle";
   options: FacetOption[];
   /** Drawn on a menu's button and beside options with no icon of their own. */
   icon?: { symbol?: string };
@@ -45,7 +46,7 @@ export function facetsOf(value: unknown): Facet[] {
           ] : [],
     );
     const icon = f.icon && typeof f.icon === "object" && text(f.icon.symbol) ? { symbol: text(f.icon.symbol) } : undefined;
-    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : "menu", options, ...(icon ? { icon } : {}) }];
+    return [{ id: text(f.id), label: text(f.label) || text(f.id), style: f.style === "chips" ? "chips" : f.style === "toggle" && options.length === 1 ? "toggle" : f.style === "toggle" ? "chips" : "menu", options, ...(icon ? { icon } : {}) }];
   });
 }
 
@@ -118,10 +119,58 @@ function FacetMenu({ facet, chosen, onChange }: { facet: Facet; chosen: string[]
   );
 }
 
+/** A two-way switch: the facet's label with nothing picked, its one option's when picked. */
+function Toggle({ facet, chosen, onChange }: { facet: Facet; chosen: string[]; onChange: (values: string[]) => void }) {
+  const option = facet.options[0];
+  const on = chosen.includes(option.value);
+  const sides = [
+    { label: facet.label, picked: !on, values: [] as string[] },
+    { label: option.label, picked: on, values: [option.value] },
+  ];
+  return (
+    <span className="segmented segmented--sm dash-toggle" role="radiogroup" aria-label={`${facet.label} or ${option.label}`}>
+      {sides.map((side) => (
+        <button
+          key={side.label}
+          type="button"
+          role="radio"
+          className={cx("segmented__option dash-toggle__side", side.picked && "is-on")}
+          aria-checked={side.picked}
+          tabIndex={side.picked ? 0 : -1}
+          onClick={() => onChange(side.values)}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+            e.preventDefault();
+            e.stopPropagation();
+            onChange(on ? [] : [option.value]);
+            const other = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`.dash-toggle__side:not(.is-on)`);
+            other?.focus();
+          }}
+        >
+          {side.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 export function FacetControl({ facet, filter, onChange }: { facet: Facet; filter: UiFilter; onChange: (f: UiFilter) => void }) {
   const chosen = filter.facets[facet.id] ?? [];
   const set = (values: string[]) => onChange({ ...filter, facets: { ...filter.facets, [facet.id]: values } });
+  if (facet.style === "toggle") return <Toggle facet={facet} chosen={chosen} onChange={set} />;
   return facet.style === "chips" ? <Chips facet={facet} chosen={chosen} onChange={set} /> : <FacetMenu facet={facet} chosen={chosen} onChange={set} />;
+}
+
+const isToggle = (facets: readonly Facet[], id: string) => facets.some((f) => f.id === id && f.style === "toggle");
+
+/** The filter without its picks, but for the toggles': a view the owner chose, which Clear keeps. */
+export function cleared(facets: readonly Facet[], filter: UiFilter): UiFilter {
+  return { ...NO_UI_FILTER, facets: Object.fromEntries(Object.entries(filter.facets).filter(([id, values]) => values.length && isToggle(facets, id))) };
+}
+
+/** Whether anything narrows the page beyond the toggles. */
+export function narrowsMore(facets: readonly Facet[], filter: UiFilter): boolean {
+  return !!filter.query.trim() || Object.entries(filter.facets).some(([id, values]) => values.length > 0 && !isToggle(facets, id));
 }
 
 function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
@@ -137,15 +186,15 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
 
 /** Every pick that narrows the page as a chip that removes it, and Clear. */
 export function ActiveFilters({ facets, filter, onChange, sheet = false }: { facets: Facet[]; filter: UiFilter; onChange: (f: UiFilter) => void; sheet?: boolean }) {
-  if (!narrows(filter)) return null;
+  if (!narrowsMore(facets, filter)) return null;
   const label = (id: string) => facets.find((f) => f.id === id)?.label ?? id;
   const name = (id: string, v: string) => facets.find((f) => f.id === id)?.options.find((o) => o.value === v)?.label ?? v;
   const without = (id: string, value: string) => onChange({ ...filter, facets: { ...filter.facets, [id]: (filter.facets[id] ?? []).filter((v) => v !== value) } });
   return (
     <div className={cx("dash-filters dash-actives", sheet && "is-sheet")} role="group" aria-label="Active filters">
-      {Object.entries(filter.facets).flatMap(([id, values]) => values.map((v) => <FilterChip key={`${id}-${v}`} label={`${label(id)}: ${name(id, v)}`} onRemove={() => without(id, v)} />))}
+      {Object.entries(filter.facets).filter(([id]) => !isToggle(facets, id)).flatMap(([id, values]) => values.map((v) => <FilterChip key={`${id}-${v}`} label={`${label(id)}: ${name(id, v)}`} onRemove={() => without(id, v)} />))}
       {filter.query.trim() && <FilterChip label={`Search: ${filter.query.trim()}`} onRemove={() => onChange({ ...filter, query: "" })} />}
-      <button type="button" className="dash-clear" onClick={() => onChange(NO_UI_FILTER)}>
+      <button type="button" className="dash-clear" onClick={() => onChange(cleared(facets, filter))}>
         Clear
       </button>
     </div>
@@ -168,7 +217,7 @@ export function FilterBar({ facets, filter, onChange }: { facets: Facet[]; filte
 
 /** The same in a narrow page's sheet: the chips' facets on their own, then the menus, then what narrows it. */
 export function FilterSheetBody({ facets, filter, onChange }: { facets: Facet[]; filter: UiFilter; onChange: (f: UiFilter) => void }) {
-  const chips = facets.filter((f) => f.style === "chips");
+  const chips = facets.filter((f) => f.style === "chips" || f.style === "toggle");
   const menus = facets.filter((f) => f.style === "menu");
   return (
     <>

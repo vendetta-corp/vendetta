@@ -91,16 +91,35 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
       // Its own conversation and every manager's above it: picking a team shows its manager too.
       const team = [key, ...(a.topic ? above(a.topic).map(keyOfChat) : [])];
       if (manages) managers.push({ key, title: a.title });
+      // Top level: no manager, or it needs the owner.
+      const top = !(a.topic && (topics[a.topic]?.managers ?? []).some((m: string) => topics[m])) || lane.id === "needs";
       nodes[node] = {
         kind: "agent",
         style: "card",
         agent: a,
-        facets: { project: [a.project], provider: [a.provider], team },
+        facets: { project: [a.project], provider: [a.provider], team, ...(top ? { level: ["top"] } : {}) },
         search: [a.title, a.detail, a.project, a.provider],
         ...(lane.id === "needs" ? { answers: true } : {}),
         ...(manages ? { actions: [{ label: "Show team", aria: "Show the team of {title}", icon: { symbol: "team" }, on: { filter: { team: [key] } } }] } : {}),
       };
       lanes[lane.key].push(node);
+    }
+  }
+
+  // Each manager's direct members as `team:MANAGER:MEMBER` nodes, drawn only in Top level; a member with no card is left out.
+  const cardOf = new Map<string, string>();
+  for (const a of Object.values(lanes).flat()) if (nodes[a].agent.topic) cardOf.set(nodes[a].agent.topic, a);
+  const membersOf = (topic: string) => Object.values(topics).filter((t: J) => (t.managers ?? []).includes(topic) && cardOf.has(t.id)).map((t: J) => t.id as string);
+  const teamKey = (manager: string, member: string) => `team:${keyOfChat(manager)}:${keyOfChat(member)}`;
+  for (const [topic, card] of cardOf) {
+    const members = membersOf(topic);
+    if (!members.length) continue;
+    nodes[card].team = members.map((m) => teamKey(topic, m));
+    for (const m of members) {
+      const { team: _, ...member } = nodes[cardOf.get(m)!];
+      const own = membersOf(m);
+      // In a tree it is top level: Top level picks it, and only Top level.
+      nodes[teamKey(topic, m)] = { ...member, facets: { ...member.facets, level: ["top"] }, only: { level: ["top"] }, ...(own.length ? { team: own.map((o) => teamKey(m, o)) } : {}) };
     }
   }
 
@@ -136,6 +155,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
   nodes.filters = {
     kind: "filter_bar",
     facets: [
+      { id: "level", label: "All agents", style: "toggle", options: [{ value: "top", label: "Top level" }] },
       { id: "project", label: "Project", style: "chips", options: projects.filter((p) => p.name).map((p) => ({ value: p.name, label: p.name, project: { name: p.name } })) },
       { id: "provider", label: "Provider", style: "menu", options: providers.map((p) => ({ value: p, label: p, provider: p })) },
       { id: "team", label: "Team", style: "menu", icon: { symbol: "team" }, options: managers.map((m) => ({ value: m.key, label: m.title })) },
