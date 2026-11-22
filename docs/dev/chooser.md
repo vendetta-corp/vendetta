@@ -42,6 +42,13 @@ These rules are the owner's: change them only when asked, and add new ones here,
   its name, each count before its state's icon, only the states it has. The projects view previews only a live agent
   (in the agents list or history); otherwise history takes the preview's room. Compact
   mode shows one list at a time: the projects, or the selected project's agents.
+- The chooser shows at once (owner, 2026-11-22: under 150 ms): it draws before any
+  reply, from what the last chooser saw on the same tmux server
+  (`chooser-snapshot.json` beside `chooser.json`, saved after it navigates), then
+  the panes and the worker's agents as they arrive, read side by side, and the
+  history after them; schedules on their own. The tree says nothing is there only
+  once the panes are read. Fonts are remembered and checked again beside the first
+  reads. The overview asks for its home page as soon as the contributions name it.
 - Defaults show agents and expand sessions to tabs; panes appear on demand.
   Esc in the tree clears the search and filters and shows every project, the way
   to reach one with no agent, whatever the configured view.

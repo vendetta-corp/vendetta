@@ -13,25 +13,17 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         .as_deref()
         .and_then(|viewport| hosts.innermost_kind(viewport));
     let hosts = hosts.preferring(launch_host.clone());
-    let mut initial_project = (|| {
-        let pane = match client.as_deref() {
-            Some(client) => hosts.innermost(client)?.pane,
-            None => hosts.current_pane()?.1,
-        };
-        let pane = hosts
-            .panes::<()>()
-            .ok()?
-            .into_iter()
-            .find(|found| found.id == pane)?;
-        let name = pane.session_name.clone();
-        (!name.is_empty()).then_some(())?;
-        // A direct launch's own pane is the chooser, not a useful selection.
-        let own = chooser_ancestor(pane.pid);
-        Some((
-            name,
-            (!own).then(|| (pane.session.clone(), pane.id.clone())),
-        ))
-    })();
+    // Where the chooser was opened from, found beside the first reads: it
+    // matters only once they arrive.
+    let (origin_sender, origin) = mpsc::sync_channel(1);
+    {
+        let (hosts, client) = (hosts.clone(), client.clone());
+        std::thread::spawn(move || {
+            let _ = origin_sender.send(origin_pane(&hosts, client.as_deref()));
+        });
+    }
+    // Taken at the first panes: `Some(None)` once used or not found.
+    let mut initial_project: Option<Option<Origin>> = None;
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -41,110 +33,100 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let waker = std::task::Waker::from(std::sync::Arc::new(UiWake(wake_sender.clone())));
     let worker_hosts = hosts.clone();
     let history_config = config.history.clone();
-    std::thread::spawn(move || {
-        // tmux gives the pane tree for navigation; the worker gives the agents
-        // in it and their history, reread when it reports a change.
-        let mut watcher: Option<crate::server::Server> = None;
-        let mut listed: Vec<serde_json::Value> = Vec::new();
-        let mut history = Vec::new();
-        let mut teams = Teams::default();
-        let mut files: Vec<crate::project_file_ui::File> = Vec::new();
-        let mut files_error: Option<String> = None;
-        let mut read_at: Option<Instant> = None;
-        loop {
-            let worker = (|| -> Result<()> {
-                if watcher.as_ref().is_none_or(crate::server::Server::closed) {
-                    watcher = Some(crate::server::watch(
-                        worker_hosts.socket(),
-                        &[
-                            vendetta_protocol::Topic::Agents,
-                            vendetta_protocol::Topic::History,
-                            vendetta_protocol::Topic::ProjectFiles,
-                            vendetta_protocol::Topic::Harnesses,
-                            vendetta_protocol::Topic::Resync,
-                        ],
-                    )?);
-                    read_at = None;
-                }
-                let connection = watcher.as_ref().context("No worker connection")?;
-                let mut changed = false;
-                while connection.next_event(Duration::ZERO)?.is_some() {
-                    changed = true;
-                }
-                if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
-                    let agents = connection.call("list_agents", serde_json::json!({}))?;
-                    // A worker that cannot say keeps the options last read.
-                    let _ = crate::harnesses::read(connection);
-                    let _ = crate::launch_options::read(connection);
-                    let entries = connection.call(
-                        "list_history",
-                        serde_json::json!({"limit": history_config.max_entries}),
-                    )?;
-                    listed = agents["agents"].as_array().cloned().unwrap_or_default();
-                    let mut recorded = entries["entries"].as_array().cloned().unwrap_or_default();
-                    let mut machines = crate::machines_ui::assign(&mut listed);
-                    machines.extend(crate::machines_ui::assign(&mut recorded));
-                    teams = Teams::listed(&listed, &recorded);
-                    teams.machines = machines;
-                    // A worker without project files lists none.
-                    if let Ok(listing) = connection.call("project_files", serde_json::json!({})) {
-                        // One that does not read back keeps the last, and says so.
-                        match crate::project_file_ui::parse(listing) {
-                            Ok(listed) => {
-                                files = listed;
-                                files_error = None;
-                            }
-                            Err(error) => files_error = Some(error),
-                        }
+    // The worker's latest agents, history, and teams, which the panes thread
+    // places in the panes it lists; `None` until the first read ends.
+    let worker_state: std::sync::Arc<std::sync::Mutex<Option<WorkerRead>>> =
+        std::sync::Arc::default();
+    let (worker_read, worker_reads) = mpsc::sync_channel::<()>(1);
+    {
+        let (state, hosts) = (worker_state.clone(), worker_hosts.clone());
+        let read = worker_read.clone();
+        std::thread::spawn(move || read_worker(&hosts, &history_config, &state, &read, refresh));
+    }
+    // Schedules on their own, so a slow one holds nothing else up.
+    let (schedules_sender, schedules_receiver) = mpsc::sync_channel(1);
+    {
+        let (socket, wake) = (worker_hosts.socket().to_path_buf(), worker_wake.clone());
+        std::thread::spawn(move || {
+            loop {
+                let observed_at = Instant::now();
+                // The header's one line says what is wrong, not its causes.
+                let schedules = worker_schedules(&socket)
+                    .map(|snapshot| (observed_at, snapshot))
+                    .map_err(|e| e.to_string());
+                match schedules_sender.try_send(schedules) {
+                    Ok(()) => {
+                        let _ = wake.try_send(());
                     }
-                    teams.files = files.clone();
-                    teams.files_error = files_error.clone();
-                    history = machine_entries_exited(&recorded, &listed)
-                        .filter_map(|(value, exited)| {
-                            let mut entry: vendetta_protocol::history::Entry =
-                                serde_json::from_value(value.clone()).ok()?;
-                            // Whether it exited is the worker's observation, not stored.
-                            entry.exited = exited;
-                            Some(entry)
-                        })
-                        .collect();
-                    read_at = Some(Instant::now());
+                    Err(mpsc::TrySendError::Disconnected(_)) => break,
+                    Err(mpsc::TrySendError::Full(_)) => {}
                 }
-                Ok(())
-            })();
-            if worker.is_err() {
-                // Keep the last agents and history; the header names the problem.
-                watcher = None;
+                std::thread::sleep(refresh);
             }
-            let server = worker_hosts.server_key().unwrap_or_default();
-            let result = worker_hosts
-                .panes()
-                .and_then(|mut panes| {
-                    let current = worker_hosts.server_key()?;
-                    anyhow::ensure!(
-                        !server.is_empty() && server == current,
-                        "The tmux server changed while refreshing; waiting for a fresh snapshot."
-                    );
-                    let unplaced = place_agents(&mut panes, &listed);
-                    Ok((panes, unplaced, history.clone(), teams.clone(), server))
-                })
-                .map_err(|e| e.to_string());
-            let schedules_observed_at = Instant::now();
-            // The header's one line says what is wrong, not its causes.
-            let schedules = worker_schedules(worker_hosts.socket())
-                .map(|snapshot| (schedules_observed_at, snapshot))
-                .map_err(|e| e.to_string());
-            let result = (result, schedules);
-            match sender.try_send(result) {
-                Ok(()) => {
-                    let _ = worker_wake.try_send(());
+        });
+    }
+    // What the tree last showed, saved as the chooser closes.
+    let last_seen: std::sync::Arc<std::sync::Mutex<Option<Snapshot>>> = std::sync::Arc::default();
+    {
+        let last_seen = last_seen.clone();
+        std::thread::spawn(move || {
+            // tmux gives the pane tree for navigation; the worker gives the agents
+            // in it and their history. What the tree showed when the chooser last
+            // closed goes first, while this tmux server runs; then the panes go
+            // once the worker's agents are in, or it could not say, and again as
+            // either changes. A send waits for the loop to take the one before.
+            if let Some(snapshot) = Snapshot::load()
+                && worker_hosts
+                    .server_key()
+                    .is_ok_and(|server| server == snapshot.server)
+            {
+                let read = snapshot.worker_read();
+                let mut panes = snapshot.panes;
+                let unplaced = place_agents(&mut panes, &read.listed);
+                let result = Ok((panes, unplaced, read.history, read.teams, snapshot.server));
+                if sender.send(result).is_err() {
+                    return;
                 }
-                Err(mpsc::TrySendError::Disconnected(_)) => break,
-                Err(mpsc::TrySendError::Full(_)) => {}
+                let _ = worker_wake.try_send(());
             }
-            std::thread::sleep(refresh);
-        }
-    });
+            loop {
+                let server = worker_hosts.server_key().unwrap_or_default();
+                let result = worker_hosts
+                    .panes()
+                    .and_then(|mut panes: Vec<Pane>| {
+                        let current = worker_hosts.server_key()?;
+                        anyhow::ensure!(
+                            !server.is_empty() && server == current,
+                            "The tmux server changed while refreshing; waiting for a fresh snapshot."
+                        );
+                        // Listed while the worker's first read runs, then waits for it.
+                        let read = loop {
+                            if let Some(read) = worker_state.lock().unwrap().clone() {
+                                break read;
+                            }
+                            let _ = worker_reads.recv_timeout(refresh);
+                        };
+                        *last_seen.lock().unwrap() = Some(Snapshot {
+                            server: server.clone(),
+                            panes: panes.clone(),
+                            agents: read.raw.0.clone(),
+                            entries: read.raw.1.clone(),
+                            files: read.raw.2.clone(),
+                        });
+                        let unplaced = place_agents(&mut panes, &read.listed);
+                        Ok((panes, unplaced, read.history, read.teams, server))
+                    })
+                    .map_err(|e| e.to_string());
+                if sender.send(result).is_err() {
+                    break;
+                }
+                let _ = worker_wake.try_send(());
+                // Again after the refresh interval, or at once when the worker's
+                // agents or history change.
+                let _ = worker_reads.recv_timeout(refresh);
+            }
+        });
+    }
     let hub_receiver;
     let mut app = App::new(config);
     app.wake = Some(wake_sender.clone());
@@ -161,7 +143,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
         );
         std::thread::spawn(move || announce(&socket, client, &master_sender, &stop, &wake));
     }
+    // The fonts as last seen draw at once; fontconfig, slow to ask, is asked
+    // again beside the first reads, and a change redraws.
+    let icons_checked = start_icons(&mut app, wake_sender.clone());
     app.hide_exited = load_hide_exited();
+    app.reading = true;
     app.file_open = load_file_open();
     // Tasks come from whichever plugin serves the `tasks` service, through the
     // worker, reread when it reports a change to them or to what is served.
@@ -291,6 +277,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     .collect();
             }
             app.poll_screens();
+            if let Some(ranges) = icons_checked.as_ref().and_then(|r| r.try_recv().ok())
+                && ranges != app.icons.ranges()
+            {
+                remember_value(FONT_RANGES, serde_json::json!(ranges));
+                app.icons = IconSet::with_ranges(app.config.icons, ranges);
+            }
             if masters.try_recv().is_ok() {
                 app.focus_master();
             }
@@ -426,7 +418,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                     | Mode::Release(_)
                     | Mode::ProjectFile(_)
             ) {
-                while let Ok((result, schedules)) = receiver.try_recv() {
+                while let Ok(schedules) = schedules_receiver.try_recv() {
                     match schedules {
                         Ok((observed_at, snapshot)) => {
                             app.schedules = snapshot.records;
@@ -436,10 +428,16 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                                 manager.refresh(&app.schedules, observed_at);
                             }
                             app.worker_error = None;
-                            app.rebuild();
+                            // Not before the panes, read well or not: the tree shows whole.
+                            if !app.reading {
+                                app.rebuild();
+                            }
                         }
                         Err(error) => app.worker_error = Some(error),
                     }
+                }
+                while let Ok(result) = receiver.try_recv() {
+                    app.reading = false;
                     match result {
                         Ok((panes, unplaced, history, teams, server)) => {
                             app.server = server;
@@ -447,7 +445,19 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             app.unplaced = unplaced;
                             app.teams = teams;
                             app.update_history(history);
-                            if let Some((origin, pane)) = initial_project.take() {
+                            if initial_project.is_none() {
+                                // Found by now, or not worth waiting for.
+                                initial_project = Some(
+                                    origin
+                                        .recv_timeout(Duration::from_millis(500))
+                                        .ok()
+                                        .flatten()
+                                        .and_then(|pane| origin_project(&app.panes, &pane)),
+                                );
+                            }
+                            if let Some((origin, pane)) =
+                                initial_project.as_mut().and_then(Option::take)
+                            {
                                 let project = app
                                     .panes
                                     .iter()
@@ -597,7 +607,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && key.kind != KeyEventKind::Release
                 && app.config.keys.action(*key) == Some(Action::FocusMaster)
             {
-                initial_project = None;
+                initial_project = Some(None);
                 app.focus_master();
                 continue;
             }
@@ -705,12 +715,19 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     app.large_icons.clear();
     ratatui::restore();
     shown.store(true, std::sync::atomic::Ordering::Release);
-    if let Some(target) = result? {
-        hosts.show(client.as_deref(), &target)?;
-    } else if native {
-        hosts.native_chooser(client.as_deref())?;
+    let shown = (|| {
+        if let Some(target) = result? {
+            hosts.show(client.as_deref(), &target)?;
+        } else if native {
+            hosts.native_chooser(client.as_deref())?;
+        }
+        Ok(())
+    })();
+    // After the navigation, which it never holds up.
+    if let Some(snapshot) = last_seen.lock().unwrap().take() {
+        snapshot.save();
     }
-    Ok(())
+    shown
 }
 
 /// The preview's server key for a machine agent's screen, which the worker
@@ -758,6 +775,258 @@ fn fit_preview(app: &mut App, hosts: &crate::host::Hosts, pane: &TerminalRef, si
 
 fn save_file_open(open: &HashMap<String, bool>) {
     remember_value("project_file_open", serde_json::json!(open));
+}
+
+/// Where the chooser remembers the Nerd Font code points it last found.
+const FONT_RANGES: &str = "nerd_font_ranges";
+
+/// Sets the chooser's icons: in `auto`, from the fonts it remembers, with a
+/// receiver of the fonts as fontconfig lists them now, or, remembering none,
+/// from fontconfig at once.
+fn start_icons(
+    app: &mut App,
+    wake: mpsc::SyncSender<()>,
+) -> Option<mpsc::Receiver<Vec<(u32, u32)>>> {
+    let mode = app.config.icons;
+    if mode != vendetta_ui_common::icons::Icons::Auto {
+        app.icons = IconSet::detect(mode);
+        return None;
+    }
+    let remembered: Option<Vec<(u32, u32)>> =
+        serde_json::from_value(remembered_value(FONT_RANGES)).ok();
+    let Some(ranges) = remembered else {
+        let ranges = vendetta_ui_common::icons::nerd_fonts();
+        remember_value(FONT_RANGES, serde_json::json!(ranges));
+        app.icons = IconSet::with_ranges(mode, ranges);
+        return None;
+    };
+    app.icons = IconSet::with_ranges(mode, ranges);
+    let (sender, receiver) = mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = sender.send(vendetta_ui_common::icons::nerd_fonts());
+        let _ = wake.try_send(());
+    });
+    Some(receiver)
+}
+
+/// What the worker last said of its agents and history, and the teams in them.
+#[derive(Clone, Default)]
+struct WorkerRead {
+    listed: Vec<serde_json::Value>,
+    history: Vec<vendetta_protocol::history::Entry>,
+    teams: Teams,
+    /// The replies it came from: agents, history, and project files.
+    raw: std::sync::Arc<(
+        Vec<serde_json::Value>,
+        Vec<serde_json::Value>,
+        Option<serde_json::Value>,
+    )>,
+}
+
+impl WorkerRead {
+    /// The tree's reading of the worker's replies, machines assigned anew.
+    fn new(
+        agents: Vec<serde_json::Value>,
+        entries: Vec<serde_json::Value>,
+        files: Option<serde_json::Value>,
+    ) -> Self {
+        let (mut listed, mut recorded) = (agents.clone(), entries.clone());
+        let mut machines = crate::machines_ui::assign(&mut listed);
+        machines.extend(crate::machines_ui::assign(&mut recorded));
+        let mut teams = Teams::listed(&listed, &recorded);
+        teams.machines = machines;
+        match files.clone().map(crate::project_file_ui::parse) {
+            Some(Ok(listed)) => teams.files = listed,
+            Some(Err(error)) => teams.files_error = Some(error),
+            None => {}
+        }
+        let history = machine_entries_exited(&recorded, &listed)
+            .filter_map(|(value, exited)| {
+                let mut entry: vendetta_protocol::history::Entry =
+                    serde_json::from_value(value.clone()).ok()?;
+                // Whether it exited is the worker's observation, not stored.
+                entry.exited = exited;
+                Some(entry)
+            })
+            .collect();
+        Self {
+            listed,
+            history,
+            teams,
+            raw: std::sync::Arc::new((agents, entries, files)),
+        }
+    }
+}
+
+/// What the tree last showed: the tmux server, its panes, and the worker's
+/// replies, kept beside the chooser's choices so the next chooser draws at
+/// once. Pane IDs are never reused while a tmux server runs; another server's
+/// snapshot is never drawn.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot {
+    server: String,
+    panes: Vec<Pane>,
+    agents: Vec<serde_json::Value>,
+    entries: Vec<serde_json::Value>,
+    files: Option<serde_json::Value>,
+}
+
+impl Snapshot {
+    fn path() -> std::path::PathBuf {
+        vendetta_protocol::state_directory().join("chooser-snapshot.json")
+    }
+
+    fn load() -> Option<Self> {
+        serde_json::from_slice(&std::fs::read(Self::path()).ok()?).ok()
+    }
+
+    fn save(&self) {
+        let path = Self::path();
+        let temporary = path.with_extension(format!("json.{}", std::process::id()));
+        let saved =
+            vendetta_protocol::private_state_directory(&vendetta_protocol::state_directory())
+                .and_then(|()| {
+                    use std::{io::Write as _, os::unix::fs::OpenOptionsExt as _};
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .mode(0o600)
+                        .open(&temporary)?
+                        .write_all(&serde_json::to_vec(self)?)?;
+                    std::fs::rename(&temporary, &path)?;
+                    Ok(())
+                });
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&temporary);
+        }
+    }
+
+    fn worker_read(&self) -> WorkerRead {
+        WorkerRead::new(
+            self.agents.clone(),
+            self.entries.clone(),
+            self.files.clone(),
+        )
+    }
+}
+
+/// Reads the worker's agents, then its history, into `state`, again when it
+/// reports a change or every ten seconds, saying so on `read` after each. The
+/// agents go out before the history, which is slower to list, so the tree
+/// shows without waiting for it. A worker that cannot say keeps the last read.
+fn read_worker(
+    hosts: &Hosts,
+    history_config: &crate::config::History,
+    state: &std::sync::Mutex<Option<WorkerRead>>,
+    read: &mpsc::SyncSender<()>,
+    refresh: Duration,
+) {
+    let mut watcher: Option<crate::server::Server> = None;
+    // The replies as the worker gave them; each read assigns machines anew.
+    let mut agents: Vec<serde_json::Value> = Vec::new();
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    // The last project files that read back.
+    let mut files: Option<serde_json::Value> = None;
+    let mut files_error: Option<String> = None;
+    let mut read_at: Option<Instant> = None;
+    let publish = |agents: &[serde_json::Value],
+                   entries: &[serde_json::Value],
+                   files: &Option<serde_json::Value>,
+                   files_error: &Option<String>| {
+        let mut worker = WorkerRead::new(agents.to_vec(), entries.to_vec(), files.clone());
+        if files_error.is_some() {
+            worker.teams.files_error = files_error.clone();
+        }
+        *state.lock().unwrap() = Some(worker);
+        let _ = read.try_send(());
+    };
+    loop {
+        let worker = (|| -> Result<()> {
+            if watcher.as_ref().is_none_or(crate::server::Server::closed) {
+                watcher = Some(crate::server::watch(
+                    hosts.socket(),
+                    &[
+                        vendetta_protocol::Topic::Agents,
+                        vendetta_protocol::Topic::History,
+                        vendetta_protocol::Topic::ProjectFiles,
+                        vendetta_protocol::Topic::Harnesses,
+                        vendetta_protocol::Topic::Resync,
+                    ],
+                )?);
+                read_at = None;
+            }
+            let connection = watcher.as_ref().context("No worker connection")?;
+            let mut changed = false;
+            if read_at.is_some() && connection.next_event(refresh)?.is_some() {
+                changed = true;
+            }
+            while connection.next_event(Duration::ZERO)?.is_some() {
+                changed = true;
+            }
+            if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+                let listed = connection.call("list_agents", serde_json::json!({}))?;
+                agents = listed["agents"].as_array().cloned().unwrap_or_default();
+                publish(&agents, &entries, &files, &files_error);
+                // A worker that cannot say keeps the options last read.
+                let _ = crate::harnesses::read(connection);
+                let _ = crate::launch_options::read(connection);
+                let recorded = connection.call(
+                    "list_history",
+                    serde_json::json!({"limit": history_config.max_entries}),
+                )?;
+                entries = recorded["entries"].as_array().cloned().unwrap_or_default();
+                // A worker without project files lists none.
+                if let Ok(listing) = connection.call("project_files", serde_json::json!({})) {
+                    // One that does not read back keeps the last, and says so.
+                    match crate::project_file_ui::parse(listing.clone()) {
+                        Ok(_) => {
+                            files = Some(listing);
+                            files_error = None;
+                        }
+                        Err(error) => files_error = Some(error),
+                    }
+                }
+                publish(&agents, &entries, &files, &files_error);
+                read_at = Some(Instant::now());
+            }
+            Ok(())
+        })();
+        if worker.is_err() {
+            // Keep the last agents and history; the header names the problem.
+            watcher = None;
+            if state.lock().unwrap().is_none() {
+                publish(&agents, &entries, &files, &files_error);
+            }
+            std::thread::sleep(refresh);
+        }
+    }
+}
+
+/// Where the chooser was opened from: its project, and its pane's session
+/// and ID when that pane is not the chooser's own.
+type Origin = (String, Option<(String, String)>);
+
+/// The pane the chooser was opened from.
+fn origin_pane(hosts: &Hosts, client: Option<&str>) -> Option<String> {
+    match client {
+        Some(client) => Some(hosts.innermost(client)?.pane),
+        None => Some(hosts.current_pane()?.1),
+    }
+}
+
+/// The project of the pane the chooser was opened from, and that pane
+/// when it is not the chooser's own.
+fn origin_project(panes: &[Pane], origin: &str) -> Option<Origin> {
+    let pane = panes.iter().find(|found| found.id == origin)?;
+    let name = pane.session_name.clone();
+    (!name.is_empty()).then_some(())?;
+    // A direct launch's own pane is the chooser, not a useful selection.
+    let own = chooser_ancestor(pane.pid);
+    Some((
+        name,
+        (!own).then(|| (pane.session.clone(), pane.id.clone())),
+    ))
 }
 
 /// Schedules, the worker's state, and recent runs, as the worker sees them.
