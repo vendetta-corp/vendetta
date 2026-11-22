@@ -16,7 +16,7 @@ export type Shares = Wire.Shares;
 export type Person = Wire.Person;
 /** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turning the shared login on for Ana"). */
 export type Job = Wire.Job;
-export type Pairing = Wire.Pairing;
+export type Connect = Wire.Connect;
 export type ContainerProject = Wire.ContainerProject;
 
 const PEER_STATES: PeerState[] = ["linked", "unreachable"];
@@ -97,11 +97,10 @@ export function parseJobs(value: unknown): Job[] {
     const steps = arr(j.steps).filter((s): s is string => typeof s === "string");
     const error = str(j.error);
     const ended = num(j.ended_ms);
-    // `people_add`'s result carries the first connect card.
-    const connect = obj(obj(j.result).connect);
-    const pairing = parsePairing(j.pairing) ?? parsePairing(str(connect.code) ? { code: connect.code, qr: connect.qr, web_url: connect.url, expires_ms: connect.expires_ms } : undefined);
+    // A done `people_add` carries the first connect card.
+    const connect = parseConnect(j.connect);
     // No person: the admin's own machine. No step: starting.
-    const instance = str(j.person) ?? str(j.instance);
+    const person = str(j.person);
     const step = str(j.step);
     const labels = arr(j.labels).filter((s): s is string => typeof s === "string");
     const title = str(j.title);
@@ -110,7 +109,7 @@ export function parseJobs(value: unknown): Job[] {
         id,
         kind: (str(j.kind) ?? "project_create") as Wire.JobKind,
         ...(title ? { title } : {}),
-        ...(instance ? { instance } : {}),
+        ...(person ? { person } : {}),
         target: str(j.target) ?? "",
         ...(step ? { step } : {}),
         steps,
@@ -120,7 +119,7 @@ export function parseJobs(value: unknown): Job[] {
         ...(error ? { error } : {}),
         started_ms: num(j.started_ms) ?? 0,
         ...(ended !== undefined ? { ended_ms: ended } : {}),
-        ...(pairing ? { pairing } : {}),
+        ...(connect ? { connect } : {}),
       },
     ];
   });
@@ -163,11 +162,14 @@ export function peopleJobs(jobs: readonly Job[] | undefined): Job[] {
 }
 
 
-export function parsePairing(value: unknown): Pairing | undefined {
+/** `people connect`'s answer, and a done add's: the address, a code, its QR, the invite. */
+export function parseConnect(value: unknown): Connect | undefined {
   const f = obj(value);
   const code = str(f.code);
-  if (!code) return undefined;
-  return { code, qr: str(f.qr) ?? "", web_url: str(f.web_url) ?? "", expires_ms: num(f.expires_ms) ?? 0 };
+  const url = str(f.url);
+  if (!code || !url) return undefined;
+  const fallback = str(f.fallback_url);
+  return { url, code, qr: str(f.qr) ?? url, expires_ms: num(f.expires_ms) ?? 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, ...(fallback ? { fallback_url: fallback } : {}) };
 }
 
 const CONTAINER_STATES: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent"];

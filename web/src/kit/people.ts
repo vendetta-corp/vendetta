@@ -1,132 +1,61 @@
-// People and what is shared with them, as `people_overview` gives it
-// (docs/dev/plans/sharing.md, "App methods"): one read for every People screen,
-// resolved sharing items with their sources, and the pickers' sources.
-// Hand-written until crates/app-wire generates these.
+// People and what is shared with them: `people_overview` as the People
+// screens read it (docs/dev/plans/sharing.md, "App methods"), in the wire's
+// types, with what a screen needs always there; and the pickers' sources.
 import { arr, bool, obj, str } from "./models";
-import { type Job, parseJobs } from "./sharing";
+import { type Job, parseConnect, parseJobs } from "./sharing";
+import type * as Wire from "./wire";
 
-/** A store target: `everyone`, `person:NAME`, `project:NAME` (mine), `project:PERSON/NAME`. */
-export type Target = string;
-export const everyone: Target = "everyone";
-export const personTarget = (name: string): Target => `person:${name}`;
-export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
+export { parseConnect };
+export type Connect = Wire.Connect;
+export type Item = Wire.SharingItem;
+export type MyProject = Wire.MyProject;
+export type SourceEntry = Wire.SourceItem;
 
-export type Kind = "claude" | "git" | "voice" | "skill" | "mcp" | "vault" | "item";
-export type Source = "everyone" | "person" | "project";
-export type ItemState = "ok" | "own" | "unavailable" | "gone";
-
-/** One resolved entry of a Sharing list. */
-export interface Item {
-  what: string;
-  kind: Kind;
-  title: string;
-  detail: string;
-  /** Widest first. */
-  sources: Source[];
-  /** Set on the target this list belongs to: its switch turns it off. */
-  here: boolean;
-  state: ItemState;
-  /** Running projects that take it at their next restart. */
-  restart: string[];
-}
-
-export interface FixStep {
-  label: string;
-  detail?: string;
-  url?: string;
-  copy?: string;
-}
-export interface Fix {
-  title: string;
-  steps: FixStep[];
-  note?: string;
-}
-
-export type AddressState = "live" | "fix" | "offline";
-export type PersonStatus = "online" | "offline" | "setting_up" | "removing";
-
-export interface PersonProject {
-  name: string;
-  /** Mine shared with them, else theirs. */
-  mine: boolean;
-  sharedWithMe: boolean;
-  /** The share's id: received for theirs, given for mine. */
-  share?: string;
-  state: string;
-}
-
-export interface Person {
-  name: string;
-  display: string;
-  status: PersonStatus;
-  setup?: { job: string; step?: string; state: string; error?: string };
-  outdated: boolean;
-  master: boolean;
-  masterOffConfirm: string;
-  address: { state: AddressState; url: string };
-  fix?: Fix;
-  account?: string;
+/** A person as the screens read them: their lists, line, and address always set. */
+export type Person = Wire.OverviewPerson & {
+  address: Wire.Address;
   line: string;
-  projects: PersonProject[];
-  projectSharing: Record<string, Item[]>;
+  master_off_confirm: string;
   sharing: Item[];
-}
+  project_sharing: Record<string, Item[]>;
+};
 
-export interface MyProject {
-  name: string;
-  container: boolean;
-  state?: string;
-  folder?: string;
-  sharedWith: { person: string; display: string; share: string }[];
-}
-
-/** On a person's worker: what the admin gives them, read-only. */
-export interface FromAdmin {
-  name: string;
-  display: string;
-  sharing: Item[];
-  projectSharing: Record<string, Item[]>;
-}
-
-export interface Overview {
-  me: { name: string; display: string; admin: boolean; line: string; projects: MyProject[] };
-  everyone?: { sharing: Item[]; line: string };
+export type Overview = Omit<Wire.PeopleOverview, "people" | "projects" | "jobs" | "admin"> & {
   people: Person[];
   /** My container projects' resolved lists. */
   projects: Record<string, Item[]>;
-  available: { claude: boolean; git: boolean; voice: boolean; skills: boolean; passwords: boolean };
-  admin?: FromAdmin;
-  /** People's jobs, as `jobs` gives them. */
   jobs: Job[];
-}
+  admin?: Wire.AdminSharing & { project_sharing: Record<string, Item[]> };
+};
 
-const KINDS: Kind[] = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
-const SOURCES: Source[] = ["everyone", "person", "project"];
-const ITEM_STATES: ItemState[] = ["ok", "own", "unavailable", "gone"];
-const STATUSES: PersonStatus[] = ["online", "offline", "setting_up", "removing"];
-const ADDRESS: AddressState[] = ["live", "fix", "offline"];
+/** A store target: `everyone`, `person:NAME`, `project:NAME` (mine), `project:PERSON/NAME`. */
+export type Target = string;
+export const personTarget = (name: string): Target => `person:${name}`;
+export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
+
+const KINDS: Wire.SharingKind[] = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
+const SOURCES: Wire.SharingSource[] = ["everyone", "person", "project"];
+const ITEM_STATES: Wire.SharingState[] = ["ok", "own", "unavailable", "gone"];
+const STATUSES: Wire.PersonStatus[] = ["online", "offline", "setting_up", "removing"];
+const ADDRESS: Wire.AddressState[] = ["live", "fix", "offline"];
+const CONTAINER: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent"];
+const SOURCE_STATES: Wire.SourceState[] = ["ok", "refused", "failed", "own", "locked"];
+const JOB_STATES: Wire.JobState[] = ["running", "done", "failed"];
 
 const strs = (value: unknown): string[] => arr(value).flatMap((v) => (typeof v === "string" ? [v] : []));
+const sources = (value: unknown): Wire.SharingSource[] => strs(value).filter((s): s is Wire.SharingSource => SOURCES.includes(s as Wire.SharingSource));
+const one = <T extends string>(value: unknown, known: readonly T[], fallback: T): T => (known.includes(value as T) ? (value as T) : fallback);
 
+/** A list's items; one this client cannot read is left out. */
 export function parseItems(value: unknown): Item[] {
   return arr(value).flatMap((v): Item[] => {
     const f = obj(v);
     const what = str(f.what);
-    const kind = str(f.kind) as Kind;
+    const kind = str(f.kind) as Wire.SharingKind;
     if (!what || !KINDS.includes(kind)) return [];
-    const state = str(f.state) as ItemState;
-    return [
-      {
-        what,
-        kind,
-        title: str(f.title) ?? what,
-        detail: str(f.detail) ?? "",
-        sources: strs(f.sources).filter((s): s is Source => SOURCES.includes(s as Source)),
-        here: bool(f.here) ?? false,
-        state: ITEM_STATES.includes(state) ? state : "ok",
-        restart: strs(f.restart),
-      },
-    ];
+    const detail = str(f.detail);
+    const restart = strs(f.restart);
+    return [{ what, kind, title: str(f.title) ?? what, ...(detail ? { detail } : {}), sources: sources(f.sources), here: bool(f.here) ?? false, state: one(f.state, ITEM_STATES, "ok"), ...(restart.length ? { restart } : {}) }];
   });
 }
 
@@ -134,50 +63,88 @@ function parseLists(value: unknown): Record<string, Item[]> {
   return Object.fromEntries(Object.entries(obj(value)).map(([k, v]) => [k, parseItems(v)]));
 }
 
-function parseFix(value: unknown): Fix | undefined {
+function parseFix(value: unknown): Wire.AddressFix | undefined {
   const f = obj(value);
   const title = str(f.title);
   if (!title) return undefined;
+  const note = str(f.note);
   return {
     title,
-    note: str(f.note),
-    steps: arr(f.steps).flatMap((s): FixStep[] => {
+    ...(note ? { note } : {}),
+    steps: arr(f.steps).flatMap((s): Wire.FixStep[] => {
       const g = obj(s);
       const label = str(g.label);
-      return label ? [{ label, detail: str(g.detail), url: str(g.url), copy: str(g.copy) }] : [];
+      if (!label) return [];
+      const step: Wire.FixStep = { label };
+      for (const key of ["detail", "url", "copy"] as const) {
+        const text = str(g[key]);
+        if (text) step[key] = text;
+      }
+      return [step];
     }),
   };
+}
+
+function parseSetup(value: unknown): Wire.PersonSetup | undefined {
+  const f = obj(value);
+  const job = str(f.job);
+  if (!job) return undefined;
+  const step = str(f.step);
+  const error = str(f.error);
+  return { job, ...(step ? { step } : {}), state: one(f.state, JOB_STATES, "running"), ...(error ? { error } : {}) };
 }
 
 function parsePerson(v: unknown): Person[] {
   const p = obj(v);
   const name = str(p.name);
   if (!name) return [];
-  const status = str(p.status) as PersonStatus;
   const address = obj(p.address);
-  const addressState = str(address.state) as AddressState;
-  const setup = obj(p.setup);
+  const setup = parseSetup(p.setup);
+  const fix = parseFix(p.fix);
+  const account = str(p.account);
   return [
     {
       name,
-      display: str(p.display_name) ?? name,
-      status: STATUSES.includes(status) ? status : "offline",
-      setup: str(setup.job) ? { job: str(setup.job)!, step: str(setup.step), state: str(setup.state) ?? "running", error: str(setup.error) } : undefined,
+      display_name: str(p.display_name) ?? name,
+      status: one(p.status, STATUSES, "offline"),
+      ...(setup ? { setup } : {}),
       outdated: bool(p.outdated) ?? false,
       master: bool(p.master) ?? false,
-      masterOffConfirm: str(p.master_off_confirm) ?? "Their Master stops until you turn it on again.",
-      address: { state: ADDRESS.includes(addressState) ? addressState : "offline", url: str(address.url) ?? "" },
-      fix: parseFix(p.fix),
-      account: str(p.account),
+      master_off_confirm: str(p.master_off_confirm) ?? "Their Master stops until you turn it on again.",
+      address: { state: one(address.state, ADDRESS, "offline"), url: str(address.url) ?? "" },
+      ...(fix ? { fix } : {}),
+      ...(account ? { account } : {}),
       line: str(p.line) ?? "",
-      projects: arr(p.projects).flatMap((x): PersonProject[] => {
+      projects: arr(p.projects).flatMap((x): Wire.PersonProject[] => {
         const g = obj(x);
         const n = str(g.name);
-        if (!n) return [];
-        return [{ name: n, mine: str(g.owner) === "me", sharedWithMe: bool(g.shared_with_me) ?? false, share: str(g.share), state: str(g.state) ?? "absent" }];
+        const owner = str(g.owner);
+        if (!n || !owner) return [];
+        const share = str(g.share);
+        return [{ name: n, owner, ...(bool(g.shared_with_me) ? { shared_with_me: true } : {}), ...(share ? { share } : {}), state: one(g.state, CONTAINER, "absent") }];
       }),
-      projectSharing: parseLists(p.project_sharing),
+      project_sharing: parseLists(p.project_sharing),
       sharing: parseItems(p.sharing),
+    },
+  ];
+}
+
+function parseMyProject(x: unknown): MyProject[] {
+  const g = obj(x);
+  const name = str(g.name);
+  if (!name) return [];
+  const folder = str(g.folder);
+  return [
+    {
+      name,
+      container: bool(g.container) ?? false,
+      ...(str(g.state) ? { state: one(g.state, CONTAINER, "absent") } : {}),
+      ...(folder ? { folder } : {}),
+      shared_with: arr(g.shared_with).flatMap((s): Wire.SharedWith[] => {
+        const h = obj(s);
+        const person = str(h.person);
+        return person ? [{ person, display_name: str(h.display_name) ?? person, share: str(h.share) ?? "" }] : [];
+      }),
     },
   ];
 }
@@ -187,46 +154,20 @@ export function parseOverview(value: unknown): Overview | undefined {
   const me = obj(f.me);
   const name = str(me.name);
   if (!name) return undefined;
-  const everyoneField = obj(f.everyone);
+  const everyone = obj(f.everyone);
   const available = obj(f.available);
   const admin = obj(f.admin);
+  const adminName = str(admin.name);
   return {
-    me: {
-      name,
-      display: str(me.display_name) ?? name,
-      admin: bool(me.admin) ?? false,
-      line: str(me.line) ?? "",
-      projects: arr(me.projects).flatMap((x): MyProject[] => {
-        const g = obj(x);
-        const n = str(g.name);
-        if (!n) return [];
-        return [
-          {
-            name: n,
-            container: bool(g.container) ?? false,
-            state: str(g.state),
-            folder: str(g.folder),
-            sharedWith: arr(g.shared_with).flatMap((s) => {
-              const h = obj(s);
-              const person = str(h.person);
-              return person ? [{ person, display: str(h.display_name) ?? person, share: str(h.share) ?? "" }] : [];
-            }),
-          },
-        ];
-      }),
-    },
-    everyone: f.everyone ? { sharing: parseItems(everyoneField.sharing), line: str(everyoneField.line) ?? "" } : undefined,
+    me: { name, display_name: str(me.display_name) ?? name, admin: bool(me.admin) ?? false, line: str(me.line) ?? "", projects: arr(me.projects).flatMap(parseMyProject) },
+    ...(f.everyone ? { everyone: { sharing: parseItems(everyone.sharing), line: str(everyone.line) ?? "" } } : {}),
     people: arr(f.people).flatMap(parsePerson),
     projects: parseLists(f.projects),
-    available: {
-      claude: bool(available.claude) ?? false,
-      git: bool(available.git) ?? false,
-      voice: bool(available.voice) ?? false,
-      skills: bool(available.skills) ?? false,
-      passwords: bool(available.passwords) ?? false,
-    },
+    ...(f.available
+      ? { available: { claude: bool(available.claude) ?? false, git: bool(available.git) ?? false, voice: bool(available.voice) ?? false, skills: bool(available.skills) ?? false, passwords: bool(available.passwords) ?? false } }
+      : {}),
     jobs: parseJobs({ jobs: f.jobs }),
-    admin: str(admin.name) ? { name: str(admin.name)!, display: str(admin.display_name) ?? str(admin.name)!, sharing: parseItems(admin.sharing), projectSharing: parseLists(admin.project_sharing) } : undefined,
+    ...(adminName ? { admin: { name: adminName, display_name: str(admin.display_name) ?? adminName, sharing: parseItems(admin.sharing), project_sharing: parseLists(admin.project_sharing) } } : {}),
   };
 }
 
@@ -234,33 +175,15 @@ export function parseOverview(value: unknown): Overview | undefined {
 
 export type PickerKind = "skill" | "mcp" | "pass";
 
-export interface SourceEntry {
-  what: string;
-  title: string;
-  detail: string;
-  /** `ok`, `refused` (with `reason`), `failed`, `own`, `locked`. */
-  state: string;
-  reason?: string;
-  on: boolean;
-  sources: Source[];
-}
-
+/** `sharing sources`' items, or `sharing search`'s (which are all `ok`). */
 export function parseSources(value: unknown): SourceEntry[] {
   return arr(obj(value).items).flatMap((v): SourceEntry[] => {
     const f = obj(v);
     const what = str(f.what);
     if (!what) return [];
-    return [
-      {
-        what,
-        title: str(f.title) ?? what,
-        detail: str(f.detail) ?? "",
-        state: str(f.state) ?? "ok",
-        reason: str(f.reason),
-        on: bool(f.on) ?? false,
-        sources: strs(f.sources).filter((s): s is Source => SOURCES.includes(s as Source)),
-      },
-    ];
+    const detail = str(f.detail);
+    const reason = str(f.reason);
+    return [{ what, title: str(f.title) ?? what, ...(detail ? { detail } : {}), state: one(f.state, SOURCE_STATES, "ok"), ...(reason ? { reason } : {}), on: bool(f.on) ?? false, sources: sources(f.sources) }];
   });
 }
 
@@ -273,31 +196,4 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 /** Items a picker covers; passwords are whole vaults and single items. */
 export function ofKind(items: Item[], kind: PickerKind): Item[] {
   return items.filter((i) => (kind === "pass" ? i.kind === "vault" || i.kind === "item" : i.kind === kind));
-}
-
-/** Where a dimmed item comes from: "From Everyone", "From Ana". */
-export function fromWords(item: Item, owner?: string): string {
-  const widest = item.sources[0];
-  if (widest === "everyone") return "From Everyone";
-  if (widest === "person") return `From ${owner ?? "their list"}`;
-  return "On this project";
-}
-
-// MARK: Connect
-
-export interface Connect {
-  url: string;
-  code: string;
-  qr: string;
-  expiresMs: number;
-  invite: string;
-  fallbackUrl?: string;
-}
-
-export function parseConnect(value: unknown): Connect | undefined {
-  const f = obj(value);
-  const code = str(f.code);
-  const url = str(f.url);
-  if (!code || !url) return undefined;
-  return { url, code, qr: str(f.qr) ?? url, expiresMs: Number(f.expires_ms) || 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, fallbackUrl: str(f.fallback_url) };
 }

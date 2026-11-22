@@ -12,7 +12,7 @@ describe("people overview", () => {
   it("reads me, Everyone, and every person with their state", () => {
     expect(o.me).toMatchObject({ name: "georgi", admin: true, line: "3 projects · 1 shared with Ana" });
     expect(o.me.projects.map((p) => [p.name, p.container])).toEqual([["vendetta", true], ["xdealer", true], ["dotfiles", false]]);
-    expect(o.me.projects[0].sharedWith).toEqual([{ person: "ana", display: "Ana", share: "s-vendetta-ana" }]);
+    expect(o.me.projects[0].shared_with).toEqual([{ person: "ana", display_name: "Ana", share: "s-vendetta-ana" }]);
     expect(o.me.projects[2].folder).toBe("~/projects/dotfiles");
     expect(o.everyone?.line).toBe("writing-plans");
     expect(o.people.map((p) => [p.name, p.status, p.address.state, p.outdated])).toEqual([
@@ -29,7 +29,7 @@ describe("people overview", () => {
   it("reads a person's projects both ways, their lists, and Boris's fix steps", () => {
     const [ana, boris] = o.people;
     expect(ana.account).toBe("GitHub ana-k");
-    expect(ana.projects.map((p) => [p.name, p.mine, p.sharedWithMe, p.share])).toEqual([
+    expect(ana.projects.map((p) => [p.name, p.owner === "me", !!p.shared_with_me, p.share])).toEqual([
       ["pinebox", false, true, "r-ana-pinebox"],
       ["groceries", false, false, undefined],
       ["vendetta", true, false, "s-vendetta-ana"],
@@ -37,7 +37,7 @@ describe("people overview", () => {
     const plans = ana.sharing.find((i) => i.what === "skill:writing-plans")!;
     expect(plans).toMatchObject({ kind: "skill", sources: ["everyone"], here: false, state: "ok" });
     expect(ofKind(ana.sharing, "pass").map((i) => i.title)).toEqual(["Team", "GitHub PAT"]);
-    expect(ana.projectSharing.pinebox.filter((i) => i.here).map((i) => i.what)).toEqual(["mcp:gateway"]);
+    expect(ana.project_sharing.pinebox.filter((i) => i.here).map((i) => i.what)).toEqual(["mcp:gateway"]);
     expect(boris.fix?.steps.map((s) => s.label)).toEqual(["Define the service in Tailscale", "Approve this computer as its host", "Or approve every name at once"]);
     expect(boris.fix?.steps[2].copy).toContain("svc:vendetta-boris");
     expect(boris.account).toBeUndefined();
@@ -47,7 +47,7 @@ describe("people overview", () => {
     const view = parseOverview(fixture.person_view)!;
     expect(view.me.admin).toBe(false);
     expect(view.everyone).toBeUndefined();
-    expect(view.admin?.display).toBe("Georgi");
+    expect(view.admin?.display_name).toBe("Georgi");
     expect(view.admin?.sharing.every((i) => !i.here)).toBe(true);
   });
 
@@ -55,8 +55,8 @@ describe("people overview", () => {
     const skills = parseSources({ items: fixture.sources["person:ana"].skill });
     expect(skills.find((s) => s.what === "skill:systematic-debugging")).toMatchObject({ state: "own", detail: "Ana has one of the same name; it wins" });
     expect(skills.find((s) => s.what === "skill:proton-pass")?.state).toBe("refused");
-    expect(parseConnect(fixture.connect.boris)).toMatchObject({ code: "2MX-K7Q", fallbackUrl: "https://host.example.ts.net:8745/" });
-    expect(parseConnect(fixture.connect.ana)?.fallbackUrl).toBeUndefined();
+    expect(parseConnect(fixture.connect.boris)).toMatchObject({ code: "2MX-K7Q", fallback_url: "https://host.example.ts.net:8745/" });
+    expect(parseConnect(fixture.connect.ana)?.fallback_url).toBeUndefined();
   });
 
   it("names targets as the store does", () => {

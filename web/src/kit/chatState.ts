@@ -752,7 +752,7 @@ const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_re
 export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
   const was = new Map((before ?? []).map((j) => [j.id, j.state]));
   const ended = (after ?? []).filter((j) => PROJECT_JOBS.has(j.kind) && was.get(j.id) !== j.state);
-  return [...new Set(ended.map((j) => j.instance ?? ""))].map((i) => i || undefined);
+  return [...new Set(ended.map((j) => j.person ?? ""))].map((i) => i || undefined);
 }
 
 /**
@@ -776,7 +776,7 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   }
   // The Master's own row stands for the project it runs in.
   for (const project of containers.filter((c) => c.name !== state.masterProject)) {
-    const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);
+    const job = state.jobs?.find((j) => j.kind === "project_create" && !j.person && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.
     const status: ProjectStatus =

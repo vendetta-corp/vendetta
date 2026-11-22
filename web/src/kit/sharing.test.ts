@@ -140,7 +140,7 @@ describe("events", () => {
     let state = chat.emptyState();
     [state] = chat.apply(state, { type: "jobs", seq: 1, jobs: [{ id: "j1", kind: "people_add", person: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 }] as never });
     const [job] = state.jobs!;
-    expect(job.instance).toBeUndefined();
+    expect(job.person).toBeUndefined();
     expect(job.step).toBeUndefined();
     expect(job.step_label).toBe("Starting");
     expect(jobSteps(job).map((s) => s.state)).toEqual(["waiting", "waiting"]);
@@ -234,10 +234,11 @@ describe("parsers", () => {
     expect(machineName(folderName("~/projects/MyApp/"))).toBe("myapp");
   });
 
-  test("an added person's job carries their first pairing code", () => {
-    const [job] = parseJobs({ jobs: [{ id: "j1", kind: "people_add", target: "mira", steps: ["ready"], step: "ready", state: "done", started_ms: 1, pairing: { code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 } }] });
-    expect(job.pairing).toEqual({ code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9 });
-    expect(parseJobs({ jobs: [{ id: "j2", kind: "people_add", target: "ana", steps: [], state: "done", started_ms: 1 }] })[0].pairing).toBeUndefined();
+  test("an added person's job carries their first connect card", () => {
+    const connect = { url: "https://w/", code: "ABCD", qr: "https://w/#pair=ABCD", expires_ms: 9, invite: "Open https://w/ and enter ABCD." };
+    const [job] = parseJobs({ jobs: [{ id: "j1", kind: "people_add", target: "mira", steps: ["ready"], step: "ready", state: "done", started_ms: 1, connect }] });
+    expect(job.connect).toEqual(connect);
+    expect(parseJobs({ jobs: [{ id: "j2", kind: "people_add", target: "ana", steps: [], state: "done", started_ms: 1 }] })[0].connect).toBeUndefined();
   });
 
   // The worker's own cases (crates/protocol), which the iOS kit runs too.
