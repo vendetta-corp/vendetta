@@ -784,7 +784,9 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
   }
   // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.
-  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== state.masterProject);
+  // A group any chat is in, the Master's too, is no such project.
+  const held = new Set(Object.values(state.topics).map((t) => t.group));
+  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== state.masterProject && !held.has(g.id));
   for (const group of own.sort((a, b) => a.name.localeCompare(b.name))) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   return extra.length ? { ...tree, sections: [...tree.sections, ...extra] } : tree;
 }

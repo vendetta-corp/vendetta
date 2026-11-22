@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { projectSummaries } from "./projects";
 import type { HistoryEntry } from "./support";
-import { emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
+import { type ChatState, emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
 import type * as Wire from "./wire";
 
 const container = (name: string, state: Wire.ContainerState = "running"): Wire.ContainerProject => ({ name, state, repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 0 });
@@ -59,6 +59,9 @@ describe("a project whose chats are all gone", () => {
     const home = withProjects(tree(state), state, []);
     expect(home.sections.map((s) => [s.id, s.title, s.topics.length])).toEqual([["g-cal", "shkolo-calendar", 0]]);
     expect(home.sections[0].group).toEqual(groups["g-cal"]);
+    // The Master's group holds its chat even where the Master's project is not known.
+    const unnamed = { ...state, masterProject: undefined, topics: { tm: { id: "tm", title: "Master", state: "idle", group: "g-master", master: true } as unknown as ChatState["topics"][string] } };
+    expect(withProjects(tree(unnamed), unnamed, []).sections.map((s) => s.id)).toEqual(["g-cal"]);
   });
 
   it("opens to its history and starts agents there", () => {
