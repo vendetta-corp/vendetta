@@ -210,6 +210,15 @@ test("vendetta://page links in a reply open that plugin page", async ({ page }) 
   await expect(page.getByRole("main", { name: "Keep the HUD card on screen after a resize" })).toBeVisible();
 });
 
+test("a vendetta:// link quoted as code still opens, drawn as code", async ({ page }) => {
+  await open(page, "#/topic/t1");
+  await fetch(`${MOCK}/say?topic=t1&text=${encodeURIComponent("I opened a change (at `vendetta://page/diff/change-c91be`).")}`);
+  const link = page.getByRole("main").getByRole("link", { name: "vendetta://page/diff/change-c91be" });
+  await expect(link.locator("code")).toHaveCount(1);
+  await link.click();
+  await expect(page).toHaveURL(/#\/p\/diff\/change-c91be$/);
+});
+
 test("jump mode gives the Changes nav entry a letter that opens it", async ({ page }) => {
   await open(page, "#/topic/t4");
   await page.keyboard.press("Alt+g");
