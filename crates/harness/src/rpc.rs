@@ -269,15 +269,19 @@ fn connection(stream: UnixStream, harness: &dyn Harness) -> Result<()> {
             write_line(&mut writer, &serde_json::json!({ "error": error }))?;
             return Ok(());
         }
-        let answer = match handle(harness, &line) {
-            Ok(value) => serde_json::json!({ "ok": value }),
-            Err(error) => serde_json::json!({ "error": format!("{error:#}") }),
-        };
-        write_line(&mut writer, &answer)?;
+        match handle(harness, &line) {
+            Ok(text) => writer.write_all(&text)?,
+            Err(error) => write_line(
+                &mut writer,
+                &serde_json::json!({ "error": format!("{error:#}") }),
+            )?,
+        }
     }
 }
 
-fn handle(harness: &dyn Harness, line: &[u8]) -> Result<Value> {
+/// The answer's line, `{"ok":…}` and its newline, serialized once: an answer
+/// runs to a hundred megabytes of images.
+fn handle(harness: &dyn Harness, line: &[u8]) -> Result<Vec<u8>> {
     let request: Request =
         serde_json::from_slice(line).map_err(|error| anyhow!("invalid: {error}"))?;
     let limits = request.limits();
@@ -293,13 +297,16 @@ fn handle(harness: &dyn Harness, line: &[u8]) -> Result<Value> {
     let method = request.method();
     let value = answer(harness, request)?;
     drop(call);
-    let size = serde_json::to_vec(&value)?.len();
+    let mut text = serde_json::to_vec(&serde_json::json!({ "ok": value }))?;
+    // The answer's own size, without the `{"ok":…}` around it.
+    let size = text.len() - r#"{"ok":}"#.len();
     ensure!(
         size <= limits.answer,
         "invalid: {method}'s answer of {size} bytes exceeds {}",
         limits.answer
     );
-    Ok(value)
+    text.push(b'\n');
+    Ok(text)
 }
 
 fn write_line(writer: &mut UnixStream, value: &Value) -> Result<()> {
@@ -444,9 +451,9 @@ fn read_answer(
             .checked_duration_since(Instant::now())
             .filter(|left| !left.is_zero())
             .ok_or("did not answer in time")?;
-        stream
-            .set_read_timeout(Some(left))
-            .map_err(|_| "ended before answering")?;
+        // macOS refuses a timeout once the peer has closed (EINVAL); what it wrote is
+        // still there to read, and a read of a closed peer never blocks.
+        let _ = stream.set_read_timeout(Some(left));
         let read = match stream.read(&mut chunk) {
             Ok(0) => return Err("ended before answering"),
             Ok(read) => read,
