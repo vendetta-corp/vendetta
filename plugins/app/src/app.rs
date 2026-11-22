@@ -202,6 +202,9 @@ pub(crate) struct State {
     /// Each bound chat by its conversation's reference hash, as the router
     /// last reported them. Never persisted.
     chats: HashMap<String, String>,
+    /// Each bound chat's conversation hash, by chat: the reverse of `chats`
+    /// without shared keys. Never persisted.
+    conversations: HashMap<String, String>,
     /// What this process knows of each new agent's start, by chat.
     starts: HashMap<String, Run>,
     /// The chats whose agent is muted, as the router last reported them.
@@ -340,6 +343,7 @@ impl Hub {
                 pins_checked: None,
                 teams: HashMap::new(),
                 chats: HashMap::new(),
+                conversations: HashMap::new(),
                 starts: HashMap::new(),
                 muted: HashSet::new(),
                 kept: HashSet::new(),
