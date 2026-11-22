@@ -657,6 +657,12 @@ paths = ["src/people/peers/**", "src/people/remote.rs"]
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/secrets_people.py"
+paths = ["src/people/secrets/**", "src/people/peers/serve.rs", "src/people/shared_services.rs", "src/people/sharing/**", "src/secrets/mod.rs", "src/secrets/policy.rs", "tests/secrets_people.py"]
+before = ["itest"]
+note = "Passwords the admin shares with people, with the stand-in password manager: the admin's link methods, its audit, and a person's worker using the admin's provider."
+
+[[test]]
 run = "python3 tests/people_cli.py"
 paths = ["src/people/members/**", "src/people/person.rs", "src/plugins/tailnet.rs", "src/people/sharing/store.rs", "tests/people_cli.py"]
 before = ["debug"]
