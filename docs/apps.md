@@ -84,12 +84,16 @@ On the iPhone, the headset beside Chats and History opens command mode as a call
 the app; End, saying "end", or a swipe down closes it back to where you were. It shows the
 Master's last reply large, up to three agents it named (state and title; more as "and N
 more"), the line's state, and Mute, Repeat, and End. A question or approval takes the
-screen with its two big answers, or a question's one-press answers; Back to call sets it
-aside until the next one. "Allow" and "deny" work as on the web, with the read-back and
-3 seconds to say "cancel", counted only while you are not speaking. Tap an agent to open
-its chat as a sheet, with its message box; the Master is told you are looking at it.
-The words are recognised by the iPhone's on-device speech recognition, else transcribed
-by Vendetta. A Live Activity shows the line's state and the Master's last line with Mute,
+screen with its two big answers, or a question's one-press answers; Open shows its chat,
+and Back to call sets it aside until the next one. "Allow" and "deny" work as on the web,
+with the read-back and 3 seconds to say "cancel", counted only while you are not
+speaking. Tap an agent to open its chat as a sheet, with its message box; the Master is
+told you are looking at it. The words are recognised by the iPhone's on-device speech
+recognition, else transcribed by Vendetta; while muted it listens only for "unmute".
+Speaking over a reply or a read-back stops it and takes your turn, with the iPhone's echo
+cancellation keeping its own voice out; Settings → Talk Over Replies turns that off (or,
+on, gives voice mode the same). A quiet tick plays every few seconds while the Master
+thinks, until it speaks or you press Stop. A Live Activity shows the line's state and the Master's last line with Mute,
 Repeat, and End, so it works from the lock screen while the iPhone listens on in the
 background; swiping it away in the background ends command mode.
 
