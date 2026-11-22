@@ -16,7 +16,8 @@ folder is gone (tests/fixtures/reaper.py).
 `--changed` counts committed, staged, unstaged, and untracked changes. A map entry with
 `impact = true` (the web e2e) runs only the specs whose recorded coverage the change touches
 (web/scripts/impact.ts, from web/e2e/impact.jsonl), or none, or all of them when the map cannot
-tell; `--all` runs all. A test with no
+tell; `impact = "isim"` (the iOS app's VendettaTests) likewise runs only the tests that ran what
+changed (ios/scripts/isim-impact.py), or the build alone; `--all` runs all. A test with no
 paths in the map is run by hand and never selected. `--run` runs the `before` commands one
 by one and each test as soon as its own are built, several at once (`--jobs`, default
 VENDETTA_INTEGRATION_SLOTS or 6; tests/slot caps how many run across checkouts and runs a map
@@ -195,6 +196,25 @@ def narrow(entry, base, paths, others):
     return {**entry, 'run': entry['run'].replace('E2E_IMPACT=1 bun run e2e', f'E2E_IMPACT=1 E2E_SHARDS={shards} bun run e2e {" ".join(specs)}'),
             'impact': f'{len(specs)} of the specs ({chosen["tests"]} tests, about {minutes:.1f} min of test time): '
                       + '; '.join(f'{spec[4:-8]} ({chosen["why"][spec][0]})' for spec in specs[:4]) + (' …' if len(specs) > 4 else '')}
+
+
+def narrow_isim(entry, base, paths):
+    """The isim VendettaTests entry cut to the tests that ran what changed (ios/scripts/isim-impact.py),
+    or to the build alone when none did. Its runs record what each test ran."""
+    argv = [sys.executable, 'ios/scripts/isim-impact.py', 'select', base, *(['--', *paths] if paths else [])]
+    done = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
+    if done.returncode:
+        sys.stderr.write(done.stderr)
+        return {**entry, 'impact': f'the impact selection failed ({done.stderr.strip().splitlines()[-1:] or "?"}): every test'}
+    chosen = json.loads(done.stdout)
+    if chosen['full']:
+        return {**entry, 'impact': f'every test: {chosen["full"]}'}
+    if not chosen['tests']:
+        return {**entry, 'run': entry['run'].replace(' --isim', ''), 'impact': 'the build alone: no test ran what changed'}
+    tests = chosen['tests']
+    return {**entry, 'run': entry['run'] + ' ' + ' '.join(f'VendettaTests/{test}' for test in tests),
+            'impact': f'{len(tests)} of the tests (about {chosen["seconds"]:.0f} s of test time): '
+                      + '; '.join(f'{test.split("/")[-1]} ({chosen["why"][test][0]})' for test in tests[:3]) + (' …' if len(tests) > 3 else '')}
 
 
 def first_line(entry):
@@ -386,7 +406,9 @@ def main():
         base = git('merge-base', args.changed, 'HEAD')[0] if args.changed else 'HEAD'
         narrowed = []
         for entry, why in selected:
-            if entry.get('impact'):
+            if entry.get('impact') == 'isim':
+                entry = narrow_isim(entry, base, [] if args.changed else list(args.paths))
+            elif entry.get('impact'):
                 entry = narrow(entry, base, [] if args.changed else list(args.paths),
                                [other for other, _ in selected if other is not entry])
                 if entry is None:

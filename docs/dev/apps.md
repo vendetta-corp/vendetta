@@ -68,23 +68,6 @@ each first builds the kit to WebAssembly, which needs the `wasm32-unknown-unknow
 when on `PATH` or in `WASM_OPT`). The end-to-end tests drive the dev server against the mock
 endpoint with system Chrome. `E2E_THROTTLE=6` slows each page's CPU six times, as a loaded
 machine does, to bring out timing flakes.
-iOS changes run `ios/scripts/kit-test.sh` on Linux, which builds the kit's Linux library and runs
-VendettaKit's `swift test` with the swift.org toolchain in `~/.local/share/swift-toolchains`
-(or `IOS_SWIFT`, or `swift` on `PATH`); on a Mac, `ios/scripts/kit.sh apple` first. CI runs the app's tests and builds an unsigned IPA.
-
-App changes (`ios/App`, `ios/Share`, `ios/Widgets`, the kit, the project) also run `ios/scripts/linux-check.sh`, which builds
-the unmodified VendettaKit, app, share and widget extensions, and VendettaTests for arm64-apple-ios against Apple's SDK and
-links the app, the extensions, and the test bundle; `--isim` then runs VendettaTests in isim
-(`scripts/isim-tests.py`): built once, then one test per process under `systemd-run --user --scope
--p MemoryMax=8G`, since isim keeps each AppModel's memory until its process ends; `--isim
-VendettaTests/Class/testName` runs only that. It needs, on this machine:
-- `~/.local/share/vendetta-ios/xcode/current`: the iPhoneOS SDK, the iPhoneOS platform's XCTest,
-  and Xcode's `usr/lib/swift` and `usr/lib/clang`, as the Mac runner's Xcode has them
-  (`XCODE_PIECES` names another). Never commit them.
-- The swift.org Linux toolchain of the Swift that Xcode ships (`IOS_SWIFT`; Xcode 27.2 is Swift
-  6.4.2), LLVM 23's `ld64.lld` (`IOS_LD`), and rustup's `aarch64-apple-ios`.
-- For `--isim`: isim and `~/.local/share/vendetta-ios/tools` (`isim_shim.py`, `isim_kit.sh`).
-
-The script differs from Xcode in two ways: iOS 27's `@State` macro has only a macOS plugin, so it
-compiles against a copy of SwiftUICore without that macro (State the property wrapper), and asset
-catalogs, Info.plist, signing, and the UI tests are not built.
+iOS changes run `ios/scripts/kit-test.sh`, and app changes `ios/scripts/linux-check.sh` and its
+`--isim` VendettaTests: what they build, what they need, and how tests are chosen are in
+[iOS checks](apps-ios-checks.md).
