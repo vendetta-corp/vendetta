@@ -186,7 +186,7 @@ final class SharingTests: XCTestCase {
 
     func job(_ step: String, _ state: String, error: JSON = nil) -> JSON {
         [
-            "id": "j1", "kind": "project_create", "instance": "georgi", "target": "groceries", "step": .string(step),
+            "id": "j1", "kind": "project_create", "person": "georgi", "target": "groceries", "step": .string(step),
             "steps": ["config", "image", "create", "ready"],
             "labels": ["Write the configuration", "Build the image", "Create the machine", "Ready"],
             "state": .string(state), "error": error,
@@ -206,27 +206,27 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(done.progress.map(\.status), [.done, .done, .done, .done])
     }
 
-    /// As the worker gives an `instance_add` just started on the admin's own machine.
+    /// As the worker gives an `people_add` just started on the admin's own machine.
     func testAJobWithNoInstanceOrStepIsStartingWithEveryStepWaiting() throws {
         var state = ChatState()
         let events = state.apply([
             "type": "jobs", "seq": 1,
             "jobs": [
                 [
-                    "id": "j1", "kind": "instance_add", "instance": nil, "target": "mira", "step": nil,
+                    "id": "j1", "kind": "people_add", "person": nil, "target": "mira", "step": nil,
                     "steps": ["record", "units"], "state": "running", "started_ms": 10,
                 ],
                 // As the plugin sends it: both left out.
-                ["id": "j2", "kind": "instance_add", "target": "ana", "steps": ["record"], "state": "running", "started_ms": 5],
+                ["id": "j2", "kind": "people_add", "target": "ana", "steps": ["record"], "state": "running", "started_ms": 5],
             ],
         ])
         guard case .jobs(let jobs) = events.first else { return XCTFail("no jobs event: \(events)") }
         XCTAssertEqual(jobs.all.map(\.id), ["j1", "j2"])
         let job = try XCTUnwrap(jobs["j1"])
-        XCTAssertNil(job.instance)
+        XCTAssertNil(job.person)
         XCTAssertNil(job.step)
         XCTAssertEqual(job.progress.map(\.status), [.waiting, .waiting])
-        XCTAssertEqual(jobs.latest(.instanceAdd, target: "mira")?.id, "j1")
+        XCTAssertEqual(jobs.latest(.peopleAdd, target: "mira")?.id, "j1")
     }
 
     func testJobsAreAskedForAndTheirListSettlesTheRequest() {
@@ -259,50 +259,20 @@ final class SharingTests: XCTestCase {
         var titled = job("image", "running")
         if case .object(var object) = titled {
             object["id"] = "j2"
-            object["kind"] = "instance_update"
+            object["kind"] = "people_update"
             object["target"] = "ana"
             object["title"] = "Turning Claude on for Ana"
             titled = .object(object)
         }
         let jobs = Jobs(json: ["jobs": [titled, job("ready", "done")]])
-        let switched = try XCTUnwrap(jobs.all.first { $0.kind == .instanceUpdate })
+        let switched = try XCTUnwrap(jobs.all.first { $0.kind == .peopleUpdate })
         XCTAssertEqual(jobs.title(switched), "Turning Claude on for Ana")
         XCTAssertEqual(switched.kindTitle, "Updating ana")
         let plain = try XCTUnwrap(jobs.all.first { $0.kind == .projectCreate })
         XCTAssertEqual(jobs.title(plain), "Creating groceries")
     }
 
-    // MARK: People and instances
-
-    func testInstancesSayWhetherTheyAreUpAndCurrent() throws {
-        let value: JSON = [
-            "instances": [
-                [
-                    "name": "ana", "display_name": "Ana", "port": 8744, "web_url": "https://desk:8744",
-                    "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
-                    "projects": [["name": "garden", "machine": ["name": "garden", "state": "stopped"]], ["name": "notes"]],
-                ],
-                [
-                    "name": "ben", "display_name": "Ben", "port": 8745, "web_url": "https://desk:8745",
-                    "state": "incomplete: service", "worker_running": false, "endpoint_up": false, "current": false,
-                    "link": "unreachable", "projects": [],
-                    "address": [
-                        "state": "waiting", "service": "svc:vendetta-ben", "web_url": "https://desk:8745/",
-                        "port_web_url": "https://desk:8745/", "service_web_url": nil,
-                        "note": "vendetta-ben.t.ts.net is waiting for approval.", "policy": "P",
-                    ],
-                ],
-            ]
-        ]
-        let instances = WireInstance.list(value)
-        XCTAssertNil(instances[0].address)
-        XCTAssertEqual(instances[1].address?.shown, "Waiting for approval. vendetta-ben.t.ts.net is waiting for approval.")
-        XCTAssertEqual(instances[1].address?.service, "svc:vendetta-ben")
-        XCTAssertEqual(instances[1].address?.policy, "P")
-        XCTAssertEqual(instances.map(\.status), ["Up · Current", "Worker down · Update available · incomplete: service"])
-        XCTAssertEqual(instances[0].projects[0].machine?.state, .stopped)
-        XCTAssertNil(instances[0].projects[1].machine)
-    }
+    // MARK: People
 
     func testNamesAreCheckedAsTheWorkerChecksThem() {
         XCTAssertNil(displayNameProblem("Ana María"))
@@ -310,10 +280,10 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(displayNameProblem(String(repeating: "a", count: 41)), "At most 40 characters.")
         XCTAssertEqual(displayNameProblem("Ana \"the\" Great"), "No quotes or line breaks.")
         XCTAssertEqual(displayNameProblem("Ana\nB"), "No quotes or line breaks.")
-        XCTAssertNil(instanceNameProblem("ana-2"))
-        XCTAssertEqual(instanceNameProblem("Ana"), "Start with a lowercase letter.")
-        XCTAssertEqual(instanceNameProblem("ana b"), "Lowercase letters, digits, dashes, and underscores.")
-        XCTAssertEqual(instanceNameProblem(""), "Give a name.")
+        XCTAssertNil(personNameProblem("ana-2"))
+        XCTAssertEqual(personNameProblem("Ana"), "Start with a lowercase letter.")
+        XCTAssertEqual(personNameProblem("ana b"), "Lowercase letters, digits, dashes, and underscores.")
+        XCTAssertEqual(personNameProblem(""), "Give a name.")
     }
 
     /// A container project's plan lists its conversations, a running one as
@@ -385,25 +355,57 @@ final class SharingTests: XCTestCase {
             ["type": "people", "action": "add", "args": ["name": "ana", "display_name": "Ana"]])
         XCTAssertEqual(SharingRequest.update(name: nil).fields, ["type": "people", "action": "update"])
         XCTAssertEqual(
-            SharingRequest.createProject(instance: "ana", from: .existing("~/projects/notes"), makeGit: true).fields,
+            SharingRequest.createProject(person: "ana", from: .existing("~/projects/notes"), makeGit: true).fields,
             [
                 "type": "projects", "action": "create",
-                "args": ["instance": "ana", "from": ["existing": "~/projects/notes"], "make_git": true],
+                "args": ["person": "ana", "from": ["existing": "~/projects/notes"], "make_git": true],
             ])
         XCTAssertEqual(
-            SharingRequest.createProject(instance: nil, from: .new("pantry"), makeGit: false).fields,
+            SharingRequest.createProject(person: nil, from: .new("pantry"), makeGit: false).fields,
             ["type": "projects", "action": "create", "args": ["from": ["new": "pantry"]]])
         XCTAssertEqual(
-            SharingRequest.machine("start", instance: nil, name: "garden").fields,
+            SharingRequest.machine("start", person: nil, name: "garden").fields,
             ["type": "projects", "action": "start", "args": ["name": "garden"]])
         XCTAssertEqual(
-            SharingRequest.removeProject(instance: nil, plan: "p").fields,
+            SharingRequest.removeProject(person: nil, plan: "p").fields,
             ["type": "projects", "action": "remove", "args": ["plan": "p"]])
         XCTAssertEqual(
             SharingRequest.share(project: "groceries", person: "ben").fields,
             ["type": "shares", "action": "share", "args": ["project": "groceries", "person": "ben"]])
         XCTAssertEqual(SharingRequest.unshare(id: "s1").fields, ["type": "shares", "action": "unshare", "args": ["id": "s1"]])
         XCTAssertEqual(SharingRequest.leave(id: "s2").fields, ["type": "shares", "action": "leave", "args": ["id": "s2"]])
+    }
+
+    /// docs/dev/plans/sharing.md, On the app wire.
+    func testPeopleAndSharingRequestsCarryTheContractsFields() {
+        XCTAssertEqual(SharingRequest.overview.fields, ["type": "people", "action": "overview"])
+        XCTAssertEqual(SharingRequest.connect(name: "ana").fields, ["type": "people", "action": "connect", "args": ["name": "ana"]])
+        XCTAssertEqual(
+            SharingRequest.master(name: "ana", on: false).fields, ["type": "people", "action": "master", "args": ["name": "ana", "on": false]])
+        XCTAssertEqual(
+            SharingRequest.sharingSet(to: "project:ana/pinebox", what: "mcp:gateway", on: true).fields,
+            ["type": "sharing", "action": "set", "args": ["to": "project:ana/pinebox", "what": "mcp:gateway", "on": true]])
+        XCTAssertEqual(
+            SharingRequest.sharingSources(kind: "vault", to: "everyone").fields,
+            ["type": "sharing", "action": "sources", "args": ["kind": "vault", "to": "everyone"]])
+        XCTAssertEqual(
+            SharingRequest.sharingSearch(query: "npm", to: "person:ana").fields,
+            ["type": "sharing", "action": "search", "args": ["query": "npm", "to": "person:ana"]])
+        XCTAssertTrue(RequestRetry.isRead(SharingRequest.overview.fields))
+        XCTAssertTrue(RequestRetry.isRead(SharingRequest.sharingSources(kind: "skill", to: "everyone").fields))
+        XCTAssertFalse(RequestRetry.isRead(SharingRequest.sharingSet(to: "everyone", what: "git", on: true).fields))
+    }
+
+    /// The app plugin pushes `people_overview` whole and answers `sharing` with `sharing_result`.
+    func testTheOverviewIsPushedWholeAndSharingResultsSettleTheirRequest() throws {
+        var state = ChatState()
+        let pushed = state.apply(["type": "people_overview", "seq": 3, "value": ["me": ["name": "georgi"]]])
+        XCTAssertEqual(pushed, [.peopleOverview(["me": ["name": "georgi"]])])
+        XCTAssertEqual(state.apply(["type": "people_overview", "seq": 3, "value": [:]]), [], "a replayed copy brings nothing")
+        let set = state.apply(["type": "sharing_result", "request": "r1", "action": "set", "ok": true, "value": ["on": true]])
+        guard case .result(let result) = try XCTUnwrap(set.first) else { return XCTFail("no result") }
+        XCTAssertEqual(result.request, "r1")
+        XCTAssertEqual(result.value["on"], true)
     }
 
     /// The worker's own cases (crates/protocol), which the web kit runs too.
@@ -426,17 +428,12 @@ final class SharingTests: XCTestCase {
 
     /// Add Person refuses, as typed, a name or display name someone has.
     func testANewPersonsNameSomeoneHasIsRefused() {
-        let people = [WirePerson(name: "test", display_name: "Test", admin: false, me: false, state: .linked)]
-        let instances = [
-            WireInstance(
-                name: "nora", display_name: "Nora", port: 8744, web_url: "https://h:8744", state: "ready",
-                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil)
-        ]
-        for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
-            XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)
+        let taken = ["test", "Test", "nora", "Nora"]
+        for name in ["test", "TEST", "Nora", " nora ", "Test"] {
+            XCTAssertTrue(personNameTaken(name, taken: taken), name)
         }
         for free in ["", "ana", "Norah"] {
-            XCTAssertFalse(personNameTaken(free, people: people, instances: instances), free)
+            XCTAssertFalse(personNameTaken(free, taken: taken), free)
         }
         XCTAssertEqual(personNameTakenProblem, "Someone is already called that.")
     }
@@ -470,27 +467,27 @@ extension SharingTests {
     /// Recreate is asked only once the person confirmed it, its stopping included.
     func testRecreateAlwaysSaysToStopFirst() {
         XCTAssertEqual(
-            SharingRequest.recreate(instance: nil, name: "shop").fields,
+            SharingRequest.recreate(person: nil, name: "shop").fields,
             ["type": "projects", "action": "recreate", "args": ["name": "shop", "stop": true]])
         XCTAssertEqual(
-            SharingRequest.recreate(instance: "ana", name: "shop").fields["args"],
-            ["name": "shop", "stop": true, "instance": "ana"])
+            SharingRequest.recreate(person: "ana", name: "shop").fields["args"],
+            ["name": "shop", "stop": true, "person": "ana"])
     }
 }
 
 extension SharingTests {
     /// An added person's first code comes with their job; without one, a code is asked for.
-    func testAnAddedPersonsJobCarriesTheirPairing() throws {
+    func testAnAddedPersonsJobCarriesTheirConnectCard() throws {
         let added: JSON = [
-            "id": "j1", "kind": "instance_add", "target": "mira", "steps": ["ready"], "step": "ready", "state": "done",
+            "id": "j1", "kind": "people_add", "target": "mira", "steps": ["ready"], "step": "ready", "state": "done",
             "started_ms": 1,
-            "pairing": ["code": "ABCD", "qr": "https://w/#pair=ABCD", "web_url": "https://w/", "expires_ms": 9],
+            "connect": ["url": "https://w/", "code": "ABCD", "qr": "https://w/#pair=ABCD", "expires_ms": 9, "invite": "Open https://w/ and enter ABCD."],
         ]
         let job = try added.decode(WireJob.self)
-        XCTAssertEqual(job.pairing, WirePairing(code: "ABCD", qr: "https://w/#pair=ABCD", web_url: "https://w/", expires_ms: 9))
-        let plain: JSON = ["id": "j2", "kind": "instance_add", "target": "ana", "steps": [], "state": "done", "started_ms": 1]
+        XCTAssertEqual(job.connect?.code, "ABCD")
+        let plain: JSON = ["id": "j2", "kind": "people_add", "target": "ana", "steps": [], "state": "done", "started_ms": 1]
         let without = try plain.decode(WireJob.self)
-        XCTAssertNil(without.pairing)
+        XCTAssertNil(without.connect)
     }
 }
 
@@ -498,8 +495,8 @@ extension SharingTests {
     /// A recorded project with no machine is finished, not started; its home tag says so.
     func testAProjectNeverFinishedIsFinishedNotStarted() {
         XCTAssertEqual(
-            SharingRequest.finish(instance: "qa2", name: "qa2-proj").fields,
-            ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "instance": "qa2"]])
+            SharingRequest.finish(person: "qa2", name: "qa2-proj").fields,
+            ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "person": "qa2"]])
         let absent = WireContainerProject(
             name: "half", state: .absent, repo: "/home/x/projects/half", origin: .new, image_current: false, memory: "4g",
             agents: 0, unfetched: nil, shares: nil, error: nil)
@@ -522,14 +519,14 @@ extension SharingTests {
         XCTAssertEqual(plan.folder, "/p")
         XCTAssertTrue(plan.folderOptional && plan.deleteFolder)
         XCTAssertEqual(
-            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: true).fields,
+            SharingRequest.removeProjectPlan(person: nil, name: "shop", deleteFolder: true).fields,
             ["type": "projects", "action": "remove_plan", "args": ["name": "shop", "delete_folder": true]])
         XCTAssertEqual(
-            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: false).fields,
+            SharingRequest.removeProjectPlan(person: nil, name: "shop", deleteFolder: false).fields,
             ["type": "projects", "action": "remove_plan", "args": ["name": "shop"]])
         XCTAssertEqual(
-            SharingRequest.removeProject(instance: "ana", plan: "p").fields,
-            ["type": "projects", "action": "remove", "args": ["plan": "p", "instance": "ana"]])
+            SharingRequest.removeProject(person: "ana", plan: "p").fields,
+            ["type": "projects", "action": "remove", "args": ["plan": "p", "person": "ana"]])
     }
 }
 
