@@ -1,0 +1,103 @@
+---
+import Base from "../layouts/Base.astro";
+import Waitlist from "../components/Waitlist.astro";
+import { CONTACT_EMAIL, GITHUB_URL } from "../lib/site";
+---
+<Base
+  title="Pricing: Vendetta is free, and you run it"
+  description="Vendetta is open source under AGPL-3.0 and free to run yourself. A hosted version is planned, and a commercial licence is available."
+>
+  <section class="page-head">
+    <div class="col">
+      <h1 class="rise">Free, and you run it</h1>
+      <p class="lead rise" style="--i:1">The whole product is open source under AGPL-3.0. A hosted version is planned. A commercial licence is available if AGPL doesn't suit your company.</p>
+    </div>
+  </section>
+
+  <section class="plans-sec">
+    <div class="col">
+      <div class="plans">
+        <div class="plan">
+          <h2>Self-hosted</h2>
+          <p class="price">Free</p>
+          <p class="what">Every feature on this site.</p>
+          <div class="act"><a class="btn" href="/install">Install Vendetta</a></div>
+        </div>
+        <div class="plan">
+          <h2>Hosted</h2>
+          <p class="price">Not open yet</p>
+          <p class="what">The same Vendetta, run for you.</p>
+          <div class="act"><Waitlist id="pricing" /></div>
+        </div>
+        <div class="plan">
+          <h2>Commercial licence</h2>
+          <p class="price">Ask</p>
+          <p class="what">The same code without the AGPL's source-sharing condition.</p>
+          <div class="act">
+            {CONTACT_EMAIL
+              ? <a class="btn secondary" href={`mailto:${CONTACT_EMAIL}`}>Write to {CONTACT_EMAIL}</a>
+              : <a class="btn secondary" href={`${GITHUB_URL}/issues`}>Ask in a GitHub issue</a>}
+          </div>
+        </div>
+      </div>
+      <p class="providers">You pay your providers. Vendetta brings no agent of its own and never sees your billing.</p>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .plans-sec {
+    margin-top: 48px;
+  }
+  .plans {
+    border-top: 1px solid var(--color-rule);
+  }
+  .plan {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 24px;
+    align-items: center;
+    padding: 24px 0;
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .plan h2 {
+    grid-column: 1 / -1;
+    font: 500 var(--s-small) / 1.5 var(--font-body);
+    letter-spacing: 0;
+    color: var(--color-muted);
+  }
+  .price {
+    grid-column: 1;
+    font-size: var(--s-h2);
+    font-weight: 500;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+  }
+  .what {
+    grid-column: 1;
+    color: var(--color-ink-2);
+  }
+  .act {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+  }
+  .plan:has(form) .act {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    margin-top: 16px;
+  }
+  .providers {
+    margin-top: 24px;
+    color: var(--color-ink-2);
+  }
+  @media (max-width: 560px) {
+    .plan {
+      grid-template-columns: 1fr;
+    }
+    .act {
+      grid-column: 1;
+      grid-row: auto;
+      margin-top: 12px;
+    }
+  }
+</style>

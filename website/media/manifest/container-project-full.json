@@ -1,0 +1,13 @@
+{
+  "slug": "container-project-full",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/container-project-full.mp4",
+  "poster": "/media/container-project-full.jpg",
+  "width": 2160,
+  "height": 1350,
+  "seconds": 14,
+  "alt": "A container project's page: its agents run inside a machine, whose dialog shows the repository, memory, and controls to stop it, fetch branches, or recreate it",
+  "frame": "browser",
+  "phone": "container-project-web"
+}

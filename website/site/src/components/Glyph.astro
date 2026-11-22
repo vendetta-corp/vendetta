@@ -1,0 +1,12 @@
+---
+// The four state glyphs: shape as well as colour.
+interface Props { kind: "run" | "ready" | "ask" | "appr"; label?: string }
+const { kind, label } = Astro.props;
+const a11y = label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" };
+---
+<svg class:list={["glyph", kind]} viewBox="0 0 10 10" {...a11y}>
+  {kind === "run" && <circle cx="5" cy="5" r="5" />}
+  {kind === "ready" && <circle cx="5" cy="5" r="4" />}
+  {kind === "ask" && <path d="M5 0 10 5 5 10 0 5Z" />}
+  {kind === "appr" && <path d="M5 0.5 10 9.5H0Z" />}
+</svg>

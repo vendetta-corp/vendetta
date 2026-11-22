@@ -1,0 +1,17 @@
+---
+// The band that closes a page: one statement, a command to copy, one button.
+import Code from "./Code.astro";
+import { INSTALL_COMMANDS } from "../lib/site";
+interface Props { title: string; text?: string; code?: string; lang?: "sh" | "text"; file?: string }
+const { title, text, code = INSTALL_COMMANDS, lang = "sh", file } = Astro.props;
+---
+<section class="sec" id="install">
+  <div class="col">
+    <div class="band">
+      <h2 set:html={title} />
+      {text && <p set:html={text} />}
+      <Code code={code} lang={lang} file={file} />
+      <div class="actions"><a class="btn" href="/install">Install Vendetta</a></div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,688 @@
+{
+ "groups": [
+  {
+   "id": "g-hub",
+   "name": "hub"
+  },
+  {
+   "id": "g-api",
+   "name": "atlas-api"
+  },
+  {
+   "id": "g-web",
+   "name": "atlas-web"
+  },
+  {
+   "id": "g-infra",
+   "name": "infra"
+  }
+ ],
+ "topics": [
+  {
+   "id": "t-master",
+   "title": "Master",
+   "state": "idle",
+   "group": "g-hub",
+   "master": true,
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-running",
+   "title": "Fix flaky auth tests",
+   "state": "running",
+   "group": "g-api",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-question",
+   "title": "Add rate limiting",
+   "state": "running",
+   "group": "g-api",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-review",
+   "title": "Review open PRs",
+   "state": "idle",
+   "group": "g-api",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-approval",
+   "title": "Sessions migration",
+   "state": "approval",
+   "group": "g-api",
+   "reload_pending": false
+  },
+  {
+   "id": "t-checkout",
+   "title": "Checkout redesign",
+   "state": "idle",
+   "group": "g-web",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-react",
+   "title": "Upgrade to React 19",
+   "state": "running",
+   "group": "g-web",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-postgres",
+   "title": "Postgres 17 upgrade",
+   "state": "running",
+   "group": "g-infra",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-audit",
+   "title": "Nightly dependency audit",
+   "state": "idle",
+   "group": "g-infra",
+   "read": "9000000000000000000"
+  }
+ ],
+ "tools": {
+  "t-running": [
+   {
+    "name": "Bash",
+    "detail": "cargo test -p atlas-auth -- --test-threads=1"
+   }
+  ],
+  "t-react": [
+   {
+    "name": "Bash",
+    "detail": "pnpm tsc --noEmit"
+   }
+  ],
+  "t-postgres": [
+   {
+    "name": "Bash",
+    "detail": "pg_upgrade --check"
+   }
+  ],
+  "t-question": [
+   {
+    "name": "Read",
+    "detail": "deploy/compose.yaml"
+   }
+  ]
+ },
+ "teams": {},
+ "muted": [],
+ "kept": [],
+ "queues": {
+  "t-running": [
+   {
+    "id": "1",
+    "text": "Then run the full suite on CI"
+   }
+  ]
+ },
+ "pins": {},
+ "sessions": [
+  {
+   "name": "atlas-api",
+   "cwd": "/home/mara/projects/atlas-api"
+  },
+  {
+   "name": "atlas-web",
+   "cwd": "/home/mara/projects/atlas-web"
+  },
+  {
+   "name": "infra",
+   "cwd": "/home/mara/projects/infra"
+  },
+  {
+   "name": "hub",
+   "cwd": "/home/mara/projects/hub"
+  }
+ ],
+ "server": "wss://workstation.example.ts.net/v1",
+ "project_files": [],
+ "tasks": [],
+ "schedules": [],
+ "approvals": [
+  {
+   "key": "check",
+   "n": 91,
+   "min": 6.4,
+   "decision": "allowed",
+   "approval": {
+    "tool": "Bash",
+    "title": "Check the migration against staging",
+    "code": "sqlx migrate info --database-url \"$STAGING_DATABASE_URL\"",
+    "reason": "Reading the staging database needs approval."
+   }
+  },
+  {
+   "key": "deploy",
+   "n": 94,
+   "min": 7,
+   "approval": {
+    "tool": "Bash",
+    "title": "Run the sessions migration on staging",
+    "code": "sqlx migrate run \\\n  --source migrations \\\n  --database-url \"$STAGING_DATABASE_URL\"",
+    "reason": "Changing the staging database needs approval."
+   }
+  }
+ ],
+ "blobs": {
+  "b-voice-mara": {
+   "file": "assets/voice-mara.m4a",
+   "mime": "audio/mp4"
+  },
+  "b-voice-flag": {
+   "file": "assets/voice-mara-flag.m4a",
+   "mime": "audio/mp4"
+  }
+ },
+ "messages": [
+  {
+   "n": 1,
+   "topic": "t-master",
+   "from": "owner",
+   "min": 5,
+   "text": "What needs me right now?"
+  },
+  {
+   "n": 2,
+   "topic": "t-master",
+   "from": "agent",
+   "min": 5.5,
+   "text": "Two agents need you: **Add rate limiting** is reading the deploy config, and **Sessions migration** needs approval to run the migration on staging."
+  },
+  {
+   "n": 3,
+   "topic": "t-running",
+   "from": "owner",
+   "min": 2,
+   "text": "The auth suite fails about one run in five on CI. Find out why and fix it."
+  },
+  {
+   "n": 4,
+   "topic": "t-running",
+   "from": "agent",
+   "min": 4,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "I'll reproduce it first by running the auth tests in a loop.\n\n⏺ Bash(cargo test -p atlas-auth -- --test-threads=1)",
+    "It fails about one run in five: the session expiry test races the lease timer. Arming the timer once the lease is stored closes the window.\n\n```rust\nlet lease = store.acquire(id).await?;\n// Arm once the lease is stored.\ntimer.arm(lease.expires_at());\n```\n\n⏺ Edit(crates/auth/src/session.rs)"
+   ],
+   "plan": {
+    "title": "Todo",
+    "done": 2,
+    "total": 5,
+    "phases": [
+     {
+      "name": "Plan",
+      "items": [
+       {
+        "text": "Reproduce the failure on CI",
+        "status": "done"
+       },
+       {
+        "text": "Find the cause",
+        "status": "done"
+       },
+       {
+        "text": "Fix the lease race",
+        "status": "active"
+       },
+       {
+        "text": "Run the auth suite 200 times",
+        "status": "pending"
+       },
+       {
+        "text": "Open the pull request",
+        "status": "pending"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "n": 8,
+   "topic": "t-review",
+   "from": "owner",
+   "min": 1,
+   "text": "Review the open PRs and tell me what's ready to merge."
+  },
+  {
+   "n": 9,
+   "topic": "t-review",
+   "from": "agent",
+   "min": 2.5,
+   "text": "Two are ready; **#412** needs a test.\n\n- **#398** Pagination for `/v2/orders`: ready\n- **#405** Structured request logs: ready\n- **#412** Webhook retries: no test covers the backoff"
+  },
+  {
+   "n": 10,
+   "topic": "t-approval",
+   "from": "owner",
+   "min": 6,
+   "text": "Move sessions to the new table and run the migration on staging."
+  },
+  {
+   "n": 11,
+   "topic": "t-approval",
+   "from": "agent",
+   "min": 6.3,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "The migration copies live sessions into `sessions_v2` in batches and keeps the old table until the copy is checked."
+   ]
+  },
+  {
+   "n": 20,
+   "topic": "t-checkout",
+   "from": "owner",
+   "min": -34,
+   "text": "The new checkout is ready for a first look. What's the safest way to ship it?"
+  },
+  {
+   "n": 21,
+   "topic": "t-checkout",
+   "from": "agent",
+   "min": -33,
+   "text": "Behind a flag, off by default, so it reaches production without changing anything for customers."
+  },
+  {
+   "n": 12,
+   "topic": "t-checkout",
+   "from": "owner",
+   "min": -30,
+   "text": "",
+   "kind": "voice",
+   "transcript": "Put the new checkout flow behind a flag, and keep the old one as the default until Friday.",
+   "blobs": [
+    {
+     "id": "b-voice-flag",
+     "mime": "audio/mp4",
+     "size": 24000,
+     "duration": 6
+    }
+   ]
+  },
+  {
+   "n": 13,
+   "topic": "t-checkout",
+   "from": "agent",
+   "min": -22,
+   "text": "The new flow is behind `checkout_v2`, off by default, and the old one stays the default. I left a note in the release checklist to flip it on Friday. Tests pass."
+  },
+  {
+   "n": 14,
+   "topic": "t-react",
+   "from": "owner",
+   "min": 2,
+   "text": "Upgrade atlas-web to React 19."
+  },
+  {
+   "n": 15,
+   "topic": "t-react",
+   "from": "agent",
+   "min": 6,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "I'll run the React 19 codemods, then fix what's left.",
+    "Codemods ran; two type errors left."
+   ]
+  },
+  {
+   "n": 16,
+   "topic": "t-postgres",
+   "from": "owner",
+   "min": -2,
+   "text": "Rehearse the Postgres 17 upgrade on last night's staging snapshot."
+  },
+  {
+   "n": 17,
+   "topic": "t-postgres",
+   "from": "agent",
+   "min": 1,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "Restoring the snapshot.",
+    "Restored into a scratch cluster; running the upgrade check."
+   ]
+  },
+  {
+   "n": 22,
+   "topic": "t-postgres",
+   "from": "agent",
+   "min": 1.5,
+   "text": "The snapshot is restored: the upgrade check can start.",
+   "format": "plain",
+   "alert": "chime"
+  },
+  {
+   "n": 23,
+   "topic": "t-postgres",
+   "from": "owner",
+   "min": 2,
+   "text": "Good. Give it 25 minutes, then tell me how the check went."
+  },
+  {
+   "n": 24,
+   "topic": "t-postgres",
+   "from": "agent",
+   "min": 2.2,
+   "text": "Look at the upgrade check",
+   "format": "plain",
+   "timer": {
+    "id": "timer-check",
+    "ends_in": 1368,
+    "state": "running"
+   }
+  },
+  {
+   "n": 18,
+   "topic": "t-audit",
+   "from": "owner",
+   "min": -52,
+   "text": "Audit the dependencies for new advisories.",
+   "origin": {
+    "kind": "schedule",
+    "name": "nightly-audit"
+   }
+  },
+  {
+   "n": 19,
+   "topic": "t-audit",
+   "from": "agent",
+   "min": -48,
+   "text": "No new advisories; two minor updates are ready in a branch."
+  },
+  {
+   "n": 5,
+   "topic": "t-question",
+   "from": "owner",
+   "min": 4,
+   "text": "Add rate limiting to the public API, per API key."
+  },
+  {
+   "n": 6,
+   "topic": "t-question",
+   "from": "agent",
+   "min": 5,
+   "text": "The API runs as three replicas, so a limit kept in memory would be three times the configured rate."
+  },
+  {
+   "n": 7,
+   "topic": "t-question",
+   "from": "agent",
+   "min": 9.9,
+   "text": "Question 1 of 1\nWhere should the limiter keep its counters?\n\nChoose one option.\n\n1. Redis (recommended)\nShared by all replicas\n\n2. Postgres\nNo new service\n\n3. In process\nSimplest, per replica\n",
+   "format": "question",
+   "buttons": [
+    [
+     {
+      "text": "1",
+      "data": "q:rate:0:pick-0:0"
+     }
+    ],
+    [
+     {
+      "text": "2",
+      "data": "q:rate:0:pick-0:1"
+     }
+    ],
+    [
+     {
+      "text": "3",
+      "data": "q:rate:0:pick-0:2"
+     }
+    ],
+    [
+     {
+      "text": "Other / custom",
+      "data": "q:rate:0:custom-0"
+     }
+    ],
+    [
+     {
+      "text": "Cancel",
+      "data": "q:rate:0:cancel-0",
+      "role": "cancel"
+     }
+    ]
+   ],
+   "question": {
+    "step": 1,
+    "steps": 1,
+    "review": false,
+    "prompt": "Where should the limiter keep its counters?",
+    "multi": false,
+    "freeform": false,
+    "options": [
+     {
+      "number": 1,
+      "label": "Redis",
+      "detail": "Shared by all replicas",
+      "recommended": true,
+      "selected": false,
+      "data": "q:rate:0:pick-0:0"
+     },
+     {
+      "number": 2,
+      "label": "Postgres",
+      "detail": "No new service",
+      "recommended": false,
+      "selected": false,
+      "data": "q:rate:0:pick-0:1"
+     },
+     {
+      "number": 3,
+      "label": "In process",
+      "detail": "Simplest, per replica",
+      "recommended": false,
+      "selected": false,
+      "data": "q:rate:0:pick-0:2"
+     }
+    ],
+    "actions": [
+     {
+      "text": "Other / custom",
+      "data": "q:rate:0:custom-0"
+     },
+     {
+      "text": "Cancel",
+      "data": "q:rate:0:cancel-0",
+      "role": "cancel"
+     }
+    ],
+    "extras": [],
+    "submits_on_pick": true
+   },
+   "hidden": true
+  }
+ ],
+ "on": {
+  "press:a:deploy:allow": [
+   {
+    "after": 0.4,
+    "state": {
+     "t-approval": "running"
+    },
+    "tools": {
+     "t-approval": [
+      {
+       "name": "Bash",
+       "detail": "sqlx migrate run --source migrations"
+      }
+     ]
+    },
+    "lanes": true
+   },
+   {
+    "after": 8,
+    "message": {
+     "topic": "t-approval",
+     "from": "agent",
+     "format": "progress",
+     "responses": [
+      "The migration ran on staging: 48,210 sessions copied into `sessions_v2` in three batches. Checking the counts match."
+     ]
+    }
+   }
+  ],
+  "press:q:demo:0:pick-0:0": [
+   {
+    "cleared": [
+     7,
+     4.5
+    ]
+   },
+   {
+    "message": {
+     "topic": "t-question",
+     "from": "agent",
+     "format": "plain",
+     "text": "Question answered.\n\nQuestion 1\nCleanup\nDrop sessions_old? It has 0 rows.\nChoice: Drop it\n",
+     "answered": {
+      "cancelled": false,
+      "items": [
+       {
+        "question": "Drop sessions_old? It has 0 rows.",
+        "choices": [
+         "Drop it"
+        ],
+        "header": "Cleanup"
+       }
+      ]
+     }
+    }
+   },
+   {
+    "state": {
+     "t-question": "running"
+    },
+    "tools": {
+     "t-question": [
+      {
+       "name": "Bash",
+       "detail": "sqlx migrate add drop_sessions_old"
+      }
+     ]
+    },
+    "lanes": true
+   },
+   {
+    "after": 3.0,
+    "message": {
+     "topic": "t-question",
+     "from": "agent",
+     "format": "progress",
+     "responses": [
+      "Dropping `sessions_old` and its foreign key in one migration.\n\n⏺ Bash(sqlx migrate add drop_sessions_old)"
+     ]
+    }
+   }
+  ],
+  "connect": [
+   {
+    "after": 14,
+    "show": [
+     7,
+     9.9
+    ],
+    "state": {
+     "t-question": "question"
+    },
+    "lanes": true
+   }
+  ],
+  "press:q:rate:0:pick-0:0": [
+   {
+    "cleared": [
+     7,
+     9.9
+    ]
+   },
+   {
+    "message": {
+     "topic": "t-question",
+     "from": "agent",
+     "format": "plain",
+     "text": "Question answered.\n\nQuestion 1\n\nWhere should the limiter keep its counters?\nChoice: Redis\n",
+     "answered": {
+      "cancelled": false,
+      "items": [
+       {
+        "question": "Where should the limiter keep its counters?",
+        "choices": [
+         "Redis"
+        ]
+       }
+      ]
+     }
+    }
+   },
+   {
+    "state": {
+     "t-question": "running"
+    },
+    "tools": {
+     "t-question": [
+      {
+       "name": "Read",
+       "detail": "deploy/compose.yaml"
+      }
+     ]
+    },
+    "lanes": true
+   },
+   {
+    "after": 16,
+    "message": {
+     "topic": "t-question",
+     "from": "agent",
+     "format": "progress",
+     "responses": [
+      "Redis it is. I'm writing the limiter layer with a sliding window per key now."
+     ]
+    }
+   }
+  ]
+ },
+ "rename": [
+  [
+   "Search the homelab gateway's tools",
+   "Search the repository's issues"
+  ],
+  [
+   "gateway:search",
+   "github:search"
+  ],
+  [
+   "desk.tail1234.ts.net",
+   "workstation.example.ts.net"
+  ],
+  [
+   "\"mock-device\"",
+   "\"Mara’s iPhone\""
+  ],
+  [
+   "\"vendetta-master\"",
+   "\"hub\""
+  ],
+  [
+   "\"vendetta\"",
+   "\"atlas-api\""
+  ],
+  [
+   "\"shop\"",
+   "\"atlas-web\""
+  ],
+  [
+   "\"peak-coach\"",
+   "\"infra\""
+  ]
+ ]
+}

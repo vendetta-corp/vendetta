@@ -1,0 +1,10 @@
+# Cloudflare Pages project for vendetta.sh. Build first: bun run build.
+name = "vendetta-site"
+compatibility_date = "2026-11-01"
+pages_build_output_dir = "dist"
+
+# The waitlist function (functions/api/waitlist.ts) stores addresses here.
+# Created with `wrangler kv namespace create WAITLIST`.
+[[kv_namespaces]]
+binding = "WAITLIST"
+id = "fbe9e2743f49456f9623827a1e06ff98"

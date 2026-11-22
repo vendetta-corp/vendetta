@@ -1,0 +1,309 @@
+{
+ "server": "wss://workstation.example.ts.net/v1",
+ "project_files": [],
+ "tasks": [],
+ "schedules": [],
+ "groups": [
+  {
+   "id": "g-hub",
+   "name": "home"
+  },
+  {
+   "id": "g-trail",
+   "name": "trail-maps",
+   "machine": {
+    "name": "trail-maps",
+    "state": "running"
+   }
+  }
+ ],
+ "topics": [
+  {
+   "id": "t-master",
+   "title": "Master",
+   "state": "idle",
+   "group": "g-hub",
+   "master": true,
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-routes",
+   "title": "Eagle Ridge loop",
+   "state": "running",
+   "group": "g-trail",
+   "machine": {
+    "name": "trail-maps",
+    "state": "running"
+   },
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-offline",
+   "title": "Offline map tiles",
+   "state": "idle",
+   "group": "g-trail",
+   "machine": {
+    "name": "trail-maps",
+    "state": "running"
+   },
+   "read": "9000000000000000000"
+  }
+ ],
+ "teams": {},
+ "muted": [],
+ "kept": [],
+ "queues": {},
+ "pins": {},
+ "tools": {
+  "t-routes": [
+   {
+    "name": "Edit",
+    "detail": "data/waypoints.geojson"
+   }
+  ]
+ },
+ "sessions": [
+  {
+   "name": "trail-maps",
+   "cwd": "/home/dessi/projects/trail-maps"
+  }
+ ],
+ "blobs": {
+  "b-sign": {
+   "file": "assets/trail-sign.jpg",
+   "mime": "image/jpeg"
+  }
+ },
+ "media": {
+  "b-sign": {
+   "id": "b-sign",
+   "mime": "image/jpeg",
+   "size": 48000,
+   "width": 1500,
+   "height": 1000,
+   "file_name": "trail-sign.jpg"
+  }
+ },
+ "people": [
+  {
+   "name": "dessi",
+   "display_name": "Dessi",
+   "admin": true,
+   "me": true,
+   "state": "linked"
+  },
+  {
+   "name": "tom",
+   "display_name": "Tom",
+   "admin": false,
+   "me": false,
+   "state": "linked"
+  },
+  {
+   "name": "rui",
+   "display_name": "Rui",
+   "admin": false,
+   "me": false,
+   "state": "linked"
+  }
+ ],
+ "given": [
+  {
+   "id": "s-trail-tom",
+   "project": "trail-maps",
+   "person": "tom",
+   "name": "Tom",
+   "ago_min": 2900
+  },
+  {
+   "id": "s-trail-rui",
+   "project": "trail-maps",
+   "person": "rui",
+   "name": "Rui",
+   "ago_min": 2890
+  }
+ ],
+ "received": [],
+ "received_groups": [],
+ "received_topics": [],
+ "instances": [
+  {
+   "name": "tom",
+   "display_name": "Tom",
+   "port": 8801,
+   "web_url": "https://workstation.example.ts.net:8801",
+   "state": "ready",
+   "worker_running": true,
+   "endpoint_up": true,
+   "current": true,
+   "link": "linked",
+   "projects": []
+  },
+  {
+   "name": "rui",
+   "display_name": "Rui",
+   "port": 8802,
+   "web_url": "https://workstation.example.ts.net:8802",
+   "state": "ready",
+   "worker_running": true,
+   "endpoint_up": true,
+   "current": true,
+   "link": "linked",
+   "projects": []
+  }
+ ],
+ "projects": {
+  "dessi": [
+   {
+    "name": "trail-maps",
+    "state": "running",
+    "repo": "/home/dessi/projects/trail-maps",
+    "origin": "new",
+    "image_current": true,
+    "memory": "4g",
+    "agents": 2,
+    "shares": [
+     {
+      "id": "s-trail-tom",
+      "name": "Tom"
+     },
+     {
+      "id": "s-trail-rui",
+      "name": "Rui"
+     }
+    ]
+   }
+  ],
+  "tom": [],
+  "rui": []
+ },
+ "shared_projects": {
+  "g-trail": "trail-maps"
+ },
+ "messages": [
+  {
+   "n": 1,
+   "topic": "t-master",
+   "from": "agent",
+   "min": 1,
+   "text": "Good morning. Tom and Rui are both in trail-maps."
+  },
+  {
+   "n": 2,
+   "topic": "t-routes",
+   "from": "owner",
+   "min": -40,
+   "text": "Add the Eagle Ridge loop from Saturday's GPX track, with the hut as a waypoint."
+  },
+  {
+   "n": 3,
+   "topic": "t-routes",
+   "from": "agent",
+   "min": -37,
+   "text": "The loop is in: **11.8 km**, 640 m of climbing, with **Stone Hut** at km 4.2."
+  },
+  {
+   "n": 4,
+   "topic": "t-routes",
+   "from": "owner",
+   "min": -20,
+   "text": "The ridge section felt longer than the map says. Can you check the distance?",
+   "origin": {
+    "kind": "person",
+    "name": "Tom",
+    "via": {
+     "kind": "app"
+    }
+   }
+  },
+  {
+   "n": 5,
+   "topic": "t-routes",
+   "from": "agent",
+   "min": -18,
+   "text": "Tom, you're right: the track cuts two switchbacks. Following the path it's **4.6 km** to the ridge, not 4.2. I updated the profile."
+  },
+  {
+   "n": 6,
+   "topic": "t-routes",
+   "from": "owner",
+   "min": -6,
+   "text": "",
+   "kind": "image",
+   "origin": {
+    "kind": "person",
+    "name": "Rui",
+    "via": {
+     "kind": "app"
+    }
+   },
+   "blobs": [
+    {
+     "id": "b-sign",
+     "mime": "image/jpeg",
+     "size": 48000,
+     "width": 1500,
+     "height": 1000,
+     "file_name": "trail-sign.jpg"
+    }
+   ]
+  },
+  {
+   "n": 7,
+   "topic": "t-routes",
+   "from": "owner",
+   "min": -5.8,
+   "text": "Sign at the fork. Add it as a waypoint?",
+   "origin": {
+    "kind": "person",
+    "name": "Rui",
+    "via": {
+     "kind": "app"
+    }
+   }
+  },
+  {
+   "n": 8,
+   "topic": "t-routes",
+   "from": "agent",
+   "min": -5,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "Rui, I read the sign as **Eagle Ridge 4.2 km** and **Stone Hut 1.5 km**. Adding the fork as a waypoint with both distances.\n\n⏺ Edit(data/waypoints.geojson)"
+   ]
+  },
+  {
+   "n": 9,
+   "topic": "t-offline",
+   "from": "owner",
+   "min": -300,
+   "text": "Package the map tiles for the whole valley so the app works without signal."
+  },
+  {
+   "n": 10,
+   "topic": "t-offline",
+   "from": "agent",
+   "min": -280,
+   "text": "Tiles for zoom 10 to 16 are packaged: 84 MB."
+  }
+ ],
+ "rename": [
+  [
+   "Search the homelab gateway's tools",
+   "Search the repository's issues"
+  ],
+  [
+   "gateway:search",
+   "github:search"
+  ],
+  [
+   "desk.tail1234.ts.net",
+   "workstation.example.ts.net"
+  ],
+  [
+   "\"mock-device\"",
+   "\"Dessi’s iPhone\""
+  ]
+ ]
+}

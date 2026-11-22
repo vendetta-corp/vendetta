@@ -1,0 +1,11 @@
+{
+  "slug": "still-ios-chat",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/still-ios-chat-dark.png",
+  "srcLight": "/media/still-ios-chat-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "A chat with a running agent on iPhone: its replies, a Rust snippet, its tool calls, and the working line above the composer open to the command running now and the plan",
+  "frame": "phone"
+}

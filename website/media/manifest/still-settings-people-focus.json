@@ -1,0 +1,12 @@
+{
+  "slug": "still-settings-people-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-settings-people-focus-dark.png",
+  "srcLight": "/media/still-settings-people-focus-light.png",
+  "width": 1838,
+  "height": 1280,
+  "alt": "People: Tom and Rui each have their own Vendetta on this computer, with a pairing code, the skills shared with them, and a button to remove them",
+  "frame": "browser",
+  "phone": "still-settings-people-web"
+}
