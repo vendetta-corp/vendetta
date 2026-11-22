@@ -829,21 +829,59 @@ fn roles_are_granted_by_a_plugins_manifest_not_its_name() {
     assert!(refused(report("expose_report")));
 }
 
+/// Set in the copy of this test binary the test below runs as the caller.
+const SECRETS_CLIENT: &str = "VENDETTA_TEST_SECRETS_CLIENT";
+
 #[test]
 fn a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on() {
+    if let Some(path) = std::env::var_os(SECRETS_CLIENT) {
+        let client = Client::connect(Path::new(&path), "test").unwrap();
+        let error = client
+            .call("ui_page", json!({"plugin": "vendetta", "page": "secrets"}))
+            .unwrap_err();
+        assert!(
+            !vendetta_protocol::uncertain(&error),
+            "answered, not dropped: {error:#}"
+        );
+        assert!(format!("{error:#}").contains("owner_only"), "{error:#}");
+        // The same connection keeps serving.
+        client.call("ui_contributions", json!({})).unwrap();
+        return;
+    }
     let (_directory, server) = server();
-    let client = Client::connect(server.path(), "test").unwrap();
-    // This test is no plugin and shows in no pane of this server's (it has no
-    // host); run by an agent, it runs under that agent. Never whom
-    // `secret_audit` serves.
-    let error = client
-        .call("ui_page", json!({"plugin": "vendetta", "page": "secrets"}))
-        .unwrap_err();
+    // The caller is this test again, in a session of its own with no terminal: one at a
+    // terminal outside any pane is the owner, as `cargo test` in a terminal of the owner's
+    // (or a CI runner's) would be; this server has no host, so none is shown there either.
+    // Run by an agent, it runs under that agent. Never whom `secret_audit` serves.
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "control::server::tests::a_refused_read_of_the_secrets_page_is_answered_and_the_connection_serves_on",
+            "--test-threads=1",
+        ])
+        .env(SECRETS_CLIENT, server.path())
+        .stdin(std::process::Stdio::null());
+    // SAFETY: setsid only leaves the terminal's session; nothing else runs before exec.
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
     assert!(
-        !vendetta_protocol::uncertain(&error),
-        "answered, not dropped: {error:#}"
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert!(format!("{error:#}").contains("owner_only"), "{error:#}");
-    // The same connection keeps serving.
-    client.call("ui_contributions", json!({})).unwrap();
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+        "the caller ran: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
