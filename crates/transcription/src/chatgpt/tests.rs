@@ -89,8 +89,14 @@ fn native_protocol_streams_audio_and_reloads_credentials() {
 }
 
 #[test]
-fn redirects_errors_and_large_responses_do_not_leak_or_retry() {
+fn redirects_errors_and_large_responses_do_not_leak_and_only_transient_ones_retry() {
     for status in [302, 401, 429, 500, 200] {
+        // 429 and 5xx are tried again, up to RETRIES more times; the rest once.
+        let tries = if matches!(status, 429 | 500) {
+            1 + crate::http::RETRIES
+        } else {
+            1
+        };
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("token");
         let token = fixture_token("private-account");
@@ -101,17 +107,19 @@ fn redirects_errors_and_large_responses_do_not_leak_or_retry() {
         let address = listener.local_addr().unwrap();
         let location = redirect.local_addr().unwrap();
         let server = thread::spawn(move || {
-            let mut stream = accept(&listener);
-            read_request(&mut stream);
-            // A valid oversized success body must fail because of the byte
-            // limit, not merely because a short or malformed body fails JSON.
-            let body = if status == 200 {
-                serde_json::json!({"text":"ok","padding":"x".repeat(512 * 1024)}).to_string()
-            } else {
-                "private-provider-detail".into()
-            };
-            write!(stream, "HTTP/1.1 {status} Response\r\nLocation: http://{location}/secret\r\nRetry-After: 0\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
-            let _ = stream.write_all(body.as_bytes());
+            for _ in 0..tries {
+                let mut stream = accept(&listener);
+                read_request(&mut stream);
+                // A valid oversized success body must fail because of the byte
+                // limit, not merely because a short or malformed body fails JSON.
+                let body = if status == 200 {
+                    serde_json::json!({"text":"ok","padding":"x".repeat(512 * 1024)}).to_string()
+                } else {
+                    "private-provider-detail".into()
+                };
+                write!(stream, "HTTP/1.1 {status} Response\r\nLocation: http://{location}/secret\r\nRetry-After: 0\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+                let _ = stream.write_all(body.as_bytes());
+            }
             listener.set_nonblocking(true).unwrap();
             listener
         });
@@ -119,12 +127,39 @@ fn redirects_errors_and_large_responses_do_not_leak_or_retry() {
         let error = upload(&backend, false, Duration::from_secs(3)).unwrap_err();
         let rendered = format!("{error:#}");
         assert!(!rendered.contains(&token) && !rendered.contains("private-provider-detail"));
+        assert_eq!(
+            rendered.contains(&format!("tried {tries} times")),
+            tries > 1,
+            "{rendered}"
+        );
         assert_eq!(redirect.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
         assert_eq!(
             server.join().unwrap().accept().unwrap_err().kind(),
             ErrorKind::WouldBlock
         );
     }
+}
+
+#[test]
+fn a_transient_failure_is_tried_again_and_succeeds() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("token");
+    std::fs::write(&path, fixture_token("account")).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = thread::spawn(move || {
+        for (status, body) in [(503, "busy"), (200, r#"{"text":"hello"}"#)] {
+            let mut stream = accept(&listener);
+            read_request(&mut stream);
+            write!(stream, "HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+    });
+    let backend = ChatGpt::for_test(&settings(fixture_source(&path)), address).unwrap();
+    assert_eq!(
+        upload(&backend, false, Duration::from_secs(3)).unwrap(),
+        "hello"
+    );
+    server.join().unwrap();
 }
 
 #[test]
