@@ -116,8 +116,8 @@ function conversation(options: VoiceOptions = {}) {
     ts += 1000;
     return { id: String(++id), ts };
   };
-  const agent = (running: boolean) =>
-    frame({ type: "topic", topic: { id: topic, title: "Master", state: running ? "running" : "idle", master: true, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false } });
+  const agent = (running: boolean | "team_working") =>
+    frame({ type: "topic", topic: { id: topic, title: "Master", state: running === true ? "running" : running || "idle", master: true, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false } });
   const reply = (text: string, extra: Record<string, unknown> = {}) => {
     const message = { ...next(), topic, from: "agent", kind: "text", text, format: "markdown", ...extra };
     frame({ type: "message", message });
@@ -158,6 +158,19 @@ describe("voice mode", () => {
     await tick();
     expect(c.voice.phase).toBe("listening");
     expect(c.input.listening).toBe(true);
+  });
+
+  it("takes a manager idle while its team works for a turn's end", async () => {
+    const c = conversation();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    c.agent("team_working");
+    await tick();
+    expect(c.voice.phase).toBe("listening");
+    const answer = c.reply("The team is on it.");
+    expect(c.voice.read).toEqual([answer.id]);
   });
 
   it("reads a reply that comes before the agent runs once", async () => {

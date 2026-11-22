@@ -197,7 +197,7 @@ pub(crate) fn bound(
             let name = binding
                 .name
                 .split_once(' ')
-                .filter(|(symbol, _)| matches!(*symbol, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■"))
+                .filter(|(symbol, _)| crate::router::is_status_symbol(symbol))
                 .map_or(binding.name.as_str(), |(_, body)| body)
                 .to_owned();
             topics.push(BoundTopic {

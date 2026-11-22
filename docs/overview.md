@@ -31,6 +31,8 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies; a request for a secret the same way: 1 this session, 2 denies, 3 once, 4 the project for 8 h, 5 always (asks first). A card that just changed takes no number for a second |
 | / | Search the page; Enter keeps the search, Esc clears it |
 | f | The filters: Enter or Space picks an option, Ctrl+u clears them all |
+| t | Switch between All agents and Top level: agents with no manager, and those needing you |
+| Space | Open or close the selected manager's team, a tree beneath its card in Top level; the arrows reach its cards. Open trees are kept |
 | i | Message the agent, with the same guards as the apps |
 | S / x / s | Stop it / close its terminal (an agent outside tmux has none) / schedule it, confirmed as in the tree |
 | R | Rename the agent; every app shows the name |

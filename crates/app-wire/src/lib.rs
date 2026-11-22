@@ -90,8 +90,18 @@ pub enum TopicState {
     Idle,
     /// Started, and its provider has yet to report anything.
     Starting,
+    /// An idle manager with an agent beneath it, at any depth, still working;
+    /// idle wherever a turn's end or what may be sent is decided.
+    TeamWorking,
     Unknown,
     Exited,
+}
+
+impl TopicState {
+    /// Its agent's own turn has ended: idle, or idle while its team works.
+    pub fn turn_ended(self) -> bool {
+        matches!(self, TopicState::Idle | TopicState::TeamWorking)
+    }
 }
 
 /// A button that confirms something irreversible, or backs out.
@@ -2316,6 +2326,7 @@ pub fn parse_name(name: &str) -> (TopicState, &str) {
         "▶" => TopicState::Running,
         "✓" => TopicState::Idle,
         "◌" => TopicState::Starting,
+        "▷" => TopicState::TeamWorking,
         "○" => TopicState::Unknown,
         "■" => TopicState::Exited,
         _ => return (TopicState::Unknown, name),

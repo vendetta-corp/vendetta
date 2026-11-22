@@ -17,3 +17,6 @@ serde_json.workspace = true
 vendetta-app-wire = { path = "../../crates/app-wire" }
 vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
+
+[dev-dependencies]
+vendetta-kit = { path = "../../crates/kit" }

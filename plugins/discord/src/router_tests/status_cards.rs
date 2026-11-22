@@ -692,3 +692,25 @@ fn status_shutdown_and_persistence_failure_prevent_remote_mutation() {
             .any(|(name, _)| name == "interrupt_agent")
     );
 }
+
+#[test]
+fn an_idle_manager_whose_team_works_has_a_team_working_card() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.status_enabled = true;
+        h.drawing = Some(discord_drawing());
+        h.agents[0]["manager"] = json!(true);
+        h.agents[0]["team_working"] = json!(true);
+    }
+    router.tick().unwrap();
+    let h = harness.lock();
+    let card = h
+        .status_creates
+        .iter()
+        .find(|(destination, _)| destination.thread.is_some())
+        .unwrap();
+    let encoded = card.1.to_string();
+    assert!(encoded.contains("Team working"), "{encoded}");
+    assert!(!encoded.contains("Ready"), "{encoded}");
+}

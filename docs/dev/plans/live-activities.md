@@ -113,7 +113,8 @@ New `plugins/app/src/live_activity.rs`; `apns.rs` grows a second push type.
 - The status counts the Overview's lanes: the router rereads the worker's `overview`
   after agents change (at most every 2 s, at least each minute) and splits it with
   `vendetta_protocol::overview::lanes`, the rule the dashboard plugin draws its lanes
-  with (each conversation once, in its first lane). Beside the count, a row per project
+  with (each conversation once, in its first lane; a team-working manager, listed in
+  `running`, counts as working: its whole tree is not done yet). Beside the count, a row per project
   with agents needing the owner or working (owner, 2026-11-15: "how many per project"):
   its colour (the app's 12, `project_colors`, reread each minute or when a project has
   none; the widget's `LivePalette` copies the app's palette), name, and counts; needing

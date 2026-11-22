@@ -1811,17 +1811,19 @@ struct ProjectLabelFit: Equatable {
         var fixed: CGFloat = 22 + 2 + (plus ? 32 + 2 : 0) + 44 + 2 + 4 + 3 + 6
         if pinned { fixed += 10 * scale + gap }
         if let need { fixed += gap + width(need.tag, chip) }
-        func itemsWidth(_ items: [(Int, Bool)]) -> CGFloat {
-            let shown = items.filter { $0.1 && $0.0 > 0 }
+        // Each count's glyph: a dot, or the team's wider three figures.
+        func glyph(_ state: AgentState) -> CGFloat { (state == .teamWorking ? 16.5 : 8) * scale }
+        func itemsWidth(_ items: [(Int, AgentState)]) -> CGFloat {
+            let shown = items.filter { $0.0 > 0 }
             guard !shown.isEmpty else { return 0 }
-            return gap + shown.map { width("\($0.0)", figure) + 3 + 8 * scale }.reduce(0, +) + CGFloat(shown.count - 1) * 8
+            return gap + shown.map { width("\($0.0)", figure) + 3 + glyph($0.1) }.reduce(0, +) + CGFloat(shown.count - 1) * 8
         }
         func countsWidth(_ level: Counts) -> CGFloat {
             guard let summary else { return gap + width("99", figure) }
             switch level {
-            case .full: return itemsWidth(summary.counts.map { ($0.count, true) } + [(summary.exited, true)])
-            case .live: return itemsWidth(summary.counts.map { ($0.count, true) })
-            case .waiting: return itemsWidth(summary.waiting.counts.map { ($0.count, true) })
+            case .full: return itemsWidth(summary.counts.map { ($0.count, $0.state) } + [(summary.exited, .exited)])
+            case .live: return itemsWidth(summary.counts.map { ($0.count, $0.state) })
+            case .waiting: return itemsWidth(summary.waiting.counts.map { ($0.count, $0.state) })
             }
         }
         func extra(_ count: Int) -> CGFloat { count > 0 ? 2 + max(30, 12 * scale + 3 + width("\(count)", figure)) : 0 }
@@ -1918,6 +1920,8 @@ struct TopicRow: View {
                     if let body = asked?.body { questionInset(body) }
                 } else if state == .starting {
                     StartingLabel()
+                } else if state == .teamWorking {
+                    TintedStatus(state: state, text: state.label, lineLimit: 3)
                 } else {
                     let words = subtitle(latest)
                     Text(words).font(Quiet.Fonts.rowSecondary)
@@ -1973,6 +1977,9 @@ struct TopicRow: View {
                         TintedStatus(state: state, text: status(asked), lineLimit: 2, glyph: false)
                     } else if state == .starting {
                         StartingLabel()
+                    } else if state == .teamWorking {
+                        // Idle itself, not done: what its team does shows in their own rows.
+                        TintedStatus(state: state, text: state.label, glyph: false)
                     } else if let declared = topic.declared, let label = declared.stateLabel {
                         // Paused or failed: its file waits for the owner to start it.
                         Text(label)
@@ -2715,7 +2722,8 @@ struct ProjectCounts: View {
         HStack(spacing: 8) {
             ForEach(summary.counts, id: \.state) { count in
                 HStack(spacing: 3) {
-                    Text("\(count.count)").contentTransition(.numericText())
+                    // Whole beside a wide glyph, the team's three figures.
+                    Text("\(count.count)").contentTransition(.numericText()).fixedSize()
                     StateGlyph(state: count.state, size: 9)
                 }
                 .foregroundStyle(count.state.tone)

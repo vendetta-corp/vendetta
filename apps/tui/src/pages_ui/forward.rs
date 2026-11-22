@@ -54,7 +54,11 @@ pub(super) fn targets(listed: &Value) -> Vec<Target> {
                         title => title.to_owned(),
                     },
                     project: text(&agent["project"]).to_owned(),
-                    state: text(&agent["state"]).to_owned(),
+                    state: if agent["team_working"] == true {
+                        "team_working".to_owned()
+                    } else {
+                        text(&agent["state"]).to_owned()
+                    },
                 },
             )
         })

@@ -174,7 +174,7 @@ final class LiveActivities {
     static func status(_ topics: [Topic], project: (Topic) -> (name: String, color: Int?)) -> LiveContent {
         let live = topics.filter { $0.state != .exited }
         let asking = live.filter { $0.state.needsAttention }
-        let working = live.filter { $0.state == .running || $0.state == .starting }
+        let working = live.filter { $0.state.working }
         var rows: [LiveContent.ProjectRow] = []
         for topic in asking + working {
             let (name, color) = project(topic)
