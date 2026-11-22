@@ -19,6 +19,7 @@ pub(super) const METHODS: &[Method] = &[
     ("agent_plan", agent_plan),
     ("read_agent_question", read_agent_question),
     ("read_agent_approval", read_agent_approval),
+    ("read_agent_dialog", read_agent_dialog),
     ("answer_agent_approval", answer_agent_approval),
     ("answer_agent_question", answer_agent_question),
     ("send_message", send_message),
@@ -329,6 +330,26 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
         None
     };
     Ok(json!({"id": args.id, "approval": approval}))
+}
+
+/// A dialog a Mod-bridged agent waits on in its terminal that Vendetta cannot
+/// answer (Claude's own confirmations, an MCP server's request), for the
+/// owner to read: `{id, dialog}`, `dialog` null when none is open.
+fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    let args: Id = serde_json::from_value(arguments)?;
+    let (_, agent) = control.resolve(&args.id)?;
+    let start = control
+        .agents
+        .get(&args.id)
+        .context("Agent identity unavailable")?
+        .start
+        .clone();
+    let dialog = if agent.state == State::Input && !agent.question_pending {
+        crate::agents::interactive::read_dialog(&agent, &start)?
+    } else {
+        None
+    };
+    Ok(json!({"id": args.id, "dialog": dialog}))
 }
 
 /// The owner's answer to that dialog, from the chooser or an app device

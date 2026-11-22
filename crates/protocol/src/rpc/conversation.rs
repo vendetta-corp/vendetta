@@ -11,6 +11,7 @@ requests! {
     ReadAgentTodos = "read_agent_todos" {id};
     ReadAgentQuestion = "read_agent_question" {id};
     ReadAgentApproval = "read_agent_approval" {id};
+    ReadAgentDialog = "read_agent_dialog" {id};
     InterruptAgent = "interrupt_agent" {id};
     /// The calling agent's own plan as clients show it.
     AgentPlan = "agent_plan" {};
