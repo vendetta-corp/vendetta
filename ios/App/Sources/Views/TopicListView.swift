@@ -1918,6 +1918,8 @@ struct TopicRow: View {
                     if let body = asked?.body { questionInset(body) }
                 } else if state == .starting {
                     StartingLabel()
+                } else if state == .teamWorking {
+                    TintedStatus(state: state, text: state.label, lineLimit: 3)
                 } else {
                     let words = subtitle(latest)
                     Text(words).font(Quiet.Fonts.rowSecondary)
@@ -1973,6 +1975,9 @@ struct TopicRow: View {
                         TintedStatus(state: state, text: status(asked), lineLimit: 2, glyph: false)
                     } else if state == .starting {
                         StartingLabel()
+                    } else if state == .teamWorking {
+                        // Idle itself, not done: what its team does shows in their own rows.
+                        TintedStatus(state: state, text: state.label, glyph: false)
                     } else if let declared = topic.declared, let label = declared.stateLabel {
                         // Paused or failed: its file waits for the owner to start it.
                         Text(label)

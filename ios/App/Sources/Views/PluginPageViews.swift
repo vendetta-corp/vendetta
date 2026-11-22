@@ -102,7 +102,10 @@ struct PluginPageScreen: View {
                             Haptics.select()
                             filtering = true
                         } label: {
-                            Image(systemName: filter.wrappedValue.picks ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                            let toggles = (bar?.node["facets"].array ?? []).map(UiFacet.init).filter(\.toggle)
+                            Image(
+                                systemName: filter.wrappedValue.without(toggles).picks
+                                    ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                         }
                         .accessibilityLabel("Filter")
                         .accessibilityIdentifier("ui-filter")
@@ -1121,9 +1124,14 @@ struct UiAgent: View {
                 guard let label = action["label"].string, let on = UiOn(action["on"]) else { return nil }
                 return CardAction(item: item, label: label, symbol: action["icon"]["symbol"].string, on: on, aria: action["aria"].string)
             }
-            DashboardCardView(
-                agent: agent, answers: node["answers"] == true, pluginActions: actions, now: scope.now, actions: scope.cardActions,
-                perform: perform)
+            VStack(alignment: .leading, spacing: 6) {
+                DashboardCardView(
+                    agent: agent, answers: node["answers"] == true, pluginActions: actions, now: scope.now, actions: scope.cardActions,
+                    perform: perform)
+                if let tree = scope.visible.trees[key], tree.shown {
+                    UiTeamTree(key: key, node: node, tree: tree, title: agent.title, scope: scope)
+                }
+            }
         }
     }
 
@@ -1137,7 +1145,75 @@ struct UiAgent: View {
     }
 }
 
+/// An agent's team beneath its card: a disclosure with the members' count
+/// and how many work, then, once opened, its direct members' cards indented
+/// along a rule, each with its own tree. Collapsed until opened; kept open per device.
+struct UiTeamTree: View {
+    @Environment(AppModel.self) private var model
+    var key: String
+    var node: JSON
+    var tree: UiVisible.Tree
+    var title: String
+    var scope: UiScope
+
+    var body: some View {
+        let open = model.treeOpen(scope.plugin, scope.pageID, key)
+        let members = scope.shown(node, "team").filter { scope.node($0)["kind"] == "agent" }
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                Haptics.select()
+                withAnimation(.dashboardMove) { model.setTreeOpen(scope.plugin, scope.pageID, key, !open) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .imageScale(.small)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Image(systemName: "person.3").imageScale(.small)
+                    Text(tree.members == 1 ? "1 member" : "\(tree.members) members")
+                    if tree.working > 0 {
+                        Text("·").foregroundStyle(Quiet.faint)
+                        Text("\(tree.working) working").foregroundStyle(Quiet.live)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(Quiet.Fonts.meta)
+                .foregroundStyle(Quiet.muted)
+                .monospacedDigit()
+                .padding(.horizontal, 12)
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                "\(open ? "Hide" : "Show") the team of \(title), \(tree.members) \(tree.members == 1 ? "member" : "members"), \(tree.working) working")
+            .accessibilityAddTraits(open ? .isSelected : [])
+            .accessibilityIdentifier("tree-\(key)")
+            if open {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(members, id: \.self) { member in
+                        UiAgent(key: member, node: scope.node(member), scope: scope)
+                            .transition(.dashboardCard)
+                    }
+                }
+                .padding(.leading, 14)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Quiet.rule2).frame(width: 1).padding(.leading, 5).padding(.bottom, 4)
+                }
+            }
+        }
+    }
+}
+
 // MARK: Filters
+
+extension UiFilter {
+    /// The filter without these facets' picks: what narrows, a switch's view aside.
+    func without(_ facets: [UiFacet]) -> UiFilter {
+        var next = self
+        for facet in facets { next.facets[facet.id] = nil }
+        return next
+    }
+}
 
 /// One facet of a filter bar, as the plugin offers it.
 struct UiFacet: Identifiable {
@@ -1152,6 +1228,8 @@ struct UiFacet: Identifiable {
     var id: String
     var label: String
     var menu: Bool
+    /// A two-way switch: `label` with nothing picked, its one option's label with it picked.
+    var toggle: Bool
     var symbol: String?
     var options: [Option]
 
@@ -1159,6 +1237,7 @@ struct UiFacet: Identifiable {
         id = json["id"].string ?? ""
         label = json["label"].string ?? ""
         menu = json["style"] == "menu"
+        toggle = json["style"] == "toggle"
         symbol = json["icon"]["symbol"].string
         options = (json["options"].array ?? []).compactMap { option in
             guard let value = option["value"].string else { return nil }
@@ -1214,8 +1293,20 @@ struct UiFilterBar: View {
     var scope: UiScope
 
     var body: some View {
-        let facets = (node["facets"].array ?? []).map(UiFacet.init)
+        let all = (node["facets"].array ?? []).map(UiFacet.init)
+        // Switches lead, on every width; the rest are chips and menus.
+        let toggles = all.filter { $0.toggle && $0.options.count == 1 }
+        let facets = all.filter { !($0.toggle && $0.options.count == 1) }
         VStack(alignment: .leading, spacing: 0) {
+            if !toggles.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(toggles) { FacetToggle(facet: $0, filter: scope.filter, set: scope.setFilter) }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, scope.wide ? Quiet.Metrics.gutter : 16)
+                .padding(.top, 8)
+                .padding(.bottom, scope.wide ? 0 : 8)
+            }
             if scope.wide {
                 ScrollView(.horizontal) {
                     HStack(spacing: 6) {
@@ -1242,11 +1333,39 @@ struct UiFilterBar: View {
                 .padding(.top, 8)
                 .padding(.bottom, 10)
             }
-            ActiveFilters(facets: facets, filter: scope.filter, set: scope.setFilter)
+            let narrows = scope.filter.without(toggles).narrows
+            ActiveFilters(facets: facets, filter: scope.filter, set: scope.setFilter, kept: Set(toggles.map(\.id)))
                 .padding(.horizontal, scope.wide ? Quiet.Metrics.gutter : 16)
-                .padding(.bottom, scope.filter.narrows ? (scope.wide ? 10 : 8) : 0)
-                .padding(.top, scope.filter.narrows && !scope.wide ? 8 : 0)
+                .padding(.bottom, narrows ? (scope.wide ? 10 : 8) : 0)
+                .padding(.top, narrows && !scope.wide ? 8 : 0)
         }
+    }
+}
+
+/// A toggle facet: a two-way switch between nothing picked (`label`) and its one option.
+struct FacetToggle: View {
+    var facet: UiFacet
+    var filter: UiFilter
+    var set: (UiFilter) -> Void
+
+    var body: some View {
+        let option = facet.options[0]
+        let on = filter.picked(facet.id).contains(option.value)
+        Picker(
+            facet.label,
+            selection: Binding(
+                get: { on },
+                set: { picked in
+                    Haptics.select()
+                    set(filter.setting(facet.id, picked ? [option.value] : []))
+                })
+        ) {
+            Text(facet.label).tag(false)
+            Text(option.label).tag(true)
+        }
+        .pickerStyle(.segmented)
+        .fixedSize()
+        .accessibilityIdentifier("filter-\(facet.id)")
     }
 }
 
@@ -1327,6 +1446,8 @@ struct ActiveFilters: View {
     var facets: [UiFacet]
     var filter: UiFilter
     var set: (UiFilter) -> Void
+    /// Facets Clear leaves as they are: the switches, which choose a view, not a narrowing.
+    var kept: Set<String> = []
 
     private struct Chip: Identifiable {
         var facet: UiFacet?
@@ -1365,7 +1486,7 @@ struct ActiveFilters: View {
                 }
                 Button("Clear") {
                     Haptics.select()
-                    set(UiFilter())
+                    set(UiFilter(facets: filter.facets.filter { kept.contains($0.key) }))
                 }
                 .font(Quiet.Fonts.chip)
                 .foregroundStyle(Quiet.ink2)
@@ -1388,7 +1509,8 @@ struct FilterSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    ForEach(facets.map(UiFacet.init)) { facet in
+                    // The bar's switches stay on the page itself.
+                    ForEach(facets.map(UiFacet.init).filter { !$0.toggle }) { facet in
                         if !facet.options.isEmpty || !filter.picked(facet.id).isEmpty {
                             Text(facet.label).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted)
                             FlowLayout(spacing: 6) {
@@ -1408,7 +1530,11 @@ struct FilterSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear") { filter = UiFilter(query: filter.query) }.disabled(!filter.picks)
+                    let toggles = facets.map(UiFacet.init).filter(\.toggle)
+                    Button("Clear") {
+                        filter = UiFilter(facets: filter.facets.filter { key, _ in toggles.contains { $0.id == key } }, query: filter.query)
+                    }
+                    .disabled(!filter.without(toggles).picks)
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }

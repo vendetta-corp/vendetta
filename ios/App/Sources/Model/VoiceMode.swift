@@ -199,7 +199,8 @@ final class VoiceMode {
     func update() {
         guard let model else { return }
         let state = model.state
-        let agent = topic.flatMap { state.topics[$0]?.state }
+        // A manager whose team works is idle itself: its turn has ended.
+        let agent = topic.flatMap { state.topics[$0]?.state.own }
         if agent == .running { turn.sawRunning = true }
         if agent == .approval, phase != .needsScreen {
             takeScreen("The agent needs your approval in its terminal.", id: "voice-approval")
@@ -275,7 +276,7 @@ final class VoiceMode {
     }
 
     private func afterReading() {
-        let agent = topic.flatMap { model?.state.topics[$0]?.state }
+        let agent = topic.flatMap { model?.state.topics[$0]?.state.own }
         if agent == .running {
             phase = .waiting
         } else {
