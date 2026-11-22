@@ -108,8 +108,12 @@ export class CommandLine {
     return this.cards().filter((c) => c.kind === "approval");
   }
 
+  /** Cards older than the newest message there was when the line opened, as history brings them, are shown, never announced. */
+  private since = 0;
+
   /** What waits when the line opens is shown, never announced. */
   start() {
+    for (const list of Object.values(this.host.state().messages)) for (const m of list) if (m.ts > this.since) this.since = m.ts;
     for (const card of this.cards()) this.announced.add(card.message);
   }
 
@@ -121,6 +125,7 @@ export class CommandLine {
     for (const card of [...cards].reverse()) {
       if (this.announced.has(card.message)) continue;
       this.announced.add(card.message);
+      if (card.ts <= this.since) continue;
       voice?.announce(`priority-${card.message}`, announcement(card));
     }
     if (this.pending && !cards.some((c) => c.message === this.pending!.card.message)) this.clearPending();
