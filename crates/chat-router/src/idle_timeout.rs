@@ -30,6 +30,12 @@ pub(super) struct Stop {
     phase: StopPhase,
 }
 
+impl Stop {
+    pub(super) fn conversation_key(&self) -> &str {
+        &self.conversation_key
+    }
+}
+
 pub(super) struct HeldPrompt {
     updates: std::collections::VecDeque<Incoming>,
     process_key: String,

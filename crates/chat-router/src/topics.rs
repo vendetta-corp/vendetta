@@ -390,6 +390,13 @@ impl Router {
             // The deleted topic's no-replay watermarks stay with the conversation.
             topic.retired_operations =
                 std::mem::take(&mut self.state.topics[index].retired_operations);
+            // An inactivity stop belonged to the deleted process and names the deleted
+            // topic's place: kept, it would no longer match a topic and the state would be
+            // refused on the next start.
+            let key = topic.conversation_key.clone();
+            self.state
+                .idle_stops
+                .retain(|stop| stop.conversation_key() != key);
             self.state.topics[index] = topic;
             index
         } else {

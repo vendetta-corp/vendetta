@@ -590,6 +590,15 @@ fn a_conversation_deleted_from_the_chooser_gets_a_new_topic_once_resumed() {
     // An auto-delete or the chooser deleted it: its topic is gone, and the
     // request stays on record while its outcome is uncertain.
     local_request(&mut router, &harness, DeletionState::Uncertain);
+    // It had been stopped for inactivity before it was deleted.
+    let place = router.state.topics[0].destination.clone().unwrap();
+    router.state.idle_stops.push(
+        serde_json::from_value(
+            json!({"conversation_key": "conversation-a", "process_key": "process-a",
+            "provider": router.state.topics[0].provider, "destination": place, "phase": "exited"}),
+        )
+        .unwrap(),
+    );
     router.state.topics[0].deleted = true;
     router.state.topics[0].closed = true;
     let mut resumed = agent("running");
@@ -613,4 +622,6 @@ fn a_conversation_deleted_from_the_chooser_gets_a_new_topic_once_resumed() {
         .find(|topic| !topic.deleted)
         .unwrap();
     assert_eq!(topic.process_key, "process-resumed");
+    // The stop went with the deleted topic, so the state still loads.
+    router.state.validate(&*router.transport).unwrap();
 }
