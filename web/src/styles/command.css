@@ -1,0 +1,171 @@
+/* Command mode: the open line to the Master. Quiet tokens only. */
+.shell.has-command-column {
+  grid-template-columns: var(--sidebar) minmax(0, 1fr) clamp(380px, 32vw, 560px);
+}
+.chat__head--command h1 {
+  font-weight: 600;
+}
+
+/* The line: state, what is said or heard, and its three controls. */
+.line-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 52px;
+  padding: var(--space-xs) var(--q-gutter);
+  background: var(--q-paper);
+}
+.line-bar__orb {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-round);
+  color: var(--q-ink);
+  background: var(--q-paper-3);
+  transition: transform var(--dur-micro) var(--ease-out);
+}
+.line-bar.tone-accent .line-bar__orb,
+.line-bar.tone-alarm .line-bar__orb {
+  color: var(--color-paper);
+  background: var(--tone-live);
+}
+.line-bar.tone-live .line-bar__orb {
+  color: var(--color-paper);
+  background: var(--tone-ready);
+}
+.line-bar.tone-ask .line-bar__orb {
+  color: var(--color-paper);
+  background: var(--tone-ask);
+}
+.line-bar__state {
+  flex: none;
+  font-weight: 600;
+  font-size: var(--q-label);
+}
+.line-bar__detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--q-ink-2);
+  font-size: var(--q-label);
+}
+.line-bar__actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-2xs);
+}
+.line-bar__actions .key-hint {
+  margin-left: var(--space-2xs);
+}
+
+/* An agent the Master named, live. */
+.agent-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  width: 100%;
+  margin: var(--space-2xs) 0;
+  padding: var(--q-row-pad) var(--space-sm);
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--q-dur) var(--q-ease), border-color var(--q-dur) var(--q-ease);
+}
+.agent-row:hover {
+  background: var(--q-paper-3);
+}
+.agent-row.is-open {
+  border-color: var(--q-ink-2);
+}
+.agent-row__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.agent-row__project {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+  white-space: nowrap;
+}
+.agent-row__now {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+}
+.md-item .agent-row {
+  margin: 0;
+}
+
+/* The agent beside the Master: where the inspector sits. */
+.command-column {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
+}
+.command-column > .chat {
+  flex: 1;
+  min-height: 0;
+}
+/* On a narrow window, a sheet over the line. */
+.command-column--sheet {
+  position: fixed;
+  inset: 12% 0 0 0;
+  z-index: var(--z-modal);
+  border-left: 0;
+  border-top: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  box-shadow: var(--shadow-card);
+  animation: rise var(--dur-short) var(--ease-out);
+}
+
+@media (max-width: 640px) {
+  .line-bar {
+    flex-wrap: wrap;
+  }
+  .line-bar__detail {
+    flex-basis: calc(100% - 120px);
+  }
+  .line-bar__actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .agent-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .agent-row__now {
+    grid-column: 2 / -1;
+  }
+}
+/* A phone hides a chat header's buttons behind More; the agent's sheet keeps its two. */
+.command-column .chat__head .chat__actions > .btn--ghost {
+  display: inline-flex;
+}
+/* A list item that is an agent's row: the row alone, full width. */
+.md-list li:has(> .md-item > .agent-row) {
+  padding-inline-start: 0 !important;
+}
+.md-list li:has(> .md-item > .agent-row) > .md-marker {
+  display: none;
+}
+.md-item:has(> .agent-row) {
+  flex: 1;
+  min-width: 0;
+}

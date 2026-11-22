@@ -36,6 +36,19 @@ VAD) that runs in the page: nothing you say leaves the browser until the note is
 first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
 that cannot run it or record compressed audio listens for your level instead.
 
+**Command** at the top of the web client's sidebar (K in jump mode; in the dock on a
+phone) opens an open line to the Master: you talk, it answers aloud, and between your
+turns it tells you what your agents did, from the [command feed](master.md#command-mode),
+after a short tone, never over you. Its chat shows in the middle with no message box;
+each agent a reply names on a line of its own is a live row (state, project, what it does
+now), and the reply is read without those lines. Click a row to open that agent's chat
+beside the Master, with its own message box; the Master is told which agent you are
+looking at. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
+words being read), or Muted (how many replies wait). M mutes: nothing is heard or sent,
+and what arrives is read when you unmute. R reads the last reply again. Escape closes the
+agent's chat, then ends command mode, as End does; while it is on, that browser gets no
+other chats' alerts.
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
@@ -297,7 +310,7 @@ screen, project, and chat in the sidebar, and a digit beside the open screen's b
 press it to go there. Escape, or any key without a label, cancels and leaves the caret
 where it was. Everything that is not a list's item keeps one letter, whatever the list or
 tab: Overview (O), Calendar (C), Tasks (T), Schedules (R), Chats (L), History (H), Settings
-(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Select agents (X),
+(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Command (K), Select agents (X),
 and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first free letter of
 its name and keeps it as more plugins arrive. The list takes the letters left, in order,
 home row first, with two keys each once they run out. With shortcut hints

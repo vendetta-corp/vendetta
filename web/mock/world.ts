@@ -82,7 +82,7 @@ export const sha = (text: string) => createHash("sha256").update(text).digest("h
 const conversationHash = (key: string) => sha(key).slice(0, 32);
 const replyAnchor = (text: string) => sha(`agent\n${text.trim()}`).slice(0, 16);
 /** A reference link to a chat, or to one final reply in it. */
-const referenceLink = (topic: string, reply?: string) => `vendetta://conversation/${conversationHash(keyOf(topic))}${reply === undefined ? "" : `/reply/${replyAnchor(reply)}`}`;
+export const referenceLink = (topic: string, reply?: string) => `vendetta://conversation/${conversationHash(keyOf(topic))}${reply === undefined ? "" : `/reply/${replyAnchor(reply)}`}`;
 
 export const messages: J[] = [];
 export const blobs: Record<string, { mime: string; data: string; file_name?: string; duration?: number }> = {};
