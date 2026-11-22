@@ -2,7 +2,7 @@
 // one per project for whom it is shared with and what it gets
 // (docs/dev/plans/sharing.md). Desktop shows the list beside the open screen;
 // a phone, one at a time.
-import { ArrowLeft, ChevronRight, Container, Copy, Download, FolderGit2, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
+import { ChevronRight, Container, Copy, Download, FolderGit2, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type Item, type Overview, type Person, type PickerKind, ofKind, personTarget, plural, projectTarget } from "../kit/people";
 import { type Job, type RemovalPlan, jobSteps, peopleJobs } from "../kit/sharing";
@@ -48,10 +48,13 @@ export function PeopleScreen({ view }: { view: PeopleView }) {
   const [adding, setAdding] = useState(false);
   const open = "project" in view || !!view.person;
   const admin = !!overview?.me.admin;
-  const back = "project" in view && view.owner ? { person: view.owner } : undefined;
   return (
     <main className={cx("screen screen--people", narrow && open && "is-detail")} aria-label="People">
-      {(!narrow || !open) && (
+      {narrow && open ? (
+        <header className="screen__head">
+          <h1>{"project" in view ? view.project : view.person === ME ? "You" : view.person === EVERYONE ? "Everyone" : (overview?.people.find((p) => p.name === view.person)?.display ?? overview?.admin?.display ?? view.person)}</h1>
+        </header>
+      ) : (
         <header className="screen__head">
           <h1>People</h1>
           <span className="screen__spacer" />
@@ -70,11 +73,6 @@ export function PeopleScreen({ view }: { view: PeopleView }) {
         )}
         {(!narrow || open) && (
           <div className="people-split__detail">
-            {narrow && open && (
-              <button type="button" className="people-back" onClick={() => go(back)}>
-                <ArrowLeft size={16} aria-hidden /> {back ? (overview?.people.find((p) => p.name === back.person)?.display ?? "Back") : "People"}
-              </button>
-            )}
             {open ? (
               overview ? (
                 <Detail overview={overview} view={view} />
@@ -305,6 +303,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
       )}
       <div className={cx("person-cols", !admin && "is-single")}>
         <div className="person-cols__col">
+          <div className="person-projects">
           <SectionLabel title="Projects" />
           <div className="q-group">
             {person.projects.length === 0 && (!admin || settingUp) && <p className="q-group__empty">No projects yet.</p>}
@@ -317,8 +316,9 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
               </button>
             )}
           </div>
+          </div>
           {admin && (
-            <>
+            <div className="person-settings">
               <SectionLabel title={person.display} />
               <div className="q-group">
                 <div className="q-grow">
@@ -338,11 +338,11 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
                   Remove {person.display}
                 </button>
               </div>
-            </>
+            </div>
           )}
         </div>
         {admin && (
-          <div className="person-cols__col">
+          <div className="person-cols__col person-sharing">
             <SharingList target={personTarget(person.name)} items={person.sharing} who={person.display} caption={`For every project ${person.display} makes, and ${person.display}’s Master.`} basics={["claude", "git", "voice"]} editable />
           </div>
         )}

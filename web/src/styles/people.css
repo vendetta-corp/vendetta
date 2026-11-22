@@ -22,23 +22,6 @@
 .people-split__detail > .empty {
   margin-top: 18vh;
 }
-.screen--people.is-detail .screen__body {
-  padding-top: 4px;
-}
-.people-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 40px;
-  margin: 4px var(--space-sm) 0;
-  padding: 0 var(--space-xs);
-  border: 0;
-  background: none;
-  color: var(--color-accent);
-  font: inherit;
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
 
 /* MARK: List rows */
 
@@ -523,6 +506,19 @@ button.q-grow:disabled {
   .person-cols,
   .person-cols.is-single {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* Stacked as iOS: Projects, then Sharing, then their settings. */
+  .person-cols > .person-cols__col:has(.person-settings) {
+    display: contents;
+  }
+  .person-projects {
+    order: 0;
+  }
+  .person-sharing {
+    order: 1;
+  }
+  .person-settings {
+    order: 2;
   }
   .people-list {
     padding: 8px var(--space-xs);
