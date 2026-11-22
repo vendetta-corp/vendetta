@@ -219,6 +219,8 @@ extension MockSocket {
             ["id": "g-master", "name": "vendetta-master"], ["id": "g-coach", "name": "peak-coach"],
             ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
         ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
+            // Projects whose chats are all gone (MUX_GROUPS, comma-separated), as auto-delete leaves them.
+            + (ProcessInfo.processInfo.environment["MUX_GROUPS"] ?? "").split(separator: ",").map { ["id": .string("g-\($0)"), "name": .string(String($0))] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
         topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
