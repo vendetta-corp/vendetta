@@ -34,6 +34,8 @@ export interface UiNode {
   facets?: Record<string, string[]>;
   /** Texts a page's search finds it by; a `header`'s `true` makes it the search field. */
   search?: string[] | boolean;
+  /** It passes only while the filter picks one of these values for each such facet. */
+  only?: Record<string, string[]>;
   required?: boolean;
   [field: string]: unknown;
 }
@@ -215,10 +217,18 @@ export function applyPatch(page: UiPage, patch: UiPatch): UiPage {
   return { ...next, nodes };
 }
 
-/** What a filter hides on a page, and each counting layout's visible children, from the kit. */
+/** An agent's team as its disclosure shows it: members at any depth, how many work, and whether one passes the filter. */
+export interface TeamTree {
+  members: number;
+  working: number;
+  shown: boolean;
+}
+
+/** What a filter hides on a page, each counting layout's visible children, and each card with a team's tree, from the kit. */
 export interface Visible {
   hidden: ReadonlySet<string>;
   counts: Readonly<Record<string, number>>;
+  trees?: Readonly<Record<string, TeamTree>>;
 }
 
 /**
@@ -232,6 +242,10 @@ export function filtered(page: UiPage): UiPage {
     const kept: UiNode = { kind: node.kind };
     if (node.facets !== undefined) kept.facets = node.facets;
     if (node.search !== undefined) kept.search = node.search;
+    if (node.only !== undefined) kept.only = node.only;
+    // A tree's counts read its members' states.
+    if (node.team !== undefined) kept.team = node.team;
+    if (node.kind === "agent" && node.agent && typeof node.agent === "object") kept.agent = { state: (node.agent as { state?: unknown }).state };
     if (node.count !== undefined) {
       kept.count = node.count;
       kept.children = node.children;
@@ -242,8 +256,8 @@ export function filtered(page: UiPage): UiPage {
 }
 
 export function visible(page: UiPage, filter: UiFilter): Visible {
-  const read = JSON.parse(kit.uiVisible(JSON.stringify(filtered(page)), JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number> };
-  return { hidden: new Set(read.hidden ?? []), counts: read.counts ?? {} };
+  const read = JSON.parse(kit.uiVisible(JSON.stringify(filtered(page)), JSON.stringify(filter))) as { hidden?: string[]; counts?: Record<string, number>; trees?: Record<string, TeamTree> };
+  return { hidden: new Set(read.hidden ?? []), counts: read.counts ?? {}, trees: read.trees ?? {} };
 }
 
 /** Whether a filter narrows anything. */
@@ -262,6 +276,51 @@ export function keptUiFilter(value: unknown): UiFilter {
 
 /** Where a page's filter is kept on this device. */
 export const filterKey = (plugin: string, page: string) => `ui:${plugin}:${page}`;
+
+// MARK: Team trees
+
+/** Where a page's open trees are kept on this device. */
+export const treesKey = (plugin: string, page: string) => `ui:${plugin}:${page}:trees`;
+
+/** The open trees as this device kept them: node keys. */
+export function keptTrees(value: unknown): Set<string> {
+  return new Set(strings(value));
+}
+
+/** What joins a tree card's place: its managers' node keys, then its own. */
+export const TREE_SEP = "\u001f";
+export const treePath = (parent: string, key: string) => `${parent}${TREE_SEP}${key}`;
+/** The node a card's place draws. */
+export const pathNode = (path: string) => path.slice(path.lastIndexOf(TREE_SEP) + 1);
+
+/** An `agent` node's direct members: the `agent` nodes its `team` names that the page holds. */
+export function teamOf(page: UiPage, node: UiNode | undefined): string[] {
+  return strings(node?.team).filter((key) => page.nodes[key]?.kind === "agent");
+}
+
+/** A tree's disclosure: "4 members · 2 working". */
+export function treeWords(tree: TeamTree): string {
+  const count = `${tree.members} ${tree.members === 1 ? "member" : "members"}`;
+  return tree.working ? `${count} · ${tree.working} working` : count;
+}
+
+/**
+ * The cards the keyboard walks through, in the order they draw: each card, then
+ * its open tree's members that pass, each followed by its own open tree. A tree
+ * card's place is its managers' keys and its own, joined; a member already on
+ * the path is left out.
+ */
+export function withTrees(page: UiPage, keys: readonly string[], open: ReadonlySet<string>, passes: (key: string) => boolean): string[] {
+  const out: string[] = [];
+  const walk = (path: string, key: string, above: ReadonlySet<string>) => {
+    out.push(path);
+    if (!open.has(key)) return;
+    const on = new Set(above).add(key);
+    for (const member of teamOf(page, page.nodes[key])) if (!on.has(member) && passes(member)) walk(treePath(path, member), member, on);
+  };
+  for (const key of keys) walk(key, key, new Set());
+  return out;
+}
 
 /** A node's kind and its click are drawable here. */
 export function drawable(node: UiNode | undefined): node is UiNode {

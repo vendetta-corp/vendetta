@@ -579,3 +579,20 @@ input[type="range"] {
   pointer-events: none;
   user-select: none;
 }
+
+/* A manager idle while its team works: the team glyph in the running tone, steady. */
+.state-dot.is-team::before {
+  content: none;
+}
+.state-dot.is-team {
+  display: inline-grid;
+  place-items: center;
+  overflow: visible;
+}
+.state-dot__team {
+  color: var(--tone);
+  flex: none;
+}
+.avatar .state-dot.is-team .state-dot__team {
+  margin: 1px;
+}
