@@ -49,10 +49,10 @@ extension AppModelTests {
         // Off, then on again: a running project of hers takes it at its next restart.
         let off = await model.setSharing(.person("ana"), "claude", on: false)
         XCTAssertTrue(off)
-        XCTAssertNil(model.sharingList(.person("ana")).first { $0.kind == "claude" })
+        XCTAssertNil(model.sharingList(.person("ana")).first { $0.kind == .claude })
         let on = await model.setSharing(.person("ana"), "claude", on: true)
         XCTAssertTrue(on)
-        let claude = try XCTUnwrap(model.sharingList(.person("ana")).first { $0.kind == "claude" })
+        let claude = try XCTUnwrap(model.sharingList(.person("ana")).first { $0.kind == .claude })
         XCTAssertEqual(claude.stateLine, "Applies when pinebox restarts")
 
         // My own project has my Claude: refused, nothing changes.
@@ -65,8 +65,8 @@ extension AppModelTests {
         let model = await peopleModel()
         let skills = try await model.sharingSources(.skills, .person("ana")).get().items
         XCTAssertEqual(skills.first { $0.what == "skill:humanizer" }?.on, true)
-        XCTAssertEqual(skills.first { $0.what == "skill:writing-plans" }?.sources, ["everyone"])
-        XCTAssertEqual(skills.first { $0.what == "skill:proton-pass" }?.state, "refused")
+        XCTAssertEqual(skills.first { $0.what == "skill:writing-plans" }?.sources, [.everyone])
+        XCTAssertEqual(skills.first { $0.what == "skill:proton-pass" }?.state, .refused)
         XCTAssertNotNil(skills.first { $0.what == "skill:proton-pass" }?.reason)
         let found = await model.searchSharingItems("npm", .person("ana"))
         XCTAssertEqual(found.map(\.title), ["npm token"])
@@ -78,10 +78,10 @@ extension AppModelTests {
     func testAnAddedPersonSetsUpThenHasACode() async throws {
         let model = await peopleModel()
         guard case .done = await model.startJob(.addPerson(name: "eva", displayName: "Eva")) else { return XCTFail("refused") }
-        let online = await wait { model.peopleOverview?.person("eva")?.status == "online" }
+        let online = await wait { model.peopleOverview?.person("eva")?.status == .online }
         XCTAssertTrue(online)
         let eva = try XCTUnwrap(model.peopleOverview?.person("eva"))
-        XCTAssertEqual(eva.sharing?.map(\.kind), ["claude", "git", "voice", "skill"], "the defaults, and what Everyone has")
+        XCTAssertEqual(eva.sharing?.map(\.kind), [.claude, .git, .voice, .skill], "the defaults, and what Everyone has")
         let card = try await model.connect("eva").get()
         XCTAssertFalse(card.code.isEmpty)
         XCTAssertTrue(card.invite.contains(card.code))

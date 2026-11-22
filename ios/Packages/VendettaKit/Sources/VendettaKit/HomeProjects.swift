@@ -9,7 +9,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
     public var label: String { self == .failed ? "not finished" : rawValue }
 
     public init(project: WireContainerProject, jobs: Jobs) {
-        let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.instance == nil ? $0 : nil }
+        let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.person == nil ? $0 : nil }
         switch project.state {
         // The job's own end is trusted over a list read before the machine linked:
         // done is running, not building, until the list catches up.
@@ -82,8 +82,8 @@ extension Jobs {
         let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate]
         let was = Dictionary(before.all.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         var seen: [String?] = []
-        for job in all where kinds.contains(job.kind) && was[job.id] != job.state && !seen.contains(job.instance) {
-            seen.append(job.instance)
+        for job in all where kinds.contains(job.kind) && was[job.id] != job.state && !seen.contains(job.person) {
+            seen.append(job.person)
         }
         return seen
     }

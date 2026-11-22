@@ -240,7 +240,7 @@ struct MachinePanel: View {
                     if machine.state == .absent {
                         // Recorded with no machine: being made while its create runs, else never finished.
                         let creating = model.jobs.all.contains {
-                            $0.kind == .projectCreate && $0.running && $0.target == project && $0.instance == instance
+                            $0.kind == .projectCreate && $0.running && $0.target == project && $0.person == instance
                         }
                         Section {
                             if let id = finishJob, let job = model.jobs[id] {
