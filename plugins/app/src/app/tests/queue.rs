@@ -107,3 +107,20 @@ fn a_queued_message_stops_sending_however_the_turn_ends() {
     app.poll(Some(offset), &[], &[]).unwrap();
     assert!(hub.lock().queue_json(&id)["sending"].is_null());
 }
+
+#[test]
+fn a_manager_whose_team_works_takes_its_queued_message() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let id = destination.thread.clone().unwrap();
+    hub.lock()
+        .edit_queue(&id, "add", None, Some("next"), None)
+        .unwrap();
+    assert!(app.poll(None, &[], &[]).unwrap().is_empty());
+    app.rename(&destination, "▷ vendetta / lead").unwrap();
+    let sent = app.poll(None, &[], &[]).unwrap();
+    assert_eq!(sent[0].text.as_deref(), Some("next"));
+    let state = hub.lock();
+    let meta = state.persisted.topics[&id].clone();
+    assert_eq!(state.wire_topic(&meta).state, TopicState::TeamWorking);
+}
