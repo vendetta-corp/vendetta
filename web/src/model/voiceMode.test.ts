@@ -294,6 +294,61 @@ describe("an open line", () => {
     expect(c.voice.phase).toBe("listening");
   });
 
+  /** An open line whose tone plays until `ring()`. */
+  const ringing = () => {
+    let ring = () => {};
+    const c = conversation({
+      continuous: true,
+      bargeIn: true,
+      earcon: () => new Promise<void>((resolve) => (ring = resolve)),
+      spoken: (message, text) => withoutAgentLines(markdownOf(message), text),
+    });
+    return { ...c, ring: () => ring() };
+  };
+
+  it("Skip during the tone cancels the reading about to start, and reads the next", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    const second = c.reply("Second thing.");
+    expect(c.voice.phase).toBe("speaking");
+    c.voice.skip();
+    c.ring();
+    await tick();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([second.id]);
+    expect(c.speaker.text).toBe("Second thing.");
+  });
+
+  it("stop during the tone cancels the reading about to start, and the line listens", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    c.voice.stopReading();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([]);
+    expect(c.speaker.current).toBeUndefined();
+    expect(c.voice.phase).toBe("listening");
+  });
+
+  it("speech over the tone takes the turn: the reading never starts", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    expect(c.input.monitoring).toBe(true);
+    c.input.speakOver();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([]);
+    expect(c.voice.phase).toBe("listening");
+    expect(c.voice.heard).toBe(true);
+  });
+
   it("never reads over the owner: a reply that comes while they speak waits for their turn to go", async () => {
     const c = open();
     c.voice.start();

@@ -765,7 +765,16 @@ export class VoiceMode {
     this.readNext();
   }
 
-  /** Stops what is being read, as Skip does: the line listens, or waits on the agent. */
+  /** Skip: what is being read, or about to be after its tone, goes; the next reading follows, else the line listens. */
+  skip() {
+    if (this.phase !== "speaking") return;
+    // Bumped first, so a reading still waiting on its tone never starts.
+    this.listening++;
+    this.speaker.stop();
+    this.spoke();
+  }
+
+  /** Stops what is being read, or about to be after its tone, as "stop" does: the line listens, or waits on the agent. */
   stopReading() {
     if (this.phase !== "speaking") return;
     const reading = this.reading;
@@ -841,8 +850,11 @@ export class VoiceMode {
       };
       // A reply nobody asked for, and an agent that needs the owner, come after a tone.
       const tone = next.kind === "reply" ? next.unprompted : next.priority;
-      if (tone && this.options.earcon) void this.options.earcon().catch(() => {}).then(say);
-      else say();
+      if (tone && this.options.earcon) {
+        // The owner may speak over the tone, as over the reading: "skip" then cancels what was about to be read.
+        if (this.bargeIn) this.input.monitor?.(true);
+        void this.options.earcon().catch(() => {}).then(say);
+      } else say();
       return;
     }
     this.reading = undefined;
