@@ -1,20 +1,10 @@
 // Voice mode's ears in the browser: Silero VAD on this device tells speech
 // from noise, and the note is recorded compressed, from just before the first
 // word to just after the last.
+import { addTap, openMicrophone, problemText } from "./mic";
 import { compressedFormat, Recorder, type VoiceNote, voiceMaxSeconds } from "./recorder";
 import { LevelListener, type VoiceInput, VoiceMode } from "./speech";
 import { Frames, type Silero, SpeechGate, VAD_FRAME, VAD_RATE, frameLevel, loadSilero } from "./vad";
-
-const TAP = `
-class Tap extends AudioWorkletProcessor {
-  process(inputs) {
-    const input = inputs[0];
-    if (input && input[0]) this.port.postMessage(input[0].slice(0));
-    return true;
-  }
-}
-registerProcessor("vendetta-vad-tap", Tap);
-`;
 
 const FRAME_SECONDS = VAD_FRAME / VAD_RATE;
 
@@ -32,8 +22,8 @@ export class VadListener implements VoiceInput {
   /** Nobody spoke this long: the turn starts over, so it never grows large. */
   static readonly idleRestart = 50;
 
-  level = 0;
-  elapsed = 0;
+  private ownLevel = 0;
+  private ownElapsed = 0;
   onHeard?: () => void;
   onEnded?: () => void;
   onChange?: () => void;
@@ -64,23 +54,44 @@ export class VadListener implements VoiceInput {
 
   constructor(private readonly load: () => Promise<Silero> = loadSilero) {}
 
+  /** Why listening failed, or how it listens in a lesser way, as the owner can act on it. */
+  problem?: string;
+
   async start(): Promise<boolean> {
-    if (this.fallback) return this.fallback.start();
+    if (this.fallback) {
+      const ok = await this.fallback.start();
+      this.problem = ok ? this.notice : this.fallback.problem;
+      return ok;
+    }
     if (!this.context) {
       const opened = await this.open();
-      if (opened === "denied") return false;
+      if (opened === "failed") return false;
       if (opened === "unavailable") {
         const level = new LevelListener();
         level.onHeard = () => this.onHeard?.();
         level.onEnded = () => this.onEnded?.();
         level.onChange = () => this.onChange?.();
         this.fallback = level;
-        return level.start();
+        return this.start();
       }
     }
+    if (this.context?.state !== "suspended") this.problem = undefined;
     this.maxDuration = voiceMaxSeconds();
     this.begin();
     return true;
+  }
+
+  /** Said while the level detector listens in Silero's place. */
+  private notice?: string;
+
+  /** 0 to 1, for the orb: the level detector's where it listens instead. */
+  get level(): number {
+    return this.fallback ? this.fallback.level : this.ownLevel;
+  }
+
+  /** Seconds recorded this turn. */
+  get elapsed(): number {
+    return this.fallback ? this.fallback.elapsed : this.ownElapsed;
   }
 
   get track(): MediaStreamTrack | undefined {
@@ -91,40 +102,66 @@ export class VadListener implements VoiceInput {
     return !!this.fallback;
   }
 
-  private async open(): Promise<"open" | "denied" | "unavailable"> {
+  private async open(): Promise<"open" | "failed" | "unavailable"> {
     if (!this.format || typeof AudioWorkletNode === "undefined") return "unavailable";
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch {
-      return "denied";
+      this.stream = await openMicrophone();
+    } catch (error) {
+      this.problem = problemText(error, "The microphone didn't start.");
+      return "failed";
     }
     try {
       this.silero = await this.load();
+    } catch (error) {
+      console.warn("Voice detection didn't load", error);
+      this.notice = "Voice detection didn't load: listening for loudness instead.";
+      this.closeAudio();
+      return "unavailable";
+    }
+    try {
       const context = new AudioContext();
-      const url = URL.createObjectURL(new Blob([TAP], { type: "application/javascript" }));
-      await context.audioWorklet.addModule(url);
-      URL.revokeObjectURL(url);
+      this.context = context;
+      await addTap(context);
       const source = context.createMediaStreamSource(this.stream);
-      const node = new AudioWorkletNode(context, "vendetta-vad-tap");
+      const node = new AudioWorkletNode(context, "vendetta-tap");
       this.frames = new Frames(context.sampleRate / VAD_RATE);
       node.port.onmessage = (event: MessageEvent<Float32Array>) =>
         this.frames?.push(event.data, (frame) => {
           const generation = this.generation;
-          this.judging = this.judging.then(() => this.judge(frame, generation)).catch(() => {});
+          this.judging = this.judging.then(() => this.judge(frame, generation)).catch((error) => this.judgeFailed(error));
         });
       source.connect(node);
       const delay = context.createDelay(2);
       delay.delayTime.value = VadListener.lead;
       this.delayed = context.createMediaStreamDestination();
       source.connect(delay).connect(this.delayed);
-      this.context = context;
       this.node = node;
-      if (context.state === "suspended") await context.resume().catch(() => {});
+      await this.wake(context);
       return "open";
-    } catch {
+    } catch (error) {
+      this.problem = problemText(error, "The microphone's audio didn't start: reload the page.");
       this.closeAudio();
-      return "unavailable";
+      return "failed";
     }
+  }
+
+  /** Runs the audio: a page that has had no click or key yet starts it on the first. */
+  private async wake(context: AudioContext) {
+    if (context.state !== "suspended") return;
+    await Promise.race([context.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 1000))]);
+    if ((context.state as AudioContextState) !== "suspended") return;
+    this.problem = "Click anywhere on the page to start listening.";
+    this.onChange?.();
+    const resume = () => {
+      window.removeEventListener("pointerdown", resume, true);
+      window.removeEventListener("keydown", resume, true);
+      void context.resume().then(() => {
+        if (this.problem?.startsWith("Click anywhere")) this.problem = undefined;
+        this.onChange?.();
+      });
+    };
+    window.addEventListener("pointerdown", resume, true);
+    window.addEventListener("keydown", resume, true);
   }
 
   private begin(heard = false) {
@@ -132,7 +169,7 @@ export class VadListener implements VoiceInput {
     this.gate = new SpeechGate();
     this.silero?.reset();
     this.time = 0;
-    this.elapsed = 0;
+    this.ownElapsed = 0;
     this.ended = false;
     this.mode = "turn";
     this.record();
@@ -173,7 +210,7 @@ export class VadListener implements VoiceInput {
     const probability = await this.silero.speech(frame);
     // A turn that ended, began again, or was cancelled meanwhile bumped the generation.
     if (generation !== this.generation) return;
-    this.level = frameLevel(frame);
+    this.ownLevel = frameLevel(frame);
     this.time += FRAME_SECONDS;
     const event = this.gate.feed(probability, this.time);
     if (this.mode === "monitor") {
@@ -185,7 +222,7 @@ export class VadListener implements VoiceInput {
       this.onHeard?.();
       return;
     }
-    this.elapsed = (performance.now() - this.recordingSince) / 1000;
+    this.ownElapsed = (performance.now() - this.recordingSince) / 1000;
     this.onChange?.();
     if (this.ended) return;
     if (event === "heard") {
@@ -198,6 +235,14 @@ export class VadListener implements VoiceInput {
     } else if (this.time > Math.min(VadListener.idleRestart, this.maxDuration)) {
       this.begin();
     }
+  }
+
+  /** Silero failed on a frame: said once, so a line that stopped hearing never looks as if it listens. */
+  private judgeFailed(error: unknown) {
+    if (this.problem) return;
+    console.warn("Voice detection failed", error);
+    this.problem = "Voice detection stopped: reload the page.";
+    this.onChange?.();
   }
 
   private end() {
@@ -218,8 +263,8 @@ export class VadListener implements VoiceInput {
     const elapsed = (performance.now() - this.recordingSince) / 1000;
     this.media = undefined;
     this.parts = [];
-    this.level = 0;
-    this.elapsed = 0;
+    this.ownLevel = 0;
+    this.ownElapsed = 0;
     this.onChange?.();
     if (media.state !== "inactive") {
       await new Promise<void>((resolve) => {
@@ -237,7 +282,7 @@ export class VadListener implements VoiceInput {
     this.mode = "off";
     this.generation++;
     this.dropRecording();
-    this.level = 0;
+    this.ownLevel = 0;
     this.onChange?.();
   }
 
