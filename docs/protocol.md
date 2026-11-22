@@ -929,9 +929,6 @@ these. None needs root.
 | `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
 | `people_remove {plan}` | A job, only while the plan is unchanged; their sharing entries go with them. |
 
-Removed: `instances`, `instance_add`, `instance_pair`, `instance_update`,
-`instance_remove_plan`, `instance_remove`, `instance_rename`, `capabilities`.
-
 ### Sharing
 
 What the admin gives people and projects is one store, `sharing.json` in the admin's state
@@ -1443,7 +1440,7 @@ admin's) (theirs win: left out for them there).
 The admin asks its own machines the same with `shared_reload_status {names}`.
 `reload_sessions {}` starts their reload; the admin's worker asks it after a `sharing_set`
 that changes any of their targets' servers, or at their next link when they were out of
-reach. Removed: `share_items`, `share_picker`, `instance_share_item`, `instance_reload`.
+reach.
 
 Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
 the plugin (a person's, a machine's) watches it: when the skills change, each idle
