@@ -3148,6 +3148,31 @@ impl Control {
         Ok(sessions)
     }
 
+    /// Projects a new agent can start in beyond the open sessions: history's
+    /// and project files' folders, and those kept from before, as
+    /// [`agents::offered`] picks them. Every folder seen, the open sessions'
+    /// too, is kept by its project's name. A machine's folder is left to its
+    /// machine.
+    pub(crate) fn known_projects(&mut self, open: &[(String, String)]) -> Vec<Value> {
+        let state = vendetta_protocol::state_directory();
+        let mut found: Vec<(String, String)> = match self.snapshot() {
+            Ok((_, panes)) => history::refresh(&panes, &self.unplaced, usize::MAX)
+                .into_iter()
+                .map(|entry| (entry.project, entry.cwd))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        found.extend(crate::projects::file::folders());
+        found.retain(|(name, folder)| !name.is_empty() && !Path::new(folder).starts_with(&state));
+        let seen: Vec<(String, String)> = open.iter().chain(&found).cloned().collect();
+        let now = chrono::Utc::now().timestamp_millis();
+        if let Err(error) = crate::projects::colors::remember(&seen, now) {
+            eprintln!("vendetta: project folders not kept: {error:#}");
+        }
+        let kept = crate::projects::colors::folders().unwrap_or_default();
+        agents::offered(open, &found, &kept, |folder| Path::new(folder).is_dir())
+    }
+
     /// Scheduling must distinguish an empty discovery result from unavailable
     /// process discovery before deciding that it is safe to start another agent.
     pub(crate) fn schedule_agents(&mut self) -> Result<Value> {

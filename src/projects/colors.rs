@@ -1,6 +1,8 @@
 //! Each project's colour, 0 to 11, which every client draws its agents in:
 //! given once when a project is first listed, the most unlike those of the
-//! projects listed with it, and kept until the owner picks another.
+//! projects listed with it, and kept until the owner picks another; and its
+//! folder, once the worker has seen one, so a new agent can start there after
+//! its last agent and terminal session are gone.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,12 +23,16 @@ const MAX_BYTES: u64 = 1024 * 1024;
 /// The colours, each the most unlike those before it.
 const COLORS: [u32; 12] = [0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Project {
     color: u32,
     /// When it was given or last changed.
     #[serde(default)]
     at_ms: i64,
+    /// The folder its agents last ran in, as a session, history, or its
+    /// project file names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +77,7 @@ fn color(saved: &mut Saved, projects: &[String], now_ms: i64) -> bool {
             Project {
                 color,
                 at_ms: now_ms,
+                folder: None,
             },
         );
         changed = true;
@@ -128,6 +135,7 @@ fn set_color(saved: &mut Saved, project: &str, color: u32, now_ms: i64) -> bool 
                 Project {
                     color,
                     at_ms: now_ms,
+                    folder: None,
                 },
             );
             true
@@ -151,6 +159,52 @@ pub(crate) fn colors(projects: &[String], now_ms: i64) -> Result<Vec<Value>> {
             value
         })
         .collect())
+}
+
+/// Keeps the folder each of `found`'s projects, by name, was last seen in:
+/// one new to the list gets its colour too. A shared project, or a folder
+/// that is not an absolute path, is not kept.
+pub(crate) fn remember(found: &[(String, String)], now_ms: i64) -> Result<()> {
+    update(|saved| learn(saved, found, now_ms))?;
+    Ok(())
+}
+
+fn learn(saved: &mut Saved, found: &[(String, String)], now_ms: i64) -> bool {
+    let found: Vec<&(String, String)> = found
+        .iter()
+        .filter(|(name, folder)| {
+            !name.is_empty()
+                && name.len() <= MAX_PROJECT
+                && !name.chars().any(char::is_control)
+                && Path::new(folder).is_absolute()
+                && !folder.chars().any(char::is_control)
+        })
+        .collect();
+    let names: Vec<String> = found.iter().map(|(name, _)| name.clone()).collect();
+    let mut changed = color(saved, &names, now_ms);
+    for (name, folder) in found {
+        if let Some(project) = saved.projects.get_mut(name)
+            && project.folder.as_deref() != Some(folder.as_str())
+        {
+            project.folder = Some(folder.clone());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Every kept project's folder, by name: the owner's own projects only.
+pub(crate) fn folders() -> Result<Vec<(String, String)>> {
+    Ok(known(&update(|_| false)?))
+}
+
+fn known(saved: &Saved) -> Vec<(String, String)> {
+    saved
+        .projects
+        .iter()
+        .filter(|(name, _)| split_shared(name).1.is_none())
+        .filter_map(|(name, project)| Some((name.clone(), project.folder.clone()?)))
+        .collect()
 }
 
 /// Reads the saved colours under their lock, lets `change` edit them, and
@@ -283,6 +337,7 @@ mod tests {
                 Project {
                     color: 0,
                     at_ms: index as i64,
+                    folder: None,
                 },
             );
         }
@@ -293,12 +348,57 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_folder_is_kept_with_its_color_and_follows_it() {
+        let mut saved = Saved::default();
+        let found = |name: &str, folder: &str| (name.to_owned(), folder.to_owned());
+        assert!(learn(
+            &mut saved,
+            &[
+                found("shkolo-calendar", "/home/me/projects/shkolo-calendar"),
+                found("relative", "projects/relative"),
+                found(&shared_project("ana", "recipes"), "/home/ana/recipes"),
+            ],
+            1
+        ));
+        assert_eq!(
+            known(&saved),
+            [(
+                "shkolo-calendar".to_owned(),
+                "/home/me/projects/shkolo-calendar".to_owned()
+            )]
+        );
+        let color = saved.projects["shkolo-calendar"].color;
+        assert!(!learn(
+            &mut saved,
+            &[found(
+                "shkolo-calendar",
+                "/home/me/projects/shkolo-calendar"
+            )],
+            2
+        ));
+        assert!(learn(
+            &mut saved,
+            &[found("shkolo-calendar", "/srv/shkolo-calendar")],
+            3
+        ));
+        assert_eq!(saved.projects["shkolo-calendar"].color, color);
+        assert_eq!(known(&saved)[0].1, "/srv/shkolo-calendar");
+    }
+
+    #[test]
     fn the_saved_colors_are_private_and_survive_a_reread() {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path().join("state");
         update_in(&state, |saved| set_color(saved, "p", 9, 6)).unwrap();
         let saved = update_in(&state, |_| false).unwrap();
-        assert_eq!(saved.projects["p"], Project { color: 9, at_ms: 6 });
+        assert_eq!(
+            saved.projects["p"],
+            Project {
+                color: 9,
+                at_ms: 6,
+                folder: None
+            }
+        );
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(state.join(FILE)).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0);
