@@ -5,6 +5,7 @@ import * as chat from "../kit/chatState";
 import { store, useApp } from "../model/store";
 import { Button, cx } from "./common";
 import { isTextField } from "./viewport";
+import { ambiguousText, approvalSubject } from "../model/words";
 
 export function useNow(every: number, on = true): number {
   const [now, setNow] = useState(() => Date.now());
@@ -54,6 +55,8 @@ export function LineBar() {
   const stopping = useApp((s) => !!s.masterTopic && s.interrupting.has(s.masterTopic));
   const now = useNow(1000, thinking);
   const muted = phase === "muted";
+  // What the device hears now, where it recognises words itself.
+  const live = useApp((s) => s.commandLine?.words.live ?? "");
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -81,6 +84,14 @@ export function LineBar() {
       } else if (letter === "r") {
         event.preventDefault();
         store.voiceMode?.repeat();
+      } else if (letter === "a" || letter === "d") {
+        // The approval "allow" or "deny" would answer, pressed at once as its button is.
+        const line = store.commandLine;
+        if (!line) return;
+        event.preventDefault();
+        const subject = approvalSubject(line.approvals(), store.command?.lookingAt?.topic);
+        if (subject.kind === "one") line.answer(subject.card, letter === "a");
+        else store.showToast(subject.kind === "none" ? "No approval waits." : ambiguousText(subject.cards));
       }
     };
     window.addEventListener("keydown", key);
@@ -94,7 +105,7 @@ export function LineBar() {
   switch (phase) {
     case "listening":
       state = "Listening";
-      detail = heard ? "Hearing you…" : looking ? `looking at ${looking}` : "Say what you need.";
+      detail = heard ? (live ? `“${live}”` : "Hearing you…") : looking ? `looking at ${looking}` : "Say what you need.";
       tone = heard ? "alarm" : "accent";
       break;
     case "sending":
@@ -136,7 +147,10 @@ export function LineBar() {
       </span>
       <span className="line-bar__actions">
         {thinking && master && (
-          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<Square size={12} fill="currentColor" />} busy={stopping} disabled={!masterRunning} title="Stop: end the Master's turn" onClick={() => void store.interruptAgent(master)}>
+          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<Square size={12} fill="currentColor" />} busy={stopping} disabled={!masterRunning} title="Stop: end the Master's turn" onClick={() => {
+              store.commandLine?.hush();
+              void store.interruptAgent(master);
+            }}>
             Stop
           </Button>
         )}

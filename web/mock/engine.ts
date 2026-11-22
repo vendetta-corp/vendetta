@@ -4,7 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
-import { add, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
+import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -61,6 +61,8 @@ function wireTopic(t: J): J {
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),
     ...sharing.topicFields(t),
+    // Bound once the agent has a conversation: a new one still starting has none.
+    ...(t.start ? {} : { conversation: conversationHash(key) }),
   };
 }
 

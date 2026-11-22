@@ -374,6 +374,9 @@ pub struct Incoming {
     /// A line the prompt starts with, before the text or a voice note's
     /// transcript: the app's command marker. Set by the app only.
     pub preamble: Option<String>,
+    /// Text the prompt ends with, after the owner's words: the command feed's
+    /// notice of what waited. Set by the app only.
+    pub postscript: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -416,6 +419,7 @@ impl Incoming {
             album_size: None,
             marks: None,
             preamble: None,
+            postscript: None,
             heard_voice: None,
             expected_agent: None,
         }

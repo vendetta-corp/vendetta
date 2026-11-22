@@ -116,7 +116,7 @@ export const keyOf = (topic: string) => resumed[topic] ?? `k-${topic}`;
 
 /** What reference links name: the first 32 hex digits of SHA-256 over a conversation key, and 16 over "agent\n" and a final reply's trimmed text. */
 export const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const conversationHash = (key: string) => sha(key).slice(0, 32);
+export const conversationHash = (key: string) => sha(key).slice(0, 32);
 const replyAnchor = (text: string) => sha(`agent\n${text.trim()}`).slice(0, 16);
 /** A reference link to a chat, or to one final reply in it. */
 export const referenceLink = (topic: string, reply?: string) => `vendetta://conversation/${conversationHash(keyOf(topic))}${reply === undefined ? "" : `/reply/${replyAnchor(reply)}`}`;
