@@ -1134,7 +1134,8 @@ export class AppStore {
     }
     // Voice mode reads the chat as this frame left it.
     this.voiceMode?.update();
-    if (this.route.kind === "command" && !this.command) this.enterCommand();
+    // Opened by its address; not on the way out, before the address change is heard.
+    if (this.route.kind === "command" && !this.command && parseRoute(location.hash).kind === "command") this.enterCommand();
     // Read here or anywhere, or answered: those notices are done.
     const clears = events.flatMap((e): webPush.Cleared[] => {
       const topic = typeof e.topic === "string" ? e.topic : null;
@@ -2103,8 +2104,8 @@ export class AppStore {
   startVoiceMode(topic?: string, options?: import("./speech").VoiceOptions) {
     // Without transcription nothing said reaches an agent.
     if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
-    // Talking to one agent ends the open line.
-    if (this.command && !options) this.leaveCommand(false);
+    // Talking to one agent ends the open line and leaves its screen.
+    if (this.command && !options) this.leaveCommand();
     this.voiceMode?.end();
     const mode = new VoiceMode(
       topic,
@@ -2153,14 +2154,14 @@ export class AppStore {
     this.changed();
   }
 
-  /** Ends the line; `leave` goes from the Command screen to the Master's chat. */
-  leaveCommand(leave = true) {
+  /** Ends the line, and goes from the Command screen to the Master's chat. */
+  leaveCommand() {
     if (!this.command) return;
     this.command = undefined;
     this.sendFrame(commandFrame(false));
     this.voiceMode?.end();
     this.voiceMode = undefined;
-    if (leave && this.route.kind === "command") {
+    if (this.route.kind === "command") {
       const master = this.masterTopic;
       this.show(master ? { kind: "topic", topic: master } : { kind: "home" });
     }

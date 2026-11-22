@@ -98,12 +98,26 @@ test("on a narrow window the agent opens as a sheet", async ({ page }) => {
   await silentMicrophone(page);
   await page.setViewportSize({ width: 600, height: 900 });
   await open(page, "#/");
-  // The phone's dock has it.
-  await page.getByRole("navigation", { name: "Screens" }).getByRole("button", { name: "Command" }).click();
+  // A phone starts it from the chat list's corner.
+  await page.locator(".sidebar__head").getByRole("button", { name: "Command" }).click();
   await expect(line(page).getByRole("status")).toHaveText("Listening", { timeout: 20_000 });
   await fetch(`${MOCK}/command-feed`);
   await page.locator(".agent-row", { hasText: "Release notes" }).click();
   await expect(page.locator(".command-column--sheet")).toBeVisible();
   await page.getByRole("button", { name: "Close agent" }).click();
   await expect(page.locator(".command-column--sheet")).toHaveCount(0);
+});
+
+test("Talk to Master on the command screen ends the line for voice mode in the Master's chat", async ({ page }) => {
+  await silentMicrophone(page);
+  const frames = sentFrames(page, ["command"]);
+  await open(page, "#/");
+  await enter(page);
+  await page.getByRole("button", { name: "Talk to Master" }).click();
+  await expect(page).toHaveURL(/#\/topic\/master$/);
+  await expect(page.locator(".voice-panel")).toBeVisible();
+  // It stays off: the next frames do not open the line again.
+  await page.waitForTimeout(500);
+  await expect(line(page)).toHaveCount(0);
+  expect(frames.at(-1)).toEqual({ type: "command", on: false });
 });

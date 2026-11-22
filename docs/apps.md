@@ -36,8 +36,8 @@ VAD) that runs in the page: nothing you say leaves the browser until the note is
 first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
 that cannot run it or record compressed audio listens for your level instead.
 
-**Command** at the top of the web client's sidebar (K in jump mode; in the dock on a
-phone) opens an open line to the Master: you talk, it answers aloud, and between your
+**Command** at the top of the web client's sidebar (K in jump mode; on a phone,
+the headset at the top of the chat list) opens an open line to the Master: you talk, it answers aloud, and between your
 turns it tells you what your agents did, from the [command feed](master.md#command-mode),
 after a short tone, never over you. Its chat shows in the middle with no message box;
 each agent a reply names on a line of its own is a live row (state, project, what it does
