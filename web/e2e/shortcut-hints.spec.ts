@@ -148,7 +148,20 @@ for (const width of [1600, 1280]) {
       await open(page, "#/topic/t4");
       await expect(hint(row(page, "Master").first())).toHaveText("M");
       await expect(page.locator(".sidebar__search .search .key-hint")).toBeVisible();
-      const boxes = await page.locator(".sidebar .key-hint:visible").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().toJSON() as DOMRect));
+      // Only what shows: the list scrolls to the open chat, clipping the rows above it.
+      const boxes = await page.locator(".sidebar .key-hint:visible").evaluateAll((els) =>
+        els
+          .filter((e) => {
+            const r = e.getBoundingClientRect();
+            for (let p = e.parentElement; p; p = p.parentElement) {
+              if (!/(auto|scroll|hidden)/.test(getComputedStyle(p).overflowY)) continue;
+              const c = p.getBoundingClientRect();
+              if (r.bottom <= c.top || r.top >= c.bottom) return false;
+            }
+            return true;
+          })
+          .map((e) => e.getBoundingClientRect().toJSON() as DOMRect),
+      );
       const side = (await page.locator(".sidebar").boundingBox())!;
       for (const b of boxes) expect(b.right).toBeLessThanOrEqual(side.x + side.width + 0.5);
       for (let a = 0; a < boxes.length; a++)
