@@ -24,7 +24,8 @@ final class VideoPlaybackTests: XCTestCase {
         playback.step(1)
         XCTAssertEqual(playback.pendingSeek?.seconds ?? 0, 4.5 + 1.0 / 30, accuracy: 1e-9)
         XCTAssertEqual(playback.pendingSeek?.exact, true)
-        XCTAssertEqual(playback.player.currentTime().seconds, 0)
+        // The player itself never moved: at zero, or no time at all with no item (iOS 27).
+        XCTAssertFalse(playback.player.currentTime().seconds > 0)
         // Past the end is the end.
         playback.seek(to: 99, exact: true)
         XCTAssertEqual(playback.pendingSeek?.seconds, 6)
