@@ -458,17 +458,12 @@ final class SharingTests: XCTestCase {
 
     /// Add Person refuses, as typed, a name or display name someone has.
     func testANewPersonsNameSomeoneHasIsRefused() {
-        let people = [WirePerson(name: "test", display_name: "Test", admin: false, me: false, state: .linked)]
-        let instances = [
-            WireInstance(
-                name: "nora", display_name: "Nora", port: 8744, web_url: "https://h:8744", state: "ready",
-                worker_running: true, endpoint_up: true, current: true, link: .linked, projects: [], address: nil)
-        ]
-        for taken in ["test", "TEST", "Nora", " nora ", "Test"] {
-            XCTAssertTrue(personNameTaken(taken, people: people, instances: instances), taken)
+        let taken = ["test", "Test", "nora", "Nora"]
+        for name in ["test", "TEST", "Nora", " nora ", "Test"] {
+            XCTAssertTrue(personNameTaken(name, taken: taken), name)
         }
         for free in ["", "ana", "Norah"] {
-            XCTAssertFalse(personNameTaken(free, people: people, instances: instances), free)
+            XCTAssertFalse(personNameTaken(free, taken: taken), free)
         }
         XCTAssertEqual(personNameTakenProblem, "Someone is already called that.")
     }
@@ -506,7 +501,7 @@ extension SharingTests {
             ["type": "projects", "action": "recreate", "args": ["name": "shop", "stop": true]])
         XCTAssertEqual(
             SharingRequest.recreate(instance: "ana", name: "shop").fields["args"],
-            ["name": "shop", "stop": true, "instance": "ana"])
+            ["name": "shop", "stop": true, "person": "ana"])
     }
 }
 
@@ -531,7 +526,7 @@ extension SharingTests {
     func testAProjectNeverFinishedIsFinishedNotStarted() {
         XCTAssertEqual(
             SharingRequest.finish(instance: "qa2", name: "qa2-proj").fields,
-            ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "instance": "qa2"]])
+            ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "person": "qa2"]])
         let absent = WireContainerProject(
             name: "half", state: .absent, repo: "/home/x/projects/half", origin: .new, image_current: false, memory: "4g",
             agents: 0, unfetched: nil, shares: nil, error: nil)
@@ -561,7 +556,7 @@ extension SharingTests {
             ["type": "projects", "action": "remove_plan", "args": ["name": "shop"]])
         XCTAssertEqual(
             SharingRequest.removeProject(instance: "ana", plan: "p").fields,
-            ["type": "projects", "action": "remove", "args": ["plan": "p", "instance": "ana"]])
+            ["type": "projects", "action": "remove", "args": ["plan": "p", "person": "ana"]])
     }
 }
 
