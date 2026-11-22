@@ -1,28 +1,9 @@
 #!/bin/bash
 # Package, unit, and UI tests on an iOS simulator; outputs land in ci-out/.
 set -uo pipefail
-OUT="$PWD/ci-out"
-rm -rf "$OUT" && mkdir -p "$OUT"
 status=0
 simulators=1
-step() { echo "== $1" | tee -a "$OUT/summary.txt"; }
-# Run a command with a deadline; on expiry show what the toolchain is doing.
-bounded() {
-  local seconds=$1; shift
-  "$@" &
-  local pid=$!
-  ( sleep "$seconds"
-    if kill -0 "$pid" 2>/dev/null; then
-      echo "!! timed out after ${seconds}s: $*" | tee -a "$OUT/summary.txt" >&2
-      ps -axo pid,ppid,stat,etime,command | grep -i -E "xcode|simctl|simulator|xcrun|swift|launchd_sim" \
-        | grep -v grep | cut -c1-220 | head -40 >&2
-      pkill -TERM -P "$pid"; kill -TERM "$pid"
-    fi ) &
-  local watch=$!
-  wait "$pid"; local code=$?
-  kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
-  return $code
-}
+source "$(dirname "$0")/ci-lib.sh"
 
 step "toolchain"
 {
@@ -31,28 +12,11 @@ step "toolchain"
   sw_vers
   bounded 30 xcode-select -p
   bounded 60 xcodebuild -version
-  # simctl blocks on an authorization prompt until a new Xcode's first launch is done, which
-  # needs root. The runner may run that one command through sudo (a sudoers rule for it alone
-  # is enough), so it is tried as itself, never gated on sudo for anything else.
-  if ! bounded 120 xcodebuild -checkFirstLaunchStatus; then
-    if bounded 900 sudo -n /usr/bin/xcodebuild -runFirstLaunch; then
-      killall com.apple.CoreSimulator.CoreSimulatorService 2>/dev/null || true
-    else
-      {
-        echo "!! Xcode's first launch is pending, and this runner may not run it. Once, on the Mac:"
-        echo "!!   echo '$(id -un) ALL=(root) NOPASSWD: /usr/bin/xcodebuild -runFirstLaunch' | sudo tee /etc/sudoers.d/xcode-first-launch"
-        echo "!! (or run sudo xcodebuild -runFirstLaunch there after each Xcode update)"
-      } | tee -a "$OUT/summary.txt"
-      touch "$OUT/.no-simulators"
-    fi
-  fi
-  if [ ! -e "$OUT/.no-simulators" ]; then
-    bounded 180 xcrun simctl list runtimes
-    # No iOS runtime installed (a fresh Xcode comes without one): fetch it once.
-    if ! bounded 180 xcrun simctl list runtimes | grep -q '^iOS '; then
-      echo "no iOS simulator runtime; downloading one" | tee -a "$OUT/summary.txt"
-      bounded 2400 xcodebuild -downloadPlatform iOS || echo "!! xcodebuild -downloadPlatform iOS failed" | tee -a "$OUT/summary.txt"
-    fi
+  # The Simulator step (ci-simulator.sh) did Xcode's first launch and fetched a runtime, each
+  # under its own limit; here they are only checked, briefly, so this step keeps its time.
+  if ! bounded 120 xcodebuild -checkFirstLaunchStatus || ! bounded 180 xcrun simctl list runtimes | grep '^iOS '; then
+    echo "!! no usable iOS simulator: see the Simulator step" | tee -a "$OUT/summary.txt"
+    touch "$OUT/.no-simulators"
   fi
 } 2>&1 | tee "$OUT/toolchain.txt"
 [ -e "$OUT/.no-simulators" ] && simulators=0 && rm "$OUT/.no-simulators"
@@ -106,13 +70,22 @@ bounded 2400 xcodebuild test -project Vendetta.xcodeproj -scheme Vendetta \
   > "$OUT/xcodebuild-raw.log" 2>&1
 code=$?
 $FORMAT < "$OUT/xcodebuild-raw.log" > "$OUT/xcodebuild.log" 2>/dev/null || cp "$OUT/xcodebuild-raw.log" "$OUT/xcodebuild.log"
-grep -E "error:|Test Case .* (passed|failed)|Executed|TEST (SUCCEEDED|FAILED)|\*\* " "$OUT/xcodebuild-raw.log" | tail -80 > "$OUT/tests-summary.txt"
+# Every failure and each suite's count; passing cases are in xcodebuild.log on ci-logs.
+grep -E "error:|Test Case .* failed|Executed|TEST (SUCCEEDED|FAILED)|\*\* " "$OUT/xcodebuild-raw.log" > "$OUT/tests-summary.txt"
+# What a failing UI test saw on screen (VendettaUITests prints it), for reading the failure.
+awk '/^== UI tree at failure/{on=1} on{print} /^== end of UI tree/{on=0}' "$OUT/xcodebuild-raw.log" > "$OUT/ui-trees.txt"
 cat "$OUT/tests-summary.txt"
+head -3000 "$OUT/ui-trees.txt"
 if [ $code -ne 0 ]; then echo "xcodebuild: FAILED ($code)" | tee -a "$OUT/summary.txt"; status=1; else echo "xcodebuild: passed" | tee -a "$OUT/summary.txt"; fi
 
 step "attachments"
 mkdir -p "$OUT/screens"
 xcrun xcresulttool export attachments --path "$OUT/tests.xcresult" --output-path "$OUT/screens" > /dev/null 2>&1 || true
+# Screenshots only, made smaller: UI tests' screen recordings run to hundreds of MB, and the
+# logs' push goes through a proxy that refuses a body over 100 MB.
+find "$OUT/screens" -type f ! -iname '*.png' ! -iname '*.jpg' ! -iname '*.jpeg' -delete
+find "$OUT/screens" -type f \( -iname '*.png' -o -iname '*.jpg' \) -exec sips -Z 1000 {} > /dev/null 2>&1 \;
+echo "screens: $(find "$OUT/screens" -type f | wc -l | tr -d ' ') files, $(du -sh "$OUT/screens" | cut -f1)" | tee -a "$OUT/summary.txt"
 
 step "dark mode screenshots"
 APP=$(find "$PWD/DerivedData" -path '*Debug-iphonesimulator/Vendetta.app' -maxdepth 6 | head -1)
