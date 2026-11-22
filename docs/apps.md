@@ -22,6 +22,15 @@ Listen and voice mode read replies through `[plugins.speech.narration]` (on a
 person's Vendetta, the admin's, [through the admin](voice.md#for-people)), or the device's
 own voice without it.
 
+In voice mode on the iPhone, start talking; under a second after your last word the note
+is sent, with a tick and a sound. The iPhone's on-device speech recognition tells your
+words from background noise (it asks for Speech Recognition the first time), so noise
+alone sends nothing, and the note leaves out the quiet before you spoke. Each reply to it
+is read aloud, then it listens again. A note Vendetta refuses, such as one whose
+transcription failed, is said so. Send Now sends at once; a turn sends by itself after
+90 seconds. Without speech recognition, it listens for your voice above the room's
+level instead, which takes longer to notice you stopped.
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
