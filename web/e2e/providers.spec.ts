@@ -2,9 +2,7 @@ import { test } from "./helpers";
 // Providers as plugins publish them, against the mock's made-up ones
 // (mock/providers.ts): Settings → Connections draws each `connections` page's
 // `provider` node and walks each flow from data alone, New project lists a
-// `new_project` source's items, and People draws the worker's `people` page
-// in each card: what the admin gives as switches and a person's own providers
-// as a line. PROVIDER_SHOTS names a folder for pictures.
+// `new_project` source's items. PROVIDER_SHOTS names a folder for pictures.
 import { type Page, expect } from "@playwright/test";
 
 const MOCK = `http://127.0.0.1:${Number(process.env.E2E_MOCK_PORT) || 8798}`;
@@ -108,13 +106,11 @@ test.describe("connections", () => {
     await expect(vault.getByLabel("Access token")).toHaveCount(0);
   });
 
-  test("yours, then From the admin with its note, each page by its contribution's order", async ({ page }) => {
+  test("a person's own connections only: what the admin gives is on People, not here", async ({ page }) => {
     await open(page);
     const panel = connections(page);
-    await expect(panel.getByRole("heading", { name: "Yours" })).toBeVisible();
-    await expect(panel.getByRole("heading", { name: "From the admin" })).toBeVisible();
-    await expect(panel.getByText("The admin gives these; they turn them on or off for you.")).toBeVisible();
-    await expect(panel.locator(".provider-section, .provider > .setting:first-child strong")).toHaveText(["Yours", "Acme Code", "Vault", "Weather", "Lab", "From the admin", "Shared models", "Tools from Georgi"]);
+    await expect(panel.getByRole("heading", { name: "From the admin" })).toHaveCount(0);
+    await expect(panel.locator(".provider > .setting:first-child strong")).toHaveText(["Acme Code", "Vault", "Weather", "Lab"]);
   });
 
   test("each connection's page is open while Connections shows, and closed when it goes", async ({ page }) => {
@@ -123,10 +119,10 @@ test.describe("connections", () => {
     await open(page);
     await expect(provider(page, "Lab")).toBeVisible();
     const pages = (type: string) => sent.filter((f) => f.type === type).map((f) => `${f.plugin}/${f.page}`);
-    expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab", "vendetta/models", "vendetta/given-tools"]));
+    expect(pages("ui_open")).toEqual(expect.arrayContaining(["acme/acme", "vault/vault", "weather/weather", "lab/lab"]));
     expect(pages("ui_close")).toEqual([]);
     await page.goto("/#/people");
-    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "vault/vault", "vendetta/given-tools", "vendetta/models", "weather/weather"]);
+    await expect.poll(() => pages("ui_close").sort()).toEqual(["acme/acme", "lab/lab", "vault/vault", "weather/weather"]);
   });
 
   test("Simple shows Connections too, without descriptions", async ({ page }) => {
@@ -197,37 +193,5 @@ test.describe("project sources", () => {
     await page.getByRole("menuitem", { name: "New project" }).click();
     await expect(dialog(page).getByRole("radio", { name: "Clone URL" })).toBeVisible();
     await expect(dialog(page).getByText("Copy from Acme Code")).toHaveCount(0);
-  });
-});
-
-test.describe("people", () => {
-  test("what the admin gives is a switch that runs its job; a person's own providers are a line", async ({ page }) => {
-    await open(page, "#/people", ["/sharing?on"]);
-    const takes = page.getByRole("group", { name: "Takes from you: Ana" });
-    await expect(takes.getByRole("switch")).toHaveCount(4);
-    await expect(takes.getByRole("switch", { name: "Claude" })).toBeChecked();
-    await expect(takes.getByRole("listitem", { name: "Git" }).getByText("Not set up on your side")).toBeVisible();
-    await expect(takes.getByText("Your shared services, such as transcription and narration")).toBeVisible();
-    await expect(takes.getByText("Acme Code: connected as ana-cooks")).toBeVisible();
-    await expect(takes.getByText("Lab: unavailable")).toBeVisible();
-    const boris = page.getByRole("group", { name: "Takes from you: Boris" });
-    await expect(boris.getByRole("switch", { name: "Services" })).not.toBeChecked();
-    await expect(boris.getByRole("listitem", { name: "Services" }).getByText("Pending update")).toBeVisible();
-    await expect(boris.getByText("Acme Code: not connected")).toBeVisible();
-    if (SHOTS) await page.screenshot({ path: `${SHOTS}/people-providers.png`, fullPage: true });
-    const sent: string[] = [];
-    page.on("websocket", (ws) => ws.on("framesent", (f) => typeof f.payload === "string" && sent.push(f.payload)));
-    await page.reload();
-    const services = page.getByRole("group", { name: "Takes from you: Ana" }).getByRole("switch", { name: "Services" });
-    await expect(services).toBeChecked();
-    await services.click();
-    await expect(services).toBeDisabled();
-    await expect(page.getByRole("region", { name: "In progress" })).toHaveCount(0, { timeout: 15_000 });
-    await expect(services).toBeEnabled();
-    await expect(services).not.toBeChecked();
-    // The switch is the page's node: a `ui_action`, never a People request.
-    const frames = sent.map((s) => JSON.parse(s));
-    expect(frames.find((f) => f.type === "people" && f.action === "share")).toBeUndefined();
-    expect(frames.find((f) => f.type === "ui_action")).toMatchObject({ plugin: "vendetta", page: "people-ana", node: "cap:services" });
   });
 });

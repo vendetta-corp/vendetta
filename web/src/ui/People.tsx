@@ -8,7 +8,7 @@ import { type Item, type Overview, type Person, type PickerKind, ofKind, personT
 import { type Job, type RemovalPlan, jobSteps, peopleJobs } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, SectionLabel, SkeletonRows, Spinner, Switch, cx } from "./common";
-import { leaveConfirmation, unshareConfirmation, useLeave } from "./Sharing";
+import { leaveConfirmation, unshareConfirmation } from "./Sharing";
 import { BASIC, type Basic, BasicRow, KindIcon, PICKER, PickerDialog, PickerRow, SharingList, itemNote } from "./PeopleSharing";
 import { AddPersonFlow, ConnectDialog, FixDialog, RemoveDialog, RenameDialog, ShareProjectDialog, copyText } from "./PeopleSheets";
 
@@ -557,7 +557,6 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
   const [confirm, setConfirm] = useState<Confirmation>();
   const [adding, setAdding] = useState(false);
   const [picker, setPicker] = useState<PickerKind>();
-  const leave = useLeave();
   const entry = owner.projects.find((p) => !p.mine && p.name === project);
   const items = useMemo(() => owner.projectSharing[project] ?? [], [owner, project]);
   const group = useApp((s) => Object.values(s.state.groups).find((g) => g.name === project && g.sharedBy === owner.display));
@@ -615,7 +614,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
                     <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                   </a>
                 )}
-                <button type="button" className="q-grow is-danger" onClick={() => setConfirm(leaveConfirmation({ id: entry.share!, project, by: owner.display }, leave))}>
+                <button type="button" className="q-grow is-danger" onClick={() => setConfirm(leaveConfirmation({ id: entry.share!, project, by: owner.display }, (id) => store.changeShare("leave", { id }, `Left ${owner.display}’s ${project}`).then(() => undefined)))}>
                   Leave {project}
                 </button>
               </div>

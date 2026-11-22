@@ -132,13 +132,13 @@ describe("events", () => {
     expect(shareable(state.people!).map((p) => p.name)).toEqual(["ana"]);
     [state] = chat.apply(state, { type: "shares", seq: 2, given: [{ id: "s1", project: "groceries", person: "ana", name: "Ana", created_ms: 5 }], received: [] });
     expect(state.shares?.given[0].name).toBe("Ana");
-    [state] = chat.apply(state, { type: "jobs", seq: 3, jobs: [{ id: "j1", kind: "project_create", instance: "georgi", target: "groceries", step: "image", steps: ["config", "image", "create"], state: "running", started_ms: 1 }] });
+    [state] = chat.apply(state, { type: "jobs", seq: 3, jobs: [{ id: "j1", kind: "project_create", person: "georgi", target: "groceries", step: "image", steps: ["config", "image", "create"], state: "running", started_ms: 1 }] });
     expect(state.jobs?.[0].step).toBe("image");
   });
 
   test("a job on the admin's own machine before its first step reads as starting, every step waiting", () => {
     let state = chat.emptyState();
-    [state] = chat.apply(state, { type: "jobs", seq: 1, jobs: [{ id: "j1", kind: "people_add", instance: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 }] as never });
+    [state] = chat.apply(state, { type: "jobs", seq: 1, jobs: [{ id: "j1", kind: "people_add", person: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 }] as never });
     const [job] = state.jobs!;
     expect(job.instance).toBeUndefined();
     expect(job.step).toBeUndefined();
@@ -187,7 +187,7 @@ describe("parsers", () => {
     const labels = ["Write the configuration", "Build the image", "Create the machine", "Ready"];
     expect(parseJobs({ jobs: [{ id: "t", kind: "people_update", target: "ana", title: "Turning Master off for Ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBe("Turning Master off for Ana");
     expect(parseJobs({ jobs: [{ id: "u", kind: "people_update", target: "ana", steps: [], state: "running", started_ms: 1 }] })[0].title).toBeUndefined();
-    const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", instance: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], labels, step_label: "Build the image", state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
+    const [job] = parseJobs({ jobs: [{ id: "j", kind: "project_create", person: "g", target: "p", step: "image", steps: ["config", "image", "create", "ready"], labels, step_label: "Build the image", state: "failed", error: "podman build: no space", started_ms: 1, ended_ms: 2 }] });
     expect(jobSteps(job)).toEqual([
       { step: "config", label: "Write the configuration", state: "done" },
       { step: "image", label: "Build the image", state: "failed" },

@@ -40,6 +40,6 @@ describe("home's projects without agents", () => {
     expect(changedProjectJobs([job("j1", "running")], [job("j1", "done")])).toEqual([undefined]);
     expect(changedProjectJobs([job("j1", "done")], [job("j1", "done")])).toEqual([]);
     expect(changedProjectJobs([], [{ ...job("j2", "done"), instance: "ana" }])).toEqual(["ana"]);
-    expect(changedProjectJobs([job("j3", "running", "ana", "instance_add")], [job("j3", "done", "ana", "instance_add")])).toEqual([]);
+    expect(changedProjectJobs([job("j3", "running", "ana", "people_add")], [job("j3", "done", "ana", "people_add")])).toEqual([]);
   });
 });

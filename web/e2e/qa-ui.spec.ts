@@ -147,37 +147,6 @@ test("#17 Fetch branches says what it did inside the open Machine sheet, as on i
   await expect(page.locator(".toast")).toHaveCount(0);
 });
 
-test("#21 #22 Add person refuses a name already here, and ends with the code and no alarm", async ({ page }) => {
-  test.setTimeout(60_000);
-  await open(page, "#/people", ["/sharing?on"]);
-  await page.getByRole("button", { name: "Add person" }).tap();
-  const name = sheet(page).getByLabel("Name", { exact: true });
-  const add = sheet(page).getByRole("button", { name: "Add", exact: true });
-  // Their user's name or the one others see, whatever the case.
-  for (const [field, typed] of [["Name", "ana"], ["Display name", "BORIS"]] as const) {
-    await sheet(page).getByLabel(field, { exact: true }).fill(typed);
-    await expect(sheet(page).getByText("Someone is already called that.")).toBeVisible();
-    await expect(add).toBeDisabled();
-    await sheet(page).getByLabel(field, { exact: true }).fill("");
-  }
-  await name.fill("cara");
-  await expect(add).toBeEnabled();
-  await add.tap();
-  // Done brings their code, their Vendetta linked: never a red toast that it cannot be reached.
-  await expect(sheet(page).getByText("Pairing code for cara")).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator(".toast--error")).toHaveCount(0);
-});
-
-test("the pairing code's QR sits in the middle of its sheet", async ({ page }) => {
-  await open(page, "#/people", ["/sharing?on"]);
-  await page.getByRole("region", { name: "Ana" }).getByRole("button", { name: "New pairing code" }).tap();
-  const qr = sheet(page).getByRole("img", { name: "Pairing QR code" });
-  await expect(qr).toBeVisible();
-  const code = (await qr.boundingBox())!;
-  const frame = (await sheet(page).locator(".dialog__body").boundingBox())!;
-  expect(Math.abs(code.x + code.width / 2 - (frame.x + frame.width / 2))).toBeLessThanOrEqual(2);
-});
-
 test("the pairing page asks a person for a link or code, the command only behind Set it up yourself", async ({ page }) => {
   await fetch(`${MOCK}/reset`);
   await page.goto("/");

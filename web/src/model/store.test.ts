@@ -728,17 +728,17 @@ describe("a received share that ends", () => {
 });
 
 describe("jobs after a reconnect", () => {
-  // As the worker gives an instance_add just started on the admin's own machine.
-  const adding = { id: "j1", kind: "instance_add", instance: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 };
+  // As the worker gives a people_add just started on the admin's own machine.
+  const adding = { id: "j1", kind: "people_add", person: null, target: "mira", step: null, steps: ["user", "home"], state: "running", started_ms: 1 };
 
-  it("a jobs list brings back a job whose events were missed, with no instance or step", async () => {
+  it("a jobs list brings back a job whose events were missed, with no person or step", async () => {
     const { store, sent, receive } = connected();
     const listed = store.refreshJobs();
     const asked = sent.at(-1)!;
     expect(asked).toMatchObject({ type: "jobs", action: "list" });
     receive({ type: "jobs_result", request: asked.request, action: "list", ok: true, value: { jobs: [adding] } });
     await listed;
-    expect(store.state.jobs).toEqual([{ id: "j1", kind: "instance_add", target: "mira", steps: ["user", "home"], labels: [], step_label: "Starting", state: "running", started_ms: 1 }]);
+    expect(store.state.jobs).toEqual([{ id: "j1", kind: "people_add", target: "mira", steps: ["user", "home"], labels: [], step_label: "Starting", state: "running", started_ms: 1 }]);
   });
 
   it("a list reply asked for before a jobs event never replaces what the event said", async () => {
@@ -765,7 +765,7 @@ describe("a request refused as busy", () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatchObject({ type: "jobs", action: "list" });
     expect(sent[1].request).not.toBe(sent[0].request);
-    receive({ type: "jobs_result", request: sent[1].request, action: "list", ok: true, value: { jobs: [{ id: "j1", kind: "instance_add", target: "mira", steps: [], state: "running", started_ms: 1 }] } });
+    receive({ type: "jobs_result", request: sent[1].request, action: "list", ok: true, value: { jobs: [{ id: "j1", kind: "people_add", target: "mira", steps: [], state: "running", started_ms: 1 }] } });
     await listed;
     expect(store.state.jobs?.map((j) => j.id)).toEqual(["j1"]);
     vi.useRealTimers();
@@ -801,14 +801,20 @@ describe("a machine changing state", () => {
     const { store, sent, receive } = connected();
     Object.assign(store, { containers: { "": [], ana: [] } });
     receive({ type: "machines", seq: 1 });
-    const lists = sent.filter((f) => f.type === "projects" && f.action === "list").map((f) => (f.args as { instance?: string } | undefined)?.instance ?? "");
+    const lists = sent.filter((f) => f.type === "projects" && f.action === "list").map((f) => (f.args as { person?: string } | undefined)?.person ?? "");
     expect(lists.sort()).toEqual(["", "ana"]);
   });
 });
 
 describe("routes", () => {
   it("opens iOS's screens by their paths", () => {
-    expect(parseRoute("#/sharing")).toEqual({ kind: "sharing" });
+    expect(parseRoute("#/people")).toEqual({ kind: "people" });
+    expect(parseRoute("#/people/ana")).toEqual({ kind: "people", person: "ana" });
+    expect(parseRoute("#/people/ana/pinebox")).toEqual({ kind: "people", project: "pinebox", owner: "ana" });
+    expect(parseRoute("#/project/vendetta/sharing")).toEqual({ kind: "people", project: "vendetta" });
+    expect(parseRoute("#/sharing")).toEqual({ kind: "home" });
+    expect(routePath({ kind: "people", project: "vendetta" })).toBe("project/vendetta/sharing");
+    expect(routePath({ kind: "people", project: "pinebox", owner: "ana" })).toBe("people/ana/pinebox");
     expect(parseRoute("#/connections")).toEqual({ kind: "settings", section: "connections" });
     expect(parseRoute("#/shortcuts")).toEqual({ kind: "settings", section: "shortcuts" });
     expect(parseRoute("#/items/vendetta/shared-tools")).toEqual({ kind: "items", plugin: "vendetta", page: "shared-tools" });
@@ -822,7 +828,9 @@ describe("routes", () => {
     expect(appLink("vendetta://voice")).toBe("#/voice");
     expect(appLink("vendetta://voice/t4")).toBe("#/voice/t4");
     expect(appLink("vendetta://topic/abc")).toBe("#/topic/abc");
-    expect(appLink("vendetta://sharing")).toBe("#/sharing");
+    expect(appLink("vendetta://people/ana")).toBe("#/people/ana");
+    expect(appLink("vendetta://project/vendetta/sharing")).toBe("#/project/vendetta/sharing");
+    expect(appLink("vendetta://sharing")).toBeUndefined();
     expect(appLink("vendetta://claude-login")).toBeUndefined();
     expect(appLink("vendetta://pair?url=x&code=y")).toBeUndefined();
     expect(appLink("vendetta://nowhere")).toBeUndefined();
