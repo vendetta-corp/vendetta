@@ -26,7 +26,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
-| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (e2e map: `docs/dev/web-impact.md`; iOS checks: `docs/dev/apps-ios-checks.md`) and `crates/chat-router/AGENTS.md` |
+| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`) and `crates/chat-router/AGENTS.md` |
 | `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
@@ -110,9 +110,8 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 
 ## Changes and commits
 
-Keep changes focused and preserve unrelated user edits. Update `docs/`, the `website/` pages, the README where
+Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` pages, the README where
 it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
-`vendetta-pages`, and `vendetta-alerts` skills when what an agent can send the owner,
-or how it reaches them, changes. Do not add compatibility shims or migrations unless
-requested.
+`vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
+`git worktree remove` a merged branch's worktree.
 New rules go in the area's file (the table above), never here; a new area gets its own file and a row.

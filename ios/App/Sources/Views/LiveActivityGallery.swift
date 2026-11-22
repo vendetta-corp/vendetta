@@ -4,7 +4,7 @@ import SwiftUI
 #if DEBUG
 
 /// `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` one of `status`,
-/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`, and with usage `usage`,
+/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`, `command`, `command-muted`, and with usage `usage`,
 /// `usage-low`, `usage-critical`, `usage-critical-needs`, `usage-two`: the Live Activity views as the
 /// lock screen and the Dynamic Island place them, over a busy wallpaper, for
 /// screenshots where WidgetKit cannot run.
@@ -67,6 +67,12 @@ struct LiveActivityGallery: View {
                 status: .init(text: "Rest", tone: "accent"), progress: .init(value: 3, total: 5),
                 timer: .init(ends: ms(90)), icon: "figure.strengthtraining.traditional", tone: "accent",
                 topic: "t-coach")),
+        "command": .init(
+            kind: .command,
+            content: LiveCommand.content(state: "listening", last: "Two agents finished. Nothing waits on you.", began: ms(-724))),
+        "command-muted": .init(
+            kind: .command,
+            content: LiveCommand.content(state: "muted", last: "Deploy waits on your approval.", began: ms(-1260))),
         "ended": .init(
             kind: .agent,
             content: LiveContent(
@@ -79,10 +85,23 @@ struct LiveActivityGallery: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             label("Lock screen")
-            LiveLockScreenView(kind: kind, content: content)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            Group {
+                if kind == .command {
+                    LiveCommandView(content: content) { action, muted in LiveCommandLabel(action, muted: muted) }
+                } else {
+                    LiveLockScreenView(kind: kind, content: content)
+                }
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             label("Dynamic Island, expanded")
-            expanded
+            if kind == .command {
+                LiveCommandView(content: content, island: true) { action, muted in LiveCommandLabel(action, muted: muted, island: true) }
+                    .padding(.horizontal, 14).padding(.top, 16).padding(.bottom, 18)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 44, style: .continuous))
+                    .environment(\.colorScheme, .dark)
+            } else {
+                expanded
+            }
             label("Compact and minimal")
             HStack(spacing: 10) {
                 HStack(spacing: 0) {
