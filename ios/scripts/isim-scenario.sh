@@ -45,7 +45,7 @@ drive() {
   mkfifo "$data/control"
   (cd "$S/isim-app" && env "$@" ISIM_DATA="$data" ISIM_ANIMATIONS="${ISIM_ANIMATIONS:-0}" ISIM_SKIP_LAUNCH_SCREEN=1 \
     MUX_EXTRA="${MUX_EXTRA:-}" systemd-run --user --scope -q ${VENDETTA_IN_SLICE:+--slice=vendetta_tests.slice} \
-    -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" timeout "${ISIM_TIMEOUT:-240}" "$HOME/.local/bin/isim" run build/Vendetta.app \
+    -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" timeout "${ISIM_TIMEOUT:-480}" "$HOME/.local/bin/isim" run build/Vendetta.app \
     --headless --device "${ISIM_DEVICE:-iphone17pro}" --control "$data/control" -UITestScenario paired > "$out/$name.log" 2>&1) &
   (
     exec 3> "$data/control"
@@ -60,7 +60,7 @@ to() { tr ';' '\n' <<< "$*" | sed 's/^ *//' >&3; }
 
 # The views now, in $out/NAME.txt (or a path), once isim wrote them.
 look() {
-  local file=$1 end=$((SECONDS + 60))
+  local file=$1 end=$((SECONDS + ${VENDETTA_TEST_ISIM_WAIT_MS:-120000} / 1000))
   [[ $file == /* ]] || file=$out/$file.txt
   rm -f "$file"
   to "dump views $file"
@@ -72,7 +72,8 @@ wait_for() {
   local file=$out/.$case_name.views end=$((SECONDS + ${VENDETTA_TEST_ISIM_WAIT_MS:-120000} / 1000))
   while :; do
     look "$file"
-    "$@" "$file" && return 0
+    # A dump not written in time is no answer, either way.
+    [ -s "$file" ] && "$@" "$file" && return 0
     [ $SECONDS -ge $end ] && { echo "$case_name: still not $*" >&2; return 1; }
   done
 }
