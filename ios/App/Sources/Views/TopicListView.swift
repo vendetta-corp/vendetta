@@ -239,7 +239,7 @@ struct TopicListView: View {
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
                 received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: titles ? query : "",
-                masterProject: listing.masterProject)
+                masterProject: listing.masterProject, chatGroups: listing.chatGroups)
         if searching && scope.findsMessages && !found.hits.isEmpty {
             Section("Messages") {
                 ForEach(found.hits) { hit in
@@ -450,7 +450,7 @@ struct TopicListView: View {
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: listing.groups,
                 received: Set((model.shares?.received ?? []).compactMap(\.group)), filter: filter,
-                masterProject: listing.masterProject)
+                masterProject: listing.masterProject, chatGroups: listing.chatGroups)
         let sections = SimpleHome.sections(tree, activity: listing.lastActive)
         if let master = tree.master {
             RouteLink(route: .topic(master.id), highlight: false, button: true) {
@@ -2773,7 +2773,7 @@ struct ProjectList: View {
             .withProjects(
                 model.containerProjects[""] ?? [], jobs: model.jobs, groups: model.listing.groups,
                 received: Set((model.shares?.received ?? []).compactMap(\.group)),
-                masterProject: model.listing.masterProject)
+                masterProject: model.listing.masterProject, chatGroups: model.listing.chatGroups)
         let statuses = Dictionary(tree.sections.compactMap { s in s.status.map { (s.title, $0) } }, uniquingKeysWith: { first, _ in first })
         let listing = model.listing
         let starting = model.resumingTopics
