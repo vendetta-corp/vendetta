@@ -40,9 +40,17 @@ extension MockSocket {
         return list + diffContributions + forgesContributions
     }
 
+    /// This socket reads the plugins' pages now, unless a newer one does: a model a finished
+    /// test left running reconnects and reopens its pages, and must not take them from the
+    /// model in use, whose patches would then go to it.
+    func claimUi() {
+        if let owner = Self.uiOwner, owner !== self, owner.generation > generation { return }
+        Self.uiOwner = self
+    }
+
     /// The `ui` frame.
     func uiFrame() -> JSON {
-        Self.uiOwner = self
+        claimUi()
         let list = contributions()
         Self.uiContributions = list
         return ["type": "ui", "version": 1, "contributions": .array(list)]
@@ -66,7 +74,7 @@ extension MockSocket {
         let key = "\(plugin)/\(page ?? "")"
         switch frame["type"].string {
         case "ui_open":
-            Self.uiOwner = self
+            claimUi()
             guard let built = mockPage(plugin, page ?? "") else {
                 push(["type": "ui_page", "request": frame["request"], "plugin": frame["plugin"], "page": frame["page"], "gone": true])
                 return true
@@ -82,7 +90,7 @@ extension MockSocket {
             Self.uiSent[key] = nil
             return true
         case "ui_action":
-            Self.uiOwner = self
+            claimUi()
             action(frame)
             return true
         default:
@@ -136,12 +144,13 @@ extension MockSocket {
     /// After an event: one reread for every event within half a second, as
     /// the plugin settles before it reads, never one per event.
     func refreshUiSoon() {
-        guard Self.uiOwner === self, !Self.uiPending else { return }
+        // The world is one: an event on any socket rereads the pages of the one in use.
+        guard Self.uiOwner != nil, !Self.uiPending else { return }
         Self.uiPending = true
-        Task { @MainActor [weak self] in
+        Task { @MainActor in
             try? await Task.sleep(nanoseconds: 500_000_000)
             Self.uiPending = false
-            self?.refreshUi()
+            Self.uiOwner?.refreshUi()
         }
     }
 
