@@ -1,0 +1,11 @@
+{
+  "slug": "company-report",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/company-report-dark.png",
+  "srcLight": "/media/company-report-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The Monday report on iPhone: a schedule's prompt to the Chief of staff and its reply with a paragraph each for engineering, growth, and support",
+  "frame": "phone"
+}

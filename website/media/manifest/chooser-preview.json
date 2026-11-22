@@ -1,0 +1,13 @@
+{
+  "slug": "chooser-preview",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/chooser-preview.mp4",
+  "poster": "/media/chooser-preview.jpg",
+  "width": 1920,
+  "height": 1308,
+  "seconds": 10.2,
+  "alt": "The chooser with an idle agent selected and its terminal in the preview below; preview typing is turned on, a prompt is typed into the agent's prompt box and sent, and the agent's state changes to working",
+  "frame": "terminal",
+  "phone": "chooser-preview-phone"
+}

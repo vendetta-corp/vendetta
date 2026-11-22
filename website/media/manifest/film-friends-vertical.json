@@ -1,0 +1,14 @@
+{
+  "slug": "film-friends-vertical",
+  "kind": "film",
+  "surface": "film",
+  "seconds": 31.4,
+  "alt": "Friends sharing one project: the trail-maps project on Dessi's phone, Tom and Rui added as people in Settings, the project's container, the share sheet where Rui is chosen, a chat where each message is under its sender's name and the agent answers Tom and Rui by name, the question before a share ends, and the project again, now shared with both",
+  "frame": "none",
+  "src": "/media/film-friends-vertical.mp4",
+  "poster": "/media/film-friends-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "captions": "/media/film-friends.onscreen.srt",
+  "phone": "film-friends-vertical"
+}

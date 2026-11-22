@@ -1,0 +1,17 @@
+{
+  "slug": "question-arrives",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/question-arrives.mp4",
+  "poster": "/media/question-arrives.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 11.9,
+  "alt": "On iPhone, an agent adding rate limiting is working; it asks where the limiter should keep its counters, Redis is chosen, and it works on. Shown as a sequence of states.",
+  "frame": "phone",
+  "marks": {
+    "asked": 2.3,
+    "tapped": 6.7,
+    "answered": 6.85
+  }
+}

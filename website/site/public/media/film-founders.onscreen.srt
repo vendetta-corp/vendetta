@@ -1,0 +1,52 @@
+1
+00:00:00,227 --> 00:00:02,304
+A company of agents.
+A chief of staff and its leads.
+
+2
+00:00:02,489 --> 00:00:04,335
+One project, ten agents with roles
+
+3
+00:00:04,705 --> 00:00:08,028
+The chief of staff's team opens as a tree
+
+4
+00:00:08,397 --> 00:00:11,766
+A support ticket starts a triage run
+
+5
+00:00:12,459 --> 00:00:14,582
+Monday's report from the chief
+
+6
+00:00:14,905 --> 00:00:18,228
+Listen reads it aloud
+
+7
+00:00:18,643 --> 00:00:20,882
+A lead answers with options on a page
+
+8
+00:00:21,320 --> 00:00:23,651
+The same team on the phone
+
+9
+00:00:24,090 --> 00:00:26,767
+A member's question opens from the tree
+
+10
+00:00:27,090 --> 00:00:28,798
+A refund waits for the owner's answer
+
+11
+00:00:29,998 --> 00:00:33,229
+Vendetta
+
+12
+00:00:30,921 --> 00:00:33,229
+Free and open source. Runs on your computer.
+
+13
+00:00:31,844 --> 00:00:33,229
+vendetta.sh

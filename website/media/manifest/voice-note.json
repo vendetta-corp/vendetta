@@ -1,0 +1,12 @@
+{
+  "slug": "voice-note",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/voice-note.mp4",
+  "poster": "/media/voice-note.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 9.0,
+  "alt": "On iPhone, the microphone is held and a voice note is recorded; it appears in the chat with its waveform and length, then its transcript, and the agent replies. Shown as a sequence of states.",
+  "frame": "phone"
+}

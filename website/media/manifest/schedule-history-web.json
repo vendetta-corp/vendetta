@@ -1,0 +1,11 @@
+{
+  "slug": "schedule-history-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/schedule-history-web-dark.png",
+  "srcLight": "/media/schedule-history-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "A schedule on a phone: the smoke test failed this morning and stays paused until it is acknowledged, above its timing and the agent it prompts",
+  "frame": "phone"
+}

@@ -1,0 +1,11 @@
+{
+  "slug": "queue-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/queue-web-dark.png",
+  "srcLight": "/media/queue-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "The queue on a phone: three messages held for the end of the agent's turn, each with controls to reorder, edit, or remove it",
+  "frame": "phone"
+}

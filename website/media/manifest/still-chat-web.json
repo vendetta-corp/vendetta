@@ -1,0 +1,11 @@
+{
+  "slug": "still-chat-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/still-chat-web-dark.png",
+  "srcLight": "/media/still-chat-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "A conversation on a phone with an agent that reviewed four pull requests and answered with its verdicts",
+  "frame": "phone"
+}
