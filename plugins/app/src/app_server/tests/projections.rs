@@ -13,6 +13,9 @@ fn an_overview_agent_reaches_the_app_with_a_clean_title_and_its_app_state() {
     assert!(!attention.ephemeral && !attention.kept);
     assert_eq!(attention.deletes_ms, None);
     assert_eq!(attention.schedule.as_deref(), Some("daily"));
+    let lead = overview_agent(&json!({"id":"agent-3","title":"Lead","provider":"claude",
+        "project":"coach","state":"team_working","updated_ms":5,"conversation_key":"conv-lead"}));
+    assert_eq!(lead.state, wire::TopicState::TeamWorking);
     let ended = overview_agent(
         &json!({"id":"history-2","title":"","provider":"codex","project":"site",
         "state":"exited","updated_ms":3,"conversation_key":"conv-old","kept":false,"ephemeral":true,
@@ -23,6 +26,32 @@ fn an_overview_agent_reaches_the_app_with_a_clean_title_and_its_app_state() {
     assert_eq!(ended.topic, None);
     assert_eq!(ended.deletes_ms, Some(99));
     assert!(ended.ephemeral);
+}
+
+#[test]
+fn a_live_manager_whose_team_works_lists_as_team_working_beside_running_agents() {
+    let entry = |id: &str, state: &str, team_working: bool, updated_ms: i64| {
+        json!({"id": id, "title": id, "provider": "claude", "project": "p", "state": state,
+            "exited": false, "team_working": team_working, "updated_ms": updated_ms,
+            "conversation_key": format!("c-{id}")})
+    };
+    let entries = history_entries(&json!([
+        entry("idle", "idle", false, 9),
+        entry("lead", "idle", true, 1),
+        entry("worker", "running", false, 2),
+    ]));
+    let states: Vec<(&str, wire::TopicState)> = entries
+        .iter()
+        .map(|entry| (entry.id.as_str(), entry.state))
+        .collect();
+    assert_eq!(
+        states,
+        [
+            ("worker", wire::TopicState::Running),
+            ("lead", wire::TopicState::TeamWorking),
+            ("idle", wire::TopicState::Idle),
+        ]
+    );
 }
 
 #[test]

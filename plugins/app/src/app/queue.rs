@@ -120,7 +120,8 @@ impl State {
 
     /// Notes a chat's agent state for queue dispatch.
     pub(super) fn observe_state(&mut self, topic: &str, state: TopicState) {
-        if state == TopicState::Idle {
+        // A manager whose team works has ended its own turn.
+        if state.turn_ended() {
             self.idle_since
                 .entry(topic.to_owned())
                 .or_insert_with(Instant::now);
@@ -168,7 +169,7 @@ impl State {
             .filter(|topic| !self.idle_since.contains_key(*topic))
             .filter(|topic| {
                 self.topic(topic)
-                    .is_some_and(|meta| parse_name(&meta.name).0 == TopicState::Idle)
+                    .is_some_and(|meta| parse_name(&meta.name).0.turn_ended())
             })
             .cloned()
             .collect();
