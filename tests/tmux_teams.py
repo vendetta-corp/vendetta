@@ -424,8 +424,15 @@ def main():
             # Back in its own tab, its member still beneath it.
             wait_for(lambda: line('1: [Manager] Worker one'), 'the sub-manager did not return to its tab')
             select_row('[Manager] Worker one')
-            key('M')
-            wait_for(lambda: 'Dissolve 1 team?' in screen(), 'M did not offer the sub-manager\'s team')
+
+            def offered():
+                # The dissolve before may still be reporting back; M waits for it.
+                if 'still under way' in screen() or 'Dissolve 1 team?' not in screen():
+                    key('M')
+                    time.sleep(.3)
+                return 'Dissolve 1 team?' in screen()
+
+            wait_for(offered, 'M did not offer the sub-manager\'s team')
             key('Enter')
             wait_for(lambda: team() == {}, 'the team was not dissolved')
             wait_for(lambda: '[Manager]' not in screen() and all(

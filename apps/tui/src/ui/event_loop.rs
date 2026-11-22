@@ -22,8 +22,10 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             let _ = origin_sender.send(origin_pane(&hosts, client.as_deref()));
         });
     }
-    // Taken at the first panes: `Some(None)` once used or not found.
+    // Taken at the first panes that list it: `Some(None)` once used or not found.
     let mut initial_project: Option<Option<Origin>> = None;
+    let mut origin_asked = false;
+    let mut origin_pending: Option<(String, Instant)> = None;
     let refresh = Duration::from_millis(config.refresh_ms);
     let preview_interval = Duration::from_secs_f64(1.0 / f64::from(config.preview.fps));
     let (sender, receiver) = mpsc::sync_channel(1);
@@ -447,15 +449,24 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                             app.unplaced = unplaced;
                             app.teams = teams;
                             app.update_history(history);
-                            if initial_project.is_none() {
+                            if !origin_asked {
+                                origin_asked = true;
                                 // Found by now, or not worth waiting for.
-                                initial_project = Some(
-                                    origin
-                                        .recv_timeout(Duration::from_millis(500))
-                                        .ok()
-                                        .flatten()
-                                        .and_then(|pane| origin_project(&app.panes, &pane)),
-                                );
+                                match origin.recv_timeout(Duration::from_millis(500)) {
+                                    Ok(Some(pane)) => origin_pending = Some((pane, Instant::now())),
+                                    _ => initial_project = Some(None),
+                                }
+                            }
+                            // A pane just made, as the chooser's own, may be
+                            // listed only a moment later.
+                            if let Some((pane, since)) = origin_pending.clone() {
+                                if let Some(found) = origin_project(&app.panes, &pane) {
+                                    initial_project = Some(Some(found));
+                                    origin_pending = None;
+                                } else if since.elapsed() >= Duration::from_secs(2) {
+                                    initial_project = Some(None);
+                                    origin_pending = None;
+                                }
                             }
                             if let Some((origin, pane)) =
                                 initial_project.as_mut().and_then(Option::take)
@@ -621,6 +632,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 && app.config.keys.action(*key) == Some(Action::FocusMaster)
             {
                 initial_project = Some(None);
+                origin_pending = None;
                 app.focus_master();
                 continue;
             }
