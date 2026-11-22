@@ -1,6 +1,6 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -124,7 +124,7 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
  * `command`: the chat in the command screen. The Master's is voice only, with the line
  * at its foot in place of the composer; an agent's beside it has a way to close.
  */
-export function Chat({ topic, inspector, inspectorRoom = inspector, command }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "master" | "column" }) {
+export function Chat({ topic, inspector, inspectorRoom = inspector, command, pinned: pinnedTop }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "master" | "column"; pinned?: ReactNode }) {
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
   const startView = useStartView(info?.start);
@@ -691,6 +691,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command }: {
         {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}
       </header>
       <div ref={pinsRef}>{topic && info?.pins?.length ? <PinnedStrip topic={topic} pins={info.pins} onOpen={setPinned} /> : null}</div>
+      {pinnedTop}
       {finding !== null && (
         <FindBar
           query={finding}

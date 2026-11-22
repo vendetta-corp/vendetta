@@ -23,7 +23,7 @@ import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
-import { commandFeed, commandLog, handleCommand, resetCommand } from "./command";
+import { commandApproval, commandFeed, commandLog, handleCommand, resetCommand } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
@@ -282,6 +282,7 @@ Bun.serve({
     if (secretCard) return secretCard;
     if (url.pathname === "/command-feed") return new Response(commandFeed());
     if (url.pathname === "/command-log") return Response.json(commandLog);
+    if (url.pathname === "/command-approval") return new Response(commandApproval(url.searchParams.get("topic") ?? "t4"));
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
       const topic = url.searchParams.get("topic") ?? "t4";
