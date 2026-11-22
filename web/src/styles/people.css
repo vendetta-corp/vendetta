@@ -1,0 +1,518 @@
+/*
+ * People: the list with Everyone on top, a person's screen, a project's
+ * sharing, and the pickers. Quiet: sans for words, mono for addresses and
+ * codes, colour only for a person's state.
+ */
+
+/* MARK: Split: the list beside the open screen */
+
+.people-split {
+  grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
+}
+.people-split__list {
+  min-height: 0;
+  overflow-y: auto;
+  border-right: var(--rule-hair) solid var(--color-rule);
+  background: var(--color-paper-2);
+}
+.people-split__detail {
+  min-height: 0;
+  overflow-y: auto;
+}
+.people-split__detail > .empty {
+  margin-top: 18vh;
+}
+.screen--people.is-detail .screen__body {
+  padding-top: 4px;
+}
+.people-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  margin: 4px var(--space-sm) 0;
+  padding: 0 var(--space-xs);
+  border: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+/* MARK: List rows */
+
+.people-list {
+  display: grid;
+  gap: 1px;
+  padding: 8px;
+}
+.people-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.people-row:hover {
+  background: var(--color-hover);
+}
+.people-row.is-current {
+  background: var(--color-paper);
+  box-shadow: inset 0 0 0 var(--rule-hair) var(--color-rule-2);
+}
+.people-row.is-job {
+  cursor: default;
+}
+.people-row__main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.people-row__title,
+.people-row__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.people-row__title {
+  font-weight: 500;
+}
+.people-row__sub {
+  font-size: var(--q-row-secondary);
+  color: var(--q-muted);
+}
+.people-row__chev {
+  flex: none;
+  color: var(--q-faint);
+}
+.people-list__empty {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+  padding: var(--space-sm) 10px;
+}
+
+/* A person's initial, or an icon, in a neutral circle; their state at the corner. */
+.people-mark {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: 50%;
+  background: var(--color-paper);
+  color: var(--q-ink-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.people-mark.is-large {
+  width: 52px;
+  height: 52px;
+  font-size: 20px;
+}
+.people-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--color-paper);
+  border-radius: 50%;
+  background: var(--q-faint);
+}
+.people-mark.is-large .people-dot {
+  width: 13px;
+  height: 13px;
+}
+.people-dot.is-inline {
+  position: static;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border: 0;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+.people-dot.is-live {
+  background: var(--tone-live);
+}
+.people-dot.is-ask {
+  background: var(--tone-ask);
+}
+
+/* MARK: A person's screen */
+
+.person-screen {
+  padding: 0 0 var(--space-xl);
+}
+.person-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px var(--q-gutter) 4px;
+}
+.person-head__text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.person-head h2 {
+  font-size: var(--text-xl, 1.25rem);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.person-head__status {
+  font-size: var(--q-row-secondary);
+  color: var(--q-ink-2);
+}
+.person-head__status svg {
+  vertical-align: -1px;
+}
+.person-address,
+.person-fix {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px var(--q-gutter) 0;
+  padding: 8px 8px 8px 12px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: 8px;
+  background: var(--color-paper);
+}
+.person-address__url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--q-meta);
+  color: var(--q-ink-2);
+}
+.person-fix {
+  border-color: color-mix(in oklab, var(--tone-ask) 45%, var(--color-rule));
+  background: color-mix(in oklab, var(--tone-ask) 8%, var(--color-paper));
+}
+.person-fix__text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--q-row-secondary);
+}
+
+/* Two columns on a wide screen: Projects and their settings, then Sharing. */
+.person-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 var(--space-lg);
+  max-width: 1040px;
+  padding: 0 var(--q-gutter);
+}
+.person-cols.is-single {
+  grid-template-columns: minmax(0, 560px);
+}
+.person-cols__col {
+  min-width: 0;
+}
+.person-cols .q-section {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+.q-caption {
+  margin: 0 0 8px;
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+}
+.person-cols .q-section + .q-group {
+  margin-top: 2px;
+}
+
+/* MARK: Grouped rows */
+
+.q-group {
+  overflow: hidden;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: 8px;
+  background: var(--color-paper);
+}
+.q-group__empty {
+  margin: 0;
+  padding: 12px;
+  font-size: var(--q-row-secondary);
+  color: var(--q-muted);
+}
+.q-grow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+.q-grow:first-child {
+  border-top: 0;
+}
+button.q-grow,
+a.q-grow,
+label.q-grow {
+  cursor: pointer;
+}
+button.q-grow:hover,
+a.q-grow:hover,
+label.q-grow:hover {
+  background: var(--color-hover);
+}
+button.q-grow:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.q-grow__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: var(--rule-hair) solid var(--color-rule-2);
+  border-radius: 7px;
+  color: var(--q-muted);
+}
+.q-grow__main {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.q-grow__title,
+.q-grow__sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-grow__title {
+  font-weight: 500;
+}
+.q-grow__title.is-link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.q-grow__title.is-link:hover {
+  text-decoration: underline;
+}
+.q-grow__sub {
+  font-size: var(--q-meta);
+  color: var(--q-muted);
+}
+.q-grow__sub svg {
+  vertical-align: -1px;
+}
+.q-grow__value {
+  flex: none;
+  font: 500 var(--q-meta) / 1 var(--font-mono);
+  color: var(--q-muted);
+}
+.q-grow__chev {
+  flex: none;
+  color: var(--q-faint);
+}
+.q-grow.is-add {
+  gap: 8px;
+  color: var(--color-accent);
+  font-weight: 500;
+}
+.q-grow.is-danger {
+  color: var(--tone-alarm);
+  font-weight: 500;
+}
+.q-grow.is-inherited .q-grow__title {
+  color: var(--q-ink-2);
+}
+.q-grow .q-chip {
+  font-weight: 400;
+}
+.q-chip.is-dim {
+  border-style: dashed;
+  color: var(--q-muted);
+}
+
+/* What comes from the person, on their project: dimmed chips. */
+.people-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* MARK: Pickers */
+
+.picker .dialog__body {
+  display: grid;
+  gap: 10px;
+}
+.picker__search {
+  width: 100%;
+}
+.picker .q-section {
+  margin-top: 6px;
+  border-bottom: 0;
+}
+.picker__foot {
+  margin: 0;
+}
+.picker-row {
+  position: relative;
+}
+.picker-row__box {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.picker-row__tick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1.5px solid var(--color-rule-2);
+  border-radius: 5px;
+  color: var(--color-paper);
+}
+.picker-row__box:checked + .picker-row__tick {
+  border-color: var(--q-ink);
+  background: var(--q-ink);
+}
+.picker-row.is-inherited .picker-row__tick {
+  border-color: var(--q-faint);
+  background: var(--q-faint);
+}
+.picker-row__box:focus-visible + .picker-row__tick {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.picker-row.is-refused {
+  cursor: default;
+}
+.picker-row.is-refused .q-grow__title {
+  color: var(--q-muted);
+}
+
+/* MARK: Connect and add */
+
+.connect {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.connect__address {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px 4px 4px 12px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: 8px;
+}
+.connect__address .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--q-meta);
+}
+.connect__code {
+  font-size: 1.75rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+}
+.connect .qr {
+  border-radius: 6px;
+}
+.connect__actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.connect__actions .btn {
+  flex: 1;
+  justify-content: center;
+}
+.add-progress {
+  display: grid;
+  gap: 8px;
+}
+.add-progress__bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--color-rule);
+}
+.add-progress__bar span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--q-ink);
+  transition: width 400ms var(--q-ease);
+}
+.add-progress__bar span.is-failed {
+  background: var(--tone-alarm);
+}
+.add-progress__actions {
+  display: flex;
+  gap: 8px;
+}
+.share-pick .dialog__body,
+.fix-dialog .dialog__body {
+  display: grid;
+  gap: 10px;
+}
+.share-pick .q-caption,
+.fix-dialog .q-caption {
+  margin: 0;
+}
+
+@media (max-width: 899px) {
+  .person-head {
+    padding-top: 8px;
+  }
+  .person-address {
+    flex-wrap: wrap;
+  }
+  .person-address__url {
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .person-address .btn--primary {
+    margin-left: auto;
+  }
+  .person-cols,
+  .person-cols.is-single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .people-list {
+    padding: 8px var(--space-xs);
+  }
+}

@@ -15,7 +15,7 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
-import { People, Shares } from "./ui/Sharing";
+import { PeopleScreen } from "./ui/People";
 import { ProviderItems } from "./ui/Connections";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
@@ -154,10 +154,7 @@ export function App() {
       screen = <Settings key={route.section ?? ""} section={route.section} />;
       break;
     case "people":
-      screen = <People />;
-      break;
-    case "sharing":
-      screen = <Shares />;
+      screen = <PeopleScreen view={route.project ? { project: route.project, owner: route.owner } : { person: route.person }} />;
       break;
     case "items":
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;

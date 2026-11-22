@@ -280,7 +280,8 @@ export type Effect =
   /** Ask for a chat's messages before `before` (`older`): the owner scrolled up to the oldest held, or a snapshot left a gap the server fills. */
   | { type: "older"; topic?: string; before: string }
   /** A project machine changed state: the container projects shown are read again. */
-  | { type: "machines" };
+  | { type: "machines" }
+  | { type: "sharing" };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -369,6 +370,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
       return [{ ...state, jobs: parseJobs(f) }, []];
     case "machines":
       return [state, [{ type: "machines" }]];
+    case "sharing":
+      return [state, [{ type: "sharing" }]];
     case "narration_part": {
       const request = str(f.request);
       const index = num(f.index);
