@@ -126,7 +126,7 @@ final class VoiceMode {
         self.topic = topic
         self.model = model
         self.speaker = speaker
-        self.input = input ?? LevelListener()
+        self.input = input ?? SpeechListener()
     }
 
     func start() {
@@ -185,6 +185,7 @@ final class VoiceMode {
         }
         phase = .sending
         Haptics.send()
+        VoiceCue.turnTaken()
         let clientId = UUID().uuidString
         turn.sent(clientId)
         queue = []
@@ -283,9 +284,9 @@ final class VoiceMode {
     }
 }
 
-/// The phone's microphone level against the room's own, for where nothing
-/// better tells speech from noise: speech starts when the level stays up, and
-/// ends after a quiet stretch.
+/// Voice notes recorded as outside voice mode, with the level detector
+/// (`LevelGate`) telling when the owner speaks and stops: for where the phone
+/// cannot recognize speech.
 @MainActor
 @Observable
 final class LevelListener: VoiceInput {
@@ -294,37 +295,21 @@ final class LevelListener: VoiceInput {
     @ObservationIgnored var onHeard: (() -> Void)?
     @ObservationIgnored var onEnded: (() -> Void)?
     @ObservationIgnored private var timer: Timer?
-    @ObservationIgnored private var heard = false
-    @ObservationIgnored private var loudSince: Date?
-    @ObservationIgnored private var quietSince: Date?
+    @ObservationIgnored private var gate = LevelGate()
     @ObservationIgnored private var listeningSince = Date()
-    @ObservationIgnored private var heardSince = Date()
-    @ObservationIgnored private var limit = TimeInterval(VoiceLimit.standard)
-    /// The room's background level; nil until the first readings.
-    @ObservationIgnored private var floor: Float?
 
-    /// Speech and pauses are judged against the room's own level, learned while
-    /// nobody speaks: phones apply gain control, so fixed levels miss both.
-    /// Levels are 0 at -50 dB and 1 at 0 dB, so 0.1 is 5 dB.
-    static let speechMargin: Float = 0.2
-    static let silenceMargin: Float = 0.1
-    static let endSilence: TimeInterval = 1.4
     static let idleRestart: TimeInterval = 60
 
     func start(limit: TimeInterval) async -> Bool {
         timer?.invalidate()
         _ = recorder.finish(cancel: true)
-        self.limit = limit
-        heard = false
-        loudSince = nil
-        quietSince = nil
-        floor = nil
+        gate = LevelGate()
         listeningSince = Date()
         recorder.keepsSession = true
         recorder.limit = limit
         guard await recorder.start() else { return false }
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.watch() }
+            Task { @MainActor in self?.watch(limit: limit) }
         }
         return true
     }
@@ -346,41 +331,20 @@ final class LevelListener: VoiceInput {
         VoiceRecorder.deactivateSession()
     }
 
-    private func watch() {
+    private func watch(limit: TimeInterval) {
         guard recorder.phase == .recording else { return }
-        let now = Date()
-        let level = recorder.level
-        guard let floor else {
-            self.floor = level
-            return
+        let now = Date().timeIntervalSince(listeningSince)
+        switch gate.feed(recorder.level, at: now) {
+        case .heard: onHeard?()
+        case .ended: return end()
+        case .none: break
         }
-        if !heard {
-            if level > max(floor + Self.speechMargin, 0.3) {
-                loudSince = loudSince ?? now
-                if now.timeIntervalSince(loudSince!) > 0.25 {
-                    heard = true
-                    heardSince = now
-                    onHeard?()
-                }
-            } else {
-                loudSince = nil
-                // Follow the room slowly; brief noises barely move it.
-                self.floor = level < floor ? floor * 0.7 + level * 0.3 : floor * 0.97 + level * 0.03
-                // A long silence restarts the recording so it never grows large.
-                if now.timeIntervalSince(listeningSince) > Self.idleRestart {
-                    let limit = limit
-                    Task { _ = await start(limit: limit) }
-                }
-            }
-            return
+        if let heardAt = gate.heardAt {
+            if now - heardAt > VoiceMode.longestTurn { end() }
+        } else if now > Self.idleRestart {
+            // A long silence restarts the recording so it never grows large.
+            Task { _ = await start(limit: limit) }
         }
-        if level < floor + Self.silenceMargin {
-            quietSince = quietSince ?? now
-            if now.timeIntervalSince(quietSince!) > Self.endSilence { end() }
-        } else {
-            quietSince = nil
-        }
-        if now.timeIntervalSince(heardSince) > VoiceMode.longestTurn { end() }
     }
 
     private func end() {

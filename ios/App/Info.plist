@@ -56,6 +56,8 @@
 	<string>Record voice messages for your agents.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Save photos and videos from your agents to your library.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Hear on this iPhone when you stop talking in voice mode.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
