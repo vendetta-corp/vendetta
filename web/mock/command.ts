@@ -1,7 +1,7 @@
 // Command mode: which connections are on, and the Master's spoken replies:
 // one to the owner's voice and one to the command feed, with agent lines.
 import type { J } from "./base";
-import { emit, later, setState } from "./engine";
+import { emit, later, out, setState } from "./engine";
 import { turns } from "./chat";
 import { add, delays, keyOf, referenceLink, topics } from "./world";
 
@@ -13,6 +13,8 @@ export const commandLog: J[] = [];
 export function resetCommand() {
   commandOn.clear();
   commandLog.length = 0;
+  transcripts.length = 0;
+  transcribed.length = 0;
 }
 
 export function handleCommand(ws: unknown, frame: J) {
@@ -82,4 +84,18 @@ export function commandApproval(topic: string): string {
     }),
   });
   return "asked";
+}
+
+/** What the next `transcribe` requests hear, in order (`/transcripts?text=`); with none left, a sentence of its own. */
+export const transcripts: string[] = [];
+/** Each `transcribe` request's voice, for tests. */
+export const transcribed: J[] = [];
+
+/** `transcribe {voice}`: the note's text, from the transcriber, sent nowhere. */
+export function handleTranscribe(ws: unknown, frame: J) {
+  const voice = frame.voice ?? {};
+  transcribed.push({ mime: voice.mime, size: String(voice.data ?? "").length });
+  if (!voice.data) return out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: false, message: "A voice note is needed." }));
+  const text = transcripts.shift() ?? "This is what the voice note said, transcribed.";
+  later(() => out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: true, value: { text } })), delays.transcribe ?? 200);
 }

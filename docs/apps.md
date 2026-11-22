@@ -69,7 +69,8 @@ Said on their own, these words are handled in the browser and never sent: mute,
 unmute, repeat, stop (ends the reading, or the Master's turn while it thinks), end,
 cancel, allow, deny. Everything else, "what's new" included, goes to the Master. The
 browser recognises them on the device with its own speech recognition (Chrome's
-on-device recognition); one without it ignores them and the buttons and keys still work.
+on-device recognition); without it, Vendetta transcribes anything up to 6 seconds long
+first, and what is not a word goes to the Master as that text.
 The line listens while the Master thinks, with a quiet tick every few seconds until it
 speaks. Talking over the Master stops it and takes your turn, using the page's echo
 cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.

@@ -10,10 +10,10 @@ import { MOCK, agentsSent, open, sentFrames, test, watchAlerts } from "./helpers
  * speech as the microphone, and the device's speech recognition (a stand-in
  * for the browser's on-device one) hears `text` in it.
  */
-async function owner(page: Page, timers: Record<string, number> = {}) {
+async function owner(page: Page, timers: Record<string, number> = {}, onDevice = true) {
   const audio = readFileSync(new URL("../src/test/audio/speech-in-noise.wav", import.meta.url));
   await page.route("**/__mic.wav", (route) => route.fulfill({ body: audio, contentType: "audio/wav" }));
-  await page.addInitScript((timers) => {
+  await page.addInitScript(({ timers, onDevice }) => {
     (window as unknown as { VENDETTA_TEST: Record<string, number> }).VENDETTA_TEST = timers;
     type Listener = { onresult: ((e: unknown) => void) | null; onend: (() => void) | null; results: { transcript: string; final: boolean }[] };
     const live: Listener[] = [];
@@ -42,7 +42,9 @@ async function owner(page: Page, timers: Record<string, number> = {}) {
     }
     const emit = (r: Listener, index: number) =>
       r.onresult?.({ resultIndex: index, results: Object.assign(r.results.map((x) => Object.assign([{ transcript: x.transcript }], { isFinal: x.final })), { length: r.results.length }) });
-    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = Recognition;
+    // Without on-device recognition the browser has none at all: the server transcribes.
+    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = onDevice ? Recognition : undefined;
+    (window as unknown as { webkitSpeechRecognition: unknown }).webkitSpeechRecognition = undefined;
     let destination: MediaStreamAudioDestinationNode | undefined;
     let buffer: AudioBuffer | undefined;
     navigator.mediaDevices.getUserMedia = async () => {
@@ -54,7 +56,7 @@ async function owner(page: Page, timers: Record<string, number> = {}) {
     const w = window as unknown as { say: (text: string) => Promise<void>; heard: string[] };
     w.heard = [];
     w.say = async (text: string) => {
-      for (let i = 0; i < 50 && !live.length; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      for (let i = 0; i < 50 && (!destination || !buffer || (onDevice && !live.length)); i++) await new Promise((resolve) => setTimeout(resolve, 50));
       if (!destination || !buffer) throw new Error("no microphone yet");
       w.heard.push(text);
       const context = destination.context;
@@ -74,7 +76,7 @@ async function owner(page: Page, timers: Record<string, number> = {}) {
         emit(r, r.results.length - 1);
       }
     };
-  }, timers);
+  }, { timers, onDevice });
 }
 
 const say = (page: Page, text: string) => page.evaluate((t) => (window as unknown as { say: (t: string) => Promise<void> }).say(t), text);
@@ -274,4 +276,26 @@ test("barge-in set off stays off in command mode", async ({ page }) => {
   // Still reading after the owner spoke: it reads to its end (six seconds of narration).
   if (Date.now() - read < 5000) await expect(status(page)).toHaveText("Speaking");
   await listening(page);
+});
+
+test("without on-device recognition a short utterance is transcribed by Vendetta first: a word is handled here, anything else goes to the Master as its text", async ({ page }) => {
+  test.setTimeout(90_000);
+  await owner(page, { APPROVAL_CANCEL_MS: 4000 }, false);
+  const narrated = sentFrames(page, ["narrate"]);
+  const presses = sentFrames(page, ["press"]);
+  const sends = sentFrames(page, ["send"]);
+  await open(page, "#/");
+  await fetch(`${MOCK}/transcripts?text=${encodeURIComponent("Allow.")}&text=${encodeURIComponent("What's new?")}`);
+  await enter(page);
+  await say(page, "Allow.");
+  await expect.poll(() => narrated.map((f) => f.text), { timeout: 15_000 }).toEqual(["Allowing Bash: git push origin main for Release notes. Say cancel to stop."]);
+  await expect.poll(() => presses.map((p) => p.data), { timeout: 20_000 }).toEqual(["a:t3dialog:allow"]);
+  await listening(page);
+  await say(page, "What's new?");
+  // Sent once, as the text Vendetta already made of it, not as the recording again.
+  await expect.poll(() => sends.filter((f) => f.topic === "master").map((f) => ({ text: f.text, attachments: f.attachments })), { timeout: 15_000 }).toEqual([{ text: "What's new?", attachments: undefined }]);
+  await expect(status(page)).toHaveText("Thinking", { timeout: 15_000 });
+  const asked = (await (await fetch(`${MOCK}/transcribe-log`)).json()) as { mime: string; size: number }[];
+  expect(asked.length).toBe(2);
+  expect(asked[0].size).toBeGreaterThan(0);
 });

@@ -473,3 +473,29 @@ describe("command mode's line", () => {
     expect(conversation().voice.bargeIn).toBe(false);
   });
 });
+
+describe("command mode's line without on-device words", () => {
+  it("has the server transcribe a short note and handles a word without sending it", async () => {
+    const intercepted: string[] = [];
+    const transcribed: string[] = [];
+    const c = conversation({
+      continuous: true,
+      transcribe: async () => {
+        transcribed.push("note");
+        return "Mute.";
+      },
+      intercept: (text) => {
+        intercepted.push(text);
+        return true;
+      },
+    });
+    c.voice.start();
+    await tick();
+    c.input.say();
+    await tick();
+    await tick();
+    expect(transcribed).toEqual(["note"]);
+    expect(intercepted).toEqual(["Mute."]);
+    expect(c.voice.turn.note).toBeUndefined();
+  });
+});
