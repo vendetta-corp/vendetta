@@ -2,7 +2,7 @@
 // them, parsed so a value this client cannot read is left out rather than
 // guessed (docs/app-protocol.md, People through Shares).
 import * as kit from "./rust";
-import { type AgentMachine, arr, num, obj, parseMachine, str } from "./models";
+import { type AgentMachine, arr, num, obj, str } from "./models";
 import type * as Wire from "./wire";
 
 export type PeerState = Wire.PeerState;
@@ -16,8 +16,6 @@ export type Shares = Wire.Shares;
 export type Person = Wire.Person;
 /** A job; `title`, when the worker gives one, says what it does in place of its kind's words ("Turning the shared login on for Ana"). */
 export type Job = Wire.Job;
-/** A person's instance; what they take from the admin is the worker's `people` page, not the list's. */
-export type Instance = Wire.Instance;
 export type Pairing = Wire.Pairing;
 export type ContainerProject = Wire.ContainerProject;
 
@@ -99,9 +97,11 @@ export function parseJobs(value: unknown): Job[] {
     const steps = arr(j.steps).filter((s): s is string => typeof s === "string");
     const error = str(j.error);
     const ended = num(j.ended_ms);
-    const pairing = parsePairing(j.pairing);
-    // No instance: the admin's own machine. No step: starting.
-    const instance = str(j.instance);
+    // `people_add`'s result carries the first connect card.
+    const connect = obj(obj(j.result).connect);
+    const pairing = parsePairing(j.pairing) ?? parsePairing(str(connect.code) ? { code: connect.code, qr: connect.qr, web_url: connect.url, expires_ms: connect.expires_ms } : undefined);
+    // No person: the admin's own machine. No step: starting.
+    const instance = str(j.person) ?? str(j.instance);
     const step = str(j.step);
     const labels = arr(j.labels).filter((s): s is string => typeof s === "string");
     const title = str(j.title);
@@ -148,58 +148,20 @@ export function machineError(project: Pick<ContainerProject, "error" | "state">,
 
 /** What a job does, as its row says: its own title ("Turning the shared login on for Ana"), else its kind's words ("Adding ana", "Updating everyone"), as iOS's `WireJob.title`. */
 export function jobTitle(job: Pick<Job, "kind" | "target" | "title">): string {
-  return job.title || kit.sharingJobTitle(job.kind, job.target);
+  if (job.title) return job.title;
+  // People's jobs as docs/dev/plans/sharing.md names them; the kit words the rest.
+  if (job.kind === ("people_add" as Job["kind"])) return `Adding ${job.target}`;
+  if (job.kind === ("people_update" as Job["kind"])) return !job.target || job.target === "all" ? "Updating everyone" : `Updating ${job.target}`;
+  if (job.kind === ("people_remove" as Job["kind"])) return `Removing ${job.target}`;
+  return kit.sharingJobTitle(job.kind, job.target);
 }
 
 /** The People screen's In progress: every person's add, update, or removal still running or failed, from any device, newest first. */
+const PEOPLE_JOBS: string[] = ["people_add", "people_update", "people_remove"];
 export function peopleJobs(jobs: readonly Job[] | undefined): Job[] {
-  return (jobs ?? []).filter((j) => (j.kind === "instance_add" || j.kind === "instance_update" || j.kind === "instance_remove") && (j.state === "running" || j.state === "failed")).sort((a, b) => b.started_ms - a.started_ms);
+  return (jobs ?? []).filter((j) => PEOPLE_JOBS.includes(j.kind) && (j.state === "running" || j.state === "failed")).sort((a, b) => b.started_ms - a.started_ms);
 }
 
-export function parseInstances(value: unknown): Instance[] {
-  return arr(obj(value).instances).flatMap((item): Instance[] => {
-    const i = obj(item);
-    const name = str(i.name);
-    if (!name) return [];
-    return [
-      {
-        name,
-        display_name: str(i.display_name) || name,
-        port: num(i.port) ?? 0,
-        web_url: str(i.web_url) ?? "",
-        state: str(i.state) ?? "",
-        worker_running: i.worker_running === true,
-        endpoint_up: i.endpoint_up === true,
-        current: i.current === true,
-        link: peerState(i.link),
-        projects: arr(i.projects).flatMap((p) => {
-          const o = obj(p);
-          const project = str(o.name);
-          if (!project) return [];
-          const machine = parseMachine(o.machine);
-          return [{ name: project, ...(machine ? { machine } : {}) }];
-        }),
-        ...(parseAddress(i.address) ? { address: parseAddress(i.address) } : {}),
-      },
-    ];
-  });
-}
-
-/** The name `people` pages take for the admin's own container projects. */
-export const OWN_MACHINES = "_machines";
-
-/** An instance's tailnet address from the Tailscale plugin, when it runs. */
-function parseAddress(value: unknown): Wire.InstanceAddress | undefined {
-  const a = obj(value);
-  const state = str(a.state);
-  const note = str(a.note);
-  if (!state || !note) return undefined;
-  const optional = (key: "service" | "web_url" | "port_web_url" | "service_web_url" | "policy") => {
-    const text = str(a[key]);
-    return text ? { [key]: text } : {};
-  };
-  return { state, note, ...optional("service"), ...optional("web_url"), ...optional("port_web_url"), ...optional("service_web_url"), ...optional("policy") };
-}
 
 export function parsePairing(value: unknown): Pairing | undefined {
   const f = obj(value);

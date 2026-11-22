@@ -41,7 +41,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type ContainerProject, type Instance } from "../kit/sharing";
+import { repeatsEnded, type ContainerProject } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
@@ -98,8 +98,8 @@ export function routePath(route: Route): string {
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "people":
-      // `people/NAME`, `sharing/PROJECT` (mine), `sharing/OWNER/PROJECT` (a person's).
-      if (route.project) return `sharing/${route.owner ? `${encodeURIComponent(route.owner)}/` : ""}${encodeURIComponent(route.project)}`;
+      // `people/NAME`, `people/OWNER/PROJECT` (a person's project), `project/PROJECT/sharing` (mine).
+      if (route.project) return route.owner ? `people/${encodeURIComponent(route.owner)}/${encodeURIComponent(route.project)}` : `project/${encodeURIComponent(route.project)}/sharing`;
       return route.person ? `people/${encodeURIComponent(route.person)}` : "people";
     default:
       return route.kind;
@@ -107,7 +107,7 @@ export function routePath(route: Route): string {
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "connections", "items", "overview", "voice", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "connections", "items", "overview", "voice", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -128,6 +128,7 @@ export function parseRoute(hash: string): Route {
     case "root":
       return { kind: "topic" };
     case "project":
+      if (rest[0] && rest[1] === "sharing") return { kind: "people", project: decodeURIComponent(rest[0]) };
       return rest[0] ? { kind: "project", project: decodeURIComponent(rest[0]) } : { kind: "home" };
     case "schedules": {
       // `schedules/<project>[/<id>]`: one project's schedules, and one of them open.
@@ -145,14 +146,12 @@ export function parseRoute(hash: string): Route {
       return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "history":
       return { kind: "history" };
-    case "people":
-      return rest[0] ? { kind: "people", person: decodeURIComponent(rest[0]) } : { kind: "people" };
     case "command":
       return { kind: "command" };
-    case "sharing": {
-      const [a, b] = rest.map(decodeURIComponent);
-      if (!a) return { kind: "people" };
-      return b ? { kind: "people", project: b, owner: a } : { kind: "people", project: a };
+    case "people": {
+      const [person, project] = rest.map(decodeURIComponent);
+      if (person && project) return { kind: "people", project, owner: person };
+      return person ? { kind: "people", person } : { kind: "people" };
     }
     case "settings":
       return { kind: "settings" };
@@ -452,9 +451,6 @@ export class AppStore {
   focus?: Focus;
   openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
-  /** Every person's instance, as the admin's People screen last read them. */
-  instances?: Instance[];
-  instancesError?: string;
   /** People and what is shared, as the People screens last read them. */
   overview?: Overview;
   overviewError?: string;
@@ -929,7 +925,7 @@ export class AppStore {
       void this.refreshJobs();
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
-      if (this.state.admin && this.instances) void this.refreshInstances();
+      void this.refreshOverview();
       this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();
@@ -1118,9 +1114,9 @@ export class AppStore {
           // Each list shown is read again: a recreated machine reads running once it does.
           for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
           break;
-        case "sharing":
-          // What is shared changed, here or on another device: the People screens read it again.
-          if (this.overview) void this.refreshOverview();
+        case "peopleOverview":
+          // The app plugin pushes it whenever what People shows changed.
+          this.takeOverview(effect.value);
           break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);

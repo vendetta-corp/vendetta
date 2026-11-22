@@ -1,108 +1,145 @@
-// People and what is shared with them, as the People screens read it: one
-// overview per screen, sharing items with where each comes from, and the
-// pickers' sources.
-import { arr, bool, num, obj, str } from "./models";
+// People and what is shared with them, as `people_overview` gives it
+// (docs/dev/plans/sharing.md, "App methods"): one read for every People screen,
+// resolved sharing items with their sources, and the pickers' sources.
+// Hand-written until crates/app-wire generates these.
+import { arr, bool, obj, str } from "./models";
+import { type Job, parseJobs } from "./sharing";
 
-/** Who a share is on: everyone, a person, or a project (mine, or a person's). */
-export type Target = { kind: "everyone" } | { kind: "person"; person: string } | { kind: "project"; project: string; owner?: string };
+/** A store target: `everyone`, `person:NAME`, `project:NAME` (mine), `project:PERSON/NAME`. */
+export type Target = string;
+export const everyone: Target = "everyone";
+export const personTarget = (name: string): Target => `person:${name}`;
+export const projectTarget = (project: string, owner?: string): Target => (owner ? `project:${owner}/${project}` : `project:${project}`);
 
-/** What is shared: `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:REF`, `item:REF`. */
-export type What = string;
 export type Kind = "claude" | "git" | "voice" | "skill" | "mcp" | "vault" | "item";
-
-/** Where a resolved item comes from. */
 export type Source = "everyone" | "person" | "project";
+export type ItemState = "ok" | "own" | "unavailable" | "gone";
 
-export interface SharedItem {
-  what: What;
-  label: string;
-  from: Source;
+/** One resolved entry of a Sharing list. */
+export interface Item {
+  what: string;
+  kind: Kind;
+  title: string;
+  detail: string;
+  /** Widest first. */
+  sources: Source[];
+  /** Set on the target this list belongs to: its switch turns it off. */
+  here: boolean;
+  state: ItemState;
+  /** Running projects that take it at their next restart. */
+  restart: string[];
 }
 
-export type AddressState = "live" | "fix" | "offline";
 export interface FixStep {
   label: string;
   detail?: string;
   url?: string;
   copy?: string;
 }
-export interface Address {
-  state: AddressState;
-  url: string;
+export interface Fix {
+  title: string;
   steps: FixStep[];
   note?: string;
 }
 
-export type PersonStatus = "online" | "offline" | "starting";
+export type AddressState = "live" | "fix" | "offline";
+export type PersonStatus = "online" | "offline" | "setting_up" | "removing";
 
 export interface PersonProject {
   name: string;
-  /** Whose it is: theirs, or mine. */
+  /** Mine shared with them, else theirs. */
   mine: boolean;
-  /** Shared across: theirs with me, or mine with them. */
-  shared: boolean;
+  sharedWithMe: boolean;
+  /** The share's id: received for theirs, given for mine. */
+  share?: string;
+  state: string;
 }
 
-export interface OverviewPerson {
+export interface Person {
   name: string;
   display: string;
   status: PersonStatus;
+  setup?: { job: string; step?: string; state: string; error?: string };
   outdated: boolean;
-  github?: string;
   master: boolean;
-  address: Address;
+  masterOffConfirm: string;
+  address: { state: AddressState; url: string };
+  fix?: Fix;
+  account?: string;
+  line: string;
   projects: PersonProject[];
-  sharing: SharedItem[];
+  projectSharing: Record<string, Item[]>;
+  sharing: Item[];
 }
 
-export interface ProjectInfo {
+export interface MyProject {
   name: string;
-  /** The person who made it; none for mine. */
-  owner?: string;
   container: boolean;
-  /** Mine: the people it is shared with. */
-  sharedWith: string[];
-  /** Resolved: Everyone's and its owner's (dimmed on screen), then its own. */
-  sharing: SharedItem[];
+  state?: string;
+  folder?: string;
+  sharedWith: { person: string; display: string; share: string }[];
+}
+
+/** On a person's worker: what the admin gives them, read-only. */
+export interface FromAdmin {
+  name: string;
+  display: string;
+  sharing: Item[];
+  projectSharing: Record<string, Item[]>;
 }
 
 export interface Overview {
-  admin: boolean;
-  me: { name: string; display: string };
-  everyone: SharedItem[];
-  people: OverviewPerson[];
-  projects: ProjectInfo[];
+  me: { name: string; display: string; admin: boolean; line: string; projects: MyProject[] };
+  everyone?: { sharing: Item[]; line: string };
+  people: Person[];
+  /** My container projects' resolved lists. */
+  projects: Record<string, Item[]>;
+  available: { claude: boolean; git: boolean; voice: boolean; skills: boolean; passwords: boolean };
+  admin?: FromAdmin;
+  /** People's jobs, as `jobs` gives them. */
+  jobs: Job[];
 }
 
+const KINDS: Kind[] = ["claude", "git", "voice", "skill", "mcp", "vault", "item"];
 const SOURCES: Source[] = ["everyone", "person", "project"];
-const STATUSES: PersonStatus[] = ["online", "offline", "starting"];
+const ITEM_STATES: ItemState[] = ["ok", "own", "unavailable", "gone"];
+const STATUSES: PersonStatus[] = ["online", "offline", "setting_up", "removing"];
 const ADDRESS: AddressState[] = ["live", "fix", "offline"];
 
-export function kindOf(what: What): Kind {
-  const i = what.indexOf(":");
-  return (i < 0 ? what : what.slice(0, i)) as Kind;
-}
-export function nameOf(what: What): string {
-  const i = what.indexOf(":");
-  return i < 0 ? what : what.slice(i + 1);
-}
+const strs = (value: unknown): string[] => arr(value).flatMap((v) => (typeof v === "string" ? [v] : []));
 
-function parseItems(value: unknown): SharedItem[] {
-  return arr(value).flatMap((v): SharedItem[] => {
+export function parseItems(value: unknown): Item[] {
+  return arr(value).flatMap((v): Item[] => {
     const f = obj(v);
     const what = str(f.what);
-    const from = str(f.from) as Source;
-    if (!what || !SOURCES.includes(from)) return [];
-    return [{ what, label: str(f.label) ?? nameOf(what), from }];
+    const kind = str(f.kind) as Kind;
+    if (!what || !KINDS.includes(kind)) return [];
+    const state = str(f.state) as ItemState;
+    return [
+      {
+        what,
+        kind,
+        title: str(f.title) ?? what,
+        detail: str(f.detail) ?? "",
+        sources: strs(f.sources).filter((s): s is Source => SOURCES.includes(s as Source)),
+        here: bool(f.here) ?? false,
+        state: ITEM_STATES.includes(state) ? state : "ok",
+        restart: strs(f.restart),
+      },
+    ];
   });
 }
 
-function parseAddress(value: unknown): Address {
+function parseLists(value: unknown): Record<string, Item[]> {
+  return Object.fromEntries(Object.entries(obj(value)).map(([k, v]) => [k, parseItems(v)]));
+}
+
+function parseFix(value: unknown): Fix | undefined {
   const f = obj(value);
-  const state = str(f.state) as AddressState;
+  const title = str(f.title);
+  if (!title) return undefined;
   return {
-    state: ADDRESS.includes(state) ? state : "offline",
-    url: str(f.url) ?? "",
+    title,
     note: str(f.note),
     steps: arr(f.steps).flatMap((s): FixStep[] => {
       const g = obj(s);
@@ -112,44 +149,84 @@ function parseAddress(value: unknown): Address {
   };
 }
 
+function parsePerson(v: unknown): Person[] {
+  const p = obj(v);
+  const name = str(p.name);
+  if (!name) return [];
+  const status = str(p.status) as PersonStatus;
+  const address = obj(p.address);
+  const addressState = str(address.state) as AddressState;
+  const setup = obj(p.setup);
+  return [
+    {
+      name,
+      display: str(p.display_name) ?? name,
+      status: STATUSES.includes(status) ? status : "offline",
+      setup: str(setup.job) ? { job: str(setup.job)!, step: str(setup.step), state: str(setup.state) ?? "running", error: str(setup.error) } : undefined,
+      outdated: bool(p.outdated) ?? false,
+      master: bool(p.master) ?? false,
+      masterOffConfirm: str(p.master_off_confirm) ?? "Their Master stops until you turn it on again.",
+      address: { state: ADDRESS.includes(addressState) ? addressState : "offline", url: str(address.url) ?? "" },
+      fix: parseFix(p.fix),
+      account: str(p.account),
+      line: str(p.line) ?? "",
+      projects: arr(p.projects).flatMap((x): PersonProject[] => {
+        const g = obj(x);
+        const n = str(g.name);
+        if (!n) return [];
+        return [{ name: n, mine: str(g.owner) === "me", sharedWithMe: bool(g.shared_with_me) ?? false, share: str(g.share), state: str(g.state) ?? "absent" }];
+      }),
+      projectSharing: parseLists(p.project_sharing),
+      sharing: parseItems(p.sharing),
+    },
+  ];
+}
+
 export function parseOverview(value: unknown): Overview | undefined {
   const f = obj(value);
   const me = obj(f.me);
   const name = str(me.name);
   if (!name) return undefined;
+  const everyoneField = obj(f.everyone);
+  const available = obj(f.available);
+  const admin = obj(f.admin);
   return {
-    admin: bool(f.admin) ?? false,
-    me: { name, display: str(me.display_name) ?? name },
-    everyone: parseItems(obj(f.everyone).sharing),
-    people: arr(f.people).flatMap((v): OverviewPerson[] => {
-      const p = obj(v);
-      const pname = str(p.name);
-      if (!pname) return [];
-      const status = str(p.status) as PersonStatus;
-      return [
-        {
-          name: pname,
-          display: str(p.display_name) ?? pname,
-          status: STATUSES.includes(status) ? status : "offline",
-          outdated: bool(p.outdated) ?? false,
-          github: str(p.github),
-          master: bool(p.master) ?? false,
-          address: parseAddress(p.address),
-          projects: arr(p.projects).flatMap((x): PersonProject[] => {
-            const g = obj(x);
-            const n = str(g.name);
-            return n ? [{ name: n, mine: str(g.owner) === "me", shared: bool(g.shared) ?? false }] : [];
-          }),
-          sharing: parseItems(p.sharing),
-        },
-      ];
-    }),
-    projects: arr(f.projects).flatMap((v): ProjectInfo[] => {
-      const p = obj(v);
-      const n = str(p.name);
-      if (!n) return [];
-      return [{ name: n, owner: str(p.owner), container: bool(p.container) ?? false, sharedWith: arr(p.shared_with).flatMap((s) => (str(s) ? [str(s)!] : [])), sharing: parseItems(p.sharing) }];
-    }),
+    me: {
+      name,
+      display: str(me.display_name) ?? name,
+      admin: bool(me.admin) ?? false,
+      line: str(me.line) ?? "",
+      projects: arr(me.projects).flatMap((x): MyProject[] => {
+        const g = obj(x);
+        const n = str(g.name);
+        if (!n) return [];
+        return [
+          {
+            name: n,
+            container: bool(g.container) ?? false,
+            state: str(g.state),
+            folder: str(g.folder),
+            sharedWith: arr(g.shared_with).flatMap((s) => {
+              const h = obj(s);
+              const person = str(h.person);
+              return person ? [{ person, display: str(h.display_name) ?? person, share: str(h.share) ?? "" }] : [];
+            }),
+          },
+        ];
+      }),
+    },
+    everyone: f.everyone ? { sharing: parseItems(everyoneField.sharing), line: str(everyoneField.line) ?? "" } : undefined,
+    people: arr(f.people).flatMap(parsePerson),
+    projects: parseLists(f.projects),
+    available: {
+      claude: bool(available.claude) ?? false,
+      git: bool(available.git) ?? false,
+      voice: bool(available.voice) ?? false,
+      skills: bool(available.skills) ?? false,
+      passwords: bool(available.passwords) ?? false,
+    },
+    jobs: parseJobs({ jobs: f.jobs }),
+    admin: str(admin.name) ? { name: str(admin.name)!, display: str(admin.display_name) ?? str(admin.name)!, sharing: parseItems(admin.sharing), projectSharing: parseLists(admin.project_sharing) } : undefined,
   };
 }
 
@@ -158,15 +235,14 @@ export function parseOverview(value: unknown): Overview | undefined {
 export type PickerKind = "skill" | "mcp" | "pass";
 
 export interface SourceEntry {
-  what: What;
-  label: string;
-  detail?: string;
-  /** Why it can't be shared; it shows unticked and greyed. */
-  refused?: string;
-  /** The person has one of the same name, which wins. */
-  clash?: string;
-  /** A vault's item count. */
-  count?: number;
+  what: string;
+  title: string;
+  detail: string;
+  /** `ok`, `refused` (with `reason`), `failed`, `own`, `locked`. */
+  state: string;
+  reason?: string;
+  on: boolean;
+  sources: Source[];
 }
 
 export function parseSources(value: unknown): SourceEntry[] {
@@ -174,38 +250,54 @@ export function parseSources(value: unknown): SourceEntry[] {
     const f = obj(v);
     const what = str(f.what);
     if (!what) return [];
-    return [{ what, label: str(f.label) ?? nameOf(what), detail: str(f.detail), refused: str(f.refused), clash: str(f.clash), count: num(f.count) }];
+    return [
+      {
+        what,
+        title: str(f.title) ?? what,
+        detail: str(f.detail) ?? "",
+        state: str(f.state) ?? "ok",
+        reason: str(f.reason),
+        on: bool(f.on) ?? false,
+        sources: strs(f.sources).filter((s): s is Source => SOURCES.includes(s as Source)),
+      },
+    ];
   });
 }
 
 // MARK: Words
 
-export function targetArg(t: Target): Record<string, unknown> {
-  if (t.kind === "everyone") return { everyone: true };
-  if (t.kind === "person") return { person: t.person };
-  return t.owner ? { project: t.project, owner: t.owner } : { project: t.project };
-}
-
-export const BASICS = ["claude", "git", "voice"] as const;
-
-const BASIC_LABEL: Record<string, string> = { claude: "Claude", git: "Git", voice: "Voice" };
-
-/** One line of what someone gets: "Claude · Git · Voice · 3 more". */
-export function summary(items: SharedItem[]): string {
-  const basics = BASICS.filter((b) => items.some((i) => i.what === b)).map((b) => BASIC_LABEL[b]);
-  const rest = items.filter((i) => !(BASICS as readonly string[]).includes(i.what));
-  if (!basics.length && !rest.length) return "Nothing shared";
-  if (!basics.length) return rest.length <= 2 ? rest.map((r) => r.label).join(" · ") : `${rest[0].label} · ${rest.length - 1} more`;
-  if (!rest.length) return basics.join(" · ");
-  if (rest.length === 1 && basics.length < 3) return [...basics, rest[0].label].join(" · ");
-  return `${basics.join(" · ")} · ${rest.length} more`;
-}
-
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Items of a kind in a resolved list; passwords are vaults and single items both. */
-export function ofKind(items: SharedItem[], kind: PickerKind): SharedItem[] {
-  return items.filter((i) => (kind === "pass" ? kindOf(i.what) === "vault" || kindOf(i.what) === "item" : kindOf(i.what) === kind));
+/** Items a picker covers; passwords are whole vaults and single items. */
+export function ofKind(items: Item[], kind: PickerKind): Item[] {
+  return items.filter((i) => (kind === "pass" ? i.kind === "vault" || i.kind === "item" : i.kind === kind));
+}
+
+/** Where a dimmed item comes from: "From Everyone", "From Ana". */
+export function fromWords(item: Item, owner?: string): string {
+  const widest = item.sources[0];
+  if (widest === "everyone") return "From Everyone";
+  if (widest === "person") return `From ${owner ?? "their list"}`;
+  return "On this project";
+}
+
+// MARK: Connect
+
+export interface Connect {
+  url: string;
+  code: string;
+  qr: string;
+  expiresMs: number;
+  invite: string;
+  fallbackUrl?: string;
+}
+
+export function parseConnect(value: unknown): Connect | undefined {
+  const f = obj(value);
+  const code = str(f.code);
+  const url = str(f.url);
+  if (!code || !url) return undefined;
+  return { url, code, qr: str(f.qr) ?? url, expiresMs: Number(f.expires_ms) || 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, fallbackUrl: str(f.fallback_url) };
 }

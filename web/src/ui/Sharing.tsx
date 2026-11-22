@@ -201,7 +201,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     const timer = setTimeout(() => void store.refreshContainers(instance), 1500);
     return () => clearTimeout(timer);
   }, [expecting, p?.state, list]);
-  const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { instance } : {}), ...extra });
+  const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { person: instance } : {}), ...extra });
   const act = async (action: string, done?: string) => {
     // Recreate was confirmed, its stopping included.
     const extra = action === "recreate" ? { stop: true } : {};
@@ -358,7 +358,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   const busy = useApp((s) => s.sharingBusy.has(key));
   useEffect(() => {
     setPlan(undefined);
-    void store.removalPlan("projects", { name: project.name, ...(deleteFolder ? { delete_folder: true } : {}), ...(instance ? { instance } : {}) }, key).then(setPlan);
+    void store.removalPlan("projects", { name: project.name, ...(deleteFolder ? { delete_folder: true } : {}), ...(instance ? { person: instance } : {}) }, key).then(setPlan);
   }, [deleteFolder]);
   useEffect(() => {
     if (job?.state !== "done") return;
@@ -373,7 +373,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   const remove = async () => {
     if (!plan) return;
     setRefused(undefined);
-    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(instance ? { instance } : {}) }, key, undefined, 60, true);
+    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(instance ? { person: instance } : {}) }, key, undefined, 60, true);
     if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may have started; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };
@@ -447,7 +447,7 @@ export type ContainerFrom = "existing" | "new" | "clone";
 export function ContainerDialog({ existing, folder, onClose }: { existing?: string; folder?: string; onClose: () => void }) {
   const admin = useApp((s) => s.state.admin);
   const people = useApp((s) => s.state.people ?? NOBODY);
-  const instances = useApp((s) => s.instances);
+  const overviewPeople = useApp((s) => s.overview?.people);
   const [from, setFrom] = useState<ContainerFrom>(existing ? "existing" : "new");
   // Simple mode: a name, or a Git URL instead; no folder of one's own, and only one's own project.
   const simple = useApp((s) => s.simple) && !existing;
@@ -483,9 +483,9 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   // Changing what to make clears an earlier refusal.
   useEffect(() => setRefused(undefined), [from, path, name, url, instance, source]);
   useEffect(() => {
-    if (admin && !instances) void store.refreshInstances();
+    if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
-  const others = admin ? (instances ?? []).map((i) => ({ name: i.name, display: i.display_name })) : [];
+  const others = admin ? (overviewPeople ?? []).filter((p) => p.status !== "setting_up" && p.status !== "removing").map((p) => ({ name: p.name, display: p.display })) : [];
   const me = people.find((p) => p.me);
   const cloneAs = name.trim() || cloneName(url);
   const typed = from === "new" ? name.trim() : from === "clone" ? cloneAs : folderName(path);
@@ -494,7 +494,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const target = from === "existing" ? path.trim() : (folded ?? typed);
   const ready = from === "existing" ? !!path.trim() : from === "new" ? !!folded : !!url.trim() && !!folded;
   const request = (makeGit = false) => ({
-    ...(instance ? { instance } : {}),
+    ...(instance ? { person: instance } : {}),
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
   });
@@ -511,7 +511,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   useEffect(() => {
     if (job?.state !== "done") return;
     void store.refreshContainers(instance || undefined);
-    if (instance) void store.refreshInstances();
+    if (instance) void store.refreshOverview();
     store.showToast(`${job.target} runs in its machine`);
   }, [job?.state]);
   return (

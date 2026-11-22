@@ -281,7 +281,7 @@ export type Effect =
   | { type: "older"; topic?: string; before: string }
   /** A project machine changed state: the container projects shown are read again. */
   | { type: "machines" }
-  | { type: "sharing" };
+  | { type: "peopleOverview"; value: unknown };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -370,8 +370,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
       return [{ ...state, jobs: parseJobs(f) }, []];
     case "machines":
       return [state, [{ type: "machines" }]];
-    case "sharing":
-      return [state, [{ type: "sharing" }]];
+    case "people_overview":
+      return [state, [{ type: "peopleOverview", value: f.value }]];
     case "narration_part": {
       const request = str(f.request);
       const index = num(f.index);

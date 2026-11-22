@@ -178,8 +178,20 @@
   font-size: var(--q-row-secondary);
   color: var(--q-ink-2);
 }
-.person-head__status svg {
+.person-head__status svg,
+.q-grow__sub svg,
+.q-chip svg {
+  display: inline-block;
   vertical-align: -1px;
+}
+.person-setup {
+  display: grid;
+  gap: 6px;
+  max-width: 560px;
+  margin: 10px var(--q-gutter) 0;
+}
+.person-setup .q-caption {
+  margin: 0;
 }
 .person-address,
 .person-fix {
