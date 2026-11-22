@@ -1074,7 +1074,7 @@ impl Session {
             "admin_only: only the admin manages another person's container projects"
         );
         if let Some(map) = params.as_object_mut() {
-            map.remove("instance");
+            map.remove("person");
             if method == "container_project_create" {
                 map.insert("remote".into(), json!(true));
             }
