@@ -1146,6 +1146,25 @@ while True:
             # Keep these sessions until final server cleanup, after client detachment.
             print('PASS sessions sort by recent activity, reuse moves them ahead, exact handles stay stable')
 
+            # A project whose session closed and whose last agent is gone stays offered
+            # from the folder the worker kept for it, while that folder is there.
+            gone_dir = workdir / 'gone-project'
+            gone_dir.mkdir()
+            gone = tmux('new-session', '-d', '-s', 'gone-project', '-c', str(gone_dir).replace('#', '##'),
+                        '-P', '-F', '#{session_id}', 'sleep', '600')
+            listed = call('list_tmux_sessions')
+            assert any(s['tmux_session_id'] == gone for s in listed['sessions'])
+            assert all(p['name'] != 'gone-project' for p in listed['projects']), 'An open session was offered twice'
+            tmux('kill-session', '-t', gone)
+            listed = call('list_tmux_sessions')
+            assert all(s['tmux_session_id'] != gone for s in listed['sessions'])
+            assert {'name': 'gone-project', 'cwd': str(gone_dir)} in listed['projects'], (
+                'A closed project was not offered from its known folder', listed['projects'])
+            gone_dir.rmdir()
+            assert all(p['name'] != 'gone-project' for p in call('list_tmux_sessions')['projects']), (
+                'A project whose folder is gone was offered')
+            print('PASS a project whose session closed is offered from its known folder until the folder goes')
+
             # Agent events (including remote prompts) do not touch tmux's
             # session clock. They must still reorder the new-session picker.
             recency_agents = {}
