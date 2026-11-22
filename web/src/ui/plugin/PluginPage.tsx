@@ -1220,14 +1220,14 @@ function AgentNode({ k, node, path = k, above }: { k: string; node: UiNode; path
   if (!members.length || !counts?.shown) return card;
   const words = treeWords(counts);
   return (
-    <div className={cx("dash-team", open && "is-open")}>
+    <div className={cx("dash-tree", open && "is-open")}>
       {card}
-      <button type="button" className="dash-team__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${words}`} onClick={() => c.onTree(k)}>
-        <ChevronDown size={13} className="dash-team__chevron" aria-hidden />
+      <button type="button" className="dash-tree__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${words}`} onClick={() => c.onTree(k)}>
+        <ChevronDown size={13} className="dash-tree__chevron" aria-hidden />
         <span className="num">{words}</span>
       </button>
       {open && (
-        <div id={tree} className="dash-team__members" role="group" aria-label={`Team of ${agent.title}`}>
+        <div id={tree} className="dash-tree__members" role="group" aria-label={`Team of ${agent.title}`}>
           {members.map((m) => (
             <AgentNode key={m} k={m} node={c.page.nodes[m]} path={treePath(path, m)} above={on} />
           ))}
