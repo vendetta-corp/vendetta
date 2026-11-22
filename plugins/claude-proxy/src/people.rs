@@ -288,7 +288,8 @@ fn page(person: &str, whom: &str, picker: &Value) -> Value {
     json!({"title": "Skills and MCP servers", "root": "top", "nodes": nodes})
 }
 
-/// What a reload did, in words: "2 reloaded · 1 reloads when idle".
+/// What a reload did, in words: "2 reloaded · 1 reloads when idle", and the
+/// machines it could not reach.
 fn reload_summary(reloads: &[Value]) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for state in reloads
@@ -301,24 +302,38 @@ fn reload_summary(reloads: &[Value]) -> String {
             None => counts.push((state, 1)),
         }
     }
-    if counts.is_empty() {
-        return "No running conversations to reload".to_owned();
-    }
-    counts
+    let unreachable: Vec<String> = reloads
+        .iter()
+        .flat_map(|reload| {
+            reload["unreachable"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .filter_map(|name| name.as_str().map(str::to_owned))
+        .collect();
+    let mut said: Vec<String> = counts
         .iter()
         .map(|(state, count)| match state.as_str() {
             "reloaded" => format!("{count} reloaded"),
+            "reloading" => format!("{count} reloading"),
             "pending" => format!(
                 "{count} {} when idle",
                 if *count == 1 { "reloads" } else { "reload" }
             ),
-            "by_hand" => format!("{count} started by hand, told to restart"),
+            "restart" => format!("{count} told to restart"),
             "uncertain" => format!("{count} uncertain"),
             "failed" => format!("{count} failed"),
             other => format!("{count} {}", other.replace('_', " ")),
         })
-        .collect::<Vec<_>>()
-        .join(" · ")
+        .collect();
+    if said.is_empty() {
+        said.push("No running conversations to reload".to_owned());
+    }
+    if !unreachable.is_empty() {
+        said.push(format!("Could not reach {}", unreachable.join(", ")));
+    }
+    said.join(" · ")
 }
 
 #[cfg(test)]
@@ -387,6 +402,19 @@ mod tests {
         assert_eq!(
             reload_summary(&[json!({"sessions": []})]),
             "No running conversations to reload"
+        );
+        // What a machine answers, and one the host could not reach.
+        let machines = [
+            json!({"sessions": [{"state": "reloading"}, {"state": "restart"}],
+            "unreachable": ["home"]}),
+        ];
+        assert_eq!(
+            reload_summary(&machines),
+            "1 reloading · 1 told to restart · Could not reach home"
+        );
+        assert_eq!(
+            reload_summary(&[json!({"sessions": [], "unreachable": ["home"]})]),
+            "No running conversations to reload · Could not reach home"
         );
     }
 }
