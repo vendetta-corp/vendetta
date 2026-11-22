@@ -4,8 +4,8 @@
 #                                   for arm64-apple-ios, linked with the Rust kit into the app and
 #                                   its test bundle
 #   scripts/linux-check.sh --isim [SELECTOR ...]
-#                                   also runs VendettaTests in isim, one test per process
-#                                   (scripts/isim-tests.py); a SELECTOR such as
+#                                   also runs VendettaTests in isim, one test per process,
+#                                   six at a time (scripts/isim-tests.py); a SELECTOR such as
 #                                   VendettaTests/AppModelTests/testName runs only those
 # Needs XCODE_PIECES (the SDK and Swift runtime from Xcode, see docs/dev/apps.md), the
 # Swift toolchain matching that Xcode at IOS_SWIFT, LLVM 23's ld64.lld (IOS_LD), and
@@ -57,6 +57,33 @@ swiftc() {
 }
 # Swift files under a folder, in a stable order.
 sources() { find "$@" -name '*.swift' -print0 | sort -z | xargs -0 printf '%s\n'; }
+# Parallel compile jobs: the build's share of the cores (tests/slot sets CARGO_BUILD_JOBS).
+jobs=${CARGO_BUILD_JOBS:-$(nproc)}
+# module NAME FLAGS... -- SOURCES...: compiles a module incrementally, one object a source under
+# $out/obj/NAME, listed in $out/obj/NAME.objects. A source compiles again only when it, or what
+# it depends on in its module or the modules it imports, changed (by content, not time).
+module() {
+  local name=$1 dir=$out/obj/$1 flags=()
+  shift
+  while [ "$1" != -- ]; do flags+=("$1"); shift; done
+  shift
+  mkdir -p "$dir"
+  python3 "$ios/scripts/output-file-map.py" "$dir" "$ios" "$@" > "$dir.ofm.new" || return 1
+  # An unchanged map keeps its time, so the driver keeps its record of the last build.
+  if cmp -s "$dir.ofm.new" "$dir.ofm"; then rm "$dir.ofm.new"; else mv "$dir.ofm.new" "$dir.ofm"; fi
+  rm -f "$dir.objects"
+  swiftc -module-name "$name" -incremental -enable-incremental-file-hashing -enable-batch-mode -j "$jobs" \
+    -output-file-map "$dir.ofm" "${flags[@]}" -c "$@" || return 1
+  python3 "$ios/scripts/output-file-map.py" --objects "$dir.ofm" > "$dir.objects"
+}
+# The objects of modules, for the linker.
+objects() { local m; for m in "$@"; do cat "$out/obj/$m.objects"; done; }
+
+# isim's build needs none of the arm64 one: it starts now, beside it.
+if [ "${1:-}" = --isim ]; then
+  LINUX_CHECK_OUT=$out "$ios/scripts/isim-build.sh" > "$out/isim-build.out" 2> "$out/isim-build.log" &
+  isim_build=$!
+fi
 
 step "Rust kit (aarch64-apple-ios)"
 if PATH="$HOME/.cargo/bin:$PATH" bash -c '
@@ -71,49 +98,44 @@ fi
 step "VendettaKit"
 pkg=$ios/Packages/VendettaKit
 mapfile -t kit < <(sources "$pkg/Sources/VendettaKit")
-swiftc -module-name VendettaKit -parse-as-library -wmo -enable-testing \
-  -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/VendettaKit.swiftmodule" \
-  -c -o "$out/VendettaKit.o" "${kit[@]}" || fail "VendettaKit"
+module VendettaKit -parse-as-library -enable-testing \
+  -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/VendettaKit.swiftmodule" -- "${kit[@]}" || fail "VendettaKit"
 
 step "ShareQueue"
-swiftc -module-name ShareQueue -parse-as-library -wmo -enable-testing -application-extension \
-  -emit-module -emit-module-path "$out/ShareQueue.swiftmodule" \
-  -c -o "$out/ShareQueue.o" "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
+module ShareQueue -parse-as-library -enable-testing -application-extension \
+  -emit-module -emit-module-path "$out/ShareQueue.swiftmodule" -- "$pkg/Sources/ShareQueue/"*.swift || fail "ShareQueue"
 
 step "LiveActivity"
-swiftc -module-name LiveActivity -parse-as-library -wmo -enable-testing -application-extension \
-  -emit-module -emit-module-path "$out/LiveActivity.swiftmodule" \
-  -c -o "$out/LiveActivity.o" "$pkg/Sources/LiveActivity/"*.swift || fail "LiveActivity"
+module LiveActivity -parse-as-library -enable-testing -application-extension \
+  -emit-module -emit-module-path "$out/LiveActivity.swiftmodule" -- "$pkg/Sources/LiveActivity/"*.swift || fail "LiveActivity"
 
 step "VendettaWidgets (the Live Activities)"
 mapfile -t widgets < <(sources "$ios/Widgets")
-swiftc -module-name VendettaWidgets -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
-  -c -o "$out/VendettaWidgets.o" "${widgets[@]}" || fail "the widget extension"
+module VendettaWidgets -parse-as-library -D DEBUG -application-extension -I "$out" -- "${widgets[@]}" \
+  || fail "the widget extension"
 
 step "VendettaShare (the share extension)"
 mapfile -t appex < <(sources "$ios/Share")
 # Xcode refuses to archive an extension built without APPLICATION_EXTENSION_API_ONLY.
 grep -q 'APPLICATION_EXTENSION_API_ONLY = NO' "$ios/Vendetta.xcodeproj/project.pbxproj" \
   && fail "an extension target sets APPLICATION_EXTENSION_API_ONLY = NO; Xcode refuses it"
-swiftc -module-name VendettaShare -parse-as-library -wmo -D DEBUG -application-extension -I "$out" \
-  -c -o "$out/VendettaShare.o" "${appex[@]}" || fail "the share extension"
+module VendettaShare -parse-as-library -D DEBUG -application-extension -I "$out" -- "${appex[@]}" \
+  || fail "the share extension"
 
 step "Vendetta (the app)"
 mapfile -t app < <(sources "$ios/App/Sources")
-swiftc -module-name Vendetta -parse-as-library -wmo -enable-testing -D DEBUG \
-  -I "$out" -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/Vendetta.swiftmodule" \
-  -c -o "$out/Vendetta.o" "${app[@]}" || fail "the app"
+module Vendetta -parse-as-library -enable-testing -D DEBUG \
+  -I "$out" -I "$pkg/FFI/include" -emit-module -emit-module-path "$out/Vendetta.swiftmodule" -- "${app[@]}" \
+  || fail "the app"
 
 step "VendettaTests"
 mapfile -t tests < <(sources "$ios/App/Tests")
-swiftc -module-name VendettaTests -parse-as-library -wmo -D DEBUG \
-  -I "$out" -I "$pkg/FFI/include" -F "$platform/Library/Frameworks" -I "$platform/usr/lib" \
-  -c -o "$out/VendettaTests.o" "${tests[@]}" || fail "VendettaTests"
+module VendettaTests -parse-as-library -D DEBUG \
+  -I "$out" -I "$pkg/FFI/include" -F "$platform/Library/Frameworks" -I "$platform/usr/lib" -- "${tests[@]}" \
+  || fail "VendettaTests"
 
 step "link"
-if [ -e "$out/Vendetta.o" ] && [ -e "$out/VendettaKit.o" ] && [ -e "$out/VendettaTests.o" ] \
-  && [ -e "$out/ShareQueue.o" ] && [ -e "$out/VendettaShare.o" ] && [ -e "$out/LiveActivity.o" ] \
-  && [ -e "$out/VendettaWidgets.o" ] && [ -n "$kit_lib" ]; then
+if [ $status = 0 ] && [ -n "$kit_lib" ]; then
   clang_rt=$(ls -d "$runtime"/clang/*/lib/darwin | head -1)/libclang_rt.ios.a
   link() {
     # Private frameworks the SDK's modules name are absent from its stubs: harmless.
@@ -122,15 +144,15 @@ if [ -e "$out/Vendetta.o" ] && [ -e "$out/VendettaKit.o" ] && [ -e "$out/Vendett
       | grep -v 'auto-linked framework not found'
     return "${PIPESTATUS[0]}"
   }
-  link -execute -dead_strip -o "$out/Vendetta" "$out/Vendetta.o" "$out/VendettaKit.o" "$out/ShareQueue.o" \
-    "$out/LiveActivity.o" "$kit_lib/libvendetta_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
+  link -execute -dead_strip -o "$out/Vendetta" $(objects Vendetta VendettaKit ShareQueue LiveActivity) \
+    "$kit_lib/libvendetta_kit.a" -rpath /usr/lib/swift -rpath @executable_path/Frameworks || fail "linking the app"
   # An app extension starts in NSExtensionMain, as Xcode links it.
-  link -execute -dead_strip -e _NSExtensionMain -o "$out/VendettaShare" "$out/VendettaShare.o" "$out/ShareQueue.o" \
+  link -execute -dead_strip -e _NSExtensionMain -o "$out/VendettaShare" $(objects VendettaShare ShareQueue) \
     -framework Foundation -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the share extension"
   # A widget extension's @main WidgetBundle is its entry point.
-  link -execute -dead_strip -o "$out/VendettaWidgets" "$out/VendettaWidgets.o" "$out/LiveActivity.o" \
+  link -execute -dead_strip -o "$out/VendettaWidgets" $(objects VendettaWidgets LiveActivity) \
     -rpath /usr/lib/swift -rpath @executable_path/../../Frameworks || fail "linking the widget extension"
-  link -bundle -bundle_loader "$out/Vendetta" -o "$out/VendettaTests" "$out/VendettaTests.o" \
+  link -bundle -bundle_loader "$out/Vendetta" -o "$out/VendettaTests" $(objects VendettaTests) \
     -F "$platform/Library/Frameworks" -framework XCTest -L "$platform/usr/lib" -lXCTestSwiftSupport \
     || fail "linking VendettaTests"
 else
@@ -139,13 +161,13 @@ fi
 
 if [ "${1:-}" = --isim ]; then
   step "VendettaTests in isim"
-  tools=$share/tools
-  [ -x "$HOME/.local/bin/isim" ] && [ -e "$tools/isim_shim.py" ] || missing "isim and $tools"
-  kitdir=$("$tools/isim_kit.sh" "$root") || fail "isim kit"
-  ISIM_SRC=$ios ISIM_KIT_DIR=$kitdir python3 "$tools/isim_shim.py" "$out/isim-app" || fail "isim shim"
-  # One test per process, each capped at 8 GB: isim keeps every AppModel's memory until its process ends.
-  python3 "$ios/scripts/isim-tests.py" "$out/isim-app" "${@:2}" \
-    || fail "isim tests"
+  # One test per process, each capped at 8 GB, several at once: isim keeps every AppModel's memory until its process ends.
+  if wait "$isim_build"; then
+    ISIM_COVERAGE=1 python3 "$ios/scripts/isim-tests.py" --no-build "$(cat "$out/isim-build.out")" "${@:2}" || fail "isim tests"
+  else
+    grep -v -e warning -e '^ *|' "$out/isim-build.log" | tail -40
+    fail "the isim build"
+  fi
 fi
 
 [ $status = 0 ] && echo "linux-check: passed" || echo "linux-check: FAILED"
