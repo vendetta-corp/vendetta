@@ -789,6 +789,11 @@ a.team-tag--member:hover {
 .project__toggle:hover {
   color: var(--q-ink);
 }
+/* The project whose page is open. */
+.project.is-current .project__toggle {
+  color: var(--q-ink);
+  background: var(--q-paper-2);
+}
 .project__chevron {
   transition: transform var(--q-dur) var(--q-ease);
 }

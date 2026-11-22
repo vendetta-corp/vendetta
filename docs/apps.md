@@ -346,7 +346,10 @@ and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first fre
 its name and keeps it as more plugins arrive. The list takes the letters left, in order,
 home row first, with two keys each once they run out. With shortcut hints
 on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
-chat by a few letters of its name or project, Alt+Up and Alt+Down step through the list,
+chat or project by a few letters of its name or project's; with nothing typed it lists what
+you opened on this device, last first, with the chat open now second, so Ctrl+K Enter goes
+back to the one before. The chat list keeps the open chat selected and in view, unfolding its
+project and team. Alt+Up and Alt+Down step through the list,
 Alt+I goes to the message box, Alt+R marks the chat read, Shift+Enter outside a text box
 sends the open chat's message (in the box it is a new line), and `?` outside a text box shows
 every shortcut. Settings → Shortcuts rebinds,

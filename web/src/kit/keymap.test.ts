@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, fuzzy, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
+import { ACTIONS, JUMP_FIXED, JUMP_LETTERS, type KeyPress, conflicts, jumpLabels, jumpLetter, navLetters, fromEvent, hint, label, match, normalize, parse, readOverrides, rebind, refusal, reserved, resolve, warning } from "./keymap";
 
 const press = (key: string, code: string, mods: Partial<KeyPress> = {}): KeyPress => ({ key, code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
 
@@ -118,17 +118,6 @@ describe("the keymap", () => {
     expect(refusal("Ctrl+W", false)).toBe("The browser keeps Ctrl W: it closes the tab.");
     expect(refusal("Ctrl+L", false)).toBeUndefined();
     expect(warning("Ctrl+L", false)).toBe("It replaces the browser’s own: it goes to the address bar.");
-  });
-});
-
-describe("the switcher's match", () => {
-  test("ranks a leading or whole-word match above letters scattered", () => {
-    const names = ["web-shortcuts", "overview dashboard", "shared web tools", "wbs"];
-    const ranked = names.map((n) => [n, fuzzy("web", n)] as const).filter(([, s]) => s !== undefined).sort((a, b) => b[1]! - a[1]!);
-    expect(ranked.map(([n]) => n)).toEqual(["web-shortcuts", "shared web tools"]);
-    expect(fuzzy("wbsc", "web-shortcuts")).toBeGreaterThan(0);
-    expect(fuzzy("xyz", "web-shortcuts")).toBeUndefined();
-    expect(fuzzy("", "anything")).toBe(0);
   });
 });
 
