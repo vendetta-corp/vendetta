@@ -143,6 +143,44 @@ final class PluginUITests: XCTestCase {
         XCTAssertFalse(UiFilter(query: "  ").narrows)
     }
 
+    func testTopLevelShowsTeamNodesOnlyAndTreesCountTheirMembers() throws {
+        let page = try XCTUnwrap(UiPage.parse(try JSON.parse(
+            """
+            {"rev": 1, "title": "Overview", "root": "lane", "nodes": {
+              "lane": {"kind": "lane", "count": "visible", "children": ["agent:lead", "agent:sub"]},
+              "agent:lead": {"kind": "agent", "agent": {"state": "team_working"}, "facets": {"level": ["top"], "project": ["web"]},
+                "team": ["team:lead:sub"]},
+              "agent:sub": {"kind": "agent", "agent": {"state": "idle"}, "facets": {"project": ["web"]}, "team": ["team:sub:dev"]},
+              "team:lead:sub": {"kind": "agent", "agent": {"state": "idle"}, "only": {"level": ["top"]},
+                "facets": {"project": ["web"]}, "team": ["team:sub:dev"]},
+              "team:sub:dev": {"kind": "agent", "agent": {"state": "running"}, "only": {"level": ["top"]}, "facets": {"project": ["api"]}}
+            }}
+            """)))
+        let all = page.visible(UiFilter())
+        XCTAssertEqual(all.hidden, ["team:lead:sub", "team:sub:dev"], "team nodes show in Top level alone")
+        XCTAssertEqual(all.counts["lane"], 2)
+        XCTAssertEqual(all.trees["agent:lead"], UiVisible.Tree(members: 2, working: 1, shown: false), "no disclosure in All agents")
+        let top = page.visible(UiFilter(facets: ["level": ["top"]]))
+        XCTAssertEqual(top.hidden, ["agent:sub"])
+        XCTAssertEqual(top.counts["lane"], 1)
+        XCTAssertEqual(top.trees["agent:lead"], UiVisible.Tree(members: 2, working: 1, shown: true))
+        let api = page.visible(UiFilter(facets: ["level": ["top"], "project": ["api"]]))
+        XCTAssertEqual(api.trees["agent:lead"]?.shown, true, "a member deeper down passes")
+        XCTAssertEqual(api.hidden, ["agent:lead", "agent:sub", "team:lead:sub"])
+    }
+
+    func testTeamWorkingIsItsOwnStateAndIdleForTurns() throws {
+        let state = try JSONDecoder().decode(WireTopicState.self, from: Data("\"team_working\"".utf8))
+        XCTAssertEqual(AgentState(state), .teamWorking)
+        XCTAssertEqual(AgentState.teamWorking.label, "Team working")
+        XCTAssertEqual(AgentState.teamWorking.own, .idle)
+        XCTAssertTrue(AgentState.teamWorking.working)
+        XCTAssertFalse(AgentState.teamWorking.needsAttention)
+        XCTAssertFalse(AgentState.idle.working)
+        XCTAssertEqual(SimpleState.shown(.teamWorking), .teamWorking)
+        XCTAssertFalse(SimpleState.working(state: .teamWorking, messages: [], now: Date()), "the manager itself is not replying")
+    }
+
     // MARK: Providers' slots and elements
 
     func testTheProvidersSlotsAndTheirIcons() throws {

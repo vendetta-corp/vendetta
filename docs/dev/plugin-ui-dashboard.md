@@ -13,9 +13,13 @@ The Overview, `plugins/dashboard`, as a [plugin page](plugin-ui.md).
 | `head` | `header` "Overview", subtitle the verdict ("2 agents need you · 3 working", "all quiet"), search, trailing `new` |
 | `new` | `button` "New agent", `plus`, primary, wide, `{navigate: {new_agent: {}}}` |
 | `notices` | `list` of `notice:schedule:ID` (failed, uncertain, or recovery run → the schedule) and `notice:file:FOLDER` (a project file waiting → the project) |
-| `filters` | `filter_bar`: `project` (chips, needing you first, then by name), `provider` (menu), `team` (menu: managers with a card, by title; values conversation keys) |
+| `filters` | `filter_bar`: `level` (toggle "All agents" / "Top level", value `top`; first), `project` (chips, needing you first, then by name), `provider` (menu), `team` (menu: managers with a card, by title; values conversation keys) |
 | `lanes` | `lanes` of `lane:needs` (Needs you, `ask`, footer `coming`), `lane:working`, `lane:ready`, `lane:ended` (Ended today, tab Ended without a count), split by `vendetta_protocol::overview::lanes` (each conversation once, in its first lane), which messaging's status Live Activity counts too; `open` needs when it has a card, else working |
-| `agent:KEY` | `agent` per conversation (its key, else its id), once, in its live lane; facets `project`, `provider`, `team` (every manager above it, any depth); search: title, detail, project, provider; `answers` in Needs you; a manager's `actions` Show team `{filter: {team: [KEY]}}` |
+| `agent:KEY` | `agent` per conversation (its key, else its id), once, in its live lane; facets `project`, `provider`, `team` (every manager above it, any depth); search: title, detail, project, provider; `answers` in Needs you; a manager's `actions` Show team `{filter: {team: [KEY]}}`; `level: [top]` when it has no manager with a card or needs you; a manager's `team` its direct members' `team:MANAGER:MEMBER` nodes |
+| `team:MANAGER:MEMBER` | `agent` for MEMBER in MANAGER's tree (`only: {level: [top]}`, so trees show in Top level alone), the same facets, search, and answers as its card, and its own `team` when it manages one; a member with no live or ended card is left out |
 | `coming` | `list` "Coming up", narrow: `run:ID` and `task:ID` rows with `run`/`due` times |
 | `strip` | `stack` row, `strip`, wide: `strip:next` (Next: three runs), `strip:today` (Today: count, overdue, two tasks), `usage` |
 
+Top level shows, in each lane, the agents with no manager and those needing you; a
+top-level manager's card opens its team as a tree, sub-managers' teams within. A manager
+idle while its tree works has state `team_working` and sits in Working.

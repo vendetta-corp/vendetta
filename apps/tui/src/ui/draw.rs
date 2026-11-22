@@ -132,10 +132,13 @@ impl App {
                 Span::styled(prefix, BLUE),
                 match down {
                     Some(icon) => Span::styled(format!("{} ", self.icons.get(icon)), MUTED),
-                    None => Span::styled(
-                        format!("{} ", self.icons.state(entry.state)),
-                        color(entry.state),
-                    ),
+                    None => {
+                        let key = self.conversation(entry);
+                        let shown = self
+                            .teams
+                            .shown_of((!entry.exited).then_some(key.as_str()), entry.state);
+                        Span::styled(format!("{} ", shown.icon(&self.icons)), shown.color())
+                    }
                 },
             ];
             let entry_marks = marks(entry);
@@ -470,7 +473,10 @@ impl App {
                 format!(
                     "  {} · {} · {}",
                     target.project,
-                    target.state.label().to_lowercase(),
+                    self.teams
+                        .shown_of(Some(&key), target.state)
+                        .label()
+                        .to_lowercase(),
                     process_label(target.pid, target.process_key.as_deref())
                 ),
                 muted,
@@ -1116,7 +1122,7 @@ impl App {
         };
         let count_icons: Vec<(&str, Color)> = STATES
             .iter()
-            .map(|state| (self.icons.state(*state), color(*state)))
+            .map(|state| (state.icon(&self.icons), state.color()))
             .chain([(self.icons.get(Icon::Exited), MUTED)])
             .collect();
         for (visible, &index) in list
@@ -1406,7 +1412,7 @@ impl App {
                     row,
                     &self.panes,
                     &self.unplaced,
-                    &self.teams.machines,
+                    &self.teams,
                     &self.icons,
                     if compact {
                         &no_icons
@@ -1723,7 +1729,7 @@ impl App {
                     "Runs outside tmux · {} · pid {}\n{} {}\n\n{} switches to its terminal window on Hyprland.",
                     agent.provider,
                     agent.pid,
-                    agent.state.label(),
+                    self.teams.shown(agent).label(),
                     agent.detail,
                     self.config.keys.label(Action::Confirm)
                 )))

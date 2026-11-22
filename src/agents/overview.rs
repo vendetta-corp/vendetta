@@ -57,7 +57,7 @@ pub(crate) fn build(
             .collect()
     };
     let mut attention = section(&["question", "approval"]);
-    let mut running = section(&["running", "starting"]);
+    let mut running = section(&["running", "starting", "team_working"]);
     let mut ready = section(&["idle", "unknown"]);
     // The longest wait first; the newest activity first otherwise.
     attention.sort_by_key(|agent| agent["updated_ms"].as_i64().unwrap_or_default());
@@ -150,6 +150,7 @@ fn managers(entry: &Value) -> Value {
 pub(super) fn agent(entry: &Value) -> Value {
     let state = match entry["state"].as_str().unwrap_or_default() {
         "running" => "running",
+        "idle" if entry["team_working"] == true => "team_working",
         "idle" => "idle",
         "input" => "question",
         "approval" => "approval",
@@ -199,7 +200,7 @@ fn projects(live: &[Value]) -> Vec<String> {
     for agent in live {
         let slot = match agent["state"].as_str().unwrap_or_default() {
             "question" | "approval" => 0,
-            "running" => 1,
+            "running" | "team_working" => 1,
             _ => 2,
         };
         counts
@@ -313,10 +314,12 @@ mod tests {
         working["detail"] = json!("codex-native-running");
         let mut loading = live("loading", "unknown", "alpha", 0);
         loading["starting"] = json!(true);
+        let mut lead = live("lead", "idle", "alpha", 1);
+        lead["team_working"] = json!(true);
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
             working, live("asked-late","input","alpha",9),
-            live("approval-early","approval","gamma",2), loading,
+            live("approval-early","approval","gamma",2), loading, lead,
         ]});
         let ended = |id: &str, ago_ms: i64| {
             json!({"id":id,"title":"","tab":"1: agent","provider":"fixture","project":"",
@@ -342,9 +345,10 @@ mod tests {
         assert_eq!(overview["attention"][0]["title"], "Master");
         assert_eq!(overview["attention"][1]["title"], "asked-late");
         assert_eq!(overview["attention"][1]["state"], "question");
-        assert_eq!(ids("running"), ["running", "loading"]);
+        assert_eq!(ids("running"), ["running", "lead", "loading"]);
         assert_eq!(overview["running"][0]["detail"], "");
-        assert_eq!(overview["running"][1]["state"], "starting");
+        assert_eq!(overview["running"][1]["state"], "team_working");
+        assert_eq!(overview["running"][2]["state"], "starting");
         assert_eq!(ids("ready"), ["ready-old", "ready-new"]);
         assert_eq!(overview["ready"][0]["updated_ms"], 7);
         assert_eq!(ids("ended"), ["recent", "claude"]);

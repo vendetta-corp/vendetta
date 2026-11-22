@@ -49,6 +49,7 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
 A page is `{version: 1, title, root, nodes: {KEY: node}}`: a flat map of keyed nodes.
 Every node has `kind`; a layout has `children` (keys). Any node may set
 `label` (its accessible name), `show: "wide"|"narrow"`, `facets {ID: [values]}` and `search [texts]` (for filtering),
+`only {FACET: [values]}` (the node passes only while the filter picks one of those values for each such facet),
 and `required: true`.
 
 ### Layouts
@@ -73,9 +74,9 @@ and `required: true`.
 | `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?` |
 | `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below) |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
-| `filter_bar` | `facets: [{id, label, style: chips\|menu, icon?, options: [{value, label, project?, provider?}]}]` |
+| `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a two-way switch, `label` when nothing is picked and the option's label when it is (an app without it draws chips) |
 | `empty` | `title`, `text?` |
-| `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's) |
+| `agent` | `agent` (below), `answers?: true`, `actions?: [{label, icon, on, aria?}]` (`aria`: its accessible name, `{title}` the agent's), `team?: [keys]` (below) |
 | `usage` | none: the app's usage summary |
 | `provider`, `toggle_row` | [Plugin UI: providers](plugin-ui-providers.md) |
 
@@ -100,6 +101,12 @@ Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.
   `answers`; the owner's press, through the app's question path), and Open chat,
   Terminal, Stop, and Resume with their confirmations. `actions` are the plugin's
   extra buttons, such as Show team. The plugin cannot answer, stop, or resume.
+- An `agent`'s `team` lists `agent` nodes of its direct members, each with its own `team`
+  for a sub-manager: a tree drawn indented beneath the card, collapsed until the owner opens
+  it, with a disclosure showing the members' count and how many work. Team nodes are not a
+  layout's children; they pass the filter as any node (`only` included), and the
+  disclosure shows only while one passes (`ui::visible`'s `trees`: per card with a `team`, its members at any depth, each once, how many run, start, or team work, and whether one passes). One node may appear in several trees (a member
+  of two managers). Arrows reach the open tree's cards in the chooser and on the web.
 
 ### Versions and unknown kinds
 
@@ -110,10 +117,10 @@ fields are additions within a version.
 
 ## Client state
 
-Filters, focus, scroll, the open lane, and cards answered here stay on the device and
+Filters, focus, scroll, the open lane, the open trees (by node key), and cards answered here stay on the device and
 never reach the plugin. A filter is `{facets: {ID: [values]}, query}`, kept per device
 per page. A node with `facets` passes when, for each facet with picks, its values meet
-them; a node with `search` passes when the query is empty or found in one of its texts
+them; a node with `only` passes only while each of its facets has one of its values picked, and those facets are judged by `only` alone; a node with `search` passes when the query is empty or found in one of its texts
 (the kit's folding search). Nodes without them always pass. Layouts hide nodes that
 fail; `count: "visible"` counts what passes; `empty` shows when nothing does. The kit
 holds this (`ui::visible`) and the patch (`ui::apply`), for every app.

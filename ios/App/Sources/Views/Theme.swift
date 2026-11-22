@@ -164,6 +164,7 @@ extension AgentState {
         case .question: return "questionmark"
         case .approval: return "exclamationmark"
         case .exited: return "stop.fill"
+        case .teamWorking: return "person.3.fill"
         default: return nil
         }
     }

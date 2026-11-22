@@ -1713,3 +1713,22 @@ extension PageReply {
         return false
     }
 }
+
+/// The project a new chat starts in: the one it was opened from, else
+/// conversations, else the first; opened from one it cannot start in, none.
+final class NewChatProjectTests: XCTestCase {
+    let list = [
+        ProjectSession(name: "vendetta", cwd: "/p/vendetta"),
+        ProjectSession(name: "conversations", cwd: "/p/conversations"),
+        ProjectSession(name: "shkolo-calendar", cwd: "/p/shkolo-calendar"),
+    ]
+
+    func testItStartsInTheProjectItWasOpenedFrom() {
+        XCTAssertEqual(NewChatScreen.defaultProject(list, opened: "shkolo-calendar")?.name, "shkolo-calendar")
+        XCTAssertEqual(NewChatScreen.defaultProject(list, opened: nil)?.name, "conversations")
+    }
+
+    func testOpenedFromAProjectItCannotStartInItPicksNone() {
+        XCTAssertNil(NewChatScreen.defaultProject(list, opened: "aquarium"))
+    }
+}

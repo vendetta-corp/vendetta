@@ -597,6 +597,7 @@
     "question": "Hello world and code",
     "running": "Hello world and code",
     "starting": "Hello world and code",
+    "team_working": "Hello world and code",
     "unknown": "Hello world and code"
    },
    "spokenText": "Hello world and code.",
@@ -689,6 +690,7 @@
     "question": "Docs and img here",
     "running": "Docs and img here",
     "starting": "Docs and img here",
+    "team_working": "Docs and img here",
     "unknown": "Docs and img here"
    },
    "spokenText": "Docs and img here.",
@@ -781,6 +783,7 @@
     "question": "first line",
     "running": "first line",
     "starting": "first line",
+    "team_working": "first line",
     "unknown": "first line"
    },
    "spokenText": "first line second.",
@@ -873,6 +876,7 @@
     "question": "> quoted reasoning",
     "running": "> quoted reasoning",
     "starting": "> quoted reasoning",
+    "team_working": "> quoted reasoning",
     "unknown": "> quoted reasoning"
    },
    "spokenText": "",
@@ -965,6 +969,7 @@
     "question": "# Heading",
     "running": "# Heading",
     "starting": "# Heading",
+    "team_working": "# Heading",
     "unknown": "# Heading"
    },
    "spokenText": "Heading. body.",
@@ -1069,6 +1074,7 @@
     "question": "Photo",
     "running": "Photo",
     "starting": "Photo",
+    "team_working": "Photo",
     "unknown": "Photo"
    },
    "spokenText": "",
@@ -1182,6 +1188,7 @@
     "question": "Photo · a cap",
     "running": "Photo · a cap",
     "starting": "Photo · a cap",
+    "team_working": "Photo · a cap",
     "unknown": "Photo · a cap"
    },
    "spokenText": "",
@@ -1295,6 +1302,7 @@
     "question": "Video",
     "running": "Video",
     "starting": "Video",
+    "team_working": "Video",
     "unknown": "Video"
    },
    "spokenText": "",
@@ -1422,6 +1430,7 @@
     "question": "Video · clip",
     "running": "Video · clip",
     "starting": "Video · clip",
+    "team_working": "Video · clip",
     "unknown": "Video · clip"
    },
    "spokenText": "",
@@ -1536,6 +1545,7 @@
     "question": "2 attachments",
     "running": "2 attachments",
     "starting": "2 attachments",
+    "team_working": "2 attachments",
     "unknown": "2 attachments"
    },
    "spokenText": "",
@@ -1640,6 +1650,7 @@
     "question": "Trip",
     "running": "Trip",
     "starting": "Trip",
+    "team_working": "Trip",
     "unknown": "Trip"
    },
    "spokenText": "",
@@ -1742,6 +1753,7 @@
     "question": "Spoken reply",
     "running": "Spoken reply",
     "starting": "Spoken reply",
+    "team_working": "Spoken reply",
     "unknown": "Spoken reply"
    },
    "spokenText": "",
@@ -1852,6 +1864,7 @@
     "question": "song.mp3",
     "running": "song.mp3",
     "starting": "song.mp3",
+    "team_working": "song.mp3",
     "unknown": "song.mp3"
    },
    "spokenText": "",
@@ -1953,6 +1966,7 @@
     "question": "Audio",
     "running": "Audio",
     "starting": "Audio",
+    "team_working": "Audio",
     "unknown": "Audio"
    },
    "spokenText": "",
@@ -2055,6 +2069,7 @@
     "question": "🎤 hi there",
     "running": "🎤 hi there",
     "starting": "🎤 hi there",
+    "team_working": "🎤 hi there",
     "unknown": "🎤 hi there"
    },
    "spokenText": "",
@@ -2156,6 +2171,7 @@
     "question": "Voice message",
     "running": "Voice message",
     "starting": "Voice message",
+    "team_working": "Voice message",
     "unknown": "Voice message"
    },
    "spokenText": "",
@@ -2258,6 +2274,7 @@
     "question": "r.pdf",
     "running": "r.pdf",
     "starting": "r.pdf",
+    "team_working": "r.pdf",
     "unknown": "r.pdf"
    },
    "spokenText": "",
@@ -2358,6 +2375,7 @@
     "question": "Document",
     "running": "Document",
     "starting": "Document",
+    "team_working": "Document",
     "unknown": "Document"
    },
    "spokenText": "",
@@ -2460,6 +2478,7 @@
     "question": "plan.html",
     "running": "plan.html",
     "starting": "plan.html",
+    "team_working": "plan.html",
     "unknown": "plan.html"
    },
    "spokenText": "",
@@ -2570,6 +2589,7 @@
     "question": "noext",
     "running": "noext",
     "starting": "noext",
+    "team_working": "noext",
     "unknown": "noext"
    },
    "spokenText": "",
@@ -2759,6 +2779,7 @@
     "question": "two",
     "running": "two",
     "starting": "two",
+    "team_working": "two",
     "unknown": "two"
    },
    "spokenText": "one. two lines.",
@@ -2917,6 +2938,7 @@
     "question": "Question waiting",
     "running": "Thinking…",
     "starting": "Starting…",
+    "team_working": "Team working",
     "unknown": "Unknown"
    },
    "spokenText": "",
@@ -3044,6 +3066,7 @@
     "question": "a",
     "running": "a",
     "starting": "a",
+    "team_working": "a",
     "unknown": "a"
    },
    "spokenText": "a.",
@@ -3140,6 +3163,7 @@
     "question": "status line",
     "running": "status line",
     "starting": "status line",
+    "team_working": "status line",
     "unknown": "status line"
    },
    "spokenText": "",
@@ -3232,6 +3256,7 @@
     "question": "",
     "running": "",
     "starting": "",
+    "team_working": "",
     "unknown": ""
    },
    "spokenText": "",
@@ -3324,6 +3349,7 @@
     "question": "",
     "running": "",
     "starting": "",
+    "team_working": "",
     "unknown": ""
    },
    "spokenText": "",
@@ -3416,6 +3442,7 @@
     "question": "🔔 ",
     "running": "🔔 ",
     "starting": "🔔 ",
+    "team_working": "🔔 ",
     "unknown": "🔔 "
    },
    "spokenText": "",
@@ -3509,6 +3536,7 @@
     "question": "🔔 Ring",
     "running": "🔔 Ring",
     "starting": "🔔 Ring",
+    "team_working": "🔔 Ring",
     "unknown": "🔔 Ring"
    },
    "spokenText": "Ring.",
@@ -3607,6 +3635,7 @@
     "question": "⏱ Tea",
     "running": "⏱ Tea",
     "starting": "⏱ Tea",
+    "team_working": "⏱ Tea",
     "unknown": "⏱ Tea"
    },
    "spokenText": "Tea.",
@@ -3704,6 +3733,7 @@
     "question": "1 mark",
     "running": "1 mark",
     "starting": "1 mark",
+    "team_working": "1 mark",
     "unknown": "1 mark"
    },
    "spokenText": "",
@@ -3811,6 +3841,7 @@
     "question": "2 marks",
     "running": "2 marks",
     "starting": "2 marks",
+    "team_working": "2 marks",
     "unknown": "2 marks"
    },
    "spokenText": "",
@@ -3921,6 +3952,7 @@
     "question": "🎤 said this",
     "running": "🎤 said this",
     "starting": "🎤 said this",
+    "team_working": "🎤 said this",
     "unknown": "🎤 said this"
    },
    "spokenText": "",
@@ -4018,6 +4050,7 @@
     "question": "Voice message",
     "running": "Voice message",
     "starting": "Voice message",
+    "team_working": "Voice message",
     "unknown": "Voice message"
    },
    "spokenText": "",
@@ -4117,6 +4150,7 @@
     "question": "question?",
     "running": "question?",
     "starting": "question?",
+    "team_working": "question?",
     "unknown": "question?"
    },
    "spokenText": "question?",
@@ -4241,6 +4275,7 @@
     "question": "answered",
     "running": "answered",
     "starting": "answered",
+    "team_working": "answered",
     "unknown": "answered"
    },
    "spokenText": "answered.",
@@ -4344,6 +4379,7 @@
     "question": "my prompt",
     "running": "my prompt",
     "starting": "my prompt",
+    "team_working": "my prompt",
     "unknown": "my prompt"
    },
    "spokenText": "",
@@ -4437,6 +4473,7 @@
     "question": "refused",
     "running": "refused",
     "starting": "refused",
+    "team_working": "refused",
     "unknown": "refused"
    },
    "spokenText": "",
@@ -4531,6 +4568,7 @@
     "question": "ok",
     "running": "ok",
     "starting": "ok",
+    "team_working": "ok",
     "unknown": "ok"
    },
    "spokenText": "",
@@ -4625,6 +4663,7 @@
     "question": "ok",
     "running": "ok",
     "starting": "ok",
+    "team_working": "ok",
     "unknown": "ok"
    },
    "spokenText": "",
@@ -4719,6 +4758,7 @@
     "question": "hist",
     "running": "hist",
     "starting": "hist",
+    "team_working": "hist",
     "unknown": "hist"
    },
    "spokenText": "",
@@ -4826,6 +4866,7 @@
     "question": "from agent",
     "running": "from agent",
     "starting": "from agent",
+    "team_working": "from agent",
     "unknown": "from agent"
    },
    "spokenText": "",
@@ -4939,6 +4980,7 @@
     "question": "from w",
     "running": "from w",
     "starting": "from w",
+    "team_working": "from w",
     "unknown": "from w"
    },
    "spokenText": "",
@@ -5049,6 +5091,7 @@
     "question": "from w2",
     "running": "from w2",
     "starting": "from w2",
+    "team_working": "from w2",
     "unknown": "from w2"
    },
    "spokenText": "",
@@ -5158,6 +5201,7 @@
     "question": "sched",
     "running": "sched",
     "starting": "sched",
+    "team_working": "sched",
     "unknown": "sched"
    },
    "spokenText": "",
@@ -5268,6 +5312,7 @@
     "question": "sched",
     "running": "sched",
     "starting": "sched",
+    "team_working": "sched",
     "unknown": "sched"
    },
    "spokenText": "",
@@ -5377,6 +5422,7 @@
     "question": "dict",
     "running": "dict",
     "starting": "dict",
+    "team_working": "dict",
     "unknown": "dict"
    },
    "spokenText": "",
@@ -5486,6 +5532,7 @@
     "question": "person",
     "running": "person",
     "starting": "person",
+    "team_working": "person",
     "unknown": "person"
    },
    "spokenText": "",
@@ -5600,6 +5647,7 @@
     "question": "person",
     "running": "person",
     "starting": "person",
+    "team_working": "person",
     "unknown": "person"
    },
    "spokenText": "",
@@ -5696,6 +5744,7 @@
     "question": "unknown origin",
     "running": "unknown origin",
     "starting": "unknown origin",
+    "team_working": "unknown origin",
     "unknown": "unknown origin"
    },
    "spokenText": "",
@@ -5791,6 +5840,7 @@
     "question": "page",
     "running": "page",
     "starting": "page",
+    "team_working": "page",
     "unknown": "page"
    },
    "spokenText": "",
@@ -5884,6 +5934,7 @@
     "question": "page agent",
     "running": "page agent",
     "starting": "page agent",
+    "team_working": "page agent",
     "unknown": "page agent"
    },
    "spokenText": "page agent.",
@@ -5977,6 +6028,7 @@
     "question": "refs a",
     "running": "refs a",
     "starting": "refs a",
+    "team_working": "refs a",
     "unknown": "refs a"
    },
    "spokenText": "refs a.",
@@ -6083,6 +6135,7 @@
     "question": "reply",
     "running": "reply",
     "starting": "reply",
+    "team_working": "reply",
     "unknown": "reply"
    },
    "spokenText": "reply.",
@@ -6177,6 +6230,7 @@
     "question": "styled",
     "running": "styled",
     "starting": "styled",
+    "team_working": "styled",
     "unknown": "styled"
    },
    "spokenText": "styled.",
@@ -6287,6 +6341,7 @@
     "question": "Photo",
     "running": "Photo",
     "starting": "Photo",
+    "team_working": "Photo",
     "unknown": "Photo"
    },
    "spokenText": "",
@@ -6398,6 +6453,7 @@
     "question": "Photo",
     "running": "Photo",
     "starting": "Photo",
+    "team_working": "Photo",
     "unknown": "Photo"
    },
    "spokenText": "",
@@ -6497,6 +6553,7 @@
     "question": "bold first",
     "running": "bold first",
     "starting": "bold first",
+    "team_working": "bold first",
     "unknown": "bold first"
    },
    "spokenText": "bold first second line x.",
@@ -6589,6 +6646,7 @@
     "question": "see [link](http://a.b/c d) ok",
     "running": "see [link](http://a.b/c d) ok",
     "starting": "see [link](http://a.b/c d) ok",
+    "team_working": "see [link](http://a.b/c d) ok",
     "unknown": "see [link](http://a.b/c d) ok"
    },
    "spokenText": "see link ok.",

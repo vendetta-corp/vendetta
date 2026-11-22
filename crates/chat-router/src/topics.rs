@@ -916,7 +916,7 @@ impl Router {
         } else if self.transport.silent_renames()
             // Where a rename bumps the topic, only a stale running marker is replaced.
             || (!self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
-                && topic.name.starts_with("▶ "))
+                && (topic.name.starts_with("▶ ") || topic.name.starts_with("▷ ")))
         {
             self.rename_topic(index, inactive_topic_name(&self.state.topics[index], "■"))?;
         }
