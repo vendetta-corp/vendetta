@@ -13,6 +13,10 @@ pub(super) fn topic_arg(value: &Value) -> Result<Option<String>> {
     }
 }
 
+/// The most a `transcribe` recording holds, and how much of it is heard.
+const TRANSCRIBE_BYTES: usize = 1024 * 1024;
+const TRANSCRIBE_SECONDS: u32 = 30;
+
 pub(super) fn handle(
     shared: &Arc<Shared>,
     connection: u64,
@@ -76,6 +80,10 @@ pub(super) fn handle(
                         .hub
                         .lock()
                         .command_marker(connection, topic_arg(value)?.as_deref());
+                    // The owner speaks to the Master: what the feed holds goes with it.
+                    let postscript = preamble
+                        .as_ref()
+                        .and_then(|_| super::watchers::feed_notice(shared));
                     let kinds: Vec<AttachmentKind> = attachments
                         .iter()
                         .map(|attachment| attachment.kind)
@@ -112,6 +120,7 @@ pub(super) fn handle(
                         },
                         page_marks: page_marks(shared, &value["page_marks"])?,
                         preamble,
+                        postscript,
                     })
                 })();
                 Ok(Some(match outcome {
@@ -440,6 +449,59 @@ pub(super) fn handle(
                     "This reply is too long to read aloud"
                 );
                 spawn_narration(shared, narrator, connection, request, text)?;
+                Ok(None)
+            }
+            // Words only: no agent, chat, or store gets the recording or its text.
+            "transcribe" => {
+                let request = value["request"]
+                    .as_str()
+                    .filter(|id| !id.is_empty() && id.len() <= 64)
+                    .context("Missing request ID")?
+                    .to_owned();
+                let data = value["voice"]["data"].as_str().unwrap_or_default();
+                let refused = (|| -> Result<Vec<u8>> {
+                    ensure!(
+                        data.len() <= TRANSCRIBE_BYTES.div_ceil(3) * 4,
+                        "This recording is longer than a few words"
+                    );
+                    let bytes = STANDARD.decode(data).context("Invalid recording")?;
+                    ensure!(
+                        !bytes.is_empty() && bytes.len() <= TRANSCRIBE_BYTES,
+                        "This recording is empty or longer than a few words"
+                    );
+                    Ok(bytes)
+                })();
+                let bytes = match refused {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        return Ok(Some(json!({"type":"transcribe_result","request":request,
+                                              "ok":false,"message":error.to_string()})));
+                    }
+                };
+                spawn_reply(shared, connection, move |worker| {
+                    let heard = (|| -> Result<String> {
+                        let client = client(worker)?;
+                        let transcriber = vendetta_transcription::Worker::offered(
+                            &client,
+                            worker.control.clone(),
+                            "messaging",
+                        )?
+                        .context("Voice needs transcription, which is not set up")?;
+                        let heard = vendetta_transcription::Transcriber::transcribe_up_to(
+                            &transcriber,
+                            vendetta_transcription::Audio::from_bytes(bytes)?,
+                            TRANSCRIBE_SECONDS,
+                            &worker.stop,
+                        )?;
+                        Ok(heard.text.trim().to_owned())
+                    })();
+                    match heard {
+                        Ok(text) => json!({"type":"transcribe_result","request":request,
+                                           "ok":true,"text":text}),
+                        Err(error) => json!({"type":"transcribe_result","request":request,
+                                             "ok":false,"message":format!("{error:#}")}),
+                    }
+                })?;
                 Ok(None)
             }
             "queue" => {

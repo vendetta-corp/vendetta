@@ -1290,6 +1290,19 @@ fn serve(
                         },
                     )?)
                 })(),
+                // The owner speaks to the Master: what the feed holds goes with their words.
+                "command_feed_take" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("command_feed_take is only available to supervised plugins")?;
+                    let _: vendetta_protocol::rpc::agents::CommandFeedTake =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::agents::CommandFeedNotice {
+                            notice: crate::agents::command_feed::take(),
+                        },
+                    )?)
+                })(),
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),

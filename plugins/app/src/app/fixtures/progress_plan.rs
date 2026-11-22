@@ -250,6 +250,7 @@ pub(super) fn progress_plan() -> Value {
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: "c-8".into(),
         topic: Some(names.topic.clone()),
         text: Some("Go on".into()),
@@ -332,6 +333,7 @@ pub(super) fn progress_plan() -> Value {
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
         preamble: None,
+        postscript: None,
         client_id: "c-9".into(),
         topic: Some(names.topic.clone()),
         text: Some(text.into()),
