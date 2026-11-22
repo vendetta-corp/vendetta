@@ -111,10 +111,26 @@ impl State {
         }
     }
 
+    /// Every group the apps list, a project with no chats left included, so it
+    /// stays on their projects view. Left out: the project kept for a Master that
+    /// is off, whose chats devices never get, and a shared project whose share
+    /// ended and that has no chats, which would read as a project of one's own.
     pub(super) fn wire_groups(&self) -> Vec<wire::Group> {
         self.persisted
             .groups
             .iter()
+            .filter(|(id, project)| {
+                if !self.kept_master.is_empty() && **project == self.kept_master {
+                    return false;
+                }
+                crate::split_shared_project(project).is_none()
+                    || self.received.contains_key(project.as_str())
+                    || self
+                        .persisted
+                        .topics
+                        .values()
+                        .any(|topic| !topic.deleted && topic.group.as_deref() == Some(id.as_str()))
+            })
             .map(|(id, project)| self.wire_group(id, project))
             .collect()
     }
