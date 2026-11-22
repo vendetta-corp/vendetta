@@ -707,7 +707,7 @@ export function Composer({
     if (!(await store.queue("add", topic, { text: typed, mentions }))) setText(typed);
   };
 
-  const placeholder = replyTo?.replyPrompt ? "Your answer" : queuing ? "Queue a message" : topic ? "Message" : "Message Vendetta";
+  const placeholder = replyTo?.replyPrompt || replyTo?.question ? "Your answer" : queuing ? "Queue a message" : topic ? "Message" : "Message Vendetta";
 
   return (
     <div className={cx("composer", expanded && "composer--expanded")} role={expanded ? "dialog" : undefined} aria-label={expanded ? "Full-screen editor" : undefined}>

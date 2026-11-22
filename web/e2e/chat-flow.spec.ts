@@ -365,10 +365,12 @@ test("answers a two-question menu, then shows the answer as one card that holds 
   await expect(live.last().locator(".question__step")).toHaveText("1 of 2");
   await live.last().getByRole("radio", { name: /Staging/ }).click();
   await expect(live.last().getByText("When did the checkout regression start?")).toBeVisible();
-  // A typed answer, in reply to the router's prompt.
+  // Other / custom puts the composer in reply to the card, focused; no prompt message comes.
   await live.last().getByRole("button", { name: "Other / custom" }).click();
-  await page.locator(".message--agent", { hasText: "Reply to this message with your custom answer" }).locator(".reply-prompt").click();
-  await page.getByLabel("Your answer", { exact: true }).fill("Yesterday");
+  const answer = page.getByLabel("Your answer", { exact: true });
+  await expect(answer).toBeFocused();
+  await expect(page.locator(".composer__reply")).toContainText("Question 2 of 2");
+  await page.keyboard.type("Yesterday");
   await page.keyboard.press("Enter");
   await expect(live.last().getByText("Review answers")).toBeVisible();
   await live.last().getByRole("button", { name: "Submit" }).click();
@@ -406,6 +408,38 @@ test("answers a two-question menu, then shows the answer as one card that holds 
   await page.reload();
   await expect(page.getByRole("region", { name: "Answered", exact: true }).getByRole("button", { name: "Show what was asked" })).toBeVisible();
   await expect(page.getByRole("region", { name: "Question answered", exact: true })).toHaveCount(0);
+  await expect(page.locator(".question")).toHaveCount(0);
+});
+
+test("a reply to a question card is its custom answer, without pressing Other / custom", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const card = page.locator(".question");
+  await expect(card.getByText("Where should the HUD anchor?")).toBeVisible();
+  const message = page.locator(".message--agent", { has: card });
+  await message.hover();
+  await message.getByRole("button", { name: "Reply", exact: true }).click();
+  await page.getByLabel("Your answer", { exact: true }).fill("Bottom centre");
+  await page.keyboard.press("Enter");
+  await expect(card).toHaveCount(0);
+  const answered = page.getByRole("region", { name: "Answered", exact: true });
+  await expect(answered.getByLabel("Custom answer")).toHaveText("Bottom centre");
+  await expect(page.locator(".message--agent", { hasText: "Reply to this message" })).toHaveCount(0);
+});
+
+test("a message sent while a question is open waits for it, beside one card, and goes once it is answered", async ({ page }) => {
+  await open(page, "#/topic/t2");
+  const card = page.locator(".question");
+  await expect(card.getByText("Where should the HUD anchor?")).toBeVisible();
+  await page.getByLabel("Message", { exact: true }).fill("i had to reload the page");
+  await page.keyboard.press("Enter");
+  const mine = page.locator(".message--owner", { hasText: "i had to reload the page" });
+  await expect(mine.locator(".receipt")).toHaveText("Waiting");
+  await expect(mine.getByText("Not delivered")).toHaveCount(0);
+  await expect(mine.locator(".refused, .failed-mark")).toHaveCount(0);
+  await expect(card).toHaveCount(1);
+  await card.getByRole("radio", { name: /Top right/ }).click();
+  await expect(page.locator(".toast")).toHaveText("Answer submitted.");
+  await expect(mine.locator(".receipt")).toHaveText("Read");
   await expect(page.locator(".question")).toHaveCount(0);
 });
 

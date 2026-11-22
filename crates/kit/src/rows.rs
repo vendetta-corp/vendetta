@@ -266,7 +266,7 @@ fn is_reply_prompt(message: &Message) -> bool {
 
 /// Folds each run of resolved question menus into one thread: with the
 /// router's prompts for typed answers between them and the owner's replies
-/// to those, and the answer's receipt right after them. A thread ends at
+/// to those or to the menus, and the answer's receipt right after them. A thread ends at
 /// anything else; a live menu stays a menu. Its ending is the first answer
 /// receipt after it, before the next question. Returns the messages to
 /// show, each thread as its receipt or else its first menu, and the threads.
@@ -293,8 +293,8 @@ pub fn question_threads(messages: Vec<Message>) -> (Vec<Message>, Vec<QuestionTh
             } else if !(is_reply_prompt(message)
                 || (message.from == Sender::Owner
                     && message.reply_to.as_ref().is_some_and(|target| {
-                        // A reply to a prompt or reply since the last menu.
-                        messages[joined..next].iter().any(|m| &m.id == target)
+                        // A reply to the last menu, or to a prompt or reply since.
+                        messages[joined - 1..next].iter().any(|m| &m.id == target)
                     })))
             {
                 break;
