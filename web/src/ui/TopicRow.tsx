@@ -149,9 +149,10 @@ export const TopicRow = memo(function TopicRow({
   // Simple mode: no teams, keeping, pins, or declared agents' marks.
   const simple = useApp((s) => s.simple);
   const preview = useApp((s) => chat.rowPreview(s.state, topic.id, topic.state));
-  const subtitle = needsAttention(topic.state) || draft ? undefined : (preview ?? stateLabel[topic.state]);
+  // A manager whose team works says so over its last words: it has not finished.
+  const subtitle = needsAttention(topic.state) || draft ? undefined : topic.state === "team_working" ? stateLabel.team_working : (preview ?? stateLabel[topic.state]);
   // The second line is the state itself, not the agent's words: it takes the state's tone.
-  const stateWords = (topic.state === "running" || topic.state === "idle") && subtitle === stateLabel[topic.state];
+  const stateWords = (topic.state === "running" || topic.state === "idle" || topic.state === "team_working") && subtitle === stateLabel[topic.state];
   const asking = useAsking(topic);
   const body = (
     <>

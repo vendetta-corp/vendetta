@@ -175,12 +175,12 @@ test("moves a conversation to the top of History with a fresh age when its turn 
   const live = page.locator(".row--history:not(.is-exited)");
   const pantry = live.filter({ has: page.locator(".row__title", { hasText: /^Pantry sync$/ }) });
   await expect(pantry.locator(".row__time")).not.toHaveText("now");
-  await expect(live.nth(1).locator(".row__title")).not.toHaveText("Pantry sync");
+  await expect(live.nth(2).locator(".row__title")).not.toHaveText("Pantry sync");
   // A turn starts and ends with History open: only its chat's topic events reach the app.
   await fetch(`${MOCK}/state?topic=t9&state=running`);
   await fetch(`${MOCK}/state?topic=t9&state=idle`);
-  // Right after the running agent, with the age the worker now lists.
-  await expect(live.nth(1).locator(".row__title")).toHaveText("Pantry sync");
+  // Right after the two running agents, with the age the worker now lists.
+  await expect(live.nth(2).locator(".row__title")).toHaveText("Pantry sync");
   await expect(pantry.locator(".row__time")).toHaveText("now");
 });
 

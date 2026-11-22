@@ -38,8 +38,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
   await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
   // A manager's members count with it, as the tree lists them, at every level: Docs lead, its two, and its sub-manager's two,
-  // one of them unknown since its status went stale.
-  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "4 ready, 1 unknown");
+  // one running, which keeps both leads team working, and one unknown since its status went stale.
+  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "1 running, 2 team working, 1 ready, 1 unknown");
   // Unread messages stay visible on the project.
   await expect(projectRow(page, "vendetta").locator(".unread-badge, .badge").first()).toBeVisible();
   await expect(page.locator(".sidebar .row--member")).toHaveCount(0);

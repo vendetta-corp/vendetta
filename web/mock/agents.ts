@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { type J, minute, newId, now } from "./base";
 import { emit, later, out, setState } from "./engine";
-import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
+import { todos, startedBy, add, blob, blobs, sentPhotos, day, delays, deletedHistory, deletesAt, demoEnded, effortsOf, ephemeral, details, HARNESSES, empty, failures, groups, imageType, kept, keyOf, LAUNCH_OPTIONS, launches, machineOf, machineRefusal, machines, masterInHistory, messages, projectFiles, PROJECTS, providers, resumed, schedulerRunning, schedules, setSchedules, sharing, shownState, stoppedMs, activeMs, tasks, tasksZone, teamChoices, teamChoiceSets, agentChoices, agentChoiceSets, topics, managerSets, hiddenManagers, deleteRequests } from "./world";
 import { timing } from "./schedules";
 import { colorList, setColor } from "./colors";
 import { drainQueue, turns } from "./chat";
@@ -32,7 +32,7 @@ const sharedEntry = (t: J): J => {
 export const historyEntries = (): J[] => {
   const live = Object.values(topics)
     .filter((t) => !t.master || masterInHistory)
-    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: t.state === "exited" ? "exited" : t.state, updated_ms: stoppedMs[t.id] ?? activeMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t) }))
+    .map((t, i) => ({ id: `history-live-${t.id}`, provider: providers[t.id] ?? ["claude", "codex", "omp"][i % 3], project: groups.find((g) => g.id === t.group)?.name ?? "", title: t.title, state: shownState(t), updated_ms: stoppedMs[t.id] ?? activeMs[t.id] ?? now - i * 7 * minute, conversation_key: resumed[t.id] ?? `k-${t.id}`, topic: t.id, ...sharedEntry(t) }))
     // A state change since the mock started, such as a turn's end, is the newest activity.
     .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || (activeMs[b.topic] ?? 0) - (activeMs[a.topic] ?? 0));
   const ended = empty ? [] : process.env.MOCK_DEMO ? demoEnded : [
@@ -242,7 +242,7 @@ export function overview(): J {
   return {
     as_of_ms: Date.now(),
     attention: pick(["question", "approval"]).sort((a, b) => a.updated_ms - b.updated_ms),
-    running: pick(["running", "starting"]),
+    running: pick(["running", "starting", "team_working"]),
     ready: pick(["idle", "unknown"]),
     // Those that exited in the last day: the fixtures' few, and any chat's agent that exited since.
     ended: entries
