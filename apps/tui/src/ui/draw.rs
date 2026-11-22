@@ -981,6 +981,10 @@ impl App {
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
             Mode::Name { .. } => self.draw_name(frame),
+            Mode::Switcher(switcher) => {
+                let switcher = switcher.clone();
+                self.draw_switcher(frame, &switcher);
+            }
             Mode::Kill {
                     deletion,
                     machine_plan: _,
@@ -1937,6 +1941,118 @@ impl App {
     }
 
     /// The agent's new name being typed, over the tree or the overview.
+    /// The jump dialog: what is typed, the entries it ranks, and its keys.
+    pub(super) fn draw_switcher(
+        &mut self,
+        frame: &mut Frame,
+        switcher: &super::switcher::Switcher,
+    ) {
+        use crate::dialog::{BLUE, FG, MUTED as DIM, SURFACE};
+        let shown = self.switcher_shown(&switcher.query);
+        let area = frame.area();
+        let compact = self.config.compact.active(area.width, area.height);
+        let width = crate::dialog::width_for(area.width, 90);
+        let list = (shown.len().max(1) as u16).min(
+            area.height
+                .saturating_sub(if compact { 4 } else { 10 })
+                .max(1),
+        );
+        let inner = crate::dialog::modal(frame, "Jump to an agent or project", width, list + 4);
+        let columns = usize::from(inner.width);
+        let input = format!("{}█", switcher.query);
+        let prompt = if switcher.query.is_empty() {
+            Line::from(vec![
+                Span::styled("█", Style::default().fg(FG)),
+                Span::styled(" Agent or project", Style::default().fg(DIM)),
+            ])
+        } else {
+            Line::styled(
+                crate::dialog::tail(&input, columns).to_owned(),
+                Style::default().fg(FG),
+            )
+        };
+        frame.render_widget(
+            Paragraph::new(prompt),
+            Rect::new(inner.x, inner.y, inner.width, 1),
+        );
+        let rows = Rect::new(
+            inner.x,
+            inner.y + 1,
+            inner.width,
+            inner.height.saturating_sub(2),
+        );
+        let visible = usize::from(rows.height);
+        let first = switcher.active.saturating_sub(visible.saturating_sub(1));
+        let mut lines = Vec::new();
+        if shown.is_empty() {
+            lines.push(Line::styled(
+                if switcher.query.is_empty() {
+                    "Nothing to jump to yet."
+                } else {
+                    "Nothing matches."
+                },
+                Style::default().fg(DIM),
+            ));
+        }
+        for (index, entry) in shown.iter().enumerate().skip(first).take(visible) {
+            let (glyph, color) = match entry.shown {
+                Some(shown) => (shown.icon(&self.icons), shown.color()),
+                None if entry.exited => (self.icons.get(Icon::Exited), DIM),
+                None => (self.icons.get(Icon::Collapsed), BLUE),
+            };
+            let place = if matches!(entry.goal, super::switcher::Goal::Project(_)) {
+                "project".to_owned()
+            } else if entry.exited {
+                format!("{} · exited", entry.project)
+            } else {
+                entry.project.clone()
+            };
+            let room = columns.saturating_sub(crate::dialog::width(glyph) + 2);
+            let place = crate::dialog::head(&clean(&place), room / 3);
+            let title_room = room.saturating_sub(crate::dialog::width(&place) + 1);
+            let title = crate::dialog::head(&clean(&entry.title), title_room);
+            let gap =
+                room.saturating_sub(crate::dialog::width(&title) + crate::dialog::width(&place));
+            let line = Line::from(vec![
+                Span::styled(format!("{glyph} "), Style::default().fg(color)),
+                Span::styled(
+                    title,
+                    Style::default().fg(if entry.exited { DIM } else { FG }),
+                ),
+                Span::raw(" ".repeat(gap + 1)),
+                Span::styled(place, Style::default().fg(DIM)),
+            ]);
+            lines.push(if index == switcher.active {
+                line.style(Style::default().bg(SURFACE))
+            } else {
+                line
+            });
+        }
+        frame.render_widget(Paragraph::new(lines), rows);
+        let keys = &self.config.keys;
+        let hint = crate::dialog::hints(&[
+            (
+                format!(
+                    "{}/{}",
+                    keys.first_label(Action::Up),
+                    keys.first_label(Action::Down)
+                ),
+                "choose",
+            ),
+            (keys.label(Action::Confirm), "open"),
+            (keys.label(Action::Cancel), "close"),
+        ]);
+        frame.render_widget(
+            Paragraph::new(hint),
+            Rect::new(
+                inner.x,
+                inner.y + inner.height.saturating_sub(1),
+                inner.width,
+                1,
+            ),
+        );
+    }
+
     pub(super) fn draw_name(&mut self, frame: &mut Frame) {
         let Mode::Name { input, .. } = &self.mode else {
             return;

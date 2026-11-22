@@ -520,6 +520,8 @@ enum Mode {
         hints: JumpHints,
     },
     Help,
+    /// The jump dialog, over every agent and project.
+    Switcher(switcher::Switcher),
     Rename(String),
     /// Naming the conversation `key`; empty restores its own title.
     Name {
@@ -699,6 +701,11 @@ struct App {
     hide_exited: bool,
     /// Until the first panes and agents arrive: the lists say nothing yet.
     reading: bool,
+    /// When this chooser's device last showed each agent and project, as the
+    /// jump dialog orders them.
+    visits: HashMap<String, i64>,
+    /// The agent, or else project, the chooser was opened from.
+    current_visit: Option<String>,
     /// The search matched only rows the view or the needs-you filter hides.
     hidden_matches: bool,
     reverse: bool,
@@ -1083,6 +1090,8 @@ impl App {
             attention_only: false,
             hide_exited: false,
             reading: false,
+            visits: HashMap::new(),
+            current_visit: None,
             hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
@@ -3100,6 +3109,7 @@ mod event_loop;
 mod keys;
 mod rebuild;
 mod screen;
+mod switcher;
 
 pub use event_loop::run;
 use keys::Flow;

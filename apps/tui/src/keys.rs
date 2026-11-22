@@ -52,6 +52,7 @@ actions! {
     ToggleBranch: "Toggle selected branch" => ["Space"],
     Search: "Search names, paths, commands, agent state" => ["/"],
     Jump: "Enter explicit jump mode" => ["f"],
+    Switcher: "Jump to any agent or project by name" => ["Ctrl+k"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
@@ -337,6 +338,15 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::FocusMaster, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::Switcher)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("Ctrl+k").ok())
+        {
+            keys.bindings.insert(Action::Switcher, Vec::new());
+        }
         if !overrides.bindings.contains_key(&Action::Keep)
             && overrides
                 .bindings
@@ -567,6 +577,7 @@ impl Keys {
                     Confirm,
                     Search,
                     Jump,
+                    Switcher,
                     FocusHistory,
                     FocusMaster,
                 ],

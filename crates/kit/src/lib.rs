@@ -32,6 +32,7 @@ pub mod sharing;
 pub mod speakable;
 pub mod start;
 pub mod subtitles;
+pub mod switcher;
 pub mod tasks;
 pub mod team;
 mod text;
