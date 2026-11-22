@@ -108,6 +108,7 @@ not be told; the footer says why.
 | Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
+| Ctrl+k | Jump to any agent, live or exited, or project by a few letters of its name or project. With nothing typed, the ones you last went to from this chooser come first, the one you are in second, so Ctrl+k Enter goes back; then the rest, most recently active first. An agent opens as Enter opens its row; a project is selected in the tree |
 | / | Search names, paths, commands, providers, states, ignoring case and accents as the apps do; in the projects view, the list you are in: the projects by name, or one project's agents. Enter keeps the filter and the selection where they are |
 | Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |

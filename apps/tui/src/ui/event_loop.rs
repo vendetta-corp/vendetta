@@ -147,6 +147,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     // again beside the first reads, and a change redraws.
     let icons_checked = start_icons(&mut app, wake_sender.clone());
     app.hide_exited = load_hide_exited();
+    app.visits = super::switcher::load_visits();
     app.reading = true;
     app.file_open = load_file_open();
     // Tasks come from whichever plugin serves the `tasks` service, through the
@@ -466,6 +467,17 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                                     .to_owned();
                                 app.origin_project = Some(project.clone());
                                 app.rebuild();
+                                // The agent opened from is shown now: its row
+                                // revealed, beneath its managers when it has them.
+                                let origin = pane.as_ref().and_then(|(session, id)| {
+                                    app.panes
+                                        .iter()
+                                        .position(|p| p.session == *session && p.id == *id)
+                                });
+                                if let Some(index) = origin {
+                                    app.visit_origin(index);
+                                    app.reveal(index);
+                                }
                                 if let Some(index) = pane
                                     .and_then(|(session, pane)| app.origin_row(&session, &pane))
                                     .or_else(|| {
@@ -715,6 +727,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     app.large_icons.clear();
     ratatui::restore();
     shown.store(true, std::sync::atomic::Ordering::Release);
+    if let Ok(Some(target)) = &result {
+        app.visit_target(target);
+    }
     let shown = (|| {
         if let Some(target) = result? {
             hosts.show(client.as_deref(), &target)?;
@@ -930,6 +945,13 @@ fn read_worker(
     let mut files: Option<serde_json::Value> = None;
     let mut files_error: Option<String> = None;
     let mut read_at: Option<Instant> = None;
+    // Tests hold the first read back to see what draws before it.
+    if let Some(delay) = std::env::var("VENDETTA_TEST_CHOOSER_READ_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+    {
+        std::thread::sleep(Duration::from_millis(delay));
+    }
     let publish = |agents: &[serde_json::Value],
                    entries: &[serde_json::Value],
                    files: &Option<serde_json::Value>,
