@@ -157,6 +157,21 @@ impl Roster {
             member: self.member_tag(key),
         }
     }
+
+    /// The tags of `key` drawn beneath `manager`: its member tag names only
+    /// its other managers.
+    pub fn tags_beneath(&self, key: &str, manager: &str) -> Tags {
+        let others: Vec<String> = self
+            .managers_of(key)
+            .iter()
+            .filter(|other| *other != manager)
+            .filter_map(|other| self.names.get(other).cloned())
+            .collect();
+        Tags {
+            manager: self.is_manager(key),
+            member: others_tag(&others),
+        }
+    }
 }
 
 /// A name and its tags fitted to a row's width.
@@ -295,5 +310,18 @@ mod tests {
         assert_eq!(roster.member_tag("member").as_deref(), Some("↳ Lead"));
         assert_eq!(roster.member_tag("stray"), None);
         assert_eq!(roster.member_tag("lead"), None);
+    }
+
+    #[test]
+    fn beneath_its_manager_a_member_names_only_its_others() {
+        let mut roster = Roster::default();
+        roster.add("lead", true, &[], "Lead");
+        roster.add("qa", true, &[], "QA");
+        roster.add("one", false, &["lead".into()], "One");
+        roster.add("both", false, &["lead".into(), "qa".into()], "Both");
+        assert_eq!(roster.tags_beneath("one", "lead"), Tags::default());
+        let both = roster.tags_beneath("both", "lead");
+        assert_eq!(both.member, others_tag(&["QA".into()]));
+        assert!(!both.manager);
     }
 }

@@ -404,6 +404,8 @@ pub(crate) struct View {
     pub busy: HashSet<String>,
     /// The agent cards whose team shows as a tree beneath them, by node key.
     pub open_trees: HashSet<String>,
+    /// While a tree's card draws, its manager's conversation.
+    beneath: RefCell<Option<String>>,
 }
 
 impl View {
@@ -1549,14 +1551,27 @@ impl View {
                 );
                 break;
             }
-            // A tree's member, indented beneath its manager.
-            let indent = (entries[index].1 * 2).min(area.width / 2);
+            // A tree's member, indented beneath its manager, the card above
+            // at one level less.
+            let depth = entries[index].1;
+            let indent = (depth * 2).min(area.width / 2);
+            *self.beneath.borrow_mut() = (depth > 0)
+                .then(|| {
+                    entries[..index]
+                        .iter()
+                        .rev()
+                        .find(|(_, above)| *above < depth)
+                })
+                .flatten()
+                .and_then(|(manager, _)| self.page.nodes.get(manager))
+                .map(|manager| text(&manager["agent"]["conversation_key"]).to_owned());
             self.draw_node(
                 buf,
                 Rect::new(area.x + indent, y, area.width - indent, rows),
                 child,
                 look,
             );
+            self.beneath.borrow_mut().take();
             y += rows;
         }
     }
@@ -1594,7 +1609,12 @@ impl View {
             title => title,
         };
         let age = ago(agent["updated_ms"].as_i64().unwrap_or_default(), look.now);
-        let tags = look.teams.tags(text(&agent["conversation_key"]));
+        let tags = match self.beneath.borrow().as_deref() {
+            Some(manager) => look
+                .teams
+                .tags_beneath(text(&agent["conversation_key"]), manager),
+            None => look.teams.tags(text(&agent["conversation_key"])),
+        };
         let room = width.saturating_sub(dialog::width(icon) + 2 + dialog::width(&age));
         let fitted = team::fit(
             &dialog::one_line(title),
