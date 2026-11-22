@@ -89,17 +89,16 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
   `cargo nextest run -p CRATE NAME`, and the integration test you are changing, through
   `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: every
-  check the diff needs, from `tests/map.toml`. Rerun a failed check alone; one that passes
-  alone is a flake to report, not a reason to rerun the set. A manager's team member skips
-  this: its manager runs it once on the integration branch, after merging the members.
+  check the diff needs, from `tests/map.toml`. Rerun a failure alone; one that then passes
+  is a flake to report, no reason to rerun all. Team members skip it; their
+  manager runs it after merging.
 - **Never** run `--all` or the whole suite for one change; a manager runs it once per batch.
 
 Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
 `cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes use
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
 
-Run every build and test through `tests/slot`: it shares slots between checkouts and runs
-checks in a low-priority, memory-capped slice. A new test gets a map entry, marked
+Run every build and test through `tests/slot` (shared slots, a low-priority capped slice). A new test gets a map entry, marked
 `exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, and
 waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 
