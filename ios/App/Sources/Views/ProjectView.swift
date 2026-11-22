@@ -10,7 +10,6 @@ struct ProjectView: View {
     @State private var stopping: Topic?
     @State private var resuming: HistoryEntry?
     @State private var newAgent = false
-    @State private var sharing = false
     @State private var machinePanel = false
     @State private var containing = false
     @State private var leaving = false
@@ -169,8 +168,10 @@ struct ProjectView: View {
                             if group?.machine != nil
                                 || (model.containerProjects[""] ?? []).contains(where: { $0.name == project && $0.state != .absent })
                             {
-                                Button("Share…", systemImage: "person.badge.plus") { sharing = true }
-                                    .accessibilityIdentifier("project-share")
+                                Button("Sharing", systemImage: "person.badge.plus") {
+                                    model.push(.projectSharing(owner: nil, name: project))
+                                }
+                                .accessibilityIdentifier("project-share")
                             }
                             Button("Machine…", systemImage: "shippingbox") { machinePanel = true }
                                 .accessibilityIdentifier("project-machine")
@@ -188,7 +189,6 @@ struct ProjectView: View {
             }
         }
         .fullScreenCover(isPresented: $newAgent) { NewChatScreen(project: project).environment(model) }
-        .sheet(isPresented: $sharing) { ShareSheet(project: project).environment(model) }
         .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
         .sheet(isPresented: $containing) {
             NewContainerProjectSheet(folder: model.projects.first { $0.name == project }?.shortPath ?? "~/projects/\(project)")
