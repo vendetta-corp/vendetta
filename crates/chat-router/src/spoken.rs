@@ -198,9 +198,11 @@ impl Job {
                         self.labels[index]
                     )));
                 }
-                Ok((index, Err(_))) => {
+                Ok((index, Err(error))) => {
+                    // Transcription errors never carry headers or bodies (crates/transcription/src/http.rs).
+                    eprintln!("Transcribing {} failed: {error:#}", self.labels[index]);
                     return Some(self.fail(format!(
-                        "Transcribing {} failed. Check the configured transcription service, then send the {subject} again. Nothing was sent.",
+                        "Transcribing {} failed: {error:#}. Check the configured transcription service, then send the {subject} again. Nothing was sent.",
                         self.labels[index]
                     )));
                 }
