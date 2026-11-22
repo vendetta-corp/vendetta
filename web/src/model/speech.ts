@@ -352,6 +352,8 @@ export type VoicePhase = "listening" | "sending" | "waiting" | "speaking" | "pau
 export interface VoiceHost {
   /** Sends the note; its client ID, or undefined when it could not go. */
   sendVoice(topic: string | undefined, note: VoiceNote): string | undefined;
+  /** Sends what a note said, already transcribed, as text in its place. */
+  sendText?(topic: string | undefined, text: string): string | undefined;
   /** The chat as the latest frame left it. */
   state(): chat.ChatState;
   toast(text: string, error?: boolean): void;
@@ -486,6 +488,8 @@ export interface VoiceOptions {
   bargeIn?: boolean;
   /** Hears words on this device, for `intercept`. */
   words?: WordHearing;
+  /** Where the device hears no words itself: the server transcribes a short note, so it can be matched; undefined when it could not. */
+  transcribe?: (note: VoiceNote) => Promise<string | undefined>;
   /** A short utterance's words: true when they were handled here, so nothing is sent. */
   intercept?: (text: string) => boolean;
   /** While the agent works, the line still listens: words are matched, anything else is sent. */
@@ -509,7 +513,7 @@ export class VoiceMode {
   /** Speaking over a reply stops it and takes the turn: `vendetta.voiceBargeIn`; unset, off but where the conversation asks for it (command mode), as only headphones or a page's own echo cancellation keep the reader from interrupting itself. */
   bargeIn: boolean;
   /** An utterance this short (seconds recorded) may be a word that always works. */
-  static readonly wordSeconds = 4;
+  static readonly wordSeconds = 6;
   readonly turn = new VoiceTurn();
   /** Every message read aloud, in order, for tests. */
   readonly read: string[] = [];
@@ -672,10 +676,16 @@ export class VoiceMode {
     const resume = () => (overheard ? this.wait() : this.afterReading());
     void this.input.finish().then(async (note) => {
       // A short utterance may be a word that always works: it is handled here and never sent.
-      const words = this.options.words;
-      if (words?.available && this.options.intercept && !this.ended) {
-        const said = await words.take(note && short ? undefined : 0);
-        if (note && short && said && !this.ended && this.options.intercept(said)) {
+      const { words, transcribe, intercept } = this.options;
+      let said = "";
+      let transcribed = false;
+      if (intercept && !this.ended) {
+        if (words?.available) said = await words.take(note && short ? undefined : 0);
+        else if (transcribe && note && short) {
+          said = ((await transcribe(note).catch(() => undefined)) ?? "").trim();
+          transcribed = !!said;
+        }
+        if (note && short && said && !this.ended && intercept(said)) {
           if (this.phase === "sending") {
             resume();
             this.update();
@@ -683,8 +693,8 @@ export class VoiceMode {
           return;
         }
       }
-      // What was said is sent even if voice mode ended while the recording closed.
-      const clientId = note ? this.host.sendVoice(this.topic, note) : undefined;
+      // What was said is sent even if voice mode ended while the recording closed; once the server transcribed it, as that text.
+      const clientId = !note ? undefined : transcribed && this.host.sendText ? this.host.sendText(this.topic, said) : this.host.sendVoice(this.topic, note);
       if (this.ended) return;
       if (!clientId) return overheard ? this.wait() : this.listen();
       this.turn.sent(clientId, this.options.continuous);

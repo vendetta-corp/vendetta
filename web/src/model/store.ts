@@ -2105,6 +2105,16 @@ export class AppStore {
     return typeof parts === "number" ? parts : undefined;
   }
 
+  /** What a voice note says, as the server transcribes it without sending it anywhere; undefined when it could not. */
+  async transcribe(note: VoiceNote): Promise<string | undefined> {
+    if (!this.state.transcription) return undefined;
+    const voice = { kind: "voice", mime: note.mime, data: await blobToBase64(note.data), file_name: note.fileName, duration: note.duration };
+    const outcome = await this.request({ type: "transcribe", voice }, 60);
+    if (outcome.kind !== "done") return undefined;
+    const text = (outcome.value as { text?: unknown } | null)?.text;
+    return typeof text === "string" ? text : undefined;
+  }
+
   startVoiceMode(topic?: string, options?: import("./speech").VoiceOptions) {
     // Without transcription nothing said reaches an agent.
     if (!this.state.transcription) return this.showToast("Voice is off: Vendetta has no transcription set up.", true);
@@ -2115,6 +2125,7 @@ export class AppStore {
       topic,
       {
         sendVoice: (t, note) => this.sendVoice(t, note),
+        sendText: (t, text) => this.send(text, t),
         state: () => this.state,
         toast: (text, error) => this.showToast(text, error),
       },
@@ -2169,6 +2180,7 @@ export class AppStore {
       bargeIn: true,
       overhear: true,
       words: line.words,
+      transcribe: (note) => this.transcribe(note),
       intercept: (text) => line.intercept(text),
       onPhase: (phase) => line.onPhase(phase),
       onRead: (id) => line.onRead(id),
