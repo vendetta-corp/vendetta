@@ -34,8 +34,8 @@ push; the lead pushes. Package manager: bun. Node is available.
 
 Content lives in `docs/src/content/docs/<group>/<slug>.md` with Starlight front matter
 (`title`, `description`). Groups: `start`, `guides`, `using`, `running`, `building`,
-`reference`. Existing product pages are synced from the product repo (`../vendetta/docs`,
-overridable with `VENDETTA_REPO`) by `docs/scripts/sync.ts` into the slugs below and are
+`reference`. Existing product pages are synced from the repository's own `docs/` (`VENDETTA_REPO`
+names another checkout) by `docs/scripts/sync.ts` into the slugs below and are
 not edited by hand here. New pages are written in this repo.
 
 | Slug | Source |

@@ -15,6 +15,7 @@ messaging is explicitly configured.
 - `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`, `harness-omp`, `harness-claude` (the Claude Mod, its helper and installer; not yet run by the worker). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport.
+- `website/`: vendetta.sh and docs.vendetta.sh (Astro, Cloudflare Pages), their films and captures; the docs site copies pages from `docs/`; media lives in R2, never git.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
 ## Read before you change an area
@@ -50,6 +51,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `src/secrets/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md`, `docs/dev/forges-pages.md`, and `docs/dev/plugin-ui.md` |
+| `website/`, or a public behaviour or default the sites or `docs/` describe | `website/AGENTS.md` |
 
 ## Behavior every change preserves
 

@@ -1,7 +1,6 @@
 // Copies the product's published pages into this site's slugs (CONTRACT.md, "Docs paths").
 //
-//   bun run sync               regenerate from ${VENDETTA_REPO:-../../vendetta}/docs
-//   bun scripts/sync.ts --if-present   the same, and do nothing when the repo is absent
+//   bun run sync               regenerate from the repository's docs/ (${VENDETTA_REPO:-../..}/docs)
 //   bun scripts/sync.ts --check        write nothing; exit 1 if a page would change
 //
 // Each page gets front matter (the title from its first heading, the description from
@@ -18,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { REPO, REPO_BRANCH } from "../src/consts";
 
 const docs = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repo = resolve(docs, process.env.VENDETTA_REPO ?? "../../vendetta");
+const repo = resolve(docs, process.env.VENDETTA_REPO ?? "../..");
 const source = join(repo, "docs");
 const content = join(docs, "src/content/docs");
 const assets = join(docs, "src/assets/product");
@@ -271,11 +270,7 @@ function render(file: string, parts: { title: string; body: string }, dropped: M
 function main() {
   const check = process.argv.includes("--check");
   if (!existsSync(source)) {
-    if (process.argv.includes("--if-present")) {
-      console.log("sync: no product repository here; keeping the committed pages");
-      return;
-    }
-    console.error(`sync: ${source} not found; set VENDETTA_REPO to the product repository`);
+    console.error(`sync: ${source} not found; set VENDETTA_REPO to the repository root`);
     process.exit(1);
   }
 

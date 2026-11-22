@@ -4,8 +4,6 @@
 export const REPO = "https://github.com/vendetta-sh/vendetta";
 /** Branch that "Edit this page" and links to unpublished files point at. */
 export const REPO_BRANCH = "main";
-/** The repository holding this site, for "Edit this page" on pages written here. */
-export const SITE_REPO = "https://github.com/vendetta-sh/vendetta-site";
 
 export const SITE_URL = "https://vendetta.sh";
 export const DOCS_URL = "https://docs.vendetta.sh";

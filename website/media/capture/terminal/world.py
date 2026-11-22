@@ -18,7 +18,7 @@ SRC = Path(__file__).resolve().parent
 SCRATCH = Path(os.environ.get('CAPTURE_SCRATCH') or Path.home() / '.cache/vendetta-site-capture/terminal')
 RUN = SCRATCH / 'run'
 # The product checkout is only read: tests/owned_worker.py starts and stops the owned worker.
-REPO = Path(os.environ.get('VENDETTA_REPO') or Path.home() / 'projects/vendetta')
+REPO = Path(os.environ.get('VENDETTA_REPO') or Path(__file__).resolve().parents[4])
 sys.path.insert(0, str(REPO / 'tests'))
 sys.dont_write_bytecode = True
 import owned_worker  # noqa: E402

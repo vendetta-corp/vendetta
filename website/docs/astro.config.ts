@@ -4,7 +4,7 @@ import { unified } from "@astrojs/markdown-remark";
 import { createReadStream, existsSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DOCS_URL, MEDIA_DIR, REPO_BRANCH, SITE_REPO } from "./src/consts";
+import { DOCS_URL, MEDIA_DIR, REPO, REPO_BRANCH } from "./src/consts";
 import { sidebar } from "./src/sidebar";
 import { MISSING_MEDIA, remarkVendetta } from "./src/plugins/remark-vendetta";
 
@@ -42,7 +42,7 @@ export default defineConfig({
       lastUpdated: true,
       pagination: true,
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
-      editLink: { baseUrl: `${SITE_REPO}/edit/${REPO_BRANCH}/docs/` },
+      editLink: { baseUrl: `${REPO}/edit/${REPO_BRANCH}/website/docs/` },
       customCss: ["./src/styles/fonts.css", "./src/styles/theme.css", "./src/styles/content.css"],
       sidebar: sidebar(),
       components: {
