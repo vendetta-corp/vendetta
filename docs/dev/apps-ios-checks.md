@@ -29,7 +29,9 @@ project, test helpers outside a test function) runs them all. It needs, on this 
 
 The `scripts/isim-*.sh` scenarios drive the app on its own mock: `--build` builds it as `--isim`
 does and into the same folder (`scripts/isim-build.sh`), and every case starts at once, each its
-own isim process with its own device data.
+own isim process with its own device data. isim's frames and the in-app mock share the main
+thread, so a step that needs the mock's answer waits for the screen (`drive`, `until_has`,
+`until_says` in `scripts/isim-scenario.sh`) rather than a fixed `wait`, which a busy machine outruns.
 
 The script differs from Xcode in two ways: iOS 27's `@State` macro has only a macOS plugin, so it
 compiles against a copy of SwiftUICore without that macro (State the property wrapper), and asset

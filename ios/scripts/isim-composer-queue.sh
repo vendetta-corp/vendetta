@@ -2,7 +2,8 @@
 # The composer's Queue in isim, on the app's own mock (-UITestScenario paired):
 # a running chat with text typed shows Queue beside Send; tapping it queues the
 # text, and Stop and the mic come back; holding Send opens no menu and sends;
-# Simple mode has no Queue. One isim process per case, all at once, each capped at 8 GB.
+# Simple mode has no Queue. One isim process per case, all at once, each capped at 8 GB,
+# driven from here and waiting on the screen.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] ios/scripts/isim-composer-queue.sh [--build]
 # Needs isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md); --build
@@ -12,12 +13,33 @@ set -uo pipefail
 scenario composer "${1:-}"
 
 has() { grep -q "id=$2\b" "$out/$1.txt"; }
+# The queue's sheet lists it after the two the mock starts with.
+listed() { grep -q 'UILabel .* text=after this$' "$1" && grep -q 'text=Then run the full suite on CI$' "$1"; }
+# The held send went: its text shows in the chat.
+sent() { grep -q 'UILabel .* text=held send$' "$1"; }
 
-open="wait 4; openurl vendetta://topic/t-running; wait 4"
+# Each step waits for what it needs on the screen, as isim's frames and the in-app mock
+# share the main thread and take longer the busier the machine is.
+open() { until_says Master; to "openurl vendetta://topic/t-running"; until_has "$1"; }
+queue() {
+  open queue-turn
+  look typed; to "shot $out/typed.png; tapid queue-turn"
+  until_has stop-turn
+  look queued; to "shot $out/queued.png; tapid queue-bar"
+  wait_for listed
+  look sheet
+}
+hold() {
+  open send
+  to "holdid send 1.2"
+  wait_for sent
+  look held; to "shot $out/held.png"
+}
+simple() { open send; look simple; to "shot $out/simple.png"; }
 # Every case at once, each its own isim process with its own device data; then the checks.
-run queue "$open; dump views $out/typed.txt; shot $out/typed.png; tapid queue-turn; wait 5; dump views $out/queued.txt; shot $out/queued.png; wait 10; tapid queue-bar; wait 5; dump views $out/sheet.txt; quit" MUX_DRAFT="after this"
-run hold "$open; holdid send 1.2; wait 2; dump views $out/held.txt; shot $out/held.png; quit" MUX_DRAFT="held send"
-run simple "$open; dump views $out/simple.txt; shot $out/simple.png; quit" MUX_DRAFT="simple" MUX_SIMPLE=1
+drive queue queue MUX_DRAFT="after this"
+drive hold hold MUX_DRAFT="held send"
+drive simple simple MUX_DRAFT="simple" MUX_SIMPLE=1
 cases_done
 
 check has typed queue-turn
@@ -26,15 +48,12 @@ check not has typed stop-turn
 check not has queued queue-turn
 check has queued stop-turn
 check not has queued send
-# The queue's sheet lists it after the two the mock starts with (the mock answers slowly in isim).
-listed() { grep -q 'UILabel .* text=after this$' "$out/sheet.txt" && grep -q 'text=Then run the full suite on CI$' "$out/sheet.txt"; }
-check listed
+check listed "$out/sheet.txt"
 
 # No menu opens: the hold is a press, which sends, and the box empties.
 check has held stop-turn
 check not has held queue-turn
-sent() { grep -q 'UILabel .* text=held send$' "$out/held.txt"; }
-check sent
+check sent "$out/held.txt"
 
 check has simple send
 check not has simple queue-turn
