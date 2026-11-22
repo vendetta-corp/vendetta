@@ -128,9 +128,9 @@ for (const size of [
       await expect(editor.getByRole("toolbar", { name: "Formatting" })).toBeVisible();
       const box = (await field.boundingBox())!;
       expect(box.height).toBeGreaterThan(size.viewport.height * 0.5);
-      // Enter is a new line here.
+      // Shift+Enter is a new line here too; Enter sends, as in the box.
       await field.press("End");
-      await field.press("Enter");
+      await field.press("Shift+Enter");
       await field.pressSequentially("three");
       await expect.poll(() => lines(page)).toBe(3);
       await shot(page, `expanded-${size.name}`);

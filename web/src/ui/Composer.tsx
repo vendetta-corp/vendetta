@@ -838,13 +838,6 @@ export function Composer({
                     return;
                   }
                 }
-                // Full screen, Enter starts a new line as in any big editor, and Ctrl+Enter sends.
-                if (expanded && event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  if (!event.ctrlKey && !event.metaKey) return;
-                  event.preventDefault();
-                  send();
-                  return;
-                }
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
                   if ((event.ctrlKey || event.metaKey) && topic && !simple && !noting) enqueue();

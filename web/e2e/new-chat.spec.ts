@@ -134,8 +134,14 @@ test("opened from a project, it starts there; a manager takes the text as its re
   await screen(page).getByRole("button", { name: /^Model and effort/ }).click();
   await expect(page.getByRole("dialog", { name: "Model and effort" }).getByRole("radiogroup", { name: "Team model" })).toBeVisible();
   await page.getByRole("dialog", { name: "Model and effort" }).getByRole("button", { name: "Done" }).click();
-  await screen(page).getByRole("button", { name: "Start in homelab" }).click();
-  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster" })]);
+  // Shift+Enter is a new line; Enter starts it, as Enter sends in a chat.
+  const request = screen(page).getByRole("textbox", { name: "Request" });
+  await request.press("End");
+  await request.press("Shift+Enter");
+  await request.pressSequentially("today");
+  await expect.poll(launches).toEqual([]);
+  await request.press("Enter");
+  await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster\ntoday" })]);
 });
 
 test("photos and files go with an agent's first message, an admin's project too; a manager's request is text alone", async ({ page }) => {
