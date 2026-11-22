@@ -176,3 +176,18 @@ fn clocks_and_timers_read_as_on_ios() {
         assert_eq!(models::alert_label(sound), case["label"]);
     }
 }
+
+#[test]
+fn a_question_card_previews_what_it_asks() {
+    let card = |review: bool| {
+        Message::from_json(json!({
+            "id": "1", "topic": "t", "from": "agent", "ts": 1, "kind": "text", "format": "question",
+            "text": "Question 1 of 1\nCAPTCHA\nWhat should I type?\n\nChoose one option.",
+            "question": {"review": review, "prompt": "CAPTCHA\nWhat should I type?", "multi": false,
+                "freeform": false, "options": [], "actions": [], "extras": [], "submits_on_pick": false},
+        }))
+        .unwrap()
+    };
+    assert_eq!(card(false).preview(), "CAPTCHA");
+    assert_eq!(card(true).preview(), "Review answers");
+}
