@@ -692,12 +692,12 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
-  const people = usePeopleShown() ? [{ label: "People", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
+  // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
+  const people = usePeopleShown() && simple ? [{ label: "People", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
   const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
     ...nav,
-    ...people,
     ...(personalHub
       ? [
           {
@@ -897,6 +897,7 @@ export function Sidebar() {
                   ]),
               { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
+              ...(phone && !simple && people ? [{ label: "People", icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "people" }) }] : []),
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
             ]}
           />

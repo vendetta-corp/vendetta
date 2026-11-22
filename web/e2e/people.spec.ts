@@ -35,7 +35,11 @@ for (const phone of [false, true]) {
 
     test("People sits in the sidebar; You and Everyone on top, then each person's dot and line", async ({ page }) => {
       await open(page, "#/");
-      if (phone) await page.locator(".dock").getByRole("button", { name: "People" }).click();
+      // A phone's Advanced dock is full: People is in the home's ⋯ menu.
+      if (phone) {
+        await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
+        await page.getByRole("menuitem", { name: "People" }).click();
+      }
       else await page.locator(".sidebar__nav").getByRole("button", { name: "People" }).click();
       await expect(page).toHaveURL(/#\/people$/);
       await expect(rowOf(page, "You")).toContainText("3 projects · 1 shared with Ana");
