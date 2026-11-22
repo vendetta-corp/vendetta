@@ -242,7 +242,7 @@ export function createPeople(d: PeopleDeps) {
         const job = d.startJob("people_add", name, ADD_STEPS, (done) => {
           Object.assign(added, { status: "online", setup: null, address: { state: "live", url } });
           const code = "K2Q-" + name.slice(0, 3).toUpperCase().padEnd(3, "X");
-          done.result = { name, connect: { url, code, qr: `${url}#pair=${code}`, expires_ms: Date.now() + 600_000, invite: `Open ${url} and enter ${code}.` } };
+          done.connect = { url, code, qr: `${url}#pair=${code}`, expires_ms: Date.now() + 600_000, invite: `Open ${url} and enter ${code}.` };
           push();
         }, `Adding ${display}`);
         added.setup = { job: job.id, step: null, state: "running" };

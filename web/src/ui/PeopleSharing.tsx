@@ -3,7 +3,7 @@
 // opening a picker to search and tick (docs/dev/plans/sharing.md).
 import { Check, ChevronRight, GitBranch, KeyRound, Mic, Plug, ScrollText, Search, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
-import { type Item, type Kind, type Overview, type PickerKind, type SourceEntry, type Target, ofKind } from "../kit/people";
+import { type Item,  type Overview, type PickerKind, type SourceEntry, type Target, ofKind } from "../kit/people";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, SectionLabel, SkeletonRows, Switch, cx } from "./common";
 import { finePointer } from "./viewport";
@@ -22,7 +22,7 @@ export const PICKER: Record<PickerKind, { title: string; icon: React.ReactNode; 
   pass: { title: "Passwords", icon: <KeyRound size={16} aria-hidden />, noun: "passwords" },
 };
 
-export function KindIcon({ kind, size = 12 }: { kind: Kind; size?: number }) {
+export function KindIcon({ kind, size = 12 }: { kind: Item["kind"]; size?: number }) {
   if (kind === "claude") return <Sparkles size={size} aria-hidden />;
   if (kind === "git") return <GitBranch size={size} aria-hidden />;
   if (kind === "voice") return <Mic size={size} aria-hidden />;
@@ -42,17 +42,17 @@ export function itemsOf(o: Overview | undefined, target: Target): Item[] | undef
   const project = target.slice(8);
   const slash = project.indexOf("/");
   if (slash < 0) return o.projects[project];
-  return o.people.find((p) => p.name === project.slice(0, slash))?.projectSharing[project.slice(slash + 1)];
+  return o.people.find((p) => p.name === project.slice(0, slash))?.project_sharing[project.slice(slash + 1)];
 }
 
 /** What an item's row says under its title: where it comes from, or why it serves nothing. */
 export function itemNote(item: Item, owner?: string): string {
   if (item.state === "gone") return "You no longer have it";
   if (item.state === "unavailable") return "Not available on your side now";
-  if (item.state === "own") return item.detail;
-  if (item.restart.length) return `Applies when ${item.restart.join(", ")} restart${item.restart.length === 1 ? "s" : ""}`;
+  if (item.state === "own") return item.detail ?? "Theirs of the same name wins";
+  if (item.restart?.length) return `Applies when ${item.restart.join(", ")} restart${item.restart.length === 1 ? "s" : ""}`;
   if (!item.here) return item.sources[0] === "everyone" ? "From Everyone" : `From ${owner ?? "their list"}`;
-  return item.detail;
+  return item.detail ?? "";
 }
 
 export function SharingList({
@@ -163,8 +163,8 @@ export function PickerDialog({ kind, target, who, owner, onClose }: { kind: Pick
     const ticked = here || e.on || !!item;
     const locked = ticked && !here;
     const refused = e.state === "refused" || e.state === "failed" || e.state === "locked";
-    const sub = refused ? (e.reason ?? (e.state === "locked" ? "Locked: unlock it in your password manager" : "Can’t be shared")) : e.state === "own" ? e.detail : e.detail;
-    const from = (item?.sources ?? e.sources)[0];
+    const sub = refused ? (e.reason ?? (e.state === "locked" ? "Locked: unlock it in your password manager" : "Can’t be shared")) : e.detail;
+    const from = (item?.sources ?? e.sources ?? [])[0];
     const pending = busy.has(`set:${target}:${e.what}`);
     return (
       <label key={e.what} className={cx("q-grow picker-row", refused && "is-refused", locked && "is-inherited")}>
@@ -182,7 +182,7 @@ export function PickerDialog({ kind, target, who, owner, onClose }: { kind: Pick
   };
   const list = typeof sources === "object" ? sources : [];
   const q = query.trim().toLowerCase();
-  const matching = kind === "pass" ? list : list.filter((e) => !q || e.title.toLowerCase().includes(q) || e.detail.toLowerCase().includes(q));
+  const matching = kind === "pass" ? list : list.filter((e) => !q || e.title.toLowerCase().includes(q) || (e.detail ?? "").toLowerCase().includes(q));
   const singles = items.filter((i) => i.kind === "item").map((i): SourceEntry => ({ what: i.what, title: i.title, detail: i.detail, state: i.state === "ok" ? "ok" : "failed", on: true, sources: i.sources }));
   const approver = target.startsWith("person:") || (target.startsWith("project:") && target.includes("/")) ? (owner ?? who) : undefined;
   const foot =

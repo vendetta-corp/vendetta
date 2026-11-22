@@ -219,7 +219,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   // As asked while the list catches up: Stop right after Start, Start right after Stop.
   const running = expecting ? expecting.state === "running" : p?.state === "running";
   // A recorded project with no machine is being made while its create runs; else it was never finished.
-  const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.instance ?? "") === (instance ?? "")));
+  const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.person ?? "") === (instance ?? "")));
   const absent = p?.state === "absent";
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
@@ -485,7 +485,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   useEffect(() => {
     if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
-  const others = admin ? (overviewPeople ?? []).filter((p) => p.status !== "setting_up" && p.status !== "removing").map((p) => ({ name: p.name, display: p.display })) : [];
+  const others = admin ? (overviewPeople ?? []).filter((p) => p.status !== "setting_up" && p.status !== "removing").map((p) => ({ name: p.name, display_name: p.display_name })) : [];
   const me = people.find((p) => p.me);
   const cloneAs = name.trim() || cloneName(url);
   const typed = from === "new" ? name.trim() : from === "clone" ? cloneAs : folderName(path);
@@ -544,7 +544,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
         <>
           <p className="small muted">
             <span className="mono">{job.target || target}</span>
-            {job.instance && instance ? ` for ${others.find((o) => o.name === instance)?.display ?? instance}` : ""}
+            {job.person && instance ? ` for ${others.find((o) => o.name === instance)?.display_name ?? instance}` : ""}
           </p>
           <JobProgress job={job} onRetry={() => void create()} retrying={busy} />
         </>
@@ -563,7 +563,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 <option value="">{me ? `${me.display_name} (you)` : "Yours"}</option>
                 {others.map((o) => (
                   <option key={o.name} value={o.name}>
-                    {o.display}
+                    {o.display_name}
                   </option>
                 ))}
               </select>

@@ -43,9 +43,9 @@ function ConnectCard({ display, connect, busy, onNewCode }: { display: string; c
           Copy invite
         </Button>
       </div>
-      {connect?.fallbackUrl && (
+      {connect?.fallback_url && (
         <p className="q-caption">
-          Until the address is live, {display} can use <span className="mono">{connect.fallbackUrl}</span>
+          Until the address is live, {display} can use <span className="mono">{connect.fallback_url}</span>
         </p>
       )}
       <p className="q-caption">Their device needs your tailnet: invite {display} in Tailscale first.</p>
@@ -65,7 +65,7 @@ export function ConnectDialog({ person, onClose }: { person: Person; onClose: ()
   }, []);
   return (
     <Dialog title="Connect a device" onClose={onClose} className="connect-dialog">
-      <ConnectCard display={person.display} connect={connect} busy={busy} onNewCode={() => void make()} />
+      <ConnectCard display={person.display_name} connect={connect} busy={busy} onNewCode={() => void make()} />
     </Dialog>
   );
 }
@@ -73,7 +73,7 @@ export function ConnectDialog({ person, onClose }: { person: Person; onClose: ()
 export function FixDialog({ person, onClose }: { person: Person; onClose: () => void }) {
   const fix = person.fix;
   return (
-    <Dialog title={fix?.title ?? `Fix ${person.display}’s address`} onClose={onClose} className="fix-dialog">
+    <Dialog title={fix?.title ?? `Fix ${person.display_name}’s address`} onClose={onClose} className="fix-dialog">
       <p className="q-caption mono">{person.address.url}</p>
       <div className="q-group">
         {(fix?.steps ?? []).map((s, i) => (
@@ -125,7 +125,7 @@ export function AddPersonFlow({ onClose }: { onClose: () => void }) {
   const name = personName(display);
   const overview = useApp((s) => s.overview);
   const busy = useApp((s) => s.sharingBusy.has("add") || s.sharingBusy.has(`connect:${name}`));
-  const taken = !!name && ((overview?.people ?? []).some((p) => p.name === name || p.display.toLowerCase() === display.toLowerCase()) || name === overview?.me.name);
+  const taken = !!name && ((overview?.people ?? []).some((p) => p.name === name || p.display_name.toLowerCase() === display.toLowerCase()) || name === overview?.me.name);
   const ok = validPersonName(name) && validDisplayName(display) && !taken;
   const start = async () => {
     const outcome = await store.sharing("people", "add", { name, display_name: display }, "add", undefined, 60);
@@ -138,7 +138,7 @@ export function AddPersonFlow({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (job?.state !== "done" || connect) return;
     // Done carries the first card once their Vendetta linked; else a new code is a tap away.
-    if (job.pairing) setConnect({ url: job.pairing.web_url, code: job.pairing.code, qr: job.pairing.qr || job.pairing.web_url, expiresMs: job.pairing.expires_ms, invite: `Open ${job.pairing.web_url} and enter ${job.pairing.code}.` });
+    if (job.connect) setConnect(job.connect);
     else void newCode();
   }, [job?.state]);
   const ready = job?.state === "done";
@@ -214,7 +214,7 @@ export function AddPersonFlow({ onClose }: { onClose: () => void }) {
 export function ShareProjectDialog({ overview, project, person, onClose }: { overview: Overview; project?: string; person?: string; onClose: () => void }) {
   const busy = useApp((s) => s.sharingBusy);
   const [moving, setMoving] = useState<{ name: string; folder?: string }>();
-  const name = (n: string) => overview.people.find((p) => p.name === n)?.display ?? n;
+  const name = (n: string) => overview.people.find((p) => p.name === n)?.display_name ?? n;
   const share = async (proj: string, to: string) => {
     const outcome = await store.changeShare("share", { project: proj, person: to }, `Shared ${proj} with ${name(to)}`);
     if (outcome.kind === "done") onClose();
@@ -241,7 +241,7 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
         </Dialog>
       );
     }
-    const choices = people.filter((p) => !mine?.sharedWith.some((s) => s.person === p.name));
+    const choices = people.filter((p) => !mine?.shared_with.some((s) => s.person === p.name));
     return (
       <Dialog
         title={`Share ${project}`}
@@ -268,7 +268,7 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
             <button key={p.name} type="button" className="q-grow" disabled={busy.has(`share:share:${project}`)} onClick={() => void share(project, p.name)}>
               <PersonMark person={p} />
               <span className="q-grow__main">
-                <span className="q-grow__title">{p.display}</span>
+                <span className="q-grow__title">{p.display_name}</span>
                 {p.status !== "online" && <span className="q-grow__sub">Offline: it shows for them once they’re back</span>}
               </span>
               <Plus size={15} className="q-grow__chev" aria-hidden />
@@ -279,7 +279,7 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
     );
   }
   const to = person!;
-  const containers = overview.me.projects.filter((p) => p.container && !p.sharedWith.some((s) => s.person === to));
+  const containers = overview.me.projects.filter((p) => p.container && !p.shared_with.some((s) => s.person === to));
   const host = overview.me.projects.filter((p) => !p.container);
   return (
     <Dialog title={`Share a project with ${name(to)}`} onClose={onClose} className="share-pick">
@@ -292,7 +292,7 @@ export function ShareProjectDialog({ overview, project, person, onClose }: { ove
             </span>
             <span className="q-grow__main">
               <span className="q-grow__title">{p.name}</span>
-              <span className="q-grow__sub">{p.sharedWith.length ? `Shared with ${p.sharedWith.map((s) => s.display).join(", ")}` : "Only you"}</span>
+              <span className="q-grow__sub">{p.shared_with.length ? `Shared with ${p.shared_with.map((s) => s.display_name).join(", ")}` : "Only you"}</span>
             </span>
             <Plus size={15} className="q-grow__chev" aria-hidden />
           </button>

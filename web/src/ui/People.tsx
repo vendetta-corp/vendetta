@@ -52,7 +52,7 @@ export function PeopleScreen({ view }: { view: PeopleView }) {
     <main className={cx("screen screen--people", narrow && open && "is-detail")} aria-label="People">
       {narrow && open ? (
         <header className="screen__head">
-          <h1>{"project" in view ? view.project : view.person === ME ? "You" : view.person === EVERYONE ? "Everyone" : (overview?.people.find((p) => p.name === view.person)?.display ?? overview?.admin?.display ?? view.person)}</h1>
+          <h1>{"project" in view ? view.project : view.person === ME ? "You" : view.person === EVERYONE ? "Everyone" : (overview?.people.find((p) => p.name === view.person)?.display_name ?? overview?.admin?.display_name ?? view.person)}</h1>
         </header>
       ) : (
         <header className="screen__head">
@@ -119,9 +119,9 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
       )}
       {overview.admin && (
         <ListRow
-          mark={<span className="people-mark is-person">{overview.admin.display.slice(0, 1).toUpperCase()}</span>}
-          title={overview.admin.display}
-          sub={`What ${overview.admin.display} gives you`}
+          mark={<span className="people-mark is-person">{overview.admin.display_name.slice(0, 1).toUpperCase()}</span>}
+          title={overview.admin.display_name}
+          sub={`What ${overview.admin.display_name} gives you`}
           current={selected === overview.admin.name}
           onClick={() => go({ person: overview.admin!.name })}
         />
@@ -130,7 +130,7 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
         <JobRow key={job.id} job={job} />
       ))}
       {overview.people.map((p) => (
-        <ListRow key={p.name} mark={<PersonMark person={p} />} title={p.display} sub={<PersonLine person={p} />} current={selected === p.name} onClick={() => go({ person: p.name })} />
+        <ListRow key={p.name} mark={<PersonMark person={p} />} title={p.display_name} sub={<PersonLine person={p} />} current={selected === p.name} onClick={() => go({ person: p.name })} />
       ))}
       {overview.me.admin && overview.people.length === 0 && !jobs.length && (
         <div className="people-list__empty">
@@ -186,7 +186,7 @@ function statusWords(p: Person): string {
 export function PersonMark({ person, large }: { person: Person; large?: boolean }) {
   return (
     <span className={cx("people-mark is-person", large && "is-large")} aria-hidden>
-      {person.display.slice(0, 1).toUpperCase()}
+      {person.display_name.slice(0, 1).toUpperCase()}
       <i className={cx("people-dot", `is-${toneOf(person)}`)} />
     </span>
   );
@@ -255,7 +255,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
   const setMaster = (on: boolean) => {
     const run = () => void store.sharing("people", "master", { name: person.name, on }, `master:${person.name}`, undefined, 60);
     if (on) return run();
-    setConfirm({ title: `Turn off ${person.display}’s own Master?`, message: person.masterOffConfirm, confirm: "Turn off", danger: true, onConfirm: run });
+    setConfirm({ title: `Turn off ${person.display_name}’s own Master?`, message: person.master_off_confirm, confirm: "Turn off", danger: true, onConfirm: run });
   };
   const remove = async () => {
     const plan = await store.removalPlan("people", { name: person.name }, `remove:${person.name}`);
@@ -263,11 +263,11 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
   };
   const at = setupJob?.step ? setupJob.steps.indexOf(setupJob.step) + 1 : 0;
   return (
-    <article className="person-screen" aria-label={person.display}>
+    <article className="person-screen" aria-label={person.display_name}>
       <header className="person-head">
         <PersonMark person={person} large />
         <div className="person-head__text">
-          <h2>{person.display}</h2>
+          <h2>{person.display_name}</h2>
           <span className="person-head__status">
             <i className={cx("people-dot is-inline", `is-${tone}`)} aria-hidden />
             {statusWords(person)}
@@ -296,7 +296,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
           <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => copyText(person.address.url, "Address")}>
             Copy
           </Button>
-          <Button size="sm" variant="primary" icon={<QrIcon size={14} />} disabled={person.status !== "online"} title={person.status !== "online" ? `${person.display}’s Vendetta is offline` : undefined} onClick={() => setConnect(true)}>
+          <Button size="sm" variant="primary" icon={<QrIcon size={14} />} disabled={person.status !== "online"} title={person.status !== "online" ? `${person.display_name}’s Vendetta is offline` : undefined} onClick={() => setConnect(true)}>
             Connect a device
           </Button>
         </div>
@@ -317,25 +317,25 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
           <div className="q-group">
             {person.projects.length === 0 && (!admin || settingUp) && <p className="q-group__empty">No projects yet.</p>}
             {person.projects.map((p) => (
-              <ProjectRow key={`${p.mine}/${p.name}`} person={person} project={p} admin={admin} />
+              <ProjectRow key={`${p.owner === "me"}/${p.name}`} person={person} project={p} admin={admin} />
             ))}
             {admin && !settingUp && (
               <button type="button" className="q-grow is-add" onClick={() => setShare(true)}>
-                <Plus size={15} aria-hidden /> Share a project with {person.display}
+                <Plus size={15} aria-hidden /> Share a project with {person.display_name}
               </button>
             )}
           </div>
           </div>
           {admin && (
             <div className="person-settings">
-              <SectionLabel title={person.display} />
+              <SectionLabel title={person.display_name} />
               <div className="q-group">
                 <div className="q-grow">
                   <span className="q-grow__main">
                     <span className="q-grow__title">Their own Master</span>
                     <span className="q-grow__sub">An agent of theirs for their own work</span>
                   </span>
-                  <Switch checked={person.master} label="Their own Master" disabled={busy.has(`master:${person.name}`) || masterJob || settingUp} onChange={setMaster} />
+                  <Switch checked={!!person.master} label="Their own Master" disabled={busy.has(`master:${person.name}`) || masterJob || settingUp} onChange={setMaster} />
                 </div>
                 <button type="button" className="q-grow" onClick={() => setRename(true)}>
                   <span className="q-grow__main">
@@ -344,7 +344,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
                   <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                 </button>
                 <button type="button" className="q-grow is-danger" disabled={busy.has(`remove:${person.name}`) || person.status === "removing"} onClick={() => void remove()}>
-                  Remove {person.display}
+                  Remove {person.display_name}
                 </button>
               </div>
             </div>
@@ -352,26 +352,26 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
         </div>
         {admin && (
           <div className="person-cols__col person-sharing">
-            <SharingList target={personTarget(person.name)} items={person.sharing} who={person.display} caption={`For every project ${person.display} makes, and ${person.display}’s Master.`} basics={["claude", "git", "voice"]} editable />
+            <SharingList target={personTarget(person.name)} items={person.sharing} who={person.display_name} caption={`For every project ${person.display_name} makes, and ${person.display_name}’s Master.`} basics={["claude", "git", "voice"]} editable />
           </div>
         )}
       </div>
       {connect && <ConnectDialog person={person} onClose={() => setConnect(false)} />}
       {fix && <FixDialog person={person} onClose={() => setFix(false)} />}
       {share && <ShareProjectDialog overview={overview} person={person.name} onClose={() => setShare(false)} />}
-      {rename && <RenameDialog name={person.name} display={person.display} onClose={() => setRename(false)} />}
-      {removing && <RemoveDialog name={person.name} display={person.display} plan={removing} onClose={() => setRemoving(undefined)} />}
+      {rename && <RenameDialog name={person.name} display={person.display_name} onClose={() => setRename(false)} />}
+      {removing && <RemoveDialog name={person.name} display={person.display_name} plan={removing} onClose={() => setRemoving(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </article>
   );
 }
 
 function ProjectRow({ person, project, admin }: { person: Person; project: Person["projects"][number]; admin: boolean }) {
-  const sub = project.mine ? `Yours · ${person.display} can open it` : project.sharedWithMe ? `${person.display}’s · shared with you` : `${person.display}’s`;
-  const open = admin || project.mine;
+  const sub = project.owner === "me" ? `Yours · ${person.display_name} can open it` : project.shared_with_me ? `${person.display_name}’s · shared with you` : `${person.display_name}’s`;
+  const open = admin || project.owner === "me";
   const Tag = open ? "button" : "div";
   return (
-    <Tag type={open ? "button" : undefined} className="q-grow" onClick={open ? () => go(project.mine ? { project: project.name } : { project: project.name, owner: person.name }) : undefined}>
+    <Tag type={open ? "button" : undefined} className="q-grow" onClick={open ? () => go(project.owner === "me" ? { project: project.name } : { project: project.name, owner: person.name }) : undefined}>
       <span className="q-grow__icon">
         <FolderGit2 size={16} aria-hidden />
       </span>
@@ -379,7 +379,7 @@ function ProjectRow({ person, project, admin }: { person: Person; project: Perso
         <span className="q-grow__title">{project.name}</span>
         <span className="q-grow__sub">{sub}</span>
       </span>
-      {(project.mine || project.sharedWithMe) && <span className="q-chip">{project.mine ? "Shared" : "With you"}</span>}
+      {(project.owner === "me" || project.shared_with_me) && <span className="q-chip">{project.owner === "me" ? "Shared" : "With you"}</span>}
       {open && <ChevronRight size={15} className="q-grow__chev" aria-hidden />}
     </Tag>
   );
@@ -387,10 +387,10 @@ function ProjectRow({ person, project, admin }: { person: Person; project: Perso
 
 function YouScreen({ overview }: { overview: Overview }) {
   const [share, setShare] = useState<string>();
-  const received = overview.people.flatMap((p) => p.projects.filter((q) => !q.mine && q.sharedWithMe).map((q) => ({ ...q, owner: p })));
+  const received = overview.people.flatMap((p) => p.projects.filter((q) => q.owner !== "me" && q.shared_with_me).map((q) => ({ ...q, owner: p })));
   return (
     <article className="person-screen" aria-label="You">
-      <Head mark={<span className="people-mark is-large"><UserRound size={22} aria-hidden /></span>} title={overview.me.display} status={<span className="muted">{overview.me.line}</span>} />
+      <Head mark={<span className="people-mark is-large"><UserRound size={22} aria-hidden /></span>} title={overview.me.display_name} status={<span className="muted">{overview.me.line}</span>} />
       <div className="person-cols is-single">
         <div className="person-cols__col">
           <SectionLabel title="Your projects" />
@@ -404,7 +404,7 @@ function YouScreen({ overview }: { overview: Overview }) {
                   </span>
                   <span className="q-grow__main">
                     <span className="q-grow__title">{p.name}</span>
-                    <span className="q-grow__sub">{p.sharedWith.length ? `Shared with ${p.sharedWith.map((s) => s.display).join(", ")}` : "Only you"}</span>
+                    <span className="q-grow__sub">{p.shared_with.length ? `Shared with ${p.shared_with.map((s) => s.display_name).join(", ")}` : "Only you"}</span>
                   </span>
                   <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                 </button>
@@ -433,7 +433,7 @@ function YouScreen({ overview }: { overview: Overview }) {
                     </span>
                     <span className="q-grow__main">
                       <span className="q-grow__title">{p.name}</span>
-                      <span className="q-grow__sub">{p.owner.display}’s</span>
+                      <span className="q-grow__sub">{p.owner.display_name}’s</span>
                     </span>
                     <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                   </button>
@@ -466,13 +466,13 @@ function EveryoneScreen({ overview }: { overview: Overview }) {
 function AdminScreen({ overview }: { overview: Overview }) {
   const admin = overview.admin!;
   return (
-    <article className="person-screen" aria-label={admin.display}>
-      <Head mark={<span className="people-mark is-person is-large">{admin.display.slice(0, 1).toUpperCase()}</span>} title={admin.display} status={<span className="muted">What {admin.display} gives you</span>} />
+    <article className="person-screen" aria-label={admin.display_name}>
+      <Head mark={<span className="people-mark is-person is-large">{admin.display_name.slice(0, 1).toUpperCase()}</span>} title={admin.display_name} status={<span className="muted">What {admin.display_name} gives you</span>} />
       <div className="person-cols is-single">
         <div className="person-cols__col">
           <SectionLabel title="For all your projects" />
           <Chips items={admin.sharing} />
-          {Object.entries(admin.projectSharing).map(([project, items]) => (
+          {Object.entries(admin.project_sharing).map(([project, items]) => (
             <div key={project}>
               <SectionLabel title={project} />
               <Chips items={items} />
@@ -526,17 +526,17 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
         <div className="person-cols__col">
           <SectionLabel title="Shared with" />
           <div className="q-group">
-            {mine.sharedWith.map((s) => {
+            {mine.shared_with.map((s) => {
               const person = overview.people.find((p) => p.name === s.person);
               return (
                 <div key={s.person} className="q-grow">
                   {person ? <PersonMark person={person} /> : <UserRound size={16} aria-hidden />}
                   <span className="q-grow__main">
                     <button type="button" className="q-grow__title is-link" onClick={() => go({ person: s.person })}>
-                      {s.display}
+                      {s.display_name}
                     </button>
                   </span>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirm(unshareConfirmation({ id: s.share, project, person: s.person, name: s.display, created_ms: 0 }))}>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirm(unshareConfirmation({ id: s.share, project, person: s.person, name: s.display_name, created_ms: 0 }))}>
                     Stop sharing
                   </Button>
                 </div>
@@ -547,7 +547,7 @@ function MyProjectScreen({ overview, project }: { overview: Overview; project: s
                 <Plus size={15} aria-hidden /> {mine.container ? "Share with someone" : "Move into a container to share it"}
               </button>
             )}
-            {!admin && mine.sharedWith.length === 0 && <p className="q-group__empty">Only you.</p>}
+            {!admin && mine.shared_with.length === 0 && <p className="q-group__empty">Only you.</p>}
           </div>
           {mine.container && items && (
             <SharingList target={projectTarget(project)} items={items} who={project} caption={`For agents in ${project}, whoever starts them. Claude and Git are your own login.`} basics={[]} editable={admin} />
@@ -566,10 +566,10 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
   const [confirm, setConfirm] = useState<Confirmation>();
   const [adding, setAdding] = useState(false);
   const [picker, setPicker] = useState<PickerKind>();
-  const entry = owner.projects.find((p) => !p.mine && p.name === project);
-  const items = useMemo(() => owner.projectSharing[project] ?? [], [owner, project]);
-  const group = useApp((s) => Object.values(s.state.groups).find((g) => g.name === project && g.sharedBy === owner.display));
-  if (!entry) return <Empty title="Not found">{owner.display} has no project called {project}.</Empty>;
+  const entry = owner.projects.find((p) => p.owner !== "me" && p.name === project);
+  const items = useMemo(() => owner.project_sharing[project] ?? [], [owner, project]);
+  const group = useApp((s) => Object.values(s.state.groups).find((g) => g.name === project && g.sharedBy === owner.display_name));
+  if (!entry) return <Empty title="Not found">{owner.display_name} has no project called {project}.</Empty>;
   const admin = overview.me.admin;
   const from = items.filter((i) => !i.here);
   const extra = items.filter((i) => i.here);
@@ -584,21 +584,21 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
         title={project}
         status={
           <span className="muted">
-            {owner.display}’s{entry.sharedWithMe ? " · shared with you" : ""} · <Container size={12} aria-hidden /> container
+            {owner.display_name}’s{entry.shared_with_me ? " · shared with you" : ""} · <Container size={12} aria-hidden /> container
           </span>
         }
       />
       <div className="person-cols is-single">
         <div className="person-cols__col">
-          <SectionLabel title={`From ${owner.display}`} />
-          <p className="q-caption">Everything {owner.display} has applies here.</p>
-          <Chips items={from} owner={owner.display} />
+          <SectionLabel title={`From ${owner.display_name}`} />
+          <p className="q-caption">Everything {owner.display_name} has applies here.</p>
+          <Chips items={from} owner={owner.display_name} />
           {admin && (
             <>
               <SectionLabel title={`Extra for ${project}`} />
               <div className="q-group">
                 {basics.map((k) => (
-                  <BasicRow key={k} kind={k} target={target} items={items} owner={owner.display} />
+                  <BasicRow key={k} kind={k} target={target} items={items} owner={owner.display_name} />
                 ))}
                 {pickers.map((k) => (
                   <PickerRow key={k} kind={k} items={extra} onOpen={() => setPicker(k)} />
@@ -611,7 +611,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
               </div>
             </>
           )}
-          {entry.sharedWithMe && entry.share && (
+          {entry.shared_with_me && entry.share && (
             <>
               <SectionLabel title="" />
               <div className="q-group">
@@ -623,7 +623,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
                     <ChevronRight size={15} className="q-grow__chev" aria-hidden />
                   </a>
                 )}
-                <button type="button" className="q-grow is-danger" onClick={() => setConfirm(leaveConfirmation({ id: entry.share!, project, by: owner.display }, (id) => store.changeShare("leave", { id }, `Left ${owner.display}’s ${project}`).then(() => undefined)))}>
+                <button type="button" className="q-grow is-danger" onClick={() => setConfirm(leaveConfirmation({ id: entry.share!, project, by: owner.display_name }, (id) => store.changeShare("leave", { id }, `Left ${owner.display_name}’s ${project}`).then(() => undefined)))}>
                   Leave {project}
                 </button>
               </div>
@@ -650,7 +650,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
                   <span className="q-grow__icon">{basic ? BASIC[k].icon : PICKER[k as PickerKind].icon}</span>
                   <span className="q-grow__main">
                     <span className="q-grow__title">{basic ? BASIC[k].label : PICKER[k as PickerKind].title}</span>
-                    {basic && <span className="q-grow__sub">For agents in {project}, even without {owner.display}’s</span>}
+                    {basic && <span className="q-grow__sub">For agents in {project}, even without {owner.display_name}’s</span>}
                   </span>
                   {basic ? <Plus size={15} className="q-grow__chev" aria-hidden /> : <ChevronRight size={15} className="q-grow__chev" aria-hidden />}
                 </button>
@@ -659,7 +659,7 @@ function TheirProjectScreen({ overview, owner, project }: { overview: Overview; 
           </div>
         </Dialog>
       )}
-      {picker && <PickerDialog kind={picker} target={target} who={project} owner={owner.display} onClose={() => setPicker(undefined)} />}
+      {picker && <PickerDialog kind={picker} target={target} who={project} owner={owner.display_name} onClose={() => setPicker(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
     </article>
   );
