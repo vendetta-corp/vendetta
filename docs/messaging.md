@@ -63,7 +63,9 @@ A profile is fixed for the conversation's lifetime. It selects launch options an
 is not a sandbox.
 
 **Topic titles** start with the agent's state: `◌` starting, `▶` running, `✓` ready,
-`?` question, `⚠` approval, `○` unknown for over 10 seconds, `■` exited while running. Exited topics stay
+`▷` team working (a manager done with its turn while its team still works; it takes
+messages as a ready one does), `?` question, `⚠` approval, `○` unknown for over 10
+seconds, `■` exited while running. Exited topics stay
 and keep their last title, without a notice. A new message in one restores that
 exact conversation.
 
@@ -90,7 +92,8 @@ Discord layout and behavior:
 - Each project gets a private category copied from yours, and each conversation a
   channel inside it. Channel names don't change after creation.
 - Each channel has a pinned status card with **Open**, **Latest reply**,
-  **Refresh**, and **Stop** (interrupt only).
+  **Refresh**, and **Stop** (interrupt only). A manager whose team still works
+  shows **Team working**, listed with the running ones.
 - `#control` has a pinned dashboard with filtered, paged views of all
   conversations, and text there goes to the Master.
 - After downtime, missed messages are recovered from channel history, in order.

@@ -182,6 +182,14 @@ Bun.serve({
       resetLink();
       return new Response("empty");
     }
+    if (url.pathname === "/group") {
+      // A project the server still lists whose chats are all gone, as auto-delete leaves one.
+      const name = url.searchParams.get("name") ?? "";
+      const group = { id: `g-${name}`, name };
+      groups.push(group);
+      emit({ type: "group", group });
+      return Response.json(group);
+    }
     if (url.pathname === "/master-history") {
       setMasterInHistory(true);
       return new Response("listed");

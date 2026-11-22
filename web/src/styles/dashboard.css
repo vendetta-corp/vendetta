@@ -713,3 +713,57 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The level switch leads the filters. */
+.dash-toggle {
+  flex: none;
+  margin-right: 4px;
+}
+
+/* A manager's team as a tree beneath its card: a disclosure, then its members indented on a rule. */
+.dash-team {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 4px;
+}
+.dash-team__toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  margin-left: 6px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: var(--radius-tag);
+  background: none;
+  color: var(--q-muted);
+  font: inherit;
+  font-size: var(--q-chip);
+  font-weight: 500;
+  cursor: pointer;
+}
+.dash-team__toggle:hover {
+  background: var(--color-hover);
+  color: var(--q-ink-2);
+}
+.dash-team__toggle:focus-visible {
+  outline: 2px solid var(--color-focus, var(--color-accent));
+  outline-offset: 1px;
+}
+.dash-team__chevron {
+  transform: rotate(-90deg);
+  transition: transform var(--q-dur) var(--q-ease);
+}
+.dash-team.is-open > .dash-team__toggle .dash-team__chevron {
+  transform: none;
+}
+.dash-team__members {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: var(--rule-hair) solid var(--q-rule-2);
+}

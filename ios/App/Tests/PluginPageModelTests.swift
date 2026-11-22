@@ -69,7 +69,10 @@ extension AppModelTests {
         XCTAssertEqual(lane(of: "conv-t-x1", model), "needs", "a permission dialog")
         XCTAssertEqual(lane(of: "conv-t-running", model), "working")
         for key in ["conv-t-x2", "conv-t-x3", "conv-t-x4", "conv-t-x5"] { XCTAssertEqual(lane(of: key, model), "working", key) }
-        XCTAssertEqual(lane(of: "conv-t-lead", model), "ready")
+        // Idle while Fix flaky tests, its member, runs: Team working, in Working.
+        XCTAssertEqual(lane(of: "conv-t-lead", model), "working")
+        XCTAssertEqual(model.listing.topics["t-lead"]?.state, .teamWorking)
+        XCTAssertEqual(lane(of: "conv-t-coach", model), "ready")
         XCTAssertEqual(lane(of: "conv-docs", model), "ended")
         let page = try page(model)
         XCTAssertEqual(page.nodes["lanes"]?["open"], "lane:needs")
@@ -87,6 +90,12 @@ extension AppModelTests {
         XCTAssertEqual(atlas.counts["lane:needs"], cards.filter { lane(of: String($0.dropFirst(6)), model) == "needs" }.count)
         let search = page.visible(UiFilter(query: "scheduler"))
         XCTAssertEqual(page.agents.keys.filter { !search.hidden.contains($0) }, ["agent:conv-t-running"])
+        // Top level: members leave the lanes for their managers' trees.
+        let top = page.visible(UiFilter(facets: ["level": ["top"]]))
+        XCTAssertTrue(top.hidden.contains("agent:conv-t-running"))
+        XCTAssertFalse(top.hidden.contains("team:conv-t-lead:conv-t-running"))
+        XCTAssertEqual(top.trees["agent:conv-t-lead"]?.shown, true)
+        XCTAssertEqual(top.trees["agent:conv-t-lead"]?.working, 1)
     }
 
     func testTeamBadgesComeFromTheChatsAndShowTeamNarrowsToTheWholeTeam() async throws {

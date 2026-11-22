@@ -252,6 +252,7 @@ mod tests {
             conversation_key: String::new(),
             manager: false,
             managers: Vec::new(),
+            team_working: false,
             machine: None,
             shared: None,
             shares: Vec::new(),
