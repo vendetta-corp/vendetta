@@ -87,7 +87,10 @@ Events (`type`):
 - `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
-  `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
+  `question`, `approval`, `starting`, `team_working`, `unknown`, or `exited`; `team_working` is
+  an idle manager with an agent beneath it at any depth still working (`list_agents`'
+  `team_working`): shown as "Team working", and treated as `idle` wherever an app waits for
+  a turn to end or decides what may be sent; `starting` is an
   agent whose provider has reported nothing since its process started, a few
   minutes at most, as while a long conversation resumes. History entries and
   overview agents use the same states. `avatar`, the chat's picture, holds
