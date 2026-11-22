@@ -321,27 +321,16 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
 /// Claude sessions that predate what is shared with them now. Each reloads
 /// once idle; nothing working, asking, or awaiting approval is interrupted.
 fn reload(person: &str) -> Result<Value> {
-    // The plugin delivers at its next pass; the reload must find it there.
+    // The plugin delivers at its next pass; the reload usually finds it there,
+    // and a machine that finds nothing yet takes a delivery that comes soon after.
     std::thread::sleep(Duration::from_millis(1500));
     if person == crate::claude_proxy::shared_tools::MACHINES {
-        let links = crate::people::machines::link::links().context("No machines")?;
+        crate::people::machines::link::links().context("No machines")?;
         let from = crate::people::peers::peers().map(|peers| peers.directory().me.display_name);
-        let mut sessions = Vec::new();
-        for link in links.all() {
-            let name = link.machine.name.clone();
-            match link.call(
-                "shared_reload",
-                json!({"force": true, "from": from}),
-                Duration::from_secs(20),
-            ) {
-                Ok(mut said) => {
-                    crate::people::machines::route::wrap(&name, &mut said);
-                    sessions.extend(said["sessions"].as_array().cloned().unwrap_or_default());
-                }
-                Err(error) => eprintln!("Reloading {name}'s sessions: {error:#}"),
-            }
-        }
-        return Ok(json!({"name": person, "sessions": sessions}));
+        // As a person's host asks theirs: the host then follows each machine's notes.
+        let mut said = crate::claude_proxy::shared_reload::request(from.as_deref())?;
+        said["name"] = json!(person);
+        return Ok(said);
     }
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
@@ -353,7 +342,7 @@ fn reload(person: &str) -> Result<Value> {
         json!({"from": from}),
         Duration::from_secs(30),
     )?;
-    Ok(json!({"name": person, "sessions": said["sessions"]}))
+    Ok(json!({"name": person, "sessions": said["sessions"], "unreachable": said["unreachable"]}))
 }
 
 fn instances() -> Result<Value> {

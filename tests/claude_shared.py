@@ -16,7 +16,8 @@ Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
 as a machine's do, and a synthetic loopback model. The admin's reload reaches a
 machine from her worker over its machine link, as `shared_reload`; with no
 container to link, the test calls the machine worker's `shared_reload` with
-what her worker sends. A Claude session of the admin's own, on the host,
+what her worker sends, as soon as the server is delivered, before the
+machine's own pass may have seen it. A Claude session of the admin's own, on the host,
 stands for someone the share is not for.
 
 Checks: ana's session lists the shared skill and calls nothing it was not
@@ -50,7 +51,8 @@ from shared_tools import (BINARY, PROXY, STAND_IN, admin_env, machine_target, pr
                           skill, wait)
 
 KEY = 'sk-ant-api03-' + 'x' * 80
-# The machine worker's shared-reload pass, shortened.
+# The machine worker's shared-reload pass, at its real 2 s: a reload asked
+# right after a delivery comes before the pass has seen it, as a host's does.
 TICK = .25
 HOLD = 'SYNTHETIC HOLD THIS TURN'
 requests = []
@@ -367,11 +369,6 @@ def main():
         three = wait(lambda: next((a for a in agents(inner) if a['pid'] not in (pid_one, pid_two)), None),
                      'ana\'s session with no Mod is not listed', timeout=60)
         pid_three = three['pid']
-        # A process's start reads to the second (the boot time's), so the server comes clearly later.
-        time.sleep(2)
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
-        wait(lambda: (ana_plugin / '.mcp.json').exists() and 'stand' in (ana_plugin / '.mcp.json').read_text(),
-             'the server never reached ana\'s plugin')
         receipt = inner.call('send_message', {'id': ready(inner, pid_two)['id'], 'text': HOLD})
         assert receipt.get('submitted') is True, receipt
         wait(lambda: any(HOLD in text_of(r) and r.get('tools') for r in requests),
@@ -380,10 +377,19 @@ def main():
              lambda: f'the held session does not read running: {agents(inner)}\n'
                      f'{tmux_of("shop", "capture-pane", "-p", "-t", "two")}')
         notes_before = len(inner.call('agent_notes')['notes'])
-        # What her worker sends each of her machines for the admin's reload.
-        # Once the machine's worker has seen the new server, both sessions predate it.
-        wait(lambda: inner.call('shared_reload_status', {'after': 0})['stale'] == 3,
-             'the machine\'s worker never saw all three sessions predate the server')
+        # A process's start reads to the second (the boot time's), so the server comes clearly later.
+        time.sleep(2)
+        state_json = shop / 'shared/state.json'
+        mcp_before = json.loads(state_json.read_text())['mcp']
+        georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
+        # state.json is written last: the delivery is whole once its digest moves.
+        deadline = time.monotonic() + 30
+        while json.loads(state_json.read_text())['mcp'] == mcp_before:
+            assert time.monotonic() < deadline, 'the server never reached ana\'s plugin'
+            time.sleep(.02)
+        assert 'stand' in (ana_plugin / '.mcp.json').read_text()
+        # What her worker sends each of her machines for the admin's reload, as
+        # soon as the server is there: the machine's pass may not have seen it yet.
         reloaded = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
         states = sorted(s['state'] for s in reloaded['sessions'])
         assert states == ['pending', 'reloading', 'restart'], reloaded
