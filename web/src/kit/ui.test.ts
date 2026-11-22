@@ -4,8 +4,8 @@ import {
   keptTrees,
   pathNode,
   teamOf,
-  teamWords,
   treePath,
+  treeWords,
   withTrees,
   URL_MAX,
   applyPatch,
@@ -329,10 +329,12 @@ describe("team trees", () => {
     },
   };
 
-  it("lists a card's members the page holds, and words them with how many work", () => {
+  it("lists a card's members the page holds, and the kit counts its whole tree", () => {
     expect(teamOf(page, page.nodes["agent:lead"])).toEqual(["team:lead:sub", "team:lead:docs"]);
-    expect(teamWords(page, ["team:lead:sub", "team:lead:docs"])).toBe("2 members · 1 working");
-    expect(teamWords(page, ["team:lead:docs"])).toBe("1 member");
+    const tree = visible(page, { facets: {}, query: "" }).trees?.["agent:lead"];
+    expect(tree).toEqual({ members: 4, working: 2, shown: true });
+    expect(treeWords(tree!)).toBe("4 members · 2 working");
+    expect(treeWords({ members: 1, working: 0, shown: true })).toBe("1 member");
   });
 
   it("walks the open trees depth first, by place", () => {
@@ -351,6 +353,6 @@ describe("team trees", () => {
 
   it("hands the kit each node's only", () => {
     const narrowed = filtered({ ...page, nodes: { x: { kind: "agent", only: { level: ["top"] }, agent: {} } } });
-    expect(narrowed.nodes.x).toEqual({ kind: "agent", only: { level: ["top"] } });
+    expect(narrowed.nodes.x).toEqual({ kind: "agent", only: { level: ["top"] }, agent: {} });
   });
 });
