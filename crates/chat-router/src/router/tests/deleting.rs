@@ -581,3 +581,36 @@ fn root_unauthorized_and_rejected_deletions_preserve_process_and_topic() {
     assert_eq!(harness.lock().agents[0]["id"], "live-a");
     assert!(router.state.topics[0].pending.is_none());
 }
+
+#[test]
+fn a_conversation_deleted_from_the_chooser_gets_a_new_topic_once_resumed() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 1);
+    // An auto-delete or the chooser deleted it: its topic is gone, and the
+    // request stays on record while its outcome is uncertain.
+    local_request(&mut router, &harness, DeletionState::Uncertain);
+    router.state.topics[0].deleted = true;
+    router.state.topics[0].closed = true;
+    let mut resumed = agent("running");
+    resumed["process_key"] = json!("process-resumed");
+    resumed["id"] = json!("live-resumed");
+    harness.lock().agents = vec![resumed];
+    harness
+        .lock()
+        .replaced
+        .push(("process-a".into(), "process-resumed".into()));
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 1);
+    // Once deleted, with its process gone, the resumed conversation is shown again.
+    harness.lock().deletions[0].state = DeletionState::Deleted;
+    router.tick().unwrap();
+    assert_eq!(harness.lock().creates, 2);
+    let topic = router
+        .state
+        .topics
+        .iter()
+        .find(|topic| !topic.deleted)
+        .unwrap();
+    assert_eq!(topic.process_key, "process-resumed");
+}

@@ -2271,11 +2271,7 @@ impl Router {
                 .context("Missing messaging directory")?;
             let lock = File::open(directory)?;
             lock.lock_shared()?;
-            self.local_deletions = self
-                .deletions()?
-                .into_iter()
-                .map(|request| request.conversation_key)
-                .collect();
+            self.local_deletions = reset::withheld(&self.deletions()?);
             self.bindings_checked();
             Some(lock)
         } else {
