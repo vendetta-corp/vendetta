@@ -2,7 +2,7 @@
 title: "iOS and web apps"
 description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -68,28 +68,6 @@ agent's chat, then ends command mode, as End does, back where you were.
 
 Every open question and approval the feed covers (agents with no manager, managers, and
 every agent's approvals) shows as a card pinned at the top of the command screen until answered:
-the agent, what it asks or the tool and command, and Open, which opens its chat beside
-the Master. A new one plays a tone and is read at once, after you finish speaking; it
-cuts in on a reply being read, which is read again after it. An approval card has its
-dialog's Allow once and Deny (A and D while only one waits). Say "allow" or "deny" and
-the browser reads it back ("Allowing Bash: git push… for Release notes"), then sends
-your answer 3 seconds after the read-back, unless you say "cancel" or press Cancel on
-the card. It answers the approval of the agent open beside the Master, else the only one
-waiting; with several, say the agent's name ("allow release notes"), or it tells you which
-wait and answers none. The Master never answers approvals.
-
-Said on their own, these words are handled in the browser and never sent: mute,
-unmute, repeat, stop (ends the reading, or the Master's turn while it thinks), end,
-cancel, allow, deny. Everything else, "what's new" included, goes to the Master. The
-browser recognises them on the device with its own speech recognition (Chrome's
-on-device recognition); without it, Vendetta transcribes anything up to 6 seconds long
-first, and what is not a word goes to the Master as that text.
-The line listens while the Master thinks, with a quiet tick every few seconds until it
-speaks. Talking over the Master stops it and takes your turn, using the page's echo
-cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
-
-Every open question and approval the feed covers (agents with no manager, managers, and
-every agent's approvals) shows as a card pinned above the Master's chat until answered:
 the agent, what it asks or the tool and command, and Open, which opens its chat beside
 the Master. A new one plays a tone and is read at once, after you finish speaking; it
 cuts in on a reply being read, which is read again after it. An approval card has its
