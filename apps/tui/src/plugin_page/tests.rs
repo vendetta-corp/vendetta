@@ -927,3 +927,149 @@ fn a_switch_that_confirms_off_asks_before_turning_off() {
     assert_eq!(ask.text, "Agents no longer see Deploys.");
     assert_eq!(ask.choices[0].call, Some(None));
 }
+
+/// The Overview with a level switch and a team: Lead (idle, its tree
+/// working) manages Sub, a sub-manager, and A; Sub manages B. Top level shows
+/// Lead's card alone in Working, its team as trees.
+pub(crate) fn teams_page() -> Page {
+    let agent = |key: &str, state: &str, title: &str, level: bool| {
+        let level: Vec<&str> = if level { vec!["top"] } else { vec![] };
+        json!({"kind": "agent", "facets": {"level": level}, "search": [title],
+            "agent": {"title": title, "project": "web", "provider": "claude", "state": state,
+                "detail": "", "updated_ms": 0, "pane": format!("%{key}"), "pid": 100,
+                "process_key": format!("p:{key}"), "conversation_key": format!("c:{key}")}})
+    };
+    let member = |key: &str, state: &str, title: &str, team: &[&str]| {
+        let mut node = agent(key, state, title, true);
+        node["only"] = json!({"level": ["top"]});
+        if !team.is_empty() {
+            node["team"] = json!(team);
+        }
+        node
+    };
+    let mut lead = agent("lead", "team_working", "Lead", true);
+    lead["team"] = json!(["team:lead:sub", "team:lead:a"]);
+    let mut sub = agent("sub", "team_working", "Sub", false);
+    sub["team"] = json!(["team:sub:b"]);
+    let nodes = json!({
+        "top": {"kind": "stack", "children": ["filters", "lanes"]},
+        "filters": {"kind": "filter_bar", "facets": [
+            {"id": "level", "label": "All agents", "style": "toggle",
+                "options": [{"value": "top", "label": "Top level"}]}]},
+        "lanes": {"kind": "lanes", "children": ["lane:working", "lane:ready"]},
+        "lane:working": {"kind": "lane", "title": "Working", "state": "running", "count": "visible",
+            "children": ["agent:lead", "agent:sub", "agent:a", "agent:b"]},
+        "lane:ready": {"kind": "lane", "title": "Ready", "state": "idle", "count": "visible",
+            "children": ["agent:solo"]},
+        "agent:lead": lead,
+        "agent:sub": sub,
+        "agent:a": agent("a", "running", "Member A", false),
+        "agent:b": agent("b", "running", "Member B", false),
+        "agent:solo": agent("solo", "idle", "Solo", true),
+        "team:lead:sub": member("sub", "team_working", "Sub", &["team:sub:b"]),
+        "team:lead:a": member("a", "running", "Member A", &[]),
+        "team:sub:b": member("b", "running", "Member B", &[]),
+    });
+    Page {
+        rev: 1,
+        title: "Overview".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    }
+}
+
+fn top_level() -> Filter {
+    Filter {
+        facets: [("level".to_owned(), vec!["top".to_owned()])].into(),
+        query: String::new(),
+    }
+}
+
+fn toggle_tree(view: &mut View) -> bool {
+    let icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    let (teams, colors, answered) = (team::Roster::default(), HashMap::new(), HashSet::new());
+    view.toggle_tree(&look(&icons, &teams, &colors, &answered))
+}
+
+#[test]
+fn the_level_switch_flips_between_all_agents_and_top_level() {
+    let mut view = View::new(teams_page(), Filter::default());
+    let shown = screen(&view, 140, 30);
+    // A two-way switch, not chips.
+    assert!(shown.contains(" All agents  Top level "), "{shown}");
+    assert!(!shown.contains("All agents: all"), "{shown}");
+    assert!(shown.contains("Member A"), "{shown}");
+    let on = view.switched().unwrap();
+    assert_eq!(on, top_level());
+    view.set_filter(on);
+    let shown = screen(&view, 140, 30);
+    // Members leave the lane; the manager's card stays, its team closed.
+    assert!(!shown.contains("Member A"), "{shown}");
+    assert!(shown.contains("Lead") && shown.contains("Solo"), "{shown}");
+    assert!(shown.contains("▸ 2 members · 2 working"), "{shown}");
+    assert_eq!(view.switched().unwrap(), Filter::default());
+}
+
+#[test]
+fn an_idle_manager_whose_tree_works_shows_team_working() {
+    let view = View::new(teams_page(), top_level());
+    let shown = screen(&view, 140, 30);
+    let line = shown.lines().find(|line| line.contains("Lead")).unwrap();
+    // The team glyph, not the idle one.
+    assert!(line.contains("⚑ Lead"), "{line}");
+    assert_eq!(state("team_working"), Some(Shown::TeamWorking));
+    assert_eq!(state_color(state("team_working")), GREEN);
+}
+
+#[test]
+fn a_managers_tree_opens_beneath_its_card_and_arrows_reach_its_cards() {
+    let mut view = View::new(teams_page(), top_level());
+    screen(&view, 140, 30);
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("agent:lead"));
+    assert!(toggle_tree(&mut view));
+    let shown = screen(&view, 140, 30);
+    assert!(shown.contains("▾ 2 members · 2 working"), "{shown}");
+    let indent = |title: &str| {
+        let line = shown
+            .lines()
+            .find(|line| line.contains(&format!(" {title}")))
+            .unwrap_or_else(|| panic!("{title}\n{shown}"));
+        line[..line.find(title).unwrap()].chars().count()
+    };
+    // Each member a level in, the sub-manager's own team closed.
+    assert_eq!(indent("Sub"), indent("Lead") + 2);
+    assert_eq!(indent("Member A"), indent("Lead") + 2);
+    assert!(!shown.contains("Member B"), "{shown}");
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("team:lead:sub"));
+    assert!(toggle_tree(&mut view));
+    let shown = screen(&view, 140, 40);
+    let line = |title: &str| {
+        let line = shown
+            .lines()
+            .find(|line| line.contains(&format!(" {title}")))
+            .unwrap();
+        line[..line.find(title).unwrap()].chars().count()
+    };
+    assert_eq!(line("Member B"), line("Sub") + 2);
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("team:sub:b"));
+    step(&mut view, Direction::Down);
+    assert_eq!(view.focus.as_deref(), Some("team:lead:a"));
+    // A card without a team has no tree to open.
+    assert!(!toggle_tree(&mut view));
+    assert_eq!(
+        view.open_trees,
+        ["agent:lead", "team:lead:sub"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect()
+    );
+    // Closed, the arrows go past it again.
+    view.focus = Some("agent:lead".into());
+    assert!(toggle_tree(&mut view));
+    screen(&view, 140, 30);
+    step(&mut view, Direction::Down);
+    assert_ne!(view.focus.as_deref(), Some("team:lead:sub"));
+}
