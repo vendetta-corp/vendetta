@@ -189,6 +189,11 @@ export function parseSources(value: unknown): SourceEntry[] {
 
 // MARK: Words
 
+/** An address as the screens show it: no scheme, no trailing slash. Copy takes the full URL. */
+export function shownAddress(url: string): string {
+  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }

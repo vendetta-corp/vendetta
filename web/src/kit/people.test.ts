@@ -2,7 +2,7 @@
 // read as both apps read it.
 import { describe, expect, it } from "vitest";
 import * as chat from "./chatState";
-import { ofKind, parseConnect, parseOverview, parseSources, personTarget, projectTarget } from "./people";
+import { shownAddress, ofKind, parseConnect, parseOverview, parseSources, personTarget, projectTarget } from "./people";
 
 const fixture = Object.values(import.meta.glob<Record<string, unknown>>("../../../fixtures/kit/people_overview.json", { eager: true, import: "default" }))[0] as Record<string, any>;
 
@@ -57,6 +57,11 @@ describe("people overview", () => {
     expect(skills.find((s) => s.what === "skill:proton-pass")?.state).toBe("refused");
     expect(parseConnect(fixture.connect.boris)).toMatchObject({ code: "2MX-K7Q", fallback_url: "https://host.example.ts.net:8745/" });
     expect(parseConnect(fixture.connect.ana)?.fallback_url).toBeUndefined();
+  });
+
+  it("shows an address without its scheme or trailing slash", () => {
+    expect(shownAddress("https://vendetta-ana.example.ts.net/")).toBe("vendetta-ana.example.ts.net");
+    expect(shownAddress("https://host.example.ts.net:8745/")).toBe("host.example.ts.net:8745");
   });
 
   it("names targets as the store does", () => {

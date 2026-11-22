@@ -2,7 +2,7 @@
 // one progress line, then the Connect card), Share a project, Rename, Remove.
 import { ChevronRight, Container, Copy, FolderGit2, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { type Connect, type Overview, type Person } from "../kit/people";
+import { type Connect, type Overview, type Person, shownAddress } from "../kit/people";
 import { type RemovalPlan, validDisplayName, validPersonName } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, Dialog, SkeletonRows, cx } from "./common";
@@ -24,7 +24,7 @@ function ConnectCard({ display, connect, busy, onNewCode }: { display: string; c
       {connect ? (
         <>
           <div className="connect__address">
-            <span className="mono">{connect.url}</span>
+            <span className="mono">{shownAddress(connect.url)}</span>
             <Button size="sm" variant="ghost" label="Copy address" icon={<Copy size={14} />} onClick={() => copyText(connect.url, "Address")} />
           </div>
           <div className="connect__code mono" aria-label="Code">
@@ -45,7 +45,7 @@ function ConnectCard({ display, connect, busy, onNewCode }: { display: string; c
       </div>
       {connect?.fallback_url && (
         <p className="q-caption">
-          Until the address is live, {display} can use <span className="mono">{connect.fallback_url}</span>
+          Until the address is live, {display} can use <span className="mono">{shownAddress(connect.fallback_url)}</span>
         </p>
       )}
       <p className="q-caption">Their device needs your tailnet: invite {display} in Tailscale first.</p>
@@ -74,7 +74,7 @@ export function FixDialog({ person, onClose }: { person: Person; onClose: () => 
   const fix = person.fix;
   return (
     <Dialog title={fix?.title ?? `Fix ${person.display_name}’s address`} onClose={onClose} className="fix-dialog">
-      <p className="q-caption mono">{person.address.url}</p>
+      <p className="q-caption mono">{shownAddress(person.address.url)}</p>
       <div className="q-group">
         {(fix?.steps ?? []).map((s, i) => (
           <div key={i} className="q-grow">
