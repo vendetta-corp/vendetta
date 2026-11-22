@@ -210,6 +210,8 @@ describe("the new chat screen", () => {
     expect(defaultProject([p("shared", "/x", "Ana"), p("dot")])?.name).toBe("dot");
     expect(defaultProject([p("talk", "/home/me/projects/conversations")])?.name).toBe("talk");
     expect(defaultProject([])).toBeUndefined();
+    // Opened from a project it cannot start in, it picks none rather than another.
+    expect(defaultProject(list, "shkolo-calendar")).toBeUndefined();
   });
   it("says how long an ephemeral chat may stay idle", () => {
     expect(idleWords(30 * 60_000)).toBe("30 min");

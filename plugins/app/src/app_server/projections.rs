@@ -341,14 +341,28 @@ pub(super) fn project_colors(value: &Value) -> wire::ProjectColors {
     }
 }
 
-/// Projects a new agent can start in, once each and by name.
-pub(super) fn projects(sessions: &Value) -> Vec<wire::Project> {
+/// Projects a new agent can start in, once each and by name: the open
+/// sessions in the worker's order, most recently used first, then the
+/// projects whose folder the worker knows without one, which a launch opens.
+pub(super) fn projects(listed: &Value) -> Vec<wire::Project> {
+    let sessions = listed["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|session| {
+            (
+                session["tmux_session_name"].as_str(),
+                session["cwd"].as_str(),
+            )
+        });
+    let known = listed["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|project| (project["name"].as_str(), project["cwd"].as_str()));
     let mut projects: Vec<wire::Project> = Vec::new();
-    for session in sessions.as_array().into_iter().flatten() {
-        let (Some(name), Some(cwd)) = (
-            session["tmux_session_name"].as_str(),
-            session["cwd"].as_str(),
-        ) else {
+    for (name, cwd) in sessions.chain(known) {
+        let (Some(name), Some(cwd)) = (name, cwd) else {
             continue;
         };
         if !name.is_empty() && !projects.iter().any(|project| project.name == name) {
@@ -358,6 +372,5 @@ pub(super) fn projects(sessions: &Value) -> Vec<wire::Project> {
             });
         }
     }
-    // The worker's order: most recently used first, as the chooser ranks them.
     projects
 }

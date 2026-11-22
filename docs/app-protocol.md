@@ -1136,8 +1136,9 @@ strip shows those with `usage_limits`.
 ### Agents
 
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
-replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
-as the chooser ranks them), `options` (`launch_options`, replied as
+replied as `sessions:[{name,cwd}]` once each by name: the open sessions most recently
+used first, as the chooser ranks them, then the projects whose folder the worker knows
+without one), `options` (`launch_options`, replied as
 `{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}]}`:
 what `create` may take; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`), `history` (`list_history`,

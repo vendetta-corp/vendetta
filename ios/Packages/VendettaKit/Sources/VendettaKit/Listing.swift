@@ -8,6 +8,8 @@ public struct Listing: Equatable, Sendable {
     /// The chats, without their tool calls.
     public private(set) var topics: [String: Topic] = [:]
     public private(set) var groups: [String: ProjectGroup] = [:]
+    /// The groups any chat is in, the Master's included.
+    public var chatGroups: Set<String> { Set(topics.values.compactMap(\.group)) }
     /// Each chat's newest message time, or when it was created.
     private(set) var activity: [String: Int64] = [:]
     public private(set) var personalHub = false
