@@ -11,8 +11,9 @@ Run from `docs/`.
 | --- | --- |
 | `bun install` | Install dependencies |
 | `bun run dev` | Dev server on port 4431 (search works only in a build) |
-| `bun run sync` | Regenerate the pages copied from the product repository |
-| `bun run build` | Sync when the product repository is present, then build to `dist/` with the search index |
+| `bun run sync` | Regenerate the pages copied from the repository's `docs/` |
+| `bun run build` | Sync, then build to `dist/` with the search index |
+| `bun run check:sync` | Exit 1 when the committed synced pages differ from `docs/` |
 | `bun run preview` | Serve `dist/` on port 4432 |
 | `bun run check:links` | Check every link and anchor in `dist/`; exits 1 when one is broken |
 
@@ -20,7 +21,7 @@ Environment:
 
 | Variable | Default | Use |
 | --- | --- | --- |
-| `VENDETTA_REPO` | `../../vendetta` | The product repository `sync` reads |
+| `VENDETTA_REPO` | `../..` | The repository root whose `docs/` `sync` reads |
 | `MEDIA_BASE` | `https://vendetta.sh` | Where clips and stills are served from: an address, or a folder that holds `media/` |
 | `MEDIA_MANIFESTS` | `../media/manifest` | Another folder of media manifests |
 | `SYNC_PRIVATE_NAMES` | | Extra host names `sync` must replace, comma separated |
@@ -55,8 +56,8 @@ to it. Don't deploy that build; build again without `MEDIA_BASE` first.
 
 ## Synced pages
 
-`bun run sync` copies the pages listed in `../CONTRACT.md` from the product repository's
-`docs/`, and commits should include the result. It takes the title from the first
+`bun run sync` copies the pages listed in `../CONTRACT.md` from the repository's
+own `docs/`, and commits should include the result. It takes the title from the first
 heading, rewrites links and image paths, and replaces the owner's host names with
 example ones. It reads this computer's host and user name to do that, so run it on the
 computer the product docs were written on, or pass the names in `SYNC_PRIVATE_NAMES`.
@@ -67,24 +68,4 @@ Astro keeps rendered Markdown there.
 
 ## Deploy
 
-Cloudflare Pages, project `vendetta-docs`, custom domain `docs.vendetta.sh`.
-
-From this computer:
-
-```sh
-bun install --frozen-lockfile
-bun run build
-bun run check:links
-bunx wrangler pages deploy dist --project-name vendetta-docs --branch main
-```
-
-Built by Cloudflare from the repository:
-
-| Setting | Value |
-| --- | --- |
-| Root directory | `docs` |
-| Build command | `git fetch --unshallow; bun install --frozen-lockfile && bun run build && bun run check:links` |
-| Build output directory | `dist` |
-
-The product repository isn't there, so the build uses the committed synced pages.
-`git fetch --unshallow` gives each page its real date of last change.
+Cloudflare Pages, project `vendetta-docs`, custom domain `docs.vendetta.sh`: [../README.md](../README.md#deploying).
