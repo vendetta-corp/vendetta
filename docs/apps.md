@@ -36,6 +36,11 @@ VAD) that runs in the page: nothing you say leaves the browser until the note is
 first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
 that cannot run it or record compressed audio listens for your level instead.
 
+In command mode you talk with the Master aloud, and it tells you what your agents need:
+their questions, approvals, and errors within seconds, finished turns about a minute later,
+grouped. Meanwhile that device makes no sound and gets no notifications for other chats.
+See [Master: command mode](master.md#command-mode).
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
