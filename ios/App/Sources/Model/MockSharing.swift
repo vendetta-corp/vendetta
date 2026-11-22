@@ -27,8 +27,8 @@ final class MockSharing: @unchecked Sendable {
         testing || ProcessInfo.processInfo.arguments.contains("-UITestSharing") || ProcessInfo.processInfo.environment["MUX_SHARING"] != nil
     }
 
-    // The worker's own steps (src/instances, src/machines/container.rs).
-    static let instanceSteps = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]
+    // The worker's own steps (src/people/members, src/people/machines/container.rs).
+    static let addSteps = ["record", "units", "folder", "worker", "serve", "ready", "image", "master"]
     static let updateSteps = ["image", "units", "folder", "restart", "machines"]
     static let removeSteps = ["removing", "serve", "machines", "worker", "targets", "folder", "forget"]
     static let projectSteps = ["config", "image", "clone", "claude", "create", "restart", "ready"]
@@ -42,7 +42,6 @@ final class MockSharing: @unchecked Sendable {
     var people: [[String: JSON]] = []
     var given: [[String: JSON]] = []
     var received: [[String: JSON]] = []
-    var instances: [[String: JSON]] = []
     var projects: [String: [[String: JSON]]] = [:]
     var jobs: [[String: JSON]] = []
     var failStep = MockSharing.option("-UITestJobFail", "MUX_JOB_FAIL")
@@ -84,23 +83,6 @@ final class MockSharing: @unchecked Sendable {
             ["id": "r-boris-trip", "project": "trip", "group": "g-peer-boris-trip", "person": "boris", "by": "Boris"],
             // Shared before any agent ran in it: listed all the same.
             ["id": "r-ana-qa-hello", "project": "qa-hello", "group": "g-peer-ana-qa-hello", "person": "ana", "by": "Ana"],
-        ]
-        instances = [
-            [
-                "name": "ana", "display_name": "Ana", "port": 8798, "web_url": "https://host.tailnet.ts.net:8798",
-                "state": "ready", "worker_running": true, "endpoint_up": true, "current": true, "link": "linked",
-                "projects": [["name": "recipes", "machine": ["name": "recipes", "state": "running"]], ["name": "notes"]],
-                "address": [
-                    "state": "waiting", "service": "svc:vendetta-ana", "web_url": "https://host.tailnet.ts.net:8798/",
-                    "note": "vendetta-ana.tailnet.ts.net is waiting for approval. First define svc:vendetta-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name vendetta-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
-                    "policy": "\"autoApprovers\": {\"services\": {\"svc:vendetta-ana\": [\"tag:server\"]}},\n\"grants\": [{\"src\": [\"autogroup:member\"], \"dst\": [\"svc:vendetta-ana\"], \"ip\": [\"tcp:443\"]}]",
-                ],
-            ],
-            [
-                "name": "boris", "display_name": "Boris", "port": 8799, "web_url": "https://host.tailnet.ts.net:8799",
-                "state": "ready", "worker_running": false, "endpoint_up": false, "current": false, "link": "unreachable",
-                "projects": [],
-            ],
         ]
         projects = [
             "georgi": [
@@ -146,13 +128,9 @@ final class MockSharing: @unchecked Sendable {
 
     func person(_ name: String) -> [String: JSON]? { people.first { $0["name"]?.string == name } }
     func stateOf(_ name: String) -> String { person(name)?["state"]?.string ?? "unreachable" }
-    func instance(_ name: String) -> [String: JSON]? { instances.first { $0["name"]?.string == name } }
 
     func setLink(_ name: String, _ state: String) {
         for index in people.indices where people[index]["name"]?.string == name { people[index]["state"] = .string(state) }
-        for index in instances.indices where instances[index]["name"]?.string == name {
-            instances[index]["link"] = .string(state)
-        }
     }
 
     func receivedShare(topic: String) -> [String: JSON]? {
@@ -364,10 +342,10 @@ final class MockSharing: @unchecked Sendable {
     }
 
     /// Starts a job whose steps each take `stepSeconds`; `-UITestJobFail` fails the first at a step.
-    /// As the worker's: no `instance` on the admin's own machine, a null `step` before the first,
+    /// As the worker's: no `person` on the admin's own machine, a null `step` before the first,
     /// and a `title` when its starter gave one.
     func startJob(
-        _ socket: MockSocket, kind: String, instance: String?, target: String, steps: [String], title: String? = nil,
+        _ socket: MockSocket, kind: String, person: String?, target: String, steps: [String], title: String? = nil,
         done: @escaping () -> Void = {}
     ) -> String {
         let id = "job-\(nextJob)"
@@ -376,7 +354,7 @@ final class MockSharing: @unchecked Sendable {
         failStep = nil
         jobs.insert(
             [
-                "id": .string(id), "kind": .string(kind), "person": instance.flatMap { $0 == "georgi" ? nil : .string($0) } ?? .null,
+                "id": .string(id), "kind": .string(kind), "person": person.flatMap { $0 == "georgi" ? nil : .string($0) } ?? .null,
                 "target": .string(target), "step": .null, "steps": .array(steps.map(JSON.string)), "state": "running",
                 "started_ms": .number((Date().timeIntervalSince1970 * 1000).rounded()),
             ], at: 0)
@@ -427,7 +405,7 @@ final class MockSharing: @unchecked Sendable {
                     "name": .string(name), "state": "absent", "repo": .string("/home/georgi/projects/\(name)"),
                     "origin": "new", "image_current": true, "memory": "4g", "agents": 0,
                 ])
-                _ = self.startJob(MockSocket.live ?? socket, kind: "project_create", instance: nil, target: name, steps: Self.projectSteps) {
+                _ = self.startJob(MockSocket.live ?? socket, kind: "project_create", person: nil, target: name, steps: Self.projectSteps) {
                     for at in self.projects["georgi", default: []].indices where self.projects["georgi"]![at]["name"]?.string == name {
                         self.projects["georgi"]![at]["state"] = "running"
                     }
@@ -564,8 +542,8 @@ final class MockSharing: @unchecked Sendable {
         let owner = args["person"].string ?? "georgi"
         if args["person"].string != nil {
             guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
-            guard let found = instance(owner) else { return fail("unknown", "No such person.") }
-            if found["link"]?.string != "linked" {
+            guard let found = person(owner) else { return fail("unknown", "No such person.") }
+            if found["state"]?.string != "linked" {
                 return fail("peer_unreachable", "\(found["display_name"]?.string ?? owner)'s Vendetta is not reachable.")
             }
         }
@@ -620,14 +598,9 @@ final class MockSharing: @unchecked Sendable {
                 "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
             ]) }
             let steps = Self.projectSteps.filter { $0 != "clone" || origin == "clone" }
-            let job = startJob(socket, kind: "project_create", instance: owner, target: project, steps: steps) {
+            let job = startJob(socket, kind: "project_create", person: owner, target: project, steps: steps) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == project {
                     self.projects[owner]![at]["state"] = "running"
-                }
-                for at in self.instances.indices where self.instances[at]["name"]?.string == owner {
-                    var list = self.instances[at]["projects"]?.array ?? []
-                    list.append(["name": .string(project), "machine": ["name": .string(project), "state": "running"]])
-                    self.instances[at]["projects"] = .array(list)
                 }
             }
             ok(["job": .string(job)])
@@ -636,7 +609,7 @@ final class MockSharing: @unchecked Sendable {
         case "finish":
             guard let index, let name else { return fail("unknown", "No such container project.") }
             guard list[index]["state"]?.string == "absent" else { return fail("exists", "\(name) is already a container project") }
-            let job = startJob(socket, kind: "project_create", instance: owner, target: name, steps: Self.projectSteps) {
+            let job = startJob(socket, kind: "project_create", person: owner, target: name, steps: Self.projectSteps) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
                     self.projects[owner]![at]["image_current"] = true
@@ -671,7 +644,7 @@ final class MockSharing: @unchecked Sendable {
             if list[index]["state"]?.string == "running" && args["stop"] != true {
                 return fail("machine_busy", "\(name) is running. Recreating it stops it first, which ends its agents.")
             }
-            let job = startJob(socket, kind: "machine_recreate", instance: owner, target: name, steps: ["recreate"]) {
+            let job = startJob(socket, kind: "machine_recreate", person: owner, target: name, steps: ["recreate"]) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
                     self.projects[owner]![at]["image_current"] = true
@@ -721,7 +694,7 @@ final class MockSharing: @unchecked Sendable {
 
             let target = parts[1]
             let steps = Self.projectRemoveSteps
-            let job = startJob(socket, kind: "project_remove", instance: owner, target: target, steps: steps) {
+            let job = startJob(socket, kind: "project_remove", person: owner, target: target, steps: steps) {
                 self.projects[owner]?.removeAll { $0["name"]?.string == target }
                 self.given.removeAll { $0["project"]?.string == target }
                 // Its conversations go as a confirmed deletion, with their chats.
@@ -1115,7 +1088,7 @@ final class MockPeople: @unchecked Sendable {
     private func add(
         _ name: String, display: String?, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void, _ socket: MockSocket
     ) {
-        guard instanceNameProblem(name) == nil else { return fail("invalid", "Lowercase letters, digits, dashes, and underscores, starting with a letter.") }
+        guard personNameProblem(name) == nil else { return fail("invalid", "Lowercase letters, digits, dashes, and underscores, starting with a letter.") }
         let display = display.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
         let retry = person(name)?["setup"]?["state"].string == "failed"
         if person(name) != nil && !retry { return fail("exists", "\(name) already exists.") }
@@ -1136,7 +1109,7 @@ final class MockPeople: @unchecked Sendable {
         ok(["job": .string(id)])
         announce(socket)
         Task { @MainActor in
-            for step in MockSharing.instanceSteps {
+            for step in MockSharing.addSteps {
                 try? await Task.sleep(nanoseconds: UInt64(Self.stepSeconds * 1_000_000_000))
                 if failAt == step {
                     self.updatePerson(name) {

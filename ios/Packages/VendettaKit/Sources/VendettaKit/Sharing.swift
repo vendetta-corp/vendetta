@@ -108,8 +108,8 @@ public struct Jobs: Equatable, Sendable {
     public subscript(id: String) -> WireJob? { all.first { $0.id == id } }
 
     /// The newest job of a kind for a target, such as the project being made.
-    public func latest(_ kind: WireJobKind, target: String, instance: String? = nil) -> WireJob? {
-        all.first { $0.kind == kind && $0.target == target && (instance == nil || $0.person == instance) }
+    public func latest(_ kind: WireJobKind, target: String, person: String? = nil) -> WireJob? {
+        all.first { $0.kind == kind && $0.target == target && (person == nil || $0.person == person) }
     }
 
     public var running: [WireJob] { all.filter(\.running) }
@@ -155,9 +155,9 @@ public func displayNameProblem(_ name: String) -> String? {
     nameDisplayProblem(name: name)
 }
 
-/// A person's name on this computer, as `vendetta instance add` takes it: lowercase
+/// A person's name on this computer, as `vendetta people add` takes it: lowercase
 /// letters, digits, `-` and `_`, starting with a letter, at most 31, never `root`. Nil when fine.
-public func instanceNameProblem(_ name: String) -> String? {
+public func personNameProblem(_ name: String) -> String? {
     nameInstanceProblem(name: name)
 }
 
@@ -310,19 +310,19 @@ public enum SharingRequest: Equatable, Sendable {
     case removePersonPlan(name: String)
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
-    case projects(instance: String?)
-    case createProject(instance: String?, from: ProjectSource, makeGit: Bool)
+    case projects(person: String?)
+    case createProject(person: String?, from: ProjectSource, makeGit: Bool)
     /// `start`, `stop`, `fetch`, or `update` of a machine.
-    case machine(String, instance: String?, name: String)
+    case machine(String, person: String?, name: String)
     /// Recreates a machine, stopping it first when it runs: asked only once the person confirmed that.
-    case recreate(instance: String?, name: String)
+    case recreate(person: String?, name: String)
     /// Finishes creating a recorded project that has no machine, from its own record.
-    case finish(instance: String?, name: String)
+    case finish(person: String?, name: String)
     /// The container, its volumes and clone, and its folder when Vendetta made it;
     /// one the person brought only with `deleteFolder`.
-    case removeProjectPlan(instance: String?, name: String, deleteFolder: Bool)
+    case removeProjectPlan(person: String?, name: String, deleteFolder: Bool)
     /// As confirmed: the plan is the consent, what would be lost included.
-    case removeProject(instance: String?, plan: String)
+    case removeProject(person: String?, plan: String)
     case shares
     /// Every job now: asked on each connection, since missed events are not replayed.
     case jobs
@@ -343,9 +343,9 @@ public enum SharingRequest: Equatable, Sendable {
             if !args.isEmpty { fields["args"] = .object(args) }
             return fields
         }
-        func at(_ instance: String?, _ args: [String: JSON]) -> [String: JSON] {
+        func at(_ person: String?, _ args: [String: JSON]) -> [String: JSON] {
             var args = args
-            if let instance { args["person"] = .string(instance) }
+            if let person { args["person"] = .string(person) }
             return args
         }
         switch self {
@@ -366,20 +366,20 @@ public enum SharingRequest: Equatable, Sendable {
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
         case .rename(let name, let displayName):
             return frame("people", "rename", ["name": .string(name), "display_name": .string(displayName)])
-        case .projects(let instance): return frame("projects", "list", at(instance, [:]))
-        case .createProject(let instance, let from, let makeGit):
-            var args = at(instance, ["from": from.json])
+        case .projects(let person): return frame("projects", "list", at(person, [:]))
+        case .createProject(let person, let from, let makeGit):
+            var args = at(person, ["from": from.json])
             if makeGit { args["make_git"] = true }
             return frame("projects", "create", args)
-        case .machine(let action, let instance, let name): return frame("projects", action, at(instance, ["name": .string(name)]))
-        case .recreate(let instance, let name): return frame("projects", "recreate", at(instance, ["name": .string(name), "stop": true]))
-        case .finish(let instance, let name): return frame("projects", "finish", at(instance, ["name": .string(name)]))
-        case .removeProjectPlan(let instance, let name, let deleteFolder):
-            var args = at(instance, ["name": .string(name)])
+        case .machine(let action, let person, let name): return frame("projects", action, at(person, ["name": .string(name)]))
+        case .recreate(let person, let name): return frame("projects", "recreate", at(person, ["name": .string(name), "stop": true]))
+        case .finish(let person, let name): return frame("projects", "finish", at(person, ["name": .string(name)]))
+        case .removeProjectPlan(let person, let name, let deleteFolder):
+            var args = at(person, ["name": .string(name)])
             if deleteFolder { args["delete_folder"] = true }
             return frame("projects", "remove_plan", args)
-        case .removeProject(let instance, let plan):
-            return frame("projects", "remove", at(instance, ["plan": .string(plan)]))
+        case .removeProject(let person, let plan):
+            return frame("projects", "remove", at(person, ["plan": .string(plan)]))
         case .shares: return frame("shares", "list")
         case .jobs: return frame("jobs", "list")
         case .share(let project, let person):

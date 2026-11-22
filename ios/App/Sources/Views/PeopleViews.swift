@@ -754,7 +754,7 @@ struct AddPersonSheet: View {
         let typed = display.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else { return nil }
         if let problem = displayNameProblem(typed) { return problem }
-        if let problem = instanceNameProblem(Self.suggest(typed)) { return problem }
+        if let problem = personNameProblem(Self.suggest(typed)) { return problem }
         let taken = (model.peopleOverview?.people ?? []).flatMap { [$0.name, $0.display_name] }
             + [model.peopleOverview?.me.name, model.peopleOverview?.me.display_name].compactMap { $0 }
         if personNameTaken(typed, taken: taken) || personNameTaken(Self.suggest(typed), taken: taken) { return personNameTakenProblem }

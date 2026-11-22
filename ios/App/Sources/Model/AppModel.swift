@@ -1014,11 +1014,11 @@ final class AppModel {
                 // so home shows a new one building, then ready.
                 let changed = jobs.changedProjects(since: self.jobs)
                 self.jobs = jobs
-                for instance in changed { Task { await refreshContainerProjects(instance: instance) } }
+                for person in changed { Task { await refreshContainerProjects(person: person) } }
             case .machinesChanged:
                 // Each list shown is read again: a recreated machine reads running once it does.
-                for instance in containerProjects.keys {
-                    Task { await refreshContainerProjects(instance: instance.isEmpty ? nil : instance) }
+                for person in containerProjects.keys {
+                    Task { await refreshContainerProjects(person: person.isEmpty ? nil : person) }
                 }
             case .pushRegistered:
                 break

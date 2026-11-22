@@ -178,9 +178,9 @@ extension AppModel {
     }
 
     /// A person's container projects; nil for this person's own.
-    func refreshContainerProjects(instance: String? = nil) async {
-        let key = instance ?? ""
-        switch await sharing(.projects(instance: instance)) {
+    func refreshContainerProjects(person: String? = nil) async {
+        let key = person ?? ""
+        switch await sharing(.projects(person: person)) {
         case .done(let value):
             containerProjects[key] = WireContainerProject.list(value)
             containerProjectsError[key] = nil
