@@ -189,10 +189,20 @@ fn connect_within(path: &std::path::Path, wait: std::time::Duration) -> Result<U
     }
     let length = std::mem::size_of::<libc::sa_family_t>() + bytes.len() + 1;
     // SAFETY: socket has no preconditions; the descriptor is owned at once.
+    #[cfg(target_os = "linux")]
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    #[cfg(not(target_os = "linux"))]
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
     ensure!(fd >= 0, std::io::Error::last_os_error());
     // SAFETY: fd is a new descriptor nothing else owns.
     let socket = unsafe { OwnedFd::from_raw_fd(fd) };
+    // No SOCK_CLOEXEC there: set at once, before anything else runs here.
+    #[cfg(not(target_os = "linux"))]
+    // SAFETY: fcntl on the descriptor just made.
+    ensure!(
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == 0,
+        std::io::Error::last_os_error()
+    );
     // A listener that never accepts, its queue full, would hold connect
     // forever: Linux bounds a Unix connect's wait by the send timeout.
     let timeout = libc::timeval {

@@ -11,7 +11,7 @@ use std::{
     fs, io,
     os::unix::{fs::MetadataExt, net::UnixStream},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 use vendetta_protocol::State;
 
@@ -351,7 +351,7 @@ pub fn connect(path: &Path, deadline: Instant) -> io::Result<UnixStream> {
             return Err(error);
         }
         drop(fd);
-        std::thread::sleep(remaining(deadline)?.min(Duration::from_millis(10)));
+        std::thread::sleep(remaining(deadline)?.min(std::time::Duration::from_millis(10)));
     }
 }
 
@@ -360,7 +360,8 @@ pub fn connect(path: &Path, _: Instant) -> io::Result<UnixStream> {
     UnixStream::connect(path)
 }
 
-fn remaining(deadline: Instant) -> io::Result<Duration> {
+#[cfg(target_os = "linux")]
+fn remaining(deadline: Instant) -> io::Result<std::time::Duration> {
     deadline
         .checked_duration_since(Instant::now())
         .filter(|duration| !duration.is_zero())
