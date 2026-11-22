@@ -125,8 +125,18 @@ export function App() {
   const pageLabel = useApp((s) => (route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && c.on.page === route.page)?.label : undefined));
 
   // A `settings` page goes back to Settings.
+  const peopleBack = useApp((s) => (route.kind === "people" && route.owner ? s.overview?.people.find((p) => p.name === route.owner)?.display : undefined));
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
 
+  // A person's or project's screen goes back to People, a person's project to its person.
+  const back =
+    route.kind === "people" && route.owner
+      ? { href: `#/people/${encodeURIComponent(route.owner)}`, label: peopleBack ?? "Back" }
+      : route.kind === "people" && (route.person || route.project)
+        ? { href: "#/people", label: "People" }
+        : backToSettings
+          ? { href: "#/settings", label: "Settings" }
+          : { href: "#/", label: "Chats" };
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
 
@@ -178,8 +188,8 @@ export function App() {
       <ContextAccent />
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
-          <a className="back-link" href={backToSettings ? "#/settings" : "#/"}>
-            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{backToSettings ? "Settings" : "Chats"}</span>
+          <a className="back-link" href={back.href}>
+            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{back.label}</span>
           </a>
         )}
         {screen}
