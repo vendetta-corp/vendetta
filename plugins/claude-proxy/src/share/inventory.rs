@@ -509,10 +509,6 @@ fn server(name: &str, definition: &Value, source: &str, root: Option<&Path>) -> 
             State::Refused,
             Some("It uses the old SSE transport, which can't be shared".to_owned()),
         ),
-        Transport::Http if definition.get("oauth").is_some() => (
-            State::Refused,
-            Some("It uses Claude's own sign-in, which can't be shared".to_owned()),
-        ),
         _ => (State::Ok, None),
     };
     let hash = hex(&Sha256::digest(definition.to_string().as_bytes()))[..16].to_owned();
