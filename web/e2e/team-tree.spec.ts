@@ -47,6 +47,11 @@ test.describe("desktop", () => {
     await expect(card(page, "Fix the HUD resize")).toBeVisible();
     await expect(dash(page).getByRole("group", { name: "Active filters" })).toHaveCount(0);
 
+    // A manager card's meta stays one line: its tag beside the project, not stacked under a separator.
+    for (const title of ["Docs lead", "Fix the HUD resize"]) {
+      const height = async (selector: string) => (await card(page, title).locator(selector).boundingBox())!.height;
+      expect(await height(".dash-card__meta")).toBeLessThan(1.5 * (await height(".dash-meta.is-project")));
+    }
     // Docs lead's tree: four beneath it, two at work, closed until opened.
     const lead = disclosure(page, "Docs lead");
     await expect(lead).toHaveAccessibleName("Team of Docs lead: 4 members · 2 working");
@@ -65,14 +70,6 @@ test.describe("desktop", () => {
     const x = async (title: string) => (await card(page, title).boundingBox())!.x;
     expect(await x("API reference lead")).toBeGreaterThan(await x("Docs lead"));
     expect(await x("Endpoint examples")).toBeGreaterThan(await x("API reference lead"));
-    // A manager card's meta stays one line: its tag beside the project, not stacked under a separator.
-    for (const title of ["Docs lead", "API reference lead"]) {
-      const middle = async (selector: string) => {
-        const box = (await card(page, title).locator(selector).boundingBox())!;
-        return box.y + box.height / 2;
-      };
-      expect(Math.abs((await middle(".dash-team")) - (await middle(".dash-meta.is-project")))).toBeLessThan(2);
-    }
     if (SHOTS) {
       await settled(page);
       await page.screenshot({ path: `${SHOTS}/web-overview-top.png` });
