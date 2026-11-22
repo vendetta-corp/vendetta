@@ -737,6 +737,34 @@ function agentPage(topic: string): J | undefined {
   return { title: `Changes · ${titleOf(topic)}`, root: "top", nodes };
 }
 
+/** A manager's team's changes, member by member, as the plugin's `team-HASH` page (the mock's hash is the topic); its members at any depth. */
+function teamPage(topic: string): J | undefined {
+  if (!topics[topic]) return undefined;
+  const members = new Set<string>();
+  const gather = (lead: string) => {
+    for (const [id, t] of Object.entries(topics)) {
+      if (!members.has(id) && (t as { managers?: string[] }).managers?.includes(lead)) {
+        members.add(id);
+        gather(id);
+      }
+    }
+  };
+  gather(topic);
+  const nodes: Record<string, J> = {};
+  const sections: string[] = [];
+  for (const member of members) {
+    const mine = world.filter((c) => !c.hidden && c.topic === member).sort((a, b) => b.updated - a.updated);
+    if (!mine.length) continue;
+    for (const c of mine) nodes[`row:${c.id}`] = changeRow(c);
+    nodes[`member:${member}`] = { kind: "section", title: titleOf(member), children: mine.map((c) => `row:${c.id}`) };
+    sections.push(`member:${member}`);
+  }
+  nodes.top = { kind: "stack", children: ["head", ...(sections.length ? sections : ["none"])] };
+  nodes.head = { kind: "header", title: `${titleOf(topic)}'s team changes`, subtitle: plural(sections.length, "member") };
+  if (!sections.length) nodes.none = { kind: "empty", title: "No changes yet", text: "The team has opened none." };
+  return { title: `${titleOf(topic)}'s team`, root: "top", nodes };
+}
+
 /** Each line's label, as a mark words it: `new N`, or `old N` for a removed line. */
 function labels(hunk: Hunk): string[] {
   let old = hunk.old_start;
@@ -992,11 +1020,13 @@ function workPage(c: Change): J {
   return { title: `Uncommitted · ${c.title}`, root: "top", nodes };
 }
 
-/** A page of the plugin by id: `changes`, `agent-TOPIC`, `change-ID[-rN]`, `commits-ID[-rN]`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
+/** A page of the plugin by id: `changes`, `agent-TOPIC`, `team-TOPIC`, `change-ID[-rN]`, `commits-ID[-rN]`, `commit-ID-SHA12`, `work-ID`; nothing for any other. */
 export function diffPage(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   if (page === "changes") return listPage();
   const agent = /^agent-(.+)$/.exec(page);
   if (agent) return agentPage(agent[1]);
+  const team = /^team-(.+)$/.exec(page);
+  if (team) return teamPage(team[1]);
   const find = (id: string) => world.find((x) => x.id === id);
   const change = /^change-([a-z0-9]+)(?:-r(\d+))?$/.exec(page);
   if (change) {
