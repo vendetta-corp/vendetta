@@ -7,6 +7,7 @@ public enum SimpleState {
     public static func shown(_ state: AgentState) -> AgentState {
         switch state {
         case .running, .starting: return .running
+        case .teamWorking: return .teamWorking
         case .question, .approval: return state
         case .idle, .exited, .unknown: return .idle
         }

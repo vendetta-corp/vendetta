@@ -148,7 +148,7 @@ extension MockSocket {
             return Self.withKeep(.object(value))
         }
         let attention = topics.filter { ["question", "approval"].contains($0["state"].string ?? "") }.map(agent)
-        let running = topics.filter { ["running", "starting"].contains($0["state"].string ?? "") }.map(agent)
+        let running = topics.filter { ["running", "starting", "team_working"].contains($0["state"].string ?? "") }.map(agent)
         let ready = topics.filter { $0["state"] == "idle" }.map(agent)
         let endedExtras: [JSON] = all.filter { $0["state"] == "exited" && Self.extra($0["id"].string ?? "") != nil }.map { topic in
             let id = topic["id"].string ?? ""

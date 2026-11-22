@@ -159,6 +159,8 @@ struct CardBody: View, Equatable {
             kicked("Question", tone: Quiet.ask, mono: false)
         case .approval:
             kicked("Approval", tone: Quiet.alarm, mono: true)
+        case .teamWorking:
+            kicked(AgentState.teamWorking.label, tone: Quiet.live, mono: false, text: agent.cardLine)
         default:
             let text = agent.cardLine
             if !text.isEmpty {
@@ -170,9 +172,9 @@ struct CardBody: View, Equatable {
         }
     }
 
-    private func kicked(_ kicker: String, tone: Color, mono: Bool) -> some View {
+    private func kicked(_ kicker: String, tone: Color, mono: Bool, text: String? = nil) -> some View {
         (Text(kicker + "  ").font(Quiet.Fonts.kicker).foregroundStyle(tone)
-            + Text(agent.detail).font(mono ? Quiet.Fonts.time : Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2))
+            + Text(text ?? agent.detail).font(mono ? Quiet.Fonts.time : Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2))
             .lineLimit(2)
     }
 
