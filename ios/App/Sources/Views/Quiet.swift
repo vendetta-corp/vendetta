@@ -245,6 +245,7 @@ struct GlyphCounts: View {
                 HStack(spacing: 3) {
                     Text("\(item.count)")
                         .contentTransition(.numericText())
+                        .fixedSize()
                     StateGlyph(state: item.state, size: 9)
                 }
                 .foregroundStyle(item.state.tone)

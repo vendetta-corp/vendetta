@@ -305,7 +305,7 @@ final class AppModel {
     /// What this device narrowed each page to, search included.
     var uiFilters: [String: UiFilter] = [:]
     /// The team trees opened on this device, by `plugin/page` and node key; kept across launches.
-    var uiOpenTrees: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "ui-open-trees") ?? [])
+    var uiOpenTrees: Set<String> = Set(UserDefaults.standard.object(forKey: "ui-open-trees") as? [String] ?? [])
     /// The owner's marks drafted on each page and the words to send them with,
     /// by `plugin/page`, kept on this device until Vendetta takes them.
     var uiMarks: [String: PageMarkDrafts] = [:]
