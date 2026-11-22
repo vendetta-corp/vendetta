@@ -248,6 +248,27 @@ def main():
             assert '↳' not in line('Worker two'), screen()
             print('PASS members show beneath their manager, the other project\'s named, never twice')
 
+            # An idle manager whose member works shows Team working: the team glyph,
+            # in the running colour, for its idle one; its own state stays idle.
+            def report(name, state_name):
+                record = json.loads((hooks / f'{pids[name]}.json').read_text())
+                record.update(state=state_name, updated_ms=int(time.time() * 1000))
+                staged = hooks / f'{pids[name]}.tmp'
+                staged.write_text(json.dumps(record))
+                staged.replace(hooks / f'{pids[name]}.json')
+
+            report('one', 'running')
+            wait_for(lambda: listed()[pids['lead']].get('team_working') is True,
+                     'the worker did not mark the idle manager team working')
+            assert listed()[pids['lead']]['state'] == 'idle', listed()[pids['lead']]
+            wait_for(lambda: '⚑' in (line('Lead task') or '') and '○' not in line('Lead task'),
+                     'the manager\'s row did not show Team working')
+            print('Team working:', line('Lead task').rstrip())
+            report('one', 'idle')
+            wait_for(lambda: '○' in (line('Lead task') or '') and '⚑' not in line('Lead task'),
+                     'the manager did not show idle once its team stopped')
+            print('PASS an idle manager whose member works shows Team working, then idle with its team')
+
             # Another chooser, with the history panel: there every agent is on its own, so
             # each member names its manager; the tree beside it still nests them untagged.
             history_config = temp / 'history.toml'

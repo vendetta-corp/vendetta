@@ -4112,6 +4112,7 @@ dependencies = [
  "serde",
  "serde_json",
  "vendetta-app-wire",
+ "vendetta-kit",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]

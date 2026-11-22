@@ -2,7 +2,7 @@
 #   scenario NAME [--build]   S (default target/ios-linux, where isim-build.sh builds) and $out
 #   run CASE SCRIPT [VAR=VALUE ...]
 #                             starts one capped isim process on the app's mock with its own
-#                             device data; its output lands in $out/CASE.log
+#                             device data (ISIM_DEVICE picks another device); its output lands in $out/CASE.log
 #   cases_done                waits for every case started
 #   check CMD... / not CMD...  ok or FAIL, and the exit status
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -28,7 +28,7 @@ run() {
   (cd "$S/isim-app" && env "$@" ISIM_DATA="$data" ISIM_ANIMATIONS="${ISIM_ANIMATIONS:-0}" ISIM_SKIP_LAUNCH_SCREEN=1 \
     MUX_EXTRA="${MUX_EXTRA:-}" systemd-run --user --scope -q ${VENDETTA_IN_SLICE:+--slice=vendetta_tests.slice} \
     -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" timeout "${ISIM_TIMEOUT:-240}" "$HOME/.local/bin/isim" run build/Vendetta.app \
-    --headless --device iphone17pro --script "$script" -UITestScenario paired > "$out/$name.log" 2>&1) &
+    --headless --device "${ISIM_DEVICE:-iphone17pro}" --script "$script" -UITestScenario paired > "$out/$name.log" 2>&1) &
 }
 
 cases_done() { wait; }

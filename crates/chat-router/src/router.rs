@@ -2736,6 +2736,7 @@ fn status_symbol(agent: &Agent) -> &'static str {
         AgentState::Approval => "⚠",
         _ if agent.question_pending => "?",
         AgentState::Running => "▶",
+        AgentState::Idle | AgentState::Input if agent.team_working => "▷",
         AgentState::Idle | AgentState::Input => "✓",
         AgentState::Unknown if agent.starting => "◌",
         AgentState::Unknown => "○",
@@ -2766,7 +2767,7 @@ pub(crate) fn topic_name(agent: &Agent, master: bool) -> String {
 /// A topic name without its leading status symbol.
 fn topic_body(name: &str) -> &str {
     name.split_once(' ')
-        .filter(|(prefix, _)| matches!(*prefix, "▶" | "✓" | "?" | "⚠" | "◌" | "○" | "■"))
+        .filter(|(prefix, _)| is_status_symbol(prefix))
         .map_or(name, |(_, body)| body)
 }
 
@@ -2790,6 +2791,31 @@ fn bounded_topic_name(name: &str) -> String {
             units <= 128
         })
         .collect()
+}
+
+/// Whether a topic name's first word is a status symbol it leads with.
+pub(crate) fn is_status_symbol(word: &str) -> bool {
+    matches!(word, "▶" | "▷" | "✓" | "?" | "⚠" | "◌" | "○" | "■")
+}
+
+/// An agent's state as `/agents` lists it: a manager whose team still works
+/// says so, though its own state stays idle.
+fn agent_state_label(agent: &Agent) -> &'static str {
+    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
+        "team working"
+    } else {
+        state_label(agent.state)
+    }
+}
+
+/// An agent's status text: a manager whose team still works says so, though
+/// it takes messages as an idle one does.
+pub fn agent_status(agent: &Agent) -> &'static str {
+    if agent.team_working && matches!(agent.state, AgentState::Idle | AgentState::Input) {
+        "Team working: its team is still at work. Reply in its topic to send a message."
+    } else {
+        status(agent.state)
+    }
 }
 
 fn state_label(state: AgentState) -> &'static str {

@@ -229,6 +229,16 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         agents.push(described);
     }
     place_in_teams(&mut agents);
+    let working: std::collections::HashSet<String> = agents
+        .iter()
+        .filter(|agent| crate::agents::teams::works(agent))
+        .filter_map(|agent| agent["conversation_key"].as_str().map(str::to_owned))
+        .collect();
+    crate::agents::teams::mark_team_working(
+        &crate::agents::teams::current(),
+        &mut agents,
+        &working,
+    );
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
     crate::projects::file::mark(&mut agents);
     crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
@@ -633,6 +643,38 @@ fn place_in_teams(agents: &mut [Value]) {
     }
 }
 
+/// The conversations of live agents that work for their managers'
+/// `team_working`, as `list_agents` would mark them.
+fn live_working(panes: &[Pane], unplaced: &[Discovered]) -> std::collections::HashSet<String> {
+    let boot = vendetta_ui_common::process::boot_id();
+    panes
+        .iter()
+        .filter(|pane| !pane.dead)
+        .flat_map(|pane| &pane.agents)
+        .chain(unplaced.iter().map(|found| &found.agent))
+        .filter_map(|agent| {
+            let start = discovery::process_start(agent.pid);
+            if start.is_empty() {
+                return None;
+            }
+            let described = json!({
+                "state": agent.state,
+                "question_pending": agent.question_pending,
+                "starting": discovery::starting(agent.updated_ms, &start),
+            });
+            crate::agents::teams::works(&described).then(|| {
+                conversation_key(
+                    boot,
+                    agent.provider.as_str(),
+                    agent.pid,
+                    &start,
+                    &agent.session_id,
+                )
+            })
+        })
+        .collect()
+}
+
 fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ListHistory = serde_json::from_value(arguments)?;
     let limit = args.limit.unwrap_or(256);
@@ -697,6 +739,11 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     for value in &mut entries {
         place(&teams, &mutes, &kept, value);
     }
+    crate::agents::teams::mark_team_working(
+        &teams,
+        &mut entries,
+        &live_working(&panes, &control.unplaced),
+    );
     crate::agents::auto_delete::mark(&mut entries, master);
     crate::projects::file::mark(&mut entries);
     Ok(json!({"entries":entries}))

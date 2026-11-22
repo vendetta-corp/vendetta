@@ -162,6 +162,22 @@ extension AppModel {
         }
     }
 
+    // MARK: Team trees
+
+    static func treeKey(_ plugin: String, _ page: String, _ node: String) -> String { "\(uiKey(plugin, page))#\(node)" }
+
+    /// Whether the owner opened an agent's team tree on this device.
+    func treeOpen(_ plugin: String, _ page: String, _ node: String) -> Bool {
+        uiOpenTrees.contains(Self.treeKey(plugin, page, node))
+    }
+
+    func setTreeOpen(_ plugin: String, _ page: String, _ node: String, _ open: Bool) {
+        let key = Self.treeKey(plugin, page, node)
+        guard open != uiOpenTrees.contains(key) else { return }
+        if open { uiOpenTrees.insert(key) } else { uiOpenTrees.remove(key) }
+        UserDefaults.standard.set(uiOpenTrees.sorted(), forKey: "ui-open-trees")
+    }
+
     // MARK: Clicks
 
     /// Opens what a `page` or `navigate` names; true when it was one.

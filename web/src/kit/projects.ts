@@ -7,7 +7,7 @@ import { type ProjectFile, fileView } from "./projectFiles";
 import { type HistoryEntry, entryProject } from "./support";
 
 /** The states a project row counts, in the order it shows them: what needs the owner first. */
-export const COUNTED_STATES = ["approval", "question", "running", "starting", "idle", "unknown"] as const satisfies readonly AgentState[];
+export const COUNTED_STATES = ["approval", "question", "running", "starting", "team_working", "idle", "unknown"] as const satisfies readonly AgentState[];
 
 export type CountedState = (typeof COUNTED_STATES)[number];
 
