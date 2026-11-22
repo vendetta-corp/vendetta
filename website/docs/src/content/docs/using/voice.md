@@ -2,7 +2,7 @@
 title: "Transcription and dictation"
 description: "The speech plugin (vendetta-speech) offers one speech-to-text service to the other plugins."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/voice.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-22
 lead: false
 ---
 
@@ -35,7 +35,9 @@ A recording can be up to 32 MiB of Ogg or WebM Opus, M4A, MP3, or WAV, and up to
 refused. It goes to the service in parts of about two minutes, each ending at a
 pause, one after another, all within ten minutes; if any part fails, the whole
 recording does. Formats other than 16-bit mono WAV are converted with `ffmpeg` on
-Linux and refused elsewhere. Nothing is retried, and neither the plugin nor the worker
+Linux and refused elsewhere. A part that fails on the connection or a busy service
+(HTTP 408, 429, or 5xx) is tried again up to three times, 1, 2, then 4 seconds apart;
+any other failure is final. Neither the plugin nor the worker
 keeps audio or transcripts; dictation keeps a recording only until its text is delivered
 ([kept dictations](#kept-dictations)).
 
@@ -53,7 +55,7 @@ setting.
 Your worker serves only people your registry gives voice: one transcription at a time
 for each person, recordings up to 16 MiB, two readings open for each, closed after two
 idle minutes, pieces of at most 4,500 characters and 40,000 in a reading. It keeps
-and logs neither audio nor text, and retries nothing; if your worker cannot be reached,
+and logs neither audio nor text; if your worker cannot be reached,
 their voice notes are refused, as they would be without a service. Their Vendetta asks
 again every 10 seconds, so voice turns on for their apps once their link to you is up,
 whichever worker started first, and off when you stop giving it, with no restart.
@@ -96,13 +98,16 @@ voice = "JBFqnCBsd6RMkjVDRZzb"   # ElevenLabs voice ID
 ```
 
 A small model can first rewrite each reply for listening, as the reading starts. The
-app plugin runs it: a preset runs the provider's CLI without your hooks, plugins,
-MCP servers, rules, or sessions; a `command` reads the instructions and reply on stdin
+app plugin asks the harness for its command and runs it: Claude, Codex, and omp run
+their CLI without your hooks, plugins, MCP servers, rules, or sessions. `provider`
+names any harness the worker lists as `completes`, and defaults to your default
+harness. Without one that completes, replies are read as they are, and the app
+plugin's log says why. A `command` instead reads the instructions and reply on stdin
 and prints the text to read.
 
 ```toml
 [plugins.app.narration.rewrite]
-provider = "claude"   # claude | codex | omp; or command = [...] instead
+provider = "claude"   # a harness id; or command = [...] instead
 model = "haiku"
 effort = "low"        # minimal | low | medium | high
 # timeout_seconds = 30  # 5–120

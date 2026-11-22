@@ -2,7 +2,7 @@
 title: "Managed agents"
 description: "Agents started by Vendetta run in native panes inside one pinned Agents tab (window 0) per project, on your normal tmux server."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/agents.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-20
 lead: false
 ---
 
@@ -44,11 +44,15 @@ the container is their boundary. Configure each harness:
 
 ```toml
 [harnesses]
-default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram
+default = "claude"   # preselected in the TUI, `vendetta agent create`, and Telegram;
+                     # unset: the first launchable harness
 [harnesses.claude]
 args = []
 # models = ["opus", "sonnet"]   # offered at creation; any other may be typed
 ```
+
+A table names a harness Vendetta launches, or one a harness plugin `harness-ID` serves,
+such as `[harnesses.opencode]`, before that plugin has run.
 
 To have a provider's host agents run without asking (YOLO), give it its flag. Tools
 are then auto-approved, and Codex runs without its sandbox: use it only in projects
@@ -96,10 +100,15 @@ no pending question or approval. It never stops:
 
 - the Master;
 - agents you started by hand;
-- agents that are running or in an unknown state.
+- agents that are running or in an unknown state. A Claude whose Vendetta Mod
+  stopped reporting reads unknown; once that has lasted longer than the timeout,
+  it stops if the Mod last read it idle with no question;
+- agents a project's `vendetta.toml` declares: those stop while idle only as their
+  file's `idle_stop` allows ([Project file](/running/project-file/#stopping-while-idle)).
 
 Typing in the preview or in a terminal showing the agent counts as activity, and so
-do new transcript records and clients attaching to its pane. Status polling does not.
+do new transcript records and clients attaching to its pane. Text typed into Claude's
+prompt and not sent holds it too. Status polling does not.
 Worker restarts keep the elapsed time. `/agents` in Telegram shows each agent's eligibility.
 
 Stopping is silent, and the conversation and topic stay. Send a message in the

@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-20
 lead: false
 ---
 
@@ -237,6 +237,8 @@ focus it. It lists every live agent
 in the HUD's order (running first, then most recent), then exited conversations,
 newest first. The order stays fixed while the chooser is open, and new agents are
 appended at the end.
+A Claude whose Vendetta Mod stopped reporting reads unknown, and its row says for how
+long ("status stale for 3h").
 
 - **Enter on an exited conversation** restores that exact conversation in a fresh
   pane of its project's Agents tab. This works for Codex, omp, Claude Code, and

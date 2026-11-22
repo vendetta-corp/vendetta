@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-22
 lead: false
 ---
 
@@ -56,10 +56,10 @@ together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people); `master_project`: the project the Master runs in, which clients
 list as no project, on home, the projects view, or a new agent's choices, since the Master's
-own row stands for it; absent without a Master), `groups`, `topics`, each chat's
+own row stands for it; absent without a Master), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
 absent when none has one); `welcome` carries the same `epoch`,
-`seq`, `device`, and `features`. Every later change is an event with a strictly increasing `seq`;
+`seq`, `device`, `features`, and `harnesses`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -92,7 +92,7 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,deletes_ms?,machine?,start?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `unknown`, or `exited`; `starting` is an
@@ -136,10 +136,15 @@ Events (`type`):
   the admin shared once it is idle (it is working, asking, or waiting on approval
   now). Clients show a small quiet marker on the chat's row and header ("Updating
   tools" where words are shown), never as a state of its own.
-  `declared` `{folder,id,paused,failed?}`, only for an agent a project's
+  `stale_ms`, live state, is when the agent's status was last reported, present only
+  while it reports no more (its harness's native bridge stopped; its `state` is `unknown`).
+  Clients show "Status stale for 3h" in quiet text on the chat's row and header.
+  `declared` `{folder,id,paused,idle_stopped,failed?}`, only for an agent a project's
   [`vendetta.toml`](/running/project-file/) declares: it always runs, a stop pauses it,
-  and `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
-  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused or failed.
+  `idle_stopped` says its file let it stop while idle and a message starts it, and
+  `failed` (`crash_loop`, `start_uncertain`) waits for the owner. Clients show a
+  declared badge, and Start (`agents` `start_declared {folder,id}`) while paused,
+  idle-stopped, or failed.
   `machine` `{name,state}`, only for an agent in a [project machine](/running/machines/),
   names it, with `state` `running`, `stopped` (its conversations are exited until
   resumed), `unreachable` (the state shown is the last one reported, and it takes
@@ -379,6 +384,7 @@ with each step's strip and an item reply's prompt.
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
+| `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
@@ -1049,17 +1055,8 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   (or with `item`, that action's) `ask`. Show `notice`, follow `on` (a `page` or a
   `navigate`).
 
-### Claude login
-
-`claude_login {request}` (admin devices; `admin_only` elsewhere) replies `claude_login_result {request, ok,
-value?}`, `value` the worker's `claude_login` ([protocol](/building/protocol/#claude-proxy)):
-`{plugin: "running"|"unavailable", source: {present, expires_ms, refreshed_ms, refresh:
-"ok"|"running"|"failed"|null} | null, targets: [{id, kind: "machine"|"instance",
-instance, machine, state, last_used_ms, requests, input_tokens, output_tokens, error}]}`,
-`state` `waiting`, `ready`, `active`, `refused`, or `error`. Status only; it never
-carries a token. Settings shows the login's expiry, a failed refresh as "run /login in
-your Claude", and one row per target. A `claude_login {}` event says it
-changed: ask again.
+The admin's Claude login, its expiry and each machine's and person's use of it, is the
+`claude-proxy` plugin's `settings` page (`claude-login`).
 
 ### Queue
 
@@ -1075,6 +1072,38 @@ Once the agent has been idle for a few seconds with no other input pending,
 the first item is sent as an ordinary owner message; the next waits until the
 agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
 `resume`. Queues live in memory only and are lost when the plugin restarts.
+
+### Command mode
+
+`command {on, looking_at?}` puts the device in command mode (`on: true`) or takes it
+out, and is sent again whenever `looking_at` changes: the `conversation_key` hash (32
+hex) of the agent open beside the Master in the command screen, absent when none. It
+holds for the connection: a dropped connection is `on: false`. The server calls the
+worker's [`set_command_mode`](/building/protocol/#command-mode) for the device, and sends it
+again after reconnecting to the worker. While a device is on:
+
+- each `send` from it to the Master's chat starts with the command marker, one line
+  before the text (for a voice note, before its transcript), which the worker records
+  as the owner's prompt:
+
+  ```
+  [Vendetta command mode: the owner hears your reply aloud. Looking at "TITLE" (vendetta://conversation/HASH).]
+  ```
+
+  The "Looking at" sentence comes only with `looking_at`; `TITLE` is that agent's
+  title, quoted as untrusted data, one line of at most 80 characters. The chat shows
+  the owner's words without it, history copies too.
+- the device gets no pushes for chats other than the Master's (the root chat counts
+  as the Master's), and its `message` and `edit` events of those chats come without
+  `alert`, so they play no sound; the Master's arrive as usual, and it speaks the rest
+  from the [command feed](/building/protocol/#command-mode).
+
+In the command screen, a paragraph or list item of a Master reply whose whole content
+is one `vendetta://conversation/HASH` link (bare or `[text](…)`, no reply anchor)
+renders as a live agent row: state glyph, title, project colour, and what it does now
+(its running progress line, else its last reply's opening, else its state), kept
+current from the client's own state. A hash the client does not know stays a plain
+link. Speech skips those lines. Elsewhere the reply renders as any other.
 
 ### Narration
 
@@ -1096,16 +1125,34 @@ without calling the service again. With `narration_rewrite: true`, a small
 model first rewrites the text for listening as it streams, so clients send the
 reply whole, Markdown included.
 
+### Harnesses
+
+`snapshot` and `welcome` carry `harnesses`, and a `harnesses {harnesses}` event replaces
+the list when it changes: each `{id, name, logo?, capabilities, efforts, launchable,
+running}`, as the worker's [`harnesses`](/building/protocol/#harnesses) says. Apps name no
+harness themselves: they show `name`, and for an id no harness has (a topic, history
+entry, or schedule of one since removed), the id itself with their generic agent icon,
+as for a harness with no `logo`. `logo` holds blob IDs `fetch` returns, `svg` and `png`
+(96×96), with `svg_dark` and `png_dark` for dark backgrounds when the brand has them;
+an ID names its content, so it is the cache key. Browsers draw the SVG as an image from a
+blob URL, never inline; the iOS app draws the PNG. What the apps offer follows the
+capabilities: the harnesses a new agent can run are the `launchable` ones; a schedule's
+new conversation takes a `launchable` one, its reused conversation one with `transcripts`
+too, and an exact session any; project machines run those with `machines`; the usage
+strip shows those with `usage_limits`.
+
 ### Agents
 
 `agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
 replied as `sessions:[{name,cwd}]` once each by name, most recently used first,
 as the chooser ranks them), `options` (`launch_options`, replied as
-`{default_provider, ephemeral_after_ms, providers:[{provider, models, efforts, live, team:{model?, effort?}}]}`:
-what `create` may take, `live` when a running agent of that provider takes `set_choice`), `history` (`list_history`,
+`{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}]}`:
+what `create` may take; its efforts are the [harness](#harnesses)'s, and a running agent of one
+with `changes_model_live` takes `set_choice`), `history` (`list_history`,
 replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversation_key,kept,ephemeral,deletes_ms?}]`,
 live agents first with running ones leading, then by recent activity; an entry
-with an app chat carries it as `topic`), `create` (an optional
+with an app chat carries it as `topic`; no event says history changed, so a client
+holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
 `model` and `effort` from `options` start it on them; `group`, a received shared
 project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
 `prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`
@@ -1238,7 +1285,8 @@ first-hand (`live: true`) or from its provider's vendored list, with `source`
 `prompt`; names this router handles itself are replaced by its own that work
 from the app, `source: "vendetta"`: `/help`, `/agents`, `/status`, `/progress`,
 `/read`, `/photo <path>`, `/stop`, `/delete`, `/mute`,
-`/unmute`, `/keep`, `/unkeep`, and in an OMP chat `/queue <prompt>` and `/new`. Nothing is kept;
+`/unmute`, `/keep`, `/unkeep`, `/queue <prompt>` when the chat's harness has `queues_prompts`, and `/new`
+when it has `resets_from_chat`. Nothing is kept;
 fetch it again after reconnecting.
 
 `stop {topic}` ends the live agent behind a chat with the core's guarded

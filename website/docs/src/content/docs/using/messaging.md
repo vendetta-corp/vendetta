@@ -2,7 +2,7 @@
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/messaging.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-20
 lead: false
 ---
 
@@ -52,7 +52,8 @@ leaves the picker. Optional profiles:
 
 ```toml
 [[master.sessions.profiles]]
-name = "reader"                       # omp unless provider is set
+provider = "omp"                      # a harness that takes session profiles
+name = "reader"
 description = "Read and search only"
 skills = []
 tools = ["read", "grep", "glob", "web_search"]
@@ -64,7 +65,8 @@ description = "Claude read/search tools"
 tools = ["Read", "Grep", "Glob"]
 ```
 
-Omitted fields inherit native settings, and empty lists disable that capability.
+`provider` is required. Omitted fields inherit native settings, and empty lists
+disable that capability.
 A profile is fixed for the conversation's lifetime. It selects launch options and
 is not a sandbox.
 

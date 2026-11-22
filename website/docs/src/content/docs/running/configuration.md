@@ -2,7 +2,7 @@
 title: "Configuration"
 description: "~/.config/vendetta/config.toml holds every setting; the chooser, vendetta tui, reads its [tui] table each time it opens and says there what is wrong with it."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/configuration.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-21
 lead: false
 ---
 
@@ -29,14 +29,13 @@ vendetta config reload   # apply it now and print what changed
 icons = "auto"         # auto, nerd, text; shared with the HUD
 
 [tui]
-view = "agents"        # all, agents, codex, omp, claude, opencode, gemini, aider
+view = "agents"        # all, agents, or a provider's id: codex, omp, claude, ...
 focus = "tree"         # tree (the projects, in the projects view) or history (--focus overrides)
 expand = "tabs"        # sessions, tabs, panes
 sort = "activity"      # activity, name, status
 confirm_jumps = true   # hints select; Enter opens
 relative_jumps = true  # hints count from the selection
-large_openai_icon = true  # two-column badges via Kitty graphics
-large_pi_icon = true
+large_icons = true     # two-column provider badges via Kitty graphics
 refresh_ms = 1000
 
 [tui.compact]
@@ -194,13 +193,18 @@ vendetta secret audit         # what was read, asked, and decided
 
 ## How status is detected
 
-- **Discovery:** agents are found among your processes by provider. Process ancestry
+- **Discovery:** agents are found among your processes by the rules each harness
+  declares (its plugin's, [Plugins](/running/plugins/#writing-a-harness)). Process ancestry
   places each in its tmux pane; agents outside tmux are grouped by git project,
   unless their `XDG_STATE_HOME` or `HOME` names another Vendetta state directory.
 - **Status:** integrations write small status records to `~/.local/state/vendetta`.
   A record counts only while its process is alive with the same provider and start
-  time, so a reused PID never inherits stale state.
-- **Codex fallback:** without hooks, Codex status comes from its rollout files.
+  time, so a reused PID never inherits stale state. Native bridges' sockets live there
+  too, so the worker warns at start when `XDG_STATE_HOME` is too long for a Unix
+  socket path, and says how long it may be. A helper that cannot run logs why to
+  `native-failures.log` there, and the worker repeats each line in its own log.
+- **Transcript status:** a harness whose agents' status is their transcript, as Codex's,
+  reads it from there when no hook reports it.
 - **Quiet agents:** an agent never becomes idle just because it has gone quiet.
 
 `vendetta snapshot` prints the tmux panes and their agents as JSON. Its `source` field

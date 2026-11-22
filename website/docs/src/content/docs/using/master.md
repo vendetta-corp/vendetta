@@ -2,7 +2,7 @@
 title: "Master and agent control"
 description: "vendetta agent lets an agent, or you, control the others: list and read them, send prompts, answer their questions, and launch, resume, interrupt, or stop them."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/master.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-22
 lead: false
 ---
 
@@ -144,6 +144,22 @@ only when the manager flags it with `vendetta agent notify`, as it does for what
 must know. Replies to your own prompts always alert. A muted sub-manager's flagged
 reply reaches its managers instead of you.
 
+## Command mode
+
+In the web client's command screen you talk with the Master aloud. While any device is
+in command mode, the worker sends the Master the **command feed**: your agents'
+questions, approvals, errors, finished turns, and exits, for agents that would alert
+you, managers' own turns, and every agent's approvals (format and timing:
+[protocol](/building/protocol/#command-mode)). The Master tells you what needs you; the other
+alerts of that device stay silent. Your words reach it with a marker line saying you
+hear the reply aloud and which agent you have open, so "tell it…" means that one
+([app protocol](/building/app-protocol/#command-mode)).
+
+The default Master prompt asks it, for marked prompts and feed prompts, to reply in one
+or two plain sentences, what needs you first, agents by title, then one line per agent
+it names holding only that agent's chat link, which the command screen shows as a live
+row. It answers an agent's question only on your explicit words and never an approval.
+
 ## Running a Master
 
 Set the Master project and how to start it:
@@ -157,36 +173,39 @@ project = "vendetta-master"
 
 [master.start]
 cwd = "/home/you/.local/share/vendetta/master"
-command = ["/home/you/.local/bin/claude-master", "--dangerously-skip-permissions"]
+harness = "claude"   # default: your default harness
+arguments = ["--dangerously-skip-permissions"]
 ```
 
-`cwd` must exist. `vendetta master-start` starts it in its project's Agents tab, or does
+The harness starts the Master with its own launcher, given `arguments`: Claude and omp
+have one. `command = [...]` instead runs a launcher of your own, as an argv. `cwd` must
+exist. `vendetta master-start` starts it in its project's Agents tab, or does
 nothing if one is running. Only one Master can run at a time. A message in the root
 chat of Telegram, Discord's `#control`, or the app also starts it when none is running.
 
-**Claude Master.** `install.sh` installs `claude-master` and a default
-`~/.config/vendetta/master-prompt.md`. The launcher behaves as follows:
+**Claude Master.** `install.sh` installs a default `~/.config/vendetta/master-prompt.md`.
+The launcher behaves as follows:
 
 - It runs `claude` with no MCP servers and appends the prompt file to the system
   prompt.
 - It resumes the newest conversation in `cwd`, preferring ones bound to messaging,
   and never deleted ones.
-- `--resume ID` picks a conversation, and other arguments go to `claude` as they are.
+- `--resume ID` picks a conversation, `--prompt-file PATH` another prompt, and other
+  arguments go to `claude` as they are.
 
-**omp Master.** [integrations/omp-master](https://github.com/vendetta-sh/vendetta/blob/main/integrations/omp-master) runs an isolated
-`vendetta-master` omp profile in YOLO mode. Set it up as follows:
+**omp Master.** Its launcher runs an isolated `vendetta-master` omp profile in YOLO
+mode. Set it up as follows:
 
-- Install it as `~/.local/bin/omp-master`.
 - Install [integrations/vendetta-auth-broker.service](https://github.com/vendetta-sh/vendetta/blob/main/integrations/vendetta-auth-broker.service)
-  as a systemd user unit, which shares model logins; `omp-master` starts it. The
+  as a systemd user unit, which shares model logins; the launcher starts it. The
   profile's `agent/config.yml` points `auth.broker.url` at
   `http://127.0.0.1:18765`. Link `auth-broker.token` from `~/.omp`.
 
-**Start with tmux.** To start the omp Master whenever the tmux server in
-`[plugins.host-tmux] socket` starts or a client attaches to it:
+**Start with tmux.** To start the Master whenever the tmux server in
+`[plugins.host-tmux] socket` starts or a client attaches to it (`install.sh` installs
+`vendetta-master-autostart`):
 
 ```sh
-install -m 755 integrations/omp-master-start ~/.local/bin/omp-master-start
 install -m 644 integrations/tmux-master.conf ~/.local/share/vendetta/tmux-master.conf
 ```
 
