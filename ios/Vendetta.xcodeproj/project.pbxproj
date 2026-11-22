@@ -124,6 +124,7 @@
 		CB7968D9AADFAF0F4D87F028 /* ShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7B571565301ECD1DDF4DA32 /* ShareTests.swift */; };
 		CE62699015367DA8A37B4E1F /* Speech.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22EA8D1B019467094777513 /* Speech.swift */; };
 		89D2974EE4875CB0B14946D6 /* VoiceMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = B85A3C7D86C7F26F4998E1BC /* VoiceMode.swift */; };
+		0089D0835E97FB736455D70C /* CommandShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F7D5109BF7A1D6C67C8669 /* CommandShortcut.swift */; };
 		F1BE3256BB92F3AD7E09AB67 /* CommandIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39ECF872512161DACE9DD0DE /* CommandIntent.swift */; };
 		A9F5526058235D06BED935A2 /* MockCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = 140A20ADE3D9F5A37A4EF3CE /* MockCommand.swift */; };
 		6C5A1DF1A26339A8F557D921 /* CommandControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1DE239E1D7D5D7D4FA1A9782 /* CommandControl.swift */; };
@@ -307,6 +308,7 @@
 		9C431E702A970E67C0343002 /* VendettaUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VendettaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A22EA8D1B019467094777513 /* Speech.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
 		B85A3C7D86C7F26F4998E1BC /* VoiceMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceMode.swift; sourceTree = "<group>"; };
+		A4F7D5109BF7A1D6C67C8669 /* CommandShortcut.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandShortcut.swift; sourceTree = "<group>"; };
 		140A20ADE3D9F5A37A4EF3CE /* MockCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockCommand.swift; sourceTree = "<group>"; };
 		1DE239E1D7D5D7D4FA1A9782 /* CommandControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandControl.swift; sourceTree = "<group>"; };
 		F172617AB49CA690B4312D6B /* CommandMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandMode.swift; sourceTree = "<group>"; };
@@ -640,6 +642,7 @@
 				0BB3B8D321E4C26BBA1B2BB7 /* SharingModel.swift */,
 				A22EA8D1B019467094777513 /* Speech.swift */,
 				B85A3C7D86C7F26F4998E1BC /* VoiceMode.swift */,
+				A4F7D5109BF7A1D6C67C8669 /* CommandShortcut.swift */,
 				140A20ADE3D9F5A37A4EF3CE /* MockCommand.swift */,
 				1DE239E1D7D5D7D4FA1A9782 /* CommandControl.swift */,
 				F172617AB49CA690B4312D6B /* CommandMode.swift */,
@@ -937,6 +940,7 @@
 				DC932C8D68E15D79DCC14455 /* SharingViews.swift in Sources */,
 				CE62699015367DA8A37B4E1F /* Speech.swift in Sources */,
 				89D2974EE4875CB0B14946D6 /* VoiceMode.swift in Sources */,
+				0089D0835E97FB736455D70C /* CommandShortcut.swift in Sources */,
 				F1BE3256BB92F3AD7E09AB67 /* CommandIntent.swift in Sources */,
 				A9F5526058235D06BED935A2 /* MockCommand.swift in Sources */,
 				6C5A1DF1A26339A8F557D921 /* CommandControl.swift in Sources */,

@@ -65,9 +65,13 @@ struct CommandButton: View {
     var island = false
 
     var body: some View {
-        Button(intent: CommandLineIntent(action)) {
+        #if !targetEnvironment(simulator)
+            Button(intent: CommandLineIntent(action)) {
+                LiveCommandLabel(action, muted: muted, island: island)
+            }
+            .buttonStyle(.plain)
+        #else
             LiveCommandLabel(action, muted: muted, island: island)
-        }
-        .buttonStyle(.plain)
+        #endif
     }
 }

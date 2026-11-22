@@ -65,6 +65,10 @@ final class LiveActivities {
                     }
                 }
             }
+            // Command mode never outlives the app: one left from before is stale.
+            for activity in Activity<VendettaActivity>.activities where activity.attributes.kind == .command {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
             for activity in Activity<VendettaActivity>.activities { watch(activity) }
             Task { @MainActor in
                 for await activity in Activity<VendettaActivity>.activityUpdates { watch(activity) }
@@ -173,6 +177,8 @@ final class LiveActivities {
     /// Command mode's activity ended on the phone (swiped away, or by iOS).
     var commandEnded: (() -> Void)?
     private var lastCommand: LiveContent?
+    private var nextCommand: LiveContent?
+    private var updatingCommand = false
 
     /// Command mode's activity is on the lock screen.
     var commandShowing: Bool {
@@ -195,7 +201,17 @@ final class LiveActivities {
                 $0.attributes.kind == .command && $0.activityState == .active
             }
             if let activity = running.first {
-                Task { await activity.update(ActivityContent(state: content, staleDate: nil, relevanceScore: 100)) }
+                // One update at a time, the newest content last.
+                nextCommand = content
+                guard !updatingCommand else { return }
+                updatingCommand = true
+                Task { @MainActor in
+                    while let next = self.nextCommand {
+                        self.nextCommand = nil
+                        await activity.update(ActivityContent(state: next, staleDate: nil, relevanceScore: 100))
+                    }
+                    self.updatingCommand = false
+                }
                 return
             }
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
