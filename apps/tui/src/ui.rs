@@ -642,6 +642,7 @@ struct App {
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
+    people_screen: Option<crate::people_ui::Screen>,
     overview: Option<crate::pages_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     /// A manager's "Team model & effort".
@@ -986,6 +987,7 @@ impl App {
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,
+            people_screen: None,
             overview: None,
             launch_dialog: None,
             team_dialog: None,

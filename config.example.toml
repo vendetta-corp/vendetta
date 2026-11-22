@@ -639,6 +639,7 @@ native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # tasks, from the plugin serving them
 calendar = ["C"] # tasks on a week calendar with hourly timeline
+people = ["U"] # people and what each has from you, read-only
 new_agent = ["n"] # shared managed launch: provider, project, cwd, optional provider-filtered profile
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
