@@ -27,7 +27,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import owned_worker  # noqa: E402
-from instances import Fixture, check, free_port  # noqa: E402
+from people_cli import Fixture, check, free_port  # noqa: E402
 
 OTHERS = {
     'TCP': {'443': {'HTTPS': True}, '6984': {'HTTPS': True}},
