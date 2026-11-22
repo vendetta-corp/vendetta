@@ -15,7 +15,7 @@ This page lists everything an agent can send you beyond a text reply, for anyone
 
 `install.sh` puts them in `~/.agents/skills` and links them from `~/.claude/skills` and `~/.codex/skills` when those exist. Claude Code reads the `vendetta` skill from its Mod's folder. The Mod and the omp extension add one line pointing at it to each root session's system prompt, never to a teammate's or a task agent's.
 
-An agent in a :term[container project] gets only the `vendetta` skill. The admin gives it another with `vendetta instance pick --machines --skill NAME` for their own container projects, or with a person's name in place of `--machines`. See [Skills and MCP servers you pick](/running/people/#skills-and-mcp-servers-you-pick).
+An agent in a :term[container project] gets only the `vendetta` skill. The admin gives it another with `vendetta share TARGET --skill NAME`, on `everyone`, a person, or one project. See [Sharing](/running/people/#sharing).
 
 The sources are in `integrations/skills/`.
 
