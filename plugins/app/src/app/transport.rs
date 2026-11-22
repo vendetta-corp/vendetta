@@ -395,6 +395,10 @@ impl Transport for App {
         true
     }
 
+    fn holds_input_behind_questions(&self) -> bool {
+        true
+    }
+
     fn holds_alerts(&self) -> bool {
         true
     }

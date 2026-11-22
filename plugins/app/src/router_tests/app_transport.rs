@@ -3300,9 +3300,10 @@ fn an_approval_answered_in_the_app_ends_at_the_next_tick_however_many_chats_ther
 }
 
 #[test]
-fn a_photo_refused_for_a_question_shows_its_card() {
+fn messages_sent_during_a_question_wait_for_it_beside_its_one_card() {
     let (_directory, harness, hub, mut router, inbox, far) = many_app_chats();
-    let (_, topic) = open_two_questions(&harness, &router, far);
+    let (agent, topic) = open_two_questions(&harness, &router, far);
+    harness.lock().native_images.insert(agent);
     let mut png = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut png, 1, 1);
@@ -3311,67 +3312,95 @@ fn a_photo_refused_for_a_question_shows_its_card() {
         let mut writer = encoder.write_header().unwrap();
         writer.write_image_data(&[255, 0, 0, 255]).unwrap();
     }
-    let photo = |client: &str| {
+    let send = |client: &str, text: Option<&str>, photo: bool| {
         hub.submit(crate::app::OwnerInput {
             page_marks: None,
             preamble: None,
             postscript: None,
             client_id: client.into(),
             topic: Some(topic.clone()),
-            text: None,
+            text: text.map(Into::into),
             reply_to: None,
             progress_item: None,
             page: None,
-            attachments: vec![crate::app::Attachment {
-                kind: crate::app::AttachmentKind::Photo,
-                mime: "image/png".into(),
-                bytes: png.clone(),
-                file_name: None,
-                duration: None,
-                marks: Vec::new(),
-                video: None,
-            }],
+            attachments: photo
+                .then(|| crate::app::Attachment {
+                    kind: crate::app::AttachmentKind::Photo,
+                    mime: "image/png".into(),
+                    bytes: png.clone(),
+                    file_name: None,
+                    duration: None,
+                    marks: Vec::new(),
+                    video: None,
+                })
+                .into_iter()
+                .collect(),
             marks: Vec::new(),
         })
-        .unwrap();
+        .unwrap()
     };
-    // The owner's photo comes before any tick has seen the question: the
-    // refusal shows the card, once.
-    photo("first");
+    let reached = |harness: &Arc<Mutex<Harness>>| {
+        harness
+            .lock()
+            .calls
+            .iter()
+            .filter(|(name, _)| name == "send_image" || name == "send_message")
+            .count()
+    };
+    // The owner's text comes before any tick has seen the question: it
+    // waits, and the question shows its card once.
+    let first = send("first", Some("i had to reload the page"), false);
     router.tick().unwrap();
-    assert_eq!(
-        question_cards(&hub, &topic).len(),
-        1,
-        "{:?}",
-        app_messages(&hub)
-    );
     inbox.push(vendetta_protocol::Event::Agents);
     for _ in 0..8 {
         router.tick().unwrap();
     }
+    // A photo sent while the card shows waits too, behind the text.
+    let second = send("second", None, true);
+    router.tick().unwrap();
     assert_eq!(
         question_cards(&hub, &topic).len(),
         1,
         "{:?}",
         app_messages(&hub)
     );
-    // Refused again, it shows the card again, below the refusal.
-    photo("second");
-    router.tick().unwrap();
-    assert_eq!(
-        question_cards(&hub, &topic).len(),
-        2,
-        "{:?}",
+    let owner = |id: &str| {
         app_messages(&hub)
+            .into_iter()
+            .find(|message| message["id"] == id)
+            .unwrap()
+    };
+    for id in [&first, &second] {
+        let message = owner(id);
+        assert_eq!(message["receipt"], "waiting", "{message}");
+        assert_ne!(message["outcome"], "rejected", "{message}");
+    }
+    assert_eq!(
+        reached(&harness),
+        0,
+        "a message reached the agent mid-question"
     );
-    assert!(
-        !harness
-            .lock()
-            .calls
-            .iter()
-            .any(|(name, _)| name == "send_image" || name == "send_message"),
-        "a photo reached the agent"
-    );
+    // Answered in the terminal: both go, in order.
+    {
+        let mut harness = harness.lock();
+        harness.questions.clear();
+        for agent in &mut harness.agents {
+            agent["question_pending"] = json!(false);
+        }
+    }
+    inbox.push(vendetta_protocol::Event::Agents);
+    for _ in 0..4 {
+        router.tick().unwrap();
+    }
+    let calls: Vec<String> = harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "send_image" || name == "send_message")
+        .map(|(name, _)| name.clone())
+        .collect();
+    assert_eq!(calls, ["send_message", "send_image"]);
+    assert_eq!(owner(&first)["outcome"], "accepted");
 }
 
 #[test]

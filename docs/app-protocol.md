@@ -175,7 +175,7 @@ A message has `id`, `topic` (absent for the root chat), `from` (`agent`/`owner`)
 `text`, and `format` (`plain`, `markdown`, `question`, `progress`, `progress_card`,
 `progress_update`, `styled`).
 Optional fields: `bold` (UTF-16 ranges), `buttons` (rows of `{text,data,role?}`,
-where `role` is `destructive` or `cancel`), `reply_prompt`, `reply_to`, `blobs`
+where `role` is `destructive`, `cancel`, or `reply`), `reply_prompt`, `reply_to`, `blobs`
 `[{id,mime,size,width?,height?,file_name?,duration?,duration_ms?,frame_rate?}]` (`duration` a voice note's or
 spoken reply's seconds, `duration_ms` a video's or audio file's, `frame_rate` a video's), `client_id`, `outcome`, `reason`, `receipt`, `edited`,
 `transcript` (an owner voice note's confirmed transcription, added by an `edit`),
@@ -260,6 +260,10 @@ The server prepares what clients show:
   `[{number,label,detail?,recommended,selected,data}]`, `actions` (custom, note,
   done, back, submit, and cancel buttons), `extras` (the custom answer and note
   given so far), and `submits_on_pick`. Picking presses the option's `data`.
+  Other / custom and the note are `reply` buttons: a client presses them and
+  puts its composer in reply to the card, whose reply is that answer; no prompt
+  message follows. A reply to an open card without a press is its custom answer.
+  There is one live card per question: its pages turn in place.
   Messages live in the plugin's memory, so after it restarts a question still open
   comes again as a new menu. A menu that takes no more answers (answered, cancelled,
   or resolved in the terminal) loses its buttons and keeps its card with
@@ -416,10 +420,12 @@ it is `accepted` and offer to send it again. Several attachments form one album,
 once: the server has all of it. A `press` is
 accepted only for a button currently on that exact message. `reply_to` names a
 message in the same topic, or one response of a running turn as `{id}~{index}`.
-A reply to a question prompt answers it, one to media sends that media along,
+A reply to an open question card or prompt answers it, one to media sends that media along,
 and one to any other text gives the agent up to 2,000 characters of that text as
 quoted context. A `reply_to` the server no longer holds fails the send, except
-with [marks](#marks).
+with [marks](#marks). Any other message sent while the agent waits on a question
+is held with `receipt: waiting` and goes, in order, once the question is answered
+or cancelled; a worker restart while it is held reports it unsent.
 
 ### Uploads
 
