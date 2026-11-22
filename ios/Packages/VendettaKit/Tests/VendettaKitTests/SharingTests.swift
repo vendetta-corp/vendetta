@@ -388,7 +388,7 @@ final class SharingTests: XCTestCase {
             SharingRequest.createProject(instance: "ana", from: .existing("~/projects/notes"), makeGit: true).fields,
             [
                 "type": "projects", "action": "create",
-                "args": ["instance": "ana", "from": ["existing": "~/projects/notes"], "make_git": true],
+                "args": ["person": "ana", "from": ["existing": "~/projects/notes"], "make_git": true],
             ])
         XCTAssertEqual(
             SharingRequest.createProject(instance: nil, from: .new("pantry"), makeGit: false).fields,
@@ -404,6 +404,38 @@ final class SharingTests: XCTestCase {
             ["type": "shares", "action": "share", "args": ["project": "groceries", "person": "ben"]])
         XCTAssertEqual(SharingRequest.unshare(id: "s1").fields, ["type": "shares", "action": "unshare", "args": ["id": "s1"]])
         XCTAssertEqual(SharingRequest.leave(id: "s2").fields, ["type": "shares", "action": "leave", "args": ["id": "s2"]])
+    }
+
+    /// docs/dev/plans/sharing.md, On the app wire.
+    func testPeopleAndSharingRequestsCarryTheContractsFields() {
+        XCTAssertEqual(SharingRequest.overview.fields, ["type": "people", "action": "overview"])
+        XCTAssertEqual(SharingRequest.connect(name: "ana").fields, ["type": "people", "action": "connect", "args": ["name": "ana"]])
+        XCTAssertEqual(
+            SharingRequest.master(name: "ana", on: false).fields, ["type": "people", "action": "master", "args": ["name": "ana", "on": false]])
+        XCTAssertEqual(
+            SharingRequest.sharingSet(to: "project:ana/pinebox", what: "mcp:gateway", on: true).fields,
+            ["type": "sharing", "action": "set", "args": ["to": "project:ana/pinebox", "what": "mcp:gateway", "on": true]])
+        XCTAssertEqual(
+            SharingRequest.sharingSources(kind: "vault", to: "everyone").fields,
+            ["type": "sharing", "action": "sources", "args": ["kind": "vault", "to": "everyone"]])
+        XCTAssertEqual(
+            SharingRequest.sharingSearch(query: "npm", to: "person:ana").fields,
+            ["type": "sharing", "action": "search", "args": ["query": "npm", "to": "person:ana"]])
+        XCTAssertTrue(RequestRetry.isRead(SharingRequest.overview.fields))
+        XCTAssertTrue(RequestRetry.isRead(SharingRequest.sharingSources(kind: "skill", to: "everyone").fields))
+        XCTAssertFalse(RequestRetry.isRead(SharingRequest.sharingSet(to: "everyone", what: "git", on: true).fields))
+    }
+
+    /// The app plugin pushes `people_overview` whole and answers `sharing` with `sharing_result`.
+    func testTheOverviewIsPushedWholeAndSharingResultsSettleTheirRequest() throws {
+        var state = ChatState()
+        let pushed = state.apply(["type": "people_overview", "seq": 3, "value": ["me": ["name": "georgi"]]])
+        XCTAssertEqual(pushed, [.peopleOverview(["me": ["name": "georgi"]])])
+        XCTAssertEqual(state.apply(["type": "people_overview", "seq": 3, "value": [:]]), [], "a replayed copy brings nothing")
+        let set = state.apply(["type": "sharing_result", "request": "r1", "action": "set", "ok": true, "value": ["on": true]])
+        guard case .result(let result) = try XCTUnwrap(set.first) else { return XCTFail("no result") }
+        XCTAssertEqual(result.request, "r1")
+        XCTAssertEqual(result.value["on"], true)
     }
 
     /// The worker's own cases (crates/protocol), which the web kit runs too.
