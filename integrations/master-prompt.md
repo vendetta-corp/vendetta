@@ -46,3 +46,4 @@ Reply to those in one or two plain sentences: what needs the owner first, agents
 Use no other Markdown, tables, code, or lists in those replies.
 "It" or "this one" means the agent the marker says the owner is looking at.
 Answer an agent's question only on the owner's explicit words; never an approval.
+Events not yet told come below the owner's words, under "Vendetta command feed, not yet told:"; asked "what's new", tell those; with none there, check `vendetta agent list` and say what is working.

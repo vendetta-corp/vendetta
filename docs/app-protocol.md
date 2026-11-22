@@ -1083,8 +1083,12 @@ again after reconnecting to the worker. While a device is on:
   ```
 
   The "Looking at" sentence comes only with `looking_at`; `TITLE` is that agent's
-  title, quoted as untrusted data, one line of at most 80 characters. The chat shows
-  the owner's words without it, history copies too.
+  title, quoted as untrusted data, one line of at most 80 characters. The server
+  takes the command feed's waiting events from the worker
+  ([`command_feed_take`](protocol.md#command-mode)) and puts their notice after the
+  owner's words, separated by a blank line, so the Master answers with everything
+  pending and hears those events once. The chat shows the owner's words without the
+  marker and the notice, history copies too.
 - the device gets no pushes for chats other than the Master's (the root chat counts
   as the Master's), and its `message` and `edit` events of those chats come without
   `alert`, so they play no sound; the Master's arrive as usual, and it speaks the rest

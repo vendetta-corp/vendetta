@@ -4,15 +4,15 @@
 //! agent's approvals. Questions, approvals, and errors go after a short window,
 //! finished turns and exits after a longer one, and one prompt carries all
 //! that is due, through `send_message`'s guards, titles and text quoted as
-//! untrusted data. Kept in memory: the devices go with the connection that
-//! set them, and a worker restart forgets them.
+//! untrusted data. The owner's own words to the Master take what waits
+//! (`take`), so the Master hears each event once. Kept in memory: the devices
+//! go with the connection that set them, and a worker restart forgets them.
 use crate::agents::relay::{Event, Kind, line, quoted};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     sync::{
-        Mutex,
-        mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
+        Condvar, Mutex, MutexGuard,
     },
     thread,
     time::{Duration, Instant},
@@ -23,6 +23,7 @@ use vendetta_protocol::reference;
 pub(crate) const URGENT: Duration = Duration::from_secs(2);
 /// How long a finished turn or exit waits for others.
 pub(crate) const BATCH: Duration = Duration::from_secs(60);
+/// The most events waiting; more are dropped.
 const QUEUE: usize = 256;
 /// The most events one prompt lists; the rest are counted.
 const PROMPT_EVENTS: usize = 40;
@@ -98,7 +99,21 @@ const FOOTER: &str = "\n\nThe owner hears your reply aloud: tell them what needs
 
 /// The prompt that tells the Master what the owner's agents did.
 pub(crate) fn prompt<T>(events: &[Event<T>]) -> String {
-    let mut text = String::from(HEADER);
+    let mut text = listed(HEADER, events);
+    text.push_str(FOOTER);
+    text
+}
+
+/// What waited for the feed's next prompt, as the owner's words to the
+/// Master carry it after them.
+pub(crate) fn notice<T>(events: &[Event<T>]) -> String {
+    listed(vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING, events)
+}
+
+/// `header`, then a line for each event.
+fn listed<T>(header: &str, events: &[Event<T>]) -> String {
+    let mut text = header.trim_end().to_owned();
+    text.push('\n');
     for event in events.iter().take(PROMPT_EVENTS) {
         let hash = reference::conversation_hash(&event.member);
         let chat = reference::link(&hash, None);
@@ -149,7 +164,6 @@ pub(crate) fn prompt<T>(events: &[Event<T>]) -> String {
             events.len() - PROMPT_EVENTS
         ));
     }
-    text.push_str(FOOTER);
     text
 }
 
@@ -162,33 +176,60 @@ fn urgent(kind: Kind) -> bool {
     matches!(kind, Kind::Question | Kind::Approval | Kind::Error)
 }
 
-/// The feed's thread: takes events while command mode is on and prompts the
-/// Master with those due.
-pub(crate) struct Feed {
-    events: SyncSender<Event<()>>,
+/// The events waiting for their window, and the feed's thread waits on
+/// `WAKE` for the next.
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting {
+    urgent: None,
+    batch: None,
+    events: Vec::new(),
+});
+static WAKE: Condvar = Condvar::new();
+
+fn waiting() -> MutexGuard<'static, Waiting> {
+    WAITING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
+
+/// Takes every event waiting, in either window, for the owner's words to the
+/// Master: the notice they carry, `None` when nothing waits. The feed never
+/// sends those events again.
+pub(crate) fn take() -> Option<String> {
+    let events = std::mem::take(&mut *waiting()).events;
+    (!events.is_empty()).then(|| notice(&events))
+}
+
+/// The feed's thread: prompts the Master with the events due while command
+/// mode is on.
+pub(crate) struct Feed(());
 
 impl Feed {
     pub(crate) fn start(tmux_socket: PathBuf) -> std::io::Result<Self> {
-        let (events, incoming) = mpsc::sync_channel(QUEUE);
         thread::Builder::new()
             .name("command-feed".into())
-            .spawn(move || run(&tmux_socket, &incoming))?;
-        Ok(Self { events })
+            .spawn(move || run(&tmux_socket))?;
+        Ok(Self(()))
     }
 
     /// Hands an event to the Master's next prompt, while command mode is on;
     /// one that finds the queue full is dropped.
     pub(crate) fn tell(&self, event: Event<()>) {
-        if devices() > 0 && self.events.try_send(event).is_err() {
-            eprintln!("Command feed: an event was dropped");
+        if devices() == 0 {
+            return;
         }
+        let mut waiting = waiting();
+        if waiting.events.len() >= QUEUE {
+            eprintln!("Command feed: an event was dropped");
+            return;
+        }
+        waiting.add(event, Instant::now());
+        WAKE.notify_all();
     }
 }
 
 /// Events waiting for their window, with when each window opened.
 #[derive(Default)]
-struct Waiting {
+pub(crate) struct Waiting {
     urgent: Option<Instant>,
     batch: Option<Instant>,
     events: Vec<Event<()>>,
@@ -247,25 +288,26 @@ impl Waiting {
     }
 }
 
-fn run(tmux_socket: &Path, incoming: &Receiver<Event<()>>) {
+fn run(tmux_socket: &Path) {
     let heartbeat = vendetta_protocol::Heartbeat::new("Command feed", Duration::from_secs(120));
     let short = crate::worker::timer("COMMAND_URGENT", URGENT);
     let long = crate::worker::timer("COMMAND_BATCH", BATCH);
     let mut control: Option<crate::control::methods::Control> = None;
-    let mut waiting = Waiting::default();
     loop {
         heartbeat.beat();
-        match incoming.recv_timeout(waiting.wait(Instant::now(), short, long)) {
-            Ok(event) => waiting.add(event, Instant::now()),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
-        // Command mode ended: what waited is no longer anyone's to hear.
-        if devices() == 0 {
-            waiting.clear();
-            continue;
-        }
-        let due = waiting.due(Instant::now(), short, long);
+        let due = {
+            let held = waiting();
+            let wait = held.wait(Instant::now(), short, long);
+            let (mut held, _) = WAKE
+                .wait_timeout(held, wait)
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            // Command mode ended: what waited is no longer anyone's to hear.
+            if devices() == 0 {
+                held.clear();
+                continue;
+            }
+            held.due(Instant::now(), short, long)
+        };
         if due.is_empty() {
             continue;
         }
@@ -417,6 +459,23 @@ mod tests {
             [Kind::Finished, Kind::Exited]
         );
         assert!(waiting.events.is_empty() && waiting.batch.is_none());
+    }
+
+    #[test]
+    fn the_owners_words_take_everything_waiting_once() {
+        waiting().add(event(Kind::Finished, "Done."), Instant::now());
+        waiting().add(event(Kind::Question, "Which?"), Instant::now());
+        let notice = take().unwrap();
+        assert!(
+            notice.starts_with(vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING),
+            "{notice}"
+        );
+        assert!(!is_prompt(&notice) && !notice.contains(FOOTER), "{notice}");
+        assert!(notice.contains(" finished its turn: [reply]("), "{notice}");
+        assert!(notice.contains("  > Which?"), "{notice}");
+        assert!(take().is_none());
+        let held = waiting();
+        assert!(held.urgent.is_none() && held.batch.is_none());
     }
 
     #[test]

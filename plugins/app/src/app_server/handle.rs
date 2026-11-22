@@ -76,6 +76,10 @@ pub(super) fn handle(
                         .hub
                         .lock()
                         .command_marker(connection, topic_arg(value)?.as_deref());
+                    // The owner speaks to the Master: what the feed holds goes with it.
+                    let postscript = preamble
+                        .as_ref()
+                        .and_then(|_| super::watchers::feed_notice(shared));
                     let kinds: Vec<AttachmentKind> = attachments
                         .iter()
                         .map(|attachment| attachment.kind)
@@ -112,6 +116,7 @@ pub(super) fn handle(
                         },
                         page_marks: page_marks(shared, &value["page_marks"])?,
                         preamble,
+                        postscript,
                     })
                 })();
                 Ok(Some(match outcome {
