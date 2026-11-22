@@ -18,7 +18,8 @@ import {
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
 import { type LaunchOptions, parseHarnesses, withHarnesses } from "../kit/launch";
 import { setKnownHarnesses } from "../kit/harnesses";
-import { toggleFold } from "../kit/teams";
+import { above, toggleFold } from "../kit/teams";
+import { chatVisit, projectVisit, readVisits, withVisit } from "../kit/switcher";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
 import { type TaskList } from "../kit/tasks";
 import { type CommandList } from "../kit/commands";
@@ -408,6 +409,8 @@ export class AppStore {
   expandedProjects: string[] = readLocal("expandedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
   foldedTeams: string[] = readLocal("foldedTeams", []);
+  /** When this device last showed each chat and project page, the newest few: the jump dialog's order. */
+  visits: Record<string, number> = readVisits(readLocal("visits", {}));
   /** Project files' sections the owner folded (true) or unfolded (false), by folder, on this device. */
   foldedFiles: Record<string, boolean> = readLocal("foldedFiles", {});
   /** Chats of exited agents show in the list too; searching always finds them. */
@@ -564,8 +567,10 @@ export class AppStore {
       if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
+      this.noteVisit();
       this.changed();
     });
+    this.noteVisit();
     const focus = () => this.setForeground(document.visibilityState === "visible" && document.hasFocus());
     document.addEventListener("visibilitychange", focus);
     let hiddenAt = 0;
@@ -710,9 +715,39 @@ export class AppStore {
     const topic = match[1] ? decodeURIComponent(match[1]) : undefined;
     history.replaceState(null, "", topic ? `#/topic/${encodeURIComponent(topic)}` : location.pathname + location.search + (this.route.kind === "home" ? "#/" : "#/" + routePath(this.route)));
     if (topic) this.route = { kind: "topic", topic };
+    this.noteVisit();
     this.startVoiceMode(topic ?? this.masterTopic);
     this.changed();
     return true;
+  }
+
+  /** Remembers that the chat or project page on screen was shown now, for the jump dialog. */
+  noteVisit() {
+    const key = this.route.kind === "topic" && this.route.topic ? chatVisit(this.route.topic) : this.route.kind === "project" ? projectVisit(this.route.project) : undefined;
+    if (!key) return;
+    this.visits = withVisit(this.visits, key, Date.now());
+    writeLocal("visits", this.visits);
+  }
+
+  /** Unfolds the chat list where it lists a chat: its projects and every team above it. */
+  reveal(topic: string) {
+    if (!this.state.topics[topic]) return;
+    const listing = new Set(chat.tree(this.view, "", true).sections.filter((s) => s.topics.some((t) => t.id === topic)).map((s) => s.title));
+    this.unfold(listing, new Set(above(this.state, topic)));
+  }
+
+  /** Unfolds a project in the chat list. */
+  revealProject(project: string) {
+    this.unfold(new Set([project]), new Set());
+  }
+
+  private unfold(projects: ReadonlySet<string>, managers: ReadonlySet<string>) {
+    const collapsed = this.collapsedProjects.filter((p) => !projects.has(p));
+    const folded = this.foldedTeams.filter((m) => !managers.has(m));
+    if (collapsed.length === this.collapsedProjects.length && folded.length === this.foldedTeams.length) return;
+    if (collapsed.length !== this.collapsedProjects.length) writeLocal("collapsedProjects", (this.collapsedProjects = collapsed));
+    if (folded.length !== this.foldedTeams.length) writeLocal("foldedTeams", (this.foldedTeams = folded));
+    this.changed();
   }
 
   /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */
@@ -877,6 +912,8 @@ export class AppStore {
     writeLocal("drafts", null);
     writeLocal("collapsed", null);
     writeLocal("foldedTeams", null);
+    this.visits = {};
+    writeLocal("visits", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };

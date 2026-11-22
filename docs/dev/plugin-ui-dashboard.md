@@ -20,6 +20,8 @@ The Overview, `plugins/dashboard`, as a [plugin page](plugin-ui.md).
 | `coming` | `list` "Coming up", narrow: `run:ID` and `task:ID` rows with `run`/`due` times |
 | `strip` | `stack` row, `strip`, wide: `strip:next` (Next: three runs), `strip:today` (Today: count, overdue, two tasks), `usage` |
 
+A key longer than the worker's 200 bytes (machines' conversation keys are long, a team key holds two) is `PREFIX#` and a 16-digit FNV-1a hash of its name, as `team#…`: the worker refuses a page with a longer key, and the plugin would exit on every rebuild.
+
 Top level shows, in each lane, the agents with no manager and those needing you; a
 top-level manager's card opens its team as a tree, sub-managers' teams within. A manager
 idle while its tree works has state `team_working` and sits in Working.
