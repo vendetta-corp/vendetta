@@ -170,6 +170,8 @@ extension MockSocket {
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
             "muted": .bool(muted.contains(id)), "kept": false, "ephemeral": false, "reload_pending": false,
         ]
+        // As the router names it from the conversation key (command mode's `looking_at`).
+        topic["conversation"] = .string(conversationHash(id))
         let managers = Self.managers(of: id)
         if !managers.isEmpty { topic["managers"] = .array(managers.map(JSON.string)) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
