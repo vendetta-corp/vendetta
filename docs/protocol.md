@@ -360,9 +360,9 @@ Master what the owner's agents do meanwhile (the command feed, [Master](master.m
 
 While `devices` is above 0 the worker sends the Master the **command feed**: prompts
 through `send_message`'s guards, recorded with `origin {kind: "worker", name: "Command
-feed"}`, never sent to the Master about itself. It covers every live agent with no
-manager, every manager's own turns, and every agent's approvals; a member's other
-events reach its managers as before, and the relay runs for managers as it does
+feed"}`, never sent to the Master about itself. It covers what would reach the owner
+(every agent with no manager, and an unmuted member), every manager's own turns, and
+every agent's approvals; only a muted member's other events stay with its managers, and the relay runs for managers as it does
 without command mode. A manager's quiet turn and an agent the owner muted with no manager
 are left out, as they are from the owner's alerts. A question, approval, or error goes after a 2 s window, a
 finished turn or exit after 60 s, and one prompt carries every event due. Agent titles

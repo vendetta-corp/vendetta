@@ -3,10 +3,11 @@
 plugin puts a device in command mode with `set_command_mode`; then an agent with
 no manager asks a question and the fixture Master gets a command feed prompt with
 it within the short window, and its finished turn only after the batch window, in
-a later prompt with the reply's link. A muted member's finished turn and question
-stay with its manager; its approval reaches the Master too. Out of command mode,
-and once the plugin's connection ends, nothing reaches the Master. Every agent is
-team_relay's harmless fixture that logs its input."""
+a later prompt with the reply's link. A muted member's finished turn stays with
+its manager; its approval reaches the Master too, as does an unmuted member's
+question. Out of command mode, and once the plugin's connection ends, nothing
+reaches the Master. Every agent is team_relay's harmless fixture that logs its
+input."""
 import hashlib
 import json
 import os
@@ -31,6 +32,7 @@ URGENT = .5
 BATCH = 8
 WINDOW = 1.5
 SCAN = .25
+REPEAT = 1
 
 # A plugin that sets command mode for one device as a file asks: `on`, `off`, or
 # `close` to end its connection. It logs each answer.
@@ -112,10 +114,10 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                     'VENDETTA_TEST_COMMAND_BATCH_MS': str(int(BATCH * 1000)),
                     'VENDETTA_TEST_RELAY_WINDOW_MS': str(int(WINDOW * 1000)),
                     'VENDETTA_TEST_ALERT_HOLD_MS': '250',
-                    'VENDETTA_TEST_ALERT_REPEAT_MS': '1000',
+                    'VENDETTA_TEST_ALERT_REPEAT_MS': str(REPEAT * 1000),
                     'VENDETTA_TEST_AGENT_SCAN_MS': str(int(SCAN * 1000))})
         tmux = ['tmux', '-S', socket]
-        places = {'master': 'cmd-master', 'top': 'work', 'lead': 'work', 'member': 'work'}
+        places = {'master': 'cmd-master', 'top': 'work', 'lead': 'work', 'member': 'work', 'loose': 'work'}
         sessions_made = set()
         fixtures = {}
 
@@ -185,7 +187,7 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                     'The fixture agents were not listed')
                 key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
                 assert listed[fixtures['master'][1]]['project'] == 'cmd-master', listed
-                assigned = rpc.call('assign_agents', {'manager': key['lead'], 'members': [key['member']]})
+                assigned = rpc.call('assign_agents', {'manager': key['lead'], 'members': [key['member'], key['loose']]})
                 assert assigned['notified'] is True, assigned
                 rpc.call('mute_agents', {'agents': [key['member']], 'muted': True})
                 wait_for(lambda: 'OWNED MANAGER INSTRUCTIONS' in typed('lead'), 'No brief')
@@ -211,6 +213,8 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                 assert FEED not in typed('master'), typed('master')
                 set_state('top', state='idle', question_pending=False, detail='Done')
                 wait_for(lambda: state_of('top') == 'idle', 'The top agent did not settle')
+                # Alerts for one chat within the repeat window of the last are one.
+                time.sleep(REPEAT + .5)
                 print('PASS out of command mode nothing reaches the Master')
 
                 ask('on', {'devices': 1, 'on': True})
@@ -234,6 +238,16 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                       'quoted as untrusted, from the Command feed')
                 set_state('top', state='idle', question_pending=False, detail='Done')
                 wait_for(lambda: state_of('top') == 'idle', 'The top agent did not settle')
+
+                # An unmuted member alerts the owner itself, so the Master hears of it too.
+                master_before = typed('master')
+                set_state('loose', state='input', question_pending=True, detail='Which branch, loose?')
+                prompt = wait_for(lambda: (lambda new: ENDS in new and new)(typed('master')[len(master_before):]),
+                                  'The unmuted member\'s question did not reach the Master', timeout=20)
+                assert f'[chat]({chat(key["loose"])}) asks a question' in prompt, prompt
+                assert '> Which branch, loose?' in prompt, prompt
+                set_state('loose', state='idle', question_pending=False, detail='Done')
+                print('PASS an unmuted member\'s question reaches the Master')
 
                 # A finished turn waits for the batch window; the member's finished turn and
                 # question stay with its manager, its approval reaches the Master too.

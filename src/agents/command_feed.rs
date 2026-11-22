@@ -1,7 +1,7 @@
 //! Command mode and its feed. While any device is in command mode (the owner
 //! talks with the Master aloud), the worker tells the Master what the owner's
-//! agents do: agents with no manager, managers' own turns, and every agent's
-//! approvals. Questions, approvals, and errors go after a short window,
+//! agents do: what would reach the owner, managers' own turns, and every
+//! agent's approvals. Questions, approvals, and errors go after a short window,
 //! finished turns and exits after a longer one, and one prompt carries all
 //! that is due, through `send_message`'s guards, titles and text quoted as
 //! untrusted data. Kept in memory: the devices go with the connection that
@@ -80,12 +80,13 @@ pub(crate) struct Scope {
 
 /// Whether the command feed tells of this event: never the Master's own,
 /// nor any of an agent the owner muted with no manager to hear it; every
-/// approval; and anything else of an agent with no manager or a manager's.
+/// approval; and anything else that would reach the owner, or a manager's.
+/// Only a muted member's other events stay with its managers alone.
 pub(crate) fn covered(kind: Kind, scope: Scope) -> bool {
     if scope.master || scope.muted && !scope.member {
         return false;
     }
-    kind == Kind::Approval || !scope.member || scope.manager
+    kind == Kind::Approval || !scope.member || scope.manager || !scope.muted
 }
 
 /// The line every command feed prompt starts with.
@@ -368,14 +369,20 @@ mod tests {
             muted: true,
             ..Scope::default()
         };
+        let unmuted_member = Scope {
+            member: true,
+            ..Scope::default()
+        };
         for kind in [Kind::Finished, Kind::Question, Kind::Error, Kind::Exited] {
             assert!(covered(kind, top));
             assert!(covered(kind, sub_manager));
+            assert!(covered(kind, unmuted_member));
             assert!(!covered(kind, member));
             assert!(!covered(kind, master));
             assert!(!covered(kind, muted_alone));
         }
         assert!(covered(Kind::Approval, member));
+        assert!(covered(Kind::Approval, unmuted_member));
         assert!(!covered(Kind::Approval, master));
         assert!(!covered(Kind::Approval, muted_alone));
     }
