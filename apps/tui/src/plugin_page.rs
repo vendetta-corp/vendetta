@@ -1651,10 +1651,8 @@ impl View {
                 }),
             ));
         }
-        if !look.asks.contains_key(text(&agent["conversation_key"])) {
-            if self.has_tree(key, look) {
-                lines.push(self.disclosure(key, look));
-            }
+        if !look.asks.contains_key(text(&agent["conversation_key"])) && self.has_tree(key, look) {
+            lines.push(self.disclosure(key, look));
         }
         if focused
             && !look.asks.contains_key(text(&agent["conversation_key"]))
