@@ -20,6 +20,8 @@ private WebSocket, the same one for every client.
 
 A project stays listed once all its chats are gone, deleted by hand or by
 [auto-delete](chooser.md#auto-delete): open it to see its history and start a New Agent there.
+The agent starts in the project's folder even with no terminal session open; when Vendetta has
+never seen that folder, New Agent asks you to pick a project.
 
 Listen and voice mode read replies through `[plugins.speech.narration]` (on a
 person's Vendetta, the admin's, [through the admin](voice.md#for-people)), or the device's
