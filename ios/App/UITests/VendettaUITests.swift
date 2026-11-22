@@ -1,6 +1,9 @@
 import XCTest
 
 final class VendettaUITests: XCTestCase {
+    /// The app this test launched, whose screen a failure prints.
+    private var launched: XCUIApplication?
+
     override func setUp() {
         continueAfterFailure = false
     }
@@ -9,7 +12,16 @@ final class VendettaUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-UITestScenario", scenario] + extra
         app.launch()
+        launched = app
         return app
+    }
+
+    /// A failure prints what the app showed, as CI's ui-trees.txt collects it.
+    override func record(_ issue: XCTIssue) {
+        if let app = launched, app.state == .runningForeground {
+            print("== UI tree at failure: \(name)\n\(app.debugDescription)\n== end of UI tree")
+        }
+        super.record(issue)
     }
 
     /// Opens the screen's floating menu and taps one of its options.
