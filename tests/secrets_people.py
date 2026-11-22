@@ -87,8 +87,19 @@ def main():
         def share(to, what, on=True):
             return admin.call('sharing_set', {'to': to, 'what': what, 'on': on})
         share('person:ana', 'vault:test://Agents')
-        share('person:ana', 'item:test://Shared/Team wiki')
-        share('project:ana/pinebox', 'item:test://Personal/Bank')
+        # Items by id until the catalog maps titles to ids (sent to the core).
+        share('person:ana', 'item:test://Shared/i-wiki')
+        # Ana's container project, as `vendetta machine project add` lists it (no container
+        # runs): the admin's link reads it from her worker's `projects`.
+        pinebox = scratch / 'pinebox'
+        pinebox.mkdir()
+        owned_worker.container_projects(people.env_of('ana'), {'pinebox': pinebox})
+
+        def share_pinebox():
+            frame = admin.receive(admin.send('sharing_set', {
+                'to': 'project:ana/pinebox', 'what': 'item:test://Personal/i-bank', 'on': True}), 30)
+            return 'result' in frame or not frame['error'].startswith('sharing_unknown')
+        waiting.wait(share_pinebox, 'the admin\'s link lists ana\'s pinebox', timeout=60)
         entries = people.store()['entries']
         for entry in ({'to': 'person:ana', 'what': 'vault:test://v-agents'},
                       {'to': 'person:ana', 'what': 'item:test://v-shared/i-wiki'},
