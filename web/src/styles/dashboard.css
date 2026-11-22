@@ -736,6 +736,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: calc(100% - 6px);
+  min-width: 0;
   height: 22px;
   margin-left: 6px;
   padding: 0 6px 0 4px;
@@ -756,11 +758,27 @@
   outline: 2px solid var(--color-focus, var(--color-accent));
   outline-offset: 1px;
 }
+/* One line beside its chevron, its words ending in an ellipsis in a tight column. */
+.dash-tree__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .dash-tree__chevron {
+  flex: none;
   transform: rotate(-90deg);
   transition: transform var(--q-dur) var(--q-ease);
 }
-.dash-tree.is-open > .dash-tree__toggle .dash-tree__chevron {
+.dash-tree.is-open > .dash-tree__toggle /* One line beside its chevron, its words ending in an ellipsis in a tight column. */
+.dash-tree__words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-tree__chevron {
+  flex: none;
   transform: none;
 }
 .dash-tree__members {
