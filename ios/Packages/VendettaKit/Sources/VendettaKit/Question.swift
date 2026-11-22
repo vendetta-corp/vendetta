@@ -55,7 +55,7 @@ public enum ChoiceRole: Sendable {
         switch button.role {
         case .destructive: self = .destructive
         case .cancel: self = .cancel
-        case nil: self = .normal
+        case .reply, nil: self = .normal
         }
     }
 }

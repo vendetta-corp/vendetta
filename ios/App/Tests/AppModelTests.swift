@@ -866,12 +866,9 @@ final class AppModelTests: XCTestCase {
             let (menu, card) = try current()
             model.press(try XCTUnwrap(card.actions.first { $0.text == text }), on: menu)
         }
-        // A custom answer to the first question, typed in reply to the router's prompt.
-        try press("Other / custom")
-        let prompted = await wait { model.state.messages["t-question"]?.last?.replyPrompt == true }
-        XCTAssertTrue(prompted)
-        let prompt = try XCTUnwrap(model.state.messages["t-question"]?.last)
-        model.send(text: "Redis", topic: "t-question", replyTo: prompt.id)
+        // SQLite on the first question.
+        let (first, backend) = try current()
+        model.press(backend.options[0].button, on: first)
         _ = await wait { (try? current().1.step) == 2 }
         // Two metrics on the second, then Done and Submit on the review.
         let (second, metrics) = try current()
@@ -892,14 +889,110 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(thread.menus.map(\.id), menus(model).map(\.id))
         XCTAssertEqual(thread.menus.count, 3, "both pages and the review")
         XCTAssertEqual(thread.receipt?.id, messages.last?.id)
-        XCTAssertEqual(thread.replies.map(\.id), [prompt.id, try XCTUnwrap(messages.first { $0.text == "Redis" }).id])
         XCTAssertEqual(thread.ending, .answered)
         XCTAssertEqual(thread.titles, ["Backend", "Metrics"])
-        XCTAssertFalse(shown.contains { $0.text == "Redis" })
+        XCTAssertFalse(shown.contains { $0.format == .question })
         let answer = try XCTUnwrap(messages.last?.answered)
-        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.custom), ["Redis", nil])
-        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.choices), [[], ["Hit rate", "Size on disk"]])
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.choices), [["SQLite"], ["Hit rate", "Size on disk"]])
         XCTAssertEqual(model.state.topics["t-question"]?.state, .running)
+    }
+
+    /// Other / custom and the note are reply buttons: pressing one posts no
+    /// prompt, and the owner's reply to the card is that text.
+    func testOtherCustomAndTheNoteAreRepliesToTheCard() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(menus(model).last)
+        let card = try XCTUnwrap(QuestionCard(message: menu))
+        let custom = try XCTUnwrap(card.actions.first { $0.text == "Other / custom" })
+        XCTAssertEqual(custom.role, .reply)
+        XCTAssertEqual(card.actions.first { $0.text == "Add / edit note" }?.role, .reply)
+        XCTAssertEqual(ChoiceRole(custom), .normal)
+        let count = model.state.messages["t-question"]?.count
+        model.press(custom, on: menu)
+        let toasted = await wait { model.toast?.text == "Type your answer below." }
+        XCTAssertTrue(toasted)
+        XCTAssertEqual(model.state.messages["t-question"]?.count, count, "no prompt message")
+        XCTAssertFalse(model.state.messages["t-question"]?.contains { $0.replyPrompt } ?? true)
+        model.send(text: "Redis", topic: "t-question", replyTo: menu.id)
+        let moved = await wait { self.menus(model).last.flatMap(QuestionCard.init(message:))?.step == 2 }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(MockSocket.asked.custom, "Redis")
+        // A note on the second page, replied to its card.
+        let second = try XCTUnwrap(menus(model).last)
+        let note = try XCTUnwrap(QuestionCard(message: second)?.actions.first { $0.text == "Add / edit note" })
+        model.press(note, on: second)
+        _ = await wait { MockSocket.asked.pending?.menu == second.id }
+        model.send(text: "Only what the dashboard shows", topic: "t-question", replyTo: second.id)
+        let noted = await wait { MockSocket.asked.notes[1] == "Only what the dashboard shows" }
+        XCTAssertTrue(noted)
+        XCTAssertEqual(menus(model).last.flatMap(QuestionCard.init(message:))?.extras, ["Note: Only what the dashboard shows"])
+        // Answered, the replies fold into the question's thread with its menus.
+        for text in ["Done", "Submit"] {
+            let menu = try XCTUnwrap(menus(model).last)
+            let count = menus(model).count
+            model.press(try XCTUnwrap(QuestionCard(message: menu)?.actions.first { $0.text == text }), on: menu)
+            _ = await wait { self.menus(model).count > count || model.state.messages["t-question"]?.last?.answered != nil }
+        }
+        let receipt = try XCTUnwrap(model.state.messages["t-question"]?.last)
+        let answer = try XCTUnwrap(receipt.answered)
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.custom), ["Redis", nil])
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.note), [nil, "Only what the dashboard shows"])
+        let drawn = model.rows("t-question", RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false))
+        let thread = try XCTUnwrap(drawn.threads[receipt.id])
+        XCTAssertEqual(thread.menus.map(\.id), menus(model).map(\.id))
+        XCTAssertEqual(thread.replies.map(\.text), ["Redis", "Only what the dashboard shows"])
+        XCTAssertFalse(drawn.shown.contains { $0.text == "Redis" || $0.format == .question })
+    }
+
+    /// A reply to the open card without pressing anything is its custom answer.
+    func testAReplyToTheCardIsItsCustomAnswer() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(menus(model).last)
+        model.send(text: "Postgres", topic: "t-question", replyTo: menu.id)
+        let moved = await wait { self.menus(model).last.flatMap(QuestionCard.init(message:))?.step == 2 }
+        XCTAssertTrue(moved)
+        XCTAssertEqual(MockSocket.asked.custom, "Postgres")
+        XCTAssertTrue(MockSocket.asked.held.isEmpty)
+    }
+
+    /// A message sent while the question waits is held, shown waiting beside
+    /// the one card, and goes once the question ends.
+    func testAMessageSentDuringAQuestionWaitsUntilItEnds() async throws {
+        defer { MockSocket.asked = MockSocket.Asked() }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(menus(model).last)
+        model.send(text: "Also check evictions", topic: "t-question")
+        // The router's copy, shown waiting.
+        let shown = await wait {
+            let last = model.state.messages["t-question"]?.last
+            return last?.text == "Also check evictions" && last?.receipt == .waiting
+        }
+        XCTAssertTrue(shown)
+        let held = try XCTUnwrap(model.state.messages["t-question"]?.last)
+        let waiting = await wait { MockSocket.asked.held.count == 1 }
+        XCTAssertTrue(waiting)
+        // Longer than a sent prompt takes to be read: it stays waiting.
+        let read = await wait(3) { model.state.find("t-question", id: held.id)?.receipt != .waiting }
+        XCTAssertFalse(read)
+        XCTAssertEqual(model.state.find("t-question", id: held.id)?.receipt, .waiting)
+        XCTAssertNotEqual(model.state.find("t-question", id: held.id)?.delivery, .rejected)
+        XCTAssertEqual(menus(model).map(\.id), [menu.id], "the card is not posted again")
+        XCTAssertNotNil(QuestionCard(message: try XCTUnwrap(menus(model).last)))
+        // Cancelled, the held message goes.
+        let card = try XCTUnwrap(QuestionCard(message: menu))
+        model.press(try XCTUnwrap(card.actions.first { $0.text == "Cancel" }), on: menu)
+        let went = await wait { model.state.find("t-question", id: held.id)?.receipt == .read }
+        XCTAssertTrue(went)
+        XCTAssertEqual(model.state.messages["t-question"]?.last?.text, "Got it: **Also check evictions**")
+        XCTAssertTrue(MockSocket.asked.held.isEmpty)
     }
 
     func testACancelledQuestionSaysSo() async throws {

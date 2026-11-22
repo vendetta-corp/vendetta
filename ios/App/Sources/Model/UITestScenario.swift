@@ -41,8 +41,9 @@ struct UITestScenario {
         }
         // The scenarios show Advanced, all of it, unless `-UITestSimple 1` (MUX_SIMPLE=1) tests Simple.
         model.simple = MockSharing.option("-UITestSimple", "MUX_SIMPLE") == "1"
-        // `MUX_DRAFT=TEXT` starts the running chat with TEXT typed, for isim, whose keyboard covers the composer.
-        if let draft = ProcessInfo.processInfo.environment["MUX_DRAFT"] { model.setDraft(draft, for: "t-running") }
+        // `MUX_DRAFT=TEXT` starts the running chat (or `MUX_DRAFT_CHAT`) with TEXT typed, for isim, whose keyboard covers the composer.
+        let environment = ProcessInfo.processInfo.environment
+        if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
         return model
     }
 }
@@ -630,6 +631,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let awaitingApproval = prompt && topic == "t-approval"
             let tracked = prompt && !awaitingApproval
             if tracked { message["receipt"] = "waiting" }
+            // As the router: a plain message while the question waits is held
+            // until it ends; a reply to its live menu answers it.
+            let held = tracked && topic == "t-question" && Self.asked.page != nil && frame["reply_to"].isNull
             event(["type": "message", "message": .object(message)])
             if awaitingApproval {
                 // Refused, then why, as the server says it: two outcomes.
@@ -639,6 +643,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 return
             }
             event(["type": "delivered", "id": .string(id)])
+            if held {
+                Self.asked.held.append(.object(message))
+                return
+            }
             if rejecting {
                 refuse(topic, id, "The agent restarted before it read this.\nNothing was sent.")
             } else {
@@ -660,9 +668,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     self.event(["type": "edit", "message": .object(settled)])
                 }
             }
-            if topic == "t-question", let prompt = Self.asked.prompt, frame["reply_to"].string == prompt.id {
-                Self.asked.record(message: .object(message))
-                answerText(frame["text"].string ?? "", to: prompt)
+            if topic == "t-question", let menu = frame["reply_to"].string, menu == Self.liveMenu {
+                if answerText(frame["text"].string ?? "", menu: menu) {
+                    Self.asked.record(message: .object(message))
+                } else {
+                    push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+                }
                 return
             }
             if topic == "t-coach" {

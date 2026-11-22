@@ -9,8 +9,9 @@ import UIKit
 
 extension MockSocket {
     /// Refactor's question as the router keeps it: the page shown, the answer
-    /// so far, the reply prompt waiting for typed text, and every message
-    /// answering it brought, oldest first.
+    /// so far, the Other / custom or note pressed on a menu, the owner's
+    /// messages held until it ends, and every message answering it brought,
+    /// oldest first.
     struct Asked {
         /// 0 and 1 are the questions, 2 the review; nil once answered or cancelled.
         var page: Int? = 0
@@ -18,7 +19,10 @@ extension MockSocket {
         var custom: String?
         var metrics: Set<Int> = []
         var notes: [Int: String] = [:]
-        var prompt: (id: String, page: Int, note: Bool)?
+        /// The menu whose Other / custom or note was pressed: its reply is that text.
+        var pending: (menu: String, page: Int, note: Bool)?
+        /// Sent to the chat while it waits, shown waiting until it ends.
+        var held: [JSON] = []
         var messages: [JSON] = []
 
         mutating func record(message: JSON) {
@@ -104,8 +108,8 @@ extension MockSocket {
         var extras: [String] = []
         if page == 0, let custom = asked.custom { extras.append("Custom answer: \(custom)") }
         if let note = asked.notes[page] { extras.append("Note: \(note)") }
-        var actions = [button("Add / edit note", "note", nil)]
-        if page == 0 { actions.insert(button("Other / custom", "custom", nil), at: 0) }
+        var actions = [button("Add / edit note", "note", "reply")]
+        if page == 0 { actions.insert(button("Other / custom", "custom", "reply"), at: 0) }
         if item.multi { actions.append(button("Done", "done", nil)) }
         if page > 0 { actions.append(button("Back", "back", nil)) }
         rows.append(.array(actions))
@@ -149,18 +153,9 @@ extension MockSocket {
         case "done": show(page: 2)
         case "back": show(page: page - 1)
         case "custom", "note":
-            push(["type": "toast", "text": "Reply to the new question prompt."])
-            let id = next()
-            Self.asked.prompt = (id, page, action == "note")
-            let prompt: JSON = [
-                "id": .string(id), "topic": "t-question", "from": "agent", "ts": now(), "kind": "text", "format": "plain",
-                "text": .string(action == "note"
-                    ? "Reply to this message with a note (up to 16 KiB). The note accompanies your answer; it does not select an option."
-                    : "Reply to this message with your custom answer (up to 16 KiB)."),
-                "reply_prompt": true,
-            ]
-            Self.asked.record(message: prompt)
-            event(["type": "message", "message": prompt])
+            // The app replies to the card from its composer: no prompt message.
+            push(["type": "toast", "text": "Type your answer below."])
+            Self.asked.pending = (menu, page, action == "note")
         case "submit": finish(cancelled: false)
         case "cancel": finish(cancelled: true)
         default:
@@ -168,22 +163,35 @@ extension MockSocket {
         }
     }
 
-    /// Typed text for the prompt: a custom answer moves on, a note shows the page again.
-    func answerText(_ text: String, to prompt: (id: String, page: Int, note: Bool)) {
-        Self.asked.prompt = nil
-        if prompt.note {
-            Self.asked.notes[prompt.page] = text
-            show(page: prompt.page)
-        } else {
+    /// The latest menu, while the question takes answers.
+    static var liveMenu: String? {
+        guard asked.page != nil else { return nil }
+        return asked.messages.last(where: { $0["format"] == "question" })?["id"].string
+    }
+
+    /// Text replied to the live menu: the note pressed on it, else its custom
+    /// answer, which moves on; a note shows the page again. False when the
+    /// page takes no such text.
+    func answerText(_ text: String, menu: String) -> Bool {
+        guard let page = Self.asked.page, menu == Self.liveMenu else { return false }
+        let pending = Self.asked.pending.flatMap { $0.menu == menu && $0.page == page ? $0 : nil }
+        Self.asked.pending = nil
+        if pending?.note == true {
+            Self.asked.notes[page] = text
+            show(page: page)
+        } else if page == 0 {
             Self.asked.custom = text
             Self.asked.backend = nil
-            show(page: prompt.page + 1)
+            show(page: page + 1)
+        } else {
+            return false
         }
+        return true
     }
 
     private func show(page: Int) {
         Self.asked.page = page
-        Self.asked.prompt = nil
+        Self.asked.pending = nil
         push(["type": "toast", "text": "Question updated."])
         let menu = Self.refactorMenu(id: next(), ts: (Date().timeIntervalSince1970 * 1000).rounded(), page: page)
         Self.asked.record(message: menu)
@@ -216,10 +224,23 @@ extension MockSocket {
             "answered": ["cancelled": .bool(cancelled), "items": .array(items)],
         ]
         Self.asked.page = nil
-        Self.asked.prompt = nil
+        Self.asked.pending = nil
         Self.asked.record(message: receipt)
         event(["type": "message", "message": receipt])
         event(["type": "topic", "topic": Self.topic("t-question", "Refactor", "running", group: "g-mux")])
+        // What the owner sent meanwhile goes now, in order.
+        let held = Self.asked.held
+        Self.asked.held = []
+        for case .object(var message) in held {
+            event(["type": "outcome", "topic": "t-question", "id": message["id"] ?? .null, "outcome": "accepted"])
+            message["outcome"] = "accepted"
+            message["receipt"] = "read"
+            event(["type": "edit", "message": .object(message)])
+            event(["type": "message", "message": [
+                "id": .string(next()), "topic": "t-question", "from": "agent", "ts": now(), "kind": "text",
+                "format": "markdown", "text": .string("Got it: **\(message["text"]?.string ?? "")**"),
+            ]])
+        }
     }
 }
 

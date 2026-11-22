@@ -84,7 +84,7 @@ struct MessageRow: View, Equatable {
                 }
                 if !message.buttons.isEmpty && message.approval == nil && message.secret == nil {
                     if let card = QuestionCard(message: message) {
-                        QuestionCardView(card: card, message: message)
+                        QuestionCardView(card: card, message: message, reply: reply)
                     } else {
                         ChoiceButtons(message: message)
                     }
