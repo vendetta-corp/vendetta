@@ -3,7 +3,7 @@
 //! plugins, and to people through the admin's worker, as the `speech` service
 //! (docs/protocol.md, "Speech"). Credentials come from their source on each
 //! use and are never stored; audio and text are neither kept nor logged, and
-//! nothing is retried.
+//! only a transcription upload's transient failures are retried.
 mod speech;
 
 use anyhow::{Context, Result, ensure};

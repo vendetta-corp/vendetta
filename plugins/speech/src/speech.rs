@@ -1,6 +1,7 @@
 //! The speech service's methods: what it offers, transcription, and readings
 //! aloud opened, read piece by piece, and closed by the caller that opened
-//! them. Neither audio nor text is kept or logged, and nothing is retried.
+//! them. Neither audio nor text is kept or logged; only a transcription upload's
+//! transient failures are retried (vendetta-transcription's http.rs).
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};

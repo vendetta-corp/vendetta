@@ -25,7 +25,7 @@ pub(crate) trait Segmented: Send + Sync {
     /// Each segment's own time, within the total.
     fn timeout_seconds(&self) -> u64;
     /// The text of one canonical WAV segment, trimmed or not; empty when it
-    /// holds no speech. Nothing is retried.
+    /// holds no speech. A service upload retries transient failures (src/http.rs).
     fn segment(&self, wav: &[u8], stop: &AtomicBool, deadline: Instant) -> Result<String>;
 }
 

@@ -1,6 +1,7 @@
 //! One multipart upload, streamed, bounded by a deadline and a stop flag,
-//! with no redirects, proxies, pooled connections, or retries.
-use anyhow::{Result, anyhow, ensure};
+//! with no redirects, proxies, or pooled connections. A transient failure (the
+//! connection, HTTP 408, 429, or 5xx) is tried again up to [`RETRIES`] times.
+use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use std::{
     collections::hash_map::RandomState,
@@ -11,6 +12,17 @@ use std::{
 };
 
 const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
+/// Tries after the first, waiting 1, 2, then 4 seconds, all within the deadline.
+pub(crate) const RETRIES: u32 = 3;
+const FIRST_WAIT: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
+/// What a try needs before the deadline to be worth starting.
+const LEAST_TRY: Duration = Duration::from_millis(if cfg!(test) { 100 } else { 3000 });
+
+/// Why one try failed, and whether another may succeed.
+enum Failure {
+    Transient(anyhow::Error),
+    Final(anyhow::Error),
+}
 
 pub(crate) fn agent(timeout_seconds: u64, https_only: bool) -> ureq::Agent {
     let config = vendetta_http::strict(Duration::from_secs(timeout_seconds))
@@ -43,7 +55,36 @@ pub(crate) fn upload(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<String> {
-    crate::check_running(stop, deadline)?;
+    let mut wait = FIRST_WAIT;
+    for retry in 0..=RETRIES {
+        match try_upload(agent, &upload, wav, stop, deadline) {
+            Ok(text) => return Ok(text),
+            Err(Failure::Final(error)) => return Err(error),
+            Err(Failure::Transient(error)) => {
+                let resume = Instant::now() + wait;
+                if retry == RETRIES || resume + LEAST_TRY >= deadline {
+                    return Err(error.context(format!("tried {} times", retry + 1)));
+                }
+                while Instant::now() < resume {
+                    crate::check_running(stop, deadline)?;
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                wait *= 2;
+            }
+        }
+    }
+    unreachable!("the last try returns")
+}
+
+fn try_upload(
+    agent: &ureq::Agent,
+    upload: &Upload,
+    wav: &[u8],
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> Result<String, Failure> {
+    let fail = Failure::Final;
+    crate::check_running(stop, deadline).map_err(fail)?;
     let boundary = format!(
         "vendetta-{:016x}{:016x}",
         RandomState::new().hash_one(wav.len()),
@@ -54,10 +95,9 @@ pub(crate) fn upload(
     );
     let mut suffix = format!("\r\n--{boundary}");
     for (name, value) in &upload.fields {
-        ensure!(
-            !value.contains(&boundary),
-            "Transcription field cannot be encoded"
-        );
+        if value.contains(&boundary) {
+            return Err(fail(anyhow!("Transcription field cannot be encoded")));
+        }
         suffix.push_str(&format!(
             "\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n--{boundary}"
         ));
@@ -76,8 +116,8 @@ pub(crate) fn upload(
             "Content-Length",
             (prefix.len() + wav.len() + suffix.len()).to_string(),
         );
-    for (name, value) in upload.headers {
-        request = request.header(name, value);
+    for (name, value) in &upload.headers {
+        request = request.header(*name, value.clone());
     }
     // Stream the already-owned WAV rather than building a second audio buffer.
     let mut body = CancellableReader {
@@ -88,13 +128,17 @@ pub(crate) fn upload(
     let mut response = request
         .send(ureq::SendBody::from_reader(&mut body))
         // Never preserve HTTP error sources: they can contain headers/body fragments.
-        .map_err(|_| anyhow!("Transcription transport failed; not retried"))?;
-    crate::check_running(stop, deadline)?;
-    ensure!(
-        response.status().is_success(),
-        "Transcription service rejected the request (HTTP {})",
-        response.status().as_u16()
-    );
+        .map_err(|_| Failure::Transient(anyhow!("Transcription transport failed")))?;
+    crate::check_running(stop, deadline).map_err(fail)?;
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let error = anyhow!("Transcription service rejected the request (HTTP {status})");
+        return Err(if matches!(status, 408 | 429 | 500..=599) {
+            Failure::Transient(error)
+        } else {
+            Failure::Final(error)
+        });
+    }
     let reader = response
         .body_mut()
         .with_config()
@@ -106,11 +150,13 @@ pub(crate) fn upload(
         deadline,
     };
     let mut bytes = Vec::new();
-    reader
-        .read_to_end(&mut bytes)
-        .map_err(|_| anyhow!("Transcription response could not be read within limits"))?;
-    crate::check_running(stop, deadline)?;
-    parse_response(&bytes)
+    reader.read_to_end(&mut bytes).map_err(|_| {
+        Failure::Final(anyhow!(
+            "Transcription response could not be read within limits"
+        ))
+    })?;
+    crate::check_running(stop, deadline).map_err(fail)?;
+    parse_response(&bytes).map_err(fail)
 }
 
 struct CancellableReader<'a, R> {

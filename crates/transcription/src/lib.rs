@@ -76,9 +76,9 @@ pub struct Transcript {
 }
 
 pub trait Transcriber: Send + Sync {
-    /// Transcribe one recording, up to [`MAX_AUDIO_SECONDS`] of it. Nothing
-    /// is retried: a failure after an upload began leaves it to the caller
-    /// whether to send it again.
+    /// Transcribe one recording, up to [`MAX_AUDIO_SECONDS`] of it. A transient
+    /// failure (the connection, HTTP 408, 429, or 5xx) is tried again up to three
+    /// times within the deadline; anything else fails at once.
     fn transcribe(&self, audio: Audio, stop: &AtomicBool) -> Result<String>;
 
     /// Transcribe the first `max_seconds` of a recording, in segments, within
