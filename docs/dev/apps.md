@@ -32,7 +32,8 @@ The app transport (`plugins/app/src/app*.rs`), app media, the web client, and th
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
 Command mode changes also run `python3 tests/command_app.py`, which pairs two devices with
-the real plugin on an owned worker: the marker and looking-at title reach a fixture Master,
+the real plugin on an owned worker: topics carry their conversation hash, `transcribe`
+answers the words alone, the marker and looking-at title reach a fixture Master,
 the chat and history show only the words, the other device alone hears another agent's
 alert, a pending finished turn goes below the owner's words once, and `on: false`, a
 dropped connection, and a worker restart end it.

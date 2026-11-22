@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Command mode through the real app plugin, on an owned worker and an owned tmux
-server. Two paired devices; one sends `command {on: true, looking_at}`. Its send to
+server. Two paired devices; each chat's topic names its conversation hash, and one
+sends `command {on: true, looking_at}` with it. Its send to
 the Master reaches the fixture Master with the command marker and the looking-at
-agent's title, and its chat shows only the owner's words. Another agent's alert
+agent's title, and its chat shows only the owner's words. `transcribe` returns a
+stand-in transcriber's words and nothing else gets them; a long recording is refused
+unheard. Another agent's alert
 reaches the other device with its sound and the command device without it. A
 finished turn waiting for the feed's batch window goes with the owner's next words
 to the Master, below them, and never again in a feed prompt. `on: false` and a
@@ -14,6 +17,7 @@ harmless fixture that logs its input.
 After cargo build --profile itest --locked:
     python3 tests/command_app.py
 """
+import base64
 import hashlib
 import json
 import os
@@ -42,6 +46,23 @@ ENDS = 'holding only its chat link.'
 URGENT = .5
 BATCH = 6
 SCAN = .25
+# What the stand-in transcriber hears in any recording.
+HEARD = 'allow TRANSCRIBE_SENTINEL'
+TRANSCRIBER = '''import pathlib, sys
+sys.stdin.buffer.read()
+(pathlib.Path(sys.argv[1]) / 'transcribed').open('a').write('x')
+sys.stdout.write(%r)
+''' % HEARD
+
+
+def wav(tenths):
+    """A mono 16 kHz WAV of silence, `tenths` of a second long."""
+    data = b'\0\0' * (1600 * tenths)
+    return (b'RIFF' + (36 + len(data)).to_bytes(4, 'little') + b'WAVEfmt '
+            + (16).to_bytes(4, 'little') + (1).to_bytes(2, 'little') + (1).to_bytes(2, 'little')
+            + (16000).to_bytes(4, 'little') + (32000).to_bytes(4, 'little')
+            + (2).to_bytes(2, 'little') + (16).to_bytes(2, 'little')
+            + b'data' + len(data).to_bytes(4, 'little') + data)
 
 
 def main():
@@ -68,10 +89,17 @@ def main():
         workdir = temp / 'work'
         workdir.mkdir()
         port = free_port()
+        transcriber = temp / 'transcribe.py'
+        transcriber.write_text(TRANSCRIBER)
         config = temp / 'config.toml'
         config.write_text(owned_worker.tmux_table(socket) + f'''
 [master]
 project = "cmd-master"
+
+[plugins.speech.transcription]
+provider = "command"
+command = ["{sys.executable}", "{transcriber}", "{temp}"]
+timeout_seconds = 30
 
 [plugins.app]
 listen = "127.0.0.1:{port}"
@@ -198,6 +226,14 @@ public_url = "wss://example.invalid:{port}/v1"
                     for topic in frame.get('topics', []):
                         topics[topic['id']] = topic
                 looking = hashed(key['top'])
+                # Each chat names its conversation's hash.
+                shown = next((t for t in topics.values() if t.get('conversation') == looking), None) \
+                    or commander.until(lambda f: f['type'] == 'topic' and f['topic'].get('conversation') == looking,
+                                       'the top agent\'s chat with its conversation hash')['topic']
+                master_topic = next((t for t in topics.values() if t.get('conversation') == hashed(key['master'])),
+                                    None)
+                assert master_topic is None or master_topic['master'], master_topic
+                print('PASS a chat\'s topic carries its conversation hash')
 
                 # Command mode on: the marker names the agent the owner looks at; the
                 # chat shows only the words.
@@ -215,8 +251,31 @@ public_url = "wss://example.invalid:{port}/v1"
                 assert owner_words(frames, commander, 'Tell it to go.') == 'Tell it to go.'
                 prompts = [p for p in rpc.call('prompts')['prompts'] if p['conversation_key'] == key['master']]
                 assert prompts and prompts[-1]['origin'].get('kind') != 'worker', prompts
+                assert found.group(1) == shown['title'], (found.group(1), shown)
                 print('PASS a command device\'s send reaches the Master with the marker and the looking-at '
                       'title; its chat shows only the owner\'s words')
+
+                # Transcribe only: the words come back, and go nowhere else.
+                before = typed('master')
+                commander.send({'type': 'transcribe', 'request': 't1',
+                                'voice': {'mime': 'audio/wav', 'data': base64.b64encode(wav(8)).decode()}})
+                heard = commander.until(lambda f: f['type'] == 'transcribe_result' and f['request'] == 't1',
+                                        'the transcription')
+                assert heard == {'type': 'transcribe_result', 'request': 't1', 'ok': True, 'text': HEARD}, heard
+                commander.send({'type': 'transcribe', 'request': 't2',
+                                'voice': {'mime': 'audio/wav', 'data': base64.b64encode(wav(400)).decode()}})
+                refused = commander.until(lambda f: f['type'] == 'transcribe_result' and f['request'] == 't2',
+                                          'the refused transcription')
+                assert refused['ok'] is False and 'few words' in refused['message'], refused
+                assert (temp / 'transcribed').read_text() == 'x', 'the refused recording was transcribed'
+                say(commander, 'After transcribing')
+                master_got(before, 'After transcribing', 'The Master did not get "After transcribing"')
+                assert 'TRANSCRIBE_SENTINEL' not in typed('master'), typed('master')
+                for path in (temp / 'xdg_state_home').rglob('*'):
+                    if path.is_file():
+                        assert b'TRANSCRIBE_SENTINEL' not in path.read_bytes(), f'the words were kept in {path}'
+                print('PASS transcribe returns the words alone: no agent, chat, or store gets them; '
+                      'a long recording is refused unheard')
 
                 # Another agent's alert: the other device hears it, the command device does not.
                 def alert_of(client, text):
