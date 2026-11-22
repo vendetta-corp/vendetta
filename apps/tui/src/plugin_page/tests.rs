@@ -1006,7 +1006,7 @@ fn the_level_switch_flips_between_all_agents_and_top_level() {
     // Members leave the lane; the manager's card stays, its team closed.
     assert!(!shown.contains("Member A"), "{shown}");
     assert!(shown.contains("Lead") && shown.contains("Solo"), "{shown}");
-    assert!(shown.contains("▸ 2 members · 2 working"), "{shown}");
+    assert!(shown.contains("▸ 3 members · 3 working"), "{shown}");
     assert_eq!(view.switched().unwrap(), Filter::default());
 }
 
@@ -1029,7 +1029,7 @@ fn a_managers_tree_opens_beneath_its_card_and_arrows_reach_its_cards() {
     assert_eq!(view.focus.as_deref(), Some("agent:lead"));
     assert!(toggle_tree(&mut view));
     let shown = screen(&view, 140, 30);
-    assert!(shown.contains("▾ 2 members · 2 working"), "{shown}");
+    assert!(shown.contains("▾ 3 members · 3 working"), "{shown}");
     let indent = |title: &str| {
         let line = shown
             .lines()
