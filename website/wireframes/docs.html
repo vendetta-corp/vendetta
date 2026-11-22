@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vendetta docs wireframe</title><link rel="stylesheet" href="wire.css">
+<style>
+body { font-size: 16px; }
+.top { height: 56px; display: flex; align-items: center; gap: 24px; padding: 0 24px; border-bottom: 1px solid var(--rule); font-size: 15px; }
+.search { flex: 0 1 420px; margin: 0 auto; height: 34px; border: 1px solid var(--rule-2); border-radius: 6px; display: flex; align-items: center; justify-content: space-between; padding: 0 10px; color: var(--muted); font-size: 14px; }
+.shell { display: grid; grid-template-columns: 264px minmax(0, 1fr) 200px; max-width: 1360px; margin: 0 auto; }
+.side { padding: 24px 16px; border-right: 1px solid var(--rule); font-size: 15px; min-height: 1300px; }
+.side h5 { font: 400 14px/1 var(--sans); color: var(--muted); margin: 24px 8px 8px; } .side h5:first-child { margin-top: 0; }
+.side a { display: flex; align-items: center; height: 32px; padding: 0 8px; border-radius: 6px; color: var(--ink-2); }
+.side a.on { background: var(--paper-2); color: var(--ink); }
+main { padding: 40px 64px 80px; max-width: 848px; }
+main h1 { font-size: 32px; line-height: 1.2; letter-spacing: -0.015em; margin-top: 12px; }
+main h2 { font-size: 24px; margin: 48px 0 12px; letter-spacing: -0.01em; }
+main p { color: var(--ink-2); margin-top: 14px; }
+main .code { margin-top: 16px; }
+.note { border-left: 2px solid var(--ink); padding: 2px 0 2px 16px; margin-top: 24px; color: var(--ink-2); }
+.note b { color: var(--ink); font-weight: 500; }
+.toc { padding: 44px 16px; font-size: 14px; color: var(--muted); line-height: 2.1; }
+.toc b { font-weight: 500; color: var(--ink-2); }
+.ptabs { display: flex; gap: 24px; border-bottom: 1px solid var(--rule); margin-top: 24px; font-size: 14px; color: var(--muted); }
+.ptabs a { padding: 8px 0; margin-bottom: -1px; border-bottom: 2px solid transparent; } .ptabs a.on { color: var(--ink); border-color: var(--ink); }
+.pn { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 64px; }
+.pn a { border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; } .pn small { display: block; color: var(--muted); font-size: 13px; }
+.term-def { border-bottom: 1px dotted var(--muted); }
+</style></head><body>
+<div class="top">
+  <a class="logo">VT<i></i></a><span>Docs</span><span class="mono muted" style="font-size:12px">0.9</span>
+  <div class="search">Search <span class="key">/</span></div>
+  <a class="ink2">GitHub</a><a class="btn" style="height:34px">Install</a>
+</div>
+<div class="shell">
+  <aside class="side">
+    <h5>Start</h5><a>What Vendetta is</a><a>Install</a><a>Your first agent</a><a>Connect your phone</a><a>Words Vendetta uses</a>
+    <h5>Guides</h5><a>Several agents, one phone</a><a>Leads and teams</a><a>Share with a friend</a><a class="on">Add a family member</a><a>You've been invited</a>
+    <h5>Using it</h5><a>In the terminal</a><a>In the apps</a><a>Telegram and Discord</a><a>Voice</a><a>Schedules</a><a>Changes</a>
+    <h5>Running it</h5><a>People</a><a>Project machines</a><a>Configuration</a><a>Commands</a><a>Security</a><a>Troubleshooting</a>
+    <h5>Building on it</h5><a>Architecture</a><a>Write a plugin</a><a>Protocols</a><a>Contribute</a>
+  </aside>
+  <main>
+    <div class="muted" style="font-size:14px">Guides &nbsp;›&nbsp; Add a family member</div>
+    <h1>Add a family member and share a list</h1>
+    <p style="font-size:18px">For the person who runs Vendetta. At the end, someone you live with has the app on their phone and a grocery list you both keep.</p>
+    <div class="frame ph" style="height:300px;margin-top:28px">clip: two phones, the checklist ticks on both</div>
+
+    <div class="path" style="margin-top:48px">
+      <div class="step" style="grid-template-columns:1fr;padding-bottom:40px">
+        <div><h3>Add them</h3>
+          <p>In the app, open Settings, then People, and add a <span class="term-def">person</span> with the name they'll see. Or from a terminal:</p>
+          <div class="ptabs"><a>App</a><a class="on">Terminal</a></div>
+          <div class="code"><span class="cp">Copy</span><span class="p">$ </span>vendetta instance add ani
+<span class="muted">folder     ok
+workers    ok
+pairing    7K2M-Q9
+address    https://vendetta-ani.example.ts.net/</span></div>
+        </div>
+      </div>
+      <div class="step" style="grid-template-columns:1fr;padding-bottom:40px">
+        <div><h3>Send them the code</h3>
+          <p>They open the address on their phone, or the iPhone app from TestFlight, and enter the code. They start in Simple mode.</p>
+          <div class="note"><b>Careful</b> &nbsp;<span class="g appr" style="vertical-align:-1px"></span>&nbsp; A paired phone of yours can add and remove people. Revoke a lost one at once.</div>
+        </div>
+      </div>
+      <div class="step" style="grid-template-columns:1fr;padding-bottom:0">
+        <div><h3>Make the list and share it</h3>
+          <p>Create a <span class="term-def">container project</span> named groceries and share it with them.</p>
+          <div class="code"><span class="cp">Copy</span><span class="p">$ </span>vendetta machine project add --new groceries
+<span class="p">$ </span>vendetta share project groceries --with ani</div>
+        </div>
+      </div>
+    </div>
+
+    <h2>What they can and can't do</h2>
+    <table><tr><th></th><th>You</th><th>Them</th></tr>
+      <tr><td>Prompt, answer, start agents in the project</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Stop and delete</td><td>Yes</td><td>No</td></tr>
+      <tr><td>See your other chats</td><td></td><td>No</td></tr></table>
+
+    <div class="pn"><a><small>Previous</small>Share with a friend</a><a style="text-align:right"><small>Next</small>You've been invited</a></div>
+    <p class="muted" style="font-size:14px;margin-top:24px">Edit this page &nbsp;·&nbsp; Wrong or unclear? Open an issue &nbsp;·&nbsp; <span class="mono" style="font-size:12px">2026-11-17</span></p>
+  </main>
+  <aside class="toc"><b>On this page</b><br>Add them<br>Send them the code<br>Make the list and share it<br>What they can and can't do</aside>
+</div>
+</body></html>

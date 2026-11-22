@@ -1,0 +1,12 @@
+{
+  "slug": "cue-sheet",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/cue-sheet.mp4",
+  "poster": "/media/cue-sheet.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 8.5,
+  "alt": "On iPhone, the marks editor lists a video's three narration lines with their times; one line's menu opens with Change, Remove, Add After, Add at Play Head, and Note. Shown as a sequence of states.",
+  "frame": "phone"
+}

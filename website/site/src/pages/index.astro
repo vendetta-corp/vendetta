@@ -1,0 +1,167 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import Section from "../components/Section.astro";
+import Sharing from "../components/Sharing.astro";
+import Tiles from "../components/Tiles.astro";
+import Close from "../components/Close.astro";
+import Arrow from "../components/Arrow.astro";
+import { hasMedia, mediaReady } from "../lib/media";
+import { TESTFLIGHT_URL, docs } from "../lib/site";
+import { releases } from "../data/changelog";
+
+const page = Astro.url.pathname;
+const tourFilm = hasMedia("tour", page);
+
+// The promo film once it is made; until then the hero loop. Its manifest names what a phone shows in its place.
+const film = mediaReady("promo") ? "promo" : "hero";
+const filmShown = hasMedia(film, page);
+
+const agents = ["Claude Code", "Codex", "omp", "OpenCode", "Gemini CLI", "Aider"];
+
+const apps = [
+  { slug: "voice-note", title: "Voice notes", pos: "50% 66%" },
+  { slug: "listen", title: "Listen to a reply", pos: "50% 80%" },
+  { slug: "marks-video", title: "Marks on a video frame", pos: "50% 25%" },
+  { slug: "change-diff-web", title: "Diffs you can mark", pos: "50% 62%" },
+  { slug: "page-pinned", title: "Pages in the chat", pos: "50% 30%" },
+  { slug: "schedule-history-web", title: "Schedules", pos: "50% 86%" },
+  { slug: "alert-timer", title: "Alerts and timers", pos: "50% 72%" },
+  { slug: "share-sheet", title: "The share sheet" },
+  { slug: "secret-request-web", title: "A password it asks for", pos: "50% 62%" },
+];
+
+const cases = [
+  { href: "/developers", label: "Developers" },
+  { href: "/founders", label: "Founders" },
+  { href: "/friends", label: "Friends" },
+  { href: "/families", label: "Families" },
+  { href: "/video", label: "Video review" },
+];
+const latest = releases.slice(0, 3);
+---
+<Base
+  title="Vendetta: remote control for the agents on your computer"
+  description="See every Claude Code, Codex, and OpenCode session running on your machine, and answer the one that needs you from your phone. Free, open source, self-hosted."
+>
+  <section class="hero">
+    <div class="col">
+      <h1 class="rise" style="--i:1">Remote control for the agents on your computer</h1>
+      <div class="actions rise" style="--i:2">
+        <a class="btn" href="/install">Install Vendetta</a>
+        <a class="more" href="/tour">{tourFilm ? "Watch the tour" : "Watch the clips"}<Arrow /></a>
+      </div>
+      <p class="small muted hero-note rise" style="--i:3">
+        Free and open source. Linux and macOS. {TESTFLIGHT_URL ? <a class="link" href={TESTFLIGHT_URL}>iPhone app on TestFlight</a> : "iPhone app on TestFlight"}.
+      </p>
+    </div>
+    {filmShown && (
+      <div class="col wide hero-film rise" style="--i:3">
+        <Media slug={film} mode="loop" eager sizes="(max-width: 1264px) 100vw, 1200px" />
+      </div>
+    )}
+    <div class="col works">
+      <p class="small muted" id="works">Works with the agents you already run</p>
+      <ul class="ruled short" style="--n:6" aria-labelledby="works">
+        {agents.map((agent) => <li><span>{agent}</span></li>)}
+      </ul>
+    </div>
+  </section>
+
+  <Section title="Your agents are where you left them." slug="still-agent-terminal" crop="16 / 9">
+    <p>They keep running on your computer, in the terminal you started them in, with their own logins and settings.</p>
+  </Section>
+
+  <Section title="Keep working the way you do." slug="chooser-question">
+    <p>Vendetta finds your agents in the process list and wraps none of them. One key opens the chooser and shows which agent is waiting.</p>
+  </Section>
+
+  <Section title="Use any agent you like." slug="still-overview" link={{ href: docs("start/install"), label: "What each provider reports" }}>
+    <p>Claude Code, Codex, omp, OpenCode, Gemini CLI, and Aider show side by side on one board, each signed in the way you set it up.</p>
+  </Section>
+
+  <Section title="The apps do far more than chat and approve." wide link={{ href: "/features", label: "Everything the apps do" }}>
+    <p>Voice notes, Listen, marks on a video frame, diffs, pages, schedules, timers, a password an agent asks you for, and the iPhone share sheet.</p>
+    <Tiles slot="visual" items={apps} n={4} max={8} crop="3 / 2" stills />
+  </Section>
+
+  <Sharing />
+
+  <Section title="One conversation on every screen." slug="one-conversation" wide>
+    <p>The terminal, a browser, the iPhone and its lock screen, Telegram, Discord, and the desktop HUD show the same conversation. A prompt typed in one is in the others when you look.</p>
+  </Section>
+
+  <Section title="Run it alone, or with the people you add.">
+    <ul slot="visual" class="ruled short" style={`--n:${cases.length}`}>
+      {cases.map((item) => <li><a href={item.href}>{item.label}<Arrow /></a></li>)}
+    </ul>
+  </Section>
+
+  {latest.length > 0 && (
+    <Section title="What changed lately" wide link={{ href: "/changelog", label: "All changes" }}>
+      <ul slot="visual" class="ruled changes" style={`--n:${latest.length}`}>
+        {latest.map((release) => (
+          <li>
+            <a href="/changelog">
+              <span><span class="mono muted">{release.date}</span><br />{release.title}</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  )}
+
+  <Close title="Start agents at your desk.<br />Answer them from your phone." text="You need Linux or macOS and a Rust toolchain." />
+</Base>
+
+<style>
+  .hero {
+    padding-top: 64px;
+  }
+  h1 {
+    margin-top: 0;
+    max-width: 13em;
+  }
+  .hero .actions {
+    margin-top: 28px;
+  }
+  .hero-note {
+    margin-top: 16px;
+  }
+  .hero-film {
+    margin-top: 48px;
+  }
+  .works {
+    margin-top: 40px;
+  }
+  .works .ruled {
+    margin-top: 12px;
+  }
+  .works .ruled span {
+    justify-content: center;
+  }
+  .changes :global(a) {
+    align-items: flex-start;
+    padding: 16px;
+  }
+  @media (max-width: 760px) {
+    .hero {
+      padding-top: 36px;
+    }
+    h1 {
+      margin-top: 0;
+    }
+    .hero .actions {
+      margin-top: 20px;
+    }
+    .hero-film,
+    .works {
+      margin-top: 28px;
+    }
+  }
+  @media (max-width: 700px) {
+    .works .ruled {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+  }
+</style>

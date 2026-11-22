@@ -1,0 +1,12 @@
+{
+  "slug": "cue-sheet-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/cue-sheet-web.mp4",
+  "poster": "/media/cue-sheet-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 14,
+  "alt": "A video's narration opens as a list of cues, each with its frame and times; the third line is rewritten and saved as a suggestion for the agent",
+  "frame": "phone"
+}

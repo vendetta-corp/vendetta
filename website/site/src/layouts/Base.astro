@@ -1,0 +1,338 @@
+---
+// Every page: head, nav, footer, and the few lines of script the site uses.
+import "../../../shared/product-tokens.css";
+import "../styles/global.css";
+import plex400 from "../../../shared/fonts/ibm-plex-sans-latin-400-normal.woff2?url";
+import plex500 from "../../../shared/fonts/ibm-plex-sans-latin-500-normal.woff2?url";
+import Logo from "../components/Logo.astro";
+import { SITE_URL, GITHUB_URL, nav, footer, githubStars } from "../lib/site";
+
+interface Props {
+  title: string;
+  description: string;
+  /** Only the logo in the nav and no footer columns: for a person who was sent here. */
+  bare?: boolean;
+  noindex?: boolean;
+}
+const { title, description, bare = false, noindex = false } = Astro.props;
+// The build writes install.html; the address is /install.
+const path = Astro.url.pathname.replace(/(^|\/)index\.html$/, "/").replace(/\.html$/, "").replace(/(.)\/$/, "$1");
+const canonical = new URL(path, SITE_URL).href;
+const ogName = path === "/" ? "home" : path.slice(1).replace(/\//g, "-");
+const ogImage = new URL(`/og/${ogName}.png`, SITE_URL).href;
+const stars = await githubStars();
+const current = (href: string) => (path === href ? "page" : undefined);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex" />}
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0e0f11" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#fcfcfd" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href={plex400} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={plex500} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Vendetta" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImage} />
+    <script is:inline>document.documentElement.classList.add("js");</script>
+  </head>
+  <body>
+    <header class="nav">
+      <div class="wrap nav-in">
+        <Logo />
+        {!bare && (
+          <nav class="nav-links" aria-label="Main">
+            {nav.map((item) => <a href={item.href} aria-current={current(item.href)}>{item.label}</a>)}
+            <a href={GITHUB_URL}>GitHub{stars && <Fragment> <span class="mono">{stars}</span></Fragment>}</a>
+          </nav>
+        )}
+        <span class="nav-space"></span>
+        {!bare && <a class="btn" href="/install">Install</a>}
+        {!bare && (
+          <details class="nav-menu">
+            <summary>Menu</summary>
+            <nav class="nav-menu-panel" aria-label="Menu">
+              {nav.map((item) => <a href={item.href}>{item.label}</a>)}
+              <a href="/tour">Tour</a>
+              <a href="/pricing">Pricing</a>
+              <a href={GITHUB_URL}>Source on GitHub</a>
+            </nav>
+          </details>
+        )}
+      </div>
+    </header>
+    <main><slot /></main>
+    <footer class="footer">
+      <div class="wrap">
+        {bare ? (
+          <p>Vendetta is free and open source under AGPL-3.0. <a class="link" href="/">What it is</a></p>
+        ) : (
+          <div class="footer-cols">
+            <div class="footer-brand">
+              <Logo />
+              <p>Remote control for the agents on your computer. Open source under AGPL-3.0.</p>
+            </div>
+            {footer.map((column) => (
+              <div>
+                <h2>{column.title}</h2>
+                <ul>{column.links.map((link) => <li><a href={link.href}>{link.label}</a></li>)}</ul>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </footer>
+    <dialog class="zoom" id="zoom" aria-label="Desktop view">
+      <div class="zoom-stage"></div>
+      <button class="zoom-close" type="button">Close</button>
+    </dialog>
+    <script>
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+
+      // The nav gets its hairline once the page has scrolled.
+      const nav = document.querySelector(".nav");
+      const onScroll = () => nav?.classList.toggle("scrolled", scrollY > 4);
+      addEventListener("scroll", onScroll, { passive: true });
+      onScroll();
+
+      // Copy buttons read "Copied" for two seconds.
+      for (const button of document.querySelectorAll<HTMLButtonElement>(".code-copy")) {
+        button.addEventListener("click", async () => {
+          await navigator.clipboard.writeText(button.dataset.copy ?? "");
+          button.textContent = "Copied";
+          setTimeout(() => (button.textContent = "Copy"), 2000);
+        });
+      }
+
+      // Clips play while in view and pause out of it. The Play control shows only when a
+      // clip can't start by itself: with reduced motion, or when the browser blocks
+      // autoplay. Films keep their controls and pause off screen.
+      const ask = (video: HTMLVideoElement) => {
+        const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
+        if (play && video.paused) play.hidden = false;
+      };
+      const inView = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const video = entry.target as HTMLVideoElement;
+            if (!entry.isIntersecting) video.pause();
+            else if (video.dataset.mode === "loop" && !reduced.matches && !video.closest("[hidden]")) {
+              video.play().catch((error) => error.name === "NotAllowedError" && ask(video));
+            }
+          }
+        },
+        { threshold: 0.35 },
+      );
+      for (const video of document.querySelectorAll<HTMLVideoElement>("video.media-el")) {
+        if (video.dataset.mode === "loop") {
+          const play = video.parentElement?.querySelector<HTMLButtonElement>(".media-play");
+          play?.addEventListener("click", () => {
+            play.hidden = true;
+            // Reduced motion gets the controls, to stop it again; otherwise it just loops.
+            if (reduced.matches) video.controls = true;
+            video.play().catch(() => ask(video));
+          });
+          video.addEventListener("playing", () => play && (play.hidden = true));
+          if (reduced.matches) ask(video);
+        }
+        inView.observe(video);
+      }
+
+      // A film that keeps its controls takes its poster only at the widths that draw it.
+      const narrow = matchMedia("(max-width: 759px)");
+      const posters = () => {
+        for (const video of document.querySelectorAll<HTMLVideoElement>("video[data-poster]")) {
+          if (video.offsetParent !== null && !video.poster) video.poster = video.dataset.poster!;
+        }
+      };
+      posters();
+      narrow.addEventListener("change", posters);
+
+      // The enlarged view. It opens fitted to the screen; pinch, the wheel, or a double tap
+      // zooms, a drag pans, and Close, Esc, or Back closes it. All of it stays inside the dialog.
+      const dialog = document.querySelector<HTMLDialogElement>("#zoom")!;
+      const stage = dialog.querySelector<HTMLElement>(".zoom-stage")!;
+      let shown: HTMLElement | undefined;
+      let opener: HTMLElement | undefined;
+      let inHistory = false;
+      let scale = 1;
+      let dx = 0;
+      let dy = 0;
+      const place = (glide = false) => {
+        if (!shown) return;
+        const mx = Math.max(0, (shown.offsetWidth * scale - stage.clientWidth) / 2);
+        const my = Math.max(0, (shown.offsetHeight * scale - stage.clientHeight) / 2);
+        dx = Math.min(mx, Math.max(-mx, dx));
+        dy = Math.min(my, Math.max(-my, dy));
+        shown.style.transition = glide && !reduced.matches ? "transform 180ms ease-out" : "none";
+        shown.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
+        dialog.toggleAttribute("data-zoomed", scale > 1);
+        dialog.dataset.scale = scale.toFixed(2);
+      };
+      // Zooms about a point of the stage, so what is under the finger stays under it.
+      const zoomAt = (next: number, x: number, y: number, glide = false) => {
+        next = Math.min(6, Math.max(1, next));
+        const box = stage.getBoundingClientRect();
+        const px = x - box.left - box.width / 2;
+        const py = y - box.top - box.height / 2;
+        dx = px - (px - dx) * (next / scale);
+        dy = py - (py - dy) * (next / scale);
+        scale = next;
+        if (scale === 1) dx = dy = 0;
+        place(glide);
+      };
+      const enlarge = (from: HTMLElement, by: HTMLElement) => {
+        const data = from.dataset;
+        if (!data.zoomSrc || dialog.open) return;
+        if (data.zoom === "still") {
+          const image = document.createElement("img");
+          image.src = (matchMedia("(prefers-color-scheme: light)").matches && data.zoomLight) || data.zoomSrc;
+          image.alt = data.zoomAlt ?? "";
+          shown = image;
+        } else {
+          const video = document.createElement("video");
+          video.src = data.zoomSrc;
+          video.muted = video.loop = video.controls = video.playsInline = true;
+          video.autoplay = !reduced.matches;
+          video.setAttribute("aria-label", data.zoomAlt ?? "");
+          shown = video;
+        }
+        shown.setAttribute("width", data.zoomW ?? "");
+        shown.setAttribute("height", data.zoomH ?? "");
+        shown.draggable = false;
+        stage.replaceChildren(shown);
+        opener = by;
+        scale = 1;
+        dx = dy = 0;
+        document.documentElement.classList.add("zoom-open");
+        dialog.showModal();
+        place();
+        history.pushState({ zoom: true }, "");
+        inHistory = true;
+      };
+      dialog.addEventListener("close", () => {
+        stage.replaceChildren();
+        shown = undefined;
+        document.documentElement.classList.remove("zoom-open");
+        if (inHistory) {
+          inHistory = false;
+          history.back();
+        }
+        opener?.focus();
+      });
+      addEventListener("popstate", () => {
+        if (!dialog.open) return;
+        inHistory = false;
+        dialog.close();
+      });
+      dialog.querySelector(".zoom-close")!.addEventListener("click", () => dialog.close());
+      addEventListener("resize", () => dialog.open && place());
+
+      const touches = new Map<number, { x: number; y: number }>();
+      let pinch = 0;
+      let moved = false;
+      let lastTap = { time: 0, x: 0, y: 0 };
+      const spread = () => {
+        const [a, b] = [...touches.values()];
+        return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      };
+      stage.addEventListener("pointerdown", (event) => {
+        touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
+        moved = false;
+        if (touches.size === 2) pinch = spread().d / scale;
+      });
+      dialog.addEventListener("pointermove", (event) => {
+        const was = touches.get(event.pointerId);
+        if (!was) return;
+        const now = { x: event.clientX, y: event.clientY };
+        touches.set(event.pointerId, now);
+        if (touches.size === 2) {
+          const { d, x, y } = spread();
+          moved = true;
+          zoomAt(d / pinch, x, y);
+        } else if (touches.size === 1 && scale > 1) {
+          if (Math.hypot(now.x - was.x, now.y - was.y) > 0) moved = true;
+          dx += now.x - was.x;
+          dy += now.y - was.y;
+          place();
+        }
+      });
+      const lift = (event: PointerEvent) => {
+        if (!touches.delete(event.pointerId)) return;
+        if (touches.size > 0 || moved || event.type === "pointercancel") return;
+        // A second tap in the same place zooms in there, or back out.
+        const near = event.timeStamp - lastTap.time < 320 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 32;
+        lastTap = near ? { time: 0, x: 0, y: 0 } : { time: event.timeStamp, x: event.clientX, y: event.clientY };
+        if (near) zoomAt(scale > 1 ? 1 : 2.5, event.clientX, event.clientY, true);
+      };
+      dialog.addEventListener("pointerup", lift);
+      dialog.addEventListener("pointercancel", lift);
+      stage.addEventListener("dblclick", (event) => event.preventDefault());
+      stage.addEventListener("wheel", (event) => {
+        event.preventDefault();
+        zoomAt(scale * Math.exp(-event.deltaY / 300), event.clientX, event.clientY);
+      }, { passive: false });
+      dialog.addEventListener("keydown", (event) => {
+        const box = stage.getBoundingClientRect();
+        const centre = [box.left + box.width / 2, box.top + box.height / 2] as const;
+        if (event.key === "+" || event.key === "=") zoomAt(scale * 1.5, ...centre, true);
+        else if (event.key === "-") zoomAt(scale / 1.5, ...centre, true);
+        else if (event.key === "0") zoomAt(1, ...centre, true);
+      });
+
+      for (const button of document.querySelectorAll<HTMLElement>(".desk-view")) {
+        const wide = button.parentElement?.querySelector<HTMLElement>(".media[data-zoom]");
+        if (wide) button.addEventListener("click", () => enlarge(wide, button));
+      }
+      // On a wide screen a still or a looping clip opens enlarged when clicked.
+      for (const box of document.querySelectorAll<HTMLElement>(".media[data-zoom] .media-box")) {
+        box.addEventListener("click", (event) => {
+          const target = event.target as HTMLElement;
+          if (narrow.matches || target.closest(".media-play") || (target as HTMLVideoElement).controls) return;
+          enlarge(box.closest<HTMLElement>(".media")!, box);
+        });
+      }
+
+      // The waitlist form saves without leaving the page.
+      for (const form of document.querySelectorAll<HTMLFormElement>("[data-waitlist]")) {
+        const note = form.querySelector<HTMLElement>(".waitlist-note")!;
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const button = form.querySelector("button")!;
+          button.disabled = true;
+          let saved = false;
+          try {
+            const response = await fetch(form.action, {
+              method: "POST",
+              headers: { accept: "application/json" },
+              body: new FormData(form),
+            });
+            saved = response.ok;
+          } catch {}
+          button.disabled = false;
+          note.dataset.state = saved ? "saved" : "error";
+          note.textContent = saved
+            ? "Saved. You'll get one email when the hosted version opens."
+            : "That didn't save. Try again.";
+          if (saved) form.reset();
+        });
+      }
+    </script>
+  </body>
+</html>

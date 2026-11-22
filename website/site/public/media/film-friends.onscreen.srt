@@ -1,0 +1,49 @@
+1
+00:00:00,227 --> 00:00:02,074
+One project, three phones.
+Dessi hosts. Tom and Rui join.
+
+2
+00:00:02,258 --> 00:00:03,920
+Dessi hosts the trail-maps project
+
+3
+00:00:04,243 --> 00:00:07,243
+Dessi adds Tom and Rui as people
+
+4
+00:00:07,566 --> 00:00:10,728
+The project runs in a container
+
+5
+00:00:11,166 --> 00:00:14,766
+She shares it with each of them
+
+6
+00:00:15,228 --> 00:00:18,274
+Every message says who sent it
+
+7
+00:00:18,597 --> 00:00:21,920
+The agent answers
+each of them by name
+
+8
+00:00:22,428 --> 00:00:24,736
+Only she can end a share
+
+9
+00:00:25,244 --> 00:00:26,951
+trail-maps, shared with Tom and Rui
+
+10
+00:00:28,151 --> 00:00:31,367
+Vendetta
+
+11
+00:00:29,075 --> 00:00:31,367
+Free and open source. Runs on your computer.
+
+12
+00:00:29,998 --> 00:00:31,367
+vendetta.sh

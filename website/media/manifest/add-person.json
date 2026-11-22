@@ -1,0 +1,11 @@
+{
+  "slug": "add-person",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/add-person-dark.png",
+  "srcLight": "/media/add-person-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The Add Person sheet on iPhone with a display name typed and the name it becomes",
+  "frame": "phone"
+}

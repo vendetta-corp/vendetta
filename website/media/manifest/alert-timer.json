@@ -1,0 +1,11 @@
+{
+  "slug": "alert-timer",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/alert-timer-dark.png",
+  "srcLight": "/media/alert-timer-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "A chat with an agent on iPhone: a chime alert saying the snapshot is restored, and a running 25-minute countdown to look at the upgrade check, with a cancel button",
+  "frame": "phone"
+}

@@ -1,0 +1,26 @@
+{
+  "name": "vendetta-docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev --port 4431",
+    "sync": "bun scripts/sync.ts",
+    "build": "bun scripts/sync.ts --if-present && astro build",
+    "preview": "astro preview --port 4432",
+    "check:links": "bun scripts/check-links.ts"
+  },
+  "dependencies": {
+    "@astrojs/markdown-remark": "^7.3.9",
+    "@astrojs/starlight": "^0.43.1",
+    "astro": "^7.4.12",
+    "hastscript": "^9.0.3",
+    "mdast-util-to-string": "^4.0.0",
+    "remark-directive": "^4.0.0",
+    "sharp": "^0.35.5",
+    "unist-util-visit": "^5.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "playwright-core": "^1.65.1"
+  }
+}

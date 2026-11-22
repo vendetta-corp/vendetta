@@ -1,0 +1,12 @@
+{
+  "slug": "still-question-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-question-focus-dark.png",
+  "srcLight": "/media/still-question-focus-light.png",
+  "width": 1838,
+  "height": 1280,
+  "alt": "An agent's question shown as a card with three options, the first marked Recommended",
+  "frame": "browser",
+  "phone": "question-buttons-still"
+}

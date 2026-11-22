@@ -1,0 +1,11 @@
+{
+  "slug": "beat-company",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/beat-company-dark.png",
+  "srcLight": "/media/beat-company-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "A founder's chat list on iPhone: the Chief of staff managing an Engineering lead and a Growth lead, with their members folded under each and one approval waiting",
+  "frame": "phone"
+}
