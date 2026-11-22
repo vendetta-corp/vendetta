@@ -91,7 +91,7 @@ final class VendettaUITests: XCTestCase {
         let question = app.buttons["topic-t-question"], running = app.buttons["topic-t-running"]
         XCTAssertTrue(scroll(app) { question.exists && running.exists })
         XCTAssertLessThan(question.frame.minY, running.frame.minY)
-        XCTAssertTrue(scroll(app) { app.staticTexts["shop"].exists })
+        XCTAssertTrue(scroll(app) { self.element(app, "project-shop").exists })
     }
 
     func testSendingAMessageRoundTrips() {
@@ -226,7 +226,7 @@ final class VendettaUITests: XCTestCase {
         let rows = app.buttons.matching(identifier: "topic-t-checklist")
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
         XCTAssertTrue(scroll(app) { rows.count == 2 }, "beneath each of its two managers")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'also '")).firstMatch.exists)
+        XCTAssertTrue(element(app, "team-tag-managers").exists, "marked with the other manager")
         screenshot(app, "two-managers")
         rows.firstMatch.press(forDuration: 1)
         app.buttons["Managers…"].tap()
@@ -262,10 +262,10 @@ final class VendettaUITests: XCTestCase {
 
     func testANewAgentInAProjectStartsThere() {
         let app = launch()
-        let header = element(app, "project-peak-coach")
-        XCTAssertTrue(header.waitForExistence(timeout: 5))
-        header.press(forDuration: 1)
-        app.buttons["New Agent Here"].tap()
+        // A project's header has its own New agent button.
+        let here = app.buttons["project-new-peak-coach"]
+        XCTAssertTrue(here.waitForExistence(timeout: 5))
+        here.tap()
         let project = app.buttons["new-chat-project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
         XCTAssertEqual(project.value as? String, "peak-coach")
@@ -291,8 +291,8 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(NSPredicate(format: "exists == false").evaluate(with: app.buttons["new-agent"]))
 
         // A project's screen: its new agent, tasks, and schedules, the same way.
-        element(app, "project-peak-coach").press(forDuration: 1)
-        app.buttons["Open Project"].tap()
+        // The header opens its project.
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'project-peak-coach'")).firstMatch.tap()
         let projectMenu = app.buttons["project-menu"]
         XCTAssertTrue(projectMenu.waitForExistence(timeout: 5))
         projectMenu.tap()
