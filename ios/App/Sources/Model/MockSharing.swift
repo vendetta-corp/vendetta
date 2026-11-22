@@ -454,7 +454,7 @@ final class MockSharing: @unchecked Sendable {
 
     /// Answers `people`, `projects`, `shares`, `jobs`, and `notes`; false for any other frame.
     func handle(_ frame: JSON, _ socket: MockSocket) -> Bool {
-        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "notes"].contains(type) else {
+        guard let type = frame["type"].string, ["people", "projects", "shares", "jobs", "notes", "sharing"].contains(type) else {
             return false
         }
         let args = frame["args"]
@@ -474,6 +474,8 @@ final class MockSharing: @unchecked Sendable {
         func fail(_ reason: String, _ message: String) {
             reply(["ok": false, "uncertain": false, "reason": .string(reason), "message": .string(message)])
         }
+        // The admin's people and sharing, from the shared fixture.
+        if admin, MockPeople.shared.handle(type, action, args, ok, fail, socket) { return true }
         guard Self.on else {
             // A worker without sharing: nobody else on this computer.
             if type == "people" && action == "list" {
@@ -549,100 +551,8 @@ final class MockSharing: @unchecked Sendable {
         if action == "list" { return ok(["people": .array(people.map(JSON.object))]) }
         guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
         let name = args["name"].string ?? ""
+        _ = name
         switch action {
-        case "instances":
-            ok(["instances": .array(instances.map(JSON.object))])
-        case "add":
-            guard instanceNameProblem(name) == nil else {
-                return fail("invalid", "Lowercase letters, digits, dashes, and underscores, starting with a letter.")
-            }
-            if instance(name) != nil || name == "georgi" { return fail("exists", "\(name) already exists.") }
-            let display = args["display_name"].string.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
-            let job = startJob(socket, kind: "instance_add", instance: nil, target: name, steps: Self.instanceSteps) {
-                let port = 8800 + self.instances.count
-                self.instances.append([
-                    "name": .string(name), "display_name": .string(display),
-                    "port": .number(Double(port)), "web_url": .string("https://host.tailnet.ts.net:\(port)"), "state": "ready",
-                    "worker_running": true, "endpoint_up": true, "current": true, "link": "linked", "projects": [],
-                ])
-                MockGiven.shared.added(name)
-                self.people.append(["name": .string(name), "display_name": .string(display), "admin": false, "me": false, "state": "linked"])
-                self.projects[name] = []
-                // As the worker: Done carries the first code once their Vendetta linked;
-                // "slowstart" stands for one that did not link in time.
-                if name != "slowstart",
-                    let at = self.jobs.firstIndex(where: { $0["kind"]?.string == "instance_add" && $0["target"]?.string == name })
-                {
-                    let code = String(("PAIR" + name.uppercased() + String(repeating: "X", count: 16)).prefix(20))
-                    let url = "https://host.tailnet.ts.net:\(port)"
-                    self.jobs[at]["pairing"] = [
-                        "code": .string(code), "qr": .string("\(url)/#pair=\(code)"), "web_url": .string(url),
-                        "expires_ms": .number((Date().timeIntervalSince1970 * 1000 + 600_000).rounded()),
-                    ]
-                }
-                self.announcePeople(socket)
-            }
-            ok(["job": .string(job)])
-        case "pair":
-            guard let found = instance(name) else { return fail("unknown", "No such person.") }
-            let display = found["display_name"]?.string ?? name
-            if found["link"]?.string != "linked" { return fail("peer_unreachable", "\(display)'s Vendetta is not reachable.") }
-            let code = String(("PAIR" + name.uppercased() + String(repeating: "X", count: 16)).prefix(20))
-            let url = found["web_url"]?.string ?? ""
-            ok([
-                "code": .string(code), "qr": .string("\(url)/#pair=\(code)"), "web_url": .string(url),
-                "expires_ms": .number((Date().timeIntervalSince1970 * 1000).rounded() + 10 * minute),
-            ])
-        case "update":
-            let target = name.isEmpty ? "all" : name
-            if !name.isEmpty && instance(name) == nil { return fail("unknown", "No such person.") }
-            let job = startJob(socket, kind: "instance_update", instance: nil, target: target, steps: Self.updateSteps) {
-                for index in self.instances.indices where name.isEmpty || self.instances[index]["name"]?.string == name {
-                    self.instances[index]["current"] = true
-                }
-            }
-            ok(["job": .string(job)])
-        case "remove_plan":
-            guard let found = instance(name) else { return fail("unknown", "No such person.") }
-            let display = found["display_name"]?.string ?? name
-            ok([
-                "plan": .string("plan-\(name)"),
-                "lines": [
-                    .string("\(display)'s folder goes: their conversations, chats, paired devices, and their container projects with their clones."),
-                    .string("Their Vendetta and the services that run it"),
-                    .string("Their containers and volumes"),
-                    .string("Shares to and from \(display)"),
-                    .string("Their Claude and git access"),
-                ],
-            ])
-        case "remove":
-            let target = (args["plan"].string ?? "").replacingOccurrences(of: "plan-", with: "")
-            guard instance(target) != nil else { return fail("changed", "What removing them takes changed; review it again.") }
-            let job = startJob(socket, kind: "instance_remove", instance: nil, target: target, steps: Self.removeSteps) {
-                self.instances.removeAll { $0["name"]?.string == target }
-                self.people.removeAll { $0["name"]?.string == target }
-                self.given.removeAll { $0["person"]?.string == target }
-                for share in self.received where share["person"]?.string == target {
-                    self.endReceived(socket, share["id"]?.string ?? "")
-                }
-                self.announcePeople(socket)
-                self.announceShares(socket)
-                self.refreshGiven(socket)
-            }
-            ok(["job": .string(job)])
-        case "rename":
-            let display = args["display_name"].string ?? ""
-            guard instance(name) != nil else { return fail("unknown", "No such person.") }
-            if displayNameProblem(display) != nil { return fail("invalid", "A display name is 1 to 40 characters, with no quotes.") }
-            for index in instances.indices where instances[index]["name"]?.string == name { instances[index]["display_name"] = .string(display) }
-            for index in people.indices where people[index]["name"]?.string == name { people[index]["display_name"] = .string(display) }
-            for index in given.indices where given[index]["person"]?.string == name { given[index]["name"] = .string(display) }
-            for index in received.indices where received[index]["person"]?.string == name { received[index]["by"] = .string(display) }
-            announcePeople(socket)
-            announceShares(socket)
-            refreshTopics(socket, person: name)
-            refreshGiven(socket)
-            ok([:])
         default:
             fail("invalid", "Unknown people action.")
         }
@@ -651,8 +561,8 @@ final class MockSharing: @unchecked Sendable {
     private func projects(
         _ frame: JSON, _ args: JSON, _ action: String?, _ ok: (JSON) -> Void, _ fail: (String, String) -> Void, _ socket: MockSocket
     ) {
-        let owner = args["instance"].string ?? "georgi"
-        if args["instance"].string != nil {
+        let owner = args["person"].string ?? "georgi"
+        if args["person"].string != nil {
             guard admin else { return fail("admin_only", "Only the admin's devices can do this.") }
             guard let found = instance(owner) else { return fail("unknown", "No such person.") }
             if found["link"]?.string != "linked" {
@@ -868,6 +778,384 @@ final class MockSharing: @unchecked Sendable {
             ok([:])
         default:
             fail("invalid", "Unknown shares action.")
+        }
+    }
+}
+
+
+// MARK: People and sharing, from fixtures/kit/people_overview.json
+
+/// `people_overview`, the `people_*` methods, and `sharing_*` as the fixture has them
+/// (docs/dev/plans/sharing.md, Mock fixture): `sharing_set` changes the entries, and
+/// every list, `line`, and `on` is worked out again with the resolver's rules. Share,
+/// unshare, and leave of the fixture's projects change it too. `-UITestJobFail STEP`
+/// (MUX_JOB_FAIL) fails an add at that step.
+final class MockPeople: @unchecked Sendable {
+    nonisolated(unsafe) static let shared = MockPeople()
+
+    static let kindOrder = ["claude", "git", "voice", "skill", "mcp", "vault", "item"]
+    static let stepSeconds = 0.4
+
+    var fixture: JSON = .null
+    var entries: [(to: String, what: String)] = []
+    var overview: [String: JSON] = [:]
+    /// Each thing's kind, title, and detail, by `what`.
+    var catalog: [String: (kind: String, title: String, detail: String)] = [:]
+    /// Running projects a Claude change waits for, by target.
+    var restarts: [String: [String]] = [:]
+    var nextJob = 100
+    var failStep = MockSharing.option("-UITestJobFail", "MUX_JOB_FAIL")
+
+    init() { reset() }
+
+    func reset() {
+        fixture = (try? JSON.parse(MockPeopleFixture.json)) ?? .null
+        entries = (fixture["entries"].array ?? []).compactMap { entry in
+            guard let to = entry["to"].string, let what = entry["what"].string else { return nil }
+            return (to, what)
+        }
+        overview = Self.object(fixture["overview"])
+        restarts = [:]
+        catalog = [:]
+        func note(_ item: JSON, kind: String? = nil) {
+            guard let what = item["what"].string, catalog[what] == nil else { return }
+            let kind = item["kind"].string ?? kind ?? String(what.split(separator: ":").first ?? "")
+            catalog[what] = (kind, item["title"].string ?? what, item["detail"].string ?? "")
+        }
+        func walk(_ json: JSON) {
+            switch json {
+            case .object(let object):
+                if object["what"]?.string != nil && object["title"]?.string != nil { note(json) }
+                object.values.forEach(walk)
+            case .array(let array): array.forEach(walk)
+            default: break
+            }
+        }
+        walk(fixture)
+    }
+
+    static func object(_ json: JSON) -> [String: JSON] {
+        if case .object(let object) = json { return object }
+        return [:]
+    }
+
+    var people: [[String: JSON]] { (overview["people"]?.array ?? []).map(Self.object) }
+
+    func person(_ name: String) -> [String: JSON]? { people.first { $0["name"]?.string == name } }
+
+    func updatePerson(_ name: String, _ change: (inout [String: JSON]) -> Void) {
+        overview["people"] = .array(people.map { person in
+            var person = person
+            if person["name"]?.string == name { change(&person) }
+            return .object(person)
+        })
+    }
+
+    var myProjects: [[String: JSON]] { (Self.object(overview["me"] ?? .null)["projects"]?.array ?? []).map(Self.object) }
+
+    func updateMine(_ change: (inout [[String: JSON]]) -> Void) {
+        var me = Self.object(overview["me"] ?? .null)
+        var projects = myProjects
+        change(&projects)
+        me["projects"] = .array(projects.map(JSON.object))
+        overview["me"] = .object(me)
+    }
+
+    // MARK: The resolver
+
+    /// A target's list: Everyone's, then its person's, then its own, each item with its sources.
+    func list(_ to: String) -> [JSON] {
+        var levels: [(source: String, to: String)] = [("everyone", "everyone")]
+        let project = to.hasPrefix("project:")
+        if to.hasPrefix("person:") { levels.append(("person", to)) }
+        if project {
+            let name = to.dropFirst("project:".count)
+            if let slash = name.firstIndex(of: "/") { levels.append(("person", "person:" + name[..<slash])) }
+            levels.append(("project", to))
+        }
+        let own = levels.last!.source
+        var order: [String] = []
+        var sources: [String: [String]] = [:]
+        for level in levels {
+            for entry in entries where entry.to == level.to {
+                if project && entry.what == "voice" { continue }
+                if sources[entry.what] == nil { order.append(entry.what) }
+                if !(sources[entry.what] ?? []).contains(level.source) { sources[entry.what, default: []].append(level.source) }
+            }
+        }
+        let items = order.map { what -> (Int, String, JSON) in
+            let known = catalog[what] ?? (String(what.split(separator: ":").first ?? ""), what, "")
+            let from = sources[what] ?? []
+            let item: JSON = [
+                "what": .string(what), "kind": .string(known.kind), "title": .string(known.title), "detail": .string(known.detail),
+                "sources": .array(from.map(JSON.string)), "here": .bool(from.contains(own)), "state": "ok",
+                "restart": .array((known.kind == "claude" ? restarts[to] ?? [] : []).map(JSON.string)),
+            ]
+            return (Self.kindOrder.firstIndex(of: known.kind) ?? 99, known.title.lowercased(), item)
+        }
+        return items.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map(\.2)
+    }
+
+    /// The first three titles, `N more`, then the projects they own.
+    static func line(_ items: [JSON], projects: Int = 0) -> String {
+        let titles = items.compactMap { $0["title"].string }
+        var parts = Array(titles.prefix(3))
+        if titles.count > 3 { parts.append("\(titles.count - 3) more") }
+        if projects > 0 { parts.append(projects == 1 ? "1 project" : "\(projects) projects") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Every list and line worked out again from the entries.
+    func resolve() {
+        let everyone = list("everyone")
+        overview["everyone"] = ["sharing": .array(everyone), "line": .string(Self.line(everyone))]
+        overview["people"] = .array(people.map { person in
+            var person = person
+            let name = person["name"]?.string ?? ""
+            let sharing = list("person:\(name)")
+            person["sharing"] = .array(sharing)
+            let theirs = (person["projects"]?.array ?? []).filter { $0["owner"].string == name }.compactMap { $0["name"].string }
+            var projects: [String: JSON] = [:]
+            for project in theirs { projects[project] = .array(list("project:\(name)/\(project)")) }
+            person["project_sharing"] = .object(projects)
+            person["line"] = .string(Self.line(sharing, projects: theirs.count))
+            return .object(person)
+        })
+        var lists: [String: JSON] = [:]
+        for project in myProjects where project["container"]?.bool == true {
+            if let name = project["name"]?.string { lists[name] = .array(list("project:\(name)")) }
+        }
+        overview["projects"] = .object(lists)
+        var me = Self.object(overview["me"] ?? .null)
+        let shared = myProjects.filter { !($0["shared_with"]?.array ?? []).isEmpty }
+        let with = Array(Set(shared.flatMap { ($0["shared_with"]?.array ?? []).compactMap { $0["display_name"].string } })).sorted()
+        var line = myProjects.count == 1 ? "1 project" : "\(myProjects.count) projects"
+        if !shared.isEmpty { line += " · \(shared.count) shared with " + (with.count == 1 ? with[0] : "\(with.count) people") }
+        me["line"] = .string(line)
+        overview["me"] = .object(me)
+    }
+
+    func announce(_ socket: MockSocket) { socket.event(["type": "people_overview", "value": .object(overview)]) }
+
+    // MARK: Requests
+
+    /// Answers the people and sharing methods of the contract, and share changes of the fixture's projects.
+    func handle(
+        _ type: String, _ action: String?, _ args: JSON, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void,
+        _ socket: MockSocket
+    ) -> Bool {
+        let name = args["name"].string ?? ""
+        switch (type, action) {
+        case ("people", "overview"): ok(.object(overview))
+        case ("people", "connect"):
+            guard person(name) != nil else { fail("unknown", "No such person."); break }
+            var card = Self.object(fixture["connect"][name])
+            if card.isEmpty {
+                let url = "https://vendetta-\(name).example.ts.net/"
+                card = ["url": .string(url), "code": "7HN-4WD", "qr": .string("\(url)#pair=7HN-4WD"), "invite": .string("Open \(url) and enter 7HN-4WD.")]
+            }
+            card["expires_ms"] = .number((Date().timeIntervalSince1970 * 1000 + 600_000).rounded())
+            ok(.object(card))
+        case ("people", "rename"):
+            guard person(name) != nil else { fail("unknown", "No such person."); break }
+            let display = args["display_name"].string ?? ""
+            updatePerson(name) { $0["display_name"] = .string(display) }
+            ok(["name": .string(name), "display_name": .string(display)])
+            announce(socket)
+        case ("people", "master"):
+            guard person(name) != nil else { fail("unknown", "No such person."); break }
+            updatePerson(name) { $0["master"] = args["on"] }
+            ok(["job": .string(job())])
+            announce(socket)
+        case ("people", "update"):
+            updatePerson(name) { $0["outdated"] = false }
+            ok(["job": .string(job())])
+            announce(socket)
+        case ("people", "remove_plan"):
+            guard let found = person(name) else { fail("unknown", "No such person."); break }
+            let display = found["display_name"]?.string ?? name
+            ok(["plan": .string("plan-\(name)"), "lines": [
+                .string("\(display)'s folder goes: their chats, paired devices, and their container projects."),
+                .string("Their Vendetta and the services that run it"),
+                .string("Shares to and from \(display), and what you share with them"),
+            ]])
+        case ("people", "remove"):
+            let target = (args["plan"].string ?? "").replacingOccurrences(of: "plan-", with: "")
+            guard person(target) != nil else { fail("changed", "What removing them takes changed; review it again."); break }
+            ok(["job": .string(job())])
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(Self.stepSeconds * 1_000_000_000))
+                self.entries.removeAll { $0.to == "person:\(target)" || $0.to.hasPrefix("project:\(target)/") }
+                self.overview["people"] = .array(self.people.filter { $0["name"]?.string != target }.map(JSON.object))
+                self.updateMine { projects in
+                    for index in projects.indices {
+                        projects[index]["shared_with"] = .array((projects[index]["shared_with"]?.array ?? []).filter { $0["person"].string != target })
+                    }
+                }
+                self.resolve()
+                self.announce(socket)
+            }
+        case ("people", "add"):
+            add(name, display: args["display_name"].string, ok, fail, socket)
+        case ("sharing", "set"):
+            set(args, ok, fail, socket)
+        case ("sharing", "sources"):
+            let to = args["to"].string ?? "", kind = args["kind"].string ?? ""
+            let current = list(to)
+            let known = fixture["sources"][to][kind].array ?? fixture["sources"]["everyone"][kind].array ?? []
+            ok(["plugin": "running", "items": .array(known.map { source in
+                var source = Self.object(source)
+                let item = current.first { $0["what"].string == source["what"]?.string }
+                source["on"] = .bool(item != nil)
+                source["sources"] = item?["sources"] ?? []
+                return .object(source)
+            })])
+        case ("sharing", "search"):
+            let query = (args["query"].string ?? "").lowercased(), to = args["to"].string ?? ""
+            let current = Set(list(to).compactMap { $0["what"].string })
+            ok(["items": .array((fixture["search"].array ?? []).filter { ($0["title"].string ?? "").lowercased().contains(query) }.map { hit in
+                var hit = Self.object(hit)
+                hit["on"] = .bool(current.contains(hit["what"]?.string ?? ""))
+                return .object(hit)
+            })])
+        case ("shares", "share"):
+            let project = args["project"].string ?? "", to = args["person"].string ?? ""
+            guard myProjects.contains(where: { $0["name"]?.string == project }), let found = person(to) else { return false }
+            guard myProjects.first(where: { $0["name"]?.string == project })?["container"]?.bool == true else {
+                fail("not_container", "Only a container project can be shared."); break
+            }
+            let id = "s-\(project)-\(to)"
+            updateMine { projects in
+                for index in projects.indices where projects[index]["name"]?.string == project {
+                    let shared: JSON = ["person": .string(to), "display_name": found["display_name"] ?? .string(to), "share": .string(id)]
+                    projects[index]["shared_with"] = .array((projects[index]["shared_with"]?.array ?? []) + [shared])
+                }
+            }
+            updatePerson(to) { person in
+                let state = myProjects.first { $0["name"]?.string == project }?["state"] ?? .null
+                person["projects"] = .array((person["projects"]?.array ?? []) + [["name": .string(project), "owner": "me", "share": .string(id), "state": state]])
+            }
+            resolve()
+            ok(["id": .string(id)])
+            announce(socket)
+        case ("shares", "unshare"):
+            let id = args["id"].string ?? ""
+            guard myProjects.contains(where: { ($0["shared_with"]?.array ?? []).contains { $0["share"].string == id } }) else { return false }
+            updateMine { projects in
+                for index in projects.indices {
+                    projects[index]["shared_with"] = .array((projects[index]["shared_with"]?.array ?? []).filter { $0["share"].string != id })
+                }
+            }
+            for person in people {
+                updatePerson(person["name"]?.string ?? "") { $0["projects"] = .array(($0["projects"]?.array ?? []).filter { $0["share"].string != id || $0["owner"].string != "me" }) }
+            }
+            resolve()
+            ok([:])
+            announce(socket)
+        case ("shares", "leave"):
+            let id = args["id"].string ?? ""
+            guard let owner = people.first(where: { ($0["projects"]?.array ?? []).contains { $0["share"].string == id && $0["owner"].string != "me" } }) else {
+                return false
+            }
+            updatePerson(owner["name"]?.string ?? "") { person in
+                person["projects"] = .array((person["projects"]?.array ?? []).map { project in
+                    guard project["share"].string == id else { return project }
+                    var project = Self.object(project)
+                    project["shared_with_me"] = false
+                    project["share"] = nil
+                    return .object(project)
+                })
+            }
+            resolve()
+            ok([:])
+            announce(socket)
+        default:
+            return false
+        }
+        return true
+    }
+
+    func job() -> String {
+        nextJob += 1
+        return "job-\(nextJob)"
+    }
+
+    private func set(_ args: JSON, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void, _ socket: MockSocket) {
+        let to = args["to"].string ?? "", what = args["what"].string ?? "", on = args["on"].bool ?? false
+        let project = to.hasPrefix("project:"), mine = project && !to.contains("/")
+        if (mine && (what == "claude" || what == "git")) || (project && what == "voice") {
+            return fail("sharing_not_here", "\(catalog[what]?.title ?? what) can't be shared on a project of yours.")
+        }
+        if to == "person:cleo" && what == "mcp:brave" && on { return fail("sharing_busy", "Sharing is being changed elsewhere; try again.") }
+        if on && catalog[what] == nil { return fail("sharing_unknown", "You have no \(what).") }
+        let target = to.dropFirst(to.firstIndex(of: ":").map { to.distance(from: to.startIndex, to: $0) + 1 } ?? to.count)
+        let known = to == "everyone"
+            || (to.hasPrefix("person:") && person(String(target)) != nil)
+            || (mine && myProjects.contains { $0["name"]?.string == String(target) })
+            || (project && !mine && person(String(target.split(separator: "/")[0])) != nil)
+        guard known else { return fail("sharing_unknown", "No such person or project.") }
+        entries.removeAll { $0.to == to && $0.what == what }
+        if on { entries.append((to, what)) }
+        if what == "claude" {
+            // A running project takes Claude at its next restart.
+            if to.hasPrefix("person:") {
+                let running = (person(String(target))?["projects"]?.array ?? []).filter { $0["owner"].string == String(target) && $0["state"].string == "running" }
+                restarts[to] = running.compactMap { $0["name"].string }
+            } else if project, !mine {
+                let parts = target.split(separator: "/").map(String.init)
+                let state = (person(parts[0])?["projects"]?.array ?? []).first { $0["name"].string == parts.last }?["state"].string
+                restarts[to] = state == "running" ? [parts.last!] : []
+            }
+        }
+        resolve()
+        ok(["entry": ["to": .string(to), "what": .string(what)], "on": .bool(on), "reloads": []])
+        announce(socket)
+    }
+
+    private func add(
+        _ name: String, display: String?, _ ok: @escaping (JSON) -> Void, _ fail: @escaping (String, String) -> Void, _ socket: MockSocket
+    ) {
+        guard instanceNameProblem(name) == nil else { return fail("invalid", "Lowercase letters, digits, dashes, and underscores, starting with a letter.") }
+        let display = display.flatMap { $0.isEmpty ? nil : $0 } ?? name.prefix(1).uppercased() + name.dropFirst()
+        let retry = person(name)?["setup"]?["state"].string == "failed"
+        if person(name) != nil && !retry { return fail("exists", "\(name) already exists.") }
+        let id = job()
+        let failAt = failStep
+        failStep = nil
+        if !retry {
+            overview["people"] = .array(people.map(JSON.object) + [[
+                "name": .string(name), "display_name": .string(display), "status": "setting_up", "outdated": false, "master": true,
+                "master_off_confirm": person("ana")?["master_off_confirm"] ?? "",
+                "address": ["state": "offline", "url": .string("https://vendetta-\(name).example.ts.net/")],
+                "fix": .null, "account": .null, "projects": [], "line": "",
+            ]])
+            for what in ["claude", "git", "voice"] { entries.append(("person:\(name)", what)) }
+        }
+        updatePerson(name) { $0["status"] = "setting_up"; $0["setup"] = ["job": .string(id), "step": "record", "state": "running"] }
+        resolve()
+        ok(["job": .string(id)])
+        announce(socket)
+        Task { @MainActor in
+            for step in MockSharing.instanceSteps {
+                try? await Task.sleep(nanoseconds: UInt64(Self.stepSeconds * 1_000_000_000))
+                if failAt == step {
+                    self.updatePerson(name) {
+                        $0["setup"] = ["job": .string(id), "step": .string(step), "state": "failed", "error": .string("\(step): exit status 1\npodman build: no space left on device")]
+                    }
+                    self.announce(socket)
+                    return
+                }
+                self.updatePerson(name) { $0["setup"] = ["job": .string(id), "step": .string(step), "state": "running"] }
+                self.announce(socket)
+            }
+            try? await Task.sleep(nanoseconds: UInt64(Self.stepSeconds * 1_000_000_000))
+            self.updatePerson(name) {
+                $0["status"] = "online"
+                $0["setup"] = .null
+                $0["address"] = ["state": "live", "url": .string("https://vendetta-\(name).example.ts.net/")]
+            }
+            self.resolve()
+            self.announce(socket)
         }
     }
 }

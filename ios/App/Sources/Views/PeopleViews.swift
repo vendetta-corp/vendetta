@@ -1,51 +1,52 @@
 import CoreImage
 import SwiftUI
+import VendettaKit
 
 /// The admin's People: You, Everyone, then each person with their status and
-/// one line saying what they get. Add person in the bar.
+/// one line saying what they get. Add in the bar.
 struct PeopleView: View {
     @Environment(AppModel.self) private var model
     @State private var adding = false
 
     var body: some View {
-        let store = model.peopleStore
         List {
-            if let overview = store.overview {
-                PeopleRow(title: "You", subtitle: overview.mine) {
+            if let overview = model.peopleOverview {
+                PeopleRow(title: "You", subtitle: overview.me.line) {
                     RowMark(state: nil, symbol: "person", size: Quiet.Metrics.mark)
                 }
                 .accessibilityIdentifier("people-you")
                 .quietSettingsRow()
-                NavigationLink(value: Route.everyone) {
-                    PeopleRow(title: "Everyone", subtitle: everyoneLine(overview.everyone)) {
-                        RowMark(state: nil, symbol: "person.3", size: Quiet.Metrics.mark)
+                if let everyone = overview.everyone {
+                    NavigationLink(value: Route.everyone) {
+                        PeopleRow(title: "Everyone", subtitle: everyone.line.isEmpty ? "Nothing shared with everyone" : everyone.line) {
+                            RowMark(state: nil, symbol: "person.3", size: Quiet.Metrics.mark)
+                        }
                     }
+                    .accessibilityIdentifier("people-everyone")
+                    .quietSettingsRow()
                 }
-                .accessibilityIdentifier("people-everyone")
-                .quietSettingsRow()
-                ForEach(store.adding.values.sorted { $0.name < $1.name }) { adding in
-                    PeopleRow(title: adding.display, subtitle: adding.failed ?? adding.line, subtitleTone: adding.failed == nil ? Quiet.muted : Quiet.alarm) {
-                        PersonMark(display: adding.display, tone: Quiet.ready)
+                if let admin = overview.admin {
+                    // A person's own device: what the admin gives them, read-only.
+                    PeopleRow(title: "From \(admin.display_name)", subtitle: admin.sharing.map(\.title).joined(separator: " · ")) {
+                        PersonMark(display: admin.display_name, tone: nil)
                     }
+                    .accessibilityIdentifier("people-from-admin")
                     .quietSettingsRow()
                 }
                 ForEach(overview.people) { person in
-                    NavigationLink(value: Route.person(person.name)) {
-                        PeopleRow(
-                            title: person.display, subtitle: person.summary,
-                            subtitleTone: person.needsFixing ? Quiet.ask : Quiet.muted
-                        ) {
-                            PersonMark(display: person.display, tone: person.tone)
-                        }
+                    if overview.admin == nil {
+                        NavigationLink(value: Route.person(person.name)) { row(person) }
+                            .accessibilityIdentifier("people-person-\(person.name)")
+                            .quietSettingsRow()
+                    } else {
+                        row(person).quietSettingsRow()
                     }
-                    .accessibilityIdentifier("people-person-\(person.name)")
-                    .quietSettingsRow()
                 }
-                if overview.people.isEmpty && store.adding.isEmpty {
-                    note("Add a person to give them their own Vendetta on this computer, with their own agents and chats.")
+                if overview.people.isEmpty {
+                    Text("Add a person to give them their own Vendetta on this computer, with their own agents and chats.").peopleNote()
                 }
-            } else if let error = store.error {
-                note(error).foregroundStyle(Quiet.alarm)
+            } else if let error = model.peopleOverviewError {
+                Text(error).peopleNote()
             } else {
                 HStack(spacing: 8) { ProgressView(); Text("Loading…").foregroundStyle(Quiet.muted) }
                     .padding(.vertical, 12)
@@ -57,19 +58,27 @@ struct PeopleView: View {
         .background(Quiet.paper)
         .navigationTitle("People")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Add") { adding = true }
-                    .accessibilityIdentifier("people-add")
+            // The admin's overview: a person's own has their admin's row instead.
+            if model.peopleOverview.map({ $0.admin == nil }) ?? model.state.admin {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add") { adding = true }
+                        .accessibilityIdentifier("people-add")
+                }
             }
         }
-        .refreshable { await store.load() }
-        .task { await store.load() }
+        .refreshable { await model.refreshOverview() }
+        .task { await model.refreshOverview() }
         .sheet(isPresented: $adding) { AddPersonSheet().environment(model) }
         .accessibilityIdentifier("people-view")
     }
 
-    private func everyoneLine(_ items: [SharedItem]) -> String {
-        items.isEmpty ? "Nothing shared with everyone" : items.map(\.label).prefix(4).joined(separator: " · ")
+    private func row(_ person: SharingPerson) -> some View {
+        PeopleRow(
+            title: person.display_name, subtitle: person.summary,
+            subtitleTone: person.needsFixing ? Quiet.ask : person.setup?.state == "failed" ? Quiet.alarm : Quiet.muted
+        ) {
+            PersonMark(display: person.display_name, tone: person.tone)
+        }
     }
 }
 
@@ -87,7 +96,7 @@ struct PeopleRow<Mark: View, Trailing: View>: View {
             mark
             VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                 Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink).lineLimit(1)
-                if let subtitle {
+                if let subtitle, !subtitle.isEmpty {
                     Text(subtitle).font(Quiet.Fonts.rowSecondary).foregroundStyle(subtitleTone).lineLimit(2)
                 }
             }
@@ -150,30 +159,35 @@ struct StatusDot: View {
 /// what they get, and their own settings.
 struct PersonView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     var name: String
     @State private var connecting = false
     @State private var fixing = false
     @State private var sharingProject = false
     @State private var renaming = false
     @State private var newName = ""
-    @State private var removing = false
-    @Environment(\.dismiss) private var dismiss
+    @State private var masterOff = false
+    @State private var removal: RemovalPlan?
+    @State private var details = false
 
     var body: some View {
-        let store = model.peopleStore
+        let person = model.peopleOverview?.person(name)
         List {
-            if let person = store.person(name) {
+            if let person {
                 header(person)
-                if person.needsFixing {
+                if person.settingUp, let setup = person.setup {
+                    setupRow(person, setup)
+                } else if person.needsFixing, person.fix != nil {
                     FixRow(person: person) { fixing = true }.quietSettingsRow(separator: false)
-                } else {
-                    AddressRow(address: person.address) { connecting = true }.quietSettingsRow(separator: false)
+                } else if let address = person.shownAddress {
+                    AddressRow(address: address, url: person.address?.url ?? address) { connecting = true }
+                        .quietSettingsRow(separator: false)
                 }
-                if person.outdated {
+                if person.outdated == true {
                     Button {
-                        Task { await store.update(person.name) }
+                        Task { await model.startJob(.update(name: person.name)) }
                     } label: {
-                        PeopleRow(title: "Update \(person.display)'s Vendetta", subtitle: "They run an older version than yours.") {
+                        PeopleRow(title: "Update \(person.display_name)'s Vendetta", subtitle: "They run an older build than yours.") {
                             RowMark(state: nil, symbol: "arrow.up.circle", size: Quiet.Metrics.markNested)
                         }
                     }
@@ -183,35 +197,34 @@ struct PersonView: View {
                 }
 
                 SectionLabel(title: "Projects").quietSettingsRow(separator: false)
-                ForEach(person.projects) { project in
+                ForEach(person.projects ?? []) { project in
                     PersonProjectRow(person: person, project: project)
                 }
-                Button { sharingProject = true } label: {
-                    Text("Share a project with \(person.display)")
-                        .font(Quiet.Fonts.rowTitle)
-                        .foregroundStyle(Color.accentColor)
-                        .padding(.vertical, Quiet.Metrics.rowPad)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("person-share-project")
-                .quietSettingsRow()
+                Button { sharingProject = true } label: { AddRowLabel(text: "Share a project with \(person.display_name)") }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("person-share-project")
+                    .quietSettingsRow()
 
                 SharingRows(
-                    target: .person(person.name), items: person.sharing,
-                    intro: "For every project \(person.display) makes, and \(person.display)'s Master.",
-                    approver: person.display)
+                    target: .person(person.name), items: person.sharing ?? [],
+                    intro: "For every project \(person.display_name) makes, and \(person.display_name)'s Master.",
+                    approver: person.display_name, owner: nil)
 
-                SectionLabel(title: person.display).quietSettingsRow(separator: false)
-                Toggle(isOn: Binding(get: { person.ownMaster }, set: { on in Task { await store.setOwnMaster(person.name, on) } })) {
+                SectionLabel(title: person.display_name).quietSettingsRow(separator: false)
+                Toggle(
+                    isOn: Binding(
+                        get: { person.master ?? true },
+                        set: { on in
+                            if on { Task { await model.startJob(.master(name: person.name, on: true)) } } else { masterOff = true }
+                        })
+                ) {
                     Text("Their own Master").font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
                 }
                 .padding(.vertical, 4)
                 .accessibilityIdentifier("person-own-master")
                 .quietSettingsRow()
                 Button {
-                    newName = person.display
+                    newName = person.display_name
                     renaming = true
                 } label: {
                     PeopleRow(title: "Rename", subtitle: nil, chevron: true) { EmptyView() }
@@ -219,8 +232,8 @@ struct PersonView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("person-rename")
                 .quietSettingsRow()
-                Button(role: .destructive) { removing = true } label: {
-                    Text("Remove \(person.display)")
+                Button(role: .destructive) { remove(person) } label: {
+                    Text("Remove \(person.display_name)")
                         .font(Quiet.Fonts.rowTitle)
                         .foregroundStyle(Quiet.alarm)
                         .padding(.vertical, Quiet.Metrics.rowPad)
@@ -230,55 +243,67 @@ struct PersonView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("person-remove")
                 .quietSettingsRow()
-            } else if store.overview != nil {
-                Text("\(name) is no longer here.").foregroundStyle(Quiet.muted).quietSettingsRow(separator: false)
+            } else if model.peopleOverview != nil {
+                Text("\(name) is no longer here.").peopleNote()
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Quiet.paper)
-        .navigationTitle(store.person(name)?.display ?? name)
+        .navigationTitle(person?.display_name ?? name)
         .navigationBarTitleDisplayMode(.inline)
-        .task { if store.overview == nil { await store.load() } }
-        .refreshable { await store.load() }
+        .task { if model.peopleOverview == nil { await model.refreshOverview() } }
+        .refreshable { await model.refreshOverview() }
         .sheet(isPresented: $connecting) {
-            if let person = store.person(name) { ConnectSheet(person: person).environment(model) }
+            if let person { ConnectSheet(name: person.name, display: person.display_name).environment(model) }
         }
         .sheet(isPresented: $fixing) {
-            if let person = store.person(name) { FixSheet(person: person).environment(model) }
+            if let person, let fix = person.fix { FixSheet(person: person, fix: fix).environment(model) }
         }
         .sheet(isPresented: $sharingProject) {
-            if let person = store.person(name) { ShareProjectSheet(person: person).environment(model) }
+            if let person { ShareProjectSheet(person: person).environment(model) }
         }
-        .alert("Rename \(store.person(name)?.display ?? name)", isPresented: $renaming) {
+        .sheet(item: $removal) { plan in
+            RemovalSheet(
+                title: "Remove \(person?.display_name ?? name)?", warning: nil, lines: plan.lines, confirmName: name,
+                action: "Remove \(person?.display_name ?? name)"
+            ) {
+                Task {
+                    await model.startJob(.removePerson(plan: plan.plan))
+                    dismiss()
+                }
+            }
+        }
+        .alert("Rename \(person?.display_name ?? name)", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Rename") {
                 let display = newName.trimmingCharacters(in: .whitespaces)
-                guard !display.isEmpty else { return }
-                Task { await store.rename(name, to: display) }
+                if let problem = displayNameProblem(display) {
+                    model.toast = .init(text: problem, isError: true)
+                    return
+                }
+                Task {
+                    await model.change(.rename(name: name, displayName: display))
+                    await model.refreshOverview()
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Shown wherever they are named.")
         }
-        .confirmationDialog("Remove \(store.person(name)?.display ?? name)?", isPresented: $removing, titleVisibility: .visible) {
-            Button("Remove \(store.person(name)?.display ?? name)", role: .destructive) {
-                Task {
-                    await store.remove(name)
-                    dismiss()
-                }
-            }
+        .confirmationDialog("Turn off \(person?.display_name ?? name)'s own Master?", isPresented: $masterOff, titleVisibility: .visible) {
+            Button("Turn Off", role: .destructive) { Task { await model.startJob(.master(name: name, on: false)) } }
         } message: {
-            Text("Their Vendetta, chats, and projects on this computer go. Projects of yours they had stay yours.")
+            Text(person?.master_off_confirm ?? "")
         }
         .accessibilityIdentifier("person-view")
     }
 
     private func header(_ person: SharingPerson) -> some View {
         HStack(spacing: Quiet.Metrics.markGap) {
-            PersonMark(display: person.display, tone: nil, size: 56)
+            PersonMark(display: person.display_name, tone: nil, size: 56)
             VStack(alignment: .leading, spacing: 4) {
-                Text(person.display).font(Quiet.Fonts.title).foregroundStyle(Quiet.ink).lineLimit(1)
+                Text(person.display_name).font(Quiet.Fonts.title).foregroundStyle(Quiet.ink).lineLimit(1)
                 HStack(spacing: 6) {
                     StatusDot(tone: person.tone)
                     Text(person.statusLine).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted).lineLimit(1)
@@ -292,12 +317,55 @@ struct PersonView: View {
         .accessibilityIdentifier("person-header")
         .quietSettingsRow(separator: false)
     }
+
+    @ViewBuilder
+    private func setupRow(_ person: SharingPerson, _ setup: SharingPerson.Setup) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                if setup.state == "failed" { StatusDot(tone: Quiet.alarm) } else { ProgressView() }
+                Text(SetupWords.line(setup)).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+            }
+            if setup.state == "failed" {
+                HStack(spacing: 10) {
+                    Button("Retry") {
+                        Task { await model.startJob(.addPerson(name: person.name, displayName: person.display_name)) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("person-setup-retry")
+                    if setup.error != nil {
+                        Button(details ? "Hide details" : "Details") { details.toggle() }.buttonStyle(.bordered)
+                    }
+                }
+                .controlSize(.small)
+                if details, let error = setup.error {
+                    Text(error).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(Quiet.Metrics.insetPad)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("person-setup")
+        .quietSettingsRow(separator: false)
+    }
+
+    private func remove(_ person: SharingPerson) {
+        Task {
+            switch await model.sharing(.removePersonPlan(name: person.name)) {
+            case .done(let value): removal = RemovalPlan(value)
+            case .refused(let message, _), .uncertain(let message): model.toast = .init(text: message, isError: true)
+            }
+        }
+    }
 }
 
 /// The one address, Copy, and Connect a device.
 struct AddressRow: View {
     @Environment(AppModel.self) private var model
     var address: String
+    var url: String
     var connect: () -> Void
 
     var body: some View {
@@ -309,7 +377,7 @@ struct AddressRow: View {
                 .truncationMode(.middle)
                 .accessibilityIdentifier("person-address")
             HStack(spacing: 8) {
-                Button("Copy") { model.copy("https://\(address)", toast: "Address copied") }
+                Button("Copy") { model.copy(url, toast: "Address copied") }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier("person-address-copy")
                 Button("Connect a device", action: connect)
@@ -332,22 +400,22 @@ struct FixRow: View {
     var fix: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            StatusDot(tone: Quiet.ask).padding(.top, 6)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Address not live yet").font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
-                Text(person.address).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.middle)
+        Button(action: fix) {
+            HStack(alignment: .top, spacing: 10) {
+                StatusDot(tone: Quiet.ask).padding(.top, 6)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Address not live yet").font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                    Text(person.shownAddress ?? "").font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Text("Fix").font(Quiet.Fonts.rowTitle.weight(.semibold)).foregroundStyle(Color.accentColor)
             }
-            Spacer(minLength: 8)
-            Button("Fix", action: fix)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .accessibilityIdentifier("person-fix")
+            .padding(Quiet.Metrics.insetPad)
+            .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .padding(Quiet.Metrics.insetPad)
-        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+        .buttonStyle(.plain)
         .padding(.vertical, 6)
-        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("person-needs-fixing")
     }
 }
@@ -358,14 +426,14 @@ struct PersonProjectRow: View {
     var project: PersonProject
 
     var body: some View {
-        NavigationLink(value: Route.projectSharing(owner: project.relation == .mine ? nil : person.name, name: project.name)) {
+        NavigationLink(value: Route.projectSharing(owner: project.mine ? nil : person.name, name: project.name)) {
             PeopleRow(title: project.name, subtitle: line) {
                 RowMark(state: nil, symbol: "folder", size: Quiet.Metrics.markNested)
             } trailing: {
-                switch project.relation {
-                case .theirs(withMe: true): TagLabel("With you", symbol: "arrow.left.arrow.right")
-                case .mine: TagLabel("Shared", symbol: "arrow.right")
-                case .theirs(withMe: false): EmptyView()
+                if project.mine {
+                    TagLabel("Shared", symbol: "arrow.right")
+                } else if project.shared_with_me == true {
+                    TagLabel("With you", symbol: "arrow.left.arrow.right")
                 }
             }
         }
@@ -374,11 +442,8 @@ struct PersonProjectRow: View {
     }
 
     private var line: String {
-        switch project.relation {
-        case .theirs(withMe: true): "\(person.display)'s · shared with you"
-        case .theirs(withMe: false): "\(person.display)'s"
-        case .mine: "Yours · \(person.display) can open it"
-        }
+        if project.mine { return "Yours · \(person.display_name) can open it" }
+        return project.shared_with_me == true ? "\(person.display_name)'s · shared with you" : "\(person.display_name)'s"
     }
 }
 
@@ -389,7 +454,6 @@ struct EveryoneView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let store = model.peopleStore
         List {
             Text("Every person gets these, people you add later too, and so does every container project, yours included.")
                 .font(Quiet.Fonts.rowSecondary)
@@ -397,14 +461,14 @@ struct EveryoneView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
                 .quietSettingsRow(separator: false)
-            SharingRows(target: .everyone, items: store.overview?.everyone ?? [], intro: nil, approver: nil)
+            SharingRows(target: .everyone, items: model.sharingList(.everyone), intro: nil, approver: nil, owner: nil)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Quiet.paper)
         .navigationTitle("Everyone")
         .navigationBarTitleDisplayMode(.inline)
-        .task { if store.overview == nil { await store.load() } }
+        .task { if model.peopleOverview == nil { await model.refreshOverview() } }
         .accessibilityIdentifier("everyone-view")
     }
 }
@@ -415,16 +479,24 @@ struct EveryoneView: View {
 struct ConnectSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    var person: SharingPerson
+    var name: String
+    var display: String
     @State private var card: ConnectCard?
-    @State private var loading = false
+    @State private var error: String?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 if let card {
-                    ConnectCardView(display: person.display, card: card) { Task { await load() } }
+                    ConnectCardView(display: display, card: card) { Task { await load() } }
                         .padding(.horizontal, Quiet.Metrics.gutter)
+                } else if let error {
+                    VStack(spacing: 12) {
+                        Text(error).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.alarm).multilineTextAlignment(.center)
+                        Button("Try again") { Task { await load() } }.buttonStyle(.bordered)
+                    }
+                    .padding(.top, 40)
+                    .padding(.horizontal, Quiet.Metrics.gutter)
                 } else {
                     HStack(spacing: 8) { ProgressView(); Text("Making a code…").foregroundStyle(Quiet.muted) }
                         .padding(.top, 40)
@@ -440,9 +512,12 @@ struct ConnectSheet: View {
     }
 
     private func load() async {
-        loading = true
-        defer { loading = false }
-        card = await model.peopleStore.connect(person.name)
+        switch await model.connect(name) {
+        case .success(let card):
+            self.card = card
+            error = nil
+        case .failure(let failure): error = failure.message
+        }
     }
 }
 
@@ -480,13 +555,13 @@ struct ConnectCardView: View {
                 .foregroundStyle(Quiet.muted)
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Text(card.address)
+                    Text(card.url.replacingOccurrences(of: "https://", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "/")))
                         .font(Quiet.Fonts.figure)
                         .foregroundStyle(Quiet.ink2)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: 4)
-                    Button("Copy") { model.copy(card.address, toast: "Address copied") }
+                    Button("Copy") { model.copy(card.url, toast: "Address copied") }
                         .font(Quiet.Fonts.rowSecondary.weight(.medium))
                 }
                 .padding(.vertical, 10)
@@ -494,7 +569,7 @@ struct ConnectCardView: View {
             }
             HStack(spacing: 10) {
                 Button {
-                    model.copy(card.invite(display), toast: "Invite copied")
+                    model.copy(card.invite, toast: "Invite copied")
                 } label: {
                     Text("Copy invite").frame(maxWidth: .infinity)
                 }
@@ -507,12 +582,13 @@ struct ConnectCardView: View {
                 }
             }
             .controlSize(.large)
-            if let fallback = card.fallback {
+            if let fallback = card.fallback_url {
                 Text("Until the address is live, \(display) can use \(fallback).")
                     .font(Quiet.Fonts.meta)
                     .foregroundStyle(Quiet.muted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("connect-fallback")
             }
         }
         .frame(maxWidth: 420)
@@ -528,49 +604,43 @@ struct FixSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     var person: SharingPerson
+    var fix: Fix
 
     var body: some View {
         NavigationStack {
             List {
-                Text("\(person.address) needs approving in Tailscale.")
+                Text("\(person.shownAddress ?? "Their address") needs approving in Tailscale.")
                     .font(Quiet.Fonts.rowSecondary)
                     .foregroundStyle(Quiet.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 10)
                     .quietSettingsRow(separator: false)
-                if case .fix(let steps) = person.addressState {
-                    ForEach(steps) { step in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(step.label).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
-                                if let detail = step.detail {
-                                    Text(detail).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
-                                }
-                            }
-                            Spacer(minLength: 8)
-                            if let url = step.url {
-                                Button("Open") { openURL(url) }.buttonStyle(.bordered).controlSize(.small)
-                            } else if let copy = step.copy {
-                                Button("Copy") { model.copy(copy, toast: "Copied") }.buttonStyle(.bordered).controlSize(.small)
+                ForEach(fix.steps) { step in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(step.label).font(Quiet.Fonts.rowTitle).foregroundStyle(Quiet.ink)
+                            if let detail = step.detail {
+                                Text(detail).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.muted)
                             }
                         }
-                        .padding(.vertical, Quiet.Metrics.rowPad)
-                        .quietSettingsRow()
+                        Spacer(minLength: 8)
+                        if let url = step.url.flatMap(URL.init(string:)) {
+                            Button("Open") { openURL(url) }.buttonStyle(.bordered).controlSize(.small)
+                        } else if let copy = step.copy {
+                            Button("Copy") { model.copy(copy, toast: "Copied") }.buttonStyle(.bordered).controlSize(.small)
+                        }
                     }
+                    .padding(.vertical, Quiet.Metrics.rowPad)
+                    .quietSettingsRow()
                 }
-                if let fallback = person.fallback {
-                    Text("\(person.display) can use \(fallback) until then; Connect a device shows it.")
-                        .font(Quiet.Fonts.meta)
-                        .foregroundStyle(Quiet.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 10)
-                        .quietSettingsRow(separator: false)
+                if let note = fix.note {
+                    Text(note).peopleNote()
                 }
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .background(Quiet.paper)
-            .navigationTitle("Fix \(person.display)'s address")
+            .navigationTitle(fix.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
@@ -586,36 +656,22 @@ struct AddPersonSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var display = ""
+    /// The name on this computer, once Add was pressed.
     @State private var started: String?
+    @State private var startError: String?
+    @State private var card: ConnectCard?
     @State private var details = false
     @FocusState private var focused: Bool
 
     var body: some View {
-        let store = model.peopleStore
-        let adding = started.flatMap { store.adding[$0] }
+        let person = started.flatMap { model.peopleOverview?.person($0) }
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if let adding, let card = adding.card {
-                        ConnectCardView(display: adding.display, card: card)
-                    } else if let adding {
-                        HStack(spacing: 10) {
-                            if adding.failed == nil { ProgressView() } else { StatusDot(tone: Quiet.alarm) }
-                            Text(adding.failed == nil ? adding.line : "Couldn't add \(adding.display)")
-                                .font(Quiet.Fonts.rowTitle)
-                                .foregroundStyle(Quiet.ink)
-                        }
-                        .padding(.top, 24)
-                        .accessibilityIdentifier("add-person-progress")
-                        if let failed = adding.failed {
-                            HStack(spacing: 12) {
-                                Button("Retry") { Task { await store.retryAdd(adding.name) } }.buttonStyle(.borderedProminent)
-                                Button(details ? "Hide details" : "Details") { details.toggle() }.buttonStyle(.bordered)
-                            }
-                            if details {
-                                Text(failed).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
+                    if let card, let person {
+                        ConnectCardView(display: person.display_name, card: card)
+                    } else if let started {
+                        progress(person, name: started)
                     } else {
                         TextField("Name", text: $display)
                             .font(.title3)
@@ -626,45 +682,99 @@ struct AddPersonSheet: View {
                             .padding(.vertical, 12)
                             .accessibilityIdentifier("add-person-name")
                         Hairline()
-                        Text(store.nameProblem(display) ?? "They get their own Vendetta on this computer, and what Everyone gets.")
+                        Text(problem ?? startError ?? "They get their own Vendetta on this computer, with Claude, Git, and Voice, and what Everyone gets.")
                             .font(Quiet.Fonts.meta)
-                            .foregroundStyle(store.nameProblem(display) == nil ? Quiet.muted : Quiet.alarm)
+                            .foregroundStyle(problem == nil && startError == nil ? Quiet.muted : Quiet.alarm)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(.horizontal, Quiet.Metrics.gutter)
             }
             .background(Quiet.paper)
-            .navigationTitle(adding?.card != nil ? "Connect \(adding?.display ?? "")" : "Add person")
+            .navigationTitle(card != nil ? "Connect \(person?.display_name ?? "")" : "Add person")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    if started == nil { Button("Cancel") { dismiss() } }
+                if started == nil {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if started == nil {
                         Button("Add", action: add)
-                            .disabled(display.trimmingCharacters(in: .whitespaces).isEmpty || store.nameProblem(display) != nil)
+                            .disabled(display.trimmingCharacters(in: .whitespaces).isEmpty || problem != nil)
                             .accessibilityIdentifier("add-person-add")
                     } else {
-                        Button("Done") {
-                            if let started, store.adding[started]?.card != nil { store.doneAdding(started) }
-                            dismiss()
-                        }
-                        .accessibilityIdentifier("add-person-done")
+                        Button("Done") { dismiss() }.accessibilityIdentifier("add-person-done")
                     }
                 }
             }
             .onAppear { focused = true }
+            // Ready once they are no longer setting up: their code then.
+            .task(id: person?.status) {
+                guard let person, card == nil, person.status == "online" else { return }
+                if case .success(let made) = await model.connect(person.name) { card = made }
+            }
         }
     }
 
+    @ViewBuilder
+    private func progress(_ person: SharingPerson?, name: String) -> some View {
+        let failed = person?.setup?.state == "failed"
+        HStack(spacing: 10) {
+            if failed { StatusDot(tone: Quiet.alarm) } else { ProgressView() }
+            Text(person?.setup.map(SetupWords.line) ?? (person == nil ? "Setting up" : "Making a code…"))
+                .font(Quiet.Fonts.rowTitle)
+                .foregroundStyle(Quiet.ink)
+        }
+        .padding(.top, 24)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("add-person-progress")
+        if failed, let person {
+            HStack(spacing: 12) {
+                Button("Retry") { Task { await model.startJob(.addPerson(name: name, displayName: person.display_name)) } }
+                    .buttonStyle(.borderedProminent)
+                if person.setup?.error != nil {
+                    Button(details ? "Hide details" : "Details") { details.toggle() }.buttonStyle(.bordered)
+                }
+            }
+            if details, let error = person.setup?.error {
+                Text(error).font(Quiet.Fonts.time).foregroundStyle(Quiet.muted).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// The name on this computer the typed name becomes.
+    static func suggest(_ display: String) -> String {
+        let folded = display.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        let kept = folded.unicodeScalars.filter { CharacterSet.lowercaseLetters.contains($0) || CharacterSet.decimalDigits.contains($0) }
+        let name = String(String.UnicodeScalarView(kept).prefix(31))
+        return name.first?.isLetter == true ? name : "p" + name.prefix(30)
+    }
+
+    private var problem: String? {
+        let typed = display.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return nil }
+        if let problem = displayNameProblem(typed) { return problem }
+        if let problem = instanceNameProblem(Self.suggest(typed)) { return problem }
+        let taken = (model.peopleOverview?.people ?? []).flatMap { [$0.name, $0.display_name] }
+            + [model.peopleOverview?.me.name, model.peopleOverview?.me.display_name].compactMap { $0 }
+        if personNameTaken(typed, taken: taken) || personNameTaken(Self.suggest(typed), taken: taken) { return personNameTakenProblem }
+        return nil
+    }
+
     private func add() {
-        let name = display.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, model.peopleStore.nameProblem(name) == nil else { return }
+        let typed = display.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty, problem == nil else { return }
         focused = false
-        started = PeopleStore.suggest(name)
-        Task { await model.peopleStore.add(display: name) }
+        let name = Self.suggest(typed)
+        Task {
+            switch await model.startJob(.addPerson(name: name, displayName: typed)) {
+            case .done:
+                started = name
+                await model.refreshOverview()
+            case .refused(let message, _), .uncertain(let message):
+                startError = message
+            }
+        }
     }
 }
 
@@ -702,5 +812,3 @@ extension View {
             .quietSettingsRow(separator: false)
     }
 }
-
-private func note(_ text: String) -> some View { Text(text).peopleNote() }

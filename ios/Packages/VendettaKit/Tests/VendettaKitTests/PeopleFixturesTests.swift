@@ -46,7 +46,7 @@ final class PeopleFixturesTests: XCTestCase {
         })
         let people = [WirePerson(name: "ana", display_name: "Ána B", admin: false, me: false, state: .linked)]
         out["taken"] = .array(input["names"].array!.map { n in
-            ["typed": n, "taken": .bool(personNameTaken(n.string!, people: people, instances: []))]
+            ["typed": n, "taken": .bool(personNameTaken(n.string!, taken: people.flatMap { [$0.name, $0.display_name] }))]
         })
         out["tokens"] = .array(input["tokens"].array!.map { ["count": $0, "text": .string(AgentInfo.tokens($0.int!))] })
         out["times"] = .array(input["deltas"].array!.map { d in

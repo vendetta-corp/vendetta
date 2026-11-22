@@ -39,6 +39,8 @@ public enum Effect: Equatable, Sendable {
     /// The people on this computer, the shares, or the jobs, each pushed whole:
     /// kept by the app apart from the chats, so they redraw only what shows them.
     case people(People)
+    /// `people_overview` as the app plugin pushes it: People, a person, and each project's sharing.
+    case peopleOverview(JSON)
     case shares(WireShares)
     case jobs(Jobs)
 }

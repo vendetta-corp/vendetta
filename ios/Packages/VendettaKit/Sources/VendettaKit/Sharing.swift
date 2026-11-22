@@ -187,11 +187,10 @@ public func instanceNameProblem(_ name: String) -> String? {
     nameInstanceProblem(name: name)
 }
 
-/// Whether a name typed for a new person is someone's already: a name
-/// or a display name of a person or an instance, ignoring case.
-public func personNameTaken(_ typed: String, people: [WirePerson], instances: [WireInstance]) -> Bool {
-    sharingNameTaken(
-        typed: typed, taken: people.flatMap { [$0.name, $0.display_name] } + instances.flatMap { [$0.name, $0.display_name] })
+/// Whether a name typed for a new person is someone's already: any of `taken`
+/// (names and display names), ignoring case.
+public func personNameTaken(_ typed: String, taken: [String]) -> Bool {
+    sharingNameTaken(typed: typed, taken: taken)
 }
 
 /// What Add Person says of a name someone has already.
@@ -326,9 +325,13 @@ public enum ProjectSource: Equatable, Sendable {
 /// without its `request` ID.
 public enum SharingRequest: Equatable, Sendable {
     case people
-    case instances
+    /// `people_overview`: People, each person, and each project's sharing.
+    case overview
     case addPerson(name: String, displayName: String?)
-    case pair(name: String)
+    /// A fresh pairing code with the address, QR text, and invite.
+    case connect(name: String)
+    /// Their own Master, on or off: a job.
+    case master(name: String, on: Bool)
     case update(name: String?)
     case removePersonPlan(name: String)
     case removePerson(plan: String)
@@ -352,6 +355,13 @@ public enum SharingRequest: Equatable, Sendable {
     case share(project: String, person: String)
     case unshare(id: String)
     case leave(id: String)
+    /// One entry of the sharing store on or off: `to` is `everyone`, `person:NAME`,
+    /// `project:NAME`, or `project:PERSON/NAME`.
+    case sharingSet(to: String, what: String, on: Bool)
+    /// What a picker offers: `skill`, `mcp`, or `vault`, as resolved for `to`.
+    case sharingSources(kind: String, to: String)
+    /// Single password items by title.
+    case sharingSearch(query: String, to: String)
 
     public var fields: [String: JSON] {
         func frame(_ type: String, _ action: String, _ args: [String: JSON] = [:]) -> [String: JSON] {
@@ -361,17 +371,22 @@ public enum SharingRequest: Equatable, Sendable {
         }
         func at(_ instance: String?, _ args: [String: JSON]) -> [String: JSON] {
             var args = args
-            if let instance { args["instance"] = .string(instance) }
+            if let instance { args["person"] = .string(instance) }
             return args
         }
         switch self {
         case .people: return frame("people", "list")
-        case .instances: return frame("people", "instances")
+        case .overview: return frame("people", "overview")
+        case .connect(let name): return frame("people", "connect", ["name": .string(name)])
+        case .master(let name, let on): return frame("people", "master", ["name": .string(name), "on": .bool(on)])
+        case .sharingSet(let to, let what, let on):
+            return frame("sharing", "set", ["to": .string(to), "what": .string(what), "on": .bool(on)])
+        case .sharingSources(let kind, let to): return frame("sharing", "sources", ["kind": .string(kind), "to": .string(to)])
+        case .sharingSearch(let query, let to): return frame("sharing", "search", ["query": .string(query), "to": .string(to)])
         case .addPerson(let name, let displayName):
             var args: [String: JSON] = ["name": .string(name)]
             if let displayName { args["display_name"] = .string(displayName) }
             return frame("people", "add", args)
-        case .pair(let name): return frame("people", "pair", ["name": .string(name)])
         case .update(let name): return frame("people", "update", name.map { ["name": .string($0)] } ?? [:])
         case .removePersonPlan(let name): return frame("people", "remove_plan", ["name": .string(name)])
         case .removePerson(let plan): return frame("people", "remove", ["plan": .string(plan)])
@@ -403,7 +418,7 @@ public enum SharingRequest: Equatable, Sendable {
     /// Slow requests wait longer for their reply; jobs report the rest.
     public var timeout: Double {
         switch self {
-        case .pair, .removePersonPlan, .removeProjectPlan, .instances, .projects: 30
+        case .connect, .removePersonPlan, .removeProjectPlan, .projects: 30
         case .machine, .recreate, .finish: 120
         default: 45
         }

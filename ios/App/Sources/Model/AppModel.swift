@@ -50,10 +50,10 @@ enum Route: Hashable {
         case .schedule(let id): return "schedule/\(id)"
         case .settings: return "settings"
         case .people: return "people"
-        case .person(let name): return "person/\(name)"
+        case .person(let name): return "people/\(name)"
         case .everyone: return "everyone"
-        case .projectSharing(nil, let name): return "sharing/\(name)"
-        case .projectSharing(let owner?, let name): return "sharing/\(name)/\(owner)"
+        case .projectSharing(nil, let name): return "project/\(name)/sharing"
+        case .projectSharing(let owner?, let name): return "project/\(owner)/\(name)/sharing"
         case .connections: return "connections"
         case .providerItems(let plugin, let page, let node): return "items/\(plugin)/\(page)/\(node)"
         case .plugin(let plugin, let page): return "p/\(plugin)/\(page)"
@@ -65,6 +65,11 @@ enum Route: Hashable {
         switch parts.first {
         case "topic" where parts.count == 2 && !parts[1].isEmpty: self = .topic(parts[1])
         case "root": self = .topic(nil)
+        case "project" where parts.count == 2 && parts[1].hasSuffix("/sharing"):
+            // `project/NAME/sharing` is mine, `project/PERSON/NAME/sharing` a person's.
+            let rest = parts[1].dropLast("/sharing".count).split(separator: "/").map(String.init)
+            guard (1...2).contains(rest.count), !rest.contains(where: \.isEmpty) else { return nil }
+            self = .projectSharing(owner: rest.count == 2 ? rest[0] : nil, name: rest.last!)
         case "project" where parts.count == 2 && !parts[1].isEmpty: self = .project(parts[1])
         case "tasks" where parts.count == 2 && !parts[1].isEmpty: self = .projectTasks(parts[1])
         case "tasks": self = .tasks
@@ -73,14 +78,9 @@ enum Route: Hashable {
         case "schedules": self = .schedules
         case "schedule" where parts.count == 2 && !parts[1].isEmpty: self = .schedule(parts[1])
         case "settings": self = .settings
+        case "people" where parts.count == 2 && !parts[1].isEmpty && !parts[1].contains("/"): self = .person(parts[1])
         case "people": self = .people
-        case "person" where parts.count == 2 && !parts[1].isEmpty: self = .person(parts[1])
         case "everyone": self = .everyone
-        case "sharing" where parts.count == 2:
-            // `sharing/PROJECT` is mine, `sharing/PROJECT/OWNER` a person's.
-            let rest = parts[1].split(separator: "/", maxSplits: 1).map(String.init)
-            guard let name = rest.first, !name.isEmpty else { return nil }
-            self = .projectSharing(owner: rest.count == 2 && !rest[1].isEmpty ? rest[1] : nil, name: name)
         case "connections": self = .connections
         case "items" where parts.count == 2:
             let rest = parts[1].split(separator: "/", maxSplits: 2).map(String.init)
@@ -339,11 +339,9 @@ final class AppModel {
     private(set) var people: People?
     private(set) var shares: WireShares?
     var jobs = Jobs()
-    /// People, Everyone, and every project's sharing, as the people screens show them.
-    let peopleStore = PeopleStore()
-    /// Every person's instance, as the admin's People screen last read them.
-    var instances: [WireInstance]?
-    var instancesError: String?
+    /// People, Everyone, and every project's sharing, as `people_overview` last gave them.
+    var peopleOverview: PeopleOverview?
+    var peopleOverviewError: String?
     /// Plugin page nodes with a call on its way, by `busyKey`.
     var providerBusy: Set<String> = []
     /// Container projects by person: "" for this person's own.
@@ -1009,6 +1007,7 @@ final class AppModel {
                 let text = "\(by) no longer shares \(project) with you"
                 if leftShares.isEmpty && toast?.text != text { toast = Toast(text: text, isWarning: true) }
             case .people(let people): adoptSharing(people: people)
+            case .peopleOverview(let value): adoptOverview(value)
             case .shares(let shares): adoptSharing(shares: shares)
             case .jobs(let jobs):
                 // Container projects are reread as a job to make, remove, or recreate one starts and ends,
