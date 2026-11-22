@@ -630,7 +630,9 @@ mod tests {
     fn machines_teams_keep_keys_the_worker_takes() {
         // Two machine conversation keys make a team key longer than 200 bytes.
         let long = |id: &str| {
-            format!("vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{id:0>36}")
+            format!(
+                "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{id:0>36}"
+            )
         };
         let mut lead = agent(&long("lead"), "company", "claude", "idle");
         lead["manager"] = json!(true);
@@ -640,7 +642,10 @@ mod tests {
         let built = build(&overview, &HashMap::new());
         let nodes = nodes(&built);
         for key in nodes.keys() {
-            assert!(key.len() <= 200 && !key.chars().any(char::is_control), "{key}");
+            assert!(
+                key.len() <= 200 && !key.chars().any(char::is_control),
+                "{key}"
+            );
         }
         let lead = &nodes[&node_key("agent", &long("lead"))];
         let team = lead["team"].as_array().expect("the lead's team");
