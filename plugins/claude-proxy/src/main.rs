@@ -381,7 +381,7 @@ fn run() -> Result<()> {
         Some(claude) => expand(claude, &home),
         None => default_claude(std::env::var_os("PATH").as_deref(), &home),
     };
-    let login = Arc::new(token::Login::new(credentials, claude, Some(&home)));
+    let login = Arc::new(token::Login::new(credentials.clone(), claude, Some(&home)));
     let shared = Arc::new(Shared {
         upstream,
         login: login.clone(),
@@ -391,6 +391,7 @@ fn run() -> Result<()> {
         &settings.share,
         &home,
         &vendetta_protocol::state_directory(),
+        &credentials,
     );
     client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People, Topic::UiCalls])?;
     client.call("report_health", json!({"state": "running"}))?;
