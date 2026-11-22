@@ -377,7 +377,7 @@ struct VoicePill: View {
             } label: {
                 ZStack {
                     Circle().fill(color.opacity(0.2)).frame(width: 40, height: 40)
-                        .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.recorder.level) * 0.3 : 1)
+                        .scaleEffect(voice.phase == .listening ? 1 + CGFloat(voice.level) * 0.3 : 1)
                     Image(systemName: symbol).foregroundStyle(color).font(.body.weight(.semibold))
                 }
             }

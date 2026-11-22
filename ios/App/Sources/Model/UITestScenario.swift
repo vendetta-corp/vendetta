@@ -289,6 +289,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     ]
     /// Chats whose agent is working on a page's message, shown running.
     nonisolated(unsafe) static var running: Set<String> = []
+    /// Chats whose agent never answers on its own: a test sends its frames.
+    nonisolated(unsafe) static var scriptedAgents: Set<String> = []
     /// Each manager's team, by chat, as the worker keeps it: Release lead runs
     /// Fix flaky tests here and Deploy in shop.
     nonisolated(unsafe) static var teams: [String: [String]] = [
@@ -658,6 +660,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 ]])
                 return
             }
+            // A test plays this chat's agent itself.
+            if let chat = topic.string, Self.scriptedAgents.contains(chat) { return }
             let text = frame["text"].string ?? "voice"
             // Router commands answer with notices, like the real server.
             let reply: (text: String, format: String) =
