@@ -1,10 +1,11 @@
-// People, shares, jobs, instances, and container projects.
+// People, shares, jobs, container projects, and what is shared.
 
 import * as chat from "../../kit/chatState";
 import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
-import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
+import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type RemovalPlan, parseContainerProjects, parseJobs, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
+import { type Connect, type SourceEntry, type Target, parseConnect, parseOverview, parseSources } from "../../kit/people";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
@@ -16,7 +17,7 @@ export class SharingSlice {
    * names what it acts on, so its button waits.
    */
   /** `inline`: the caller shows a refusal where it was asked, so it is not toasted too. */
-  async sharing(this: AppStore, kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
+  async sharing(this: AppStore, kind: "people" | "projects" | "shares" | "sharing", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
     this.sharingBusy = new Set(this.sharingBusy).add(busy);
     this.changed();
     const outcome = await this.call(kind, action, args, timeout);
@@ -83,19 +84,8 @@ export class SharingSlice {
     if (before) announceEnded(this, endedShares(before.received, this.state.shares?.received ?? [], this.leaving));
   }
 
-  async refreshInstances(this: AppStore): Promise<void> {
-    const outcome = await this.call("people", "instances", undefined, 30);
-    if (outcome.kind === "done") {
-      this.instances = parseInstances(outcome.value);
-      this.instancesError = undefined;
-    } else {
-      this.instancesError = outcome.message;
-    }
-    this.changed();
-  }
-
   async refreshContainers(this: AppStore, instance?: string): Promise<void> {
-    const outcome = await this.call("projects", "list", instance ? { instance } : undefined, 30);
+    const outcome = await this.call("projects", "list", instance ? { person: instance } : undefined, 30);
     if (outcome.kind === "done") {
       this.containers = { ...this.containers, [instance ?? ""]: parseContainerProjects(outcome.value) };
       this.containersError = undefined;
@@ -114,12 +104,6 @@ export class SharingSlice {
   launchPlace(this: AppStore, project: string): LaunchPlace {
     const container = !!this.container(project) || Object.values(this.state.groups).some((g) => g.name === project && !!g.machine);
     return launchPlace(this.state.admin, container);
-  }
-
-  /** A person's new pairing code, to hand over. */
-  async pairPerson(this: AppStore, name: string): Promise<Pairing | undefined> {
-    const outcome = await this.sharing("people", "pair", { name }, `pair:${name}`);
-    return outcome.kind === "done" ? parsePairing(outcome.value) : undefined;
   }
 
   /** A removal's plan, shown before anything goes. */
@@ -142,6 +126,56 @@ export class SharingSlice {
     const outcome = await this.sharing("shares", action, args, `share:${action}:${String(args.id ?? args.topic ?? args.project ?? "")}`, success);
     void this.refreshShares();
     return outcome;
+  }
+
+  // MARK: People overview and sharing
+
+  /** The People screens' one read; the app plugin also pushes it (`people_overview` frames). */
+  async refreshOverview(this: AppStore): Promise<void> {
+    const asked = (this.overviewAsked = (this.overviewAsked ?? 0) + 1);
+    const outcome = await this.call("people", "overview", undefined, 30);
+    // A newer read went out since, or a push came: that one answers.
+    if (asked !== this.overviewAsked) return;
+    if (outcome.kind === "done") this.takeOverview(outcome.value);
+    else {
+      this.overviewError = outcome.message;
+      this.changed();
+    }
+  }
+
+  takeOverview(this: AppStore, value: unknown): void {
+    const parsed = parseOverview(value);
+    if (parsed) {
+      this.overview = parsed;
+      this.overviewError = undefined;
+    } else if (!this.overview) this.overviewError = "Vendetta sent a list this app cannot read.";
+    this.overviewAsked = (this.overviewAsked ?? 0) + 1;
+    this.changed();
+  }
+
+  /** Shares `what` on `to`, or stops it; the pushed overview shows the outcome. */
+  async sharingSet(this: AppStore, to: Target, what: string, on: boolean): Promise<boolean> {
+    const outcome = await this.sharing("sharing", "set", { to, what, on }, `set:${to}:${what}`);
+    if (outcome.kind === "done") void this.refreshOverview();
+    return outcome.kind === "done";
+  }
+
+  /** What a picker offers for a target: my skills, MCP servers, or vaults. */
+  async sharingSources(this: AppStore, kind: "skill" | "mcp" | "vault", to: Target): Promise<SourceEntry[] | string> {
+    const outcome = await this.call("sharing", "sources", { kind, to }, 20);
+    return outcome.kind === "done" ? parseSources(outcome.value) : outcome.message;
+  }
+
+  /** Single items of my password manager by title; never a value. */
+  async sharingSearch(this: AppStore, query: string, to: Target): Promise<SourceEntry[] | string> {
+    const outcome = await this.call("sharing", "search", { query, to }, 20);
+    return outcome.kind === "done" ? parseSources(outcome.value) : outcome.message;
+  }
+
+  /** A person's address, a new code, its QR, and the invite. */
+  async connectPerson(this: AppStore, name: string): Promise<Connect | undefined> {
+    const outcome = await this.sharing("people", "connect", { name }, `connect:${name}`);
+    return outcome.kind === "done" ? parseConnect(outcome.value) : undefined;
   }
 
   // MARK: Notes between people
