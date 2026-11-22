@@ -1365,6 +1365,15 @@ struct FacetToggle: View {
         }
         .pickerStyle(.segmented)
         .fixedSize()
+        // Each segment's place, named for tests to touch: the system's segments carry no identifiers.
+        .overlay {
+            HStack(spacing: 0) {
+                Color.white.opacity(0.001).accessibilityIdentifier("filter-\(facet.id)-all")
+                Color.white.opacity(0.001).accessibilityIdentifier("filter-\(facet.id)-\(option.value)")
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
         .accessibilityIdentifier("filter-\(facet.id)")
     }
 }

@@ -19,7 +19,9 @@ overview=vendetta://page/dashboard/overview
 store=agent:conv-t-store
 checkout=team:conv-t-store:conv-t-checkout
 run all "wait 8; openurl $overview; wait 5; tapid lane-tab-working; wait 3; dump views $out/all.txt; shot $out/all.png; quit"
-run top "wait 8; openurl $overview; wait 5; taptext Top level; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
+run top "wait 8; openurl $overview; wait 5; tapid filter-level-top; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; quit"
+# Narrowed to shop in the Filter sheet, Storefront lead's tree opened two levels.
+run tree "wait 8; openurl $overview; wait 5; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
 run list "wait 8; dump views $out/list.txt; shot $out/list.png; quit"
 cases_done
 
@@ -31,7 +33,7 @@ check not has all tree-$store
 check has top card-conv-t-store
 check not has top card-conv-t-checkout
 check has top tree-$store
-check says top "4 members"
+check says top "3 members"
 check says top "2 working"
 check says top "Team working"
 # Opened two levels: Checkout lead's card, then its two.
