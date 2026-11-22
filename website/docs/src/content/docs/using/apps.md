@@ -2,7 +2,7 @@
 title: "iOS and web apps"
 description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -87,6 +87,23 @@ first, and what is not a word goes to the Master as that text.
 The line listens while the Master thinks, with a quiet tick every few seconds until it
 speaks. Talking over the Master stops it and takes your turn, using the page's echo
 cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
+
+On the iPhone, the headset beside Chats and History opens command mode as a call over
+the app; End, saying "end", or a swipe down closes it back to where you were. It shows the
+Master's last reply large, up to three agents it named (state and title; more as "and N
+more"), the line's state, and Mute, Repeat, and End. A question or approval takes the
+screen with its two big answers, or a question's one-press answers; Open shows its chat,
+and Back to call sets it aside until the next one. "Allow" and "deny" work as on the web,
+with the read-back and 3 seconds to say "cancel", counted only while you are not
+speaking. Tap an agent to open its chat as a sheet, with its message box; the Master is
+told you are looking at it. The words are recognised by the iPhone's on-device speech
+recognition, else transcribed by Vendetta; while muted it listens only for "unmute".
+Speaking over a reply or a read-back stops it and takes your turn, with the iPhone's echo
+cancellation keeping its own voice out; Settings → Talk Over Replies turns that off (or,
+on, gives voice mode the same). A quiet tick plays every few seconds while the Master
+thinks, until it speaks or you press Stop. A Live Activity shows the line's state and the Master's last line with Mute,
+Repeat, and End, so it works from the lock screen while the iPhone listens on in the
+background; swiping it away in the background ends command mode.
 
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.

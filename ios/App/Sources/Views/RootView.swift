@@ -23,6 +23,9 @@ struct RootView: View {
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
+            .fullScreenCover(isPresented: commandOn) {
+                if let command = model.command { CommandScreen(command: command).environment(model) }
+            }
             .overlay(alignment: .top) { ToastView() }
             .overlay(alignment: .top) { AlertBannerView() }
             .animation(.snappy, value: model.alertNotice?.id)
@@ -57,6 +60,10 @@ struct RootView: View {
                 } else if ShareQueue.shareID(url) != nil {
                     // The share extension left files for a chat or a new chat.
                     model.takeShares()
+                } else if url.scheme == "vendetta", url.host() == "command" {
+                    // vendetta://command opens the line to the Master, as the Live Activity does.
+                    model.enterCommand()
+                } else if mockSay(url) {
                 } else if url.scheme == "vendetta", url.host() == "voice" {
                     // vendetta://voice talks to Master from wherever you are;
                     // vendetta://voice/<topic> opens that agent's chat to talk there.
@@ -74,6 +81,28 @@ struct RootView: View {
                     model.show(route)
                 }
             }
+    }
+
+    /// Command mode's screen shows while the line is open; closing it ends the line.
+    private var commandOn: Binding<Bool> {
+        Binding(get: { model.command != nil }, set: { if !$0 { model.leaveCommand() } })
+    }
+
+    /// `vendetta://mock-say/TEXT`: under the mock, the owner says TEXT;
+    /// `vendetta://mock-hold`: they begin speaking and go on.
+    private func mockSay(_ url: URL) -> Bool {
+        #if DEBUG
+            guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" || url.host() == "mock-hold" else { return false }
+            if url.host() == "mock-hold" {
+                MockVoiceInput.shared.hold()
+                return true
+            }
+            let text = url.pathComponents.dropFirst().joined(separator: " ")
+            MockVoiceInput.shared.say(text.removingPercentEncoding ?? text)
+            return true
+        #else
+            return false
+        #endif
     }
 
     @ViewBuilder
@@ -417,7 +446,7 @@ struct VoicePill: View {
         switch voice.phase {
         case .listening: return "mic.fill"
         case .speaking: return "speaker.wave.2.fill"
-        case .paused: return "mic.slash.fill"
+        case .paused, .muted: return "mic.slash.fill"
         case .needsScreen: return "hand.raised.fill"
         case .sending, .waiting: return "ellipsis"
         }
@@ -431,6 +460,7 @@ struct VoicePill: View {
         case .speaking: return "Speaking"
         case .paused: return "Paused"
         case .needsScreen: return "Needs you on screen"
+        case .muted: return "Muted"
         }
     }
 }

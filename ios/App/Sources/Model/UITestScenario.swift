@@ -480,6 +480,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if handleDiffUi(frame) { return }
         if handleForgesUi(frame) { return }
         if handleUi(frame) { return }
+        if handleCommand(frame) { return }
         switch frame["type"].string {
         case "hello":
             if Self.resumes, frame["token"].string == MockServer.token, frame["epoch"] == "mock",
