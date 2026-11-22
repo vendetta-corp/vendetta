@@ -526,7 +526,7 @@ impl Chat {
                 }
                 vec![]
             }
-            "tasks" | "jobs" | "shares" | "people" | "machines" => {
+            "tasks" | "jobs" | "shares" | "people" | "people_overview" | "machines" => {
                 // Pushed whole, so a replayed one only repeats what is held.
                 if self.newer(frame) { pass } else { vec![] }
             }
@@ -542,6 +542,7 @@ impl Chat {
             | "task_result"
             | "agents_result"
             | "people_result"
+            | "sharing_result"
             | "projects_result"
             | "shares_result"
             | "notes_result"
