@@ -182,6 +182,9 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     /// A new agent's start, until it is ready: the chat shows it as
     /// `startView` words it, and its composer queues. Live state, never saved.
     public var start: WireStart?
+    /// Its conversation's hash, as `vendetta://conversation/HASH` and command
+    /// mode's `looking_at` name it, while it has one. Live state, never saved.
+    public var conversation: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managers, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
@@ -193,7 +196,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
         kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, declared: WireDeclared? = nil,
-        shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil
+        shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -218,6 +221,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.shared = shared
         self.shares = shares
         self.start = start
+        self.conversation = conversation
     }
 
     public init(wire: WireTopic) {
@@ -228,7 +232,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
             reloadPending: wire.reload_pending, staleMs: wire.stale_ms, deletesMs: wire.deletes_ms, machine: wire.machine, declared: wire.declared, shared: wire.shared,
-            shares: wire.shares ?? [], start: wire.start)
+            shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation)
     }
 
     /// Saved chats keep their pins and teams, so a resumed connection, which

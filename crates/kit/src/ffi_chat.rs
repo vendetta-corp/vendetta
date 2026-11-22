@@ -314,6 +314,8 @@ pub struct KitTopic {
     pub shares: Option<String>,
     /// The wire `Start`, as JSON; `start_view` words it.
     pub start: Option<String>,
+    /// Its conversation's hash, while it has one.
+    pub conversation: Option<String>,
 }
 
 fn topic(t: &Topic) -> KitTopic {
@@ -362,6 +364,7 @@ fn topic(t: &Topic) -> KitTopic {
         shared: some_json(&t.shared),
         shares: (!t.shares.is_empty()).then(|| json(&t.shares)),
         start: some_json(&t.start),
+        conversation: t.conversation.clone(),
     }
 }
 
