@@ -463,7 +463,7 @@ note = "Each case is its own isim process under MemoryMax=8G, all at once."
 
 [[test]]
 run = "ios/scripts/isim-projects.sh --build"
-paths = ["ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Views/ProjectView.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/HomeProjects.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ProjectSummary.swift", "ios/scripts/isim-projects.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+paths = ["ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Views/ProjectView.swift", "ios/App/Sources/Views/NewChatScreen.swift", "ios/App/Sources/Model/MockWorld.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/HomeProjects.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ProjectSummary.swift", "ios/scripts/isim-projects.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=8G, all at once; SHOTS=DIR keeps the screenshots."
 
