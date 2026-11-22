@@ -210,6 +210,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var closed = false
     var seq: UInt64 = 10
     private var nextId: UInt64 = 2_000_000
+    /// How many sockets were made before this one: a newer one's model is the one in use.
+    nonisolated(unsafe) static var made = 0
+    let generation: Int = {
+        MockSocket.made += 1
+        return MockSocket.made
+    }()
     nonisolated(unsafe) static var queues: [String: [[String: JSON]]] = [
         "t-running": [
             ["id": "1", "text": "Then run the full suite on CI"],
