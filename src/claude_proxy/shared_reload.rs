@@ -37,6 +37,9 @@ const NOTES: usize = 64;
 const REFUSALS: u8 = 5;
 /// How long after a request the host follows its machines' reloads.
 const FOLLOW: Duration = Duration::from_secs(24 * 3600);
+/// How long an admin's request that found nothing waits for the server
+/// change it was made for.
+const ARM: Duration = Duration::from_secs(30);
 
 /// This worker's shared folder, if its Claude loads one: only a machine's
 /// mount. The admin's Claude has its own; a person's run only in machines.
@@ -118,6 +121,8 @@ struct Reloader {
     machines: BTreeMap<String, u64>,
     machine_counts: BTreeMap<String, (u64, u64)>,
     follow_until: Option<Instant>,
+    /// An admin's request that found nothing yet, until when, and from whom.
+    armed: Option<(Instant, Option<String>)>,
 }
 
 fn reloader() -> &'static Mutex<Reloader> {
@@ -244,36 +249,7 @@ fn pass() -> Result<bool> {
     let before_waiting = forced(&reloader().lock().unwrap());
     {
         let mut state = reloader().lock().unwrap();
-        match state.seen.clone() {
-            None => state.mcp_since_ms = modified,
-            Some(seen) => {
-                if seen.mcp != current.mcp {
-                    state.mcp_since_ms = modified;
-                    state.loaded.clear();
-                }
-                // Skills changed: every idle session reloads, at no cost.
-                if seen.skills != current.skills {
-                    for session in &live {
-                        state
-                            .pending
-                            .entry(session.process_key.clone())
-                            .or_insert(Pending {
-                                force: false,
-                                from: None,
-                                id: session.id.clone(),
-                                conversation_key: session.conversation_key.clone(),
-                                provider: session.provider.clone(),
-                                pid: session.pid,
-                                start: session.start.clone(),
-                                dispatched: None,
-                                idle_since: None,
-                                refusals: 0,
-                            });
-                    }
-                }
-            }
-        }
-        state.seen = Some(current.clone());
+        observe(&mut state, &current, modified, &live);
         let alive: BTreeSet<&str> = live.iter().map(|s| s.process_key.as_str()).collect();
         state.pending.retain(|key, _| alive.contains(key.as_str()));
         state.loaded.retain(|key, _| alive.contains(key.as_str()));
@@ -377,6 +353,63 @@ fn pass() -> Result<bool> {
     Ok(changed)
 }
 
+/// The shared folder as it is now: a server change starts a new "predates"
+/// (sessions that started before it), a skill change queues a plain reload
+/// of every session, and an admin's request that came before the change
+/// arrived applies to it. Both the pass and a request run it, so a request
+/// that comes before the pass has seen a delivery judges by what is there.
+fn observe(state: &mut Reloader, current: &Digests, modified: i64, live: &[Session]) {
+    match state.seen.clone() {
+        None => state.mcp_since_ms = modified,
+        Some(seen) => {
+            if seen.mcp != current.mcp {
+                state.mcp_since_ms = modified;
+                state.loaded.clear();
+                if let Some((until, from)) = state.armed.take()
+                    && Instant::now() < until
+                {
+                    for session in live {
+                        if stale(state, session, current, modified) {
+                            queue(state, session, true, from.as_deref());
+                        }
+                    }
+                }
+            }
+            // Skills changed: every idle session reloads, at no cost.
+            if seen.skills != current.skills {
+                for session in live {
+                    queue(state, session, false, None);
+                }
+            }
+        }
+    }
+    state.seen = Some(current.clone());
+}
+
+/// `session` waits for a reload once idle: the admin's (`force`) or a plain one.
+/// A plain reload not yet out becomes the admin's.
+fn queue(state: &mut Reloader, session: &Session, force: bool, from: Option<&str>) {
+    let entry = state
+        .pending
+        .entry(session.process_key.clone())
+        .or_insert(Pending {
+            force,
+            from: None,
+            id: session.id.clone(),
+            conversation_key: session.conversation_key.clone(),
+            provider: session.provider.clone(),
+            pid: session.pid,
+            start: session.start.clone(),
+            dispatched: None,
+            idle_since: None,
+            refusals: 0,
+        });
+    if force && entry.dispatched.is_none() {
+        entry.force = true;
+        entry.from = from.map(str::to_owned);
+    }
+}
+
 /// The sessions waiting for the admin's reload, for listings to follow.
 fn forced(state: &Reloader) -> BTreeSet<String> {
     state
@@ -427,51 +460,21 @@ fn note(state: &mut Reloader, conversation_key: &str, text: &str) {
     }
 }
 
-/// `reload_sessions` (the admin's link) or `shared_reload` (the host, in a
-/// machine): each session that predates the shared servers reloads once
-/// idle. A person's host asks its machines too.
+/// `reload_sessions` (the admin's link), `shared_reload` (the host, in a
+/// machine), or the admin's reload of their own container projects: each
+/// session that predates the shared servers reloads once idle. A host asks
+/// its machines too, says which it could not reach, and follows their notes.
 pub(crate) fn request(from: Option<&str>) -> Result<Value> {
     let mut sessions = Vec::new();
+    let mut unreachable: Vec<String> = Vec::new();
     if let Some(dir) = local_dir()
-        && let Some((current, _)) = digests(&dir)
+        && let Some((current, modified)) = digests(&dir)
     {
         let live = sessions_now()?;
         let mut state = reloader().lock().unwrap();
-        let since = state.mcp_since_ms;
-        for session in live {
-            if !stale(&state, &session, &current, since) {
-                continue;
-            }
-            let entry = state
-                .pending
-                .entry(session.process_key.clone())
-                .or_insert(Pending {
-                    force: true,
-                    from: None,
-                    id: session.id.clone(),
-                    conversation_key: session.conversation_key.clone(),
-                    provider: session.provider.clone(),
-                    pid: session.pid,
-                    start: session.start.clone(),
-                    dispatched: None,
-                    idle_since: None,
-                    refusals: 0,
-                });
-            // A plain reload not yet out becomes the admin's.
-            if entry.dispatched.is_none() {
-                entry.force = true;
-                entry.from = from.map(str::to_owned);
-            }
-            // No Mod connection: told to restart now, not when idle.
-            if helper(&session.provider, session.pid, &session.start).is_none() {
-                give_up(&mut state, &session.process_key, &current.mcp);
-                sessions.push(json!({"conversation_key": session.conversation_key,
-                    "state": "restart"}));
-                continue;
-            }
-            sessions.push(json!({"conversation_key": session.conversation_key,
-                "state": if session.idle { "reloading" } else { "pending" }}));
-        }
+        sessions = ask(&mut state, &current, modified, &live, from, |session| {
+            helper(&session.provider, session.pid, &session.start).is_some()
+        });
     }
     if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none()
         && let Some(links) = crate::people::machines::link::links()
@@ -488,11 +491,50 @@ pub(crate) fn request(from: Option<&str>) -> Result<Value> {
                     crate::people::machines::route::wrap(&name, &mut said);
                     sessions.extend(said["sessions"].as_array().cloned().unwrap_or_default());
                 }
-                Err(error) => eprintln!("Reloading {name}'s sessions: {error:#}"),
+                Err(error) => {
+                    eprintln!("Reloading {name}'s sessions: {error:#}");
+                    unreachable.push(name);
+                }
             }
         }
     }
-    Ok(json!({"sessions": sessions}))
+    Ok(json!({"sessions": sessions, "unreachable": unreachable}))
+}
+
+/// The admin's request against the shared folder as it is now: each session
+/// that predates its servers waits to reload once idle, and one with no Mod
+/// connection (`has_mod`) is told to restart. Finding none, the request holds
+/// for [`ARM`]: the delivery it was made for may not be here yet.
+fn ask(
+    state: &mut Reloader,
+    current: &Digests,
+    modified: i64,
+    live: &[Session],
+    from: Option<&str>,
+    has_mod: impl Fn(&Session) -> bool,
+) -> Vec<Value> {
+    observe(state, current, modified, live);
+    let since = state.mcp_since_ms;
+    let mut sessions = Vec::new();
+    for session in live {
+        if !stale(state, session, current, since) {
+            continue;
+        }
+        queue(state, session, true, from);
+        // No Mod connection: told to restart now, not when idle.
+        if !has_mod(session) {
+            give_up(state, &session.process_key, &current.mcp);
+            sessions.push(json!({"conversation_key": session.conversation_key,
+                "state": "restart"}));
+            continue;
+        }
+        sessions.push(json!({"conversation_key": session.conversation_key,
+            "state": if session.idle { "reloading" } else { "pending" }}));
+    }
+    state.armed = sessions
+        .is_empty()
+        .then(|| (Instant::now() + ARM, from.map(str::to_owned)));
+    sessions
 }
 
 fn sessions_now() -> Result<Vec<Session>> {
@@ -926,6 +968,90 @@ mod tests {
             mcp: EMPTY.into(),
         };
         assert!(!stale(&Reloader::default(), &session, &nothing, 2_000));
+    }
+
+    fn shopping() -> Session {
+        Session {
+            id: "a".into(),
+            provider: "bridged".into(),
+            process_key: "p".into(),
+            conversation_key: "c".into(),
+            pid: 1,
+            start: "1".into(),
+            // 19:07, before the share at 19:38.
+            started_ms: 1_907,
+            idle: true,
+        }
+    }
+
+    fn shared(mcp: &str) -> Digests {
+        Digests {
+            skills: EMPTY.into(),
+            mcp: mcp.into(),
+        }
+    }
+
+    #[test]
+    fn a_request_before_the_pass_sees_the_new_server_still_reloads_what_predates_it() {
+        let live = [shopping()];
+        let mut state = Reloader::default();
+        // The machine's worker started at 18:00 and its pass saw what was shared then.
+        observe(&mut state, &shared(EMPTY), 1_800, &live);
+        // At 19:38 the server is delivered, and the admin's request comes
+        // before the next pass.
+        let said = ask(
+            &mut state,
+            &shared("ebag"),
+            1_938,
+            &live,
+            Some("Georgi"),
+            |_| true,
+        );
+        assert_eq!(
+            said,
+            vec![json!({"conversation_key": "c", "state": "reloading"})]
+        );
+        let pending = &state.pending["p"];
+        assert!(pending.force && pending.from.as_deref() == Some("Georgi"));
+        assert!(state.armed.is_none(), "it found its sessions");
+        // The pass after it sees nothing new and keeps the reload.
+        observe(&mut state, &shared("ebag"), 1_938, &live);
+        assert!(state.pending["p"].force);
+    }
+
+    #[test]
+    fn a_request_before_the_delivery_takes_the_server_that_comes_soon_after() {
+        let live = [shopping()];
+        let mut state = Reloader::default();
+        observe(&mut state, &shared(EMPTY), 1_800, &live);
+        let said = ask(
+            &mut state,
+            &shared(EMPTY),
+            1_800,
+            &live,
+            Some("Georgi"),
+            |_| true,
+        );
+        assert!(said.is_empty() && state.pending.is_empty());
+        // Delivered after the request: the pass takes it as the admin's.
+        observe(&mut state, &shared("ebag"), 1_938, &live);
+        let pending = &state.pending["p"];
+        assert!(pending.force && pending.from.as_deref() == Some("Georgi"));
+        // Once: a later change is not the admin's request.
+        state.pending.clear();
+        observe(&mut state, &shared("other"), 1_950, &live);
+        assert!(state.pending.is_empty(), "reloaded again on its own");
+    }
+
+    #[test]
+    fn a_request_that_found_nothing_holds_only_a_while() {
+        let live = [shopping()];
+        let mut state = Reloader::default();
+        observe(&mut state, &shared(EMPTY), 1_800, &live);
+        ask(&mut state, &shared(EMPTY), 1_800, &live, None, |_| true);
+        state.armed.as_mut().unwrap().0 = Instant::now() - Duration::from_secs(1);
+        observe(&mut state, &shared("ebag"), 1_938, &live);
+        assert!(state.pending.is_empty(), "a stale request reloaded");
     }
 
     fn waiting(force: bool) -> Pending {
