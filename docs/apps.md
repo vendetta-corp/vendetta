@@ -80,7 +80,7 @@ The line listens while the Master thinks, with a quiet tick every few seconds un
 speaks. Talking over the Master stops it and takes your turn, using the page's echo
 cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
 
-On the iPhone, the headset at the top of the chat list opens command mode as a call over
+On the iPhone, the headset beside Chats and History opens command mode as a call over
 the app; End, saying "end", or a swipe down closes it back to where you were. It shows the
 Master's last reply large, up to three agents it named (state and title; more as "and N
 more"), the line's state, and Mute, Repeat, and End. A question or approval takes the
