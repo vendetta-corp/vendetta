@@ -41,6 +41,29 @@ final class VendettaUITests: XCTestCase {
         add(attachment)
     }
 
+    /// Scrolls the home list until `found` holds: the list draws only the rows near the screen.
+    @discardableResult
+    func scroll(_ app: XCUIApplication, until found: () -> Bool) -> Bool {
+        for _ in 0..<15 {
+            if found() { return true }
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        return found()
+    }
+
+    /// A chat's row in the home list, scrolled to.
+    func chat(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        let row = app.buttons[id]
+        XCTAssertTrue(scroll(app) { row.exists && row.isHittable }, "\(id) is in the list")
+        return row
+    }
+
+    /// The first element of `id`: a stack's identifier names each part of it too.
+    func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
     func testPairingWithACode() {
         let app = launch("unpaired")
         let server = app.textFields["server"]
@@ -58,18 +81,22 @@ final class VendettaUITests: XCTestCase {
         let app = launch()
         let master = app.buttons["topic-master"]
         XCTAssertTrue(master.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["vendetta"].exists)
-        XCTAssertTrue(app.staticTexts["shop"].exists)
-        XCTAssertLessThan(master.frame.minY, app.buttons["topic-t-running"].frame.minY)
-        // Attention first: the question sorts above the running agent.
-        XCTAssertLessThan(app.buttons["topic-t-question"].frame.minY, app.buttons["topic-t-running"].frame.minY)
+        // The Master heads the list: above every other chat drawn.
+        let chats = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'topic-t-'"))
+        XCTAssertTrue(chats.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertLessThan(master.frame.minY, chats.firstMatch.frame.minY)
+        XCTAssertTrue(element(app, "project-peak-coach").exists)
         screenshot(app, "tree")
+        // Attention first: the question sorts above the running agent.
+        let question = app.buttons["topic-t-question"], running = app.buttons["topic-t-running"]
+        XCTAssertTrue(scroll(app) { question.exists && running.exists })
+        XCTAssertLessThan(question.frame.minY, running.frame.minY)
+        XCTAssertTrue(scroll(app) { app.staticTexts["shop"].exists })
     }
 
     func testSendingAMessageRoundTrips() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-running"].tap()
+        chat(app, "topic-t-running").tap()
         let composer = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 5))
         composer.tap()
@@ -82,8 +109,7 @@ final class VendettaUITests: XCTestCase {
 
     func testQuestionsAreAnsweredWithNativeChoices() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-question"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-question"].tap()
+        chat(app, "topic-t-question").tap()
         let option = app.buttons["option-1"]
         XCTAssertTrue(option.waitForExistence(timeout: 5))
         XCTAssertEqual(option.label, "SQLite")
@@ -103,8 +129,7 @@ final class VendettaUITests: XCTestCase {
 
     func testApprovalsShowABannerWithoutAnApproveControl() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-approval"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-approval"].tap()
+        chat(app, "topic-t-approval").tap()
         XCTAssertTrue(app.otherElements["approval-banner"].waitForExistence(timeout: 5)
             || app.staticTexts["Approval required"].waitForExistence(timeout: 2))
         let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'approve'"))
@@ -136,8 +161,7 @@ final class VendettaUITests: XCTestCase {
 
     func testTerminalOpensInASheetAndStaysOutOfTheChat() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-running"].tap()
+        chat(app, "topic-t-running").tap()
         app.buttons["chat-actions"].tap()
         app.buttons["View Terminal"].tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'swift test'")).firstMatch.waitForExistence(timeout: 5))
@@ -148,8 +172,7 @@ final class VendettaUITests: XCTestCase {
 
     func testInterruptLeadsTheChatMenuAndEndsARunningTurn() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-running"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-running"].tap()
+        chat(app, "topic-t-running").tap()
         app.buttons["chat-actions"].tap()
         let interrupt = app.buttons["Interrupt"]
         XCTAssertTrue(interrupt.waitForExistence(timeout: 5))
@@ -201,8 +224,8 @@ final class VendettaUITests: XCTestCase {
     func testAMemberOfTwoManagersShowsBeneathEachAndGainsAManager() {
         let app = launch()
         let rows = app.buttons.matching(identifier: "topic-t-checklist")
-        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(app) { rows.count == 2 }, "beneath each of its two managers")
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'also '")).firstMatch.exists)
         screenshot(app, "two-managers")
         rows.firstMatch.press(forDuration: 1)
@@ -212,7 +235,7 @@ final class VendettaUITests: XCTestCase {
         refactor.tap()
         app.buttons["managers-save"].tap()
         XCTAssertTrue(app.staticTexts["3 managers"].waitForExistence(timeout: 5))
-        XCTAssertTrue(NSPredicate(format: "count == 3").evaluate(with: rows))
+        XCTAssertTrue(scroll(app) { rows.count == 3 }, "beneath each of its three managers")
     }
 
     func testANewManagerStartsWithItsRequest() {
@@ -239,7 +262,7 @@ final class VendettaUITests: XCTestCase {
 
     func testANewAgentInAProjectStartsThere() {
         let app = launch()
-        let header = app.otherElements["project-peak-coach"]
+        let header = element(app, "project-peak-coach")
         XCTAssertTrue(header.waitForExistence(timeout: 5))
         header.press(forDuration: 1)
         app.buttons["New Agent Here"].tap()
@@ -268,7 +291,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(NSPredicate(format: "exists == false").evaluate(with: app.buttons["new-agent"]))
 
         // A project's screen: its new agent, tasks, and schedules, the same way.
-        app.otherElements["project-peak-coach"].press(forDuration: 1)
+        element(app, "project-peak-coach").press(forDuration: 1)
         app.buttons["Open Project"].tap()
         let projectMenu = app.buttons["project-menu"]
         XCTAssertTrue(projectMenu.waitForExistence(timeout: 5))
@@ -284,8 +307,7 @@ final class VendettaUITests: XCTestCase {
 
     func testAManagersTeamModelAndEffortChangeFromItsChat() {
         let app = launch()
-        XCTAssertTrue(app.buttons["topic-t-lead"].waitForExistence(timeout: 5))
-        app.buttons["topic-t-lead"].tap()
+        chat(app, "topic-t-lead").tap()
         app.buttons["chat-actions"].tap()
         app.buttons["chat-team-choices"].tap()
         // Release lead runs Claude agents on opus; Codex has only its effort from the config.
@@ -317,7 +339,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(app.buttons["lane-tab-needs"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["lane-tab-needs"].isSelected)
         app.buttons["lane-tab-working"].tap()
-        XCTAssertTrue(app.buttons["card-conv-t-running"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element(app, "card-conv-t-running").waitForExistence(timeout: 5))
         screenshot(app, "dashboard-working")
     }
 
@@ -329,6 +351,10 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("retry")
+        // Titles are searched first; the Messages scope finds what was said.
+        let messages = app.buttons["Messages"]
+        XCTAssertTrue(messages.waitForExistence(timeout: 5))
+        messages.tap()
         XCTAssertTrue(app.staticTexts["Messages"].waitForExistence(timeout: 5))
         screenshot(app, "search")
     }
@@ -336,8 +362,12 @@ final class VendettaUITests: XCTestCase {
     func testTasksList() {
         let app = launch()
         choose(app, "tasks")
-        XCTAssertTrue(app.staticTexts["Renew passport"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Overdue"].exists)
+        // Every task, by project, personal first: a row is a button that reads its title and due date.
+        let passport = app.buttons["task-task-passport"]
+        XCTAssertTrue(passport.waitForExistence(timeout: 5))
+        XCTAssertTrue(passport.label.hasPrefix("Renew passport"), passport.label)
+        XCTAssertTrue(passport.label.contains("Due"), passport.label)
+        XCTAssertTrue(app.staticTexts["Personal"].exists)
         screenshot(app, "tasks")
     }
 
@@ -358,7 +388,7 @@ final class VendettaUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 5))
         title.typeText("Pay rent")
         app.buttons["task-save"].tap()
-        XCTAssertTrue(app.staticTexts["Pay rent"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Pay rent'")).firstMatch.waitForExistence(timeout: 5))
         screenshot(app, "tasks-edited")
     }
 
@@ -367,7 +397,7 @@ final class VendettaUITests: XCTestCase {
         choose(app, "menu-schedules")
         let weekly = app.buttons["schedule-weekly-report"]
         XCTAssertTrue(weekly.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Needs Attention"].exists || app.staticTexts["NEEDS ATTENTION"].exists)
+        XCTAssertTrue(app.staticTexts["Needs attention"].exists)
         weekly.tap()
         XCTAssertFalse(app.buttons["Run Now"].isEnabled, "blocked until acknowledged")
         app.buttons["I Checked. Acknowledge…"].tap()
@@ -387,7 +417,7 @@ final class VendettaUITests: XCTestCase {
         let app = launch("paired", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         XCTAssertTrue(app.buttons["topic-master"].waitForExistence(timeout: 5))
         screenshot(app, "large-text")
-        app.buttons["topic-t-question"].tap()
+        chat(app, "topic-t-question").tap()
         XCTAssertTrue(app.buttons["option-1"].waitForExistence(timeout: 5))
         screenshot(app, "large-text-question")
     }
