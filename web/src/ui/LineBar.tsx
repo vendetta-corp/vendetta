@@ -157,7 +157,7 @@ export function LineBar() {
           </Button>
         )}
         {phase === "speaking" && (
-          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<SkipForward size={14} />} onClick={() => store.speaker.stop(true)}>
+          <Button size="sm" variant="ghost" className="line-bar__extra" icon={<SkipForward size={14} />} onClick={() => voice.skip()}>
             Skip
           </Button>
         )}
