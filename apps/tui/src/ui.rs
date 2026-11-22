@@ -768,7 +768,7 @@ pub(crate) enum Shown {
 }
 
 impl Shown {
-    fn of(state: State, team_working: bool) -> Self {
+    pub(crate) fn of(state: State, team_working: bool) -> Self {
         match state {
             State::Idle if team_working => Self::TeamWorking,
             State::Approval => Self::Approval,
@@ -780,7 +780,7 @@ impl Shown {
     }
 
     /// Its icon: the team glyph for Team working.
-    fn icon(self, icons: &IconSet) -> &'static str {
+    pub(crate) fn icon(self, icons: &IconSet) -> &'static str {
         match self {
             Self::Approval => icons.state(State::Approval),
             Self::Input => icons.state(State::Input),
@@ -792,7 +792,7 @@ impl Shown {
     }
 
     /// Its colour, as the HUD colours states; Team working in the running one.
-    fn color(self) -> Color {
+    pub(crate) fn color(self) -> Color {
         match self {
             Self::Running | Self::TeamWorking => GREEN,
             Self::Input => YELLOW,
@@ -802,7 +802,7 @@ impl Shown {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Approval => State::Approval.label(),
             Self::Input => State::Input.label(),
