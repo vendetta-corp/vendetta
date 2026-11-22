@@ -281,7 +281,9 @@ pub(super) fn handle(
             }
             // The worker hears of it from the command mode thread.
             "command" => {
-                let on = value["on"].as_bool().context("Say whether command mode is on")?;
+                let on = value["on"]
+                    .as_bool()
+                    .context("Say whether command mode is on")?;
                 let looking_at = match &value["looking_at"] {
                     Value::Null => None,
                     Value::String(hash) if crate::app::is_hash(hash) => {

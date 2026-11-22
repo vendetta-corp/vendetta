@@ -377,7 +377,11 @@ pub(super) fn watch_command_mode(shared: Arc<Shared>) -> Result<()> {
                 let changes: Vec<(String, bool)> = held
                     .difference(&wanted)
                     .map(|device| (device.clone(), false))
-                    .chain(wanted.difference(&held).map(|device| (device.clone(), true)))
+                    .chain(
+                        wanted
+                            .difference(&held)
+                            .map(|device| (device.clone(), true)),
+                    )
                     .collect();
                 for (device, on) in changes {
                     let request = vendetta_protocol::rpc::agents::SetCommandMode {

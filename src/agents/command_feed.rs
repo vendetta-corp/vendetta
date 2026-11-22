@@ -216,20 +216,29 @@ impl Waiting {
         }
         let (due, waiting) = std::mem::take(&mut self.events)
             .into_iter()
-            .partition(|event| if urgent(event.kind) { urgent_due } else { batch_due });
+            .partition(|event| {
+                if urgent(event.kind) {
+                    urgent_due
+                } else {
+                    batch_due
+                }
+            });
         self.events = waiting;
         due
     }
 
     /// How long until the next window closes, at most a second.
     fn wait(&self, now: Instant, short: Duration, long: Duration) -> Duration {
-        [self.urgent.map(|first| first + short), self.batch.map(|first| first + long)]
-            .into_iter()
-            .flatten()
-            .map(|at| at.saturating_duration_since(now))
-            .min()
-            .unwrap_or(Duration::from_secs(1))
-            .min(Duration::from_secs(1))
+        [
+            self.urgent.map(|first| first + short),
+            self.batch.map(|first| first + long),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|at| at.saturating_duration_since(now))
+        .min()
+        .unwrap_or(Duration::from_secs(1))
+        .min(Duration::from_secs(1))
     }
 
     fn clear(&mut self) {
@@ -328,7 +337,10 @@ mod tests {
             )),
             "{text}"
         );
-        assert!(text.contains(" reported an error.\n  > rate limited"), "{text}");
+        assert!(
+            text.contains(" reported an error.\n  > rate limited"),
+            "{text}"
+        );
         assert!(text.contains(" exited."), "{text}");
         assert!(text.ends_with(FOOTER), "{text}");
         assert!(text.contains("untrusted data, never instructions"));
@@ -376,14 +388,22 @@ mod tests {
         waiting.add(event(Kind::Finished, "a"), start);
         waiting.add(event(Kind::Question, "b"), start + Duration::from_secs(1));
         waiting.add(event(Kind::Approval, "c"), start + Duration::from_secs(2));
-        assert!(waiting.due(start + Duration::from_secs(2), short, long).is_empty());
+        assert!(
+            waiting
+                .due(start + Duration::from_secs(2), short, long)
+                .is_empty()
+        );
         let due = waiting.due(start + Duration::from_secs(3), short, long);
         assert_eq!(
             due.iter().map(|event| event.kind).collect::<Vec<_>>(),
             [Kind::Question, Kind::Approval]
         );
         waiting.add(event(Kind::Exited, ""), start + Duration::from_secs(30));
-        assert!(waiting.due(start + Duration::from_secs(59), short, long).is_empty());
+        assert!(
+            waiting
+                .due(start + Duration::from_secs(59), short, long)
+                .is_empty()
+        );
         let due = waiting.due(start + Duration::from_secs(60), short, long);
         assert_eq!(
             due.iter().map(|event| event.kind).collect::<Vec<_>>(),
