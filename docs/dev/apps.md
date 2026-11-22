@@ -8,7 +8,7 @@ The app transport (`plugins/app/src/app*.rs`), app media, the web client, and th
 - `plugins/app/src/app*.rs`, `app/`, `app_server/`, and `apns.rs`: the native app transport, its paired-device store, loopback WebSocket server, and push; `docs/app-protocol.md` is its contract. `app_web.rs` serves the built web client on the same port. `web_push.rs` is Web Push for browsers beside APNs, and `web/public/sw.js` the web client's service worker that shows it.
 - `web/`: the React web client with the iOS app's features; `src/kit` holds its protocol state and parsers, `mock/server.ts` a scripted endpoint for development and its Playwright tests: its fixtures and state in `mock/world.ts`, frames and the event log in `mock/engine.ts`, and each area's requests in their own file (`agents`, `chat`, `questions`, `schedules`, `pages`, `sharing`, `providers`, `forges`, `marks`, `secrets`); `ui/plugin/Forward.tsx`, `kit/forward.ts`: `{copy}`, `forward`, `draft`.
 - Voice mode: iOS `App/Sources/Model/VoiceMode.swift` (`VoiceTurn`, which replies to read) and `VoiceListener.swift` (on-device `SFSpeechRecognizer` turn-taking); web `web/src/model/speech.ts` (`VoiceTurn`, `VoiceMode`) and `vadListener.ts` with `vad.ts` (Silero VAD, `web/src/model/vad/`, on onnxruntime-web's wasm, loaded when voice mode starts). Both read the chat after every frame, never the order frames come in. Web tests: `voiceMode.test.ts`, `vad.test.ts` (the model on `web/src/test/audio`), `e2e/voice-mode.spec.ts` (those recordings as the microphone).
-- Command mode: `plugins/app/src/app/command.rs` (each connection's mode, the marker, other chats' alerts left out) and `app_server/watchers.rs`'s `watch_command_mode`, which keeps the worker's `set_command_mode` in step over one connection; the router puts `Incoming::preamble` before the prompt.
+- Command mode: `plugins/app/src/app/command.rs` (each connection's mode, the marker, other chats' alerts left out) and `app_server/watchers.rs`'s `watch_command_mode`, which keeps the worker's `set_command_mode` in step over one connection; `feed_notice` there takes the worker's waiting feed events for a marked send; the router puts `Incoming::preamble` before the prompt and `postscript` after it.
 - `ios/`: the SwiftUI iOS app (`App/`), its share extension (`Share/`), and `Packages/VendettaKit`, its protocol state; `.forgejo/workflows/ios.yml` tests and builds it on the Mac runner for pushes that touch it.
 - `ios/Share` and VendettaKit's `ShareQueue` library: the share extension never connects to
   Vendetta. It copies shared files into the App Group (`group.` plus the app's bundle ID) with a
@@ -31,6 +31,11 @@ The app transport (`plugins/app/src/app*.rs`), app media, the web client, and th
 
 App transport changes also run `python3 tests/app_transport.py`, which pairs with and
 talks to the real plugin's loopback endpoint on owned state.
+Command mode changes also run `python3 tests/command_app.py`, which pairs two devices with
+the real plugin on an owned worker: the marker and looking-at title reach a fixture Master,
+the chat and history show only the words, the other device alone hears another agent's
+alert, a pending finished turn goes below the owner's words once, and `on: false`, a
+dropped connection, and a worker restart end it.
 Changes to an app's `agents create` with photos or voice also run
 `python3 tests/app_create_attachments.py`, which has an owned worker and the real plugin start a
 fixture agent with a captioned photo and checks the agent gets both, and that refused

@@ -11,9 +11,7 @@ use crate::agents::relay::{Event, Kind, line, quoted};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::{
-        Condvar, Mutex, MutexGuard,
-    },
+    sync::{Condvar, Mutex, MutexGuard},
     thread,
     time::{Duration, Instant},
 };

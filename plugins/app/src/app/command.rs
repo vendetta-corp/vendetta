@@ -184,7 +184,9 @@ mod tests {
         assert_eq!(without_marker(marker), marker);
         let pending = vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING;
         assert_eq!(
-            without_marker(&format!("{marker}\nWhat's new?\n\n{pending}\n\n- \"Fix\" exited.")),
+            without_marker(&format!(
+                "{marker}\nWhat's new?\n\n{pending}\n\n- \"Fix\" exited."
+            )),
             "What's new?"
         );
         assert_eq!(
