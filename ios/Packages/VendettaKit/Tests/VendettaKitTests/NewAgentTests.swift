@@ -50,9 +50,9 @@ final class NewAgentTests: XCTestCase {
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
-            ["provider": "claude", "models": ["opus", "sonnet"], "team": ["effort": "high"]],
+            ["provider": "claude", "models": [["id": "opus", "name": "Opus (latest)"], ["id": "claude-sonnet-5-5", "name": "Sonnet 5.5"]], "team": ["effort": "high"]],
             ["provider": "codex", "models": [], "team": [:]],
-            ["provider": "opencode", "models": ["sonnet"], "team": ["model": "sonnet"]],
+            ["provider": "opencode", "models": [["id": "claude-sonnet-5-5", "name": "claude-sonnet-5-5"]], "team": ["model": "sonnet"]],
             ["provider": "zeta", "models": [], "team": [:]],
         ],
     ], harnesses: harnesses(NewAgentTests.harnessList))!
@@ -75,7 +75,13 @@ final class NewAgentTests: XCTestCase {
         let changed = options.with(harnesses: [])
         XCTAssertEqual(changed.choices(for: "claude")?.efforts, [])
         XCTAssertEqual(changed.choices(for: "claude")?.live, false)
-        XCTAssertEqual(changed.choices(for: "claude")?.models, ["opus", "sonnet"])
+        XCTAssertEqual(changed.choices(for: "claude")?.models.map(\.id), ["opus", "claude-sonnet-5-5"])
+        // A model shows by its name; one it does not suggest, as typed.
+        XCTAssertEqual(changed.choices(for: "claude")?.name("claude-sonnet-5-5"), "Sonnet 5.5")
+        XCTAssertEqual(changed.choices(for: "claude")?.name("claude-haiku-4-5"), "claude-haiku-4-5")
+        XCTAssertEqual(
+            AgentChoice.summary(WireAgentChoiceChange(model: "claude-sonnet-5-5", effort: nil, queued: false, saved: true), choices: changed.choices(for: "claude")),
+            "Now on Sonnet 5.5")
     }
 
     /// Names, capabilities, and what each choice offers come from the list; an
@@ -110,7 +116,7 @@ final class NewAgentTests: XCTestCase {
         XCTAssertEqual(pick.kept(from: options.choices(for: ""), to: claude), pick)
         XCTAssertEqual(LaunchPick(model: "my-model", effort: "max").kept(from: claude, to: claude), LaunchPick(model: "my-model", effort: "max"))
         XCTAssertEqual(pick.kept(from: claude, to: codex), LaunchPick(model: nil, effort: "high"))
-        XCTAssertEqual(LaunchPick(model: "sonnet", effort: "low").kept(from: claude, to: opencode), LaunchPick(model: "sonnet", effort: nil))
+        XCTAssertEqual(LaunchPick(model: "claude-sonnet-5-5", effort: "low").kept(from: claude, to: opencode), LaunchPick(model: "claude-sonnet-5-5", effort: nil))
         XCTAssertEqual(LaunchPick(model: "typed", effort: "max").kept(from: claude, to: codex), LaunchPick())
         XCTAssertEqual(pick.kept(from: claude, to: nil), LaunchPick())
     }
@@ -268,7 +274,7 @@ final class NewAgentTests: XCTestCase {
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {
         let team = WireLaunchChoice(model: nil, effort: nil)
-        let claude = LaunchChoices(provider: "claude", models: ["opus"], efforts: ["low"], live: true, team: team)
+        let claude = LaunchChoices(provider: "claude", models: [WireLaunchModel(id: "opus", name: "Opus (latest)")], efforts: ["low"], live: true, team: team)
         let codex = LaunchChoices(provider: "codex", models: [], efforts: ["low"], live: false, team: team)
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .running), claude))
         XCTAssertTrue(AgentChoice.offered(Topic(id: "t", title: "Fix", state: .idle), claude))

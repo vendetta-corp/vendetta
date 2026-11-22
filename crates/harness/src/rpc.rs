@@ -541,7 +541,7 @@ macro_rules! by_requests {
                 choice: choice.clone(),
             })
         }
-        fn models(&self, environment: &[String]) -> Result<Vec<String>> {
+        fn models(&self, environment: &[String]) -> Result<Vec<crate::wire::OfferedModel>> {
             self.call(&Request::Models {
                 environment: environment.to_vec(),
             })

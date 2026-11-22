@@ -2104,16 +2104,28 @@ public struct WireLaunchChoice: Codable, Equatable, Sendable {
 	}
 }
 
+/// A model a provider's picker offers: `id`, what a launch or a change takes,
+/// and `name`, how the provider shows it ("Opus 5.5"; Codex its id).
+public struct WireLaunchModel: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String
+
+	public init(id: String, name: String) {
+		self.id = id
+		self.name = name
+	}
+}
+
 /// What a new agent of one provider can run with: suggested models (any
 /// other may be typed), and what the agents a manager creates run with
 /// unless it names its own. Its efforts, and whether a running agent of it
 /// takes another model and effort (`changes_model_live`), are its [`Harness`]'s.
 public struct WireLaunchProvider: Codable, Equatable, Sendable {
 	public let provider: String
-	public let models: [String]
+	public let models: [WireLaunchModel]
 	public let team: WireLaunchChoice
 
-	public init(provider: String, models: [String], team: WireLaunchChoice) {
+	public init(provider: String, models: [WireLaunchModel], team: WireLaunchChoice) {
 		self.provider = provider
 		self.models = models
 		self.team = team

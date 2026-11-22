@@ -109,7 +109,7 @@ function Switcher({ topic, info, reread }: { topic: string; info: AgentInfo; rer
   if (!offered || !choices) return null;
   const send = async (choice: { model: string; effort: string }) => {
     setSending(true);
-    const taken = await store.setAgentChoice(topic, choice);
+    const taken = await store.setAgentChoice(topic, choice, choices);
     setSending(false);
     if (taken) {
       setTyping(false);
@@ -135,8 +135,8 @@ function Switcher({ topic, info, reread }: { topic: string; info: AgentInfo; rer
             Change…
           </option>
           {choices.models.map((m) => (
-            <option key={m} value={m}>
-              {m}
+            <option key={m.id} value={m.id}>
+              {m.name}
             </option>
           ))}
           <option value={OTHER_MODEL}>Other…</option>

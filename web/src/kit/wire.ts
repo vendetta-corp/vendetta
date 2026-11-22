@@ -1319,6 +1319,15 @@ export interface LaunchChoice {
 }
 
 /**
+ * A model a provider's picker offers: `id`, what a launch or a change takes,
+ * and `name`, how the provider shows it ("Opus 5.5"; Codex its id).
+ */
+export interface LaunchModel {
+	id: string;
+	name: string;
+}
+
+/**
  * What a new agent of one provider can run with: suggested models (any
  * other may be typed), and what the agents a manager creates run with
  * unless it names its own. Its efforts, and whether a running agent of it
@@ -1326,7 +1335,7 @@ export interface LaunchChoice {
  */
 export interface LaunchProvider {
 	provider: string;
-	models: string[];
+	models: LaunchModel[];
 	team: LaunchChoice;
 }
 

@@ -65,9 +65,11 @@ The worker applies a change to launches after it. A model and effort chosen at
 creation are part of the launch: a restore starts the conversation on them again. Efforts are Claude's `low` to `max`,
 Codex's `minimal` to `xhigh`, and omp's `off` to `max`; OpenCode takes none.
 
-- `models` replaces the models offered at creation. Unset, Claude offers what its
-  `/model` picker does for your account (from Claude Code's cached model catalog and
-  extra models), else `opus`, `sonnet`, `haiku`; Codex offers what its `/model`
+- `models` replaces the models offered at creation and in a chat's model switch,
+  shown by id. Unset, Claude offers each current model by name and version, as its
+  `/model` picker lists them for your account (Claude Code's cached model catalog,
+  such as Opus 5.5 and Fable 5.2, then extra forms such as Fable 5.2 (1M context)),
+  else `opus`, `sonnet`, `haiku`, the latest of each; Codex offers what its `/model`
   lists (`models_cache.json`); omp and OpenCode offer none. Any model may be typed.
 - `args` are passed literally, and `env` applies only to the launched process.
 - An omitted field keeps its default: no arguments or environment on the host.

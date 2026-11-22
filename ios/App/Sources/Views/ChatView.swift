@@ -2303,8 +2303,8 @@ struct AgentInfoSheet: View {
             ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(alignment: .top, spacing: 8))
         return layout {
             LaunchChoice(title: "Switch model", value: "Change…", id: "usage-model") {
-                ForEach(choices.models, id: \.self) { name in
-                    Button(name) { change(LaunchPick(model: name)) }
+                ForEach(choices.models, id: \.id) { offered in
+                    Button(offered.name) { change(LaunchPick(model: offered.id), choices) }
                 }
                 Button {
                     typedModel = ""
@@ -2328,12 +2328,12 @@ struct AgentInfoSheet: View {
     }
 
     /// Sends one change and reads the agent again once it was taken.
-    private func change(_ pick: LaunchPick) {
+    private func change(_ pick: LaunchPick, _ choices: LaunchChoices? = nil) {
         guard !changing else { return }
         Haptics.select()
         changing = true
         Task {
-            if await model.setAgentChoice(topic: topic, pick) { await read(asked: false) }
+            if await model.setAgentChoice(topic: topic, pick, choices: choices) { await read(asked: false) }
             changing = false
         }
     }
