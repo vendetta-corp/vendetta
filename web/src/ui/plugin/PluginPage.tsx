@@ -29,7 +29,7 @@ const RESTORE_MS = 8000;
 
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const TONE: Record<string, string> = { ask: "tone-ask-text", alarm: "tone-alarm-text", ok: "tone-live-text", accent: "ui-tone-accent", muted: "muted" };
-const toneClass = (tone: unknown) => (typeof tone === "string" ? TONE[tone] : undefined);
+export const toneClass = (tone: unknown) => (typeof tone === "string" ? TONE[tone] : undefined);
 const LANE_STATES: ReadonlySet<string> = new Set(["question", "running", "idle", "exited"]);
 /** How wide a page's content must be to show changes side by side. */
 const SPLIT_WIDTH = 860;

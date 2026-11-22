@@ -55,6 +55,14 @@ agent's prompt; the kit words that block (`vendetta_kit::page_marks`) for
 messaging and the chooser alike, and `vendetta_kit::diffs` reads hunks, trees, and
 drafts.
 
+## A chat's changes
+
+`plugins/diff` names a conversation's changes `agent-HASH` and a manager's team's
+`team-HASH`, the same hash of its key; the chat menu's `chat_changes` answers with
+`agent-HASH`. The web's inspector (`web/src/ui/InspectorChanges.tsx`) calls it without
+following, holds both pages, and lists their `row`s that open a `change-` page: the
+title, the toned state span, and the mono `+N −M` span. Keep those in the rows.
+
 ## Pages on request
 
 A plugin's `ui_set_contributions` may name `on_demand` page id prefixes (`["change-",

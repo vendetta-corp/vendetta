@@ -160,9 +160,9 @@ export class UiSlice {
    * (by key), its `item` (one of the node's `actions`) and `choice` (one of
    * its `ask`'s); shows what its reply says and follows its `on`. A refusal is
    * toasted unless `inline`, where the caller shows it. Busy under
-   * `uiBusyKey` while it runs.
+   * `uiBusyKey` while it runs. `follow: false` reads the reply's `on` without going there.
    */
-  async uiAction(this: AppStore, plugin: string, node: string, options: UiCall & { inline?: boolean; timeout?: number } = {}): Promise<RequestOutcome> {
+  async uiAction(this: AppStore, plugin: string, node: string, options: UiCall & { inline?: boolean; timeout?: number; follow?: boolean } = {}): Promise<RequestOutcome> {
     const busy = uiBusyKey(plugin, node, options);
     this.uiBusy = new Set(this.uiBusy).add(busy);
     this.changed();
@@ -188,6 +188,7 @@ export class UiSlice {
     }
     const reply = (outcome.value ?? {}) as { notice?: unknown; on?: unknown };
     if (typeof reply.notice === "string" && reply.notice) this.showToast(reply.notice);
+    if (options.follow === false) return outcome;
     const on = reply.on && typeof reply.on === "object" ? (reply.on as UiOn) : undefined;
     const target = on ? targetOf(plugin, on) : undefined;
     if (target?.kind === "route") this.show(target.route);
