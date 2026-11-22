@@ -215,7 +215,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/teams.py"
-paths = ["src/agents/teams.rs", "integrations/manager-prompt.md"]
+paths = ["src/agents/teams.rs", "src/agents/overview.rs", "integrations/manager-prompt.md"]
 before = ["itest"]
 
 [[test]]
