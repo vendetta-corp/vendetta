@@ -77,7 +77,7 @@ extension Tree {
 
 extension Jobs {
     /// Whose container projects to reread: each project job that started or
-    /// ended since `before`, by its instance (nil for one's own).
+    /// ended since `before`, by its person (nil for one's own).
     public func changedProjects(since before: Jobs) -> [String?] {
         let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate]
         let was = Dictionary(before.all.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })

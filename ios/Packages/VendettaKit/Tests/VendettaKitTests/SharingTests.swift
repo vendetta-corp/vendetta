@@ -280,10 +280,10 @@ final class SharingTests: XCTestCase {
         XCTAssertEqual(displayNameProblem(String(repeating: "a", count: 41)), "At most 40 characters.")
         XCTAssertEqual(displayNameProblem("Ana \"the\" Great"), "No quotes or line breaks.")
         XCTAssertEqual(displayNameProblem("Ana\nB"), "No quotes or line breaks.")
-        XCTAssertNil(instanceNameProblem("ana-2"))
-        XCTAssertEqual(instanceNameProblem("Ana"), "Start with a lowercase letter.")
-        XCTAssertEqual(instanceNameProblem("ana b"), "Lowercase letters, digits, dashes, and underscores.")
-        XCTAssertEqual(instanceNameProblem(""), "Give a name.")
+        XCTAssertNil(personNameProblem("ana-2"))
+        XCTAssertEqual(personNameProblem("Ana"), "Start with a lowercase letter.")
+        XCTAssertEqual(personNameProblem("ana b"), "Lowercase letters, digits, dashes, and underscores.")
+        XCTAssertEqual(personNameProblem(""), "Give a name.")
     }
 
     /// A container project's plan lists its conversations, a running one as
@@ -355,19 +355,19 @@ final class SharingTests: XCTestCase {
             ["type": "people", "action": "add", "args": ["name": "ana", "display_name": "Ana"]])
         XCTAssertEqual(SharingRequest.update(name: nil).fields, ["type": "people", "action": "update"])
         XCTAssertEqual(
-            SharingRequest.createProject(instance: "ana", from: .existing("~/projects/notes"), makeGit: true).fields,
+            SharingRequest.createProject(person: "ana", from: .existing("~/projects/notes"), makeGit: true).fields,
             [
                 "type": "projects", "action": "create",
                 "args": ["person": "ana", "from": ["existing": "~/projects/notes"], "make_git": true],
             ])
         XCTAssertEqual(
-            SharingRequest.createProject(instance: nil, from: .new("pantry"), makeGit: false).fields,
+            SharingRequest.createProject(person: nil, from: .new("pantry"), makeGit: false).fields,
             ["type": "projects", "action": "create", "args": ["from": ["new": "pantry"]]])
         XCTAssertEqual(
-            SharingRequest.machine("start", instance: nil, name: "garden").fields,
+            SharingRequest.machine("start", person: nil, name: "garden").fields,
             ["type": "projects", "action": "start", "args": ["name": "garden"]])
         XCTAssertEqual(
-            SharingRequest.removeProject(instance: nil, plan: "p").fields,
+            SharingRequest.removeProject(person: nil, plan: "p").fields,
             ["type": "projects", "action": "remove", "args": ["plan": "p"]])
         XCTAssertEqual(
             SharingRequest.share(project: "groceries", person: "ben").fields,
@@ -467,10 +467,10 @@ extension SharingTests {
     /// Recreate is asked only once the person confirmed it, its stopping included.
     func testRecreateAlwaysSaysToStopFirst() {
         XCTAssertEqual(
-            SharingRequest.recreate(instance: nil, name: "shop").fields,
+            SharingRequest.recreate(person: nil, name: "shop").fields,
             ["type": "projects", "action": "recreate", "args": ["name": "shop", "stop": true]])
         XCTAssertEqual(
-            SharingRequest.recreate(instance: "ana", name: "shop").fields["args"],
+            SharingRequest.recreate(person: "ana", name: "shop").fields["args"],
             ["name": "shop", "stop": true, "person": "ana"])
     }
 }
@@ -495,7 +495,7 @@ extension SharingTests {
     /// A recorded project with no machine is finished, not started; its home tag says so.
     func testAProjectNeverFinishedIsFinishedNotStarted() {
         XCTAssertEqual(
-            SharingRequest.finish(instance: "qa2", name: "qa2-proj").fields,
+            SharingRequest.finish(person: "qa2", name: "qa2-proj").fields,
             ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "person": "qa2"]])
         let absent = WireContainerProject(
             name: "half", state: .absent, repo: "/home/x/projects/half", origin: .new, image_current: false, memory: "4g",
@@ -519,13 +519,13 @@ extension SharingTests {
         XCTAssertEqual(plan.folder, "/p")
         XCTAssertTrue(plan.folderOptional && plan.deleteFolder)
         XCTAssertEqual(
-            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: true).fields,
+            SharingRequest.removeProjectPlan(person: nil, name: "shop", deleteFolder: true).fields,
             ["type": "projects", "action": "remove_plan", "args": ["name": "shop", "delete_folder": true]])
         XCTAssertEqual(
-            SharingRequest.removeProjectPlan(instance: nil, name: "shop", deleteFolder: false).fields,
+            SharingRequest.removeProjectPlan(person: nil, name: "shop", deleteFolder: false).fields,
             ["type": "projects", "action": "remove_plan", "args": ["name": "shop"]])
         XCTAssertEqual(
-            SharingRequest.removeProject(instance: "ana", plan: "p").fields,
+            SharingRequest.removeProject(person: "ana", plan: "p").fields,
             ["type": "projects", "action": "remove", "args": ["plan": "p", "person": "ana"]])
     }
 }
