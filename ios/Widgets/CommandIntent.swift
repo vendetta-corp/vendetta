@@ -1,3 +1,5 @@
+// Not in the simulator, whose App Intents lack what this needs.
+#if canImport(AppIntents) && !targetEnvironment(simulator)
 import AppIntents
 import LiveActivity
 
@@ -22,3 +24,4 @@ struct CommandLineIntent: LiveActivityIntent {
         return .result()
     }
 }
+#endif
