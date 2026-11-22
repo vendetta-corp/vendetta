@@ -18,6 +18,9 @@ time, or one exact conversation; on a time, once, or on demand, for Run now and
 [webhooks](webhooks.md)), the [overview dashboard](overview.md#in-the-apps), and search. Both talk to the app plugin over one
 private WebSocket, the same one for every client.
 
+A project stays listed once all its chats are gone, deleted by hand or by
+[auto-delete](chooser.md#auto-delete): open it to see its history and start a New Agent there.
+
 Listen and voice mode read replies through `[plugins.speech.narration]` (on a
 person's Vendetta, the admin's, [through the admin](voice.md#for-people)), or the device's
 own voice without it.

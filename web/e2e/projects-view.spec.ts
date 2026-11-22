@@ -210,3 +210,24 @@ test("a clock ahead of the server's asks for an audio URL again no sooner than a
 });
 
 // MARK: Project files
+
+test("a project whose chats are all gone stays, opens to New agent, and starts one there", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  await expect(projectRow(page, "vendetta")).toBeVisible();
+  // Its only agent auto-deleted, its group stays, and its session still opens agents there.
+  await fetch(`${MOCK}/group?name=homelab`);
+  const row = projectRow(page, "homelab");
+  await expect(countsOf(row)).toHaveAttribute("aria-label", "No agents");
+  await row.locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "homelab", exact: true });
+  await expect(agents.getByText("No agents here")).toBeVisible();
+  await agents.getByRole("button", { name: "Start an agent in homelab" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: homelab");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Renew the certificates");
+  await screen.getByRole("button", { name: "Start in homelab" }).click();
+  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["homelab"]);
+  // The tree lists it too, beneath the projects with agents.
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Tree" }).click();
+  await expect(projectGroup(page, "homelab")).toBeVisible();
+});
