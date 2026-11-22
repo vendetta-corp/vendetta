@@ -5,6 +5,7 @@ import { obj, str } from "../../kit/models";
 import { type LaunchPlace, launchPlace } from "../../kit/launch";
 import { type Shares, type EndedShare, endedShares, endedText, type ContainerProject, type Job, type Pairing, type RemovalPlan, parseContainerProjects, parseInstances, parseJobs, parsePairing, parsePeople, parsePlan, parseShares } from "../../kit/sharing";
 import type { NotePerson } from "../../kit/wire";
+import { type Overview, type PickerKind, type SharedItem, type SourceEntry, type Target, type What, parseOverview, parseSources, targetArg } from "../../kit/people";
 import type { AppStore, RequestOutcome } from "../store";
 
 export class SharingSlice {
@@ -16,7 +17,7 @@ export class SharingSlice {
    * names what it acts on, so its button waits.
    */
   /** `inline`: the caller shows a refusal where it was asked, so it is not toasted too. */
-  async sharing(this: AppStore, kind: "people" | "projects" | "shares", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
+  async sharing(this: AppStore, kind: "people" | "projects" | "shares" | "sharing", action: string, args: Record<string, unknown> | undefined, busy: string, success?: string, timeout = 45, inline = false): Promise<RequestOutcome> {
     this.sharingBusy = new Set(this.sharingBusy).add(busy);
     this.changed();
     const outcome = await this.call(kind, action, args, timeout);
@@ -144,6 +145,46 @@ export class SharingSlice {
     return outcome;
   }
 
+  // MARK: People overview and sharing
+
+  /** The People screens' one read: me, Everyone, each person, and my projects' sharing. */
+  async refreshOverview(this: AppStore): Promise<void> {
+    const asked = this.overviewAsked = (this.overviewAsked ?? 0) + 1;
+    const outcome = await this.call("people", "overview", undefined, 30);
+    // A newer read went out since: it answers.
+    if (asked !== this.overviewAsked) return;
+    if (outcome.kind === "done") {
+      const parsed = parseOverview(outcome.value);
+      if (parsed) {
+        this.overview = parsed;
+        this.overviewError = undefined;
+      } else this.overviewError = "Vendetta sent a list this app cannot read.";
+    } else this.overviewError = outcome.message;
+    this.changed();
+  }
+
+  /**
+   * Shares `what` on `to`, or stops it. The screen shows it at once; a refusal
+   * puts it back, and the overview is read again either way.
+   */
+  async sharingSet(this: AppStore, to: Target, what: What, on: boolean, label?: string): Promise<boolean> {
+    const before = this.overview;
+    if (before) {
+      this.overview = withShare(before, to, what, on, label);
+      this.changed();
+    }
+    const outcome = await this.sharing("sharing", "set", { ...targetArg(to), what, on }, `set:${what}`);
+    if (outcome.kind !== "done" && this.overview && before) this.overview = before;
+    void this.refreshOverview();
+    return outcome.kind === "done";
+  }
+
+  /** What a picker offers for a target: my skills, MCP servers, vaults, or the items a search finds. */
+  async sharingSources(this: AppStore, kind: PickerKind | "item", to: Target, query?: string): Promise<SourceEntry[] | string> {
+    const outcome = await this.call("sharing", "sources", { kind, ...targetArg(to), ...(query ? { query } : {}) }, 20);
+    return outcome.kind === "done" ? parseSources(outcome.value) : outcome.message;
+  }
+
   // MARK: Notes between people
 
   /** Who else sees a shared chat, for its @ list: none when Vendetta refused, undefined when the reply was lost, to ask again. */
@@ -187,4 +228,15 @@ function announceEnded(store: AppStore, list: EndedShare[]) {
     store.ended.push({ by: e.by, at: Date.now() });
     store.showToast(endedText(e));
   }
+}
+
+/** The overview with one share changed, as the screen shows it until Vendetta's answer. */
+function withShare(o: Overview, to: Target, what: What, on: boolean, label?: string): Overview {
+  const edit = (items: SharedItem[], from: SharedItem["from"]): SharedItem[] =>
+    on ? (items.some((i) => i.what === what && i.from === from) ? items : [...items, { what, label: label ?? what, from }]) : items.filter((i) => !(i.what === what && i.from === from));
+  if (to.kind === "everyone") {
+    return { ...o, everyone: edit(o.everyone, "everyone"), people: o.people.map((p) => ({ ...p, sharing: edit(p.sharing, "everyone") })) };
+  }
+  if (to.kind === "person") return { ...o, people: o.people.map((p) => (p.name === to.person ? { ...p, sharing: edit(p.sharing, "person") } : p)) };
+  return { ...o, projects: o.projects.map((p) => (p.name === to.project && p.owner === to.owner ? { ...p, sharing: edit(p.sharing, "project") } : p)) };
 }

@@ -47,6 +47,7 @@ import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
+import type { Overview } from "../kit/people";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { type UiContribution, pageLink } from "../kit/ui";
 
@@ -62,8 +63,7 @@ export type Route =
   | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
   | { kind: "settings"; section?: "connections" | "shortcuts" }
-  | { kind: "people" }
-  | { kind: "sharing" }
+  | { kind: "people"; person?: string; project?: string; owner?: string }
   | { kind: "items"; plugin: string; page: string }
   | { kind: "command" };
 
@@ -97,6 +97,10 @@ export function routePath(route: Route): string {
       return `items/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+    case "people":
+      // `people/NAME`, `sharing/PROJECT` (mine), `sharing/OWNER/PROJECT` (a person's).
+      if (route.project) return `sharing/${route.owner ? `${encodeURIComponent(route.owner)}/` : ""}${encodeURIComponent(route.project)}`;
+      return route.person ? `people/${encodeURIComponent(route.person)}` : "people";
     default:
       return route.kind;
   }
@@ -140,10 +144,16 @@ export function parseRoute(hash: string): Route {
       // A plugin's page: `p/<plugin>/<page>`.
       return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "history":
+      return { kind: "history" };
     case "people":
-    case "sharing":
+      return rest[0] ? { kind: "people", person: decodeURIComponent(rest[0]) } : { kind: "people" };
     case "command":
-      return { kind: head };
+      return { kind: "command" };
+    case "sharing": {
+      const [a, b] = rest.map(decodeURIComponent);
+      if (!a) return { kind: "people" };
+      return b ? { kind: "people", project: b, owner: a } : { kind: "people", project: a };
+    }
     case "settings":
       return { kind: "settings" };
     case "connections":
@@ -445,6 +455,10 @@ export class AppStore {
   /** Every person's instance, as the admin's People screen last read them. */
   instances?: Instance[];
   instancesError?: string;
+  /** People and what is shared, as the People screens last read them. */
+  overview?: Overview;
+  overviewError?: string;
+  overviewAsked?: number;
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
   containersError?: string;
@@ -1103,6 +1117,10 @@ export class AppStore {
         case "machines":
           // Each list shown is read again: a recreated machine reads running once it does.
           for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
+          break;
+        case "sharing":
+          // What is shared changed, here or on another device: the People screens read it again.
+          if (this.overview) void this.refreshOverview();
           break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);

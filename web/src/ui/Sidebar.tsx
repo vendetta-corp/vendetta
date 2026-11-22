@@ -682,15 +682,22 @@ function NavItem({ label, icon, count, current, onClick, jump, jumpKey }: { labe
   );
 }
 
+/** People shows for the admin, and for anyone a project is shared with or by. */
+function usePeopleShown(): boolean {
+  return useApp((s) => !!s.state.admin || !!s.state.shares?.received.length || !!s.state.shares?.given.length);
+}
+
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
+  const people = usePeopleShown() ? [{ label: "People", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
     ...nav,
+    ...people,
     ...(personalHub
       ? [
           {
@@ -735,6 +742,7 @@ export function Sidebar() {
   const phone = usePhone();
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
+  const people = usePeopleShown();
   // Projects' colours: read once online, and again when a listed project has none yet.
   const colors = useBoardColors();
   const uncolored = useApp((s) => Object.values(s.state.groups).filter((g) => !colors.has(groupTitle(g))).length);
@@ -894,13 +902,14 @@ export function Sidebar() {
           />
         )}
       </header>
-      {(!simple || nav.length > 0 || voiceOn) && (
+      {(!simple || nav.length > 0 || voiceOn || people) && (
       <div className="sidebar__nav">
         {/* An open line to the Master: talk, and hear what the agents did. */}
         {voiceOn && <NavItem label="Command" jump="command" icon={<Headset size={15} />} current={route.kind === "command"} onClick={() => store.enterCommand()} />}
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
+        {people && <NavItem label="People" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
         {!simple && personalHub && (
           <NavItem
             label="Tasks"

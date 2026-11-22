@@ -8,7 +8,6 @@ import { Button, type Confirmation, ConfirmDialog, Logo, RuledRow, RuledTable, S
 import { ConnectionsPanel } from "./Connections";
 import { UiIcon } from "./plugin/icons";
 import { runContribution, useSlot } from "./plugin/slots";
-import { PeopleRow, SharingRow } from "./Sharing";
 import { ShortcutsPanel } from "./shortcuts";
 
 function deviceName(): string {
@@ -202,7 +201,6 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
   const alertSounds = useApp((s) => s.alertSounds);
   const matchProjects = useApp((s) => s.matchProjects);
   const narration = useApp((s) => s.state.narration);
-  const admin = useApp((s) => s.state.admin);
   const simple = useApp((s) => s.simple);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
@@ -253,16 +251,6 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
             )}
           </section>
           <ConnectionsPanel />
-          <section className="panel">
-            <SectionLabel title="Sharing" />
-            <SharingRow />
-          </section>
-          {admin && (
-            <section className="panel">
-              <SectionLabel title="People" />
-              <PeopleRow />
-            </section>
-          )}
           <PluginSettings />
           <section className="panel">
             <SectionLabel title="Appearance" />

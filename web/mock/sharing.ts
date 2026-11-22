@@ -44,6 +44,7 @@ const INITIAL_PEOPLE: J[] = [
   { ...ME, state: "linked" },
   { name: "ana", display_name: "Ana", admin: false, me: false, state: "linked" },
   { name: "boris", display_name: "Boris", admin: false, me: false, state: "unreachable" },
+  { name: "cara", display_name: "Cara", admin: false, me: false, state: "linked" },
 ];
 
 /** Who else sees each received share's chats, beyond this person: the sharer first. */
@@ -88,6 +89,42 @@ const TOOLS: J[] = [
   { kind: "skill", name: "typesetting", description: "Sets pages in lead", state: "ok", extra: ["levitate"] },
 ];
 const OWN_MACHINES = "_machines";
+
+/** What is shared on whom (the sharing store): Everyone, each person, each project (`OWNER/NAME`); and each person's Master. */
+interface Grants {
+  everyone: string[];
+  person: Record<string, string[]>;
+  project: Record<string, string[]>;
+  master: Record<string, boolean>;
+  log: J[];
+}
+function initialGrants(): Grants {
+  return {
+    everyone: ["skill:mapmaking"],
+    person: {
+      ana: ["claude", "git", "voice", "skill:brewing", "skill:knots", "mcp:almanac", "vault:pass://team", "item:pass://agents/forge-token"],
+      boris: ["claude", "git"],
+      cara: ["claude", "git", "voice"],
+    },
+    project: { "georgi/groceries": ["mcp:switchboard", "vault:pass://agents"], "ana/recipes": ["mcp:switchboard"] },
+    master: {},
+    log: [],
+  };
+}
+/** The admin's vaults and a few of their items, made up. */
+const VAULTS = [
+  { ref: "pass://team", name: "Team", count: 12 },
+  { ref: "pass://agents", name: "Agents", count: 31 },
+  { ref: "pass://personal", name: "Personal", count: 208 },
+];
+const ITEMS = [
+  { ref: "pass://agents/forge-token", name: "Forge token" },
+  { ref: "pass://agents/deploy-key", name: "Deploy key" },
+  { ref: "pass://agents/weather-api", name: "Weather API key" },
+  { ref: "pass://team/printer", name: "Office printer" },
+  { ref: "pass://team/wifi", name: "Studio Wi-Fi" },
+  { ref: "pass://personal/library", name: "Library card" },
+];
 const toolId = (t: J) => `${t.kind}:${t.name}`;
 
 /** Who has what: picks per person (and the admin's own machines), everyone's, theirs that win, and conversations waiting for a reload. */
@@ -274,6 +311,9 @@ export function createSharing(d: SharingDeps) {
   let nextShare = 1;
   let generation = 0;
   let picks: J = initialPicks();
+  let grants: Grants = initialGrants();
+  /** Addresses already approved: their state reads live. */
+  let live = new Set<string>();
 
   /** Received shares' chats, by chat: the sharer and the project's group. */
   const sharedTopics: Record<string, { share: string; person: string }> = {};
@@ -300,11 +340,17 @@ export function createSharing(d: SharingDeps) {
         projects: [{ name: "recipes", machine: { name: "recipes", state: "running" } }, { name: "notes" }],
         capabilities: capabilities(),
         own: [{ id: "acme", name: "Acme Code", state: { status: "connected", account: "ana-cooks" } }, { id: "lab", name: "Lab", icon: { symbol: "flask" }, state: { status: "hibernating" } }],
+        github: "ana-cooks",
         address: {
           state: "waiting", service: "svc:vendetta-ana", web_url: "https://host.tailnet.ts.net:8798/", port_web_url: "https://host.tailnet.ts.net:8798/",
           note: "vendetta-ana.tailnet.ts.net is waiting for approval. First define svc:vendetta-ana at https://login.tailscale.com/admin/services (Advertise, then Define a Service: name vendetta-ana, endpoint tcp:443). Then approve host as its host there, or, once for every name, add the policy snippet to the tailnet policy. Until then: https://host.tailnet.ts.net:8798/",
           policy: '"autoApprovers": {\n  "services": {\n    "svc:vendetta": ["tag:server"],\n    "svc:vendetta-ana": ["tag:server"]\n  }\n},\n"grants": [\n  {"src": ["autogroup:member"], "dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]}\n]',
         },
+      },
+      {
+        name: "cara", display_name: "Cara", port: 8800, web_url: "https://host.tailnet.ts.net:8800", state: "ready",
+        worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [],
+        capabilities: capabilities(),
       },
       {
         name: "boris", display_name: "Boris", port: 8799, web_url: "https://host.tailnet.ts.net:8799", state: "ready",
@@ -328,6 +374,8 @@ export function createSharing(d: SharingDeps) {
     failStep = undefined;
     refuseShare = false;
     picks = initialPicks();
+    grants = initialGrants();
+    live = new Set(["ana"]);
     generation += 1;
     for (const k of Object.keys(sharedTopics)) delete sharedTopics[k];
   }
@@ -530,9 +578,114 @@ export function createSharing(d: SharingDeps) {
     return job;
   }
 
+  const announceSharing = () => d.emit({ type: "sharing" });
+
+  /** A grant's words: Claude, a skill's name, a vault's. */
+  function label(what: string): string {
+    const basic: Record<string, string> = { claude: "Claude", git: "Git", voice: "Voice" };
+    if (basic[what]) return basic[what];
+    const [kind, ref] = [what.slice(0, what.indexOf(":")), what.slice(what.indexOf(":") + 1)];
+    if (kind === "vault") return VAULTS.find((v) => v.ref === ref)?.name ?? ref;
+    if (kind === "item") return ITEMS.find((v) => v.ref === ref)?.name ?? ref;
+    return ref;
+  }
+  const items = (list: string[], from: string) => list.map((what) => ({ what, label: label(what), from }));
+  /** Everyone's, then the owner person's, then the project's own: one entry per item and source. */
+  function resolved(person?: string, project?: string): J[] {
+    return [...items(grants.everyone, "everyone"), ...(person ? items(grants.person[person] ?? [], "person") : []), ...(project ? items(grants.project[project] ?? [], "project") : [])];
+  }
+  function addressOf(i: J): J {
+    const url = `https://vendetta-${i.name}.tailnet.ts.net`;
+    if (!i.worker_running) return { state: "offline", url };
+    if (live.has(i.name)) return { state: "live", url };
+    return {
+      state: "fix",
+      url,
+      note: `${i.display_name} can use ${i.web_url} until then; Connect a device shows it.`,
+      steps: [
+        { label: "Define the service in Tailscale", detail: "Opens the admin console with the name filled in", url: `https://login.tailscale.com/admin/services?name=vendetta-${i.name}` },
+        { label: "Approve this computer as its host", url: "https://login.tailscale.com/admin/services" },
+        { label: "Or approve every name at once", detail: "Copies a policy snippet", copy: i.address?.policy ?? `"autoApprovers": {"services": {"svc:vendetta-${i.name}": ["tag:server"]}}` },
+      ],
+    };
+  }
+  function overview(): J {
+    const mine = (projects[ME.name] ?? []).filter((p) => p.state !== "absent");
+    return {
+      admin: d.features.admin === true,
+      me: { name: ME.name, display_name: ME.display_name },
+      everyone: { sharing: items(grants.everyone, "everyone") },
+      people: instances.map((i) => ({
+        name: i.name,
+        display_name: i.display_name,
+        status: i.worker_running && i.link === "linked" ? "online" : "offline",
+        outdated: !i.current,
+        ...(i.github ? { github: i.github } : {}),
+        master: grants.master[i.name] ?? true,
+        address: addressOf(i),
+        projects: [
+          ...(projects[i.name] ?? []).map((p) => ({ name: p.name, owner: "them", shared: received.some((r) => r.person === i.name && r.project === p.name) })),
+          ...i.projects.filter((p: J) => !(projects[i.name] ?? []).some((q) => q.name === p.name)).map((p: J) => ({ name: p.name, owner: "them", shared: received.some((r) => r.person === i.name && r.project === p.name) })),
+          ...given.filter((g) => g.person === i.name).map((g) => ({ name: g.project, owner: "me", shared: true })),
+        ],
+        sharing: resolved(i.name),
+      })),
+      projects: [
+        ...mine.map((p) => ({ name: p.name, container: true, shared_with: given.filter((g) => g.project === p.name).map((g) => g.person), sharing: resolved(undefined, `${ME.name}/${p.name}`) })),
+        ...received.map((r) => ({ name: r.project, owner: r.person, container: true, shared_with: [], sharing: resolved(r.person, `${r.person}/${r.project}`) })),
+      ],
+    };
+  }
+  /** `sharing set` and `sharing sources`. */
+  function sharingFrame(args: J, action: string, ok: (v?: J) => void, fail: (r: string, m: string) => void) {
+    if (d.features.admin !== true) return fail("admin_only", "Only the admin's devices can do this.");
+    const person = args.person ? String(args.person) : undefined;
+    if (person && !instances.some((i) => i.name === person)) return fail("unknown", "No such person.");
+    const key = args.project ? `${args.owner ?? ME.name}/${args.project}` : undefined;
+    if (action === "set") {
+      const what = String(args.what ?? "");
+      if (!/^(claude|git|voice|(skill|mcp|vault|item):.+)$/.test(what)) return fail("invalid", "Nothing like that can be shared.");
+      if (refuseShare) {
+        refuseShare = false;
+        return fail("refused", "Vendetta could not change that just now. Nothing changed.");
+      }
+      const tool = TOOLS.find((t) => toolId(t) === what);
+      if (args.on && tool && tool.state !== "ok") return fail("refused", tool.reason ?? "That can't be shared.");
+      const list = args.everyone ? grants.everyone : person ? (grants.person[person] ??= []) : key ? (grants.project[key] ??= []) : undefined;
+      if (!list) return fail("invalid", "Share it with someone or on a project.");
+      const at = list.indexOf(what);
+      if (args.on && at < 0) list.push(what);
+      if (!args.on && at >= 0) list.splice(at, 1);
+      grants.log.push({ to: args.everyone ? "everyone" : person ?? key, what, on: !!args.on });
+      announceSharing();
+      return ok({});
+    }
+    if (action === "sources") {
+      const kind = String(args.kind ?? "");
+      const query = String(args.query ?? "").toLowerCase();
+      const own: string[] = person ? picks.own[person] ?? [] : [];
+      const who = person ? displayName(person) : "";
+      if (kind === "skill" || kind === "mcp") {
+        return ok({
+          items: TOOLS.filter((t) => t.kind === kind).map((t) => ({
+            what: toolId(t),
+            label: t.name,
+            detail: t.kind === "mcp" ? "Acts as you" : t.description,
+            ...(t.state !== "ok" ? { refused: t.reason ?? "Can't be shared" } : {}),
+            ...(own.includes(toolId(t)) ? { clash: `${who} has one of the same name; theirs wins` } : {}),
+          })),
+        });
+      }
+      if (kind === "pass") return ok({ items: VAULTS.map((v) => ({ what: `vault:${v.ref}`, label: v.name, count: v.count })) });
+      if (kind === "item") return ok({ items: ITEMS.filter((i) => !query || i.name.toLowerCase().includes(query)).slice(0, 20).map((i) => ({ what: `item:${i.ref}`, label: i.name, detail: `${VAULTS.find((v) => i.ref.startsWith(v.ref))?.name} vault` })) });
+      return fail("invalid", "Unknown kind.");
+    }
+    return fail("invalid", "Unknown sharing action.");
+  }
+
   /** Answers `people`, `projects`, `shares`, `jobs`, and `notes`; false for any other frame. */
   function handle(ws: any, frame: J): boolean {
-    if (!["people", "projects", "shares", "jobs", "notes"].includes(frame.type)) return false;
+    if (!["people", "projects", "shares", "jobs", "notes", "sharing"].includes(frame.type)) return false;
     const args: J = frame.args ?? {};
     const reply = (body: J) => setTimeout(() => d.out(ws, JSON.stringify({ type: `${frame.type}_result`, request: frame.request, ...(frame.action ? { action: frame.action } : {}), ...body })), 300);
     const ok = (value: J = {}) => reply({ ok: true, value });
@@ -540,6 +693,7 @@ export function createSharing(d: SharingDeps) {
     if (!on) {
       // A worker without sharing: nobody else on this computer.
       if (frame.type === "people" && frame.action === "list") return ok({ people: [{ ...ME, admin: false, state: "linked" }] }), true;
+      if (frame.type === "people" && frame.action === "overview") return ok({ admin: false, me: { name: ME.name, display_name: ME.display_name }, everyone: { sharing: [] }, people: [], projects: [] }), true;
       if (frame.type === "shares" && frame.action === "list") return ok({ given: [], received: [] }), true;
       if (frame.type === "jobs" && frame.action === "list") return ok({ jobs: [] }), true;
       if (frame.type === "notes") return fail("not_shared", "No one else sees this chat."), true;
@@ -551,8 +705,18 @@ export function createSharing(d: SharingDeps) {
       case "jobs":
         if (frame.action === "list") return ok({ jobs: jobs.map(labelled) }), true;
         return fail("invalid", "Unsupported jobs action"), true;
+      case "sharing":
+        return sharingFrame(args, frame.action, ok, fail), true;
       case "people": {
         if (frame.action === "list") return ok({ people: people.map((p) => ({ ...p })) }), true;
+        if (frame.action === "overview") return ok(overview()), true;
+        if (frame.action === "master" && admin) {
+          const instance = instanceOf(String(args.name ?? ""));
+          if (!instance) return fail("unknown", "No such person."), true;
+          grants.master[instance.name] = !!args.on;
+          announceSharing();
+          return ok({}), true;
+        }
         if (!admin) return fail("admin_only", "Only the admin's devices can do this."), true;
         switch (frame.action) {
           case "instances":
@@ -566,6 +730,9 @@ export function createSharing(d: SharingDeps) {
               const web_url = `https://host.tailnet.ts.net:${8800 + instances.length}`;
               instances.push({ name, display_name: display, port: 8800 + instances.length, web_url, state: "ready", worker_running: true, endpoint_up: true, current: true, link: "linked", projects: [], capabilities: capabilities() });
               people.push({ name, display_name: display, admin: false, me: false, state: "linked" });
+              grants.person[name] = ["claude", "git", "voice"];
+              if (name !== "slowstart") live.add(name);
+              announceSharing();
               projects[name] = [];
               // As the worker: Done carries the first code once their Vendetta linked;
               // "slowstart" stands for one that did not link in time.
@@ -618,6 +785,8 @@ export function createSharing(d: SharingDeps) {
             const job = startJob("instance_remove", undefined, instance.name, REMOVE_STEPS, () => {
               instances = instances.filter((i) => i.name !== instance.name);
               people = people.filter((p) => p.name !== instance.name);
+              delete grants.person[instance.name];
+              announceSharing();
               given = given.filter((s) => s.person !== instance.name);
               for (const s of received.filter((s) => s.person === instance.name)) endReceived(s.id);
               announcePeople();
@@ -998,6 +1167,16 @@ export function createSharing(d: SharingDeps) {
         return Response.json(jobs);
       case "/sharing/picks":
         return Response.json(picks);
+      case "/sharing/grants":
+        return Response.json(grants);
+      case "/sharing/address": {
+        // `?name=cara&live=1`: their address is approved (or not yet).
+        const name = url.searchParams.get("name") ?? "";
+        if (url.searchParams.get("live") === "1") live.add(name);
+        else live.delete(name);
+        announceSharing();
+        return new Response("ok");
+      }
     }
     return new Response("Not found", { status: 404 });
   }
