@@ -1756,6 +1756,10 @@ pub struct Topic {
     /// the agent's state, and queue what the owner writes meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Start>,
+    /// The hash of the chat's conversation, as `vendetta://conversation/HASH`
+    /// and command mode's `looking_at` name it; absent while none is bound.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// A page pinned to a chat, as its file now is.
