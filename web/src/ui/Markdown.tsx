@@ -59,7 +59,12 @@ export function inline(text: string, onLink?: LinkHandler, keyPrefix = ""): Reac
     if (index > last) out.push(text.slice(last, index));
     last = index + match[0].length;
     const [, , code, imageAlt, imageSrc, linkText, linkHref, , strong, strike, em, em2, url, email] = match;
-    if (code !== undefined) out.push(<code key={key()}>{code.trim() ? code.replace(/^ (.*) $/, "$1") : code}</code>);
+    if (code !== undefined) {
+      const shown = code.trim() ? code.replace(/^ (.*) $/, "$1") : code;
+      // Code that is one link, as agents often quote them, still opens it.
+      const only = shown.match(/^(https?:\/\/[^\s<>()]+|vendetta:\/\/[a-z][a-z-]*(?:\/[^\s<>()]*)?)$/i);
+      out.push(only ? <Anchor key={key()} href={only[1]} onLink={onLink}><code>{shown}</code></Anchor> : <code key={key()}>{shown}</code>);
+    }
     else if (imageSrc) out.push(<Anchor key={key()} href={imageSrc} onLink={onLink}>{imageAlt || imageSrc}</Anchor>);
     else if (linkHref) out.push(<Anchor key={key()} href={linkHref} onLink={onLink}>{inline(linkText, onLink, key())}</Anchor>);
     else if (strong !== undefined) out.push(<strong key={key()}>{inline(strong, onLink, key())}</strong>);
