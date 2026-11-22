@@ -405,12 +405,12 @@ test("voice links start voice mode with Master or a chat", async ({ page }) => {
 
 test("vendetta:// links in a reply open this app's screens, as on iOS", async ({ page }) => {
   await open(page, "#/topic/t4");
-  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Talk at vendetta://voice/t4 or see [your shares](vendetta://sharing).")}`);
+  await fetch(`${MOCK}/say?topic=t4&text=${encodeURIComponent("Talk at vendetta://voice/t4 or see [your people](vendetta://people).")}`);
   const reply = page.locator(".message", { hasText: "Talk at" });
   await expect(reply.getByRole("link", { name: "vendetta://voice/t4" })).toHaveAttribute("href", "#/voice/t4");
-  await reply.getByRole("link", { name: "your shares" }).click();
-  await expect(page).toHaveURL(/#\/sharing$/);
-  await expect(page.getByRole("heading", { name: "Sharing" })).toBeVisible();
+  await reply.getByRole("link", { name: "your people" }).click();
+  await expect(page).toHaveURL(/#\/people$/);
+  await expect(page.getByRole("heading", { name: "People" })).toBeVisible();
 });
 
 test("#/connections opens Settings at Connections", async ({ page }) => {

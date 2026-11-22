@@ -280,7 +280,8 @@ export type Effect =
   /** Ask for a chat's messages before `before` (`older`): the owner scrolled up to the oldest held, or a snapshot left a gap the server fills. */
   | { type: "older"; topic?: string; before: string }
   /** A project machine changed state: the container projects shown are read again. */
-  | { type: "machines" };
+  | { type: "machines" }
+  | { type: "peopleOverview"; value: unknown };
 
 export const key = (topic?: string | null): string => topic ?? ROOT_KEY;
 
@@ -369,6 +370,8 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
       return [{ ...state, jobs: parseJobs(f) }, []];
     case "machines":
       return [state, [{ type: "machines" }]];
+    case "people_overview":
+      return [state, [{ type: "peopleOverview", value: f.value }]];
     case "narration_part": {
       const request = str(f.request);
       const index = num(f.index);
@@ -745,11 +748,11 @@ export type ProjectStatus = Wire.MachineState | "building" | "failed";
 
 const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate"]);
 
-/** Whose container projects to reread: each project job that started or ended since `before`, by its instance (undefined for one's own). */
+/** Whose container projects to reread: each project job that started or ended since `before`, by the person it ran for (undefined for one's own). */
 export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
   const was = new Map((before ?? []).map((j) => [j.id, j.state]));
   const ended = (after ?? []).filter((j) => PROJECT_JOBS.has(j.kind) && was.get(j.id) !== j.state);
-  return [...new Set(ended.map((j) => j.instance ?? ""))].map((i) => i || undefined);
+  return [...new Set(ended.map((j) => j.person ?? ""))].map((i) => i || undefined);
 }
 
 /**
@@ -773,7 +776,7 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   }
   // The Master's own row stands for the project it runs in.
   for (const project of containers.filter((c) => c.name !== state.masterProject)) {
-    const job = state.jobs?.find((j) => j.kind === "project_create" && !j.instance && j.target === project.name);
+    const job = state.jobs?.find((j) => j.kind === "project_create" && !j.person && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.
     const status: ProjectStatus =
