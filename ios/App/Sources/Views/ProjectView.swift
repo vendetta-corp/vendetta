@@ -225,6 +225,8 @@ struct ProjectView: View {
         .refreshable { await model.refreshHistory() }
         .task { await model.refreshHistory() }
         .animation(.quietMotion, value: topics.map(\.id))
+        // A container: on iOS 27 an identifier on a group replaces its parts' own (project-menu).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("project-view")
     }
 
