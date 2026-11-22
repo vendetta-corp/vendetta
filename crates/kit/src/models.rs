@@ -148,6 +148,9 @@ pub struct Topic {
     /// A new agent's start, until it is ready.
     #[serde(default)]
     pub start: Option<wire::Start>,
+    /// Its conversation's hash, while it has one.
+    #[serde(default)]
+    pub conversation: Option<String>,
 }
 
 impl Topic {
@@ -186,6 +189,7 @@ impl Topic {
             shared: topic.shared,
             shares: topic.shares,
             start: topic.start,
+            conversation: topic.conversation,
         }
     }
 

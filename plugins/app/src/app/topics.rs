@@ -74,6 +74,7 @@ impl State {
             shared: self.shared.get(&topic.id).cloned(),
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
             start: topic.start.as_ref().map(StartRecord::wire),
+            conversation: None,
         }
     }
 

@@ -1115,6 +1115,12 @@ export interface Topic {
 	 * the agent's state, and queue what the owner writes meanwhile.
 	 */
 	start?: Start;
+	/**
+	 * The 32-hex hash of the chat's conversation, as
+	 * `vendetta://conversation/HASH` and `command {looking_at}` name it;
+	 * absent while the chat has no conversation bound.
+	 */
+	conversation?: string;
 }
 
 export interface QueueItem {
