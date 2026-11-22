@@ -45,7 +45,7 @@ export function VoicePanel({ showsChat, floating }: { showsChat?: boolean; float
   const voice = useApp((s) => s.voiceMode);
   const phase = useApp((s) => s.voiceMode?.phase ?? "paused");
   const heard = useApp((s) => s.voiceMode?.heard ?? false);
-  const level = useApp((s) => s.voiceMode?.recorder.level ?? 0);
+  const level = useApp((s) => s.voiceMode?.level ?? 0);
   const name = useApp((s) => (s.voiceMode ? (s.voiceMode.topic && s.state.topics[s.voiceMode.topic]?.master ? "Master" : displayName(s.state, s.voiceMode.topic)) : ""));
   const [drag, setDrag] = useState(0);
   const start = useRef<number | null>(null);
