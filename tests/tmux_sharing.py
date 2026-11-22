@@ -445,8 +445,8 @@ def main():
                   "Georgi's Sharing list and project")
             press('Down')
             shown(lambda s: any(line.startswith('│ ›') and 'groceries' in line for line in s.splitlines())
-                  and 'Georgi · groceries' in s and 'From Georgi' in s,
-                  "Georgi's groceries with the list it has from Georgi")
+                  and 'Georgi · groceries' in s and 'shared with you' in s and 'From Georgi' in s,
+                  "Georgi's groceries, shared with the admin, with the list it has from Georgi")
             for keys in (('Space',), ('Enter',), ('x',)):
                 press(*keys)
             shown(lambda s: 'Change sharing in the app' in s, 'People to stay open, unchanged')
