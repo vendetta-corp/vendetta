@@ -15,8 +15,9 @@ from the `vendetta people` steps (`add`'s defaults, `remove`'s forget). A change
 lock (waits at most 3 s, else `sharing_busy`), reads, applies, and writes through a
 temporary and rename. Readers read the file, cached by mtime and size, never the lock; the
 worker checks it every 2 s and publishes `sharing` when it changed, whoever wrote it. Not
-`instances.json`: an update holds that lock for minutes. A person's or project's removal,
-and a project share ending, removes its entries.
+`instances.json`: an update holds that lock for minutes. Removing a person removes their
+`person:` and `project:PERSON/…` entries; removing a container project, its `project:`
+entries. A project share ending changes nothing in the store.
 
 ```json
 {"entries": [
