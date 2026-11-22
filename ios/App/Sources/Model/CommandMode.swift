@@ -96,7 +96,11 @@ final class CommandMode {
             transcribe: { [weak model] note in await model?.transcribe(note) },
             intercept: { [weak self] text in self?.intercept(text) ?? false },
             overhear: true,
-            onPhase: { [weak self] _ in self?.changed() },
+            bargeIn: true,
+            heardWhileMuted: { [weak self] text in
+                if CommandWord.match(text)?.word == .unmute { self?.setMuted(false) }
+            },
+            onPhase: { [weak self] phase in self?.onPhase(phase) },
             onRead: { [weak self] id in self?.onRead(id) })
         voice = VoiceMode(topic: master, model: model, speaker: speaker, input: input, options: options)
         cards = PriorityCard.all(in: model.state)
@@ -105,6 +109,7 @@ final class CommandMode {
     }
 
     func close() {
+        stopTicking()
         closed = true
         countdown?.invalidate()
         countdown = nil
@@ -142,6 +147,7 @@ final class CommandMode {
             for line in AgentLines.lines(markdown) where !rows.contains(where: { $0.hash == line.hash }) {
                 guard let reference = Reference(hash: line.hash),
                     let topic = state.topic(for: reference, linkedFrom: message.refs)
+                        ?? state.topics.values.first(where: { $0.conversation == line.hash })?.id
                 else { continue }
                 rows.append(Row(topic: topic, hash: line.hash))
             }
@@ -163,15 +169,21 @@ final class CommandMode {
         return .object(frame)
     }
 
-    /// A chat's conversation hash, as a reference to it gave it; nil while none did.
+    /// A chat's conversation hash: its own, else as a reference to it gave it; nil while it has none.
     func hash(of topic: String) -> String? {
         guard let model else { return nil }
+        if let own = model.state.topics[topic]?.conversation { return own }
         for message in model.state.messages.values.joined() {
             for ref in message.refs ?? [] where ref.topic == topic {
                 if let reference = Reference(link: ref.link) { return reference.hash }
             }
         }
         return nil
+    }
+
+    /// Opens a card's agent in the sheet, as a row does.
+    func open(_ card: PriorityCard) {
+        look(at: .init(topic: card.topic, hash: hash(of: card.topic) ?? ""))
     }
 
     /// The agent open in the sheet, or none: the Master is told whom "it" means.
@@ -221,7 +233,7 @@ final class CommandMode {
         case .repeatLast: voice.repeatLast()
         case .stop:
             voice.stopReading()
-            if model?.state.topics[master]?.state == .running { stopMaster() }
+            if model?.state.topics[master]?.state == .running || voice.phase == .waiting || voice.phase == .sending { stopMaster() }
         case .end: model?.leaveCommand()
         case .cancel:
             if pending != nil { cancel(spoken: true) } else { voice.say(id: "nothing-to-cancel", text: "Nothing to cancel.") }
@@ -230,8 +242,47 @@ final class CommandMode {
         changed()
     }
 
-    /// Ends the Master's turn, as Stop does.
+    // MARK: The tick
+
+    /// How often the tick plays while the Master thinks: `VENDETTA_TEST_COMMAND_TICK_MS` in tests.
+    static var tickSeconds: TimeInterval =
+        ProcessInfo.processInfo.environment["VENDETTA_TEST_COMMAND_TICK_MS"].flatMap(Double.init).map { $0 / 1000 } ?? 2.5
+    @ObservationIgnored private var ticker: Timer?
+    /// Stop silenced the tick until the Master's next turn.
+    @ObservationIgnored private var hushed = false
+    /// Ticks played, for tests.
+    @ObservationIgnored private(set) var ticks = 0
+
+    /// The line's phase: the tick plays while the Master thinks, until the first word is read or Stop.
+    private func onPhase(_ phase: VoiceMode.Phase) {
+        if phase == .sending || phase == .waiting {
+            if !hushed, ticker == nil {
+                ticker = Timer.scheduledTimer(withTimeInterval: Self.tickSeconds, repeats: true) { [weak self] _ in
+                    Task { @MainActor in self?.tick() }
+                }
+            }
+        } else {
+            hushed = false
+            stopTicking()
+        }
+        changed()
+    }
+
+    private func tick() {
+        guard ticker != nil, !closed else { return }
+        ticks += 1
+        CommandTone.tick()
+    }
+
+    private func stopTicking() {
+        ticker?.invalidate()
+        ticker = nil
+    }
+
+    /// Ends the Master's turn, as Stop does; the tick stops with it.
     func stopMaster() {
+        hushed = true
+        stopTicking()
         guard let model else { return }
         Task { await model.interrupt(topic: master) }
     }
@@ -348,6 +399,14 @@ final class CommandMode {
 @MainActor
 enum CommandTone {
     private static var player: AVAudioPlayer?
+    private static var ticker: AVAudioPlayer?
+
+    /// A quiet click while the Master thinks.
+    static func tick() {
+        if ticker == nil { ticker = try? AVAudioPlayer(data: wav(tones: [(1320, 0)], length: 0.05, level: 0.08)) }
+        ticker?.currentTime = 0
+        ticker?.play()
+    }
 
     static func play() async {
         if player == nil { player = try? AVAudioPlayer(data: wav()) }
@@ -358,17 +417,18 @@ enum CommandTone {
         try? await Task.sleep(nanoseconds: 400_000_000)
     }
 
-    /// 660 Hz then 990 Hz, 0.2 s each with soft edges, as 16-bit mono WAV.
-    static func wav(rate: Int = 22_050) -> Data {
+    /// Tones (Hz, start in seconds), `length` seconds each with soft edges,
+    /// as 16-bit mono WAV; by default 660 Hz then 990 Hz.
+    static func wav(tones: [(Double, Double)] = [(660, 0), (990, 0.12)], length: Double = 0.2, level: Double = 0.25, rate: Int = 22_050) -> Data {
         var samples: [Int16] = []
-        for (frequency, start) in [(660.0, 0.0), (990.0, 0.12)] {
+        for (frequency, start) in tones {
             let from = Int(start * Double(rate))
-            let count = Int(0.2 * Double(rate))
+            let count = Int(length * Double(rate))
             if samples.count < from + count { samples += Array(repeating: 0, count: from + count - samples.count) }
             for index in 0..<count {
                 let t = Double(index) / Double(rate)
-                let edge = min(1, min(t / 0.02, (0.2 - t) / 0.08))
-                let value = sin(2 * .pi * frequency * t) * 0.25 * max(0, edge)
+                let edge = min(1, min(t / min(0.02, length / 4), (length - t) / (length * 0.4)))
+                let value = sin(2 * .pi * frequency * t) * level * max(0, edge)
                 samples[from + index] = Int16(clamping: Int(Double(samples[from + index]) + value * Double(Int16.max)))
             }
         }

@@ -95,8 +95,11 @@ final class FakeWordInput: VoiceInput {
     var level: Float = 0
     var onHeard: (() -> Void)?
     var onEnded: (() -> Void)?
+    var onBargeIn: (() -> Void)?
     var words = ""
     var recognizes = true
+    /// A reading is under way and the line listens over it.
+    private(set) var monitoring = false
     var elapsed: TimeInterval = 1
     private(set) var listening = false
 
@@ -112,12 +115,33 @@ final class FakeWordInput: VoiceInput {
         return OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data([0, 1, 2, 3]), fileName: "voice-note.m4a", duration: 1)
     }
 
-    func cancel() { listening = false }
-    func close() { listening = false }
+    func cancel() {
+        listening = false
+        monitoring = false
+    }
 
+    func close() { cancel() }
+
+    func monitor(_ on: Bool) {
+        if on {
+            guard !listening else { return }
+            listening = true
+            monitoring = true
+        } else if monitoring {
+            cancel()
+        }
+    }
+
+    /// The owner says `text`; over a reading, only where the line listens over it.
     func say(_ text: String) {
+        guard listening else { return }
         words = text
-        onHeard?()
+        if monitoring {
+            monitoring = false
+            onBargeIn?()
+        } else {
+            onHeard?()
+        }
         onEnded?()
     }
 }
@@ -259,5 +283,81 @@ extension AppModelTests {
         XCTAssertNil(model.command)
         endCommand(model)
         XCTAssertNil(model.command)
+    }
+
+    func testSpeakingOverTheReadBackStopsItAndCancelIsHeard() async throws {
+        let (model, command, input) = try await commandLine()
+        input.say("allow")
+        let reading = await wait { command.pending?.reading == true && input.monitoring }
+        XCTAssertTrue(reading, "the read-back is read, and the line listens over it")
+        // Barge-in: the owner's word stops the reading and is heard.
+        input.say("cancel")
+        XCTAssertNil(command.pending)
+        XCTAssertEqual(command.voice.read.last, "cancelled")
+        XCTAssertNil(MockSocket.approvalDecisions["deploy"])
+        endCommand(model)
+    }
+
+    func testTalkOverRepliesOffKeepsTheReadingGoing() async throws {
+        UserDefaults.standard.set(false, forKey: VoiceMode.bargeInKey)
+        defer { UserDefaults.standard.removeObject(forKey: VoiceMode.bargeInKey) }
+        let (model, command, input) = try await commandLine()
+        input.say("allow")
+        let reading = await wait { command.pending?.reading == true }
+        XCTAssertTrue(reading)
+        XCTAssertFalse(input.listening, "nobody listens over the reading")
+        input.say("cancel")
+        XCTAssertEqual(command.pending?.reading, true, "the read-back goes on")
+        endCommand(model)
+    }
+
+    func testTheTickPlaysWhileTheMasterThinksUntilStop() async throws {
+        CommandMode.tickSeconds = 0.05
+        // The Master thinks until the test says otherwise.
+        MockSocket.scriptedAgents = ["t-master"]
+        defer {
+            CommandMode.tickSeconds = 2.5
+            MockSocket.scriptedAgents = []
+        }
+        let (model, command, input) = try await commandLine()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(command.ticks, 0, "no tick while listening")
+        input.say("what's new")
+        let ticking = await wait { command.ticks >= 2 }
+        XCTAssertTrue(ticking, "it ticks while the Master thinks")
+        command.stopMaster()
+        let stopped = command.ticks
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(command.ticks, stopped, "Stop ends it")
+        endCommand(model)
+    }
+
+    func testWhileMutedOnlyUnmuteSaidAloudIsHeardAndNothingIsSent() async throws {
+        let (model, command, input) = try await commandLine()
+        command.setMuted(true)
+        let listening = await wait { input.listening }
+        XCTAssertTrue(listening, "muted, the phone still recognizes words")
+        input.say("tell the deploy agent to wait")
+        XCTAssertEqual(command.voice.phase, .muted)
+        XCTAssertNil(command.voice.turn.note, "nothing is sent")
+        let again = await wait { input.listening }
+        XCTAssertTrue(again)
+        input.say("unmute")
+        XCTAssertNotEqual(command.voice.phase, .muted)
+        endCommand(model)
+    }
+
+    func testACardsAgentOpensByItsChatsOwnConversationHash() async throws {
+        let (model, command, _) = try await commandLine()
+        let hash = MockSocket.conversationHash("t-approval")
+        XCTAssertEqual(model.state.topics["t-approval"]?.conversation, hash)
+        // No message links to Deploy: its own hash names it.
+        let card = try XCTUnwrap(command.cards.first { $0.topic == "t-approval" })
+        command.open(card)
+        let sent = await wait { MockSocket.commandFrames.count == 2 }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(MockSocket.commandFrames.last, ["type": "command", "on": true, "looking_at": .string(hash)])
+        XCTAssertEqual(command.lookingAt?.topic, "t-approval")
+        endCommand(model)
     }
 }

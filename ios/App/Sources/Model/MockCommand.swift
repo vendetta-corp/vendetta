@@ -61,7 +61,10 @@ final class MockVoiceInput: VoiceInput {
     var level: Float = 0
     var onHeard: (() -> Void)?
     var onEnded: (() -> Void)?
+    var onBargeIn: (() -> Void)?
     private(set) var words = ""
+    /// A reply is being read and the line listens over it.
+    private(set) var monitoring = false
     /// False stands for a phone that recognizes no words: Vendetta transcribes them.
     var recognizes = true
     var elapsed: TimeInterval { 1 }
@@ -81,14 +84,41 @@ final class MockVoiceInput: VoiceInput {
         return OutgoingAttachment(kind: .voice, mime: "audio/mp4", data: Data([0, 1, 2, 3]), fileName: "voice-note.m4a", duration: 1)
     }
 
-    func cancel() { listening = false }
-    func close() { listening = false }
+    func cancel() {
+        listening = false
+        monitoring = false
+    }
 
-    /// Speech heard over a reading (barge-in) is not taken: the line speaks on.
+    func close() { cancel() }
+
+    func monitor(_ on: Bool) {
+        if on {
+            guard !listening else { return }
+            listening = true
+            monitoring = true
+            words = ""
+        } else if monitoring {
+            cancel()
+        }
+    }
+
+    /// The owner begins speaking, over a reading too, and has not finished:
+    /// `vendetta://mock-hold`.
+    func hold() {
+        guard listening else { return }
+        if monitoring {
+            monitoring = false
+            onBargeIn?()
+        } else {
+            onHeard?()
+        }
+    }
+
+    /// The owner says `text`, over a reading too (barge-in).
     func say(_ text: String) {
         guard listening else { return }
         words = recognizes ? text : ""
-        onHeard?()
+        hold()
         onEnded?()
     }
 }

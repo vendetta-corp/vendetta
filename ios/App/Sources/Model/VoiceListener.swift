@@ -170,6 +170,12 @@ final class SpeechListener: VoiceInput {
     }
     @ObservationIgnored var onHeard: (() -> Void)?
     @ObservationIgnored var onEnded: (() -> Void)?
+    @ObservationIgnored var onBargeIn: (() -> Void)?
+    /// The microphone uses the phone's voice processing, which takes the
+    /// phone's own playback out of what it hears, for barge-in. Set before the first start.
+    @ObservationIgnored var cancelsEcho = false
+    /// A turn runs while a reply is read, only to hear the owner speak over it.
+    @ObservationIgnored private var monitoring = false
     @ObservationIgnored private var fallback: LevelListener?
     @ObservationIgnored private var recognizer: SFSpeechRecognizer?
     @ObservationIgnored private var engine: AVAudioEngine?
@@ -235,6 +241,20 @@ final class SpeechListener: VoiceInput {
         _ = tap?.end()
     }
 
+    /// While a reply is read, the recognizer listens for words: noise and
+    /// the phone's own voice, which echo cancellation removes, bring none.
+    func monitor(_ on: Bool) {
+        guard fallback == nil, recognizer != nil else { return }
+        if on {
+            guard !inTurn else { return }
+            beginTurn()
+            monitoring = true
+        } else if monitoring {
+            stopTurn()
+            _ = tap?.end()
+        }
+    }
+
     func close() {
         fallback?.close()
         stopTurn()
@@ -279,8 +299,17 @@ final class SpeechListener: VoiceInput {
             try audio.setActive(true)
             let engine = AVAudioEngine()
             let input = engine.inputNode
+            func usable(_ format: AVAudioFormat) -> Bool {
+                format.sampleRate > 0 && format.channelCount > 0 && format.commonFormat == .pcmFormatFloat32
+            }
+            #if !targetEnvironment(simulator)
+                if cancelsEcho {
+                    try? input.setVoiceProcessingEnabled(true)
+                    if !usable(input.outputFormat(forBus: 0)) { try? input.setVoiceProcessingEnabled(false) }
+                }
+            #endif
             let format = input.outputFormat(forBus: 0)
-            guard format.sampleRate > 0, format.channelCount > 0, format.commonFormat == .pcmFormatFloat32 else { return false }
+            guard usable(format) else { return false }
             let tap = MicTap(rate: format.sampleRate)
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in tap.take(buffer) }
             engine.prepare()
@@ -332,6 +361,7 @@ final class SpeechListener: VoiceInput {
         task?.cancel()
         task = nil
         inTurn = false
+        monitoring = false
         attempt += 1
     }
 
@@ -357,7 +387,14 @@ final class SpeechListener: VoiceInput {
     private func recognized(_ text: String?, over: Bool, attempt: Int) {
         guard attempt == self.attempt, inTurn, let tap else { return }
         if let text, !text.isEmpty, text != heardWords { heardWords = text }
-        if let text, turn.words(text, at: tap.seconds) { onHeard?() }
+        if let text, turn.words(text, at: tap.seconds) {
+            if monitoring {
+                monitoring = false
+                onBargeIn?()
+            } else {
+                onHeard?()
+            }
+        }
         guard over else { return }
         if turn.heard {
             end()
@@ -365,7 +402,8 @@ final class SpeechListener: VoiceInput {
             // On device, a task ends after a while without speech: another
             // listens on, unless they keep failing at once.
             restarts += 1
-            if restarts > 5 { gate = LevelGate() } else { recognize() }
+            // While a reply is read the level would hear the phone itself: words only.
+            if restarts > 5, !monitoring { gate = LevelGate() } else { recognize() }
         }
     }
 

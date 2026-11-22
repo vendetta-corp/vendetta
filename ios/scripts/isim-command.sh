@@ -18,10 +18,13 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 
 say() { echo "openurl vendetta://mock-say/$1"; }
 run call "wait 8; tapid command-enter; wait 6; dump views $out/card.txt; shot $out/card.png; tapid command-later; wait 8; dump views $out/call.txt; shot $out/call.png; quit"
-# isim reads the read-back for a few seconds; "cancel" is heard once it ends, as on a phone
-# (no barge-in), so the window is longer here.
-run voice "wait 8; tapid command-enter; wait 6; $(say allow); wait 2; dump views $out/reading.txt; wait 5; dump views $out/countdown.txt; shot $out/countdown.png; $(say cancel); wait 6; dump views $out/cancelled.txt; $(say allow); wait 20; dump views $out/allowed.txt; shot $out/allowed.png; quit" \
-  MUX_COMMAND_QUIET=1 VENDETTA_TEST_APPROVAL_CANCEL_MS=10000
+# "allow", then the owner starts speaking over the read-back (mock-hold): it stops, and the
+# 3 s countdown waits for them; "cancel" ends it. "allow" again, left alone, runs out.
+run voice "wait 8; tapid command-enter; wait 6; $(say allow); wait 2; dump views $out/reading.txt; openurl vendetta://mock-hold; wait 5; dump views $out/countdown.txt; shot $out/countdown.png; $(say cancel); wait 6; dump views $out/cancelled.txt; $(say allow); wait 20; dump views $out/allowed.txt; shot $out/allowed.png; quit" \
+  MUX_COMMAND_QUIET=1
+# Mute, then "unmute" said aloud lifts it.
+run mute "wait 8; tapid command-enter; wait 6; tapid command-later; wait 4; tapid command-mute; wait 4; dump views $out/muted.txt; $(say unmute); wait 4; dump views $out/unmuted.txt; quit" \
+  MUX_COMMAND_QUIET=1
 run sheet "wait 8; tapid command-enter; wait 6; tapid command-later; wait 8; tapid command-row-t-running; wait 8; dump views $out/sheet.txt; shot $out/sheet.png; tapid command-sheet-done; wait 4; dump views $out/closed.txt; tapid command-end; wait 5; dump views $out/ended.txt; quit"
 run live "wait 6; shot $out/live.png; quit" MUX_LIVE_GALLERY=command
 cases_done
@@ -45,9 +48,15 @@ check says reading "Reading back"
 check has countdown command-pending
 check says countdown "Allowing for Deploy"
 check not says countdown "Reading back"
+check says countdown "3 s"
+check not says countdown "Speaking"
 check not has cancelled command-pending
 check has cancelled command-card
 check not says allowed "Deploy asks to run"
+# Muted, only "unmute" is heard.
+check says muted "Unmute"
+check not says unmuted "Unmute"
+check says unmuted "Listening"
 # A row opens the agent's chat as a sheet; Done closes it; End leaves for the app as it was.
 check has sheet command-sheet-done
 check says sheet "Run the suite and fix flakes"
