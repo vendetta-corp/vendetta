@@ -2,7 +2,7 @@
 title: "Changes"
 description: "A change is an agent's committed work on one branch, shown in the apps so you can read it and comment on it without a push or a forge."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/changes.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-22
 lead: false
 ---
 
@@ -30,7 +30,8 @@ read it and comment on it without a push or a forge. The `diff` plugin
 
 **Changes** in the sidebar lists every change, filtered by state, project, and agent;
 its count is changes with open comments. A chat's menu has **Changes** for that
-agent's. A change has three views:
+agent's. On the web, the column beside a chat lists that agent's changes, and a
+manager's team's, each with its state and line counts. A change has three views:
 
 - **Branch vs main** (or its base): the whole branch against where it forked, its revisions, and how
   far the base has moved on since.

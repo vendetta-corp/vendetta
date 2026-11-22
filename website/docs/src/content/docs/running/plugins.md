@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-21
 lead: false
 ---
 
@@ -30,7 +30,8 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](/using/voice/#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](/using/notifications/#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](/using/webhooks/) |
-| `claude-proxy` | Your Claude login, and your git login for the hosts you list, for machines and instances, through Unix sockets of their own, never a copy | `[plugins.claude-proxy]`, and its `git` table | [Claude proxy](#claude-proxy), [machines](/running/machines/#your-claude-login) |
+| `claude-proxy` | Your Claude login for machines and instances, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](/running/machines/#your-claude-login) |
+| `git-proxy` | Your git login for the hosts you list, for machines and instances, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](/running/machines/#your-git-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](/using/tasks/) tasks for the chooser, apps, and HUD as the [`tasks` service](/building/protocol/#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](/using/tasks/), [protocol](/building/protocol/#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](/using/overview/#in-the-apps) |
@@ -38,6 +39,12 @@ plugin can ask but never decide.
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
 | `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](/building/protocol/#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
+| `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | On when installed; `[plugins.harness-gemini] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary | On when installed; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
+| `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | On when installed; `[plugins.harness-aider] enabled = false` turns it off | [Provider integrations](/start/install/#provider-integrations) |
 
 `./install.sh` puts them beside `vendetta`. On Linux, `hud` is built only when GTK 4
 and gtk4-layer-shell are installed.
@@ -58,9 +65,17 @@ different thing: they run inside an agent to report its status. See
 # credentials = "~/.claude/.credentials.json"  # read by the plugin alone, never written
 # claude = "~/.local/bin/claude"               # runs `claude auth status` near expiry; default: on PATH, else this
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
+```
 
+Each machine and each instance's machine that takes your Claude login gets `claude.sock`
+in a folder of its own ([machines](/running/machines/#your-claude-login)).
+`vendetta claude-proxy status` shows the login and each target.
+
+### Git proxy
+
+```toml
 # Your git login for a host, for every machine and every instance that takes it.
-[plugins.claude-proxy.git.hosts."git.example.dev"]
+[plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
 env = { PROTON_PASS_AGENT_REASON = "Vendetta git proxy" }  # set for the command only
@@ -77,8 +92,8 @@ seconds; git sees `502` and the plugin's log says the login is unavailable. A to
 refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
 Change the command to change the token; the plugin restarts with it.
 
-Each target (a machine, an instance's host, an instance's machine) gets `git.sock` and a
-`gitconfig` beside `claude.sock`. The `gitconfig` sends each listed host's `https://`,
+Each target (a machine, an instance's machine) gets `git.sock` and a `gitconfig` in a
+folder of its own, which the machine sees at `/run/vendetta-git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
 git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,
@@ -88,12 +103,13 @@ token, and streams to `https://HOST`. It answers itself with `403` for anything 
 (the host's API, Git LFS, a push to a host with `push = false`), and keeps the host's
 cookies and challenges from the client. Each target has at most 8 git connections, a
 person 24, and the plugin 64. Each request is logged with its target, host, repo, status,
-and size, never a header or body. See [machines](/running/machines/#your-git-login) and
-[instances](/running/people/#git).
+and size, never a header or body. `vendetta git-proxy status` shows the hosts and each
+target's requests. It runs without the Claude proxy, and the Claude proxy without it.
+See [machines](/running/machines/#your-git-login) and [instances](/running/people/#git).
 
 ### Skills and MCP servers you share
 
-The same plugin reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
+The Claude proxy reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
 and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
 and shares the ones you pick, one by one, with each person, everyone, or your own
 container projects: People in the apps, or `vendetta instance pick`. Nothing is shared
@@ -378,9 +394,11 @@ delivers_alerts = true    # it calls deliver_notifications: `vendetta notify tes
                           # while it is enabled and not running
 exposes = true            # a role, below
 proxies = true            # a role, below
+proxies_git = true        # a role, below
 serves_apps = true        # a role, below
 live_keys = true          # it reads its [plugins.NAME.keys] again itself when they change:
                           # a change to them alone does not restart it
+harness = true            # it serves a harness (below, "Writing a harness")
 ```
 
 `[[plugins.NAME.commands]]` is manifest too: the `vendetta` commands it registers
@@ -424,6 +442,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 |---|---|---|
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](/building/protocol/#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](/building/protocol/#claude-proxy)) |
+| `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](/building/protocol/#git-proxy)) |
 | `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](/running/people/)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
@@ -594,7 +613,7 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name |
+| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
@@ -700,6 +719,59 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
    one Vendetta does not ship, its manifest keys), as
    [the tmux host's](https://github.com/vendetta-sh/vendetta/blob/main/plugins/host-tmux/src/main.rs) does.
 5. Test it on owned state, and add it to this page and `config.example.toml`.
+
+## Writing a harness
+
+A harness is an agent program Vendetta observes and launches. A harness plugin, with
+`harness = true` in its table, tells the worker how to find its agents and answers the
+worker's calls about them: their transcripts, usage, titles, and launch arguments.
+
+It serves a Unix socket at
+`$XDG_RUNTIME_DIR/vendetta/harnesses/<control socket's name>-ID.sock`, mode 0600 in a 0700
+directory, answering only the worker's process, one JSON line per request and per answer.
+Then it calls `set_harness {declaration}` on its control connection
+([protocol](/building/protocol/#harnesses)): the worker reaches its socket as the plugin's own
+process before it accepts. Rust harnesses implement `Plugin` in
+[crates/harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/src/plugin.rs) and make `main` call `run`, which serves
+it and declares it with no argument; `hook` records one observer hook event read on
+standard input, `install` installs its hooks and extension files (`vendetta install ID`
+runs it for plugin `harness-ID`), and `declare` prints its declaration. Their tests run `conformance::run` over their fixtures, and read their transcripts as the worker does, in process and over a socket, through `testing` (`both_ways!`). A harness whose
+agents' status is their transcript declares `transcript_status` and
+`open_transcript_prefix` and gives `status_records`: the worker sends it each agent's
+open transcript (`watch`), whole set each time and again after a restart, and the harness
+writes the agent's status from the transcript's tail at once, then as it grows. A harness
+that declares `completes` gives `complete_command`: the command that answers one prompt
+headless and prints the answer as plain text as it is written; narration runs it. One
+that declares `master` gives `master_command`, its Master launcher (`install::master_command`
+writes it and passes the arguments). Any other
+language implements the calls of `Harness` in
+[crates/harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/src/harness.rs);
+[the echo harness](https://github.com/vendetta-sh/vendetta/blob/main/crates/harness/examples/harness-echo.rs) is the smallest.
+
+### Adding a harness
+
+1. Make `plugins/harness-NAME`, a library and a `vendetta-harness-NAME` binary, depending
+   on `crates/harness`.
+2. `impl Plugin for Name`: `declaration()` says what it is (id, name, icon and its logo
+   from the crate's `logo/*.svg`, capabilities, the rules that tell its processes apart,
+   efforts); then only the methods its capabilities promise: launch and resume
+   arguments, and for transcripts the record methods and `usage()`.
+3. `main` calls `vendetta_harness::run(&Name)`: it serves the socket, declares the
+   harness, keeps its heartbeat, exits on a panic, and answers `hook`, `install`, and
+   `declare`.
+4. Its integration files (hook settings, an extension, a launcher) live in the plugin;
+   `install` writes them with `install_extension_file` or merges its hooks, and
+   `vendetta install NAME` runs it.
+5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `src/plugins.rs` and its
+   binary to `install.sh`. Otherwise run it as your own `[plugins.harness-NAME]` table
+   with `command` and `harness = true`.
+6. Tests: `vendetta_harness::conformance::run` over its fixtures (the `conformance`
+   feature), its calls against `served::Served` in process and over a socket, as
+   `plugins/harness-codex/src/tests` does, and `tests/map.toml` entries for its live
+   tests.
+
+Nothing else changes: the worker, the protocol, messaging, the chooser, and the apps
+read the harness from its declaration.
 
 ## Writing a host
 

@@ -2,7 +2,7 @@
 title: "Install"
 description: "Requires Linux or macOS and a stable Rust toolchain."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
-lastUpdated: 2026-11-17
+lastUpdated: 2026-11-21
 lead: false
 ---
 
@@ -28,7 +28,8 @@ bash install.sh
 `install.sh` puts these in `~/.local/bin`:
 
 - `vendetta`, `vendetta-app`, `vendetta-telegram`, `vendetta-discord`, `vendetta-host-tmux`, `vendetta-host-kitty`,
-  `vendetta-hud-kitty`, and `vendetta-dictation`, with the `vendetta-aider` and `claude-master` launchers;
+  `vendetta-hud-kitty`, `vendetta-dictation`, `vendetta-harness-omp`, `vendetta-harness-opencode`, `vendetta-harness-gemini`, `vendetta-harness-aider`, `vendetta-harness-codex`, and `vendetta-harness-claude`,
+  with the `vendetta-aider` launcher and the Master's tmux autostart hook, `vendetta-master-autostart`;
 - `vendetta-hud`, on macOS and on Linux with GTK layer shell, and
   `vendetta-dictation-hyprland` on the latter.
 
@@ -72,12 +73,12 @@ back to its rollout files.
 
 | Provider | Install | Then |
 | --- | --- | --- |
-| Codex | `vendetta install-hooks` | Trust the hooks under `/hooks` in Codex. |
-| omp | `vendetta install-omp` | Restart omp and resume; `/reload` does not reload extensions. |
-| Claude Code 2.1.296+ | `vendetta install-claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
-| OpenCode | `vendetta install-opencode` | Restart OpenCode. |
-| Gemini CLI | `vendetta install-gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
-| Aider 0.86.2 | Run `vendetta-aider` instead of `aider` | Other versions run unobserved with a warning. |
+| Codex | `vendetta install codex` | Trust the hooks under `/hooks` in Codex. |
+| omp | `vendetta install omp` | Restart omp and resume; `/reload` does not reload extensions. |
+| Claude Code 2.1.296+ | `vendetta install claude` | Restart Claude and resume. Idle sessions may also reload it automatically. |
+| OpenCode | `vendetta install opencode` | Restart OpenCode. |
+| Gemini CLI | `vendetta install gemini` | Restart Gemini and review `/hooks`. Settings must be strict JSON. |
+| Aider 0.86.2 | `vendetta install aider`, then run `vendetta-aider` instead of `aider` | Other versions run unobserved with a warning. |
 
 Notes:
 
@@ -113,7 +114,9 @@ Notes:
 - **Gemini** has no cancel or error hook, so an interrupted Gemini can keep its last
   state until its next event.
 - **Aider**: `vendetta-aider` uses the Python of your existing `aider-chat`
-  install. Set `VENDETTA_AIDER_PYTHON` if a wrapper hides it. Aider has no
+  install. Set `VENDETTA_AIDER_PYTHON` if a wrapper hides it, and
+  `VENDETTA_AIDER_HOOK` if `vendetta-harness-aider` is neither beside the launcher
+  nor on `PATH`. Aider has no
   conversation ID, so its conversations cannot be resumed.
 
 ### Upgrading
@@ -122,9 +125,10 @@ Rerun `install.sh`. It restarts the scheduler, and on macOS the worker too. Othe
 running processes keep their old code until restarted:
 
 - On Linux, restart the notification worker.
-- Restart omp, OpenCode, and Claude Code agents to load their updated integrations.
+- Restart omp and OpenCode agents to load their updated integrations. Claude Code
+  reloads its Mod by itself: an idle session at once, a working one when its turn ends.
 
-Codex and Gemini hooks use the new binary on their next event.
+Gemini hooks use the new binary on their next event. Codex's hooks run its harness's binary once `vendetta install codex` rewrites them, which `install.sh` does; approve them under `/hooks` in Codex.
 
 ### macOS
 

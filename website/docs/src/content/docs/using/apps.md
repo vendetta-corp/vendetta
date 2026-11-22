@@ -2,7 +2,7 @@
 title: "iOS and web apps"
 description: "The iOS app and the web client show Master and each project's agents as chats: live state, replies as they stream, questions as native cards, voice notes and read-aloud replies, photos, videos,…"
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/apps.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-22
 lead: false
 ---
 
@@ -28,6 +28,37 @@ Listen and voice mode read replies through `[plugins.speech.narration]` (on a
 person's Vendetta, the admin's, [through the admin](/using/voice/#for-people)), or the device's
 own voice without it.
 
+In voice mode on the iPhone, start talking; under a second after your last word the note
+is sent, with a tick and a sound. The iPhone's on-device speech recognition tells your
+words from background noise (it asks for Speech Recognition the first time), so noise
+alone sends nothing, and the note leaves out the quiet before you spoke. Each reply to it
+is read aloud, then it listens again. A note Vendetta refuses, such as one whose
+transcription failed, is said so. Send Now sends at once; a turn sends by itself after
+90 seconds. Without speech recognition, it listens for your voice above the room's
+level instead, which takes longer to notice you stopped.
+
+The web client's voice mode takes turns the same way, with a small speech detector (Silero
+VAD) that runs in the page: nothing you say leaves the browser until the note is sent. The
+first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
+that cannot run it or record compressed audio listens for your level instead.
+
+In command mode you talk with the Master aloud, and it tells you what your agents need:
+their questions, approvals, and errors within seconds, finished turns about a minute later,
+grouped. Meanwhile that device makes no sound and gets no notifications for other chats.
+See [Master: command mode](/using/master/#command-mode).
+
+**Command** at the top of the web client's sidebar (K in jump mode; on a phone,
+the headset at the top of the chat list) opens an open line to the Master: you talk, it answers aloud, and between your
+turns it tells you what your agents did, from the [command feed](/using/master/#command-mode),
+after a short tone, never over you. Its chat shows in the middle with no message box;
+each agent a reply names on a line of its own is a live row (state, project, what it does
+now), and the reply is read without those lines. Click a row to open that agent's chat
+beside the Master, with its own message box; the Master is told which agent you are
+looking at. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
+words being read), or Muted (how many replies wait). M mutes: nothing is heard or sent,
+and what arrives is read when you unmute. R reads the last reply again. Escape closes the
+agent's chat, then ends command mode, as End does.
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
@@ -37,6 +68,13 @@ screen, pinch to zoom, swipe between items, and swipe down to close. A copy Vend
 removed reads "No longer kept". A video or audio file played once is kept on the device
 (1 GiB, the least recently used dropped first) and plays again without loading; a video
 the browser can't decode, such as HEVC in some browsers, offers Save instead.
+
+On the iPhone and iPad, the home screen and a project's screen keep their options behind
+one round button at the bottom right. Press it and they come out above it, each with its
+name: on the home screen New Agent, Chats, plugins' pages such as the Overview and Issues,
+Tasks, Schedules, and Settings; on a project's screen New Agent, and that project's Tasks
+and Schedules. Closed, the button shows how many agents need you. Tap outside or the
+button again to put them away.
 
 **Interrupt**, first in a chat's menu, ends the agent's current turn as Escape
 does in its terminal; the agent keeps running, and your queued messages go on.
@@ -282,7 +320,7 @@ screen, project, and chat in the sidebar, and a digit beside the open screen's b
 press it to go there. Escape, or any key without a label, cancels and leaves the caret
 where it was. Everything that is not a list's item keeps one letter, whatever the list or
 tab: Overview (O), Calendar (C), Tasks (T), Schedules (R), Chats (L), History (H), Settings
-(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Select agents (X),
+(S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Command (K), Select agents (X),
 and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first free letter of
 its name and keeps it as more plugins arrive. The list takes the letters left, in order,
 home row first, with two keys each once they run out. With shortcut hints
