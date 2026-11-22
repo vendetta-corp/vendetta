@@ -204,6 +204,7 @@ fn filters_distinguish_attention_reasons_and_health_failure() {
         StatusKind::Blocked,
         StatusKind::Unknown,
         StatusKind::Running,
+        StatusKind::TeamWorking,
         StatusKind::Ready,
         StatusKind::Exited,
     ];
@@ -218,7 +219,7 @@ fn filters_distinguish_attention_reasons_and_health_failure() {
         .collect();
     for (filter, expected) in [
         ("attention", 4),
-        ("running", 1),
+        ("running", 2),
         ("ready", 1),
         ("exited", 1),
     ] {
@@ -254,6 +255,7 @@ fn only_verified_running_cards_enable_exact_stop_and_keep_both_links() {
         StatusKind::Question,
         StatusKind::Blocked,
         StatusKind::Unknown,
+        StatusKind::TeamWorking,
         StatusKind::Ready,
         StatusKind::Exited,
         StatusKind::Running,
@@ -382,4 +384,20 @@ fn action_parser_accepts_only_read_only_contract_actions() {
         assert_eq!(dashboard_action(invalid), None, "{invalid}");
     }
     assert!(ids(&dashboard_view(&[], &HEALTH, "all", usize::MAX)).is_empty());
+}
+
+#[test]
+fn a_manager_whose_team_works_reads_team_working_and_counts_apart() {
+    let entries = [
+        entry("Project", "Manager", StatusKind::TeamWorking, 1),
+        entry("Project", "Member", StatusKind::Running, 2),
+    ];
+    assert!(visible(&card(&entries[0])).contains("**Team working**"));
+    let overview = visible(&dashboard(&entries, &HEALTH)[0]);
+    assert!(
+        overview.contains("0 need attention · 1 running · 1 team working · 0 ready"),
+        "{overview}"
+    );
+    let quiet = visible(&dashboard(&entries[1..], &HEALTH)[0]);
+    assert!(!quiet.contains("team working"), "{quiet}");
 }

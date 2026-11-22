@@ -167,10 +167,16 @@ pub(crate) fn card(entry: &StatusEntry) -> Rendered {
 
 fn summary(entries: &[StatusEntry], health: &DashboardHealth) -> String {
     let count = |kind| entries.iter().filter(|entry| entry.kind == kind).count();
+    let team = count(StatusKind::TeamWorking);
     let attention = entries.iter().filter(|entry| entry.kind.rank() < 4).count();
     format!(
-        "{attention} need attention · {} running · {} ready · {} exited\nMonitor {} · Last observed {}{}",
+        "{attention} need attention · {} running{} · {} ready · {} exited\nMonitor {} · Last observed {}{}",
         count(StatusKind::Running),
+        if team > 0 {
+            format!(" · {team} team working")
+        } else {
+            String::new()
+        },
         count(StatusKind::Ready),
         count(StatusKind::Exited),
         if health.available {
@@ -216,7 +222,7 @@ fn sorted<'a>(entries: &'a [StatusEntry], filter: &str) -> Vec<&'a StatusEntry> 
             "overview" => entry.kind.rank() <= 4,
             "all" => true,
             "attention" => entry.kind.rank() < 4,
-            "running" => entry.kind == StatusKind::Running,
+            "running" => matches!(entry.kind, StatusKind::Running | StatusKind::TeamWorking),
             "ready" => entry.kind == StatusKind::Ready,
             "exited" => entry.kind == StatusKind::Exited,
             "unassigned" => entry.project_id.is_none(),
