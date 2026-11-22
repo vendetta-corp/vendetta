@@ -71,9 +71,9 @@ test.describe("a project shared with this person", () => {
 test.describe("a container project never finished", () => {
   test("reads not finished, and Finish creating makes its machine", async ({ page }) => {
     await open(page, "#/project/half-made");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await expect(dialog(page).getByText("Not finished")).toBeVisible();
-    await expect(dialog(page).getByText("Its machine was never finished")).toBeVisible();
+    await expect(dialog(page).getByText("Its container was never finished")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Recreate" })).toHaveCount(0);
     await dialog(page).getByRole("button", { name: "Finish creating" }).click();
@@ -83,7 +83,7 @@ test.describe("a container project never finished", () => {
 
   test("a refused removal says why in its dialog", async ({ page }) => {
     await open(page, "#/project/half-made", ["/fail?request=projects.remove&message=half-made%20is%20busy%20right%20now"]);
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove half-made/ });
     await expect(remove.locator(".confirm__items li").first()).toBeVisible();
@@ -102,7 +102,7 @@ test.describe("a container project never finished", () => {
 test.describe("container projects", () => {
   test("the machine panel offers what its state allows, as on iOS: Stop and Update Vendetta inside while running, Start and Fetch branches once stopped", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Stop" })).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toHaveCount(0);
@@ -110,7 +110,7 @@ test.describe("container projects", () => {
     await expect(dialog(page).getByRole("button", { name: "Update Vendetta inside" })).toBeVisible();
     await dialog(page).getByRole("button", { name: "Close" }).click();
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await expect(dialog(page).getByRole("button", { name: "Start" })).toBeVisible();
     await expect(dialog(page).getByRole("button", { name: "Stop" })).toHaveCount(0);
     await expect(dialog(page).getByRole("button", { name: "Fetch branches" })).toBeVisible();
@@ -118,7 +118,7 @@ test.describe("container projects", () => {
 
   test("a container project's machine panel stops and starts it", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await expect(dialog(page).getByText("Running")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Stop" }).click();
     await expect(dialog(page).getByText("Stopped", { exact: true })).toBeVisible();
@@ -128,7 +128,7 @@ test.describe("container projects", () => {
 
   test("recreating a running machine asks first, then stops and recreates it", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await dialog(page).getByRole("button", { name: "Recreate" }).click();
     const confirm = page.getByRole("dialog", { name: "Recreate groceries?" });
     await expect(confirm.getByText("It stops first, so its agents end.")).toBeVisible();
@@ -139,7 +139,7 @@ test.describe("container projects", () => {
 
   test("removing a project Vendetta made takes its folder, and says first what would be lost", async ({ page }) => {
     await open(page, "#/project/garden");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await expect(dialog(page).getByText("watering-v2")).toBeVisible();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove garden/ });
@@ -153,7 +153,7 @@ test.describe("container projects", () => {
 
   test("removing a project in a folder the person brought keeps it unless they say so", async ({ page }) => {
     await open(page, "#/project/groceries");
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove groceries/ });
     await expect(remove.getByText("Your folder /home/georgi/projects/groceries stays")).toBeVisible();
@@ -168,7 +168,7 @@ test.describe("container projects", () => {
   test("removing a machine lists its conversations, the running one as stopping, and deletes them with their chats", async ({ page }) => {
     await open(page, "#/project/groceries");
     await expect(row(page, "Pantry sync")).toBeVisible();
-    await page.getByRole("button", { name: "Machine" }).click();
+    await page.getByRole("button", { name: "Container…" }).click();
     await dialog(page).getByRole("button", { name: "Remove" }).click();
     const remove = page.getByRole("dialog", { name: /Remove groceries/ });
     await expect(remove.locator(".confirm__items li", { hasText: "Its conversation Pantry sync, which runs: it stops" })).toBeVisible();
