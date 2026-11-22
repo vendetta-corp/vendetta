@@ -46,7 +46,7 @@ enum Quiet {
 
     static func tone(_ state: AgentState) -> Color {
         switch state {
-        case .running: live
+        case .running, .teamWorking: live
         case .idle: ready
         case .question: ask
         case .approval: alarm
@@ -168,7 +168,8 @@ struct StateGlyph: View {
         ZStack {
             shape(size).id(state).transition(.opacity)
         }
-        .frame(width: size, height: size)
+        // The team's three figures need more width than a dot.
+        .frame(width: state == .teamWorking ? size * 1.8 : size, height: size)
         .animation(Quiet.motion(reduceMotion), value: state)
         .accessibilityElement()
         .accessibilityLabel(state.label)
@@ -190,6 +191,11 @@ struct StateGlyph: View {
             GlyphTriangle().fill(color)
         case .starting:
             Spinner(color: color, lineWidth: max(1.5, size * 0.16))
+        case .teamWorking:
+            // The manager rests; its team works.
+            Image(systemName: "person.3.fill")
+                .resizable().scaledToFit()
+                .foregroundStyle(color)
         case .unknown, .exited:
             Circle().fill(color).padding(size * 0.22)
         }
@@ -239,6 +245,7 @@ struct GlyphCounts: View {
                 HStack(spacing: 3) {
                     Text("\(item.count)")
                         .contentTransition(.numericText())
+                        .fixedSize()
                     StateGlyph(state: item.state, size: 9)
                 }
                 .foregroundStyle(item.state.tone)
@@ -685,7 +692,8 @@ struct RowMark: View {
             if let state, symbol != nil || picture != nil {
                 StateGlyph(state: state, size: size * 0.32)
                     .padding(size * 0.05)
-                    .background(Circle().fill(Quiet.paper))
+                    // A capsule: round behind a dot, and around the team glyph's width.
+                    .background(Capsule().fill(Quiet.paper))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
         }

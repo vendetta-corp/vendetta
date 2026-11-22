@@ -38,8 +38,8 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(countsOf(projectRow(page, "garden"))).toHaveAttribute("aria-label", "1 exited");
   await expect(countsOf(projectRow(page, "recipes"))).toHaveAttribute("aria-label", "1 exited");
   // A manager's members count with it, as the tree lists them, at every level: Docs lead, its two, and its sub-manager's two,
-  // one of them unknown since its status went stale.
-  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "4 ready, 1 unknown");
+  // one running, which keeps both leads team working, and one unknown since its status went stale.
+  await expect(countsOf(projectRow(page, "docs-site"))).toHaveAttribute("aria-label", "1 running, 2 team working, 1 ready, 1 unknown");
   // Unread messages stay visible on the project.
   await expect(projectRow(page, "vendetta").locator(".unread-badge, .badge").first()).toBeVisible();
   await expect(page.locator(".sidebar .row--member")).toHaveCount(0);
@@ -210,3 +210,40 @@ test("a clock ahead of the server's asks for an audio URL again no sooner than a
 });
 
 // MARK: Project files
+
+test("a project whose chats are all gone stays, opens to New agent, and starts one there", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  await expect(projectRow(page, "vendetta")).toBeVisible();
+  // Its only agent auto-deleted, its group stays, and its session still opens agents there.
+  await fetch(`${MOCK}/group?name=homelab`);
+  const row = projectRow(page, "homelab");
+  await expect(countsOf(row)).toHaveAttribute("aria-label", "No agents");
+  await row.locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "homelab", exact: true });
+  await expect(agents.getByText("No agents here")).toBeVisible();
+  await agents.getByRole("button", { name: "Start an agent in homelab" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  await expect(screen.getByRole("button", { name: /^Project: / })).toHaveAccessibleName("Project: homelab");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Renew the certificates");
+  await screen.getByRole("button", { name: "Start in homelab" }).click();
+  await expect.poll(async () => (await launched()).map((l) => l.project)).toEqual(["homelab"]);
+  // The tree lists it too, beneath the projects with agents.
+  await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Tree" }).click();
+  await expect(projectGroup(page, "homelab")).toBeVisible();
+});
+
+test("New agent from a project Vendetta knows no folder for picks none, never another project", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  await expect(projectRow(page, "vendetta")).toBeVisible();
+  await fetch(`${MOCK}/group?name=aquarium`);
+  await projectRow(page, "aquarium").locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "aquarium", exact: true });
+  await agents.getByRole("button", { name: "Start an agent in aquarium" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  // Once the projects are listed, none is chosen.
+  const picker = screen.getByRole("button", { name: /^Project: / });
+  await expect(picker).toHaveText("Choose a project");
+  await expect(picker).toHaveAccessibleName("Project: none");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Feed the fish");
+  await expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+});

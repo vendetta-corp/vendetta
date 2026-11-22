@@ -1,0 +1,12 @@
+{
+  "slug": "share-project",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/share-project.mp4",
+  "poster": "/media/share-project.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 10.0,
+  "alt": "On iPhone, the trail-maps project's menu opens the Share sheet; Rui is chosen as the person to share with, above Tom who has it already. Shown as a sequence of states.",
+  "frame": "phone"
+}

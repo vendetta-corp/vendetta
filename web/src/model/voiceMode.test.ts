@@ -116,8 +116,8 @@ function conversation(options: VoiceOptions = {}) {
     ts += 1000;
     return { id: String(++id), ts };
   };
-  const agent = (running: boolean) =>
-    frame({ type: "topic", topic: { id: topic, title: "Master", state: running ? "running" : "idle", master: true, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false } });
+  const agent = (running: boolean | "team_working") =>
+    frame({ type: "topic", topic: { id: topic, title: "Master", state: running === true ? "running" : running || "idle", master: true, manager: false, read: "0", created_ms: 0, muted: false, kept: false, ephemeral: false, reload_pending: false } });
   const reply = (text: string, extra: Record<string, unknown> = {}) => {
     const message = { ...next(), topic, from: "agent", kind: "text", text, format: "markdown", ...extra };
     frame({ type: "message", message });
@@ -158,6 +158,19 @@ describe("voice mode", () => {
     await tick();
     expect(c.voice.phase).toBe("listening");
     expect(c.input.listening).toBe(true);
+  });
+
+  it("takes a manager idle while its team works for a turn's end", async () => {
+    const c = conversation();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    c.agent("team_working");
+    await tick();
+    expect(c.voice.phase).toBe("listening");
+    const answer = c.reply("The team is on it.");
+    expect(c.voice.read).toEqual([answer.id]);
   });
 
   it("reads a reply that comes before the agent runs once", async () => {
@@ -281,6 +294,61 @@ describe("an open line", () => {
     expect(c.voice.phase).toBe("listening");
   });
 
+  /** An open line whose tone plays until `ring()`. */
+  const ringing = () => {
+    let ring = () => {};
+    const c = conversation({
+      continuous: true,
+      bargeIn: true,
+      earcon: () => new Promise<void>((resolve) => (ring = resolve)),
+      spoken: (message, text) => withoutAgentLines(markdownOf(message), text),
+    });
+    return { ...c, ring: () => ring() };
+  };
+
+  it("Skip during the tone cancels the reading about to start, and reads the next", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    const second = c.reply("Second thing.");
+    expect(c.voice.phase).toBe("speaking");
+    c.voice.skip();
+    c.ring();
+    await tick();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([second.id]);
+    expect(c.speaker.text).toBe("Second thing.");
+  });
+
+  it("stop during the tone cancels the reading about to start, and the line listens", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    c.voice.stopReading();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([]);
+    expect(c.speaker.current).toBeUndefined();
+    expect(c.voice.phase).toBe("listening");
+  });
+
+  it("speech over the tone takes the turn: the reading never starts", async () => {
+    const c = ringing();
+    c.voice.start();
+    await tick();
+    c.reply("First thing.");
+    expect(c.input.monitoring).toBe(true);
+    c.input.speakOver();
+    c.ring();
+    await tick();
+    expect(c.voice.read).toEqual([]);
+    expect(c.voice.phase).toBe("listening");
+    expect(c.voice.heard).toBe(true);
+  });
+
   it("never reads over the owner: a reply that comes while they speak waits for their turn to go", async () => {
     const c = open();
     c.voice.start();
@@ -347,5 +415,187 @@ describe("an open line", () => {
     await tick();
     c.frame({ type: "messages", messages: [{ id: "90", topic, from: "agent", ts: Date.now() - 120_000, kind: "text", text: "Old news.", format: "markdown", history: true }] });
     expect(c.voice.read).toEqual([]);
+  });
+});
+
+/** Words heard on the device: each turn takes what the test says was said. */
+class FakeWords {
+  available = true;
+  said = "";
+  begun = 0;
+  async open() {
+    return true;
+  }
+  begin() {
+    this.begun++;
+  }
+  async take() {
+    const said = this.said;
+    this.said = "";
+    return said;
+  }
+  close() {}
+}
+
+describe("command mode's line", () => {
+  function line(extra: VoiceOptions = {}) {
+    const words = new FakeWords();
+    const intercepted: string[] = [];
+    const phases: string[] = [];
+    const c = conversation({
+      continuous: true,
+      overhear: true,
+      bargeIn: true,
+      words,
+      intercept: (text) => {
+        if (!/^(stop|allow)$/.test(text)) return false;
+        intercepted.push(text);
+        return true;
+      },
+      onPhase: (phase) => phases.push(phase),
+      ...extra,
+    });
+    return { ...c, words, intercepted, phases };
+  }
+
+  it("handles a word here and sends nothing", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    c.words.said = "allow";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.intercepted).toEqual(["allow"]);
+    expect(c.voice.turn.note).toBeUndefined();
+    expect(c.voice.phase).toBe("listening");
+    expect(c.input.listening).toBe(true);
+  });
+
+  it("listens while the Master works: a word is handled, anything else is sent", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    expect(c.voice.phase).toBe("waiting");
+    expect(c.input.listening).toBe(true);
+    c.words.said = "stop";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.intercepted).toEqual(["stop"]);
+    expect(c.voice.phase).toBe("waiting");
+    expect(c.input.listening).toBe(true);
+    const first = c.voice.turn.note;
+    c.words.said = "and also check the deploy";
+    c.input.say();
+    await tick();
+    await tick();
+    expect(c.voice.turn.note).not.toBe(first);
+    expect(c.voice.phase).toBe("waiting");
+  });
+
+  it("announces at once while listening, never over the owner, and cuts in on a reading", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    c.voice.announce("p1", "Deploy wants to run Bash.");
+    expect(c.voice.phase).toBe("speaking");
+    expect(c.speaker.text).toBe("Deploy wants to run Bash.");
+    c.speaker.done();
+    await tick();
+    // The owner speaks: the next one waits for the end of what they say.
+    c.input.onHeard?.();
+    c.voice.announce("p2", "Docs asks: which port?");
+    expect(c.voice.phase).toBe("listening");
+    expect(c.voice.read).toEqual(["p1"]);
+  });
+
+  it("cuts in on the Master's reading, which is read again after", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    const reply = c.reply("All quiet.");
+    expect(c.speaker.current).toBe(reply.id);
+    c.voice.announce("p3", "Photos wants to run Edit.");
+    expect(c.speaker.current).toBe("p3");
+    c.speaker.done();
+    await tick();
+    expect(c.speaker.current).toBe(reply.id);
+    expect(c.voice.read).toEqual([reply.id, "p3", reply.id]);
+  });
+
+  it("ticks only while thinking: the phases say so", async () => {
+    const c = line();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.agent(true);
+    c.reply("Done.");
+    expect(c.phases).toEqual(["sending", "waiting", "speaking"]);
+  });
+
+  it("barges in by default here, and not when the setting says off", () => {
+    expect(line().voice.bargeIn).toBe(true);
+    expect(conversation().voice.bargeIn).toBe(false);
+  });
+});
+
+describe("command mode's line without on-device words", () => {
+  it("has the server transcribe a short note and handles a word without sending it", async () => {
+    const intercepted: string[] = [];
+    const transcribed: string[] = [];
+    const c = conversation({
+      continuous: true,
+      transcribe: async () => {
+        transcribed.push("note");
+        return "Mute.";
+      },
+      intercept: (text) => {
+        intercepted.push(text);
+        return true;
+      },
+    });
+    c.voice.start();
+    await tick();
+    c.input.say();
+    await tick();
+    await tick();
+    expect(transcribed).toEqual(["note"]);
+    expect(intercepted).toEqual(["Mute."]);
+    expect(c.voice.turn.note).toBeUndefined();
+  });
+});
+
+describe("a microphone that fails", () => {
+  const voiceWith = (input: VoiceInput) => {
+    const toasts: string[] = [];
+    const voice = new VoiceMode(topic, { sendVoice: () => undefined, state: () => engineState([]), toast: (text) => toasts.push(text) }, new FakeSpeaker(), input, {});
+    return { voice, toasts };
+  };
+
+  it("pauses and says why, as the input tells it", async () => {
+    const input = new FakeInput();
+    Object.assign(input, { problem: "Microphone blocked: allow it in the site settings.", start: async () => false });
+    const { voice, toasts } = voiceWith(input);
+    voice.start();
+    await tick();
+    expect(voice.phase).toBe("paused");
+    expect(voice.problem).toBe("Microphone blocked: allow it in the site settings.");
+    expect(toasts).toEqual(["Microphone blocked: allow it in the site settings."]);
+  });
+
+  it("takes a start that throws for a failed one, said", async () => {
+    const input = new FakeInput();
+    input.start = async () => {
+      throw new Error("worklet");
+    };
+    const { voice, toasts } = voiceWith(input);
+    voice.start();
+    await tick();
+    await tick();
+    expect(voice.phase).toBe("paused");
+    expect(toasts).toEqual([VoiceMode.micNotice]);
   });
 });

@@ -1,0 +1,7 @@
+node_modules
+dist
+.astro
+.wrangler
+.media-report.json
+public/m
+functions/media/sizes.json

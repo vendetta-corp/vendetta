@@ -75,7 +75,7 @@ test("searches titles, messages, and exited conversations", async ({ page }) => 
   await page.getByRole("radio", { name: "Titles" }).click();
   await expect(page.locator(".hit")).toHaveCount(0);
   // Clearing the search forgets the scope: the next one starts on titles.
-  await page.getByRole("radio", { name: "All" }).click();
+  await page.getByRole("radio", { name: "All", exact: true }).click();
   await expect(page.locator(".hit").first()).toBeVisible();
   await search.fill("");
   await search.fill("anchor");

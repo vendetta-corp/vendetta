@@ -352,6 +352,8 @@ export type VoicePhase = "listening" | "sending" | "waiting" | "speaking" | "pau
 export interface VoiceHost {
   /** Sends the note; its client ID, or undefined when it could not go. */
   sendVoice(topic: string | undefined, note: VoiceNote): string | undefined;
+  /** Sends what a note said, already transcribed, as text in its place. */
+  sendText?(topic: string | undefined, text: string): string | undefined;
   /** The chat as the latest frame left it. */
   state(): chat.ChatState;
   toast(text: string, error?: boolean): void;
@@ -371,8 +373,10 @@ export interface VoiceInput {
   /** The owner stopped speaking, or the turn reached its longest. */
   onEnded?: () => void;
   onChange?: () => void;
-  /** Starts a turn; false when the microphone is unavailable. */
+  /** Starts a turn; false when the microphone is unavailable, with `problem` saying why. Never rejects. */
   start(): Promise<boolean>;
+  /** Why the microphone failed, or a lesser way it listens, as the owner can act on it. */
+  readonly problem?: string;
   /** The turn so far as a note, or undefined when nothing was said. */
   finish(): Promise<VoiceNote | undefined>;
   /** Drops the turn. */
@@ -381,6 +385,8 @@ export interface VoiceInput {
   close(): void;
   /** While a reply is read, listens for the owner speaking over it. */
   monitor?(on: boolean): void;
+  /** The microphone's echo-cancelled track, once open, for the device's own word recognition. */
+  readonly track?: MediaStreamTrack;
   /** The owner spoke over the reader: their turn has begun. */
   onBargeIn?: () => void;
 }
@@ -454,7 +460,19 @@ export class VoiceTurn {
   }
 }
 
-type Reading = { kind: "reply"; message: Message; unprompted?: boolean } | { kind: "notice"; id: string; text: string };
+/** A notice is read as is: `priority` ones (an agent needs the owner) cut in and come after a tone. */
+type Reading = { kind: "reply"; message: Message; unprompted?: boolean } | { kind: "notice"; id: string; text: string; priority?: boolean };
+
+/** What hears the owner's words on this device, beside the recording: a turn takes what was said since it began. */
+export interface WordHearing {
+  readonly available: boolean;
+  open(track?: MediaStreamTrack): Promise<boolean>;
+  /** A turn begins; `keepCurrent` keeps a result still being heard, as speech that barged in. */
+  begin(keepCurrent?: boolean): void;
+  /** What was said this turn, once settled; `wait` ms at most. */
+  take(wait?: number): Promise<string>;
+  close(): void;
+}
 
 /** How a conversation differs from a turn-by-turn one. */
 export interface VoiceOptions {
@@ -468,6 +486,20 @@ export interface VoiceOptions {
   earcon?: () => Promise<void>;
   /** What of a reply is read: the chat's speakable text, narrowed. */
   spoken?: (message: Message, text: string) => string;
+  /** Barge-in when `vendetta.voiceBargeIn` is not set. */
+  bargeIn?: boolean;
+  /** Hears words on this device, for `intercept`. */
+  words?: WordHearing;
+  /** Where the device hears no words itself: the server transcribes a short note, so it can be matched; undefined when it could not. */
+  transcribe?: (note: VoiceNote) => Promise<string | undefined>;
+  /** A short utterance's words: true when they were handled here, so nothing is sent. */
+  intercept?: (text: string) => boolean;
+  /** While the agent works, the line still listens: words are matched, anything else is sent. */
+  overhear?: boolean;
+  /** The phase changed. */
+  onPhase?: (phase: VoicePhase) => void;
+  /** A reading ended, read through or stopped. */
+  onRead?: (id: string) => void;
 }
 
 /**
@@ -477,11 +509,14 @@ export interface VoiceOptions {
 export class VoiceMode {
   static readonly longestTurn = 90;
   static readonly refusedNotice = "That voice note didn't go through.";
+  static readonly micNotice = "The microphone didn't start.";
 
   phase: VoicePhase = "listening";
   heard = false;
-  /** Speaking over a reply stops it and takes the turn: `vendetta.voiceBargeIn`, off unless set, as only headphones or a page's own echo cancellation keep the reader from interrupting itself. */
-  bargeIn = readLocal<boolean>("voiceBargeIn", false) === true;
+  /** Speaking over a reply stops it and takes the turn: `vendetta.voiceBargeIn`; unset, off but where the conversation asks for it (command mode), as only headphones or a page's own echo cancellation keep the reader from interrupting itself. */
+  bargeIn: boolean;
+  /** An utterance this short (seconds recorded) may be a word that always works. */
+  static readonly wordSeconds = 6;
   readonly turn = new VoiceTurn();
   /** Every message read aloud, in order, for tests. */
   readonly read: string[] = [];
@@ -498,6 +533,9 @@ export class VoiceMode {
   private ended = false;
   /** Bumped by each new turn, so a start that finishes late is dropped. */
   private listening = 0;
+  /** The agent works and the line listens all the same (`overhear`). */
+  private overhearing = false;
+  private wordsOpened = false;
 
   constructor(
     readonly topic: string | undefined,
@@ -510,6 +548,8 @@ export class VoiceMode {
     this.input.onHeard = () => this.speechBegan();
     this.input.onEnded = () => this.send();
     this.input.onBargeIn = () => this.bargedIn();
+    const set = readLocal<boolean | null>("voiceBargeIn", null);
+    this.bargeIn = typeof set === "boolean" ? set : options.bargeIn === true;
   }
 
   get level(): number {
@@ -518,8 +558,47 @@ export class VoiceMode {
 
   private set(phase: VoicePhase) {
     if (this.phase === "speaking" && phase !== "speaking") this.input.monitor?.(false);
+    if (this.overhearing && phase !== "waiting" && phase !== "sending") {
+      // Leaving the agent's turn: what was being overheard goes.
+      this.overhearing = false;
+      this.listening++;
+      this.input.cancel();
+    }
+    const changed = phase !== this.phase;
     this.phase = phase;
+    if (changed) this.options.onPhase?.(phase);
     this.onChange?.();
+  }
+
+  /** The agent works on the turn; with `overhear` the line listens meanwhile. */
+  private wait() {
+    if (this.phase === "waiting" && this.overhearing) return;
+    this.set("waiting");
+    if (!this.options.overhear || this.ended) return;
+    this.overhearing = true;
+    this.heard = false;
+    const attempt = ++this.listening;
+    this.options.words?.begin();
+    void this.startInput().then((ok) => {
+      if (ok || attempt !== this.listening) return;
+      this.overhearing = false;
+      this.host.toast(this.problem ?? VoiceMode.micNotice, true);
+    });
+  }
+
+  /** Why the microphone failed, or how it listens in a lesser way; undefined while all is well. */
+  get problem(): string | undefined {
+    return this.input.problem;
+  }
+
+  /** The input's start, a failure in it a failed start. */
+  private async startInput(): Promise<boolean> {
+    try {
+      return await this.input.start();
+    } catch (error) {
+      console.warn("The microphone didn't start", error);
+      return false;
+    }
   }
 
   start() {
@@ -564,6 +643,8 @@ export class VoiceMode {
 
   end() {
     this.ended = true;
+    this.overhearing = false;
+    this.options.words?.close();
     this.listening++;
     this.input.onHeard = this.input.onEnded = undefined;
     this.input.close();
@@ -577,15 +658,24 @@ export class VoiceMode {
     this.heard = false;
     this.set("listening");
     const attempt = ++this.listening;
-    void this.input.start().then((ok) => {
+    this.options.words?.begin();
+    void this.startInput().then((ok) => {
+      if (ok) this.openWords();
       if (ok || attempt !== this.listening || this.phase !== "listening") return;
       this.set("paused");
-      this.host.toast("Allow the microphone to talk to agents.", true);
+      this.host.toast(this.problem ?? VoiceMode.micNotice, true);
     });
   }
 
+  /** Word recognition opens once, on the microphone's own track. */
+  private openWords() {
+    if (this.wordsOpened || !this.options.words) return;
+    this.wordsOpened = true;
+    void this.options.words.open(this.input.track).then(() => this.onChange?.());
+  }
+
   private speechBegan() {
-    if (this.phase !== "listening") return;
+    if (this.phase !== "listening" && !(this.phase === "waiting" && this.overhearing)) return;
     this.heard = true;
     this.onChange?.();
   }
@@ -597,19 +687,104 @@ export class VoiceMode {
   }
 
   private send() {
-    if (this.phase !== "listening") return;
+    const overheard = this.phase === "waiting" && this.overhearing;
+    if (this.phase !== "listening" && !overheard) return;
+    // Recorded while the agent works: it goes on working, so the turn's clock stays.
+    this.overhearing = false;
+    const short = this.input.elapsed <= VoiceMode.wordSeconds;
     this.set("sending");
-    void this.input.finish().then((note) => {
-      // What was said is sent even if voice mode ended while the recording closed.
-      const clientId = note ? this.host.sendVoice(this.topic, note) : undefined;
+    const resume = () => (overheard ? this.wait() : this.afterReading());
+    void this.input.finish().then(async (note) => {
+      // A short utterance may be a word that always works: it is handled here and never sent.
+      const { words, transcribe, intercept } = this.options;
+      let said = "";
+      let transcribed = false;
+      if (intercept && !this.ended) {
+        if (words?.available) said = await words.take(note && short ? undefined : 0);
+        else if (transcribe && note && short) {
+          said = ((await transcribe(note).catch(() => undefined)) ?? "").trim();
+          transcribed = !!said;
+        }
+        if (note && short && said && !this.ended && intercept(said)) {
+          if (this.phase === "sending") {
+            resume();
+            this.update();
+          }
+          return;
+        }
+      }
+      // What was said is sent even if voice mode ended while the recording closed; once the server transcribed it, as that text.
+      const clientId = !note ? undefined : transcribed && this.host.sendText ? this.host.sendText(this.topic, said) : this.host.sendVoice(this.topic, note);
       if (this.ended) return;
-      if (!clientId) return this.listen();
+      if (!clientId) return overheard ? this.wait() : this.listen();
       this.turn.sent(clientId, this.options.continuous);
       this.sentAt = Date.now();
       if (!this.options.continuous) this.queue = [];
-      this.set("waiting");
+      this.wait();
       this.update();
     });
+  }
+
+  /**
+   * An agent needs the owner: read at once, after a tone, but never over the
+   * owner (it waits for the end of what they are saying); it cuts in on a
+   * reply being read, which is read again after it.
+   */
+  announce(id: string, text: string) {
+    if (this.ended) return;
+    const notice: Reading = { kind: "notice", id, text, priority: true };
+    const after = this.queue.findIndex((r) => !(r.kind === "notice" && r.priority));
+    const place = (r: Reading) => this.queue.splice(after < 0 ? this.queue.length : after, 0, r);
+    if (this.phase === "speaking") {
+      if (this.reading?.kind === "notice") return void place(notice);
+      if (this.reading) this.queue.unshift(this.reading);
+      this.queue.unshift(notice);
+      this.reading = undefined;
+      this.listening++;
+      this.speaker.stop();
+      return this.readNext();
+    }
+    place(notice);
+    if (this.phase === "muted") return this.onChange?.();
+    if ((this.phase === "listening" && !this.heard) || (this.phase === "waiting" && !(this.overhearing && this.heard)) || this.phase === "paused") {
+      this.listening++;
+      if (this.phase === "listening") this.input.cancel();
+      this.readNext();
+    }
+    // The owner is speaking, or what they said is on its way: read once it is.
+  }
+
+  /** Reads `text` now, in answer to what the owner just said: a read-back, or which approvals wait. */
+  say(id: string, text: string) {
+    if (this.ended || this.phase === "muted") return;
+    this.queue.unshift({ kind: "notice", id, text });
+    this.reading = undefined;
+    this.listening++;
+    if (this.phase === "listening") this.input.cancel();
+    this.speaker.stop();
+    this.readNext();
+  }
+
+  /** Skip: what is being read, or about to be after its tone, goes; the next reading follows, else the line listens. */
+  skip() {
+    if (this.phase !== "speaking") return;
+    // Bumped first, so a reading still waiting on its tone never starts.
+    this.listening++;
+    this.speaker.stop();
+    this.spoke();
+  }
+
+  /** Stops what is being read, or about to be after its tone, as "stop" does: the line listens, or waits on the agent. */
+  stopReading() {
+    if (this.phase !== "speaking") return;
+    const reading = this.reading;
+    this.reading = undefined;
+    this.listening++;
+    this.speaker.stop();
+    if (reading) this.options.onRead?.(reading.kind === "reply" ? reading.message.id : reading.id);
+    if (this.options.continuous) this.queue = this.queue.filter((r) => r.kind === "notice" && r.priority);
+    if (this.queue.length) this.readNext();
+    else this.afterReading();
   }
 
   /** Called after every frame: reads the agent's new replies to the last note, says when it was refused, and listens again once the agent is done. */
@@ -621,7 +796,7 @@ export class VoiceMode {
     const muted = this.phase === "muted";
     if (agent === "approval" && this.phase !== "needsScreen" && !muted) return this.takeScreen("voice-approval", "The agent needs your approval in its terminal.");
     // Answered on screen: the agent works on.
-    if (this.phase === "needsScreen" && agent === "running") this.set("waiting");
+    if (this.phase === "needsScreen" && agent === "running") this.wait();
     if (this.turn.refused(state, this.topic)) this.queue = [{ kind: "notice", id: `voice-refused-${this.turn.note}`, text: VoiceMode.refusedNotice }];
     for (const message of this.turn.replies(state, this.topic)) {
       if (message.format === "question" && !muted) return this.takeScreen(message.id, "The agent has a question for you on screen.");
@@ -630,6 +805,8 @@ export class VoiceMode {
     if (this.options.continuous) for (const message of this.turn.arrived(state, this.topic, this.since)) this.queue.push({ kind: "reply", message, unprompted: true });
     if (muted) return this.onChange?.();
     if (this.queue.length) {
+      // Overheard while the agent works: the owner finishes first.
+      if (this.phase === "waiting" && this.overhearing && this.heard) return this.onChange?.();
       if (this.phase === "waiting" || this.phase === "sending") this.readNext();
       else if (this.phase === "listening" && !this.heard) {
         // A reply that came after the agent went quiet: read before the owner speaks.
@@ -671,9 +848,13 @@ export class VoiceMode {
         this.read.push(next.kind === "reply" ? next.message.id : next.id);
         if (this.bargeIn) this.input.monitor?.(true);
       };
-      // A reply nobody asked for comes after a tone.
-      if (next.kind === "reply" && next.unprompted && this.options.earcon) void this.options.earcon().catch(() => {}).then(say);
-      else say();
+      // A reply nobody asked for, and an agent that needs the owner, come after a tone.
+      const tone = next.kind === "reply" ? next.unprompted : next.priority;
+      if (tone && this.options.earcon) {
+        // The owner may speak over the tone, as over the reading: "skip" then cancels what was about to be read.
+        if (this.bargeIn) this.input.monitor?.(true);
+        void this.options.earcon().catch(() => {}).then(say);
+      } else say();
       return;
     }
     this.reading = undefined;
@@ -684,24 +865,29 @@ export class VoiceMode {
   private bargedIn() {
     if (this.phase !== "speaking") return;
     if (!this.options.continuous) this.queue = [];
+    const reading = this.reading;
     this.reading = undefined;
     this.listening++;
     this.speaker.stop();
+    if (reading) this.options.onRead?.(reading.kind === "reply" ? reading.message.id : reading.id);
     this.heard = true;
+    this.options.words?.begin(true);
     this.set("listening");
   }
 
   /** A reading ended: the next reply, or listen again unless the agent works on. */
   private spoke() {
     if (this.phase !== "speaking") return;
+    const reading = this.reading;
     this.reading = undefined;
+    if (reading) this.options.onRead?.(reading.kind === "reply" ? reading.message.id : reading.id);
     if (this.queue.length) this.readNext();
     else this.afterReading();
   }
 
   private afterReading() {
     const agent = this.topic ? this.host.state().topics[this.topic]?.state : undefined;
-    if (agent === "running") this.set("waiting");
+    if (agent === "running") this.wait();
     else this.listen();
   }
 }
@@ -772,6 +958,10 @@ export class LevelListener implements VoiceInput {
 
   get elapsed() {
     return this.recorder.elapsed;
+  }
+
+  get problem() {
+    return this.recorder.problem;
   }
 
   async start(): Promise<boolean> {

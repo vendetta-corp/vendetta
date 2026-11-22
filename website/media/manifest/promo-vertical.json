@@ -1,0 +1,14 @@
+{
+  "slug": "promo-vertical",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/promo-vertical.mp4",
+  "poster": "/media/promo-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "seconds": 45.2,
+  "alt": "Vendetta in three quarters of a minute: agents keep running in the terminals they were started in, one asks a question and it is answered from a phone, cards of agents from different harnesses are dealt onto one overview, and the apps show a voice note, a reply read aloud, a box on a video frame, a diff, a page, a schedule, and a timer",
+  "frame": "none",
+  "captions": "/media/promo.onscreen.srt",
+  "phone": "promo-vertical"
+}

@@ -1,0 +1,12 @@
+{
+  "slug": "new-agent-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/new-agent-web.mp4",
+  "poster": "/media/new-agent-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 13.7,
+  "alt": "A new agent is started from the phone: a first message is typed, the project and model are shown below it, and the agent's chat opens with the message sent",
+  "frame": "phone"
+}

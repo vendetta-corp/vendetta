@@ -1,0 +1,71 @@
+1
+00:00:00,136 --> 00:00:03,044
+Remote control for the agents on your computer
+
+2
+00:00:04,152 --> 00:00:07,198
+Your agents are where you left them
+
+3
+00:00:07,383 --> 00:00:10,891
+On your computer, in the terminal you started them in
+
+4
+00:00:11,306 --> 00:00:14,583
+Vendetta adds to your workflow. Nothing is wrapped or replaced.
+
+5
+00:00:14,860 --> 00:00:18,275
+The question it asked is on your phone. Answer it there.
+
+6
+00:00:18,691 --> 00:00:20,676
+It doesn't depend on one harness
+
+7
+00:00:20,999 --> 00:00:27,691
+Claude Code, Codex, omp, OpenCode, Gemini CLI and Aider, side by side
+
+8
+00:00:27,691 --> 00:00:28,984
+Voice notes
+
+9
+00:00:27,807 --> 00:00:36,922
+The apps go far beyond chatting and approving
+
+10
+00:00:29,076 --> 00:00:30,368
+Listen
+
+11
+00:00:30,460 --> 00:00:31,753
+Marks on a video frame
+
+12
+00:00:31,845 --> 00:00:33,137
+Diffs
+
+13
+00:00:33,230 --> 00:00:34,522
+Pages
+
+14
+00:00:34,614 --> 00:00:35,907
+Schedules
+
+15
+00:00:35,999 --> 00:00:36,922
+Timers
+
+16
+00:00:39,230 --> 00:00:45,230
+Vendetta
+
+17
+00:00:40,153 --> 00:00:45,230
+Free and open source. Runs on your computer.
+
+18
+00:00:41,076 --> 00:00:45,230
+vendetta.sh

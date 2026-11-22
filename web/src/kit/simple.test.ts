@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyState, simpleChats, tree } from "./chatState";
-import { type Message, fromWire, simpleMachine, simpleState, simpleWorking } from "./models";
+import { type Message, fromWire, idleLike, simpleMachine, simpleState, simpleWorking, stateLabel, takesInput } from "./models";
 import type { Topic } from "./models";
 
 const topic = (id: string, state: Topic["state"], createdMs: number, extra: Partial<Topic> = {}): Topic => ({
@@ -48,6 +48,11 @@ describe("Simple mode's states", () => {
     expect(simpleState("running")).toBe("running");
     expect(simpleState("question")).toBe("question");
     expect(simpleState("approval")).toBe("approval");
+    // A manager's team at work is not a finished agent.
+    expect(simpleState("team_working")).toBe("team_working");
+    expect(takesInput("team_working")).toBe(true);
+    expect(idleLike("team_working")).toBe(true);
+    expect(stateLabel.team_working).toBe("Team working");
   });
 });
 

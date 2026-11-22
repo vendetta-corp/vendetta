@@ -9,7 +9,7 @@ Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.r
   of them each target may take; who gets which is the sharing store's (`src/people/sharing/`,
   `docs/dev/people.md`), each target's from its resolver. `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
-  plugin (`deliver.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
+  plugin (`deliver.rs`), the admin's own sign-in to a shared HTTP server (`oauth.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
   and `plugins/claude-proxy/src/mcp_bridge.rs` on the target's side, which `vendetta mcp-bridge` runs since machines carry only `vendetta`). `src/claude_proxy/shared_reload.rs` is a person's (or machine's) side:
   plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
 
@@ -32,6 +32,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   store gives it to Everyone, a person, or a container project. A shared MCP server runs as the
   admin, on the admin's side, reached only through the target's socket;
   its command, arguments, environment, URL, and headers never leave `vendetta-claude-proxy`.
+  An HTTP server the admin signed in to with Claude's own sign-in is reached with the admin's
+  stored `mcpOAuth` token for it, the one exception to never writing Claude's credentials
+  file: `oauth.rs` renews it when due with the stored refresh token and client, under
+  Claude's own locks (`mcp-refresh-KEY.lock.lock`, then `.storage-write.lock`), re-reading
+  first so a token Claude renewed meanwhile wins, and writes back only that entry, the rest
+  of the file as it is. The token never leaves the plugin: not to a target, a log, or an
+  error. Not signed in, or a renewal refused, is "Needs sign-in on your side" in the picker
+  and "couldn't start on ADMIN's side" for the target, never a sign-in it can't complete.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins in each machine of theirs (the admin's container
   projects' too); the host's Claude folders are the admin's, never a person's own. The admin's changes reach people with no
@@ -65,4 +73,7 @@ names winning, Everyone's entries, a deleted item gone, and turning off; and `py
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
 once to restart, a new or unshared skill told once before a Vendetta prompt, and leave another's alone.
+`python3 tests/shared_mcp_oauth.py` has a stand-in OAuth MCP server with its own token endpoint and an
+expired admin sign-in: renewed, sent, written back in Claude's format, reused, a failed renewal told
+as couldn't start, and no token on the person's side or in a log.
 `tests/machines.py` checks a machine gets what is shared with it and keeps its own across recreate.

@@ -1289,3 +1289,58 @@ fn every_request_is_listed_behind_a_notice_even_without_a_card() {
         "{shown}"
     );
 }
+
+#[test]
+fn t_flips_top_level_and_space_opens_a_managers_team() {
+    let (mut screen, sender, _log) = screen();
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "dashboard".into(),
+                    page: "overview".into(),
+                },
+                Ok(Some(crate::plugin_page::tests::teams_page())),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    let shown = draw(&screen, 140, 30).replace('\u{a0}', " ");
+    assert!(shown.contains("Member A"), "{shown}");
+    assert!(shown.contains("t switch"), "{shown}");
+    // In All agents trees do not show, so Space offers none.
+    assert!(!shown.contains("Space team"), "{shown}");
+    press(&mut screen, KeyCode::Char('t'));
+    let shown = draw(&screen, 140, 30).replace('\u{a0}', " ");
+    assert!(!shown.contains("Member A"), "{shown}");
+    assert_eq!(
+        screen.view.as_ref().unwrap().filter.facets["level"],
+        ["top"]
+    );
+    // The manager's card is selected; Space opens its team, and again closes it.
+    assert_eq!(screen.focus().as_deref(), Some("agent:lead"));
+    assert!(shown.contains("Space team"), "{shown}");
+    press(&mut screen, KeyCode::Char(' '));
+    let shown = draw(&screen, 140, 30).replace('\u{a0}', " ");
+    assert!(
+        shown.contains("Member A") && shown.contains("▾ 3 members"),
+        "{shown}"
+    );
+    assert!(shown.contains("Space close team"), "{shown}");
+    press(&mut screen, KeyCode::Down);
+    assert_eq!(screen.focus().as_deref(), Some("team:lead:sub"));
+    press(&mut screen, KeyCode::Up);
+    press(&mut screen, KeyCode::Char(' '));
+    assert!(!draw(&screen, 140, 30).contains("Member A"));
+    // A card without a team says so.
+    screen.view.as_mut().unwrap().focus = Some("agent:solo".into());
+    press(&mut screen, KeyCode::Char(' '));
+    assert_eq!(
+        screen.status,
+        Some(("This card has no team to show.".into(), true))
+    );
+    // Back to all agents.
+    press(&mut screen, KeyCode::Char('t'));
+    assert!(draw(&screen, 140, 30).contains("Member A"));
+}

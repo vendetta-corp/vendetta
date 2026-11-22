@@ -147,6 +147,7 @@ project_color = ["c"]
 actions = ["a", "Menu", "Shift+F10"]
 interrupt = []
 filter = ["f"]
+switch = ["t"]
 ```
 
 ## Secrets

@@ -6,6 +6,7 @@
 pub mod bridge;
 pub mod deliver;
 pub mod inventory;
+pub mod oauth;
 pub mod scan;
 
 use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
@@ -116,9 +117,11 @@ impl Drop for Open {
 }
 
 pub struct Sharing {
-    /// Servers that would not start, each with the definition's hash then: a
-    /// changed definition, or a start, clears it.
-    failed: Arc<std::sync::Mutex<BTreeMap<String, String>>>,
+    /// Servers that would not start, each with the definition's hash then and
+    /// why: a changed definition, or a start, clears it.
+    failed: Arc<std::sync::Mutex<BTreeMap<String, (String, bridge::Outcome)>>>,
+    /// Claude's credentials file, for the admin's sign-ins to HTTP servers.
+    store: Arc<oauth::Store>,
     paths: Paths,
     reader: Reader,
     inventory: Arc<RwLock<Inventory>>,
@@ -131,9 +134,10 @@ pub struct Sharing {
 }
 
 impl Sharing {
-    pub fn new(settings: &Settings, home: &Path, state: &Path) -> Self {
+    pub fn new(settings: &Settings, home: &Path, state: &Path, credentials: &Path) -> Self {
         Self {
             failed: Arc::default(),
+            store: Arc::new(oauth::Store::new(credentials.to_path_buf())),
             paths: settings.paths(home),
             reader: Reader::default(),
             inventory: Arc::default(),
@@ -156,21 +160,26 @@ impl Sharing {
         let mut report = inventory.report();
         {
             let mut failed = self.failed.lock().unwrap();
-            failed.retain(|name, hash| {
+            failed.retain(|name, (hash, _)| {
                 inventory
                     .servers
                     .get(name)
                     .is_some_and(|server| &server.hash == hash)
             });
             for item in report["mcp"].as_array_mut().into_iter().flatten() {
+                let why = item["name"]
+                    .as_str()
+                    .and_then(|name| failed.get(name))
+                    .map(|(_, why)| *why);
                 if item["state"] == "ok"
-                    && item["name"]
-                        .as_str()
-                        .is_some_and(|name| failed.contains_key(name))
+                    && let Some(why) = why
                 {
                     item["state"] = json!("failed");
-                    item["reason"] =
-                        json!("Couldn't start on your side; the Claude proxy's log says why");
+                    item["reason"] = json!(match why {
+                        bridge::Outcome::SignIn =>
+                            "Needs sign-in on your side: sign in to it in your Claude (/mcp)",
+                        _ => "Couldn't start on your side; the Claude proxy's log says why",
+                    });
                 }
             }
         }
@@ -270,6 +279,7 @@ impl Sharing {
         std::fs::set_permissions(&cwd, std::fs::Permissions::from_mode(0o700))?;
         let inventory = self.inventory.clone();
         let failed = self.failed.clone();
+        let store = self.store.clone();
         let (server_name, id) = (name.to_owned(), spot.id.clone());
         let open = open.clone();
         let handler: Handler = Arc::new(move |stream| {
@@ -279,15 +289,15 @@ impl Sharing {
             let Some(server) = server.filter(|server| server.state == State::Ok) else {
                 return;
             };
-            let started = |ok: bool| {
+            let started = |outcome: bridge::Outcome| {
                 let mut failed = failed.lock().unwrap();
-                if ok {
+                if outcome == bridge::Outcome::Started {
                     failed.remove(&server.name);
                 } else {
-                    failed.insert(server.name.clone(), server.hash.clone());
+                    failed.insert(server.name.clone(), (server.hash.clone(), outcome));
                 }
             };
-            if let Err(error) = bridge::serve(stream, &server, &cwd, &started) {
+            if let Err(error) = bridge::serve(stream, &server, &cwd, &store, &started) {
                 crate::listen::quiet_error(&format!("{id} {server_name}"), &error);
             }
         });

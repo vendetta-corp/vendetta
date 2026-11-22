@@ -1,0 +1,12 @@
+{
+  "slug": "simple-advanced",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/simple-advanced.mp4",
+  "poster": "/media/simple-advanced.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 10.4,
+  "alt": "On iPhone, the chat list in Simple mode, then Settings where Advanced is switched on, then the same list with counts, history, and the full dock. Shown as a sequence of states.",
+  "frame": "phone"
+}

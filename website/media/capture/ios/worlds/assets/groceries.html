@@ -1,0 +1,45 @@
+<!doctype html><html><head><title>Groceries</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f2f2f7;--line:#d1d1d6;--accent:#0a84ff;--soft:#6e6e73}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e;--line:#38383a;--soft:#98989f}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:17px -apple-system,system-ui}
+h2{margin:0}.sub{color:var(--soft);margin:4px 0 0;font-size:15px}
+h3{font-size:13px;font-weight:600;color:var(--soft);text-transform:none;margin:20px 4px 6px}
+.card{background:var(--card);border-radius:14px;padding:0 14px}
+.item{display:flex;align-items:center;gap:12px;min-height:48px;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}.item input{width:22px;height:22px;accent-color:var(--accent);flex:none}
+.item.done span{color:var(--soft);text-decoration:line-through}.who{margin-left:auto;font-size:13px;color:var(--soft)}
+#status{min-height:20px;color:var(--soft);font-size:14px;margin:12px 4px}</style></head><body>
+<h2>Groceries</h2><p class="sub" id="count"></p>
+<div id="list"></div><p id="status"></p>
+<script>
+const sections = [
+  ["Fruit and vegetables", [["lemons", "Lemons, 6", "Ani"], ["potatoes", "Baby potatoes, 500 g", ""], ["thyme", "Fresh thyme", ""], ["tomatoes", "Tomatoes", ""]]],
+  ["Pantry", [["oil", "Olive oil", "Ani"], ["rice", "Rice", ""], ["coffee", "Coffee", "Peter"]]],
+  ["Fridge", [["chicken", "Whole chicken", ""], ["milk", "Oat milk", ""], ["eggs", "Eggs, 10", ""]]],
+];
+let done = {};
+function render() {
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  let total = 0, left = 0;
+  for (const [title, items] of sections) {
+    const head = document.createElement('h3'); head.textContent = title; list.append(head);
+    const card = document.createElement('div'); card.className = 'card';
+    for (const [id, text, who] of items) {
+      total += 1; if (!done[id]) left += 1;
+      const row = document.createElement('label'); row.className = 'item' + (done[id] ? ' done' : '');
+      const box = document.createElement('input'); box.type = 'checkbox'; box.checked = !!done[id];
+      box.onchange = async () => { done[id] = box.checked; render(); try { await vendetta.state.save({ done }); } catch (e) {} };
+      const label = document.createElement('span'); label.textContent = text;
+      row.append(box, label);
+      if (who) { const by = document.createElement('span'); by.className = 'who'; by.textContent = who; row.append(by); }
+      card.append(row);
+    }
+    list.append(card);
+  }
+  document.getElementById('count').textContent = left + ' of ' + total + ' left to buy';
+}
+render();
+if (window.vendetta) vendetta.state.load().then((saved) => { if (saved && saved.done) { done = saved.done; render(); } }, () => {});
+</script></body></html>

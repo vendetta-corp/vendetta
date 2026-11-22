@@ -1,0 +1,65 @@
+---
+import Base from "../layouts/Base.astro";
+import Media from "../components/Media.astro";
+import { hasMedia } from "../lib/media";
+import { TESTFLIGHT_URL } from "../lib/site";
+const shots = ["screen-iphone", "still-question-focus"].filter((slug) => hasMedia(slug, Astro.url.pathname));
+---
+<Base
+  bare
+  noindex
+  title="You've been invited to Vendetta"
+  description="Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in."
+>
+  <section class="page-head">
+    <div class="col note">
+      <h1 class="rise">You've been invited to Vendetta</h1>
+      <div class="big rise" style="--i:1">
+        <p>Someone you know runs Vendetta and has added you. Open their link, enter the code they sent, and you're in.</p>
+        <p>Their computer is private. If they sent you a Tailscale invitation, install the Tailscale app and accept it first, so your phone can reach it.</p>
+        <p>You'll see your chats, grouped by project. Type, or hold the mic and talk, and an agent on their computer does the work. Anything they have shared with you is there too.</p>
+        <p>You don't install anything on a computer. The link opens in your browser, and there is an iPhone app on TestFlight{TESTFLIGHT_URL ? <Fragment>: <a class="link" href={TESTFLIGHT_URL}>get the app</a>.</Fragment> : "."}</p>
+        <p>If the code doesn't work, ask for a new one. Each code works once, within ten minutes.</p>
+      </div>
+      {shots.length > 0 && <div class="shots">{shots.map((slug) => <Media slug={slug} />)}</div>}
+    </div>
+  </section>
+</Base>
+
+<style>
+  .big p {
+    margin-top: 24px;
+    font-size: var(--s-lead);
+    line-height: 1.5;
+    color: var(--color-ink-2);
+  }
+  .big p:first-child {
+    margin-top: 32px;
+    color: var(--color-ink);
+  }
+  /* The screenshots run wider than the text, so their own text stays readable. */
+  .shots {
+    display: flex;
+    gap: var(--s-gap);
+    align-items: flex-start;
+    margin-top: 56px;
+    --wide: min(880px, 100vw - 2 * var(--s-gutter));
+    width: var(--wide);
+    margin-inline: calc((100% - var(--wide)) / 2);
+  }
+  .shots :global(.media) {
+    flex: 1;
+  }
+  .shots :global(.media-phone) {
+    flex: 0 1 240px;
+  }
+  @media (max-width: 760px) {
+    .shots {
+      flex-direction: column;
+      align-items: stretch;
+    }
+    .shots :global(.media-phone) {
+      flex: none;
+    }
+  }
+</style>

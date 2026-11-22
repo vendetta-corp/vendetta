@@ -1,0 +1,348 @@
+{
+ "server": "wss://workstation.example.ts.net/v1",
+ "project_files": [],
+ "tasks": [],
+ "schedules": [],
+ "groups": [
+  {
+   "id": "g-hub",
+   "name": "home"
+  },
+  {
+   "id": "g-nw",
+   "name": "northwind"
+  }
+ ],
+ "topics": [
+  {
+   "id": "t-master",
+   "title": "Master",
+   "state": "idle",
+   "group": "g-hub",
+   "master": true,
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-chief",
+   "title": "Chief of staff",
+   "state": "idle",
+   "group": "g-nw"
+  },
+  {
+   "id": "t-eng",
+   "title": "Engineering lead",
+   "state": "running",
+   "group": "g-nw",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-growth",
+   "title": "Growth lead",
+   "state": "idle",
+   "group": "g-nw"
+  },
+  {
+   "id": "t-support",
+   "title": "Support lead",
+   "state": "idle",
+   "group": "g-nw",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-sync",
+   "title": "Calendar sync bug",
+   "state": "running",
+   "group": "g-nw",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-approval",
+   "title": "Booking API release",
+   "state": "approval",
+   "group": "g-nw",
+   "reload_pending": false
+  },
+  {
+   "id": "t-pricing",
+   "title": "Pricing page test",
+   "state": "idle",
+   "group": "g-nw",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-inbox",
+   "title": "Inbox triage",
+   "state": "idle",
+   "group": "g-nw",
+   "read": "9000000000000000000"
+  }
+ ],
+ "teams": {
+  "t-chief": [
+   "t-eng",
+   "t-growth",
+   "t-support"
+  ],
+  "t-eng": [
+   "t-sync",
+   "t-approval"
+  ],
+  "t-growth": [
+   "t-pricing"
+  ],
+  "t-support": [
+   "t-inbox"
+  ]
+ },
+ "muted": [
+  "t-eng",
+  "t-growth",
+  "t-support",
+  "t-sync",
+  "t-approval",
+  "t-pricing",
+  "t-inbox"
+ ],
+ "kept": [],
+ "queues": {},
+ "tools": {
+  "t-eng": [
+   {
+    "name": "Bash",
+    "detail": "vendetta agent list"
+   }
+  ],
+  "t-sync": [
+   {
+    "name": "Bash",
+    "detail": "pytest tests/sync -k recurring"
+   }
+  ]
+ },
+ "sessions": [
+  {
+   "name": "northwind",
+   "cwd": "/home/ilya/projects/northwind"
+  }
+ ],
+ "pins": {
+  "t-growth": [
+   {
+    "page": "2026-11-16-pricing-options",
+    "title": "Pricing options",
+    "blob": "page-pricing"
+   }
+  ]
+ },
+ "pages": {
+  "page-pricing": {
+   "page": "2026-11-16-pricing-options",
+   "title": "Pricing options",
+   "blob": "page-pricing"
+  }
+ },
+ "blobs": {
+  "page-pricing": {
+   "file": "assets/pricing.html",
+   "mime": "text/html"
+  }
+ },
+ "approvals": [
+  {
+   "key": "deploy",
+   "n": 94,
+   "min": 3,
+   "approval": {
+    "tool": "Bash",
+    "title": "Push the release and its tag",
+    "code": "git push origin main &&\ngit tag -a v4.2.0 -m 'Release 4.2.0' &&\ngit push origin v4.2.0",
+    "reason": "Pushing to a remote needs approval."
+   }
+  }
+ ],
+ "messages": [
+  {
+   "n": 1,
+   "topic": "t-master",
+   "from": "agent",
+   "min": 1,
+   "text": "Good morning. The Monday report is in, and one release waits for your approval."
+  },
+  {
+   "n": 2,
+   "topic": "t-chief",
+   "from": "owner",
+   "min": -6,
+   "text": "Collect last week's work from each lead and report.",
+   "origin": {
+    "kind": "schedule",
+    "name": "monday"
+   }
+  },
+  {
+   "n": 3,
+   "topic": "t-chief",
+   "from": "agent",
+   "min": -2,
+   "text": "**Week 46**\n\n**Engineering.** Booking API 4.2 is ready and waits for your approval to push. The recurring-event sync bug is reproduced; a fix is in review.\n\n**Growth.** Three pricing options compared on October's 412 trials. The growth lead needs your pick before the test starts.\n\n**Support.** 38 conversations, median first reply 2 h 10 min. Six were about calendar sync; they're linked to the bug.\n\nTwo things need you: the release approval and the pricing choice."
+  },
+  {
+   "n": 4,
+   "topic": "t-growth",
+   "from": "owner",
+   "min": -50,
+   "text": "Compare the three pricing options on October's trials and tell me which to test.",
+   "origin": {
+    "kind": "agent",
+    "name": "Chief of staff",
+    "topic": "t-chief"
+   }
+  },
+  {
+   "n": 5,
+   "topic": "t-growth",
+   "from": "agent",
+   "min": -44,
+   "text": "Per booking converts best but earns least per account. The flat team plan is the best balance. The comparison is on the page; pick one there and I'll start the test.",
+   "blobs": [
+    {
+     "id": "page-pricing",
+     "mime": "text/html",
+     "size": 2600,
+     "file_name": "2026-11-16-pricing-options.html"
+    }
+   ]
+  },
+  {
+   "n": 6,
+   "topic": "t-eng",
+   "from": "owner",
+   "min": -50,
+   "text": "Report last week's engineering work and what's blocked.",
+   "origin": {
+    "kind": "agent",
+    "name": "Chief of staff",
+    "topic": "t-chief"
+   }
+  },
+  {
+   "n": 7,
+   "topic": "t-eng",
+   "from": "agent",
+   "min": -3,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "Asking both members for their state.\n\n⏺ Bash(vendetta agent list)"
+   ]
+  },
+  {
+   "n": 8,
+   "topic": "t-support",
+   "from": "owner",
+   "min": -50,
+   "text": "Report last week's support numbers.",
+   "origin": {
+    "kind": "agent",
+    "name": "Chief of staff",
+    "topic": "t-chief"
+   }
+  },
+  {
+   "n": 9,
+   "topic": "t-support",
+   "from": "agent",
+   "min": -46,
+   "text": "38 conversations, median first reply 2 h 10 min. Six about calendar sync."
+  },
+  {
+   "n": 10,
+   "topic": "t-sync",
+   "from": "owner",
+   "min": -90,
+   "text": "Recurring events drift by an hour after the clock change. Reproduce it and fix it.",
+   "origin": {
+    "kind": "agent",
+    "name": "Engineering lead",
+    "topic": "t-eng"
+   }
+  },
+  {
+   "n": 11,
+   "topic": "t-sync",
+   "from": "agent",
+   "min": -4,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "Reproduced: the recurrence rule is expanded in UTC. Running the sync tests with the fix.\n\n⏺ Bash(pytest tests/sync -k recurring)"
+   ]
+  },
+  {
+   "n": 12,
+   "topic": "t-approval",
+   "from": "owner",
+   "min": 1,
+   "text": "Cut the 4.2 release once the tests pass.",
+   "origin": {
+    "kind": "agent",
+    "name": "Engineering lead",
+    "topic": "t-eng"
+   }
+  },
+  {
+   "n": 13,
+   "topic": "t-approval",
+   "from": "agent",
+   "min": 2.5,
+   "text": "",
+   "format": "progress",
+   "responses": [
+    "All 312 tests pass. Tagging and pushing 4.2.0."
+   ]
+  },
+  {
+   "n": 14,
+   "topic": "t-pricing",
+   "from": "agent",
+   "min": -40,
+   "text": "Ready to start once a pricing option is picked."
+  },
+  {
+   "n": 15,
+   "topic": "t-inbox",
+   "from": "owner",
+   "min": -200,
+   "text": "New support email: calendar sync is off by an hour.",
+   "origin": {
+    "kind": "schedule",
+    "name": "support-inbox"
+   }
+  },
+  {
+   "n": 16,
+   "topic": "t-inbox",
+   "from": "agent",
+   "min": -198,
+   "text": "Tagged as calendar sync and linked to the open bug. Replied with the workaround."
+  }
+ ],
+ "rename": [
+  [
+   "Search the homelab gateway's tools",
+   "Search the repository's issues"
+  ],
+  [
+   "gateway:search",
+   "github:search"
+  ],
+  [
+   "desk.tail1234.ts.net",
+   "workstation.example.ts.net"
+  ],
+  [
+   "\"mock-device\"",
+   "\"Ilya’s iPhone\""
+  ]
+ ]
+}

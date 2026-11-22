@@ -358,6 +358,9 @@ impl Router {
                 } else {
                     match agent.state {
                         AgentState::Running => StatusKind::Running,
+                        AgentState::Idle | AgentState::Input if agent.team_working => {
+                            StatusKind::TeamWorking
+                        }
                         AgentState::Idle | AgentState::Input => StatusKind::Ready,
                         _ => StatusKind::Unknown,
                     }

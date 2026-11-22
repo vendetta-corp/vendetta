@@ -1,0 +1,11 @@
+---
+// One field. Posts to the Pages Function at /api/waitlist; works as a plain form without JS.
+interface Props { id?: string }
+const { id = "waitlist" } = Astro.props;
+---
+<form class="waitlist" method="post" action="/api/waitlist" data-waitlist>
+  <label class="sr" for={`${id}-email`}>Email address</label>
+  <input class="field" id={`${id}-email`} type="email" name="email" placeholder="you@example.com" autocomplete="email" required />
+  <button class="btn" type="submit">Tell me when it opens</button>
+  <p class="waitlist-note" role="status" data-default="One email, when it opens.">One email, when it opens.</p>
+</form>

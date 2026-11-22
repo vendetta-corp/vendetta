@@ -548,6 +548,7 @@ impl Chat {
             | "notes_result"
             | "jobs_result"
             | "media_result"
+            | "transcribe_result"
             | "push_registered"
             | "web_push_registered"
             | "web_push_unregistered" => pass,

@@ -1,0 +1,12 @@
+{
+  "slug": "listen-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/listen-web.mp4",
+  "poster": "/media/listen-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 12,
+  "alt": "Listen is tapped on the chief of staff's weekly report and a player bar appears, reading the reply aloud with pause, skip, and speed controls",
+  "frame": "phone"
+}

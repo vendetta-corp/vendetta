@@ -686,16 +686,18 @@ function Switcher({ onClose }: { onClose: () => void }) {
   const shown = useMemo(() => {
     const q = query.trim();
     const scored: Choice[] = [];
-    all.forEach((c, i) => {
-      if (!q) return scored.push({ ...c, score: -i });
+    all.forEach((c) => {
+      // With nothing typed, the most recently active chat first.
+      if (!q) return scored.push({ ...c, score: chat.activity(state, c.topic) });
       const byName = fuzzy(q, c.title);
       const byProject = c.project ? fuzzy(q, `${c.project} ${c.title}`) : undefined;
       const score = Math.max(byName ?? -Infinity, byProject === undefined ? -Infinity : byProject - 200);
       // Exited agents rank below live ones that match as well.
       if (score > -Infinity) scored.push({ ...c, score: score - (c.topic.state === "exited" ? 300 : 0) });
     });
-    return scored.sort((a, b) => b.score - a.score).slice(0, 60);
-  }, [all, query]);
+    // Equal matches go most recently active first.
+    return scored.sort((a, b) => b.score - a.score || chat.activity(state, b.topic) - chat.activity(state, a.topic)).slice(0, 60);
+  }, [all, query, state]);
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });

@@ -1,0 +1,10 @@
+{
+  "slug": "live-activity",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/live-activity-dark.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The app's Live Activity views in its built-in test gallery, not a real lock screen: the lock screen card, the expanded Dynamic Island, and the compact forms, showing one agent that needs you and Claude's usage",
+  "frame": "phone"
+}

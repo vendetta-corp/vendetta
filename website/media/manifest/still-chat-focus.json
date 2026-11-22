@@ -1,0 +1,12 @@
+{
+  "slug": "still-chat-focus",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/still-chat-focus-dark.png",
+  "srcLight": "/media/still-chat-focus-light.png",
+  "width": 1838,
+  "height": 1280,
+  "alt": "A conversation with an agent that reviewed four pull requests and answered with a table of verdicts",
+  "frame": "browser",
+  "phone": "still-chat-web"
+}

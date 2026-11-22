@@ -1,0 +1,12 @@
+{
+  "slug": "forges-issues",
+  "kind": "still",
+  "surface": "web",
+  "src": "/media/forges-issues-dark.png",
+  "srcLight": "/media/forges-issues-light.png",
+  "width": 1838,
+  "height": 1400,
+  "alt": "The Issues page: open issues and pull requests from several repositories, each with its project, kind, and age, under filters for project, kind, state, and role",
+  "frame": "browser",
+  "phone": "forges-issues-web"
+}

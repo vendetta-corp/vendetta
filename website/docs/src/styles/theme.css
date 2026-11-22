@@ -1,0 +1,657 @@
+/*
+ * The docs shell in the product's look. Colours, fonts, and radii come from
+ * shared/product-tokens.css; this file only points Starlight at them and lays out the
+ * nav bar, sidebar, "On this page", search, and page foot as plan/design.md describes.
+ * The theme follows the system, as the tokens do; there is no theme picker.
+ */
+@import "../../../shared/product-tokens.css";
+
+:root,
+:root[data-theme="light"] {
+  --sl-font: var(--font-body);
+  --sl-font-mono: var(--font-mono);
+
+  --sl-color-white: var(--color-ink);
+  --sl-color-gray-1: var(--color-ink);
+  --sl-color-gray-2: var(--color-ink-2);
+  --sl-color-gray-3: var(--color-muted);
+  --sl-color-gray-4: var(--color-rule-2);
+  --sl-color-gray-5: var(--color-rule);
+  --sl-color-gray-6: var(--color-paper-2);
+  --sl-color-gray-7: var(--color-paper-2);
+  --sl-color-black: var(--color-paper);
+
+  --sl-color-accent-low: var(--color-paper-3);
+  --sl-color-accent: var(--color-ink);
+  --sl-color-accent-high: var(--color-ink);
+
+  --sl-color-text: var(--color-ink-2);
+  --sl-color-text-accent: var(--color-ink);
+  --sl-color-text-invert: var(--color-paper);
+  --sl-color-bg: var(--color-paper);
+  --sl-color-bg-nav: var(--color-paper);
+  --sl-color-bg-sidebar: var(--color-paper);
+  --sl-color-bg-inline-code: var(--color-paper-2);
+  --sl-color-bg-accent: var(--color-ink);
+  --sl-color-hairline-light: var(--color-rule);
+  --sl-color-hairline: var(--color-rule);
+  --sl-color-hairline-shade: var(--color-rule);
+  --sl-color-backdrop-overlay: var(--color-scrim);
+
+  --sl-shadow-sm: none;
+  --sl-shadow-md: none;
+  --sl-shadow-lg: var(--shadow-card);
+
+  --sl-text-body: 1rem;
+  --sl-text-code: 0.875rem;
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.5rem;
+  --sl-text-h3: 1.125rem;
+  --sl-text-h4: 1rem;
+  --sl-text-h5: 1rem;
+  --sl-line-height: 1.6;
+  --sl-line-height-headings: 1.25;
+
+  --sl-nav-height: 56px;
+  --sl-nav-pad-x: 16px;
+  --sl-nav-pad-y: 0px;
+  --sl-sidebar-width: 264px;
+  --sl-sidebar-pad-x: 16px;
+  --sl-content-width: 720px;
+  --sl-content-pad-x: 16px;
+  --sl-menu-button-size: 34px;
+  --sl-mobile-toc-height: 44px;
+}
+
+@media (min-width: 50rem) {
+  :root,
+  :root[data-theme="light"] {
+    --sl-nav-pad-x: 24px;
+    --sl-content-pad-x: 48px;
+    --sl-mobile-toc-height: 44px;
+  }
+}
+
+body {
+  font-feature-settings: "tnum";
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-selected);
+}
+
+/* ── Nav bar ───────────────────────────────────────────────────────────────── */
+
+.page > .header {
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-paper);
+}
+
+.vt-nav {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 100%;
+  font-size: 15px;
+}
+.vt-logo {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.vt-logo img {
+  display: block;
+  height: 24px;
+  width: auto;
+}
+.vt-docs {
+  color: var(--color-ink);
+  text-decoration: none;
+  font-weight: 500;
+}
+.vt-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.vt-version {
+  color: var(--color-muted);
+  font: 400 12px/1 var(--font-mono);
+}
+.vt-search {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+.vt-github {
+  display: none;
+  color: var(--color-ink-2);
+  text-decoration: none;
+}
+.vt-github:hover {
+  color: var(--color-ink);
+}
+.vt-install {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-weight: 500;
+  text-decoration: none;
+  transition: background-color 150ms ease-out;
+}
+.vt-install:hover {
+  background: color-mix(in oklab, var(--color-ink) 90%, var(--color-paper));
+}
+
+site-search button[data-open-modal] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-muted);
+  font-size: 14px;
+  cursor: pointer;
+  transition: border-color 150ms ease-out, color 150ms ease-out;
+}
+site-search button[data-open-modal]:hover {
+  border-color: var(--color-muted);
+  color: var(--color-ink);
+}
+site-search button[data-open-modal] > kbd {
+  display: none !important;
+}
+site-search button[data-open-modal] svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (min-width: 50rem) {
+  .vt-nav {
+    gap: 24px;
+  }
+  .vt-search {
+    justify-content: center;
+  }
+  .vt-search site-search {
+    display: block;
+    width: min(420px, 100%);
+  }
+  .vt-github {
+    display: block;
+  }
+  site-search button[data-open-modal] {
+    justify-content: space-between;
+    width: 100%;
+    max-width: none;
+    padding: 0 6px 0 12px;
+  }
+  site-search button[data-open-modal] svg {
+    display: none;
+  }
+  site-search button[data-open-modal]::after {
+    content: "/";
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    border: 1px solid var(--color-rule-2);
+    border-radius: var(--radius-tag);
+    background: var(--color-paper-3);
+    color: var(--color-ink-2);
+    font: 400 13px/1 var(--font-mono);
+  }
+}
+
+/* The phone's menu button: a flat control, not a floating circle. */
+.sl-menu-button {
+  border: 1px solid var(--color-rule-2) !important;
+  border-radius: var(--radius-control) !important;
+  background: none !important;
+  color: var(--color-ink) !important;
+  box-shadow: none !important;
+  padding: 8px !important;
+}
+.sl-menu-button:has(~ :popover-open) {
+  background: var(--color-paper-2) !important;
+}
+
+/* ── Sidebar ───────────────────────────────────────────────────────────────── */
+
+.sidebar-pane {
+  border-inline-end-color: var(--color-rule);
+}
+.sidebar-content {
+  padding: 24px var(--sl-sidebar-pad-x) 0;
+  gap: 0;
+  font-size: 15px;
+}
+.sidebar-content ul {
+  --sl-sidebar-item-padding-inline: 0px;
+}
+.sidebar-content ul ul li {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.sidebar-content .top-level > li + li {
+  margin-top: 24px;
+  border: 0;
+  padding: 0;
+}
+.sidebar-content summary {
+  padding: 0 8px;
+  margin-bottom: 4px;
+  min-height: 24px;
+  cursor: default;
+}
+.sidebar-content summary .caret {
+  display: none;
+}
+.sidebar-content summary .large,
+.sidebar-content .group-label {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+.sidebar-content a,
+.sidebar-content a.large {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-control);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: var(--color-ink-2);
+  text-decoration: none;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+.sidebar-content a:hover {
+  background: var(--color-hover);
+  color: var(--color-ink);
+}
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-weight: 400;
+}
+.sidebar-content a:focus-visible,
+.sidebar-content summary:focus-visible {
+  outline-offset: -2px;
+}
+
+.vt-menu-foot {
+  display: flex;
+  gap: 24px;
+  margin-top: 24px;
+  border-top: 1px solid var(--color-rule);
+  padding: 16px 8px 24px;
+  font-size: 14px;
+}
+.vt-menu-foot a {
+  min-height: 0;
+  padding: 0;
+  color: var(--color-muted);
+}
+.vt-menu-foot a:hover {
+  background: none;
+}
+@media (min-width: 50rem) {
+  .vt-menu-foot {
+    display: none;
+  }
+  .sidebar-content::after {
+    padding-bottom: 32px;
+  }
+}
+
+/* ── Page column ───────────────────────────────────────────────────────────── */
+
+.content-panel {
+  padding: 24px var(--sl-content-pad-x);
+}
+.content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 24px;
+}
+.content-panel:first-child {
+  padding-top: 40px;
+  padding-bottom: 0;
+}
+main {
+  padding-bottom: 80px;
+}
+
+.vt-crumb {
+  display: flex;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.vt-crumb + h1 {
+  margin-top: 12px;
+}
+.content-panel h1 {
+  font-size: 2rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  color: var(--color-ink);
+  text-wrap: balance;
+}
+.vt-lead {
+  margin-top: 12px;
+  max-width: 40em;
+  font-size: 1.125rem;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+  text-wrap: pretty;
+}
+
+/* ── On this page ──────────────────────────────────────────────────────────── */
+
+/* Sidebar 264, content up to 720, "On this page" 200, which goes under 1100px.
+   Starlight shows the column from 1152px at the sidebar's width; these rules are its
+   two-column layout again with both numbers changed. */
+.right-sidebar {
+  border-inline-start: 0;
+}
+.right-sidebar-panel {
+  padding: 44px 16px 24px;
+}
+@media (min-width: 1100px) {
+  :root,
+  :root[data-theme="light"] {
+    --sl-mobile-toc-height: 0px;
+    --vt-toc-width: 200px;
+    /* What is left of the row once the content column and "On this page" have their widths. */
+    --vt-row-spare: calc(100% - var(--sl-content-width) - 2 * var(--sl-content-pad-x) - var(--vt-toc-width));
+  }
+  .lg\:sl-flex {
+    display: flex;
+  }
+  .lg\:sl-hidden {
+    display: none;
+  }
+  .lg\:sl-block {
+    display: block;
+  }
+  .right-sidebar-container {
+    order: 2;
+    position: relative;
+    margin-inline-start: auto;
+    width: max(var(--vt-toc-width), calc(var(--vt-toc-width) + var(--vt-row-spare) / 2));
+  }
+  .right-sidebar {
+    position: fixed;
+    top: 0;
+    padding-top: var(--sl-nav-height);
+    width: 100%;
+    height: 100vh;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  .main-pane {
+    width: 100%;
+  }
+  [data-has-sidebar][data-has-toc] .main-pane {
+    --sl-content-margin-inline: auto 0;
+    order: 1;
+    width: min(calc(100% - var(--vt-toc-width)), calc(100% - var(--vt-toc-width) - var(--vt-row-spare) / 2));
+  }
+  .content-panel > .sl-container {
+    margin-inline: var(--sl-content-margin-inline, auto);
+  }
+  .right-sidebar-panel > .sl-container {
+    width: calc(var(--vt-toc-width) - 32px);
+    max-width: none;
+  }
+}
+.right-sidebar-panel h2 {
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--color-ink-2);
+}
+starlight-toc a {
+  padding-block: 4px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--color-muted);
+  transition: color 150ms ease-out;
+}
+starlight-toc a:hover,
+starlight-toc a[aria-current="true"] {
+  color: var(--color-ink);
+}
+
+/* The bar that stands in for "On this page" below 1100px. */
+mobile-starlight-toc nav {
+  border-top: 0;
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-paper);
+}
+mobile-starlight-toc summary {
+  height: var(--sl-mobile-toc-height);
+  font-size: 14px;
+}
+mobile-starlight-toc .toggle {
+  border: 1px solid var(--color-rule-2);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink-2);
+  font-size: 14px;
+}
+mobile-starlight-toc .display-current {
+  color: var(--color-muted);
+}
+mobile-starlight-toc .dropdown {
+  border: 0;
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-card);
+}
+mobile-starlight-toc .dropdown a {
+  border-top: 0;
+  color: var(--color-ink-2);
+  font-size: 15px;
+}
+mobile-starlight-toc .dropdown a[aria-current="true"] {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+}
+mobile-starlight-toc .dropdown a[aria-current="true"]::after {
+  display: none;
+}
+
+/* ── Page foot ─────────────────────────────────────────────────────────────── */
+
+.vt-foot {
+  margin-top: 64px;
+}
+.pagination-links {
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.pagination-links a {
+  display: block;
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+  box-shadow: none;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-decoration: none;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
+}
+.pagination-links a:hover {
+  border-color: var(--color-rule-2);
+  background: var(--color-hover);
+}
+.pagination-links a[rel="next"] {
+  grid-column: 2;
+  text-align: end;
+}
+.pagination-links a svg {
+  display: none;
+}
+.pagination-links .link-title {
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--color-ink);
+}
+.vt-foot-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 0;
+  margin-top: 24px;
+  font-size: 14px;
+  color: var(--color-muted);
+}
+.vt-foot-meta > * + *::before {
+  content: "·";
+  margin: 0 10px;
+  color: var(--color-muted);
+}
+.vt-foot-meta a {
+  color: var(--color-muted);
+  text-decoration: none;
+}
+.vt-foot-meta a:hover {
+  color: var(--color-ink);
+}
+.vt-foot-meta time {
+  font: 400 12px/21px var(--font-mono);
+}
+@media (max-width: 30rem) {
+  .pagination-links {
+    grid-template-columns: 1fr;
+  }
+  .pagination-links a[rel="next"] {
+    grid-column: 1;
+  }
+}
+
+/* ── Search panel ──────────────────────────────────────────────────────────── */
+
+site-search dialog {
+  border: 1px solid var(--color-rule-2);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-card);
+}
+site-search dialog::backdrop {
+  background: var(--color-scrim);
+  backdrop-filter: none;
+}
+@media (min-width: 50rem) {
+  site-search dialog {
+    width: 640px;
+    max-width: calc(100vw - 48px);
+    border-radius: var(--radius-card);
+  }
+}
+#starlight__search {
+  --pagefind-ui-primary: var(--color-ink);
+  --pagefind-ui-text: var(--color-ink-2);
+  --pagefind-ui-background: var(--color-paper);
+  --pagefind-ui-border: var(--color-rule);
+  --pagefind-ui-border-width: 1px;
+  --pagefind-ui-border-radius: 6px;
+  --pagefind-ui-font: var(--font-body);
+  --sl-search-result-pad-inline-start: 12px;
+  --sl-search-result-nested-pad-block: 6px;
+}
+/* Results are text: no page icon, no tree drawing. */
+#starlight__search .pagefind-ui__result-inner > .pagefind-ui__result-title::before,
+#starlight__search .pagefind-ui__result-nested::before {
+  display: none;
+}
+#starlight__search .pagefind-ui__search-input {
+  height: 44px;
+  border-color: var(--color-rule-2);
+  border-radius: var(--radius-control);
+  background-color: var(--color-paper);
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--color-ink);
+}
+#starlight__search .pagefind-ui__search-input:focus {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-color: var(--color-rule-2);
+}
+#starlight__search .pagefind-ui__search-clear {
+  height: 40px;
+  background: none;
+  color: var(--color-muted);
+  font-size: 14px;
+}
+#starlight__search .pagefind-ui__message {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--color-muted);
+}
+#starlight__search .pagefind-ui__result {
+  border: 0;
+  border-top: 1px solid var(--color-rule);
+  padding: 8px 0;
+}
+#starlight__search .pagefind-ui__result-title,
+#starlight__search .pagefind-ui__result-nested {
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+}
+#starlight__search .pagefind-ui__result-link {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+#starlight__search .pagefind-ui__result-nested .pagefind-ui__result-link {
+  font-weight: 400;
+}
+#starlight__search .pagefind-ui__result-title:has(a:hover, a:focus-visible),
+#starlight__search .pagefind-ui__result-nested:has(a:hover, a:focus-visible) {
+  outline: 0;
+  background: var(--color-paper-2);
+}
+#starlight__search .pagefind-ui__result-excerpt {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-muted);
+}
+#starlight__search mark {
+  background: none;
+  color: var(--color-ink);
+  font-weight: 500;
+}
+#starlight__search .pagefind-ui__button {
+  border-color: var(--color-rule-2);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--color-ink);
+  font-weight: 500;
+}
+site-search button[data-close-modal] {
+  color: var(--color-ink-2);
+}

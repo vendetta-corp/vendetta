@@ -31,16 +31,19 @@ public enum ProjectStatus: String, Equatable, Sendable {
 }
 
 extension Tree {
-    /// Home with every project of this person's that has no agents yet: their
-    /// own container projects, with how each machine is, and projects shared
-    /// with them. They follow the projects with agents, which keep their place.
+    /// Home with every project of this person's that has no agents: their own
+    /// container projects, with how each machine is, projects shared with them,
+    /// and every other project the app knows whose chats are all gone. They
+    /// follow the projects with agents, which keep their place.
+    /// `chatGroups` are the groups any chat is in, the Master's included: those
+    /// are no project whose chats are all gone.
     /// `received` names the groups of shares this person still receives: a
     /// share that ended leaves its group behind. `masterProject`, the
     /// project the Master runs in, is not added: the Master's own row stands
     /// for it.
     public func withProjects(
         _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
-        filter: String = "", masterProject: String? = nil
+        filter: String = "", masterProject: String? = nil, chatGroups: Set<String> = []
     ) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces)
         var shown = Set(sections.map(\.title))
@@ -58,6 +61,11 @@ extension Tree {
         for project in containers where project.name != masterProject {
             let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
             add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
+        }
+        // A project of one's own whose chats are all gone, as auto-delete leaves
+        // it: still there to open, see its history, and start in.
+        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy == nil && group.name != masterProject && !chatGroups.contains(group.id) {
+            add(TreeSection(id: group.id, title: group.name, rows: []))
         }
         // One with agents keeps its machine's label too: its group's state, live,
         // else the container projects' list.

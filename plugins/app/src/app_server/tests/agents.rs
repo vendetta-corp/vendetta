@@ -760,3 +760,37 @@ fn delete_names_a_chats_or_history_entrys_conversation_and_refusals_are_errors()
     );
     assert!(calls.iter().all(|(method, _)| method == "delete_agent"));
 }
+
+/// New Agent offers the open sessions first, then the projects whose folder
+/// the worker knows without one, such as a project whose last agent was
+/// deleted and whose session closed: once each by name.
+#[test]
+fn projects_offer_known_folders_after_the_open_sessions() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    fake_control(socket_path.clone(), |method, _| match method {
+        "list_tmux_sessions" => Some(Ok(json!({
+            "sessions": [{"tmux_session_name": "vendetta", "cwd": "/p/vendetta"}],
+            "projects": [
+                {"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"},
+                {"name": "vendetta", "cwd": "/p/vendetta/old"}
+            ]
+        }))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"p","action":"projects"}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(
+        reply["value"]["sessions"],
+        json!([
+            {"name": "vendetta", "cwd": "/p/vendetta"},
+            {"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"}
+        ]),
+        "{reply}"
+    );
+}

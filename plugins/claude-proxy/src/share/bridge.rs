@@ -1,8 +1,10 @@
 //! One connection from a target's `vendetta mcp-bridge`, served as the admin:
 //! a stdio server started for it with the admin's command and environment,
-//! or an HTTP server reached with the admin's headers. Lines are JSON-RPC
-//! messages; the definition never crosses the socket.
+//! or an HTTP server reached with the admin's headers and the admin's own
+//! sign-in to it (`oauth`). Lines are JSON-RPC messages; the definition and
+//! the sign-in never cross the socket.
 use super::inventory::{Server, Transport, environment};
+use super::oauth::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -21,16 +23,27 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 /// How long a stopped server has before SIGKILL.
 const GRACE: Duration = Duration::from_secs(5);
 
-/// `started` hears whether a stdio server started, for the admin's picker.
+/// How a connection to a server went, for the admin's picker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Started,
+    /// It would not start; the cause is in this plugin's log.
+    Failed,
+    /// It asks for a sign-in the admin hasn't, or that could not be renewed.
+    SignIn,
+}
+
+/// `started` hears how the server started, for the admin's picker.
 pub fn serve(
     stream: UnixStream,
     server: &Server,
     cwd: &Path,
-    started: &dyn Fn(bool),
+    store: &Arc<Store>,
+    started: &dyn Fn(Outcome),
 ) -> Result<()> {
     match server.transport {
         Transport::Stdio => stdio(stream, server, cwd, started),
-        Transport::Http => http(stream, server),
+        Transport::Http => http(stream, server, store, started),
         Transport::Sse => bail!("{}: SSE servers are not shared", server.name),
     }
 }
@@ -51,7 +64,18 @@ fn signal_group(pid: u32, signal: i32) {
     }
 }
 
-fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(bool)) -> Result<()> {
+/// Tells the target only that the server would not start: its bridge answers
+/// calls with "NAME couldn't start on ADMIN's side".
+fn start_failed(stream: &UnixStream, name: &str) {
+    let mut line = json!({"jsonrpc": "2.0", "method": vendetta_protocol::MCP_START_FAILED,
+        "params": {"server": name}})
+    .to_string();
+    line.push('\n');
+    let mut stream = stream;
+    let _ = stream.write_all(line.as_bytes());
+}
+
+fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(Outcome)) -> Result<()> {
     let definition = &server.definition;
     let program = definition["command"]
         .as_str()
@@ -84,17 +108,12 @@ fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(bool)
         Err(error) => {
             // The target hears only that it would not start; the cause stays
             // in this log.
-            started(false);
-            let mut line = json!({"jsonrpc": "2.0", "method": vendetta_protocol::MCP_START_FAILED,
-                "params": {"server": server.name}})
-            .to_string();
-            line.push('\n');
-            let mut stream = &stream;
-            let _ = stream.write_all(line.as_bytes());
+            started(Outcome::Failed);
+            start_failed(&stream, &server.name);
             return Err(error).with_context(|| format!("{}: start the server", server.name));
         }
     };
-    started(true);
+    started(Outcome::Started);
     let pid = child.id();
     let mut stdin = child.stdin.take().context("The server's stdin")?;
     let mut stdout = child.stdout.take().context("The server's stdout")?;
@@ -214,9 +233,19 @@ fn headers_within(definition: &Value, limit: Duration) -> Result<Vec<(String, St
 }
 
 struct Session {
+    name: String,
+    url: String,
     address: Address,
     upstream: Upstream,
     headers: Vec<(String, String)>,
+    store: Arc<Store>,
+    /// The key of the admin's sign-in to the server, when its headers carry
+    /// no `Authorization` of their own.
+    oauth: Option<String>,
+    /// The admin's access token sent now: never logged or sent back.
+    bearer: Mutex<Option<String>>,
+    /// Set once the sign-in failed: the connection ends with it.
+    signed_out: std::sync::atomic::AtomicBool,
     id: Mutex<Option<String>>,
     version: Mutex<Option<String>>,
     client: Mutex<UnixStream>,
@@ -233,7 +262,69 @@ impl Session {
         let _ = self.client.lock().unwrap().write_all(line.as_bytes());
     }
 
-    fn post(&self, body: &[u8], id: &Value) -> Result<()> {
+    /// The sign-in can't be used: the target hears only that the server
+    /// would not start, and the connection ends, so its bridge tries again.
+    /// Not logged: the picker says it, and a failed renewal is logged once.
+    fn sign_in_failed(&self) {
+        if !self
+            .signed_out
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            let client = self.client.lock().unwrap();
+            start_failed(&client, &self.name);
+            let _ = client.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// The admin's token at the start, when the admin is signed in: a stale
+    /// one renewed now. Err when that sign-in can't be used.
+    fn sign_in(&self) -> Result<(), super::oauth::SignIn> {
+        let Some(key) = &self.oauth else {
+            return Ok(());
+        };
+        if !self.store.signed_in(key) {
+            return Ok(());
+        }
+        let token = self.store.token(key, &self.url, None)?;
+        *self.bearer.lock().unwrap() = Some(token);
+        Ok(())
+    }
+
+    /// After a 401: a renewed token to try once more with, if there is one.
+    fn renewed(&self) -> bool {
+        let Some(key) = &self.oauth else {
+            return false;
+        };
+        if !self.store.signed_in(key) {
+            return false;
+        }
+        let refused = self.bearer.lock().unwrap().clone();
+        match self.store.token(key, &self.url, refused.as_deref()) {
+            Ok(token) => {
+                *self.bearer.lock().unwrap() = Some(token);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn post(&self, body: &[u8], id: &Value) -> Result<u16> {
+        let status = self.post_once(body, id)?;
+        if status != 401 {
+            return Ok(status);
+        }
+        if self.renewed() {
+            let status = self.post_once(body, id)?;
+            if status != 401 {
+                return Ok(status);
+            }
+        }
+        self.sign_in_failed();
+        Ok(401)
+    }
+
+    /// One request, its answer relayed; a 401 is left to [`Self::post`].
+    fn post_once(&self, body: &[u8], id: &Value) -> Result<u16> {
         let mut connection = self.upstream.connect()?;
         let mut head = format!(
             "POST {} HTTP/1.1\r\nhost: {}\r\ncontent-type: application/json\r\naccept: application/json, text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n",
@@ -249,6 +340,9 @@ impl Session {
         }
         for (name, value) in &self.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        if let Some(token) = self.bearer.lock().unwrap().as_ref() {
+            head.push_str(&format!("authorization: Bearer {token}\r\n"));
         }
         head.push_str("\r\n");
         connection.write_all(head.as_bytes())?;
@@ -267,23 +361,18 @@ impl Session {
         {
             *self.id.lock().unwrap() = Some(session);
         }
-        if matches!(status, 401 | 403) {
-            if !id.is_null() {
-                self.send(&error(
-                    id,
-                    "The server asks for a sign-in the admin's settings do not give; it can't be shared",
-                ));
-            }
-            return Ok(());
+        // Left to `post`, which renews the sign-in once.
+        if status == 401 {
+            return Ok(401);
         }
         if status == 202 || (status == 200 && id.is_null()) {
-            return Ok(());
+            return Ok(status);
         }
         if !(200..300).contains(&status) {
             if !id.is_null() {
                 self.send(&error(id, &format!("The server answered {status}")));
             }
-            return Ok(());
+            return Ok(status);
         }
         let chunked = header("transfer-encoding")
             .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"));
@@ -321,7 +410,7 @@ impl Session {
             body.read_to_string(&mut text)?;
             self.relay(&text);
         }
-        Ok(())
+        Ok(status)
     }
 
     /// One response body: a message or a batch, each sent on as a line.
@@ -344,21 +433,50 @@ impl Session {
     }
 }
 
-fn http(stream: UnixStream, server: &Server) -> Result<()> {
+fn http(
+    stream: UnixStream,
+    server: &Server,
+    store: &Arc<Store>,
+    started: &dyn Fn(Outcome),
+) -> Result<()> {
     let url = server.definition["url"]
         .as_str()
         .context("An HTTP server names a url")?;
     let address = address(url)?;
     let upstream = Upstream::parse(&address.origin)?;
     let headers = headers(&server.definition)?;
+    // Claude uses its own sign-in only when the headers carry none.
+    let oauth = (!headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization")))
+    .then(|| super::oauth::key(&server.name, &server.definition));
     let session = Arc::new(Session {
+        name: server.name.clone(),
+        url: url.to_owned(),
         address,
         upstream,
         headers,
+        store: store.clone(),
+        oauth,
+        bearer: Mutex::new(None),
+        signed_out: std::sync::atomic::AtomicBool::new(false),
         id: Mutex::new(None),
         version: Mutex::new(None),
         client: Mutex::new(stream.try_clone()?),
     });
+    if session.sign_in().is_err() {
+        session.sign_in_failed();
+        started(Outcome::SignIn);
+        return Ok(());
+    }
+    let result = relay_http(&session, stream, started);
+    if session.signed_out.load(std::sync::atomic::Ordering::SeqCst) {
+        started(Outcome::SignIn);
+    }
+    result
+}
+
+fn relay_http(session: &Arc<Session>, stream: UnixStream, started: &dyn Fn(Outcome)) -> Result<()> {
     let mut reader = BufReader::new(stream);
     let mut line = Vec::new();
     loop {
@@ -378,11 +496,13 @@ fn http(stream: UnixStream, server: &Server) -> Result<()> {
         let body = message.to_string().into_bytes();
         // The session starts with initialize, which the rest need.
         if message["method"] == "initialize" {
-            if let Err(failure) = session.post(&body, &id) {
-                session.send(&error(
+            match session.post(&body, &id) {
+                Ok(status) if (200..300).contains(&status) => started(Outcome::Started),
+                Ok(_) => {}
+                Err(failure) => session.send(&error(
                     &id,
                     &format!("The server could not be reached: {failure:#}"),
-                ));
+                )),
             }
             continue;
         }
@@ -507,11 +627,12 @@ mod tests {
             json!({"command": "/nonexistent/stand-SECRET-PATH"}),
         );
         let said = std::sync::Mutex::new(None);
-        let error = serve(served, &stand, directory.path(), &|ok| {
-            *said.lock().unwrap() = Some(ok)
+        let store = Arc::new(Store::new(directory.path().join(".credentials.json")));
+        let error = serve(served, &stand, directory.path(), &store, &|outcome| {
+            *said.lock().unwrap() = Some(outcome)
         })
         .unwrap_err();
-        assert_eq!(*said.lock().unwrap(), Some(false));
+        assert_eq!(*said.lock().unwrap(), Some(Outcome::Failed));
         assert!(
             format!("{error:#}").contains("start the server"),
             "{error:#}"
@@ -538,7 +659,8 @@ mod tests {
         });
         let stand = server(Transport::Stdio, definition);
         let cwd = directory.path().to_path_buf();
-        let handle = thread::spawn(move || serve(served, &stand, &cwd, &|_| {}));
+        let store = Arc::new(Store::new(cwd.join(".credentials.json")));
+        let handle = thread::spawn(move || serve(served, &stand, &cwd, &store, &|_| {}));
         let mut writer = client.try_clone().unwrap();
         writer
             .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
@@ -549,6 +671,51 @@ mod tests {
         assert_eq!(line.trim(), r#"{"echo":"M1"}"#);
         client.shutdown(std::net::Shutdown::Both).unwrap();
         handle.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_server_asking_for_a_sign_in_the_admin_has_not_is_told_as_would_not_start() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(1) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                stream
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n")
+                    .unwrap();
+            }
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::new(directory.path().join(".credentials.json")));
+        let stand = server(
+            Transport::Http,
+            json!({"type": "http", "url": format!("http://127.0.0.1:{port}/mcp")}),
+        );
+        let (client, served) = UnixStream::pair().unwrap();
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let heard = said.clone();
+        let handle = thread::spawn(move || {
+            serve(served, &stand, Path::new("/"), &store, &|outcome| {
+                heard.lock().unwrap().push(outcome)
+            })
+        });
+        let mut writer = client.try_clone().unwrap();
+        writer
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n")
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["method"], vendetta_protocol::MCP_START_FAILED);
+        assert_eq!(message["params"], json!({"server": "stand"}));
+        handle.join().unwrap().unwrap();
+        assert_eq!(*said.lock().unwrap(), [Outcome::SignIn]);
     }
 
     #[test]
@@ -602,7 +769,8 @@ mod tests {
                    "headers": {"Authorization": "Bearer ADMIN"}}),
         );
         let (client, served) = UnixStream::pair().unwrap();
-        thread::spawn(move || serve(served, &stand, Path::new("/"), &|_| {}));
+        let store = Arc::new(Store::new("/nonexistent/.credentials.json".into()));
+        thread::spawn(move || serve(served, &stand, Path::new("/"), &store, &|_| {}));
         let mut writer = client.try_clone().unwrap();
         let mut reader = BufReader::new(client.try_clone().unwrap());
         writer

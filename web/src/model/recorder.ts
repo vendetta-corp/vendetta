@@ -2,6 +2,7 @@
 // the browser can (WebM/Opus, else MP4, else Ogg/Opus), else 16 kHz mono WAV,
 // with live input levels from an audio worklet tap for waveforms and voice activity.
 import { timeLeft, voiceLimit } from "../kit/voice";
+import { addTap, openMicrophone, problemText } from "./mic";
 import { readLocal } from "./storage";
 
 export interface VoiceNote {
@@ -11,17 +12,6 @@ export interface VoiceNote {
   fileName: string;
   duration: number;
 }
-
-const WORKLET = `
-class Tap extends AudioWorkletProcessor {
-  process(inputs) {
-    const input = inputs[0];
-    if (input && input[0]) this.port.postMessage(input[0].slice(0));
-    return true;
-  }
-}
-registerProcessor("vendetta-tap", Tap);
-`;
 
 /** Compressed formats in the order a recording tries them, with the file name each is sent as. */
 export const COMPRESSED_FORMATS = [
@@ -142,6 +132,8 @@ export class Recorder {
   level = 0;
   levels: number[] = [];
   limitReached = false;
+  /** Why the last start failed, as the owner can act on it. */
+  problem?: string;
   onChange?: () => void;
 
   private context?: AudioContext;
@@ -172,15 +164,19 @@ export class Recorder {
   }
 
   private async open(): Promise<boolean> {
+    this.problem = undefined;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch {
+      this.stream = await openMicrophone();
+      this.context = new AudioContext();
+      await addTap(this.context);
+    } catch (error) {
+      this.problem = problemText(error, "The microphone didn't start.");
+      this.stream?.getTracks().forEach((t) => t.stop());
+      this.stream = undefined;
+      this.context?.close().catch(() => {});
+      this.context = undefined;
       return false;
     }
-    this.context = new AudioContext();
-    const url = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
-    await this.context.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
     if (this.abandoned) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.context.close().catch(() => {});

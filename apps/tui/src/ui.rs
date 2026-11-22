@@ -138,6 +138,8 @@ struct Teams {
     kept: HashSet<String>,
     /// Conversations deleted once idle.
     ephemeral: HashSet<String>,
+    /// Idle managers whose tree works, as `list_agents` marks them.
+    team_working: HashSet<String>,
     /// When auto-delete deletes each exited conversation it will, by conversation.
     deletes: HashMap<String, i64>,
     /// When each live agent's status was last reported, while it reports no
@@ -175,6 +177,9 @@ impl Teams {
             }
             if value["ephemeral"] == true {
                 teams.ephemeral.insert(key.to_owned());
+            }
+            if value["team_working"] == true {
+                teams.team_working.insert(key.to_owned());
             }
             if let Some(at) = value["deletes_ms"].as_i64() {
                 teams.deletes.insert(key.to_owned(), at);
@@ -275,6 +280,20 @@ impl Teams {
     /// The managers of a live agent, oldest first; none in no team.
     fn agent_managers(&self, agent: &vendetta_protocol::agent::Agent) -> &[String] {
         self.key(agent).map_or(&[], |key| self.managers_of(key))
+    }
+
+    /// What the chooser shows of a live agent's state.
+    fn shown(&self, agent: &vendetta_protocol::agent::Agent) -> Shown {
+        self.shown_of(self.key(agent), agent.state)
+    }
+
+    /// What the chooser shows of the conversation `key` in `state`: Team
+    /// working for an idle manager whose tree works, else its own state.
+    fn shown_of(&self, key: Option<&str>, state: State) -> Shown {
+        Shown::of(
+            state,
+            key.is_some_and(|key| self.team_working.contains(key)),
+        )
     }
 
     fn manages(&self, agent: &vendetta_protocol::agent::Agent) -> bool {
@@ -737,24 +756,74 @@ fn states<'a>(
     row_agents(row, panes, unplaced).map(|a| a.state)
 }
 
-/// The states a project's counts list, most urgent first.
-const STATES: [State; 5] = [
-    State::Approval,
-    State::Input,
-    State::Running,
-    State::Idle,
-    State::Unknown,
-];
+/// What the chooser shows of an agent's state: its own, or Team working for
+/// an idle manager with an agent beneath it still working.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    Approval,
+    Input,
+    Running,
+    TeamWorking,
+    Idle,
+    Unknown,
+}
 
-fn color(state: State) -> Color {
-    match state {
-        State::Running => GREEN,
-        State::Input => YELLOW,
-        State::Approval => RED,
-        State::Idle => BLUE,
-        State::Unknown => MUTED,
+impl Shown {
+    pub(crate) fn of(state: State, team_working: bool) -> Self {
+        match state {
+            State::Idle if team_working => Self::TeamWorking,
+            State::Approval => Self::Approval,
+            State::Input => Self::Input,
+            State::Running => Self::Running,
+            State::Idle => Self::Idle,
+            State::Unknown => Self::Unknown,
+        }
+    }
+
+    /// Its icon: the team glyph for Team working.
+    pub(crate) fn icon(self, icons: &IconSet) -> &'static str {
+        match self {
+            Self::Approval => icons.state(State::Approval),
+            Self::Input => icons.state(State::Input),
+            Self::Running => icons.state(State::Running),
+            Self::TeamWorking => icons.get(Icon::Manager),
+            Self::Idle => icons.state(State::Idle),
+            Self::Unknown => icons.state(State::Unknown),
+        }
+    }
+
+    /// Its colour, as the HUD colours states; Team working in the running one.
+    pub(crate) fn color(self) -> Color {
+        match self {
+            Self::Running | Self::TeamWorking => GREEN,
+            Self::Input => YELLOW,
+            Self::Approval => RED,
+            Self::Idle => BLUE,
+            Self::Unknown => MUTED,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Approval => State::Approval.label(),
+            Self::Input => State::Input.label(),
+            Self::Running => State::Running.label(),
+            Self::TeamWorking => "TEAM WORKING",
+            Self::Idle => State::Idle.label(),
+            Self::Unknown => State::Unknown.label(),
+        }
     }
 }
+
+/// The states a project's counts list, most urgent first.
+const STATES: [Shown; 6] = [
+    Shown::Approval,
+    Shown::Input,
+    Shown::Running,
+    Shown::TeamWorking,
+    Shown::Idle,
+    Shown::Unknown,
+];
 
 /// Large provider icons drawn through Kitty graphics, by provider id.
 pub(crate) type LargeIcons = HashMap<String, LargeIcon>;
@@ -852,15 +921,15 @@ fn share_spans<'a>(
 fn state_span(
     agent: &vendetta_protocol::agent::Agent,
     icons: &IconSet,
-    machines: &crate::machines_ui::Machines,
+    teams: &Teams,
     count: &str,
 ) -> Span<'static> {
-    match machines.get(&agent.pid).and_then(machine_state) {
+    match teams.machines.get(&agent.pid).and_then(machine_state) {
         Some(icon) => Span::styled(format!("{}{count} ", icons.get(icon)), MUTED),
-        None => Span::styled(
-            format!("{}{count} ", icons.state(agent.state)),
-            color(agent.state),
-        ),
+        None => {
+            let shown = teams.shown(agent);
+            Span::styled(format!("{}{count} ", shown.icon(icons)), shown.color())
+        }
     }
 }
 
@@ -868,10 +937,11 @@ fn summary(
     row: &Row,
     panes: &[Pane],
     unplaced: &[Agent],
-    machines: &crate::machines_ui::Machines,
+    teams: &Teams,
     icons: &IconSet,
     large: &LargeIcons,
 ) -> Line<'static> {
+    let machines = &teams.machines;
     let machine_badge = row
         .agents
         .iter()
@@ -891,13 +961,14 @@ fn summary(
             let mut agents: Vec<_> = panes[index].agents.iter().collect();
             agents.sort_by_key(|agent| agent.pid);
             spans.extend(agents.into_iter().map(|agent| {
-                Span::styled(format!("{} ", icons.state(agent.state)), color(agent.state))
+                let shown = teams.shown(agent);
+                Span::styled(format!("{} ", shown.icon(icons)), shown.color())
             }));
         }
         spans.extend(
             row.agents
                 .iter()
-                .map(|i| state_span(&unplaced[*i], icons, machines, "")),
+                .map(|i| state_span(&unplaced[*i], icons, teams, "")),
         );
         // The project runs agents in its machine.
         spans.extend(machine_badge);
@@ -917,18 +988,9 @@ fn summary(
         let (down, agents): (Vec<_>, Vec<_>) = agents
             .into_iter()
             .partition(|a| machines.get(&a.pid).and_then(machine_state).is_some());
-        spans.extend(
-            down.iter()
-                .map(|agent| state_span(agent, icons, machines, "")),
-        );
-        for state in [
-            State::Approval,
-            State::Input,
-            State::Running,
-            State::Idle,
-            State::Unknown,
-        ] {
-            let count = agents.iter().filter(|a| a.state == state).count();
+        spans.extend(down.iter().map(|agent| state_span(agent, icons, teams, "")));
+        for state in STATES {
+            let count = agents.iter().filter(|a| teams.shown(a) == state).count();
             if count == 0 {
                 continue;
             }
@@ -938,8 +1000,8 @@ fn summary(
                 String::new()
             };
             spans.push(Span::styled(
-                format!("{}{count} ", icons.state(state)),
-                color(state),
+                format!("{}{count} ", state.icon(icons)),
+                state.color(),
             ));
         }
     }
@@ -2058,7 +2120,8 @@ impl App {
     fn project_counts(&self, project: usize) -> [usize; STATES.len() + 1] {
         let mut counts = [0; STATES.len() + 1];
         for agent in row_agents(&self.rows[project], &self.panes, &self.unplaced) {
-            if let Some(i) = STATES.iter().position(|state| *state == agent.state) {
+            let shown = self.teams.shown(agent);
+            if let Some(i) = STATES.iter().position(|state| *state == shown) {
                 counts[i] += 1;
             }
         }

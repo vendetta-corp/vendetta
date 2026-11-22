@@ -1173,7 +1173,7 @@ export interface ProjectFile {
 }
 
 /** What an agent is doing, from the router's leading status symbol. */
-export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "unknown" | "exited";
+export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "team_working" | "unknown" | "exited";
 
 /** A chat's picture: exactly one of an emoji or an image. */
 export interface Avatar {
@@ -1283,6 +1283,11 @@ export interface Topic {
 	 * the agent's state, and queue what the owner writes meanwhile.
 	 */
 	start?: Start;
+	/**
+	 * The hash of the chat's conversation, as `vendetta://conversation/HASH`
+	 * and command mode's `looking_at` name it; absent while none is bound.
+	 */
+	conversation?: string;
 }
 
 export interface QueueItem {

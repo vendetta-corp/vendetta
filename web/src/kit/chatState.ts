@@ -392,7 +392,7 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
   if (!request) return [state, []];
   // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
   const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
-  const whole = type === "narration_result" || type === "queue_result" || type === "media_result";
+  const whole = type === "narration_result" || type === "queue_result" || type === "media_result" || type === "transcribe_result";
   // A machine refusal never reached the machine: certainly not applied.
   const reason = ok ? undefined : parseRefusal(f.reason);
   const result: RequestResult = {
@@ -756,8 +756,9 @@ export function changedProjectJobs(before: readonly Job[] | undefined, after: re
 }
 
 /**
- * Home with every project of this person's that has no agents yet: their own
- * container projects, with how each machine is, and projects shared with them.
+ * Home with every project of this person's that has no agents: their own
+ * container projects, with how each machine is, projects shared with them,
+ * and every other project the app knows whose chats are all gone.
  * They follow the projects with agents, which keep their place.
  */
 export function withProjects(tree: Tree, state: ChatState, containers: readonly Wire.ContainerProject[], filter = ""): Tree {
@@ -785,6 +786,11 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
   }
+  // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.
+  // A group any chat is in, the Master's too, is no such project.
+  const held = new Set(Object.values(state.topics).map((t) => t.group));
+  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== state.masterProject && !held.has(g.id));
+  for (const group of own.sort((a, b) => a.name.localeCompare(b.name))) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   return extra.length ? { ...tree, sections: [...tree.sections, ...extra] } : tree;
 }
 

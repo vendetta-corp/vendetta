@@ -74,6 +74,7 @@ impl State {
             shared: self.shared.get(&topic.id).cloned(),
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
             start: topic.start.as_ref().map(StartRecord::wire),
+            conversation: self.conversations.get(&topic.id).cloned(),
         }
     }
 
@@ -111,10 +112,26 @@ impl State {
         }
     }
 
+    /// Every group the apps list, a project with no chats left included, so it
+    /// stays on their projects view. Left out: the project kept for a Master that
+    /// is off, whose chats devices never get, and a shared project whose share
+    /// ended and that has no chats, which would read as a project of one's own.
     pub(super) fn wire_groups(&self) -> Vec<wire::Group> {
         self.persisted
             .groups
             .iter()
+            .filter(|(id, project)| {
+                if !self.kept_master.is_empty() && **project == self.kept_master {
+                    return false;
+                }
+                crate::split_shared_project(project).is_none()
+                    || self.received.contains_key(project.as_str())
+                    || self
+                        .persisted
+                        .topics
+                        .values()
+                        .any(|topic| !topic.deleted && topic.group.as_deref() == Some(id.as_str()))
+            })
             .map(|(id, project)| self.wire_group(id, project))
             .collect()
     }
@@ -134,12 +151,12 @@ impl State {
         let mut declared = HashMap::new();
         let mut shared = HashMap::new();
         let mut shares = HashMap::new();
+        let mut conversations = HashMap::new();
         let groups_before = self.wire_groups();
         for chat in chats {
-            self.chats.insert(
-                vendetta_protocol::reference::conversation_hash(&chat.conversation_key),
-                chat.topic.clone(),
-            );
+            let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
+            self.chats.insert(hash.clone(), chat.topic.clone());
+            conversations.insert(chat.topic.clone(), hash);
             if let Some(key) = chat.shared_key.as_ref().filter(|key| !key.is_empty()) {
                 self.chats.insert(
                     vendetta_protocol::reference::conversation_hash(key),
@@ -233,6 +250,14 @@ impl State {
                 .filter(|topic| self.shares.get(*topic) != shares.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.conversations
+                .keys()
+                .chain(conversations.keys())
+                .filter(|topic| self.conversations.get(*topic) != conversations.get(*topic))
+                .cloned(),
+        );
+        self.conversations = conversations;
         self.machines = machines;
         self.declared = declared;
         self.shared = shared;
