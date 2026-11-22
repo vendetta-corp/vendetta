@@ -46,20 +46,22 @@ their questions, approvals, and errors within seconds, finished turns about a mi
 grouped. Meanwhile that device makes no sound and gets no notifications for other chats.
 See [Master: command mode](master.md#command-mode).
 
-**Command** at the top of the web client's sidebar (K in jump mode; on a phone,
-the headset at the top of the chat list) opens an open line to the Master: you talk, it answers aloud, and between your
+The headset (**Command**) in the top row of the web client's sidebar, also on a phone's
+chat list (K in jump mode), opens an open line to the Master: you talk, it answers aloud, and between your
 turns it tells you what your agents did, from the [command feed](master.md#command-mode),
-after a short tone, never over you. Its chat shows in the middle with no message box;
-each agent a reply names on a line of its own is a live row (state, project, what it does
+after a short tone, never over you. Command mode takes the whole screen, like a call: the
+Master's latest reply large, its earlier replies and what you said smaller above. Each
+agent a reply names on a line of its own is a live row (state, project, what it does
 now), and the reply is read without those lines. Click a row to open that agent's chat
-beside the Master, with its own message box; the Master is told which agent you are
-looking at. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
+beside it (a sheet on a phone), with its own message box; the Master is told which
+agent you are looking at. The Master's own chat stays as it is: **Master's chat** ends
+command mode and opens it. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
 words being read), or Muted (how many replies wait). M mutes: nothing is heard or sent,
 and what arrives is read when you unmute. R reads the last reply again. Escape closes the
-agent's chat, then ends command mode, as End does.
+agent's chat, then ends command mode, as End does, back where you were.
 
 Every open question and approval the feed covers (agents with no manager, managers, and
-every agent's approvals) shows as a card pinned above the Master's chat until answered:
+every agent's approvals) shows as a card pinned at the top of the command screen until answered:
 the agent, what it asks or the tool and command, and Open, which opens its chat beside
 the Master. A new one plays a tone and is read at once, after you finish speaking; it
 cuts in on a reply being read, which is read again after it. An approval card has its
