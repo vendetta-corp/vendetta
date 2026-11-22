@@ -35,6 +35,19 @@ class FakeInput implements VoiceInput {
     this.onHeard?.();
     this.onEnded?.();
   }
+  monitoring = false;
+  onBargeIn?: () => void;
+  monitor(on: boolean) {
+    this.monitoring = on;
+  }
+  /** The owner speaks over the reader, as the listener hears it while monitoring. */
+  speakOver() {
+    if (!this.monitoring) return;
+    this.monitoring = false;
+    this.listening = true;
+    this.onBargeIn?.();
+    this.onHeard?.();
+  }
 }
 
 /** Reads nothing aloud; says what it was asked to read, and ends when told. */
@@ -185,6 +198,33 @@ describe("voice mode", () => {
     await tick();
     expect(c.voice.phase).toBe("listening");
     expect(c.input.listening).toBe(true);
+  });
+
+  it("stops reading when the owner speaks over it, where barge-in is on, and sends what they said", async () => {
+    const c = conversation();
+    c.voice.bargeIn = true;
+    c.voice.start();
+    await tick();
+    await c.speak();
+    const answer = c.reply("A long answer about every agent.");
+    expect(c.voice.read).toEqual([answer.id]);
+    expect(c.input.monitoring).toBe(true);
+    c.input.speakOver();
+    expect(c.speaker.current).toBeUndefined();
+    expect(c.voice.phase).toBe("listening");
+    expect(c.voice.heard).toBe(true);
+    c.input.onEnded?.();
+    await tick();
+    expect(c.voice.phase).toBe("waiting");
+  });
+
+  it("does not listen over the reader where barge-in is off", async () => {
+    const c = conversation();
+    c.voice.start();
+    await tick();
+    await c.speak();
+    c.reply("Done.");
+    expect(c.input.monitoring).toBe(false);
   });
 
   it("hands a question to the screen, and goes on once the agent runs again", async () => {

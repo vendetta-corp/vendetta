@@ -2,7 +2,7 @@
 import * as chat from "../kit/chatState";
 import { type Message, said } from "../kit/models";
 import { Recorder, type VoiceNote } from "./recorder";
-import { narrationCache } from "./storage";
+import { narrationCache, readLocal } from "./storage";
 
 /** A narration's piece: its own recording, played after the one before. */
 interface Piece {
@@ -379,6 +379,10 @@ export interface VoiceInput {
   cancel(): void;
   /** Voice mode ended: the microphone goes. */
   close(): void;
+  /** While a reply is read, listens for the owner speaking over it. */
+  monitor?(on: boolean): void;
+  /** The owner spoke over the reader: their turn has begun. */
+  onBargeIn?: () => void;
 }
 
 /**
@@ -451,6 +455,8 @@ export class VoiceMode {
 
   phase: VoicePhase = "listening";
   heard = false;
+  /** Speaking over a reply stops it and takes the turn: `vendetta.voiceBargeIn`, off unless set, as only headphones or a page's own echo cancellation keep the reader from interrupting itself. */
+  bargeIn = readLocal<boolean>("voiceBargeIn", false) === true;
   readonly turn = new VoiceTurn();
   /** Every message read aloud, in order, for tests. */
   readonly read: string[] = [];
@@ -470,6 +476,7 @@ export class VoiceMode {
     this.input.onChange = () => this.onChange?.();
     this.input.onHeard = () => this.speechBegan();
     this.input.onEnded = () => this.send();
+    this.input.onBargeIn = () => this.bargedIn();
   }
 
   get level(): number {
@@ -477,6 +484,7 @@ export class VoiceMode {
   }
 
   private set(phase: VoicePhase) {
+    if (this.phase === "speaking" && phase !== "speaking") this.input.monitor?.(false);
     this.phase = phase;
     this.onChange?.();
   }
@@ -580,9 +588,20 @@ export class VoiceMode {
         this.read.push(next.id);
       }
       this.set("speaking");
+      if (this.bargeIn) this.input.monitor?.(true);
       return;
     }
     this.afterReading();
+  }
+
+  /** The owner spoke over the reader: it stops, and their turn goes on. */
+  private bargedIn() {
+    if (this.phase !== "speaking") return;
+    this.queue = [];
+    this.listening++;
+    this.speaker.stop();
+    this.heard = true;
+    this.set("listening");
   }
 
   /** A reading ended: the next reply, or listen again unless the agent works on. */

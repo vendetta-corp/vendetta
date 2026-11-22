@@ -31,6 +31,11 @@ transcription failed, is said so. Send Now sends at once; a turn sends by itself
 90 seconds. Without speech recognition, it listens for your voice above the room's
 level instead, which takes longer to notice you stopped.
 
+The web client's voice mode takes turns the same way, with a small speech detector (Silero
+VAD) that runs in the page: nothing you say leaves the browser until the note is sent. The
+first voice mode in a browser downloads it with the client, about 6 MB, once. A browser
+that cannot run it or record compressed audio listens for your level instead.
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
