@@ -9,7 +9,7 @@ import { withDraft } from "../kit/forward";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
 import { type Outgoing, store, useApp } from "../model/store";
-import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, mod, providerName, useMenu } from "./common";
+import { Button, Dialog, Menu, type MenuItem, ProviderIcon, Spinner, cx, providerName, useMenu } from "./common";
 import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } from "./Composer";
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
@@ -247,9 +247,10 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
               label={managing ? "Request" : "First message"}
               placeholder={managing ? "What should it get done?" : "What should it do?"}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                // Enter starts it, as Enter sends in a chat; Shift+Enter is a new line.
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  void start();
+                  if (canStart) void start();
                 }
               }}
             />
@@ -300,7 +301,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
               onClick={() => void start()}
               disabled={!canStart}
               aria-label={project ? `Start in ${project.name}` : "Send"}
-              title={`Start the ${managing ? "manager" : "agent"} (${mod}+Enter)`}
+              title={`Start the ${managing ? "manager" : "agent"} (Enter)`}
             >
               {busy === "start" ? <Spinner size={16} label="Starting" /> : <ArrowUp size={18} />}
             </button>
