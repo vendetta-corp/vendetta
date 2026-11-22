@@ -23,6 +23,7 @@ import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
+import { commandFeed, commandLog, handleCommand, resetCommand } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
@@ -105,6 +106,7 @@ function reset() {
   for (const k of Object.keys(startedBy)) delete startedBy[k];
   Object.assign(startedBy, INITIAL_STARTED_BY);
   resetUi();
+  resetCommand();
   restartLog();
   for (const ws of sockets) ws.close();
 }
@@ -154,6 +156,8 @@ function handle(ws: any, frame: J) {
       return handleNarrate(ws, frame);
     case "agents":
       return handleAgents(ws, frame);
+    case "command":
+      return handleCommand(ws, frame);
     default:
       return out(ws, JSON.stringify({ type: "error", code: "request", request: frame.type, id: frame.request ?? null, message: "Unsupported request" }));
   }
@@ -276,6 +280,8 @@ Bun.serve({
     }
     const secretCard = secretCardRoute(url);
     if (secretCard) return secretCard;
+    if (url.pathname === "/command-feed") return new Response(commandFeed());
+    if (url.pathname === "/command-log") return Response.json(commandLog);
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
       const topic = url.searchParams.get("topic") ?? "t4";
