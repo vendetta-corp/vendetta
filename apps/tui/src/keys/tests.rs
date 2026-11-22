@@ -356,3 +356,12 @@ fn terminal_shift_encodings_match_without_ignoring_other_modifiers() {
         None
     );
 }
+
+#[test]
+fn people_default_yields_to_an_existing_custom_capital_u() {
+    let shift_u = KeyEvent::new(KeyCode::Char('U'), KeyModifiers::SHIFT);
+    assert_eq!(Keys::default().action(shift_u), Some(Action::People));
+    let legacy: Keys = toml::from_str("down = ['U']").unwrap();
+    assert_eq!(legacy.label(Action::People), "");
+    assert_eq!(legacy.action(shift_u), Some(Action::Down));
+}
