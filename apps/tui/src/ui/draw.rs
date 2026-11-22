@@ -175,7 +175,7 @@ impl App {
             ));
             frame.render_widget(Paragraph::new(Line::from(spans)).style(style), rect);
         }
-        if self.history_rows.is_empty() {
+        if self.history_rows.is_empty() && !self.reading {
             frame.render_widget(
                 Paragraph::new(if compact {
                     "No activity"
@@ -1529,7 +1529,7 @@ impl App {
             );
             frame.render_widget(Paragraph::new(suffix).style(style.fg(MUTED)), remaining);
         }
-        if list.is_empty() {
+        if list.is_empty() && !self.reading {
             frame.render_widget(
                 Paragraph::new(if panel == Panel::Agents && !self.rows.is_empty() {
                     // Members listed beneath a manager in another project.

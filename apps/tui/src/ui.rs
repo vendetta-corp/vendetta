@@ -697,6 +697,8 @@ struct App {
     /// Exited conversations are hidden from the tree and history; the
     /// chooser remembers it.
     hide_exited: bool,
+    /// Until the first panes and agents arrive: the lists say nothing yet.
+    reading: bool,
     /// The search matched only rows the view or the needs-you filter hides.
     hidden_matches: bool,
     reverse: bool,
@@ -1080,12 +1082,14 @@ impl App {
             agent_filter: config.view.clone(),
             attention_only: false,
             hide_exited: false,
+            reading: false,
             hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
             help_scroll: 0,
             help_max_scroll: 0,
-            icons: IconSet::detect(config.icons),
+            // `run` reads the fonts, or what it remembers of them.
+            icons: IconSet::with_ranges(config.icons, Vec::new()),
             large_icons: LargeIcons::new(),
             config,
             error: String::new(),
