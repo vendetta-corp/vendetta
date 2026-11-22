@@ -1,7 +1,7 @@
 // The keyboard: a chat's message box takes the caret when it opens, the chat switcher, rebinding
 // a shortcut in Settings and using it, and the cheat sheet.
 import { type Page, expect } from "@playwright/test";
-import { open, row, sentFrames, test } from "./helpers";
+import { MOCK, open, row, sentFrames, test } from "./helpers";
 
 const field = (page: Page) => page.locator(".chat .composer__field");
 
@@ -43,13 +43,17 @@ test.describe("on a computer", () => {
 
   test("the switcher finds a chat by a few of its letters and opens it from the keyboard", async ({ page }) => {
     await open(page, "#/topic/t5");
+    // The chat that spoke last comes first.
+    const latest = (await page.getByRole("main").getAttribute("aria-label"))!;
+    await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("Fresh news")}`);
+    await expect(page.getByRole("main").getByText("Fresh news")).toBeVisible();
     await page.keyboard.press("Control+k");
     const switcher = page.getByRole("dialog", { name: "Jump to a chat" });
     await expect(switcher).toBeVisible();
     const input = switcher.getByRole("combobox", { name: "Chat or project" });
     await expect(input).toBeFocused();
-    // Every chat is listed, as the sidebar orders them, with its project, provider, and state.
-    await expect(switcher.getByRole("option").first()).toContainText("Master");
+    // Every chat is listed, the most recently active first, with its project, provider, and state.
+    await expect(switcher.getByRole("option").first().locator(".switcher__title")).toHaveText(latest);
     await input.fill("chk cpy");
     const first = switcher.getByRole("option").first();
     await expect(first).toContainText("Checkout copy");
