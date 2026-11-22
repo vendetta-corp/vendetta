@@ -2685,10 +2685,9 @@ impl Control {
         {
             return Err(InputBlockReason::QuestionPending);
         }
-        if inspection
-            .as_ref()
-            .is_some_and(|inspection| inspection.terminal_prompt.is_some())
-        {
+        if inspection.as_ref().is_some_and(|inspection| {
+            inspection.terminal_prompt.is_some() || inspection.dialog.is_some()
+        }) {
             return Err(InputBlockReason::TerminalPrompt);
         }
         if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod

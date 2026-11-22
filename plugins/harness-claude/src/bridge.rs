@@ -87,6 +87,8 @@ struct WireSnapshot {
     approval: Option<Value>,
     #[serde(default)]
     terminal_prompt: Option<Value>,
+    #[serde(default)]
+    dialog: Option<Value>,
 }
 /// A part of a snapshot in this build's shape, or left out.
 fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
@@ -119,6 +121,9 @@ struct Snapshot {
     /// The slash command Vendetta ran whose dialog waits for an answer in
     /// Claude's terminal.
     terminal_prompt: Option<String>,
+    /// A dialog open in Claude's terminal that the Mod did not raise and
+    /// cannot answer.
+    dialog: Option<native::Dialog>,
 }
 impl Snapshot {
     fn read(bytes: &[u8]) -> Result<Self> {
@@ -140,6 +145,7 @@ impl Snapshot {
             approval: part(wire.approval),
             terminal_prompt: part::<String>(wire.terminal_prompt)
                 .filter(|name| !name.is_empty() && name.len() <= 64),
+            dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
         })
     }
 }
@@ -1183,6 +1189,14 @@ impl Host {
                     .and_then(|s| s.terminal_prompt.as_ref())
                 {
                     response["terminal_prompt"] = json!(name);
+                }
+                if let Some(dialog) = self
+                    .snapshot
+                    .as_ref()
+                    .filter(|_| self.fresh())
+                    .and_then(|s| s.dialog.as_ref())
+                {
+                    response["dialog"] = json!(dialog);
                 }
                 Ok(None)
             }

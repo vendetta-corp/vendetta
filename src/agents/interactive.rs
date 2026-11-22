@@ -49,6 +49,9 @@ pub(crate) struct Inspection {
     /// The slash command whose dialog waits for an answer in the terminal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_prompt: Option<String>,
+    /// A dialog open in the terminal that the bridge cannot answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dialog: Option<vendetta_harness::native::Dialog>,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -102,6 +105,8 @@ struct Response {
     approval: Option<vendetta_harness::native::Approval>,
     #[serde(default)]
     terminal_prompt: Option<String>,
+    #[serde(default)]
+    dialog: Option<vendetta_harness::native::Dialog>,
     /// A Mod bridge's submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
@@ -384,6 +389,18 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
 
 /// The main loop's permission dialog a Mod-bridged agent has open now, which the
 /// owner can answer from Vendetta; `None` when there is none to answer.
+/// The dialog a Mod-bridged agent has open in its terminal that the bridge
+/// cannot answer, for the owner to read.
+pub(crate) fn read_dialog(
+    agent: &Agent,
+    start: &str,
+) -> Result<Option<vendetta_harness::native::Dialog>> {
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        return Ok(None);
+    }
+    Ok(inspect(agent, start)?.and_then(|inspection| inspection.dialog))
+}
+
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
@@ -503,6 +520,7 @@ impl Client {
             text_supported: response.text_supported,
             stopped: response.stopped,
             terminal_prompt: response.terminal_prompt,
+            dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
         }))
     }
 

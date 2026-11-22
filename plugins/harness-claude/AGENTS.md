@@ -70,6 +70,14 @@ These rules are the owner's: change them only when asked, and add new ones here,
   another hook's ask or block stands. A Vendetta command still unsettled while
   a dialog holds Claude's keys settles `terminal` (`terminal_prompt` to the
   worker), and the session takes no Vendetta input until someone answers it there.
+  A dialog open in Claude's terminal that the Mod did not raise (Claude's own
+  confirmations, drawn as AskUserQuestion with no model call behind them; MCP
+  elicitations; one found covering the prompt of a running turn gone quiet) is
+  published as `dialog`, its question and options when it can tell, read `input`,
+  and told to the chats once (`read_agent_dialog`). It is never answered from
+  Vendetta: no typing into the terminal, no changing Claude's settings for it.
+  The Mod looks for it with an empty `prompt.fill` at the caret, and only while
+  one is known or a running turn has gone quiet.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain

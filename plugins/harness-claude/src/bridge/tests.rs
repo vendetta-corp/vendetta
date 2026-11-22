@@ -61,6 +61,7 @@ fn host() -> Host {
             stopped: false,
             approval: None,
             terminal_prompt: None,
+            dialog: None,
         }),
         healthy: Some(Instant::now()),
         pending: None,
@@ -562,10 +563,27 @@ fn a_command_waiting_on_a_terminal_dialog_is_told_and_inspected_as_one() {
     let response = inspect(&host);
     assert_eq!(response["terminal_prompt"], "model");
     assert_eq!(response["can_submit"], false);
+    // A dialog the Mod cannot answer is served as it read it; a malformed one is not.
+    let dialog = |seq: u64, id: &str| {
+        format!(
+            r#"{{"v":1,"seq":{seq},"session_id":"session","cwd":"/tmp","state":"input","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"dialog":{{"id":"{id}","header":"Model switch","question":"Switch?","options":[{{"label":"Switch automatically"}}]}}}}"#
+        )
+    };
+    host.control("/state", dialog(10, &"d".repeat(32)).as_bytes())
+        .unwrap();
+    let response = inspect(&host);
+    assert_eq!(response["dialog"]["header"], "Model switch");
+    assert_eq!(
+        response["dialog"]["options"][0]["label"],
+        "Switch automatically"
+    );
+    host.control("/state", dialog(11, "not-an-id").as_bytes())
+        .unwrap();
+    assert!(inspect(&host).get("dialog").is_none());
     // Answered: gone with the next state; a stale one is never served.
-    host.control("/state", br#"{"v":1,"seq":3,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
+    host.control("/state", br#"{"v":1,"seq":12,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":true,"question":null,"todos":null,"todos_supported":false,"tools":[]}"#).unwrap();
     assert!(inspect(&host).get("terminal_prompt").is_none());
-    host.control("/state", br#"{"v":1,"seq":4,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"terminal_prompt":"model"}"#).unwrap();
+    host.control("/state", br#"{"v":1,"seq":13,"session_id":"session","cwd":"/tmp","state":"idle","can_submit":false,"question":null,"todos":null,"todos_supported":false,"tools":[],"terminal_prompt":"model"}"#).unwrap();
     host.healthy = None;
     assert!(inspect(&host).get("terminal_prompt").is_none());
 }

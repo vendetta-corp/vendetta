@@ -460,6 +460,13 @@ shows as a `document` message; its URL always answers as a download
 private local file the prompt names with its quoted metadata, kept 24 hours, as inline
 documents; a project [machine](machines.md)'s agent cannot take one yet.
 
+A dialog a Claude Code session waits on in its terminal that Vendetta cannot answer
+(Claude's own prompts, such as its model switch after a flagged message or its
+usage-credit consent, and MCP servers' requests) comes once as a plain message: `Claude
+is asking in its terminal: QUESTION`, then each choice on a line of its own; without
+a question, `Claude is asking something in its terminal.` Sends are refused meanwhile,
+`terminal_prompt`.
+
 A Claude Code session's main-loop permission dialog comes as a message naming the
 call in its text, `Approval needed`, with `Allow once` and `Deny` buttons bound to that
 dialog of that process, and `approval`: `tool`, and when known `title` (what the call is

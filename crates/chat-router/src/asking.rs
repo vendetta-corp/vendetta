@@ -329,6 +329,44 @@ impl Router {
         Ok(true)
     }
 
+    /// Tells the chat, once, of a dialog the agent waits on in its terminal
+    /// that no one can answer from here (its harness's own confirmations, an
+    /// MCP server's request): what it asks and its choices. Recorded before
+    /// it is sent, so it is never told twice.
+    pub(super) fn sync_dialog(&mut self, index: usize, agent: &Agent) -> Result<()> {
+        let open = if agent.state == AgentState::Input && !agent.question_pending {
+            let read = self.call("read_agent_dialog", json!({"id": agent.id}))?;
+            ensure!(read["id"] == agent.id, "Dialog target changed");
+            serde_json::from_value::<Option<vendetta_protocol::Dialog>>(read["dialog"].clone())
+                .ok()
+                .flatten()
+                .filter(|dialog| dialog.validate().is_ok())
+        } else {
+            None
+        };
+        let Some(open) = open else {
+            if self.state.topics[index].dialog.take().is_some() {
+                self.save()?;
+            }
+            return Ok(());
+        };
+        let notice = DialogNotice {
+            id: open.id.clone(),
+            process_key: agent.process_key.clone(),
+        };
+        if self.state.topics[index].dialog.as_ref() == Some(&notice) {
+            return Ok(());
+        }
+        let destination = self.state.topics[index]
+            .destination
+            .clone()
+            .context("Unbound dialog topic")?;
+        self.state.topics[index].dialog = Some(notice);
+        self.save()?;
+        let name = self.harnesses().name(agent.provider.as_str());
+        self.notice(&destination, &open.text(&name))
+    }
+
     /// The owner's Allow or Deny for the exact dialog its buttons were shown
     /// for, once: the menu is forgotten before the answer goes out.
     pub(super) fn approval_callback(&mut self, update: &Incoming) -> Result<()> {

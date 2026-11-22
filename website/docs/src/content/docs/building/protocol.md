@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -551,6 +551,7 @@ Supervised plugins only:
 | Method | Notes |
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `vendetta notify status`. |
+| `read_agent_dialog {id}` | `{id, dialog}`: a dialog a Claude Code session waits on in its terminal that Vendetta cannot answer (Claude's own confirmations, such as its model switch after a flagged message or its usage-credit consent, and MCP servers' requests), as `{id, header?, question?, options: [{label, description?}]}`, or `null`. While one is open the session reads `input` and refuses input with `terminal_prompt`; the chats show it as a notice. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from the chooser or an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
 | `trigger_schedule {id, source, name, run, data?}` | A supervised plugin's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `source` is the kind of trigger, such as `webhook` (a lowercase word of up to 32 letters, digits, or `-`, other than `at`, `minute`, and `manual`); `name` says which one and `run` the plugin's ID for the run (1–128 letters, digits, `-`, `_`, `.`). They make its history occurrence `SOURCE:NAME:RUN`. `data`, up to 64 KiB, follows the prompt for this run only as "The SOURCE NAME sent this", fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |

@@ -145,11 +145,15 @@ def main():
         assert refused.get('rejected') is True and refused['reason'] == 'terminal_prompt', refused
         assert 'terminal' in refused['message'], refused
         wait(lambda: 'The fixture asks before haiku' in screen(), f'No dialog in the terminal:\n{screen()}')
+        # The apps are told of it: the session waits on the person, the dialog named.
+        waiting = wait(lambda: agent('input'), f'The session did not read input:\n{screen()}', timeout=30)
+        dialog = call('read_agent_dialog', {'id': waiting['id']})['dialog']
+        assert dialog and dialog['header'] == '/model' and len(dialog['id']) == 32, dialog
         sent = call('send_message', {'id': idle['id'], 'text': 'while the dialog is open'})
         assert sent.get('rejected') is True and sent.get('reason') == 'terminal_prompt', sent
         again = call('set_agent_choice', {'id': idle['id'], 'model': 'sonnet'})
         assert again.get('rejected') is True and again['reason'] == 'terminal_prompt', again
-        print('PASS a dialog the Mod cannot settle is told as one, and holds input until answered')
+        print('PASS a dialog the Mod cannot settle is told as one, named to the apps, and holds input until answered')
 
         tmux('send-keys', '-t', receipt['target'], 'Enter')
         wait(lambda: shown()[0] == 'Haiku 5.5', lambda: f'The answered switch did not show: {shown()}\n{screen()}')
@@ -157,6 +161,7 @@ def main():
             receipt = call('send_message', {'id': idle['id'], 'text': 'after the dialog'})
             return receipt if receipt.get('submitted') else None
         wait(takes, f'Input did not open again:\n{screen()}', timeout=30)
+        assert call('read_agent_dialog', {'id': idle['id']})['dialog'] is None
         print('PASS once answered in the terminal the switch applies and the agent takes input again')
     finally:
         release.set()

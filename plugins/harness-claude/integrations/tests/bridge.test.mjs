@@ -1821,3 +1821,85 @@ test('a heartbeat stuck on a native call is left behind', { timeout: 2000 }, asy
     assert.ok(reads > stuck);
   } finally { await harness.close(); }
 });
+
+test("Claude's own confirmation is told with its choices, holds input, and closes once answered in the terminal", { timeout: 4000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let covered = true;
+    harness.$.prompt.read = async () => ({ text: 'draft', cursor: 2 });
+    const fills = [];
+    harness.$.prompt.fill = async input => { fills.push(input); return covered ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: 'draft', cursor: 2 }; };
+    // As Claude draws its model switch after a flagged message: no call of the model's behind it.
+    const confirm = { component: 'AskUserQuestion', requestId: 'confirm-1', surface: 'terminal', props: {
+      tool: 'AskUserQuestion', metadataSource: 'refusal_fallback_preference', questions: [{
+        header: 'Model switch', multiSelect: false,
+        question: "Fable 5.2's safeguards flagged this message. Switch to Opus 5.5 and keep going whenever this happens? You can change this later in /config.",
+        options: [{ label: 'Switch automatically', description: 'Continue on Opus 5.5 now, and switch without asking from now on' },
+          { label: 'Stay on Fable 5.2', description: 'Stop here without switching, and ask me each time a message is flagged' }] }] } };
+    const drawn = { drawn: true };
+    assert.equal(await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' }), drawn);
+    const told = await harness.stateWhere(state => state.dialog);
+    assert.equal(told.state, 'input');
+    assert.equal(told.can_submit, false);
+    assert.match(told.dialog.id, /^[0-9a-f]{32}$/);
+    assert.equal(told.dialog.header, 'Model switch');
+    assert.match(told.dialog.question, /^Fable 5\.2's safeguards flagged this message\. Switch to Opus 5\.5/);
+    assert.deepEqual(told.dialog.options.map(option => option.label), ['Switch automatically', 'Stay on Fable 5.2']);
+    // Redrawn, it is the same dialog.
+    await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' });
+    assert.equal(harness.states.at(-1).dialog.id, told.dialog.id);
+    // Still covering the prompt: open. Then answered: closed after two looks, the caret left where it was.
+    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    assert.ok(fills.length >= 1);
+    assert.ok(fills.every(fill => fill.text === '' && fill.mode === 'append' && fill.cursor === 2));
+    assert.ok(harness.states.at(-1).dialog);
+    covered = false;
+    for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    const closed = await harness.stateWhere(state => !state.dialog);
+    assert.notEqual(closed.state, 'input');
+    // A redraw of the answered dialog is never told again.
+    await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(harness.states.at(-1).dialog, undefined);
+  } finally { await harness.close(); }
+});
+
+test("an MCP server's request is told while Claude's form is open", { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    const answered = deferred();
+    const asking = harness.invoke('classic.Elicitation', { hook_event_name: 'Elicitation', mcp_server_name: 'calendar',
+      message: 'Which calendar should the event go in?', elicitation_id: 'e-1', mode: 'form' }, () => answered.promise);
+    const told = await harness.stateWhere(state => state.dialog);
+    assert.deepEqual({ header: told.dialog.header, question: told.dialog.question, options: told.dialog.options },
+      { header: 'calendar', question: 'Which calendar should the event go in?', options: [] });
+    assert.equal(told.can_submit, false);
+    answered.resolve({});
+    assert.deepEqual(await asking, {});
+    await harness.stateWhere(state => !state.dialog);
+  } finally { await harness.close(); }
+});
+
+test('a running turn gone quiet under a dialog nothing told of is told as one, and an active one is not looked at', { timeout: 4000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let covered = true;
+    const fills = [];
+    harness.$.prompt.read = async () => ({ text: '', cursor: 0 });
+    harness.$.prompt.fill = async input => { fills.push(input); return covered ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: '', cursor: 0 }; };
+    await harness.invoke('turn.start', { turnId: 'quiet-turn', text: 'go' }, async () => ({ turnId: 'quiet-turn' }));
+    const beat = async count => { for (let i = 0; i < count; i++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 3)); } };
+    // Activity keeps the prompt untouched.
+    await beat(10);
+    assert.equal(fills.length, 0);
+    await beat(30);
+    const told = await harness.stateWhere(state => state.dialog);
+    assert.equal(told.state, 'input');
+    assert.equal(told.can_submit, false);
+    assert.deepEqual(told.dialog.options, []);
+    assert.equal(told.dialog.question, undefined);
+    covered = false;
+    await beat(12);
+    await harness.stateWhere(state => !state.dialog);
+  } finally { await harness.close(); }
+});
