@@ -71,6 +71,11 @@ pub(super) fn handle(
                         }
                     }
                     let attachments = attachments(shared, device, &value["attachments"])?;
+                    // Taken before `submit`, which locks the hub itself.
+                    let preamble = shared
+                        .hub
+                        .lock()
+                        .command_marker(connection, topic_arg(value)?.as_deref());
                     let kinds: Vec<AttachmentKind> = attachments
                         .iter()
                         .map(|attachment| attachment.kind)
@@ -106,10 +111,7 @@ pub(super) fn handle(
                             _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
                         },
                         page_marks: page_marks(shared, &value["page_marks"])?,
-                        preamble: shared
-                            .hub
-                            .lock()
-                            .command_marker(connection, topic_arg(value)?.as_deref()),
+                        preamble,
                     })
                 })();
                 Ok(Some(match outcome {
