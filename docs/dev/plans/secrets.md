@@ -215,22 +215,29 @@ calls into the core.
 
 - A person can run their own provider plugin on their worker, signed in to their own
   account: they are its owner; it works as above, and wins over the admin's for its scheme.
-- The admin shares vaults with a person: `vendetta instance add/update NAME
-  --secret-vaults pass://Team,pass://Drop --secret-save-vaults pass://Drop`, or a switch
-  per vault (and one for saves) on the People screen, applied at once. Shared vaults are
-  read-only unless shared for saves. `secrets/people.json` keeps them; removing a person
-  drops theirs first.
-- A person's worker with no plugin for a scheme the admin shares uses the admin's provider
-  over their link (`admin_secret_status/search/describe/reveal/save`): only the shared
-  vaults, never the admin's account name. Its `secret_status` lists it as plugin `admin`;
-  a local plugin for the scheme wins. The admin answers only from a provider it trusts
-  itself. The person's own worker keeps the policy,
-  cards, grants, and audit: they approve their own agents, and the shared vaults are ones
-  their agents see without a switch. Their Connections show the vaults shared with them.
+- What the admin gives comes from the sharing store (docs/dev/plans/sharing.md,
+  "Passwords"), read through `sharing::resolve`: `vault:` entries give a whole vault,
+  `item:` entries one item, by the provider's ids, to a person, a container project, or
+  Everyone. `people::secrets::Given` turns the resolved list into vaults and items.
+- Who approves is the owner of the project the agent runs in. On the admin's worker an
+  agent in one of the admin's container projects (a person's through a share included)
+  sees the admin's `agent_vaults` plus what `project:NAME` resolves to, and the admin
+  decides on the host. In a person's own project, or for them, their worker decides.
+- A person's worker with no plugin for a scheme uses the admin's provider over their link
+  (`admin_secret_status/search/describe/reveal/save`), naming the asking agent's
+  container project (`project`, its machine), so the admin answers for
+  `project:PERSON/NAME`, else for `person:PERSON`: those vaults, an item's vault showing
+  that item alone, never the admin's account name. Its `secret_status` lists the
+  provider as plugin `admin`; a local plugin for the scheme wins. The admin answers only
+  from a provider it trusts itself. The person's own worker keeps the policy, cards,
+  grants, and audit; what the admin gives, their agents see without a switch. Saves go
+  only into a vault given whole, each after a card: their `save_vaults` and YOLO never
+  save into the admin's.
 - The admin's worker audits each reveal and save with the person's name (`person`) and their agent
   as their worker described it, and passes the provider `Shared with NAME: REASON`. The
   admin's provider session never leaves the admin; a value crosses only in the answer.
-- Files: `src/people/secrets/` (`shares.rs`, `admin.rs`, `person.rs`).
+- Files: `src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `Given` in `mod.rs`),
+  `src/secrets/sight.rs` (what a caller sees, and who asks a provider).
 
 ## Proton Pass plugin
 
@@ -286,7 +293,7 @@ The owner's, 2026-11-18:
    PAT agents use today is the owner's step afterwards; no agent does it.
 3. **Settings**: the Secrets page in the `settings` slot; iOS first (the reference), then
    web, then the chooser.
-4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, `--secret-vaults`.
+4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, the sharing store's vaults and items.
 
 ## Files
 
