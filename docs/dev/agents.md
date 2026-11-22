@@ -18,7 +18,6 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
   with: a client of the worker's control socket, naming agents by process or conversation key.
 - `src/agents/teams.rs` and `integrations/manager-prompt.md`: managers and their teams, kept by conversation key, and a
   new manager's brief; `src/control/methods.rs` serves them as `teams`, `team`, `assign_agents`, `release_agents`, and `set_managers`.
-  `src/agents/command_feed.rs` holds the devices in command mode (`set_command_mode`) and prompts the Master with the command feed, which `src/worker/notifications.rs`'s router hands it.
   `src/agents/mutes.rs` keeps muted agents the same way (`mute_agents`); `src/agents/relay.rs` tells a manager of its muted
   members' events. `src/agents/kept.rs` keeps the owner's kept conversations the same way (`keep_agents`).
 - `src/agents/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay

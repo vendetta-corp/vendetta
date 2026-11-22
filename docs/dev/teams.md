@@ -5,6 +5,9 @@ Rules for managers, their teams, mutes, and the relay of muted members' events
 `src/worker/notifications.rs`, `integrations/manager-prompt.md`). Launches and the rest of
 the agents area: `docs/dev/agents.md`.
 
+`src/agents/command_feed.rs` holds the devices in command mode (`set_command_mode`) and prompts
+the Master with the command feed, which the same router hands it beside the relay.
+
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here.
