@@ -1,4 +1,4 @@
-//! `vendetta instance`: people on this computer. A person is a Vendetta
+//! `vendetta people`: people on this computer. A person is a Vendetta
 //! worker, its state, and an app port, all under the admin's account; their
 //! agents run only in their container projects, under the admin's Podman.
 //! Nothing here needs root.
@@ -23,46 +23,22 @@ const FIRST_PORT: u16 = 8744;
 /// Podman's unit that starts `unless-stopped` containers after a reboot.
 const RESTART_UNIT: &str = "podman-restart.service";
 
-/// What a person takes from the admin, from now on: each of the admin's
-/// capabilities through the admin (`proxy`, the default) or their own (`own`).
+/// A person's own Master, from now on: on (the default) or off. Off stops
+/// theirs and keeps its machine, stopped; on again starts it, or makes one.
 #[derive(clap::Args, Clone, Copy, Debug, Default)]
-pub(crate) struct Shares {
-    /// Whose Claude login: the admin's, through the Claude proxy, or their own
-    /// account, logged in inside each machine (`vendetta machine login`).
-    #[arg(long, value_enum)]
-    claude_login: Option<registry::Claude>,
-    /// Whose git login for the admin's git hosts.
-    #[arg(long, value_enum)]
-    git: Option<registry::Git>,
-    /// Whose shared services, such as transcription and narration: the
-    /// admin's, through the admin's worker, or none.
-    #[arg(long, value_enum)]
-    services: Option<registry::Services>,
-    /// A Master of their own (default on). Off stops theirs and leaves its
-    /// machine, stopped; on again starts it, or makes one.
+pub(crate) struct Settings {
     #[arg(long, value_enum)]
     master: Option<registry::Switch>,
 }
 
-impl Shares {
-    fn changes(&self) -> Vec<(registry::Capability, registry::Mode)> {
-        [
-            (registry::Capability::Claude, self.claude_login),
-            (registry::Capability::Git, self.git),
-            (registry::Capability::Services, self.services),
-            (
-                registry::Capability::Master,
-                self.master.map(registry::Switch::mode),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(capability, mode)| Some((capability, mode?)))
-        .collect()
+impl Settings {
+    fn changes(&self) -> bool {
+        self.master.is_some()
     }
 
     fn apply(&self, entry: &mut Instance) {
-        for (capability, mode) in self.changes() {
-            entry.set(capability, mode);
+        if let Some(master) = self.master {
+            entry.master = master == registry::Switch::On;
         }
     }
 }
@@ -81,18 +57,16 @@ pub(crate) enum Command {
         /// What people see them called (default: NAME).
         #[arg(long)]
         display_name: Option<String>,
-        #[command(flatten)]
-        shares: Shares,
-        /// Do not show a pairing code at the end.
-        #[arg(long)]
+        /// Do not show how to connect at the end.
+        #[arg(long, hide = true)]
         no_pair: bool,
         /// Print every step and run nothing.
         #[arg(long)]
         dry_run: bool,
     },
-    /// Show a new pairing code for their app or browser.
-    Pair { name: String },
-    /// Each person: port, worker, and address.
+    /// Their address, a new pairing code, and a QR code to hand over.
+    Connect { name: String },
+    /// Each person: status, address, what they get, and their projects.
     List {
         #[arg(long)]
         json: bool,
@@ -101,7 +75,7 @@ pub(crate) enum Command {
     Update {
         name: Option<String>,
         #[command(flatten)]
-        shares: Shares,
+        settings: Settings,
         /// Print every step and run nothing.
         #[arg(long)]
         dry_run: bool,
@@ -128,42 +102,6 @@ pub(crate) enum Command {
     },
     /// Change what people see a person called.
     Rename { name: String, display_name: String },
-    /// Your skills and MCP servers, and what each person has picked.
-    Shared {
-        /// One person's picks (default: what everyone has).
-        name: Option<String>,
-        #[arg(long)]
-        json: bool,
-    },
-    /// Share one of your skills or MCP servers with a person, everyone, or
-    /// your container projects; nothing is shared until you pick it.
-    Pick {
-        /// The person (none with --everyone or --machines).
-        name: Option<String>,
-        #[arg(long, conflicts_with = "mcp")]
-        skill: Option<String>,
-        #[arg(long)]
-        mcp: Option<String>,
-        /// Stop sharing it.
-        #[arg(long)]
-        off: bool,
-        /// Everyone: current and future people.
-        #[arg(long, conflicts_with = "machines")]
-        everyone: bool,
-        /// Your own container projects.
-        #[arg(long)]
-        machines: bool,
-        /// Then reload their Claude sessions that predate it, each once idle.
-        #[arg(long)]
-        reload: bool,
-    },
-    /// Reload a person's Claude sessions (or your container projects') that
-    /// predate the MCP servers you share now, each once idle.
-    Reload {
-        name: Option<String>,
-        #[arg(long)]
-        machines: bool,
-    },
 }
 
 /// What the admin's own configuration gives people.
@@ -196,22 +134,19 @@ impl Admin {
 }
 
 pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
-    if matches!(
-        command,
-        Command::Shared { .. } | Command::Pick { .. } | Command::Reload { .. }
-    ) {
-        return shared_command(command);
+    match &command {
+        Command::List { json } => return super::sharing::cli::people_list(*json),
+        Command::Connect { name } => return super::sharing::cli::people_connect(name),
+        Command::Rename { name, display_name } => {
+            return super::sharing::cli::people_rename(name, display_name);
+        }
+        _ => {}
     }
     let system = System::from_environment()?;
     let directory = vendetta_protocol::state_directory();
     let admin = Admin::load(config)?;
-    if let Command::List { json } = command {
-        return list(&system, &directory, json);
-    }
     if let Command::Add { name, .. }
-    | Command::Pair { name }
     | Command::Remove { name, .. }
-    | Command::Rename { name, .. }
     | Command::Update {
         name: Some(name), ..
     } = &command
@@ -232,7 +167,6 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             port,
             tailnet_host,
             display_name,
-            shares,
             no_pair,
             dry_run,
         } => {
@@ -250,25 +184,15 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 port,
                 tailnet_host.as_deref(),
                 display_name,
-                shares,
                 no_pair,
                 dry_run,
             )
         }
-        Command::Rename { name, display_name } => rename(&store, &name, &display_name),
-        Command::Pair { name } => {
-            let entry = registered(&store, &name)?;
-            ensure!(
-                entry.state == State::Ready,
-                "{name} is not ready; finish with `vendetta instance add {name}`"
-            );
-            system.run(&pair_command(&name))
-        }
         Command::Update {
             name,
-            shares,
+            settings,
             dry_run,
-        } => update(&system, &store, &admin, name.as_deref(), shares, dry_run),
+        } => update(&system, &store, &admin, name.as_deref(), settings, dry_run),
         Command::Remove {
             name,
             keep_state,
@@ -286,10 +210,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             Removal { plan, expect },
             dry_run,
         ),
-        Command::List { .. }
-        | Command::Shared { .. }
-        | Command::Pick { .. }
-        | Command::Reload { .. } => unreachable!(),
+        Command::List { .. } | Command::Connect { .. } | Command::Rename { .. } => unreachable!(),
     }
 }
 
@@ -357,8 +278,6 @@ struct Seen {
     units: bool,
     /// Their folder and config are what the admin decides now.
     folder: bool,
-    /// The modes their worker reads.
-    shared: Option<registry::Modes>,
     active: bool,
     enabled: bool,
     endpoint: bool,
@@ -540,7 +459,6 @@ fn observe(
     Ok(Seen {
         units: units_current() && system.enabled(RESTART_UNIT),
         folder,
-        shared: setup::shared(&state),
         active: system.active(&units),
         enabled: units.iter().all(|unit| system.enabled(unit)),
         endpoint: port.is_some_and(system::endpoint_up),
@@ -590,12 +508,11 @@ impl Plan<'_> {
     }
 
     fn folder(&self, seen: &Seen) -> Step {
-        let modes = seen.entry.as_ref().map(Instance::modes);
         Step::new(
             "folder",
-            done_if(seen.folder && modes.is_some() && seen.shared == modes),
+            done_if(seen.folder && seen.entry.is_some()),
             vec![Cmd::Note(format!(
-                "write {}: their config and what they take from you",
+                "write {}: their config",
                 root_of(self.name).display()
             ))],
         )
@@ -743,7 +660,7 @@ impl Plan<'_> {
             block(
                 &mut steps,
                 &format!(
-                    "{} is not ready; finish with `vendetta instance add {}`",
+                    "{} is not ready; finish with `vendetta people add {}`",
                     self.name, self.name
                 ),
             );
@@ -1069,7 +986,7 @@ fn has_master(admin: &Admin, entry: &Instance) -> bool {
     admin.people.master && entry.master
 }
 
-/// Writes their folder: config, and what they take from the admin.
+/// Writes their folder: their config.
 fn write_folder(admin: &Admin, store: &Store, name: &str) -> Result<()> {
     let entry = registered(store, name)?;
     let layout = Layout::of(name)?;
@@ -1080,11 +997,7 @@ fn write_folder(admin: &Admin, store: &Store, name: &str) -> Result<()> {
         &entry.public_url,
         has_master(admin, &entry),
     ))?;
-    setup::share(&layout.root, entry.modes())?;
-    store.update(name, |entry| {
-        entry.applied = Some(entry.modes());
-        true
-    })
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1096,7 +1009,6 @@ fn add(
     port: Option<u16>,
     tailnet_host: Option<&str>,
     display_name: Option<String>,
-    shares: Shares,
     no_pair: bool,
     dry: bool,
 ) -> Result<()> {
@@ -1106,7 +1018,7 @@ fn add(
         .as_ref()
         .is_some_and(|entry| entry.state == State::Removing)
     {
-        bail!("{name} is being removed; finish with `vendetta instance remove {name}`");
+        bail!("{name} is being removed; finish with `vendetta people remove {name}`");
     }
     if entry.is_none() {
         ensure!(
@@ -1142,11 +1054,7 @@ fn add(
             system::public_url(owner_url.as_deref(), tailnet_host.or(node), port)?
         }
     };
-    let theirs = shares
-        .master
-        .map_or(entry.as_ref().is_none_or(|entry| entry.master), |switch| {
-            switch == registry::Switch::On
-        });
+    let theirs = entry.as_ref().is_none_or(|entry| entry.master);
     let plan = Plan {
         name,
         port,
@@ -1160,12 +1068,6 @@ fn add(
         let seen = observe(system, store, admin, name, Some(port), None)?;
         print_plan(name, &plan.add(&seen, &HashSet::new()));
         return Ok(());
-    }
-    if entry.is_some() && !shares.changes().is_empty() {
-        store.update(name, |entry| {
-            shares.apply(entry);
-            true
-        })?;
     }
     if !system.lingering() {
         eprintln!(
@@ -1190,13 +1092,8 @@ fn add(
                     failed_step: None,
                     created: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                     display_name: display_name.clone(),
-                    claude: Default::default(),
-                    git: Default::default(),
-                    services: Default::default(),
                     master: true,
-                    applied: None,
                 });
-                shares.apply(registry.instances.last_mut().expect("just pushed"));
                 store.save(&registry)?;
                 // What a new person gets before their worker or Master starts:
                 // Claude, Git, and Voice; skills, servers, and passwords off.
@@ -1214,7 +1111,7 @@ fn add(
         },
     );
     if let Err(error) = result {
-        eprintln!("Rerun `vendetta instance add {name}` to finish; done steps are skipped.");
+        eprintln!("Rerun `vendetta people add {name}` to finish; done steps are skipped.");
         return Err(error);
     }
     println!(
@@ -1237,7 +1134,7 @@ fn update(
     store: &Store,
     admin: &Admin,
     only: Option<&str>,
-    shares: Shares,
+    settings: Settings,
     dry: bool,
 ) -> Result<()> {
     let registry: Registry = store.load()?;
@@ -1259,18 +1156,16 @@ fn update(
     for instance in chosen {
         let name = instance.name.as_str();
         let run = || -> Result<()> {
-            if !shares.changes().is_empty() && !dry {
+            if settings.changes() && !dry {
                 store.update(name, |entry| {
-                    shares.apply(entry);
+                    settings.apply(entry);
                     true
                 })?;
             }
             let mut chosen = instance.clone();
-            shares.apply(&mut chosen);
-            // What their folder last said, before this update writes it.
-            let had = instance
-                .applied
-                .map_or(instance.master, |applied| applied.master);
+            settings.apply(&mut chosen);
+            // What the registry said before this update.
+            let had = instance.master;
             let plan = Plan {
                 name,
                 port: instance.port,
@@ -1526,7 +1421,7 @@ fn remove(
         },
     );
     if let Err(error) = result {
-        eprintln!("Rerun `vendetta instance remove {name}` to finish; done steps are skipped.");
+        eprintln!("Rerun `vendetta people remove {name}` to finish; done steps are skipped.");
         return Err(error);
     }
     match archive {
@@ -1598,6 +1493,15 @@ pub(crate) fn follow_address(
     Ok(())
 }
 
+/// `people_rename` in the admin's worker: the registry's display name.
+pub(crate) fn rename_here(name: &str, display_name: &str) -> Result<()> {
+    rename(
+        &Store::open(&vendetta_protocol::state_directory())?,
+        name,
+        display_name,
+    )
+}
+
 fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
     ensure!(
         vendetta_protocol::sharing::valid_display_name(display_name),
@@ -1605,460 +1509,13 @@ fn rename(store: &Store, name: &str, display_name: &str) -> Result<()> {
     );
     ensure!(
         store.load()?.get(name).is_some(),
-        "{name} is not an instance Vendetta added"
+        "sharing_unknown: {name} is not a person Vendetta added"
     );
     store.update(name, |entry| {
         entry.display_name = Some(display_name.to_owned());
         true
     })?;
-    println!("{name} is now shown as {display_name}");
     Ok(())
-}
-
-/// `shared`, `pick`, and `reload`, through the worker, which keeps the picks
-/// and reaches people.
-fn shared_command(command: Command) -> Result<()> {
-    let client =
-        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "instance-shared")?;
-    let person = |name: Option<String>, machines: bool| -> Result<String> {
-        match (name, machines) {
-            (_, true) => Ok(crate::claude_proxy::shared_tools::MACHINES.to_owned()),
-            (Some(name), false) => Ok(name),
-            (None, false) => anyhow::bail!("Name a person, or --machines"),
-        }
-    };
-    match command {
-        Command::Shared { name, json } => {
-            let listing = client.call("share_items", serde_json::json!({}))?;
-            let picker = match &name {
-                Some(name) => Some(client.call("share_picker", serde_json::json!({"name": name}))?),
-                None => None,
-            };
-            if json {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&picker.unwrap_or(listing))?
-                );
-                return Ok(());
-            }
-            if listing["plugin"] != "running" {
-                println!("The claude-proxy plugin is not running: nothing can be shared.");
-            }
-            match picker {
-                Some(picker) => {
-                    println!("{}", picker["state"]["detail"].as_str().unwrap_or_default());
-                    for item in picker["items"].as_array().into_iter().flatten() {
-                        println!(
-                            "  {:<11} {:<10} {}{}",
-                            item["status"].as_str().unwrap_or_default(),
-                            item["subtitle"].as_str().unwrap_or_default(),
-                            item["title"].as_str().unwrap_or_default(),
-                            if item["everyone"] == true {
-                                " (everyone)"
-                            } else {
-                                ""
-                            },
-                        );
-                    }
-                }
-                None => {
-                    for (kind, key) in [("MCP server", "mcp"), ("Skill", "skills")] {
-                        for item in listing[key].as_array().into_iter().flatten() {
-                            let name = item["name"].as_str().unwrap_or_default();
-                            let everyone = listing["everyone"][key]
-                                .as_array()
-                                .is_some_and(|names| names.iter().any(|n| n == name));
-                            let note = match item["reason"].as_str() {
-                                Some(reason) => format!(": {reason}"),
-                                None if everyone => " (everyone)".into(),
-                                None => String::new(),
-                            };
-                            println!("  {kind:<10} {name}{note}");
-                        }
-                    }
-                }
-            }
-            Ok(())
-        }
-        Command::Pick {
-            name,
-            skill,
-            mcp,
-            off,
-            everyone,
-            machines,
-            reload,
-        } => {
-            let item = match (skill, mcp) {
-                (Some(skill), None) => format!("skill:{skill}"),
-                (None, Some(mcp)) => format!("mcp:{mcp}"),
-                _ => anyhow::bail!("Name one: --skill NAME or --mcp NAME"),
-            };
-            let mut args = serde_json::json!({"item": item, "on": !off, "reload": reload});
-            if everyone {
-                args["everyone"] = true.into();
-            } else {
-                args["name"] = person(name, machines)?.into();
-            }
-            let said = client.call("instance_share_item", args)?;
-            println!(
-                "{} {}",
-                if off { "No longer shared:" } else { "Shared:" },
-                item
-            );
-            if let Some(reloads) = said["reloads"].as_array() {
-                for reload in reloads {
-                    describe_reload(reload);
-                }
-            }
-            Ok(())
-        }
-        Command::Reload { name, machines } => {
-            let said = client.call(
-                "instance_reload",
-                serde_json::json!({"name": person(name, machines)?}),
-            )?;
-            describe_reload(&said);
-            Ok(())
-        }
-        _ => unreachable!(),
-    }
-}
-
-fn describe_reload(said: &serde_json::Value) {
-    let name = said["name"].as_str().unwrap_or_default();
-    if let Some(error) = said["error"].as_str() {
-        println!("{name}: {error}");
-        return;
-    }
-    let sessions = said["sessions"].as_array().cloned().unwrap_or_default();
-    if sessions.is_empty() {
-        println!("{name}: no running conversation predates what you share");
-    }
-    let waiting = sessions.iter().filter(|s| s["state"] == "pending").count();
-    if !sessions.is_empty() {
-        println!(
-            "{name}: {} conversation{} reload{}; {waiting} once idle",
-            sessions.len(),
-            if sessions.len() == 1 { "" } else { "s" },
-            if sessions.len() == 1 { "s" } else { "" },
-        );
-    }
-}
-
-fn none_if_empty(text: String) -> String {
-    if text.is_empty() { "none".into() } else { text }
-}
-
-fn list(system: &System, directory: &Path, json: bool) -> Result<()> {
-    let mut rows = rows(system, directory)?;
-    let registry = Store::peek(directory)?;
-    // Their machines and own connections come from the worker, which links to them.
-    let client = vendetta_protocol::socket_path()
-        .and_then(|socket| vendetta_protocol::Client::connect(&socket, "instance-list"))
-        .ok();
-    let linked = client
-        .as_ref()
-        .and_then(|client| client.call("instances", serde_json::json!({})).ok());
-    for row in &mut rows {
-        let name = row["name"].as_str().unwrap_or_default().to_owned();
-        if let Some(instance) = registry.instances.iter().find(|i| i.name == name) {
-            row["providers"] = providers(instance);
-        }
-        let linked_row = linked
-            .as_ref()
-            .and_then(|linked| linked["instances"].as_array())
-            .into_iter()
-            .flatten()
-            .find(|other| other["name"] == row["name"]);
-        // Their machines on an image an earlier install built.
-        row["old_images"] = serde_json::json!(
-            linked_row
-                .and_then(|other| other["projects"].as_array())
-                .into_iter()
-                .flatten()
-                .filter(|project| project["old_image"] == true)
-                .filter_map(|project| project["name"].as_str())
-                .collect::<Vec<_>>()
-        );
-        // Their own connections, as the worker's People page words them.
-        let page = client.as_ref().and_then(|client| {
-            client
-                .call(
-                    "ui_page",
-                    serde_json::json!({"plugin": crate::plugins::ui::WORKER,
-                        "page": format!("{}{name}", crate::people::connections::PEOPLE_PAGE)}),
-                )
-                .ok()
-        });
-        row["connected"] = serde_json::json!(
-            page.as_ref()
-                .and_then(|page| page["nodes"].as_object())
-                .into_iter()
-                .flatten()
-                .filter(|(key, _)| key.starts_with("own:"))
-                .filter_map(|(_, node)| node["text"].as_str())
-                .collect::<Vec<_>>()
-        );
-    }
-    if json {
-        println!("{}", serde_json::to_string_pretty(&rows)?);
-        return Ok(());
-    }
-    let tailnet = crate::plugins::tailnet::read();
-    if let Some(admin) = tailnet
-        .as_ref()
-        .and_then(|status| crate::plugins::tailnet::target(status, "admin"))
-        && let Some(note) = admin["note"].as_str()
-    {
-        print!("{}", wrapped("You: ", "     ", note));
-    }
-    if rows.is_empty() {
-        println!("No people. Add one with `vendetta instance add NAME`.");
-    }
-    for row in rows {
-        println!(
-            "{}  port {}  {}  {}  worker {}, endpoint {}",
-            row["name"].as_str().unwrap_or_default(),
-            row["port"],
-            row["web"].as_str().unwrap_or_default(),
-            row["state"].as_str().unwrap_or_default(),
-            row["worker"].as_str().unwrap_or_default(),
-            row["endpoint"].as_str().unwrap_or_default(),
-        );
-        let listed = |on: bool| {
-            row["providers"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|provider| provider["origin"] == "admin")
-                .filter(|provider| (provider["state"]["status"] == "shared") == on)
-                .map(|provider| {
-                    let name = provider["id"].as_str().unwrap_or_default();
-                    let pending = row["pending"]
-                        .as_array()
-                        .is_some_and(|pending| pending.iter().any(|id| id == name));
-                    if pending {
-                        format!("{name} (at the next update)")
-                    } else {
-                        name.to_owned()
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
-        let (shared, own) = (listed(true), listed(false));
-        println!(
-            "    yours: {}; their own: {}",
-            none_if_empty(shared.join(", ")).replace("none", "nothing"),
-            none_if_empty(own.join(", ")).replace("none", "nothing"),
-        );
-        let connected: Vec<&str> = row["connected"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|line| line.as_str())
-            .collect();
-        if !connected.is_empty() {
-            println!("    connected: {}", connected.join(", "));
-        }
-        if let Some(old) = row["old_images"].as_array().filter(|old| !old.is_empty()) {
-            let names: Vec<&str> = old.iter().filter_map(|name| name.as_str()).collect();
-            print!(
-                "{}",
-                wrapped(
-                    "    ",
-                    "    ",
-                    &format!(
-                        "machines on an old image: {}. Recreate each once its agents \
-                         are done (vendetta machine recreate NAME --stop --instance {}).",
-                        names.join(", "),
-                        row["name"].as_str().unwrap_or_default()
-                    )
-                )
-            );
-        }
-        if let Some(note) = row["address"]["note"].as_str() {
-            print!("{}", wrapped("    ", "    ", note));
-        }
-    }
-    // The policy snippet once, while any name waits for approval.
-    if let Some(status) = &tailnet
-        && let Some(policy) = status["policy"].as_str()
-        && status["targets"]
-            .as_array()
-            .is_some_and(|targets| targets.iter().any(|t| t["state"] == "waiting"))
-    {
-        let mut services: Vec<&str> = status["targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|target| target["state"] == "waiting")
-            .filter_map(|target| target["service"].as_str())
-            .collect();
-        services.sort_unstable();
-        services.dedup();
-        println!(
-            "\nFirst define each waiting name in the admin console, Services, Advertise, Define a Service, \
-             with endpoint tcp:443: {}.\nThen, once for every name: add this to the tailnet policy \
-             (its autoApprovers and grants):\n{policy}",
-            services.join(", ")
-        );
-    }
-    Ok(())
-}
-
-/// The registry's people, as `instance list --json` shows them.
-pub(super) fn list_rows() -> Result<Vec<serde_json::Value>> {
-    rows(
-        &System::from_environment()?,
-        &vendetta_protocol::state_directory(),
-    )
-}
-
-fn rows(system: &System, directory: &Path) -> Result<Vec<serde_json::Value>> {
-    let registry = Store::peek(directory)?;
-    // In the worker its own status; in a terminal, the worker's.
-    let tailnet = match crate::plugins::tailnet::status() {
-        status if status["plugin"] == "running" => Some(status),
-        _ => crate::plugins::tailnet::read(),
-    };
-    let mut rows = Vec::new();
-    for instance in &registry.instances {
-        let state = match instance.state {
-            State::Ready => "ready".to_owned(),
-            State::Adding => format!(
-                "incomplete: {}",
-                instance.failed_step.as_deref().unwrap_or("add")
-            ),
-            State::Removing => format!(
-                "removing: {}",
-                instance.failed_step.as_deref().unwrap_or("remove")
-            ),
-        };
-        let worker = system.active(&system::units(&instance.name));
-        let endpoint = system::endpoint_up(instance.port);
-        // The Tailscale plugin's word on their address: its state, and what
-        // the owner should know, such as the one step an approval needs.
-        let address = tailnet.as_ref().and_then(|status| {
-            let target =
-                crate::plugins::tailnet::target(status, &format!("instance:{}", instance.name))?;
-            Some(serde_json::json!({
-                "state": target["state"],
-                "service": target["service"],
-                "web_url": target["url"].as_str().map(system::web_url),
-                "port_web_url": target["port_url"].as_str().map(system::web_url),
-                "service_web_url": target["service_url"].as_str().map(system::web_url),
-                "note": target["note"],
-                "policy": target["policy"],
-            }))
-        });
-        rows.push(serde_json::json!({
-            "name": instance.name,
-            "display_name": instance.display_name.as_deref().unwrap_or(&instance.name),
-            "port": instance.port,
-            "web": system::web_url(&address_in_use(instance)),
-            "state": state,
-            "worker": if worker { "running" } else { "stopped" },
-            "endpoint": if endpoint { "up" } else { "down" },
-            // They run this install: there is nothing to be behind.
-            "current": true,
-            "address": address,
-            // What they take from the admin that is not written to their folder yet.
-            "pending": registry::Capability::ALL
-                .into_iter()
-                .filter(|capability| {
-                    instance
-                        .applied
-                        .is_none_or(|applied| applied.get(*capability) != instance.modes().get(*capability))
-                })
-                .map(|capability| capability.provider())
-                .collect::<Vec<_>>(),
-        }));
-    }
-    Ok(rows)
-}
-
-/// A note in lines of at most 96 columns, broken only between words, so an
-/// address such as `https://host:8743/` is never split across lines.
-fn wrapped(first: &str, rest: &str, text: &str) -> String {
-    const WIDTH: usize = 96;
-    let mut out = String::new();
-    let mut line = first.to_owned();
-    let mut empty = true;
-    for word in text.split_whitespace() {
-        if !empty && line.chars().count() + 1 + word.chars().count() > WIDTH {
-            out.push_str(&line);
-            out.push('\n');
-            line = rest.to_owned();
-            empty = true;
-        }
-        if !empty {
-            line.push(' ');
-        }
-        line.push_str(word);
-        empty = false;
-    }
-    out.push_str(&line);
-    out.push('\n');
-    out
-}
-
-/// What the admin gives `name` now, each capability as `providers` words it,
-/// and their display name; none for someone Vendetta did not add.
-pub(super) fn given(name: &str) -> Result<Option<(String, serde_json::Value)>> {
-    let registry = Store::peek(&vendetta_protocol::state_directory())?;
-    Ok(registry
-        .instances
-        .iter()
-        .find(|instance| instance.name == name)
-        .map(|instance| {
-            (
-                instance
-                    .display_name
-                    .clone()
-                    .unwrap_or_else(|| instance.name.clone()),
-                providers(instance),
-            )
-        }))
-}
-
-/// Each of the admin's capabilities as a provider the admin gives this
-/// person: `shared` or `off`, a quiet detail while it is not set up on their
-/// side yet or the admin has none to give, and the switch (`share`, `unshare`).
-fn providers(instance: &Instance) -> serde_json::Value {
-    let modes = instance.modes();
-    serde_json::Value::Array(
-        registry::Capability::ALL
-            .into_iter()
-            .map(|capability| {
-                let mode = modes.get(capability);
-                let on = mode == registry::Mode::Proxy;
-                let applied = instance
-                    .applied
-                    .is_some_and(|applied| applied.get(capability) == mode);
-                let (name, description, symbol) = capability.shown();
-                let mut state = serde_json::json!({"status": if on { "shared" } else { "off" }});
-                if !crate::people::capabilities::available(capability) {
-                    state["detail"] = "Not set up on your side".into();
-                } else if !applied {
-                    state["detail"] = "Pending update".into();
-                }
-                let mut provider = serde_json::json!({
-                    "id": capability.provider(),
-                    "name": name,
-                    "description": description,
-                    "icon": {"symbol": symbol},
-                    "origin": "admin",
-                    "state": state,
-                    "actions": [if on { "unshare" } else { "share" }],
-                });
-                if let Some(confirm) = capability.confirm_off() {
-                    provider["confirm_off"] = confirm.into();
-                }
-                provider
-            })
-            .collect(),
-    )
 }
 
 #[cfg(test)]
@@ -2086,11 +1543,7 @@ mod tests {
             failed_step: None,
             created: "2026-11-11T00:00:00Z".into(),
             display_name: None,
-            claude: Default::default(),
-            git: Default::default(),
-            services: Default::default(),
             master: true,
-            applied: None,
         }
     }
 
@@ -2225,28 +1678,6 @@ mod tests {
             ..seen
         };
         assert_eq!(master(off(), &none).0, Status::Done);
-    }
-
-    #[test]
-    fn the_master_switch_is_a_provider_the_admin_gives_that_asks_before_off() {
-        let mut ana = entry(State::Ready);
-        let switch = |ana: &Instance| {
-            providers(ana)
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|provider| provider["id"] == "master")
-                .cloned()
-                .unwrap()
-        };
-        let on = switch(&ana);
-        assert_eq!(on["state"]["status"], "shared");
-        assert_eq!(on["actions"], serde_json::json!(["unshare"]));
-        assert!(on["confirm_off"].as_str().unwrap().contains("not deleted"));
-        ana.set(registry::Capability::Master, registry::Switch::Off.mode());
-        assert!(!ana.master);
-        assert_eq!(switch(&ana)["state"]["status"], "off");
-        assert_eq!(registry::Capability::Master.value(false), "off");
     }
 
     #[test]

@@ -1,7 +1,6 @@
 //! A person's folder, as the admin writes it: their config, which the admin
 //! owns (the tables Vendetta sets are written again on every add and update;
-//! anything else in the file is kept), what they take from the admin, and
-//! their address. Nothing here runs as anyone else.
+//! anything else in the file is kept), and their address. Nothing here runs as anyone else.
 
 use anyhow::{Context, Result};
 use std::fs;
@@ -195,22 +194,6 @@ fn private_folder(path: &Path) -> Result<()> {
 
 /// Where a person's worker reads what it takes from the admin: in its state
 /// folder.
-pub(crate) const SHARED: &str = "shared.json";
-
-/// What a person takes from the admin, as their worker reads it: absent for
-/// the admin and anyone else, so nothing is taken.
-pub(crate) fn shared(state: &Path) -> Option<super::registry::Modes> {
-    let bytes = fs::read(state.join(SHARED)).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-/// Writes what they take from the admin where their worker reads it.
-pub(crate) fn share(root: &Path, modes: super::registry::Modes) -> Result<()> {
-    let state = crate::people::person::state_directory(root);
-    private_folder(&state)?;
-    write_replacing(&state.join(SHARED), &serde_json::to_string(&modes)?, 0o600)
-}
-
 /// Write a file through a temporary beside it, so readers see old or new.
 pub(crate) fn write_replacing(path: &Path, text: &str, mode: u32) -> Result<()> {
     let directory = path.parent().context("No parent")?;
@@ -329,19 +312,5 @@ mod tests {
         let without = person(&root, &machines, &limits, &none);
         let tables = without.tables().unwrap();
         assert!(tables["plugins"].get("github").is_none());
-    }
-
-    #[test]
-    fn share_writes_the_marker_the_worker_reads() {
-        let folder = tempfile::tempdir().unwrap();
-        let modes = super::super::registry::Modes {
-            claude: super::super::registry::Mode::Own,
-            ..Default::default()
-        };
-        share(folder.path(), modes).unwrap();
-        assert_eq!(
-            shared(&crate::people::person::state_directory(folder.path())),
-            Some(modes)
-        );
     }
 }

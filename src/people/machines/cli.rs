@@ -34,14 +34,14 @@ pub enum Command {
         name: String,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// Stop a machine; its agents end and resume later.
     Stop {
         name: String,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// Move a stopped machine onto the current image, keeping its volumes and clone.
     Recreate {
@@ -51,7 +51,7 @@ pub enum Command {
         stop: bool,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// Remove a machine's container.
     Remove {
@@ -76,7 +76,7 @@ pub enum Command {
         name: String,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// Send a branch of your repo into the machine as refs/remotes/owner/*.
     Update {
@@ -85,7 +85,7 @@ pub enum Command {
         reference: Option<String>,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// A shell in the machine's clone.
     Shell { name: String },
@@ -125,7 +125,7 @@ pub enum ProjectCommand {
         remote: bool,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// Remove a container project: its container, volumes, and clone, and its
     /// folder when Vendetta made it (new or cloned). The plan says first what
@@ -146,13 +146,13 @@ pub enum ProjectCommand {
         confirm: Option<String>,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
     /// The container projects, as JSON.
     List {
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
-        instance: Option<String>,
+        person: Option<String>,
     },
 }
 
@@ -290,17 +290,20 @@ impl Machines {
         Ok(built)
     }
 
-    fn run(&self, machine: &Machine) -> Result<()> {
+    /// Makes and starts its container. Returns whether its Claude is its
+    /// own login: as the admin's resolver says when it is made.
+    fn run(&self, machine: &Machine) -> Result<bool> {
         let built = self.image()?;
-        proxies_ready(machine)?;
+        let mut machine = machine.clone();
+        machine.own_claude = proxies_ready(&machine)?;
         machine.write_instructions(&self.settings.instructions)?;
         self.runtime.checked(
             &self
                 .runtime
-                .run_arguments(machine, &built.tag, &self.instance),
+                .run_arguments(&machine, &built.tag, &self.instance),
             "Starting the container",
         )?;
-        Ok(())
+        Ok(machine.own_claude)
     }
 }
 
@@ -611,7 +614,7 @@ fn built_matches(
 
 /// Whether the image last built is this install's and still there. A
 /// person's machines run whatever the admin built last, while it is there:
-/// only the admin builds, and `instance update` builds again.
+/// only the admin builds, and `people update` builds again.
 pub fn image_current(context: &Machines) -> Result<bool> {
     let Some(built) = context.built()? else {
         return Ok(false);
@@ -701,7 +704,7 @@ pub fn obtain(context: &Machines, claude: Option<&str>) -> Result<()> {
 /// install's image sources: the same commit, or one that changed none of them.
 fn pull(context: &Machines) -> Result<()> {
     if crate::people::person::is_person() {
-        bail!("image_unavailable: the admin gets people's machine image: vendetta instance update");
+        bail!("image_unavailable: the admin gets people's machine image: vendetta people update");
     }
     let local = "vendetta machine image build --local";
     let (Some(revision), Some(sources)) = (REVISION, SOURCES) else {
@@ -769,9 +772,7 @@ fn build_context(directory: &Path) -> Result<String> {
 
 pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
     if crate::people::person::is_person() {
-        bail!(
-            "image_unavailable: the admin builds people's machine image: vendetta instance update"
-        );
+        bail!("image_unavailable: the admin builds people's machine image: vendetta people update");
     }
     let directory = context
         .state
@@ -988,8 +989,8 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
             "Creating a volume",
         )?;
     }
-    context.run(machine)?;
-    if machine.claude_dir.is_some() && !machine.own_claude {
+    let own_claude = context.run(machine)?;
+    if machine.claude_dir.is_some() && !own_claude {
         println!(
             "Created {}: its Claude uses your login through the Claude proxy",
             machine.name
@@ -1070,12 +1071,15 @@ fn providers_ready(machine: &Machine) -> Result<()> {
 /// container mounts it (Docker would make a missing bind source as root),
 /// and their sockets waited for briefly. Each proxy on its own: a socket
 /// that has not come is said, not fatal (Claude retries; git reads its
-/// gitconfig at each run).
-pub fn proxies_ready(machine: &Machine) -> Result<()> {
+/// gitconfig at each run). Returns whether its Claude is its own login: a
+/// person's machine takes the admin's only while the admin's resolver gives
+/// it Claude, asked each time.
+pub fn proxies_ready(machine: &Machine) -> Result<bool> {
     providers_ready(machine)?;
     if machine.claude_dir.is_none() && machine.git_dir.is_none() {
-        return Ok(());
+        return Ok(machine.own_claude);
     }
+    let mut own_claude = machine.own_claude;
     // Its parent, the machine's own folder, is private before anything is made in it.
     private_directory(&machine.directory)?;
     let admin = !crate::people::person::is_person();
@@ -1124,7 +1128,10 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
         // Folders made before, with the admin out of reach now: waited for as
         // though it served.
         let git_coming = match asked {
-            Ok(asked) => asked["git_served"] == true,
+            Ok(asked) => {
+                own_claude = asked["claude_login"] != true;
+                asked["git_served"] == true
+            }
             Err(error) if needed => anyhow::bail!(
                 "proxy_unavailable: the admin's proxies cannot serve {}: {error:#}",
                 machine.name
@@ -1146,7 +1153,7 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
             private_directory(dir)?;
         }
         if let Some(dir) = machine.claude_dir.as_ref().filter(|dir| !dir.is_dir())
-            && machine.own_claude
+            && own_claude
         {
             private_directory(dir)?;
         }
@@ -1154,7 +1161,7 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
     let mut wanted = Vec::new();
     if let Some(dir) = &machine.claude_dir {
         crate::claude_proxy::prepare_machine(dir, admin)?;
-        if !machine.own_claude {
+        if !own_claude {
             wanted.push((dir.join(crate::claude_proxy::SOCKET), "claude"));
         }
     }
@@ -1193,7 +1200,7 @@ pub fn proxies_ready(machine: &Machine) -> Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(own_claude)
 }
 
 /// `create`, finishing what an earlier run left: the clone, volumes, and
@@ -1260,7 +1267,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
         }
     }
     proxies_ready(machine)?;
-    context.run(machine)
+    context.run(machine).map(|_| ())
 }
 
 pub fn start(context: &Machines, machine: &Machine) -> Result<()> {

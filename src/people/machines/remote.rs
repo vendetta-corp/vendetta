@@ -1,4 +1,4 @@
-//! `vendetta machine … --instance PERSON`: the admin's machine and container
+//! `vendetta machine … --person PERSON`: the admin's machine and container
 //! project commands in another person's Vendetta. They go through this
 //! worker, whose link has that person's worker carry them out as them; jobs
 //! there are followed here, step by step.
@@ -8,32 +8,28 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// Runs `command` through the worker when it names an instance.
+/// Runs `command` through the worker when it names a person.
 pub fn command(command: &Command) -> Option<Result<()>> {
-    let (instance, method, args) = match command {
-        Command::Start { name, instance } => (instance, "machine_start", json!({"name": name})),
-        Command::Stop { name, instance } => (instance, "machine_stop", json!({"name": name})),
-        Command::Fetch { name, instance } => (instance, "machine_fetch", json!({"name": name})),
+    let (person, method, args) = match command {
+        Command::Start { name, person } => (person, "machine_start", json!({"name": name})),
+        Command::Stop { name, person } => (person, "machine_stop", json!({"name": name})),
+        Command::Fetch { name, person } => (person, "machine_fetch", json!({"name": name})),
         Command::Update {
             name,
             reference,
-            instance,
+            person,
         } => (
-            instance,
+            person,
             "machine_update",
             json!({"name": name, "ref": reference}),
         ),
-        Command::Recreate {
-            name,
-            stop,
-            instance,
-        } => (
-            instance,
+        Command::Recreate { name, stop, person } => (
+            person,
             "machine_recreate",
             json!({"name": name, "stop": stop}),
         ),
         Command::Project { command } => match command {
-            ProjectCommand::List { instance } => (instance, "container_projects", json!({})),
+            ProjectCommand::List { person } => (person, "container_projects", json!({})),
             ProjectCommand::Add {
                 name,
                 existing,
@@ -41,7 +37,7 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 clone,
                 make_git,
                 memory,
-                instance,
+                person,
                 ..
             } => {
                 let from = match (existing, new, clone) {
@@ -51,7 +47,7 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                     _ => json!({}),
                 };
                 (
-                    instance,
+                    person,
                     "container_project_create",
                     json!({"from": from, "make_git": make_git, "memory": memory}),
                 )
@@ -61,12 +57,12 @@ pub fn command(command: &Command) -> Option<Result<()>> {
                 delete_folder,
                 plan,
                 confirm,
-                instance,
+                person,
                 ..
             } => {
-                let instance = instance.as_ref()?;
+                let person = person.as_ref()?;
                 return Some(remove(
-                    instance,
+                    person,
                     name,
                     *delete_folder,
                     *plan,
@@ -76,8 +72,8 @@ pub fn command(command: &Command) -> Option<Result<()>> {
         },
         _ => return None,
     };
-    let instance = instance.as_ref()?;
-    Some(call_and_follow(instance, method, args))
+    let person = person.as_ref()?;
+    Some(call_and_follow(person, method, args))
 }
 
 fn client() -> Result<vendetta_protocol::Client> {
@@ -86,14 +82,14 @@ fn client() -> Result<vendetta_protocol::Client> {
         .context("Your worker runs these for another person: start it with `vendetta notify start`")
 }
 
-fn with_instance(instance: &str, mut args: Value) -> Value {
-    args["instance"] = json!(instance);
+fn with_person(person: &str, mut args: Value) -> Value {
+    args["person"] = json!(person);
     args
 }
 
-fn call_and_follow(instance: &str, method: &str, args: Value) -> Result<()> {
+fn call_and_follow(person: &str, method: &str, args: Value) -> Result<()> {
     let client = client()?;
-    let result = client.call(method, with_instance(instance, args))?;
+    let result = client.call(method, with_person(person, args))?;
     match result.get("job") {
         Some(job) => follow(&client, job),
         None => {
@@ -134,7 +130,7 @@ fn follow(client: &vendetta_protocol::Client, job: &Value) -> Result<()> {
 }
 
 fn remove(
-    instance: &str,
+    person: &str,
     name: &str,
     delete_folder: bool,
     plan_only: bool,
@@ -143,8 +139,8 @@ fn remove(
     let client = client()?;
     let plan = client.call(
         "container_project_remove_plan",
-        with_instance(
-            instance,
+        with_person(
+            person,
             json!({"name": name, "delete_folder": delete_folder}),
         ),
     )?;
@@ -152,7 +148,7 @@ fn remove(
         println!("{}", serde_json::to_string_pretty(&plan)?);
         return Ok(());
     }
-    println!("Removing {instance}'s container project {name}:");
+    println!("Removing {person}'s container project {name}:");
     let warnings: Vec<&str> = plan["warnings"]
         .as_array()
         .into_iter()
@@ -174,7 +170,7 @@ fn remove(
     );
     let result = client.call(
         "container_project_remove",
-        with_instance(instance, json!({"plan": plan["plan"]})),
+        with_person(person, json!({"plan": plan["plan"]})),
     )?;
     follow(&client, result.get("job").context("No job")?)
 }

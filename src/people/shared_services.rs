@@ -13,7 +13,6 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    path::Path,
     sync::{
         Arc, LazyLock, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -34,19 +33,24 @@ const LINK_SLACK: Duration = Duration::from_secs(30);
 // The admin's side.
 
 /// Whether the admin serves `person` its services: someone in its registry
-/// who takes them, as the socket their link came on names them.
+/// the sharing resolver gives Voice now, as the socket their link came on
+/// names them.
 fn serves(person: &crate::people::peers::identity::Person) -> Result<()> {
     ensure!(
         !person.admin,
         "service_refused: the admin uses their own services"
     );
     let registry =
-        crate::people::instances::registry::Store::peek(&vendetta_protocol::state_directory())?;
-    let taken = registry.instances.iter().any(|instance| {
+        crate::people::members::registry::Store::peek(&vendetta_protocol::state_directory())?;
+    let ready = registry.instances.iter().any(|instance| {
         instance.name == person.name
-            && instance.state == crate::people::instances::registry::State::Ready
-            && instance.services == crate::people::instances::registry::Mode::Proxy
+            && instance.state == crate::people::members::registry::State::Ready
     });
+    let taken = ready
+        && crate::people::sharing::gets(
+            &crate::people::sharing::To::Person(person.name.clone()),
+            &crate::people::sharing::What::Voice,
+        );
     ensure!(
         taken,
         "service_refused: the admin has not shared its services with {}",
@@ -174,11 +178,11 @@ fn call_for(
 
 // A person's side.
 
-/// Whether this worker takes the admin's services: `shared.json` in its
-/// state folder, which `instance share` writes.
-pub(super) fn takes(state: &Path) -> bool {
-    crate::people::instances::setup::shared(state)
-        .is_some_and(|modes| modes.services == crate::people::instances::registry::Mode::Proxy)
+/// Whether this worker asks the admin for services: a person's always does;
+/// the admin answers only those it gives Voice (`service_refused`, which is
+/// none here).
+pub(super) fn takes() -> bool {
+    crate::people::person::is_person()
 }
 
 /// The admin's link, if it is linked now: a person's calls never wait for it.
@@ -204,7 +208,7 @@ fn cached_listing() -> &'static Mutex<Option<(Instant, Value)>> {
 /// What the admin shares with this person, as `admin_services` answers;
 /// none when this person takes none, or while the admin cannot be reached.
 pub(super) fn admin_listing() -> Option<Value> {
-    if !takes(&vendetta_protocol::state_directory()) {
+    if !takes() {
         return None;
     }
     if let Some((at, listing)) = cached_listing().lock().unwrap().as_ref()
@@ -215,15 +219,15 @@ pub(super) fn admin_listing() -> Option<Value> {
     let (peers, link) = admin_link()?;
     let listing = link
         .call(&peers, "admin_services", json!({}), LISTING_REPLY)
-        .inspect_err(|error| eprintln!("The admin's services: {error:#}"))
+        .inspect_err(|error| {
+            let text = format!("{error:#}");
+            if !text.contains("service_refused") {
+                eprintln!("The admin's services: {text}");
+            }
+        })
         .ok()?;
     *cached_listing().lock().unwrap() = Some((Instant::now(), listing.clone()));
     Some(listing)
-}
-
-/// Whether the admin shares anything with this person; none while unknown.
-pub(super) fn admin_shares_any() -> Option<bool> {
-    admin_listing().map(|listing| gives(&listing))
 }
 
 /// Whether a listing of what people may call (`services::shared`) gives them
@@ -267,7 +271,7 @@ pub(crate) enum Route {
 /// Whether the admin's copy answers a person's plugin's call; `None` when it
 /// is their own worker's alone.
 pub(crate) fn route(service: &str, method: &str) -> Option<Route> {
-    if !takes(&vendetta_protocol::state_directory()) {
+    if !takes() {
         None
     } else if !crate::plugins::services::declares(service, method) {
         Some(Route::Admin)

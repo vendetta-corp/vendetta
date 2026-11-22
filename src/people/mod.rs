@@ -3,10 +3,9 @@
 //! people, container machines, and what the admin gives people.
 
 pub(crate) mod admin;
-pub(crate) mod capabilities;
 pub(crate) mod connections;
-pub(crate) mod instances;
 pub(crate) mod machines;
+pub(crate) mod members;
 pub(crate) mod peers;
 pub(crate) mod person;
 mod remote;

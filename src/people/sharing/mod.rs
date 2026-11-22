@@ -3,12 +3,14 @@
 
 pub(crate) mod address;
 pub(crate) mod catalog;
+pub mod cli;
 mod methods;
 pub(crate) mod overview;
 pub(crate) mod reload;
 pub(crate) mod resolve;
 pub(crate) mod store;
 
+pub(crate) use methods::admin_projects;
 #[allow(unused_imports)]
 pub(crate) use resolve::{Resolved, Source, gets, resolve};
 #[allow(unused_imports)]
@@ -57,6 +59,31 @@ pub(crate) fn build() -> &'static str {
             .map(|byte| format!("{byte:02x}"))
             .collect()
     })
+}
+
+/// Watches the store every 2 s and publishes `sharing`, and the proxies'
+/// targets, when it changed, whoever wrote it.
+pub(crate) fn watch(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>) {
+    if crate::people::person::is_person() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("sharing-watch".into())
+        .spawn(move || {
+            let mut last = store::read(&admin_state()).ok();
+            loop {
+                std::thread::sleep(crate::worker::timer(
+                    "SHARING_WATCH",
+                    std::time::Duration::from_secs(2),
+                ));
+                let now = store::read(&admin_state()).ok();
+                if now != last {
+                    publish(&vendetta_protocol::Event::Sharing);
+                    publish(&vendetta_protocol::Event::ProxyTargets);
+                    last = now;
+                }
+            }
+        });
 }
 
 /// Routes one call, or `None` for the rest of the worker.

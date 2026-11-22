@@ -647,7 +647,7 @@ note = "Its Core tests also run on Linux; the AppKit app builds only on a Mac."
 
 [[test]]
 run = "python3 tests/sharing.py"
-paths = ["src/people/peers/**", "src/people/capabilities.rs", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**"]
+paths = ["src/people/peers/**", "src/people/sharing/**", "src/people/connections.rs", "src/people/remote.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "plugins/git-proxy/**"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 
@@ -657,14 +657,24 @@ paths = ["src/people/peers/**", "src/people/remote.rs"]
 before = ["itest"]
 
 [[test]]
-run = "python3 tests/instances.py"
-paths = ["src/people/instances/**", "src/people/person.rs", "src/plugins/tailnet.rs"]
+run = "python3 tests/people_cli.py"
+paths = ["src/people/members/**", "src/people/person.rs", "src/plugins/tailnet.rs", "src/people/sharing/store.rs", "tests/people_cli.py"]
 before = ["debug"]
 exclusive = "port-8743"  # port 8743
 
 [[test]]
+run = "python3 tests/sharing_store.py"
+paths = ["src/people/sharing/**", "src/claude_proxy/shared_tools.rs", "src/git_proxy.rs", "src/people/shared_services.rs", "tests/sharing_store.py"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/people_overview.py"
+paths = ["src/people/sharing/**", "src/people/peers/**", "src/plugins/tailnet.rs", "tests/people_overview.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/machines.py --runtime podman --people"
-paths = ["src/agents/harnesses.rs", "src/people/person.rs", "src/people/machines/**", "src/people/instances/**", "src/people/remote.rs"]
+paths = ["src/agents/harnesses.rs", "src/people/person.rs", "src/people/machines/**", "src/people/members/**", "src/people/sharing/resolve.rs", "src/claude_proxy.rs", "src/git_proxy.rs", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Podman"
 
@@ -708,7 +718,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/voice_people.py"
-paths = ["src/people/shared_services.rs", "src/people/capabilities.rs", "src/people/instances/**", "plugins/speech/**", "crates/voice/**"]
+paths = ["src/people/shared_services.rs", "src/people/sharing/**", "src/people/members/**", "plugins/speech/**", "crates/voice/**"]
 before = ["itest"]
 
 # Proxy and tailscale
@@ -726,12 +736,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/shared_tools.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/people/sharing/**", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**"]
 before = ["itest"]
 
 [[test]]
 run = "python3 tests/claude_shared.py"
-paths = ["src/claude_proxy/shared_tools.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "plugins/harness-claude/integrations/hooks/bridge.js"]
+paths = ["src/claude_proxy/shared_tools.rs", "src/people/sharing/reload.rs", "src/claude_proxy/shared_reload.rs", "plugins/claude-proxy/src/mcp_bridge.rs", "plugins/claude-proxy/src/share/**", "plugins/harness-claude/integrations/hooks/bridge.js"]
 before = ["itest"]
 needs = "claude"
 

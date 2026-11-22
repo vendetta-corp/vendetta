@@ -25,7 +25,7 @@ impl Address {
 }
 
 fn web(url: &str) -> String {
-    crate::people::instances::system::web_url(url)
+    crate::people::members::system::web_url(url)
 }
 
 /// `display`'s address: `public_url` their own, `target` the Tailscale
