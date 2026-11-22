@@ -110,9 +110,8 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 
 ## Changes and commits
 
-Keep changes focused and preserve unrelated user edits. Update `docs/`, the `website/` pages, the README where
+Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` pages, the README where
 it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
-`vendetta-pages`, and `vendetta-alerts` skills when what an agent can send the owner,
-or how it reaches them, changes. Do not add compatibility shims or migrations unless
-requested.
+`vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
+`git worktree remove` a merged branch's worktree.
 New rules go in the area's file (the table above), never here; a new area gets its own file and a row.
