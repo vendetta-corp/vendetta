@@ -28,6 +28,7 @@ files = [
   "tests/interactive-helper.ts",
   "tests/fixtures/omp_extension.py",
   "tests/tmux_control.py",
+  "tests/team_relay.py",
   "tests/plugin_smoke.py",
   "tests/people.py",
   "tests/stand_in_hyprland.py",
@@ -226,6 +227,11 @@ before = ["itest"]
 [[test]]
 run = "python3 tests/team_relay.py"
 paths = ["src/agents/mutes.rs", "src/agents/relay.rs", "src/agents/teams.rs"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/command_feed.py"
+paths = ["src/agents/command_feed.rs", "src/agents/relay.rs", "src/worker/notifications.rs", "tests/command_feed.py"]
 before = ["itest"]
 
 [[test]]
