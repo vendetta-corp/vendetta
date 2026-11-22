@@ -64,6 +64,11 @@ impl App {
                 .as_ref()
                 .map(|screen| screen as &dyn Screen)
         })
+        .or_else(|| {
+            self.people_screen
+                .as_ref()
+                .map(|screen| screen as &dyn Screen)
+        })
     }
 
     /// Every open screen.
@@ -84,6 +89,9 @@ impl App {
             self.schedule_manager
                 .as_ref()
                 .map(|screen| screen as &dyn Screen),
+            self.people_screen
+                .as_ref()
+                .map(|screen| screen as &dyn Screen),
         ]
         .into_iter()
         .flatten()
@@ -96,6 +104,9 @@ impl App {
                 .as_mut()
                 .map(|screen| screen as &mut dyn Screen),
             self.tasks_screen
+                .as_mut()
+                .map(|screen| screen as &mut dyn Screen),
+            self.people_screen
                 .as_mut()
                 .map(|screen| screen as &mut dyn Screen),
         ];
@@ -123,6 +134,7 @@ impl App {
             team_dialog,
             tasks_screen,
             schedule_manager,
+            people_screen,
             config,
             hub,
             schedules,
@@ -139,6 +151,8 @@ impl App {
         } else if let Some(screen) = tasks_screen {
             screen
         } else if let Some(screen) = schedule_manager {
+            screen
+        } else if let Some(screen) = people_screen {
             screen
         } else {
             return None;
@@ -161,8 +175,9 @@ impl App {
             && self.launch_dialog.take().is_none()
             && self.team_dialog.take().is_none()
             && self.tasks_screen.take().is_none()
+            && self.schedule_manager.take().is_none()
         {
-            self.schedule_manager = None;
+            self.people_screen = None;
         }
     }
 }

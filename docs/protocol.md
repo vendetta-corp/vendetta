@@ -707,7 +707,7 @@ agent's alerts from the merged list, as for its own, so mutes, holds, and the re
 ## People and shares
 
 Each person on the computer has a full Vendetta, all under the admin's account: the
-**admin**'s own, and each [person](instances.md)'s, whose agents run only in their
+**admin**'s own, and each [person](people.md)'s, whose agents run only in their
 container projects. A person shares a
 [container project](machines.md), every conversation of it now and later, with another
 person, who then has it in full: they read, prompt, answer, interrupt, resume, and start
