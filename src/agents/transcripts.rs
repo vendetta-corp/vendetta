@@ -84,12 +84,15 @@ impl From<wire::HistoryEntry> for HistoryEntry {
     }
 }
 
-/// Who sent a prompt whose text says so: the worker's team update, or a
+/// Who sent a prompt whose text says so: the worker's team update or command feed, or a
 /// plugin schedule's marked run.
 fn prompt_origin(text: &str) -> Option<crate::agents::prompts::Origin> {
     use crate::agents::prompts::{Origin, OriginKind};
     if crate::agents::relay::is_notice(text) {
         return Some(Origin::of(OriginKind::Worker, Some("Team update".into())));
+    }
+    if crate::agents::command_feed::is_prompt(text) {
+        return Some(Origin::of(OriginKind::Worker, Some("Command feed".into())));
     }
     vendetta_protocol::schedule_run::parse(text)
         .map(|(id, _)| Origin::of(OriginKind::Schedule, Some(id.to_owned())))
