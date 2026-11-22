@@ -687,12 +687,9 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
-  const voiceOn = useApp((s) => s.state.transcription);
-  const command = voiceOn ? [{ label: "Command", icon: <Headset size={20} />, jump: "command" as const, onClick: () => store.enterCommand() }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...command, ...nav, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, settings] : [
     chats,
-    ...command,
     ...nav,
     ...(personalHub
       ? [
@@ -821,6 +818,8 @@ export function Sidebar() {
         <StatusSummary />
         <div className="sidebar__actions">
           {!selecting && <MarkAllRead />}
+          {/* A phone's dock has no room: the line starts from the corner. */}
+          {phone && voiceOn && <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />}
           {voiceOn && !simple && (
             <Hinted jump="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
