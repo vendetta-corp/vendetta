@@ -238,6 +238,7 @@ public_url = "wss://example.invalid:{port}/v1"
                 # Command mode on: the marker names the agent the owner looks at; the
                 # chat shows only the words.
                 commander.send({'type': 'command', 'on': True, 'looking_at': looking})
+                wait_for(lambda: rpc.call('command_mode')['devices'] == 1, 'The worker did not hold the device')
                 before = typed('master')
                 frames = say(commander, 'Tell it to go.')
                 got = master_got(before, 'Tell it to go.', 'The Master did not get the owner\'s words')
@@ -338,13 +339,15 @@ public_url = "wss://example.invalid:{port}/v1"
 
                 # Off, then a dropped connection: no feed, and no marker.
                 def feed_ends(turn_off, label):
-                    # Out of command mode the owner's words go unmarked; the round trip
-                    # also gives the plugin's watcher its turn to tell the worker.
+                    # Out of command mode the owner's words go unmarked, and the worker
+                    # holds no device once the plugin's watcher told it.
                     commander_now = turn_off()
                     before = typed('master')
                     say(commander_now, f'{label} words')
                     got = master_got(before, f'{label} words', f'The Master did not get the {label} words')
                     assert MARKER not in got, got
+                    wait_for(lambda: rpc.call('command_mode')['devices'] == 0,
+                             f'The worker still holds a device in command mode ({label})')
                     # A question now reaches no feed: the sentinel below shows it.
                     set_state('top', state='input', question_pending=True, detail=f'{label} QUESTION?')
                     wait_for(lambda: any(a['pid'] == fixtures['top'][1] and a['state'] == 'input'
@@ -371,6 +374,7 @@ public_url = "wss://example.invalid:{port}/v1"
                 commander, drop_before = feed_ends(dropped, 'DROPPED')
                 # The sentinel: back in command mode, the next question reaches the feed alone.
                 commander.send({'type': 'command', 'on': True})
+                wait_for(lambda: rpc.call('command_mode')['devices'] == 1, 'The worker did not hold the device')
                 before = typed('master')
                 say(commander, 'Sentinel on')
                 master_got(before, MARKER, 'The marker did not come back')
@@ -411,6 +415,7 @@ public_url = "wss://example.invalid:{port}/v1"
                 got = master_got(before, 'After restart', 'The Master did not get "After restart"')
                 assert MARKER not in got, got
                 commander.send({'type': 'command', 'on': True, 'looking_at': looking})
+                wait_for(lambda: rpc.call('command_mode')['devices'] == 1, 'The worker did not hold the device')
                 before = typed('master')
                 say(commander, 'On again')
                 got = master_got(before, 'On again', 'The Master did not get "On again"')

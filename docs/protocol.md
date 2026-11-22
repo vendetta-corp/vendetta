@@ -357,6 +357,7 @@ Master what the owner's agents do meanwhile (the command feed, [Master](master.m
 | Method | Notes |
 |---|---|
 | `set_command_mode {device, on}` | Puts device `device` (the caller's name for it) in or out of command mode: `{on, devices}`, `devices` how many are in it now. Supervised plugins only; the app plugin calls it for each device. Kept in memory while the connection that set it lasts: a worker restart clears it, and the plugin sends it again for the devices it holds as on once it reconnects. |
+| `command_mode {}` | `{devices}`: how many devices are in command mode now. |
 | `command_feed_take {}` | Takes every command feed event still waiting, in either window: `{notice?}`, the notice below, absent when nothing waited. The feed never sends those events again. Supervised plugins only; the app plugin calls it for each marked send to the Master and puts the notice after the owner's words. |
 
 While `devices` is above 0 the worker sends the Master the **command feed**: prompts
@@ -384,6 +385,9 @@ The owner hears your reply aloud: tell them what needs them first, in one or two
 
 An error reads "reported an error." with its text quoted, an exit "exited." The Master only reports an
 approval: `answer_agent_approval` stays the owner's.
+When `devices` reaches 0, every event still waiting is dropped: nothing the feed held, or
+that happened while no device was in command mode, is told once one is again, even when
+its alert is decided after command mode began.
 
 `command_feed_take`'s notice lists the same lines under its own header, with no footer:
 
