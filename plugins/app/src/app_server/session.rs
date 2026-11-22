@@ -155,9 +155,9 @@ pub(super) fn session(
                     // In command mode, other chats' alerts play no sound here.
                     if state.in_command(connection) {
                         for event in &mut events {
-                            if let Some(quiet) = crate::app::without_alert(event, |topic| {
-                                state.master_chat(topic)
-                            }) {
+                            if let Some(quiet) =
+                                crate::app::without_alert(event, |topic| state.master_chat(topic))
+                            {
                                 *event = Arc::new(quiet);
                             }
                         }

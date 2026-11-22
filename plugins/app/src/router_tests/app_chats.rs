@@ -347,7 +347,10 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
         .into_iter()
         .find(|message| message["client_id"] == "client-marked")
         .unwrap();
-    assert_eq!(shown["text"], "What's going on?", "the chat shows the owner's words");
+    assert_eq!(
+        shown["text"], "What's going on?",
+        "the chat shows the owner's words"
+    );
     // Another chat's reply pushes to every device but the one in command mode.
     let _ = receiver.try_iter().count();
     harness.lock().batches.insert(
@@ -355,10 +358,21 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
         batch("next", &[("m1", "Finished.")], false),
     );
     router.tick().unwrap();
-    let pushed: Vec<_> = receiver.try_iter().filter(|push| !push.is_clear()).collect();
+    let pushed: Vec<_> = receiver
+        .try_iter()
+        .filter(|push| !push.is_clear())
+        .collect();
     assert!(!pushed.is_empty());
-    assert!(pushed.iter().all(|push| push.except.contains(&"device-a".to_owned())));
-    assert!(pushed.iter().all(|push| !push.except.contains(&"device-b".to_owned())));
+    assert!(
+        pushed
+            .iter()
+            .all(|push| push.except.contains(&"device-a".to_owned()))
+    );
+    assert!(
+        pushed
+            .iter()
+            .all(|push| !push.except.contains(&"device-b".to_owned()))
+    );
     hub.lock().set_command(1, false, None);
     assert!(hub.lock().command_devices().is_empty());
 }

@@ -540,7 +540,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     };
     // While a device is in command mode, the Master hears of the owner's agents.
     let feed = match &control {
-        Some(_) => Some(crate::agents::command_feed::Feed::start(config.tmux_socket())?),
+        Some(_) => Some(crate::agents::command_feed::Feed::start(
+            config.tmux_socket(),
+        )?),
         None => None,
     };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.

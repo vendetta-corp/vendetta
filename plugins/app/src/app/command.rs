@@ -104,7 +104,10 @@ fn one_line(text: &str, limit: usize) -> String {
 /// An event as a device in command mode gets it: a `message` or `edit` of
 /// a chat other than the Master's loses its `alert`, so it plays no sound.
 /// `None` when it is sent as it is.
-pub(crate) fn without_alert(event: &str, master_chat: impl Fn(Option<&str>) -> bool) -> Option<String> {
+pub(crate) fn without_alert(
+    event: &str,
+    master_chat: impl Fn(Option<&str>) -> bool,
+) -> Option<String> {
     if !event.contains("\"alert\"") {
         return None;
     }
@@ -145,7 +148,8 @@ mod tests {
         let quiet: Value = serde_json::from_str(&without_alert(&other, master).unwrap()).unwrap();
         assert!(quiet["message"].get("alert").is_none());
         assert_eq!(quiet["message"]["text"], "Up");
-        let mine = json!({"type":"edit","message":{"id":"1","topic":"m","alert":"ping"}}).to_string();
+        let mine =
+            json!({"type":"edit","message":{"id":"1","topic":"m","alert":"ping"}}).to_string();
         assert!(without_alert(&mine, master).is_none());
         let root = json!({"type":"message","message":{"id":"1","alert":"bell"}}).to_string();
         assert!(without_alert(&root, master).is_none());
@@ -164,8 +168,14 @@ mod tests {
     #[test]
     fn the_chat_shows_a_marked_prompt_without_its_marker() {
         let marker = "[Vendetta command mode: the owner hears your reply aloud.]";
-        assert_eq!(without_marker(&format!("{marker}\nTell it to go")), "Tell it to go");
-        assert_eq!(without_marker("[Vendetta is great]\nhi"), "[Vendetta is great]\nhi");
+        assert_eq!(
+            without_marker(&format!("{marker}\nTell it to go")),
+            "Tell it to go"
+        );
+        assert_eq!(
+            without_marker("[Vendetta is great]\nhi"),
+            "[Vendetta is great]\nhi"
+        );
         assert_eq!(without_marker(marker), marker);
     }
 
