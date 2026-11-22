@@ -240,7 +240,7 @@ extension PastingTextView {
         var on: Set<RichFormat> = []
         let style: RichStyle
         if range.length == 0 {
-            style = RichStyle(rawValue: typingAttributes[.richStyle] as? Int ?? 0)
+            style = caretStyle
         } else {
             var all = RichStyle([.bold, .italic, .strike, .code])
             text.enumerateAttribute(.richStyle, in: range) { value, _, _ in
@@ -279,9 +279,11 @@ extension PastingTextView {
     func toggle(_ style: RichStyle) {
         let range = selectedRange
         if range.length == 0 {
-            var current = RichStyle(rawValue: typingAttributes[.richStyle] as? Int ?? 0)
+            var current = caretStyle
             if current.contains(style) { current.remove(style) } else { current.insert(style) }
             typingAttributes = StyledText.typingAttributes(textStorage, at: range.location, style: current, font: baseFont)
+            switchedStyle = typingAttributes
+            switchedAt = range
             changedFormats()
             return
         }
@@ -394,6 +396,26 @@ extension PastingTextView {
         typingAttributes = StyledText.typingAttributes(textStorage, at: selectedRange.location, font: baseFont)
         delegate?.textViewDidChange?(self)
         changedFormats()
+    }
+
+    /// The style typed at the caret: one switched there, else the typing attributes'.
+    var caretStyle: RichStyle {
+        let attributes = switchedStyle.flatMap { selectedRange == switchedAt ? $0 : nil } ?? typingAttributes
+        return RichStyle(rawValue: attributes[.richStyle] as? Int ?? 0)
+    }
+
+    /// Text typed at the caret in the style switched there, inserted here; false when it was.
+    /// Not while the keyboard composes (marked text), which UIKit must insert itself.
+    func typeInSwitchedStyle(_ range: NSRange, _ text: String) -> Bool {
+        guard let style = switchedStyle, !text.isEmpty, range.length == 0, range.location == switchedAt.location,
+              markedTextRange == nil
+        else { return true }
+        switchedStyle = nil
+        let length = (text as NSString).length
+        textStorage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: style))
+        selectedRange = NSRange(location: range.location + length, length: 0)
+        finishEdit(NSRange(location: range.location, length: length))
+        return false
     }
 
     /// The text as Markdown.
