@@ -236,7 +236,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/command_app.py"
-paths = ["src/agents/command_feed.rs", "plugins/app/src/app/command.rs", "plugins/app/src/app_server/watchers.rs", "plugins/app/src/app_server/handle.rs", "tests/command_app.py"]
+paths = ["src/agents/command_feed.rs", "plugins/app/src/app/command.rs", "plugins/app/src/app_server/watchers.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/topics.rs", "tests/command_app.py"]
 before = ["itest"]
 
 [[test]]
