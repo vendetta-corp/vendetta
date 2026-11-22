@@ -2,24 +2,12 @@
 // each a `connections` contribution whose page holds a `provider` node, all made
 // up so the client is shown to draw them from data alone. Acme Code (a device
 // code, and while connected a `new_project` source), Vault (a secret), Weather
-// (a flow kind and an action no client knows), Lab (a status no client knows,
-// with its own image icon), and what the admin gives, published by the worker as
-// plugin `vendetta`: a provider, and the admin's tools picked for this person,
-// listed read-only beneath it (`items`). On the admin's side, `vendetta` also
-// draws what each person takes from them in their People card (`people`,
-// inline, page `people-NAME`), and the admin's per-person picker of their tools
-// (`people`, page `share-NAME`): both mock/sharing.ts's.
+// (a flow kind and an action no client knows), and Lab (a status no client knows,
+// with its own image icon).
 //   /providers/authorize?id=acme     the person entered the code (or was connected already): Acme Code connects
 //   /providers/reset                 every provider as it started
 //   /providers/none[?off]            no plugin offers a connection while on
 type J = any;
-
-export interface ProvidersDeps {
-  /** The admin's tools picker for a person (`_machines`: the admin's own container projects), and its actions. */
-  tools: { page(person: string): J | undefined; act(args: J): J; admin(): boolean };
-  /** What a person takes from the admin (`_machines`: nothing), and its switches. */
-  given: { page(person: string): J | undefined; act(person: string, args: J): J };
-}
 
 const LAB_ICON =
   "data:image/svg+xml;base64," +
@@ -48,33 +36,10 @@ function initial(): J[] {
       actions: ["cancel", "teleport"],
     },
     { plugin: "lab", page: "lab", name: "Lab", icon: { image: LAB_ICON }, origin: "own", state: { status: "hibernating", detail: "Asleep until Monday" }, actions: [] },
-    { plugin: "vendetta", page: "models", name: "Shared models", description: "Model access the admin gives you", icon: { symbol: "sparkles" }, origin: "admin", state: { status: "shared", detail: "From Georgi" }, actions: [] },
-    {
-      plugin: "vendetta",
-      page: "given-tools",
-      name: "Tools from Georgi",
-      icon: { symbol: "box" },
-      origin: "admin",
-      state: { status: "shared", detail: "4 from Georgi" },
-      actions: [],
-      items: [
-        { id: "mcp:almanac", title: "almanac", subtitle: "MCP server", status: "shared", detail: "Runs as Georgi" },
-        { id: "skill:brewing", title: "brewing", subtitle: "Skill", status: "shared", detail: "Steeps, ferments, and bottles" },
-        { id: "skill:knots", title: "knots", subtitle: "Skill", status: "shared", detail: "Ties and unties them" },
-        { id: "skill:telescopes", title: "telescopes", subtitle: "Skill", status: "polishing", detail: "Being copied again" },
-        { id: "broken" },
-      ],
-    },
   ];
 }
 
-/** The shared-tools picker's plugin and its `people` contribution's page prefix. */
-export const TOOLS_PLUGIN = "toolbox";
-const TOOLS_PREFIX = "share";
-/** The worker's People switches' page prefix. */
-const GIVEN_PREFIX = "people-";
-
-export function createProviders(d: ProvidersDeps) {
+export function createProviders() {
   let providers = initial();
   /** `/providers/none`: no plugin offers a connection. */
   let none = false;
@@ -92,15 +57,11 @@ export function createProviders(d: ProvidersDeps) {
     const list: J[] = none ? [] : providers.map((p, order) => ({ plugin: p.plugin, id: p.page, slot: "connections", label: p.name, order, on: { page: p.page } }));
     const acme = of("acme", "acme");
     if (!none && acme?.state.status === "connected") list.push({ plugin: "acme", id: "acme-source", slot: "new_project", label: "Copy from Acme Code", on: { action: "list" } });
-    if (d.tools.admin()) list.push({ plugin: "vendetta", id: "given", slot: "people", label: "Takes from you", inline: true, order: 0, on: { page: "people" } });
-    if (d.tools.admin()) list.push({ plugin: TOOLS_PLUGIN, id: "shared-tools", slot: "people", label: "Workshop tools", icon: { symbol: "box" }, on: { page: TOOLS_PREFIX } });
     return list;
   }
 
   /** A page these plugins publish, or nothing. */
   function page(plugin: string, id: string): J | undefined {
-    if (plugin === TOOLS_PLUGIN) return id.startsWith(`${TOOLS_PREFIX}-`) ? d.tools.page(id.slice(TOOLS_PREFIX.length + 1)) : undefined;
-    if (plugin === "vendetta" && id.startsWith(GIVEN_PREFIX)) return d.given.page(id.slice(GIVEN_PREFIX.length));
     const p = of(plugin, id);
     if (!p || none) return undefined;
     const { plugin: _, page: __, actions, ...fields } = p;
@@ -111,12 +72,10 @@ export function createProviders(d: ProvidersDeps) {
     };
   }
 
-  const owns = (plugin: string) => plugin === TOOLS_PLUGIN || providers.some((p) => p.plugin === plugin);
+  const owns = (plugin: string) => providers.some((p) => p.plugin === plugin);
 
   /** An action of one of these plugins, as the worker passes it: `{ok, notice?, message?, items?, cursor?}`, or a promise of one. */
   function act(plugin: string, pageId: string | undefined, action: string, args: J, context: J): J | Promise<J> {
-    if (plugin === TOOLS_PLUGIN) return d.tools.act(args);
-    if (plugin === "vendetta" && pageId?.startsWith(GIVEN_PREFIX)) return d.given.act(pageId.slice(GIVEN_PREFIX.length), args);
     const fail = (message: string) => ({ ok: false, message });
     if (plugin === "acme" && action === "list" && !pageId) {
       const query = String(context?.query ?? "").toLowerCase();

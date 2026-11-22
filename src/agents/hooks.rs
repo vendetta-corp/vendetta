@@ -21,7 +21,7 @@ pub(crate) fn directory() -> PathBuf {
 /// ones among them.
 pub(super) fn load() -> HashMap<u32, Vec<HookRecord>> {
     // Only the worker keeps the history; a command that lists agents reads it.
-    let worker = crate::people::capabilities::in_worker();
+    let worker = crate::worker::in_worker();
     let (agents, observed) = load_from(&directory(), worker);
     if worker {
         journal(observed);

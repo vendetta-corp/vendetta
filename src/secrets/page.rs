@@ -815,22 +815,24 @@ pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<Statu
     let effective = secrets.policy_view()?.effective;
     let mut providers = Vec::new();
     for (scheme, plugin) in secrets.trusted_providers() {
-        let status = with_deadline(deadline, |stop| secrets.providers.status(&scheme, stop))
-            .unwrap_or_else(|error| {
-                let state = match vendetta_protocol::secrets::ErrorCode::of(&format!("{error:#}")) {
-                    Some(vendetta_protocol::secrets::ErrorCode::Locked) => ProviderState::Locked,
-                    Some(vendetta_protocol::secrets::ErrorCode::SignedOut) => {
-                        ProviderState::SignedOut
-                    }
-                    _ => ProviderState::Error,
-                };
-                vendetta_protocol::secrets::ProviderStatus {
-                    name: plugin.clone(),
-                    state,
-                    account: None,
-                    vaults: Vec::new(),
-                }
-            });
+        let status = with_deadline(deadline, |stop| {
+            secrets
+                .providers
+                .status(&scheme, &super::Asker::default(), stop)
+        })
+        .unwrap_or_else(|error| {
+            let state = match vendetta_protocol::secrets::ErrorCode::of(&format!("{error:#}")) {
+                Some(vendetta_protocol::secrets::ErrorCode::Locked) => ProviderState::Locked,
+                Some(vendetta_protocol::secrets::ErrorCode::SignedOut) => ProviderState::SignedOut,
+                _ => ProviderState::Error,
+            };
+            vendetta_protocol::secrets::ProviderStatus {
+                name: plugin.clone(),
+                state,
+                account: None,
+                vaults: Vec::new(),
+            }
+        });
         let agent_vaults = status
             .vaults
             .iter()

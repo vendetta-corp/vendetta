@@ -205,6 +205,10 @@ enum HomePlaces {
             DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
             DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
         ]
+        // The admin's people, beside the chats.
+        if model.state.admin {
+            items.append(DockItem(id: "people", symbol: "person.2", label: "People", identifier: "dock-people"))
+        }
         // The plugins' entries, such as the dashboard's Overview, in the modes they name.
         for entry in model.uiSlot("nav") {
             items.append(
@@ -235,6 +239,7 @@ enum HomePlaces {
             model.show(.tasks)
         case "schedules": model.show(.schedules)
         case "settings": model.push(.settings)
+        case "people": model.push(.people)
         default: break
         }
     }

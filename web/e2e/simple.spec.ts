@@ -240,7 +240,7 @@ for (const size of sizes) {
       await open(page, "#/project/groceries", ["/sharing?on"]);
       const main = page.getByRole("main", { name: "groceries" });
       await expect(main.getByRole("link", { name: /Tasks|Schedules/ })).toHaveCount(0);
-      await press(page.getByRole("button", { name: "Machine" }));
+      await press(page.getByRole("button", { name: "Container…" }));
       const sheet = page.locator("dialog[open]").last();
       await expect(sheet.getByRole("button", { name: "Remove project" })).toBeVisible();
       await expect(sheet.getByRole("button", { name: /Stop|Start/ }).first()).toBeVisible();
@@ -250,7 +250,7 @@ for (const size of sizes) {
 
     test(`Remove project says first what would be lost (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await press(page.getByRole("button", { name: "Machine" }));
+      await press(page.getByRole("button", { name: "Container…" }));
       const sheet = page.locator("dialog[open]").last();
       await press(sheet.getByRole("button", { name: "Remove project" }));
       const remove = page.getByRole("dialog", { name: /Remove garden/ });
@@ -262,9 +262,9 @@ for (const size of sizes) {
 
     test(`Update the machine asks "Update {name}?" in plain words (${size.name})`, async ({ page }) => {
       await open(page, "#/project/garden", ["/sharing?on"]);
-      await press(page.getByRole("button", { name: "Machine" }));
+      await press(page.getByRole("button", { name: "Container…" }));
       const sheet = page.locator("dialog[open]").last();
-      await press(sheet.getByRole("button", { name: "Update the machine" }));
+      await press(sheet.getByRole("button", { name: "Update the container" }));
       const confirm = page.getByRole("dialog", { name: "Update garden?" });
       await expect(confirm).toContainText("It starts again with the new version, keeping its conversations and files.");
       await expect(confirm).not.toContainText(/recreate/i);

@@ -15,7 +15,7 @@ import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
 import { Pairing, Settings } from "./ui/Settings";
-import { People, Shares } from "./ui/Sharing";
+import { PeopleScreen } from "./ui/People";
 import { ProviderItems } from "./ui/Connections";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
@@ -121,14 +121,21 @@ export function App() {
   const narrow = width < 900;
   const home = useHome();
   const advancedPage = useAdvancedPage(route.kind === "plugin" ? route.plugin : "", route.kind === "plugin" ? route.page : "");
-  // A `people` contribution names the pages it opens by prefix: `share-ana` is its page for Ana.
-  const pageLabel = useApp((s) =>
-    route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && (c.on.page === route.page || (c.slot === "people" && route.page.startsWith(`${c.on.page}-`))))?.label : undefined,
-  );
+  const pageLabel = useApp((s) => (route.kind === "plugin" ? s.uiContributions().find((c) => c.plugin === route.plugin && "page" in c.on && c.on.page === route.page)?.label : undefined));
 
   // A `settings` page goes back to Settings.
+  const peopleBack = useApp((s) => (route.kind === "people" && route.owner ? s.overview?.people.find((p) => p.name === route.owner)?.display_name : undefined));
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
 
+  // A person's or project's screen goes back to People, a person's project to its person.
+  const back =
+    route.kind === "people" && route.owner
+      ? { href: `#/people/${encodeURIComponent(route.owner)}`, label: peopleBack ?? "Back" }
+      : route.kind === "people" && (route.person || route.project)
+        ? { href: "#/people", label: "People" }
+        : backToSettings
+          ? { href: "#/settings", label: "Settings" }
+          : { href: "#/", label: "Chats" };
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
 
@@ -153,10 +160,7 @@ export function App() {
       screen = <Settings key={route.section ?? ""} section={route.section} />;
       break;
     case "people":
-      screen = <People />;
-      break;
-    case "sharing":
-      screen = <Shares />;
+      screen = <PeopleScreen view={route.project ? { project: route.project, owner: route.owner } : { person: route.person }} />;
       break;
     case "items":
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
@@ -192,8 +196,8 @@ export function App() {
       <ContextAccent />
       <div className="shell__main">
         {narrow && route.kind !== "home" && (
-          <a className="back-link" href={backToSettings ? "#/settings" : "#/"}>
-            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{backToSettings ? "Settings" : "Chats"}</span>
+          <a className="back-link" href={back.href}>
+            <ArrowLeft size={16} aria-hidden /> <span className="back-link__label">{back.label}</span>
           </a>
         )}
         {screen}

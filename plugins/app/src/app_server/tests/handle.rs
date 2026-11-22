@@ -177,7 +177,7 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
         "people" => Some(Ok(
             json!({"me": {"name": "georgi", "display_name": "Georgi", "admin": true}, "people": []}),
         )),
-        "instances" => Some(Ok(json!({"instances": []}))),
+        "people_update" => Some(Ok(json!({"job": null}))),
         _ => Some(Err("unexpected".into())),
     });
     let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
@@ -185,15 +185,15 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
     // The plugin started believing it is not the admin; the worker now says it is.
     write(
         &mut socket,
-        json!({"type":"people","request":"a","action":"instances"}),
+        json!({"type":"people","request":"a","action":"update"}),
     );
     let reply = next_of(&mut socket, "people_result");
     assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(reply["value"], json!({"instances": []}));
+    assert_eq!(reply["value"], json!({"job": null}));
     // Once read, the flag holds: no second `people` call.
     write(
         &mut socket,
-        json!({"type":"people","request":"b","action":"instances"}),
+        json!({"type":"people","request":"b","action":"update"}),
     );
     assert_eq!(next_of(&mut socket, "people_result")["ok"], true);
     let methods = |calls: &Mutex<Vec<(String, Value)>>| -> Vec<String> {
@@ -204,7 +204,10 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
             .map(|(method, _)| method.clone())
             .collect()
     };
-    assert_eq!(methods(&calls), ["people", "instances", "instances"]);
+    assert_eq!(
+        methods(&calls),
+        ["people", "people_update", "people_update"]
+    );
     // A person who is not the admin is still refused, sending nothing else.
     let directory = tempfile::tempdir().unwrap();
     let socket_path = directory.path().join("control.sock");
@@ -218,7 +221,7 @@ fn the_admin_flag_is_read_again_before_refusing_admin_only() {
     let (mut socket, _, _) = pair(&fixture);
     write(
         &mut socket,
-        json!({"type":"people","request":"c","action":"instances"}),
+        json!({"type":"people","request":"c","action":"update"}),
     );
     let reply = next_of(&mut socket, "people_result");
     assert_eq!(reply["ok"], false);

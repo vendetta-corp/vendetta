@@ -2105,52 +2105,52 @@
   },
   {
    "error": null,
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "fatal: repository not found",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "Could not read Username for",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "HTTP 403",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "error 401x",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "x4013",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "Already Exists",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "No space left on device",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   },
   {
    "error": "weird",
-   "kind": "instance_add",
+   "kind": "people_add",
    "plain": "That didn't work."
   }
  ],
@@ -2454,7 +2454,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "instance_add",
+    "kind": "people_add",
     "started_ms": 1,
     "state": "running",
     "steps": [
@@ -2483,7 +2483,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "instance_update",
+    "kind": "people_update",
     "started_ms": 1,
     "state": "running",
     "steps": [
@@ -2512,7 +2512,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "instance_remove",
+    "kind": "people_remove",
     "started_ms": 1,
     "state": "running",
     "steps": [
@@ -2628,7 +2628,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "instance_update",
+    "kind": "people_update",
     "started_ms": 1,
     "state": "running",
     "steps": [
@@ -2657,7 +2657,7 @@
   {
    "job": {
     "id": "j",
-    "kind": "instance_update",
+    "kind": "people_update",
     "started_ms": 1,
     "state": "running",
     "steps": [

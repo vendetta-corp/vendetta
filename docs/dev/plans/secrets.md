@@ -197,22 +197,47 @@ and Telegram and Discord draw no pages.
 
 ## Machines
 
-A container agent's `vendetta secret` talks to its machine's worker, which passes the call
-to the host as a `host_call`. The host decides for the agent's machine key, project the
-container project, and returns values over the link; the machine's CLI runs the command
-inside the container with them. The container never reaches the provider or vault; it
-holds only what was granted, for as long as the command runs. Grants for machine agents
-follow the same scopes.
+A container agent's `vendetta secret` talks to its machine's worker, which hands every
+agent `secret_*` call to the host as a `host_call` and waits the owner's wait plus 40 s;
+the owner's methods and `secret_config` never cross, and nothing in a machine is the owner.
+The host decides for the agent's machine-wrapped key, project the container project, as
+for a host agent: the card names the machine, grants follow the same scopes under that
+key, and the owner approves on the host. Values come back over the link into the machine,
+where the CLI runs the command with them; `--file` writes under the container's runtime
+directory, swept by its worker. The container never reaches the provider or vault; it
+holds only what was granted, for as long as the command runs.
+
+`src/people/machines/secrets.rs` is both ends: the host names the agent from its own
+listing of the machine, never the machine's word; `src/people/secrets/seam.rs` holds the
+calls into the core.
 
 ## People
 
 - A person can run their own provider plugin on their worker, signed in to their own
-  account: they are its owner; it works as above.
-- The admin can share vaults with a person (`vendetta instance add/update NAME
-  --secret-vaults "pass://Team"`, People screen). A person's worker with no plugin for that
-  scheme uses the admin's over the link (`admin_secret_*`): only the shared vaults, the
-  person approving their own agents, audited on both sides with the person's name; the
-  admin can unshare at any time. The admin's provider session never leaves the admin.
+  account: they are its owner; it works as above, and wins over the admin's for its scheme.
+- What the admin gives comes from the sharing store (docs/dev/plans/sharing.md,
+  "Passwords"), read through `sharing::resolve`: `vault:` entries give a whole vault,
+  `item:` entries one item, by the provider's ids, to a person, a container project, or
+  Everyone. `people::secrets::Given` turns the resolved list into vaults and items.
+- Who approves is the owner of the project the agent runs in. On the admin's worker an
+  agent in one of the admin's container projects (a person's through a share included)
+  sees the admin's `agent_vaults` plus what `project:NAME` resolves to, and the admin
+  decides on the host. In a person's own project, or for them, their worker decides.
+- A person's worker with no plugin for a scheme uses the admin's provider over their link
+  (`admin_secret_status/search/describe/reveal/save`), naming the asking agent's
+  container project (`project`, its machine), so the admin answers for
+  `project:PERSON/NAME`, else for `person:PERSON`: those vaults, an item's vault showing
+  that item alone, never the admin's account name. Its `secret_status` lists the
+  provider as plugin `admin`; a local plugin for the scheme wins. The admin answers only
+  from a provider it trusts itself. The person's own worker keeps the policy, cards,
+  grants, and audit; what the admin gives, their agents see without a switch. Saves go
+  only into a vault given whole, each after a card: their `save_vaults` and YOLO never
+  save into the admin's.
+- The admin's worker audits each reveal and save with the person's name (`person`) and their agent
+  as their worker described it, and passes the provider `Shared with NAME: REASON`. The
+  admin's provider session never leaves the admin; a value crosses only in the answer.
+- Files: `src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `Given` in `mod.rs`),
+  `src/secrets/sight.rs` (what a caller sees, and who asks a provider).
 
 ## Proton Pass plugin
 
@@ -268,7 +293,7 @@ The owner's, 2026-11-18:
    PAT agents use today is the owner's step afterwards; no agent does it.
 3. **Settings**: the Secrets page in the `settings` slot; iOS first (the reference), then
    web, then the chooser.
-4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, `--secret-vaults`.
+4. **Machines and people**: `host_call` forwarding, `admin_secret_*`, the sharing store's vaults and items.
 
 ## Files
 

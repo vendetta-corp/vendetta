@@ -496,7 +496,9 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             crate::claude_proxy::shared_reload::start(server.publisher());
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
-            crate::people::capabilities::serve();
+            crate::worker::serving();
+            // The sharing store, whoever wrote it: `sharing` when it changed.
+            crate::people::sharing::watch(server.publisher());
             Some(server)
         }
         Err(error) if plugins_enabled => {

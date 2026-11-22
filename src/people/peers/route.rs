@@ -622,7 +622,7 @@ fn given_json(share: &Share) -> Value {
         "created_ms": share.created_ms})
 }
 
-fn list_shares() -> Result<Value> {
+pub(crate) fn list_shares() -> Result<Value> {
     let given: Vec<Value> = shares::current().shares.iter().map(given_json).collect();
     let mut received = Vec::new();
     if let Some(peers) = super::peers() {

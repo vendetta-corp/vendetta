@@ -18,7 +18,7 @@ static WATCHED: Mutex<BTreeMap<String, Vec<Watched>>> = Mutex::new(BTreeMap::new
 /// Sends each harness the agents it watches when that set changed. Only
 /// the worker watches: a command that lists agents reads their records.
 pub(super) fn watch(mut sets: BTreeMap<String, Vec<Watched>>) {
-    if !crate::people::capabilities::in_worker() {
+    if !crate::worker::in_worker() {
         return;
     }
     let mut watched = WATCHED.lock().unwrap();
@@ -79,7 +79,7 @@ static TITLES: Mutex<Option<HashMap<(String, String), Known>>> = Mutex::new(None
 /// index, from one of its transcripts `paths`; asked again when a file the
 /// harness named changed.
 pub(super) fn title(id: &str, session_id: &str, paths: &[PathBuf]) -> Option<String> {
-    if !crate::people::capabilities::in_worker() || paths.is_empty() {
+    if !crate::worker::in_worker() || paths.is_empty() {
         return None;
     }
     let key = (id.to_owned(), session_id.to_owned());

@@ -336,7 +336,7 @@ fn binders_running(serving: &[(String, String)]) -> Result<()> {
     known.extend(serving.iter().map(|(_, plugin)| plugin.clone()));
     if known.len() != before || !path.exists() {
         vendetta_protocol::private_state_directory(path.parent().context("state folder")?)?;
-        crate::people::instances::setup::write_replacing(
+        crate::people::members::setup::write_replacing(
             &path,
             &serde_json::to_string(&known)?,
             0o600,

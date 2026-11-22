@@ -1756,7 +1756,7 @@ struct SimpleProjectHeader: View {
                 .lineLimit(1)
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(mark.word.map { "Machine \($0)" } ?? "Machine running")
+                .accessibilityLabel(mark.word.map { "Container \($0)" } ?? "Container running")
                 .accessibilityIdentifier("project-machine-\(section.title)")
             }
             if shared {
@@ -2441,7 +2441,7 @@ struct ProjectStatusTag: View {
         .lineLimit(1)
         .fixedSize()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Machine \(status.label)")
+        .accessibilityLabel("Container \(status.label)")
         .accessibilityIdentifier("project-status")
     }
 }
@@ -2497,7 +2497,7 @@ struct MachineMark: View {
             // The title keeps its room first.
             .layoutPriority(-1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(model.simple ? "Machine \(machine.name)" : machine.accessibilityLabel)
+            .accessibilityLabel(model.simple ? "Container \(machine.name)" : machine.accessibilityLabel)
             .accessibilityIdentifier("machine-mark")
         }
     }

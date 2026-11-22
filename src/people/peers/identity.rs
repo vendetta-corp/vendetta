@@ -100,12 +100,12 @@ pub fn directory(state: &Path, display_name: Option<&str>) -> Result<Directory> 
     }
     let name = own_name();
     let links = crate::people::person::links_root(&crate::people::person::admin_runtime()?);
-    let registry = crate::people::instances::registry::Store::peek(state)?;
+    let registry = crate::people::members::registry::Store::peek(state)?;
     let people = registry
         .instances
         .iter()
         .filter(|instance| {
-            instance.state == crate::people::instances::registry::State::Ready
+            instance.state == crate::people::members::registry::State::Ready
                 && vendetta_protocol::valid_person_name(&instance.name)
                 && instance.name != name
         })
@@ -193,7 +193,7 @@ fn merge_sent(people: &mut Vec<Person>, me_display: &mut String, me: &str, sent:
 
 /// Saves the directory the admin's link sent, for the next start.
 pub fn save_sent(state: &Path, sent: &[Person]) -> Result<()> {
-    crate::people::instances::setup::write_replacing(
+    crate::people::members::setup::write_replacing(
         &people_path(state),
         &serde_json::to_string(sent)?,
         0o600,

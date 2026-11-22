@@ -366,3 +366,12 @@ fn ctrl_k_opens_the_switcher_unless_bound_elsewhere() {
     assert_eq!(keys.action(ctrl_k), Some(Action::Keep));
     assert_eq!(keys.label(Action::Switcher), "");
 }
+
+#[test]
+fn people_default_yields_to_an_existing_custom_capital_u() {
+    let shift_u = KeyEvent::new(KeyCode::Char('U'), KeyModifiers::SHIFT);
+    assert_eq!(Keys::default().action(shift_u), Some(Action::People));
+    let legacy: Keys = toml::from_str("down = ['U']").unwrap();
+    assert_eq!(legacy.label(Action::People), "");
+    assert_eq!(legacy.action(shift_u), Some(Action::Down));
+}
