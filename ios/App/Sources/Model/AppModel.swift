@@ -939,7 +939,6 @@ final class AppModel {
                 lastIncoming = message
                 // A finished turn's responses and reply, ready before the chat opens.
                 Prerender.soon(chat.rows(message.topic, Prerender.options).shown)
-                voiceMode?.received(message)
                 if isViewing(message.topic) {
                     markRead(message.topic)
                 }
@@ -1016,9 +1015,8 @@ final class AppModel {
                 askOlder(topic, before: before)
             }
         }
-        if let voiceMode, let topic = voiceMode.topic, let state = state.topics[topic]?.state {
-            voiceMode.agentState(state)
-        }
+        // Voice mode reads the chat as this frame left it.
+        voiceMode?.update()
         guard !changes.isEmpty || chat.seq != seq else { return }
         updateBadge()
         scheduleSave()
@@ -1092,9 +1090,11 @@ final class AppModel {
 
     func send(
         text: String, topic: String?, replyTo: String? = nil, progressItem: ProgressReply? = nil,
-        attachments: [OutgoingAttachment] = [], mentions: JSON = []
+        attachments: [OutgoingAttachment] = [], mentions: JSON = [], clientId: String = UUID().uuidString
     ) {
-        post(text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions)
+        post(
+            text: text, topic: topic, replyTo: replyTo, progressItem: progressItem, attachments: attachments, mentions: mentions,
+            clientId: clientId)
     }
 
     /// How a message sent from a page ended: Vendetta took it under its ID,
@@ -1797,11 +1797,12 @@ final class AppModel {
 
     // MARK: Voice mode
 
-    func startVoiceMode(topic: String?) {
+    /// `input` stands in for the microphone in tests.
+    func startVoiceMode(topic: String?, input: (any VoiceInput)? = nil) {
         // Nothing would transcribe what was said.
         guard state.transcription else { return }
         voiceMode?.end()
-        let mode = VoiceMode(topic: topic, model: self, speaker: speaker)
+        let mode = VoiceMode(topic: topic, model: self, speaker: speaker, input: input)
         voiceMode = mode
         mode.start()
     }
