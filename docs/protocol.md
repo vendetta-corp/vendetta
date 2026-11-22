@@ -1413,11 +1413,13 @@ reads them as the admin and keeps, in each [target](#claude-proxy)'s folder, a C
 plugin the target's Claude loads (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the
 picked skills copied and one `vendetta mcp-bridge SOCKET` entry per picked server, whose
 socket (`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A
-server's command, arguments, environment, URL, and headers never leave the plugin.
+server's command, arguments, environment, URL, and headers never leave the plugin, nor does
+the admin's sign-in to an HTTP server (Claude's `mcpOAuth`), which the plugin sends, renews,
+and saves back for the admin's Claude.
 
 | Method | Callers | Result |
 |---|---|---|
-| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
+| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
 | `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
 | `share_picker {name}` | the admin's owner callers | One person's (or `_machines`') picker, which the Claude proxy draws on the People screen: `{name, state: {status, detail}, actions: ["reload"]?, items: [{id, title, subtitle, status, detail, everyone, reload, actions}]}`, each item's `actions` its switch (`share`/`unshare`) and everyone's (`share_all`/`unshare_all`). |
 | `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
