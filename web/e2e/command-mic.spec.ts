@@ -38,7 +38,7 @@ const detail = (page: Page) => page.getByTestId("line-detail");
 
 async function enter(page: Page) {
   await open(page, "#/");
-  await page.locator(".sidebar__nav").getByRole("button", { name: "Command" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "Command" }).click();
   await expect(page).toHaveURL(/#\/command$/);
 }
 
