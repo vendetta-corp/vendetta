@@ -92,8 +92,11 @@ Events (`type`):
 - `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
   person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?}}`:
-  created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `title` is the agent's
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?,conversation?}}`:
+  created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `conversation` is
+  the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH` and
+  `command {looking_at}` name it, absent while the chat has no conversation bound; a `topic`
+  event follows each change. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `team_working`, `unknown`, or `exited`; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
@@ -382,6 +385,7 @@ with each step's strip and an item reply's prompt.
 | `schedule {request, action, args?}` | later `schedule_result` |
 | `queue {request, topic, action, id?, text?, index?}` | `queue_result {request, ok, id?}` and a `queue` event |
 | `narrate {request, text}` | `narration_part {request, index, mime, data, length}` per piece, then `narration_result {request, ok, parts?, message?}` |
+| `transcribe {request, voice:{mime, data}}` | `transcribe_result {request, ok, text?, message?}` (see [Transcribing](#transcribing)) |
 | `agents {request, action, args?}` | later `agents_result` |
 | `page {request, action, args}` | `page_result {request, ok, data?, message?}` |
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
@@ -1076,6 +1080,16 @@ the first item is sent as an ordinary owner message; the next waits until the
 agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
 `resume`. Queues live in memory only and are lost when the plugin restarts.
 
+### Transcribing
+
+`transcribe {request, voice:{mime, data}}` turns a short recording into text and nothing
+else: no agent gets it, no chat shows it, and the server keeps neither the audio nor the
+text past `transcribe_result {request, ok, text?, message?}`, to that connection alone.
+`voice` takes a voice note's formats (`data` base64), at most 1 MiB; the first 30 seconds
+are heard. It needs `features.transcription`; refused, `ok` is false with `message`
+saying why. Clients use it to recognise spoken words, such as command mode's, where the
+browser has no recognition of its own.
+
 ### Command mode
 
 `command {on, looking_at?}` puts the device in command mode (`on: true`) or takes it
@@ -1094,8 +1108,12 @@ again after reconnecting to the worker. While a device is on:
   ```
 
   The "Looking at" sentence comes only with `looking_at`; `TITLE` is that agent's
-  title, quoted as untrusted data, one line of at most 80 characters. The chat shows
-  the owner's words without it, history copies too.
+  title, quoted as untrusted data, one line of at most 80 characters. The server
+  takes the command feed's waiting events from the worker
+  ([`command_feed_take`](/building/protocol/#command-mode)) and puts their notice after the
+  owner's words, separated by a blank line, so the Master answers with everything
+  pending and hears those events once. The chat shows the owner's words without the
+  marker and the notice, history copies too.
 - the device gets no pushes for chats other than the Master's (the root chat counts
   as the Master's), and its `message` and `edit` events of those chats come without
   `alert`, so they play no sound; the Master's arrive as usual, and it speaks the rest
