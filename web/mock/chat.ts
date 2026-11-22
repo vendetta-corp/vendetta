@@ -5,7 +5,7 @@ import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
 import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
-import { pressQuestion, typedAnswer } from "./questions";
+import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
 import { takePageMarks } from "./diff";
@@ -207,10 +207,13 @@ export function handleSend(ws: any, frame: J) {
   if (failures.prompt && kind === "text" && !frame.text?.startsWith("/")) return refuse(topic, owner, failures.prompt.message, 400);
   if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
   const draft = topic ? drafts[topic] : undefined;
-  if (draft?.awaiting && kind === "text" && frame.text?.trim() && (frame.reply_to === draft.awaiting.prompt || frame.reply_to === draft.awaiting.menu)) {
+  const answers = draft && kind === "text" && frame.text?.trim() ? replyKind(draft, frame.reply_to) : undefined;
+  if (draft && answers) {
     later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "accepted" }), 400);
-    return typedAnswer(draft, frame.text);
+    return typedAnswer(draft, frame.text, answers);
   }
+  // Sent while a question is open: it waits for the question, never refused.
+  if (draft && kind !== "voice" && !frame.reply_to) return holdBehind(draft, owner);
   // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
   if (topic && (kind === "text" || kind === "voice") && ["claude", "codex", "omp"].includes(providers[topic] ?? "claude")) {
     const after = kind === "voice" ? 1000 : 400;
