@@ -748,7 +748,7 @@ export type ProjectStatus = Wire.MachineState | "building" | "failed";
 
 const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate"]);
 
-/** Whose container projects to reread: each project job that started or ended since `before`, by its instance (undefined for one's own). */
+/** Whose container projects to reread: each project job that started or ended since `before`, by the person it ran for (undefined for one's own). */
 export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
   const was = new Map((before ?? []).map((j) => [j.id, j.state]));
   const ended = (after ?? []).filter((j) => PROJECT_JOBS.has(j.kind) && was.get(j.id) !== j.state);
