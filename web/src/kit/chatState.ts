@@ -389,7 +389,7 @@ function framePassed(state: ChatState, f: Record<string, unknown>): [ChatState, 
   if (!request) return [state, []];
   // A media grant's refusal says whether the copy is gone: the store reads the frame whole.
   const ok = type === "queue_result" || type === "media_result" ? true : bool(f.ok) === true;
-  const whole = type === "narration_result" || type === "queue_result" || type === "media_result";
+  const whole = type === "narration_result" || type === "queue_result" || type === "media_result" || type === "transcribe_result";
   // A machine refusal never reached the machine: certainly not applied.
   const reason = ok ? undefined : parseRefusal(f.reason);
   const result: RequestResult = {

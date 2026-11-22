@@ -97,5 +97,5 @@ export function handleTranscribe(ws: unknown, frame: J) {
   transcribed.push({ mime: voice.mime, size: String(voice.data ?? "").length });
   if (!voice.data) return out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: false, message: "A voice note is needed." }));
   const text = transcripts.shift() ?? "This is what the voice note said, transcribed.";
-  later(() => out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: true, value: { text } })), delays.transcribe ?? 200);
+  later(() => out(ws, JSON.stringify({ type: "transcribe_result", request: frame.request, ok: true, text })), delays.transcribe ?? 200);
 }
