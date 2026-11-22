@@ -2,7 +2,7 @@
 title: "Plugins"
 description: "A plugin is a separate program that the worker starts, keeps running, and stops with itself."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/plugins.md"
-lastUpdated: 2026-11-21
+lastUpdated: 2026-11-23
 lead: false
 ---
 
