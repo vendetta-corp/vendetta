@@ -512,3 +512,35 @@ describe("command mode's line without on-device words", () => {
     expect(c.voice.turn.note).toBeUndefined();
   });
 });
+
+describe("a microphone that fails", () => {
+  const voiceWith = (input: VoiceInput) => {
+    const toasts: string[] = [];
+    const voice = new VoiceMode(topic, { sendVoice: () => undefined, state: () => engineState([]), toast: (text) => toasts.push(text) }, new FakeSpeaker(), input, {});
+    return { voice, toasts };
+  };
+
+  it("pauses and says why, as the input tells it", async () => {
+    const input = new FakeInput();
+    Object.assign(input, { problem: "Microphone blocked: allow it in the site settings.", start: async () => false });
+    const { voice, toasts } = voiceWith(input);
+    voice.start();
+    await tick();
+    expect(voice.phase).toBe("paused");
+    expect(voice.problem).toBe("Microphone blocked: allow it in the site settings.");
+    expect(toasts).toEqual(["Microphone blocked: allow it in the site settings."]);
+  });
+
+  it("takes a start that throws for a failed one, said", async () => {
+    const input = new FakeInput();
+    input.start = async () => {
+      throw new Error("worklet");
+    };
+    const { voice, toasts } = voiceWith(input);
+    voice.start();
+    await tick();
+    await tick();
+    expect(voice.phase).toBe("paused");
+    expect(toasts).toEqual([VoiceMode.micNotice]);
+  });
+});

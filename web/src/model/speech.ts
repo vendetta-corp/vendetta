@@ -373,8 +373,10 @@ export interface VoiceInput {
   /** The owner stopped speaking, or the turn reached its longest. */
   onEnded?: () => void;
   onChange?: () => void;
-  /** Starts a turn; false when the microphone is unavailable. */
+  /** Starts a turn; false when the microphone is unavailable, with `problem` saying why. Never rejects. */
   start(): Promise<boolean>;
+  /** Why the microphone failed, or a lesser way it listens, as the owner can act on it. */
+  readonly problem?: string;
   /** The turn so far as a note, or undefined when nothing was said. */
   finish(): Promise<VoiceNote | undefined>;
   /** Drops the turn. */
@@ -507,6 +509,7 @@ export interface VoiceOptions {
 export class VoiceMode {
   static readonly longestTurn = 90;
   static readonly refusedNotice = "That voice note didn't go through.";
+  static readonly micNotice = "The microphone didn't start.";
 
   phase: VoicePhase = "listening";
   heard = false;
@@ -576,9 +579,26 @@ export class VoiceMode {
     this.heard = false;
     const attempt = ++this.listening;
     this.options.words?.begin();
-    void this.input.start().then((ok) => {
-      if (!ok && attempt === this.listening) this.overhearing = false;
+    void this.startInput().then((ok) => {
+      if (ok || attempt !== this.listening) return;
+      this.overhearing = false;
+      this.host.toast(this.problem ?? VoiceMode.micNotice, true);
     });
+  }
+
+  /** Why the microphone failed, or how it listens in a lesser way; undefined while all is well. */
+  get problem(): string | undefined {
+    return this.input.problem;
+  }
+
+  /** The input's start, a failure in it a failed start. */
+  private async startInput(): Promise<boolean> {
+    try {
+      return await this.input.start();
+    } catch (error) {
+      console.warn("The microphone didn't start", error);
+      return false;
+    }
   }
 
   start() {
@@ -639,11 +659,11 @@ export class VoiceMode {
     this.set("listening");
     const attempt = ++this.listening;
     this.options.words?.begin();
-    void this.input.start().then((ok) => {
+    void this.startInput().then((ok) => {
       if (ok) this.openWords();
       if (ok || attempt !== this.listening || this.phase !== "listening") return;
       this.set("paused");
-      this.host.toast("Allow the microphone to talk to agents.", true);
+      this.host.toast(this.problem ?? VoiceMode.micNotice, true);
     });
   }
 
@@ -926,6 +946,10 @@ export class LevelListener implements VoiceInput {
 
   get elapsed() {
     return this.recorder.elapsed;
+  }
+
+  get problem() {
+    return this.recorder.problem;
   }
 
   async start(): Promise<boolean> {

@@ -41,6 +41,8 @@ export function LineBar() {
   const voice = useApp((s) => s.voiceMode);
   const phase = useApp((s) => s.voiceMode?.phase ?? "paused");
   const heard = useApp((s) => s.voiceMode?.heard ?? false);
+  // Why the microphone failed, or a lesser way it listens: shown, never a silent line.
+  const problem = useApp((s) => s.voiceMode?.problem);
   const level = useApp((s) => s.voiceMode?.level ?? 0);
   const waiting = useApp((s) => s.voiceMode?.waiting ?? 0);
   const sentAt = useApp((s) => s.voiceMode?.sentAt);
@@ -105,7 +107,7 @@ export function LineBar() {
   switch (phase) {
     case "listening":
       state = "Listening";
-      detail = heard ? (live ? `“${live}”` : "Hearing you…") : looking ? `looking at ${looking}` : "Say what you need.";
+      detail = heard ? (live ? `“${live}”` : "Hearing you…") : problem ?? (looking ? `looking at ${looking}` : "Say what you need.");
       tone = heard ? "alarm" : "accent";
       break;
     case "sending":
@@ -131,7 +133,7 @@ export function LineBar() {
       break;
     default:
       state = "Paused";
-      detail = "Allow the microphone to talk.";
+      detail = problem ?? "Allow the microphone to talk.";
       tone = "quiet";
   }
   return (
