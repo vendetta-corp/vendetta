@@ -105,7 +105,7 @@ Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.
   for a sub-manager: a tree drawn indented beneath the card, collapsed until the owner opens
   it, with a disclosure showing the members' count and how many work. Team nodes are not a
   layout's children; they pass the filter as any node (`only` included), and the
-  disclosure shows only while one passes. One node may appear in several trees (a member
+  disclosure shows only while one passes (`ui::visible`'s `trees`: per card with a `team`, its members at any depth, each once, how many run, start, or team work, and whether one passes). One node may appear in several trees (a member
   of two managers). Arrows reach the open tree's cards in the chooser and on the web.
 
 ### Versions and unknown kinds
@@ -120,7 +120,7 @@ fields are additions within a version.
 Filters, focus, scroll, the open lane, the open trees (by node key), and cards answered here stay on the device and
 never reach the plugin. A filter is `{facets: {ID: [values]}, query}`, kept per device
 per page. A node with `facets` passes when, for each facet with picks, its values meet
-them; a node with `only` passes only while each of its facets has one of its values picked; a node with `search` passes when the query is empty or found in one of its texts
+them; a node with `only` passes only while each of its facets has one of its values picked, and those facets are judged by `only` alone; a node with `search` passes when the query is empty or found in one of its texts
 (the kit's folding search). Nodes without them always pass. Layouts hide nodes that
 fail; `count: "visible"` counts what passes; `empty` shows when nothing does. The kit
 holds this (`ui::visible`) and the patch (`ui::apply`), for every app.
