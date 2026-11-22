@@ -1,6 +1,7 @@
 // Command mode, phase 3: what needs the owner pinned atop the Master as cards,
 // approvals by voice with a read-back and a window to cancel, the words that
 // always work, the tick while the Master thinks, and barge-in.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { type Page, expect } from "@playwright/test";
 import { MOCK, agentsSent, open, sentFrames, test, watchAlerts } from "./helpers";
@@ -101,6 +102,7 @@ test("what waits shows pinned atop the Master; a new approval comes after a tone
   const alerts = await watchAlerts(page);
   const narrated = sentFrames(page, ["narrate"]);
   const presses = sentFrames(page, ["press"]);
+  const commands = sentFrames(page, ["command"]);
   await open(page, "#/");
   await enter(page);
   // Already waiting when the line opened: shown, not spoken.
@@ -120,6 +122,9 @@ test("what waits shows pinned atop the Master; a new approval comes after a tone
   // Its chat link opens the agent beside the Master.
   await deploy.getByRole("button", { name: /Open/ }).click();
   await expect(page.getByRole("complementary", { name: "Agent" }).locator(".chat__head h1")).toHaveText("Checkout copy");
+  // The Master is told by the chat's own conversation hash, though no reply has linked it.
+  const hash = createHash("sha256").update("k-t4").digest("hex").slice(0, 32);
+  expect(commands.at(-1)).toEqual({ type: "command", on: true, looking_at: hash });
   await page.screenshot({ path: test.info().outputPath("cards.png") });
   await deploy.getByRole("button", { name: /Allow once/ }).click();
   await expect.poll(() => presses.map((p) => String(p.data))).toEqual([expect.stringMatching(/^a:t4dialog\d+:allow$/)]);
@@ -284,6 +289,7 @@ test("without on-device recognition a short utterance is transcribed by Vendetta
   const narrated = sentFrames(page, ["narrate"]);
   const presses = sentFrames(page, ["press"]);
   const sends = sentFrames(page, ["send"]);
+  const transcribes = sentFrames(page, ["transcribe"]);
   await open(page, "#/");
   await fetch(`${MOCK}/transcripts?text=${encodeURIComponent("Allow.")}&text=${encodeURIComponent("What's new?")}`);
   await enter(page);
@@ -298,4 +304,7 @@ test("without on-device recognition a short utterance is transcribed by Vendetta
   const asked = (await (await fetch(`${MOCK}/transcribe-log`)).json()) as { mime: string; size: number }[];
   expect(asked.length).toBe(2);
   expect(asked[0].size).toBeGreaterThan(0);
+  // As the protocol has it: the request and the voice's type and base64 bytes, nothing else.
+  expect(Object.keys(transcribes[0]).sort()).toEqual(["request", "type", "voice"]);
+  expect(Object.keys(transcribes[0].voice as object).sort()).toEqual(["data", "mime"]);
 });

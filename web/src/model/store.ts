@@ -632,6 +632,7 @@ export class AppStore {
 
   /** The chat another message's reference already named for this conversation. */
   private referencedTopic(hash: string): string | undefined {
+    for (const topic of Object.values(this.state.topics)) if (topic.conversation === hash) return topic.id;
     for (const list of Object.values(this.state.messages)) {
       for (const message of list) {
         for (const ref of message.refs ?? []) if (ref.topic && this.state.topics[ref.topic] && parseReference(ref.link)?.hash === hash) return ref.topic;
@@ -2108,7 +2109,7 @@ export class AppStore {
   /** What a voice note says, as the server transcribes it without sending it anywhere; undefined when it could not. */
   async transcribe(note: VoiceNote): Promise<string | undefined> {
     if (!this.state.transcription) return undefined;
-    const voice = { kind: "voice", mime: note.mime, data: await blobToBase64(note.data), file_name: note.fileName, duration: note.duration };
+    const voice = { mime: note.mime, data: await blobToBase64(note.data) };
     const outcome = await this.request({ type: "transcribe", voice }, 60);
     if (outcome.kind !== "done") return undefined;
     const text = (outcome.value as { text?: unknown } | null)?.text;
@@ -2216,8 +2217,10 @@ export class AppStore {
     this.changed();
   }
 
-  /** A chat's conversation hash, as a reference to it gave it; undefined when none did. */
+  /** A chat's conversation hash: its own, else as a reference to it gave it; undefined while it has none. */
   hashOfTopic(topic: string): string | undefined {
+    const own = this.state.topics[topic]?.conversation;
+    if (own) return own;
     for (const list of Object.values(this.state.messages))
       for (const message of list) for (const ref of message.refs ?? []) if (ref.topic === topic) return parseReference(ref.link)?.hash;
     return undefined;
