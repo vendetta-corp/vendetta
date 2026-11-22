@@ -248,6 +248,16 @@ def main():
             assert '↳' not in line('Worker two'), screen()
             print('PASS members show beneath their manager, the other project\'s named, never twice')
 
+            # Space on the manager folds its team: its row says how many it hides.
+            select_row('Lead task')
+            key('Space')
+            wait_for(lambda: not line('Worker one') and not line('Remote task') and '▸2' in (line('Lead task') or ''),
+                     'Space did not fold the manager\'s team')
+            print('Folded:', line('Lead task').rstrip())
+            key('Space')
+            wait_for(lambda: nested_under_lead('Worker one', 'beta / Remote task'), 'Space did not unfold the team')
+            print('PASS Space folds and unfolds a manager\'s team, the folded row counting it')
+
             # An idle manager whose member works shows Team working: the team glyph,
             # in the running colour, for its idle one; its own state stays idle.
             def report(name, state_name):
