@@ -96,9 +96,13 @@ for (const phone of [false, true]) {
       await expect(card.getByRole("img", { name: "Pairing QR code" })).toBeVisible();
       await card.getByRole("button", { name: "Copy invite" }).click();
       await expect(page.getByText("Invite copied")).toBeVisible();
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Open https://vendetta-ana.example.ts.net/ and enter K7Q-2MX.");
+      // WebKit lets no page read the clipboard back.
+      if (page.context().browser()?.browserType().name() === "chromium") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Open https://vendetta-ana.example.ts.net/ and enter K7Q-2MX.");
+      const connects = () => sent.filter((f) => f.type === "people" && f.action === "connect").length;
+      const before = connects();
+      expect(before).toBeGreaterThan(0);
       await card.getByRole("button", { name: "New code" }).click();
-      await expect.poll(() => sent.filter((f) => f.type === "people" && f.action === "connect").length).toBe(2);
+      await expect.poll(connects).toBe(before + 1);
       // The QR sits in the middle of its sheet.
       const qr = (await card.getByRole("img", { name: "Pairing QR code" }).boundingBox())!;
       const body = (await card.locator(".dialog__body").boundingBox())!;
