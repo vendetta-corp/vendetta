@@ -1116,9 +1116,8 @@ export interface Topic {
 	 */
 	start?: Start;
 	/**
-	 * The 32-hex hash of the chat's conversation, as
-	 * `vendetta://conversation/HASH` and `command {looking_at}` name it;
-	 * absent while the chat has no conversation bound.
+	 * The hash of the chat's conversation, as `vendetta://conversation/HASH`
+	 * and command mode's `looking_at` name it; absent while none is bound.
 	 */
 	conversation?: string;
 }

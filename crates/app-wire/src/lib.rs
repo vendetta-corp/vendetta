@@ -1756,9 +1756,8 @@ pub struct Topic {
     /// the agent's state, and queue what the owner writes meanwhile.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start: Option<Start>,
-    /// The 32-hex hash of the chat's conversation, as
-    /// `vendetta://conversation/HASH` and `command {looking_at}` name it;
-    /// absent while the chat has no conversation bound.
+    /// The hash of the chat's conversation, as `vendetta://conversation/HASH`
+    /// and command mode's `looking_at` name it; absent while none is bound.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
 }

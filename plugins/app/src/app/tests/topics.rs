@@ -137,18 +137,38 @@ fn a_chat_is_muted_as_its_router_reports_and_devices_hear_each_change() {
         }]
     };
     let start = state.seq;
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).conversation,
+        None
+    );
+    // Bound, the chat names its conversation's hash.
     state.set_chats(report(false));
-    assert!(muted_events(&state, start).is_empty(), "nothing changed");
+    assert_eq!(muted_events(&state, start), [false]);
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).conversation,
+        Some(vendetta_protocol::reference::conversation_hash(
+            "conversation-a"
+        ))
+    );
+    state.set_chats(report(false));
+    assert_eq!(muted_events(&state, start), [false], "nothing changed");
     state.set_chats(report(true));
     state.set_chats(report(true));
-    assert_eq!(muted_events(&state, start), [true]);
+    assert_eq!(muted_events(&state, start), [false, true]);
     assert!(state.wire_topic(state.topic(&chat).unwrap()).muted);
     state.set_chats(report(false));
-    assert_eq!(muted_events(&state, start), [true, false]);
-    // A chat the router no longer reports is not muted.
+    assert_eq!(muted_events(&state, start), [false, true, false]);
+    // A chat the router no longer reports is not muted, and names no conversation.
     state.set_chats(report(true));
     state.set_chats(Vec::new());
-    assert_eq!(muted_events(&state, start), [true, false, true, false]);
+    assert_eq!(
+        muted_events(&state, start),
+        [false, true, false, true, false]
+    );
+    assert_eq!(
+        state.wire_topic(state.topic(&chat).unwrap()).conversation,
+        None
+    );
 }
 
 #[test]
