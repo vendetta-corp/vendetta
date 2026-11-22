@@ -1656,6 +1656,9 @@ public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case idle
 	/// Started, and its provider has yet to report anything.
 	case starting
+	/// An idle manager with an agent beneath it, at any depth, still working;
+	/// idle wherever a turn's end or what may be sent is decided.
+	case teamWorking = "team_working"
 	case unknown
 	case exited
 }

@@ -87,11 +87,24 @@ pub struct Filter {
     pub query: String,
 }
 
-/// The nodes a filter hides, and each counting layout's visible children.
+/// The nodes a filter hides, each counting layout's visible children, and
+/// each `agent` with a `team`'s tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Visible {
     pub hidden: Vec<String>,
     pub counts: BTreeMap<String, u32>,
+    #[serde(default)]
+    pub trees: BTreeMap<String, TeamTree>,
+}
+
+/// An agent's team as its disclosure shows it: the members at any depth,
+/// each once, how many of them work (running, starting, or team working),
+/// and whether one passes the filter, without which the disclosure hides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TeamTree {
+    pub members: u32,
+    pub working: u32,
+    pub shown: bool,
 }
 
 fn strings(value: &Value) -> impl Iterator<Item = &str> {
@@ -102,13 +115,21 @@ fn strings(value: &Value) -> impl Iterator<Item = &str> {
         .filter_map(Value::as_str)
 }
 
-/// Whether a node passes: for each facet with picks, one of its values is
-/// picked; with a query, one of its search texts holds it. A node that
-/// declares neither always passes.
+/// Whether a node passes: for each facet of its `only`, one of those values
+/// is picked; for each other facet with picks, one of its values is picked;
+/// with a query, one of its search texts holds it. A node that declares none
+/// always passes.
 pub fn passes(node: &Value, filter: &Filter, search: &Matcher) -> bool {
+    let only = node.get("only").and_then(Value::as_object);
+    for (facet, values) in only.into_iter().flatten() {
+        let picked = filter.facets.get(facet).map_or(&[][..], Vec::as_slice);
+        if !strings(values).any(|v| picked.iter().any(|p| p == v)) {
+            return false;
+        }
+    }
     if let Some(facets) = node.get("facets").and_then(Value::as_object) {
         for (facet, picked) in &filter.facets {
-            if picked.is_empty() {
+            if picked.is_empty() || only.is_some_and(|only| only.contains_key(facet)) {
                 continue;
             }
             let has = facets
@@ -151,9 +172,68 @@ pub fn visible(page: &Page, filter: &Filter) -> Visible {
             (key.clone(), u32::try_from(shown).unwrap_or(u32::MAX))
         })
         .collect();
+    let trees = page
+        .nodes
+        .iter()
+        .filter(|(_, node)| node["kind"] == "agent" && !team(node).is_empty())
+        .map(|(key, _)| (key.clone(), team_tree(page, key, &hidden)))
+        .collect();
     let mut hidden: Vec<String> = hidden.into_iter().cloned().collect();
     hidden.sort_unstable();
-    Visible { hidden, counts }
+    Visible {
+        hidden,
+        counts,
+        trees,
+    }
+}
+
+/// A node's `team`: its direct members' keys.
+fn team(node: &Value) -> Vec<&str> {
+    strings(&node["team"]).collect()
+}
+
+/// Every node in `key`'s tree, at any depth, each once; a loop ends where it
+/// meets a node already reached, and keys without a node are left out.
+pub fn tree_members<'a>(page: &'a Page, key: &str) -> Vec<&'a str> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut members = Vec::new();
+    let Some((root, node)) = page.nodes.get_key_value(key) else {
+        return members;
+    };
+    seen.insert(root.as_str());
+    let mut pending: Vec<&str> = team(node).into_iter().rev().collect();
+    while let Some(next) = pending.pop() {
+        let Some((member, node)) = page.nodes.get_key_value(next) else {
+            continue;
+        };
+        if !seen.insert(member.as_str()) {
+            continue;
+        }
+        members.push(member.as_str());
+        pending.extend(team(node).into_iter().rev());
+    }
+    members
+}
+
+fn team_tree(page: &Page, key: &str, hidden: &HashSet<&String>) -> TeamTree {
+    let members = tree_members(page, key);
+    let working = members
+        .iter()
+        .filter(|member| {
+            let state = page.nodes[**member]["agent"]["state"]
+                .as_str()
+                .unwrap_or("");
+            crate::models::AgentState::parse(state).working()
+        })
+        .count();
+    let shown = members
+        .iter()
+        .any(|member| !hidden.contains(&member.to_string()));
+    TeamTree {
+        members: u32::try_from(members.len()).unwrap_or(u32::MAX),
+        working: u32::try_from(working).unwrap_or(u32::MAX),
+        shown,
+    }
 }
 
 /// [`apply`] over JSON, as the apps call it: the page back, or the page
@@ -245,6 +325,83 @@ mod tests {
             query: String::new(),
         };
         assert!(visible(&held, &none).hidden.is_empty());
+    }
+
+    #[test]
+    fn only_passes_while_its_values_are_picked() {
+        let held = page(json!({
+            "card": {"kind": "agent", "facets": {"level": ["top"], "project": ["web"]}},
+            "member": {"kind": "agent", "only": {"level": ["top"]}, "facets": {"project": ["web"]}},
+            "plain": {"kind": "agent", "facets": {"project": ["api"]}},
+        }));
+        assert_eq!(visible(&held, &Filter::default()).hidden, ["member"]);
+        let top = Filter {
+            facets: [("level".to_owned(), vec!["top".to_owned()])].into(),
+            query: String::new(),
+        };
+        assert_eq!(visible(&held, &top).hidden, ["plain"]);
+        let mut web = top.clone();
+        web.facets.insert("project".into(), vec!["web".into()]);
+        assert_eq!(visible(&held, &web).hidden, ["plain"]);
+        web.facets.insert("project".into(), vec!["api".into()]);
+        assert_eq!(visible(&held, &web).hidden, ["card", "member", "plain"]);
+    }
+
+    #[test]
+    fn team_trees_count_members_once_and_show_while_one_passes() {
+        let only = json!({"level": ["top"]});
+        let held = page(json!({
+            "agent:lead": {"kind": "agent", "agent": {"state": "team_working"},
+                "team": ["team:lead:sub", "team:lead:docs"]},
+            "team:lead:sub": {"kind": "agent", "only": only, "agent": {"state": "team_working"},
+                "facets": {"project": ["web"]}, "team": ["team:sub:worker", "team:sub:lead"]},
+            "team:lead:docs": {"kind": "agent", "only": only, "agent": {"state": "idle"},
+                "facets": {"project": ["api"]}},
+            "team:sub:worker": {"kind": "agent", "only": only, "agent": {"state": "running"},
+                "facets": {"project": ["web"]}},
+            "team:sub:lead": {"kind": "agent", "only": only, "agent": {"state": "idle"},
+                "facets": {"project": ["web"]}, "team": ["team:lead:sub"]},
+            "agent:solo": {"kind": "agent", "agent": {"state": "idle"}, "team": []},
+        }));
+        assert_eq!(
+            tree_members(&held, "agent:lead"),
+            [
+                "team:lead:sub",
+                "team:sub:worker",
+                "team:sub:lead",
+                "team:lead:docs"
+            ]
+        );
+        let all = visible(&held, &Filter::default());
+        assert_eq!(
+            all.trees.keys().collect::<Vec<_>>(),
+            ["agent:lead", "team:lead:sub", "team:sub:lead"]
+        );
+        assert_eq!(
+            all.trees["agent:lead"],
+            TeamTree {
+                members: 4,
+                working: 2,
+                shown: false
+            }
+        );
+        let mut top = Filter {
+            facets: [("level".to_owned(), vec!["top".to_owned()])].into(),
+            query: String::new(),
+        };
+        assert!(visible(&held, &top).trees["agent:lead"].shown);
+        top.facets.insert("project".into(), vec!["api".into()]);
+        let api = visible(&held, &top);
+        assert!(api.trees["agent:lead"].shown);
+        assert!(!api.trees["team:lead:sub"].shown);
+        assert_eq!(
+            api.trees["team:sub:lead"],
+            TeamTree {
+                members: 2,
+                working: 2,
+                shown: false
+            }
+        );
     }
 
     #[test]
