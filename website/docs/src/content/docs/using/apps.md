@@ -88,6 +88,45 @@ The line listens while the Master thinks, with a quiet tick every few seconds un
 speaks. Talking over the Master stops it and takes your turn, using the page's echo
 cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
 
+Every open question and approval the feed covers (agents with no manager, managers, and
+every agent's approvals) shows as a card pinned above the Master's chat until answered:
+the agent, what it asks or the tool and command, and Open, which opens its chat beside
+the Master. A new one plays a tone and is read at once, after you finish speaking; it
+cuts in on a reply being read, which is read again after it. An approval card has its
+dialog's Allow once and Deny (A and D while only one waits). Say "allow" or "deny" and
+the browser reads it back ("Allowing Bash: git push… for Release notes"), then sends
+your answer 3 seconds after the read-back, unless you say "cancel" or press Cancel on
+the card. It answers the approval of the agent open beside the Master, else the only one
+waiting; with several, say the agent's name ("allow release notes"), or it tells you which
+wait and answers none. The Master never answers approvals.
+
+Said on their own, these words are handled in the browser and never sent: mute,
+unmute, repeat, stop (ends the reading, or the Master's turn while it thinks), end,
+cancel, allow, deny. Everything else, "what's new" included, goes to the Master. The
+browser recognises them on the device with its own speech recognition (Chrome's
+on-device recognition); without it, Vendetta transcribes anything up to 6 seconds long
+first, and what is not a word goes to the Master as that text.
+The line listens while the Master thinks, with a quiet tick every few seconds until it
+speaks. Talking over the Master stops it and takes your turn, using the page's echo
+cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
+
+On the iPhone, the headset beside Chats and History opens command mode as a call over
+the app; End, saying "end", or a swipe down closes it back to where you were. It shows the
+Master's last reply large, up to three agents it named (state and title; more as "and N
+more"), the line's state, and Mute, Repeat, and End. A question or approval takes the
+screen with its two big answers, or a question's one-press answers; Open shows its chat,
+and Back to call sets it aside until the next one. "Allow" and "deny" work as on the web,
+with the read-back and 3 seconds to say "cancel", counted only while you are not
+speaking. Tap an agent to open its chat as a sheet, with its message box; the Master is
+told you are looking at it. The words are recognised by the iPhone's on-device speech
+recognition, else transcribed by Vendetta; while muted it listens only for "unmute".
+Speaking over a reply or a read-back stops it and takes your turn, with the iPhone's echo
+cancellation keeping its own voice out; Settings → Talk Over Replies turns that off (or,
+on, gives voice mode the same). A quiet tick plays every few seconds while the Master
+thinks, until it speaks or you press Stop. A Live Activity shows the line's state and the Master's last line with Mute,
+Repeat, and End, so it works from the lock screen while the iPhone listens on in the
+background; swiping it away in the background ends command mode.
+
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
 The viewer pages through every photo and video in the chat (**Photos and Videos** in
