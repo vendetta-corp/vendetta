@@ -231,3 +231,19 @@ test("a project whose chats are all gone stays, opens to New agent, and starts o
   await page.getByRole("radiogroup", { name: "Layout" }).getByRole("radio", { name: "Tree" }).click();
   await expect(projectGroup(page, "homelab")).toBeVisible();
 });
+
+test("New agent from a project Vendetta knows no folder for picks none, never another project", async ({ page }) => {
+  await open(page, "#/", { chatsLayout: JSON.stringify("projects") });
+  await expect(projectRow(page, "vendetta")).toBeVisible();
+  await fetch(`${MOCK}/group?name=aquarium`);
+  await projectRow(page, "aquarium").locator(".row__link").click();
+  const agents = page.locator(".sidebar").getByRole("region", { name: "aquarium", exact: true });
+  await agents.getByRole("button", { name: "Start an agent in aquarium" }).click();
+  const screen = page.getByRole("dialog", { name: "New chat" });
+  // Once the projects are listed, none is chosen.
+  const picker = screen.getByRole("button", { name: /^Project: / });
+  await expect(picker).toHaveText("Choose a project");
+  await expect(picker).toHaveAccessibleName("Project: none");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Feed the fish");
+  await expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+});
