@@ -261,3 +261,53 @@ fn machine_agents_carry_their_machine() {
         wire::MachineState::Stopped
     );
 }
+
+#[test]
+fn a_send_in_command_mode_takes_the_marker_only_to_the_master() {
+    let fixture = fixture();
+    let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
+    let group = app.create_group("vendetta").unwrap();
+    let topic = app
+        .create("✓ vendetta / tests", Some(&group))
+        .unwrap()
+        .thread
+        .unwrap();
+    let (mut socket, _token, _snapshot) = pair(&fixture);
+    write(&mut socket, json!({"type":"command","on":true}));
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"m","text":"What's new?"}),
+    );
+    next_of(&mut socket, "sent");
+    write(
+        &mut socket,
+        json!({"type":"send","client_id":"o","topic":topic,"text":"Go on"}),
+    );
+    next_of(&mut socket, "sent");
+    write(
+        &mut socket,
+        json!({"type":"command","on":true,"looking_at":"nothex"}),
+    );
+    let refused = next_of(&mut socket, "error");
+    assert!(
+        refused.to_string().contains("conversation hash"),
+        "{refused}"
+    );
+    let state = fixture.hub.lock();
+    let texts: Vec<_> = state
+        .incoming
+        .iter()
+        .map(|update| (update.preamble.clone(), update.text.clone()))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            (
+                Some("[Vendetta command mode: the owner hears your reply aloud.]".to_owned()),
+                Some("What's new?".to_owned())
+            ),
+            (None, Some("Go on".to_owned())),
+        ]
+    );
+    assert_eq!(state.command_devices().len(), 1);
+}

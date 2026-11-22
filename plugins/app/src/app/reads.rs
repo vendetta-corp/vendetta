@@ -128,7 +128,7 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     }
     // An alert reaches every device not in the foreground, where the app
     // plays it as it arrives; anything else waits while any device looks.
-    let except = if message.alert.is_some() {
+    let mut except: Vec<String> = if message.alert.is_some() {
         state
             .foreground
             .keys()
@@ -143,6 +143,10 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     } else {
         Vec::new()
     };
+    // A device in command mode hears of other chats from the Master.
+    if !state.master_chat(topic.as_deref()) {
+        except.extend(state.command_devices());
+    }
     let (title, subtitle) = titled(state, topic.as_deref());
     let body = match message.kind {
         // Only who asks and for what: never the agent's reason or command.
@@ -215,6 +219,11 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
     {
         return;
     }
+    let except = if state.master_chat(topic.as_deref()) {
+        Vec::new()
+    } else {
+        state.command_devices().into_iter().collect()
+    };
     let (title, subtitle) = titled(state, topic.as_deref());
     let notice = crate::apns::Notice {
         title,
@@ -223,7 +232,7 @@ pub(super) fn notify_note(state: &mut State, message: &wire::Message, author: &s
         question: false,
         badge: state.unread(),
         sound: None,
-        except: Vec::new(),
+        except,
         mention: Some(author.to_owned()),
         subtitle,
         message: Some(message.id.clone()),

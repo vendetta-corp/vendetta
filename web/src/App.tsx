@@ -20,6 +20,7 @@ import { ProviderItems } from "./ui/Connections";
 import { Sidebar } from "./ui/Sidebar";
 import { Tasks } from "./ui/Tasks";
 import { VoicePanel } from "./ui/Voice";
+import { AgentColumn, CommandScreen } from "./ui/Command";
 import { MediaViewerHost } from "./ui/MediaViewer";
 import { MarkEditorHost } from "./ui/MarkEditor";
 import { KeyboardHost } from "./ui/shortcuts";
@@ -110,6 +111,7 @@ export function App() {
   const voiceTopic = useApp((s) => (s.voiceMode ? s.voiceMode.topic ?? "" : null));
   const inspection = useApp((s) => s.inspection);
   const editingManagers = useApp((s) => s.editingManagers);
+  const lookingAt = useApp((s) => !!s.command?.lookingAt);
   const linkedPage = useApp((s) => s.linkedPage);
   const width = useWidth();
   const simple = useApp((s) => s.simple);
@@ -160,6 +162,9 @@ export function App() {
     case "items":
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
       break;
+    case "command":
+      screen = <CommandScreen />;
+      break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={backToSettings} />;
       break;
@@ -169,10 +174,12 @@ export function App() {
   }
   // A screen of Advanced mode, reached by a link in Simple: shown, with a way to switch.
   if (simple && (ADVANCED_ONLY.has(route.kind) || (route.kind === "plugin" && advancedPage))) screen = <AdvancedOnly>{screen}</AdvancedOnly>;
-  const showingVoiceChat = voiceTopic !== null && route.kind === "topic";
+  const showingVoiceChat = voiceTopic !== null && (route.kind === "topic" || route.kind === "command");
+  // The agent open beside the Master: a column where the inspector sits, a sheet on a narrow window.
+  const agentColumn = route.kind === "command" && lookingAt;
   const inspectionHere = inspector && inspection?.topic === (route.kind === "topic" ? route.topic : undefined);
   return (
-    <div className={cx("shell", inspector && "has-inspector", narrow && "is-narrow", route.kind === "home" && "at-home")}>
+    <div className={cx("shell", inspector && "has-inspector", agentColumn && !narrow && "has-command-column", narrow && "is-narrow", route.kind === "home" && "at-home")}>
       <Sidebar />
       <ContextAccent />
       <div className="shell__main">
@@ -182,6 +189,7 @@ export function App() {
           </a>
         )}
         {screen}
+        {agentColumn && narrow && <AgentColumn sheet />}
         {voiceTopic !== null && !showingVoiceChat && (
           <div className="voice-dock">
             <VoicePanel showsChat floating />
@@ -189,6 +197,7 @@ export function App() {
         )}
       </div>
       {inspector && <Inspector topic={route.kind === "topic" ? route.topic : undefined} />}
+      {agentColumn && !narrow && <AgentColumn />}
       {inspection && !inspectionHere && <InspectionDialog />}
       {editingManagers && <ManagersDialog topic={editingManagers} onClose={() => store.editManagers()} />}
       {linkedPage && (

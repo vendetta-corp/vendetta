@@ -41,6 +41,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     for (target, bound) in [(prompt.clone(), true), (plain, false)] {
         hub.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: Some("answer".into()),
@@ -60,6 +61,7 @@ fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     assert!(
         hub.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: None,
             text: Some("answer".into()),
@@ -81,6 +83,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
     let submit = |text: Option<&str>, reply_to: &str| {
         hub.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: text.map(str::to_owned),
@@ -105,6 +108,7 @@ fn text_replies_quote_owner_and_agent_text_and_single_responses() {
     let owner = hub
         .submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: topic.clone(),
             text: Some("Opening a chat is slow".into()),
@@ -188,6 +192,7 @@ fn albums_share_a_group_and_exact_member_ids() {
     let id = hub
         .submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: destination.thread.clone(),
             text: Some("two files".into()),
@@ -222,6 +227,7 @@ fn a_voice_note_is_kept_with_the_chats_media_and_replays() {
     let id = hub
         .submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: destination.thread.clone(),
             text: None,

@@ -188,7 +188,7 @@ describe("jump mode", () => {
 
   test("chats take the letters left, home row first, never a fixed screen's", () => {
     const labels = jumpLabels([{ fixed: "master" }, ...chats(5)]);
-    expect(labels).toEqual(["m", "d", "f", "g", "j", "k"]);
+    expect(labels).toEqual(["m", "d", "f", "g", "j", "q"]);
     const all = jumpLabels(chats(12)) as string[];
     for (const letter of Object.values(JUMP_FIXED)) expect(all).not.toContain(letter);
     expect(new Set(all).size).toBe(12);
@@ -205,8 +205,8 @@ describe("jump mode", () => {
     expect(rest[0]).toBe("d");
     expect(rest.filter((l) => l.length === 1).length).toBeGreaterThan(5);
     expect(rest.at(-1)!.length).toBe(2);
-    // More than 26 targets of any kind still clash nowhere.
-    for (const n of [11, 12, 13, 26, 27, 200, 300]) {
+    // More than 26 targets of any kind still clash nowhere, up to the pairs the free letters make (11 × 26).
+    for (const n of [11, 12, 13, 26, 27, 200, 280]) {
       const many = jumpLabels([{ fixed: "settings" }, ...chats(n)]) as string[];
       expect(many.every((l) => !!l)).toBe(true);
       expect(new Set(many).size).toBe(n + 1);

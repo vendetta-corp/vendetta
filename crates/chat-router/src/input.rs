@@ -1226,6 +1226,9 @@ impl Router {
             };
             prompt = format!("{}\n\nCurrent message:\n{prompt}", quoted.quote());
         }
+        if let Some(preamble) = &update.preamble {
+            prompt = format!("{preamble}\n{prompt}");
+        }
         if prompt.len() > 65536 {
             return self.rejected_input(
                 update,

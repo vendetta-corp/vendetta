@@ -71,6 +71,11 @@ pub(super) fn handle(
                         }
                     }
                     let attachments = attachments(shared, device, &value["attachments"])?;
+                    // Taken before `submit`, which locks the hub itself.
+                    let preamble = shared
+                        .hub
+                        .lock()
+                        .command_marker(connection, topic_arg(value)?.as_deref());
                     let kinds: Vec<AttachmentKind> = attachments
                         .iter()
                         .map(|attachment| attachment.kind)
@@ -106,6 +111,7 @@ pub(super) fn handle(
                             _ => bail!("Send 1 to {} marks", crate::marks::MAX_MARKS),
                         },
                         page_marks: page_marks(shared, &value["page_marks"])?,
+                        preamble,
                     })
                 })();
                 Ok(Some(match outcome {
@@ -274,6 +280,21 @@ pub(super) fn handle(
                     "type":"media_result","request":request,"ok":true,
                     "url":crate::app_media::url(&token, &name),"expires_ms":expires_ms,
                 })))
+            }
+            // The worker hears of it from the command mode thread.
+            "command" => {
+                let on = value["on"]
+                    .as_bool()
+                    .context("Say whether command mode is on")?;
+                let looking_at = match &value["looking_at"] {
+                    Value::Null => None,
+                    Value::String(hash) if crate::app::is_hash(hash) => {
+                        Some(hash.to_ascii_lowercase())
+                    }
+                    _ => bail!("looking_at is a conversation hash"),
+                };
+                shared.hub.lock().set_command(connection, on, looking_at);
+                Ok(None)
             }
             "presence" => {
                 let mut state = shared.hub.lock();

@@ -313,3 +313,29 @@ mod tests {
         assert!(serde_json::from_value::<ProjectItem>(json!({"folder": "/p", "x": 1})).is_err());
     }
 }
+
+/// Puts a device in or out of command mode, where the owner talks with the
+/// Master aloud and the worker sends the Master the command feed. Supervised
+/// plugins only; held while the connection that set it lasts.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetCommandMode {
+    /// The caller's name for the device.
+    pub device: String,
+    pub on: bool,
+}
+
+impl Request for SetCommandMode {
+    const METHOD: &'static str = "set_command_mode";
+    type Reply = CommandMode;
+}
+
+/// What [`SetCommandMode`] left: the device's mode, and how many devices are
+/// in command mode now.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct CommandMode {
+    #[serde(default)]
+    pub on: bool,
+    #[serde(default)]
+    pub devices: usize,
+}

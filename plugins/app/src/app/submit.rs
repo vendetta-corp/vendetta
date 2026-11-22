@@ -17,6 +17,8 @@ pub(crate) struct OwnerInput {
     pub marks: Vec<wire::Mark>,
     /// The owner's marks on plugin pages, checked against them.
     pub page_marks: Option<crate::page_marks::Resolved>,
+    /// The line the agent's prompt starts with: the command marker.
+    pub preamble: Option<String>,
 }
 
 pub(crate) struct Attachment {
@@ -686,6 +688,7 @@ impl Hub {
         first.reply_text = reply_text;
         first.reply_item = progress_item.as_ref().map(|(_, reply)| reply.clone());
         first.marks = marked.as_ref().map(|marked| marked.pending.clone());
+        first.preamble = input.preamble;
         let kind = match blobs.as_slice() {
             // Marked pictures go to the agent; the message shows the marks.
             _ if marked.is_some() => Kind::Text,

@@ -481,7 +481,7 @@ pub(super) fn reminder<T>(events: &[Event<T>], above: bool) -> String {
 }
 
 /// One line of an agent's text, without control characters, at most `limit`.
-fn line(text: &str, limit: usize) -> String {
+pub(crate) fn line(text: &str, limit: usize) -> String {
     let flat: String = text
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -497,7 +497,7 @@ fn line(text: &str, limit: usize) -> String {
 }
 
 /// The opening of an agent's text as quoted lines, at most `OPENING_CHARS`.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     let text = text.trim();
     let mut opening: String = text
         .chars()

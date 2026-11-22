@@ -262,6 +262,7 @@ pub(super) fn content(payload: &Value) -> Result<Content> {
 /// comes with the page's title.
 pub(super) fn owner_text(prompt: &str) -> Option<(String, Option<String>)> {
     const CURRENT: &str = "\n\nCurrent message:\n";
+    let prompt = crate::app::without_marker(prompt);
     let prompt = prompt
         .rfind(CURRENT)
         .map_or(prompt, |at| &prompt[at + CURRENT.len()..]);

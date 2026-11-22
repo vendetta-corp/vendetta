@@ -391,6 +391,7 @@ export const JUMP_FIXED = {
   chats: "l",
   tree: "u",
   projects: "p",
+  command: "k",
 } as const;
 
 export type JumpFixed = keyof typeof JUMP_FIXED;
@@ -411,6 +412,7 @@ export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
   ["chats", "Chats"],
   ["tree", "Tree"],
   ["projects", "Projects"],
+  ["command", "Command"],
 ];
 
 /**
