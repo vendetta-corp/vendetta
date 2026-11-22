@@ -533,7 +533,25 @@ impl App {
             .then_with(|| name_a.cmp(name_b));
             if self.reverse { order.reverse() } else { order }
         });
-        let (nested, moved, moved_hostless) = self.teams_shown(&sessions, &hostless);
+        let (mut nested, moved, moved_hostless) = self.teams_shown(&sessions, &hostless);
+        // A folded team keeps its members out of their places, beneath a
+        // manager that shows only how many there are and what they need.
+        self.team_folds.clear();
+        if !self.folded_teams.is_empty() {
+            let folded: Vec<(Anchor, String)> = nested
+                .keys()
+                .filter_map(|anchor| {
+                    let manager = self.anchor_manager(*anchor)?;
+                    self.folded_teams.contains(&manager).then_some((*anchor, manager))
+                })
+                .collect();
+            for (anchor, manager) in folded {
+                let mut seen = HashSet::new();
+                let summary = self.team_summary(&nested, anchor, &mut seen);
+                self.team_folds.insert(manager, summary);
+                nested.remove(&anchor);
+            }
+        }
         let mut rows = Vec::new();
         for (session, mut members) in sessions {
             members.sort_by_key(|i| (self.panes[*i].window_index, self.panes[*i].index));
@@ -973,6 +991,96 @@ impl App {
         self.keep_visible();
     }
 
+    /// The manager whose team this row heads, when it has one shown or folded.
+    pub(super) fn row_team(&self, index: usize) -> Option<String> {
+        let row = self.rows.get(index)?;
+        let anchor = match (row.kind, row.pane, row.hostless()) {
+            (Kind::Pane, Some(pane), _) => Anchor::Pane(pane),
+            (_, _, Some(hostless)) => Anchor::Hostless(hostless),
+            // A folded tab is the row of the one manager it shows.
+            (Kind::Window, Some(pane), _) if !self.is_expanded(&row.key) => Anchor::Pane(pane),
+            _ => return None,
+        };
+        let manager = self.anchor_manager(anchor)?;
+        let heads = self.team_folds.contains_key(&manager)
+            || self
+                .rows
+                .iter()
+                .any(|other| other.parent.as_deref() == Some(row.key.as_str()));
+        heads.then_some(manager)
+    }
+
+    /// Folds or unfolds a manager's team, remembered for the next chooser.
+    pub(super) fn toggle_team(&mut self, manager: String) {
+        if !self.folded_teams.remove(&manager) {
+            self.folded_teams.insert(manager);
+        }
+        let mut folded: Vec<&String> = self.folded_teams.iter().collect();
+        folded.sort();
+        remember_value(FOLDED_TEAMS, serde_json::json!(folded));
+        self.rebuild();
+    }
+
+    /// The manager whose members show beneath this row.
+    pub(super) fn anchor_manager(&self, anchor: Anchor) -> Option<String> {
+        match anchor {
+            Anchor::Pane(i) => self.panes.get(i)?.agents.iter().find_map(|agent| {
+                self.teams
+                    .key(agent)
+                    .filter(|key| self.teams.managers.contains(*key))
+                    .map(str::to_owned)
+            }),
+            Anchor::Hostless(i) => self
+                .teams
+                .key(self.unplaced.get(i)?)
+                .filter(|key| self.teams.managers.contains(*key))
+                .map(str::to_owned),
+        }
+    }
+
+    /// How many are listed beneath `anchor`, at any depth, each once, and the
+    /// most urgent of what they need from the owner: an approval, else a question.
+    fn team_summary(
+        &self,
+        nested: &Nested,
+        anchor: Anchor,
+        seen: &mut HashSet<Anchor>,
+    ) -> TeamFold {
+        let mut fold = TeamFold::default();
+        let Some((panes, hostless)) = nested.get(&anchor) else {
+            return fold;
+        };
+        let members = panes
+            .iter()
+            .map(|(i, _)| Anchor::Pane(*i))
+            .chain(hostless.iter().map(|(i, _)| Anchor::Hostless(*i)));
+        for member in members {
+            if !seen.insert(member) {
+                continue;
+            }
+            fold.members += 1;
+            let states: Vec<State> = match member {
+                Anchor::Pane(i) => self.panes[i].agents.iter().map(|a| a.state).collect(),
+                Anchor::Hostless(i) => vec![self.unplaced[i].state],
+            };
+            for state in states {
+                fold.needs = match (fold.needs, state) {
+                    (_, State::Approval) | (Some(State::Approval), _) => Some(State::Approval),
+                    (_, State::Input) | (Some(State::Input), _) => Some(State::Input),
+                    _ => None,
+                };
+            }
+            let below = self.team_summary(nested, member, seen);
+            fold.members += below.members;
+            fold.needs = match (fold.needs, below.needs) {
+                (Some(State::Approval), _) | (_, Some(State::Approval)) => Some(State::Approval),
+                (Some(State::Input), _) | (_, Some(State::Input)) => Some(State::Input),
+                _ => None,
+            };
+        }
+        fold
+    }
+
     /// Which members show beneath their manager, by its row, and so leave
     /// their own place. A manager's row is shown when its project is
     /// unfolded: its pane's row, or, folded, its tab's when every other
@@ -1257,9 +1365,26 @@ type Nested = HashMap<Anchor, Members>;
 /// whether it is a copy.
 type Members = (Vec<(usize, bool)>, Vec<(usize, bool)>);
 
+/// Where the chooser remembers the teams folded.
+pub(super) const FOLDED_TEAMS: &str = "folded_teams";
+
+/// The teams folded when a chooser last changed them.
+pub(super) fn load_folded_teams() -> HashSet<String> {
+    serde_json::from_value(remembered_value(FOLDED_TEAMS)).unwrap_or_default()
+}
+
+/// A folded team as its manager's row shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TeamFold {
+    /// Everyone beneath the manager, at any depth.
+    pub(super) members: usize,
+    /// Approval when any of them waits on one, else Input when any asks.
+    pub(super) needs: Option<State>,
+}
+
 /// The row a manager's members show beneath: its pane, or its agent outside tmux.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Anchor {
+pub(super) enum Anchor {
     Pane(usize),
     Hostless(usize),
 }

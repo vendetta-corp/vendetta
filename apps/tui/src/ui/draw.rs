@@ -1448,6 +1448,24 @@ impl App {
                         MUTED,
                     ));
                 }
+                // A folded team: how many it hides, and what they need.
+                if row.kind != Kind::Session
+                    && let Some(fold) = self
+                        .row_team(index)
+                        .and_then(|manager| self.team_folds.get(&manager).copied())
+                {
+                    badges.spans.push(Span::styled(
+                        format!("{}{} ", self.icons.get(Icon::Collapsed), fold.members),
+                        Style::default().fg(MANAGER),
+                    ));
+                    if let Some(needs) = fold.needs {
+                        let shown = Shown::of(needs, false);
+                        badges.spans.push(Span::styled(
+                            format!("{} ", shown.icon(&self.icons)),
+                            shown.color(),
+                        ));
+                    }
+                }
                 // A project's file mark sits right after its name, never
                 // among the agents' icons.
                 let file = self.file_span(row);

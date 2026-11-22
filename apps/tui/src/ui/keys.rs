@@ -624,7 +624,10 @@ pub(super) fn event(
         Some(Action::Collapse) => app.branch(false),
         Some(Action::Expand) => app.branch(true),
         Some(Action::ToggleBranch) => {
-            if let Some(row) = app.rows.get(app.selected) {
+            // On a manager, its team folds and unfolds.
+            if let Some(manager) = app.row_team(app.selected) {
+                app.toggle_team(manager);
+            } else if let Some(row) = app.rows.get(app.selected) {
                 app.branch(!app.is_expanded(&row.key));
             }
         }

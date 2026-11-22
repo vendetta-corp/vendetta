@@ -93,6 +93,9 @@ no `↳`.
 - Tag agents, select another, and press **m**: the selected agent manages them too;
   they keep their other managers.
 - **M** takes the selected or tagged agents out of every team.
+- **Space** on a manager folds its team, as the apps do; the chooser remembers it. A
+  folded manager shows how many it hides (`▸3`) and the icon of an approval or
+  question among them.
 
 Managers are told who joined or left. A change stands even when its manager could
 not be told; the footer says why.
@@ -122,7 +125,7 @@ not be told; the footer says why.
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
-| +, = / - / Space | Expand all / collapse all / toggle branch |
+| +, = / - / Space | Expand all / collapse all / toggle branch; Space on a manager folds or unfolds its team |
 | O / r | Cycle sort / reverse |
 | t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |

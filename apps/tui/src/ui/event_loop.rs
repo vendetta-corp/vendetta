@@ -148,6 +148,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
     let icons_checked = start_icons(&mut app, wake_sender.clone());
     app.hide_exited = load_hide_exited();
     app.visits = super::switcher::load_visits();
+    app.folded_teams = super::rebuild::load_folded_teams();
     app.reading = true;
     app.file_open = load_file_open();
     // Tasks come from whichever plugin serves the `tasks` service, through the

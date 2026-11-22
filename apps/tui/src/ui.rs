@@ -706,6 +706,10 @@ struct App {
     visits: HashMap<String, i64>,
     /// The agent, or else project, the chooser was opened from.
     current_visit: Option<String>,
+    /// Managers whose teams the owner folded, by conversation; remembered.
+    folded_teams: HashSet<String>,
+    /// What each folded team's manager row shows, by manager.
+    team_folds: HashMap<String, rebuild::TeamFold>,
     /// The search matched only rows the view or the needs-you filter hides.
     hidden_matches: bool,
     reverse: bool,
@@ -1092,6 +1096,8 @@ impl App {
             reading: false,
             visits: HashMap::new(),
             current_visit: None,
+            folded_teams: HashSet::new(),
+            team_folds: HashMap::new(),
             hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
