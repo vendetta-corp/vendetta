@@ -86,7 +86,7 @@ const status = (page: Page) => line(page).getByRole("status");
 const card = (page: Page, title: string) => page.getByTestId("priority-card").filter({ hasText: title });
 
 async function enter(page: Page) {
-  await page.locator(".sidebar__nav").getByRole("button", { name: "Command" }).click();
+  await page.locator(".sidebar__head").getByRole("button", { name: "Command" }).click();
   await expect(status(page)).toHaveText("Listening", { timeout: 20_000 });
 }
 
@@ -218,7 +218,8 @@ test("the words: mute and unmute, repeat, stop, and end, none sent to the Master
   await say(page, "Stop");
   await listening(page);
   await say(page, "End.");
-  await expect(page).toHaveURL(/#\/topic\/master$/, { timeout: 15_000 });
+  // Back where the owner was when the line began.
+  await expect(page).toHaveURL(/#\/$/, { timeout: 15_000 });
   expect(sends.filter((f) => f.topic === "master")).toEqual([]);
 });
 
