@@ -356,6 +356,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
     {
         let mut state = shared.hub.lock();
         state.foreground.remove(&id);
+        state.command.remove(&id);
         state.devices.remove(&id);
         state.open.remove(&id);
         state.direct.retain(|item| item.connection != id);

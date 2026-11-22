@@ -173,6 +173,8 @@ pub(crate) struct State {
     pub open: HashSet<u64>,
     callbacks: HashMap<String, u64>,
     pub foreground: HashMap<u64, Option<String>>,
+    /// The connections in command mode, each with the agent it looks at.
+    pub command: HashMap<u64, Option<String>>,
     /// The paired device behind each open connection.
     pub devices: HashMap<u64, String>,
     /// APNs and Web Push, each sent every notice.
@@ -328,6 +330,7 @@ impl Hub {
                 progress: HashMap::new(),
                 callbacks: HashMap::new(),
                 foreground: HashMap::new(),
+                command: HashMap::new(),
                 devices: HashMap::new(),
                 push: Vec::new(),
                 directory,
@@ -446,6 +449,8 @@ pub(crate) struct App {
 }
 
 mod avatars;
+mod command;
+pub(crate) use command::{is_hash, without_alert, without_marker};
 mod firsts;
 pub(crate) mod live;
 mod media;

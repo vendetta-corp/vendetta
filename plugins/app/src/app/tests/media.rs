@@ -203,6 +203,7 @@ fn marks_name_media_of_the_message_they_reply_to() {
     let send = |reply_to: &str, blob: &str| {
         hub.submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: topic_id.clone(),
             text: None,
@@ -694,6 +695,7 @@ fn a_track_shared_by_two_videos_takes_a_cue_mark_on_each() {
     let id = hub
         .submit(OwnerInput {
             page_marks: None,
+            preamble: None,
             client_id: "c".into(),
             topic: topic_id.clone(),
             text: Some("Both".into()),
