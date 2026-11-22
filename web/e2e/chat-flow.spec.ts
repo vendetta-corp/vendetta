@@ -369,7 +369,7 @@ test("answers a two-question menu, then shows the answer as one card that holds 
   await live.last().getByRole("button", { name: "Other / custom" }).click();
   const answer = page.getByLabel("Your answer", { exact: true });
   await expect(answer).toBeFocused();
-  await expect(page.locator(".composer__reply")).toContainText("Question 2 of 2");
+  await expect(page.locator(".composer__reply")).toContainText("Regression");
   await page.keyboard.type("Yesterday");
   await page.keyboard.press("Enter");
   await expect(live.last().getByText("Review answers")).toBeVisible();
