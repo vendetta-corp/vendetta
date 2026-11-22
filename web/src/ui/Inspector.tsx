@@ -16,6 +16,7 @@ import { VideoThumb } from "./Video";
 import { ProgressList } from "./Progress";
 import { TeamView } from "./TeamView";
 import { UsagePanel } from "./Usage";
+import { InspectorChanges } from "./InspectorChanges";
 
 /** A read-only copy of an agent's terminal screen. */
 export function TerminalView({ text }: { text: string }) {
@@ -223,6 +224,7 @@ export function Inspector({ topic }: { topic?: string }) {
           <ProgressList progress={progress} topic={topic} replyable={() => true} />
         </section>
       )}
+      {!info.master && <InspectorChanges topic={topic} manager={!!info.manager} />}
       {queue && (
         <section className="inspector__section">
           <header>
