@@ -55,10 +55,10 @@ pub fn allows(shared: Option<bool>, action: &str) -> bool {
 /// What a job does, as its row says: "Adding Ana", "Updating everyone".
 pub fn job_title(kind: &str, target: &str) -> String {
     match kind {
-        "instance_add" => format!("Adding {target}"),
-        "instance_update" if target.is_empty() || target == "all" => "Updating everyone".to_owned(),
-        "instance_update" => format!("Updating {target}"),
-        "instance_remove" | "project_remove" => format!("Removing {target}"),
+        "people_add" => format!("Adding {target}"),
+        "people_update" if target.is_empty() || target == "all" => "Updating everyone".to_owned(),
+        "people_update" => format!("Updating {target}"),
+        "people_remove" | "project_remove" => format!("Removing {target}"),
         "project_create" => format!("Creating {target}"),
         "machine_recreate" => format!("Recreating {target}"),
         _ => target.to_owned(),

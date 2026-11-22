@@ -3440,6 +3440,11 @@ impl Control {
                 Ok(None) => {}
                 Err(error) => return Err(error),
             }
+            match crate::people::sharing::route(self, name, &arguments) {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
             match crate::people::machines::route::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}

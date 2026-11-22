@@ -1082,7 +1082,7 @@ pub struct Shares {
     pub received: Vec<ReceivedShare>,
 }
 
-/// A person on this computer: an instance, or the admin.
+/// A person on this computer: one the admin added, or the admin.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
@@ -1095,18 +1095,18 @@ pub struct Person {
     pub state: PeerState,
 }
 
-/// A slow step's job: an instance or a container project being made,
+/// A slow step's job: a person or a container project being added,
 /// updated, or removed.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
     pub id: String,
     pub kind: JobKind,
-    /// The person whose instance it acts in; none for the admin's own
-    /// machine, such as an instance being added.
+    /// The person whose Vendetta it acts in; none for the admin's own,
+    /// such as a person being added.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
-    /// The instance or project it makes or removes.
+    pub person: Option<String>,
+    /// The person or project it makes or removes.
     pub target: String,
     /// The step it is on, or ended on; one of `steps`. None until the
     /// first step starts.
@@ -1130,21 +1130,21 @@ pub struct Job {
     /// Claude for Ana". Shown in place of the kind's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// An added person's first pairing code, on their `instance_add` once
-    /// done and their Vendetta linked; `pair` makes a new one.
+    /// How an added person connects a device, on their `people_add` once
+    /// done and their Vendetta linked; `connect` makes a new code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pairing: Option<Pairing>,
+    pub connect: Option<Connect>,
 }
 
 impl Job {
     /// A step's name in words, as its job means it: `image` is "Build the
     /// image", `restart` "Start it after a reboot" in a new project and
     /// "Restart their Vendetta" in an update. The worker's step names are in
-    /// src/instances and src/machines/container.rs.
+    /// src/people and src/people/machines/container.rs.
     pub fn step_title(step: &str, kind: JobKind) -> String {
         use JobKind::*;
-        let removing = matches!(kind, InstanceRemove | ProjectRemove);
-        let person = matches!(kind, InstanceAdd | InstanceUpdate | InstanceRemove);
+        let removing = matches!(kind, PeopleRemove | ProjectRemove);
+        let person = matches!(kind, PeopleAdd | PeopleUpdate | PeopleRemove);
         match step {
             // A container project made or recreated.
             "config" => "Write the configuration",
@@ -1155,7 +1155,7 @@ impl Job {
             "recreate" => "Recreate the machine",
             "restart" if person => "Restart their Vendetta",
             "restart" => "Start it after a reboot",
-            "ready" if kind == InstanceAdd => "Mark them ready",
+            "ready" if kind == PeopleAdd => "Mark them ready",
             "ready" => "Ready",
             // A person added, updated, or removed.
             "record" => "Record them",
@@ -1208,9 +1208,9 @@ impl Job {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobKind {
-    InstanceAdd,
-    InstanceUpdate,
-    InstanceRemove,
+    PeopleAdd,
+    PeopleUpdate,
+    PeopleRemove,
     ProjectCreate,
     ProjectRemove,
     MachineRecreate,
@@ -1225,34 +1225,378 @@ pub enum JobState {
     Failed,
 }
 
-/// The People `instances` answer: each person's instance.
+/// `people_overview` (People `overview` and the `people_overview` frame): one
+/// read for People, a person, and each project screen. On the admin's
+/// devices `everyone`, `projects`, `available`, and `jobs` are set; on a
+/// person's, `admin` (what the admin gives them, read-only) instead.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstancesResult {
-    pub instances: Vec<Instance>,
+pub struct PeopleOverview {
+    pub me: OverviewMe,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub everyone: Option<EveryoneSharing>,
+    pub people: Vec<OverviewPerson>,
+    /// Each of the admin's container projects' resolved list.
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub projects: std::collections::HashMap<String, Vec<SharingItem>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available: Option<SharingAvailable>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<Job>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin: Option<AdminSharing>,
 }
 
-/// One person, as the admin's People screen lists it.
+/// This device's person and their projects.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Instance {
+pub struct OverviewMe {
     pub name: String,
     pub display_name: String,
-    pub port: u16,
-    /// Their web client's address.
-    pub web_url: String,
-    /// `ready`, `incomplete: STEP`, or `removing: STEP`.
-    pub state: String,
-    pub worker_running: bool,
-    pub endpoint_up: bool,
-    /// Their installed Vendetta matches the admin's.
-    pub current: bool,
-    pub link: PeerState,
-    /// Their projects' names and machines; never their chats.
-    pub projects: Vec<InstanceProject>,
-    /// Their tailnet address, while the Tailscale plugin serves it.
+    pub admin: bool,
+    /// "3 projects · 1 shared with Ana".
+    pub line: String,
+    /// Container projects first; never the Master's.
+    pub projects: Vec<MyProject>,
+}
+
+/// One of this person's projects.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyProject {
+    pub name: String,
+    pub container: bool,
+    /// A container project's machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub address: Option<InstanceAddress>,
+    pub state: Option<ContainerState>,
+    /// A host project's folder, which "Move into a container" passes to
+    /// `projects` `create {from: {existing}}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    pub shared_with: Vec<SharedWith>,
+}
+
+/// Someone a project is shared with, and the share's id.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedWith {
+    pub person: String,
+    pub display_name: String,
+    pub share: String,
+}
+
+/// The Everyone row: what every person and container project gets.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EveryoneSharing {
+    pub sharing: Vec<SharingItem>,
+    pub line: String,
+}
+
+/// Which rows a Sharing list shows at all.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingAvailable {
+    pub claude: bool,
+    pub git: bool,
+    pub voice: bool,
+    pub skills: bool,
+    pub passwords: bool,
+}
+
+/// On a person's devices: what the admin gives them, never a switch.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminSharing {
+    pub name: String,
+    pub display_name: String,
+    pub sharing: Vec<SharingItem>,
+    #[serde(default)]
+    pub project_sharing: std::collections::HashMap<String, Vec<SharingItem>>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonStatus {
+    /// Their Vendetta is linked.
+    Online,
+    /// Their workers are stopped or cannot be reached.
+    Offline,
+    /// An add job runs or failed: `setup` says which.
+    SettingUp,
+    Removing,
+}
+
+/// A person on People. On a person's own devices only `name`,
+/// `display_name`, `status`, and `projects` are set; on the admin's, all.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverviewPerson {
+    pub name: String,
+    pub display_name: String,
+    pub status: PersonStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<PersonSetup>,
+    /// Their Vendetta runs another build than the admin's: offer Update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outdated: Option<bool>,
+    /// "Their own Master".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<bool>,
+    /// What to ask before turning their Master off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master_off_confirm: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Address>,
+    /// While `address.state` is `fix`: the steps, drawn as a list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<AddressFix>,
+    /// Their connected accounts in one line ("GitHub ana-k"); none when
+    /// none is connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// What People prints under the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    /// Theirs, then the admin's shared with them. Never their Master's.
+    pub projects: Vec<PersonProject>,
+    /// Each of their projects' resolved list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_sharing: Option<std::collections::HashMap<String, Vec<SharingItem>>>,
+    /// Their resolved list: Everyone's and theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharing: Option<Vec<SharingItem>>,
+}
+
+/// The add job of a person being set up.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonSetup {
+    pub job: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    pub state: JobState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// A project of a person's, or one of this person's shared with them.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonProject {
+    pub name: String,
+    /// Their name, or `me` for one of this person's shared with them.
+    pub owner: String,
+    /// Theirs and shared with this person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_with_me: Option<bool>,
+    /// The share's id: received for theirs, given for this person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<String>,
+    pub state: ContainerState,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressState {
+    Live,
+    /// Served, but not live yet: `fix` says what to do.
+    Fix,
+    Offline,
+}
+
+/// A person's one address.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub state: AddressState,
+    pub url: String,
+}
+
+/// What makes a person's address live, as a list (never numbered).
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddressFix {
+    pub title: String,
+    pub steps: Vec<FixStep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// One thing to do: open `url`, or copy `copy`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixStep {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<String>,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharingKind {
+    Claude,
+    Git,
+    Voice,
+    Skill,
+    Mcp,
+    Vault,
+    Item,
+}
+
+/// Where a shared item comes from, widest first.
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharingSource {
+    Everyone,
+    Person,
+    Project,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharingState {
+    Ok,
+    /// Their machine has its own of that name, which wins.
+    Own,
+    /// The admin's side has none now.
+    Unavailable,
+    /// The admin no longer has it; it serves nothing.
+    Gone,
+}
+
+/// One resolved entry of a Sharing list.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingItem {
+    /// As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`.
+    pub what: String,
+    pub kind: SharingKind,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub sources: Vec<SharingSource>,
+    /// Set on the target this list belongs to: its switch turns it off.
+    /// One that is not is dimmed ("From Everyone").
+    pub here: bool,
+    pub state: SharingState,
+    /// Running machines that take it when next restarted.
+    #[serde(default)]
+    pub restart: Vec<String>,
+}
+
+/// `people` `connect`: how a person connects a device.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Connect {
+    pub url: String,
+    pub code: String,
+    /// What the QR code holds.
+    pub qr: String,
+    pub expires_ms: Millis,
+    /// What Copy invite copies.
+    pub invite: String,
+    /// The port address, only while their address needs fixing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_url: Option<String>,
+}
+
+/// `sharing` `set`'s answer.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingSetResult {
+    pub entry: SharingEntry,
+    pub on: bool,
+    /// People whose chats reload once idle, and how many.
+    #[serde(default)]
+    pub reloads: Vec<SharingReload>,
+}
+
+/// One store entry: `to` gets `what`.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingEntry {
+    pub to: String,
+    pub what: String,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingReload {
+    pub name: String,
+    pub sessions: u32,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourcesPlugin {
+    Running,
+    Unavailable,
+}
+
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceState {
+    Ok,
+    /// Cannot be shared: `reason` says why.
+    Refused,
+    Failed,
+    /// The target has its own of that name.
+    Own,
+    /// A vault of a locked provider.
+    Locked,
+}
+
+/// `sharing` `sources`: what a picker lists.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingSources {
+    pub plugin: SourcesPlugin,
+    pub items: Vec<SourceItem>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceItem {
+    pub what: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub state: SourceState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Resolved for the target asked about.
+    pub on: bool,
+    #[serde(default)]
+    pub sources: Vec<SharingSource>,
+}
+
+/// `sharing` `search`: single password items by title, never a value.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharingSearch {
+    pub items: Vec<SearchItem>,
+}
+
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchItem {
+    pub what: String,
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
+    pub on: bool,
 }
 
 /// A symbol from the fixed set (`code`, `git`, `cloud`, `key`, `mic`,
@@ -1316,56 +1660,6 @@ pub struct ProviderItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_ms: Option<Millis>,
     pub clone_url: String,
-}
-
-/// Where the Tailscale plugin serves an instance: by port, and at its own
-/// name once a tailnet admin approved it.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstanceAddress {
-    /// `answering` (at its name), `waiting` (for approval), `unavailable`
-    /// (its name cannot be served), or `off` (by port only).
-    pub state: String,
-    /// `svc:vendetta-NAME`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub service: Option<String>,
-    /// The address in use.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub web_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub port_web_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub service_web_url: Option<String>,
-    /// A sentence to show as is: the address, or the one step the owner
-    /// takes for an approval.
-    pub note: String,
-    /// While it waits: the tailnet policy that approves every current name
-    /// at once, to show as code.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<String>,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InstanceProject {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine: Option<AgentMachine>,
-    /// Its machine runs on an image an earlier install built: true until it
-    /// is recreated, which an update does only for a stopped one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub old_image: Option<bool>,
-}
-
-/// A new instance's pairing code, to hand over.
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Pairing {
-    pub code: String,
-    /// What the QR code holds.
-    pub qr: String,
-    pub web_url: String,
-    pub expires_ms: Millis,
 }
 
 /// A container project (`projects` `list`).
@@ -1627,12 +1921,28 @@ pub enum Refusal {
     /// The folder is not a git repository; `make_git` makes it one.
     #[serde(rename = "not_git")]
     NotGit,
-    /// Only the admin's devices manage instances.
+    /// Only the admin's devices manage people.
     #[serde(rename = "admin_only")]
     AdminOnly,
     /// The chat's agent is still starting: clients queue the message instead.
     #[serde(rename = "starting")]
     Starting,
+    /// Only the owner changes this, never an agent.
+    #[serde(rename = "owner_only")]
+    OwnerOnly,
+    /// What this target never takes: Claude or Git on the admin's project,
+    /// Voice on any project.
+    #[serde(rename = "sharing_not_here")]
+    SharingNotHere,
+    /// A person's Master's project takes what the person has.
+    #[serde(rename = "sharing_master")]
+    SharingMaster,
+    /// No such person, project, skill, server, vault, or item.
+    #[serde(rename = "sharing_unknown")]
+    SharingUnknown,
+    /// Sharing is being changed elsewhere; nothing was changed.
+    #[serde(rename = "sharing_busy")]
+    SharingBusy,
 }
 
 impl Refusal {
@@ -1655,6 +1965,11 @@ impl Refusal {
             "not_git" => Self::NotGit,
             "admin_only" => Self::AdminOnly,
             "starting" => Self::Starting,
+            "owner_only" => Self::OwnerOnly,
+            "sharing_not_here" => Self::SharingNotHere,
+            "sharing_master" => Self::SharingMaster,
+            "sharing_unknown" => Self::SharingUnknown,
+            "sharing_busy" => Self::SharingBusy,
             _ => return None,
         };
         let sentence = sentence.trim();
@@ -1687,6 +2002,11 @@ impl Refusal {
             Self::Starting => {
                 "This agent is still starting. Queue your message; it goes once the agent is up."
             }
+            Self::OwnerOnly => "Only you can change this, not an agent.",
+            Self::SharingNotHere => "This can't be shared there.",
+            Self::SharingMaster => "Their Master gets what they have.",
+            Self::SharingUnknown => "That isn't there any more.",
+            Self::SharingBusy => "Sharing is being changed right now. Try again.",
         }
     }
 }
@@ -1837,7 +2157,7 @@ pub struct Features {
     /// with; absent while Web Push is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_push_key: Option<String>,
-    /// This device's person is the admin: it manages instances (People).
+    /// This device's person is the admin: it manages people (People).
     #[serde(default)]
     pub admin: bool,
     /// The project the Master runs in: the apps list it as no project, as the
@@ -2522,17 +2842,17 @@ mod tests {
             (ProjectRemove, &["shares", "container", "forget"]),
             (MachineRecreate, &["recreate"]),
             (
-                InstanceAdd,
+                PeopleAdd,
                 &[
                     "record", "units", "folder", "worker", "serve", "ready", "image", "master",
                 ],
             ),
             (
-                InstanceUpdate,
+                PeopleUpdate,
                 &["image", "units", "folder", "restart", "machines"],
             ),
             (
-                InstanceRemove,
+                PeopleRemove,
                 &[
                     "removing", "serve", "machines", "worker", "targets", "folder", "forget",
                 ],
@@ -2542,7 +2862,7 @@ mod tests {
             for step in steps {
                 let fallback = Job::step_title(&format!("{step}_unknown"), kind);
                 assert!(fallback.ends_with(" unknown"), "{fallback}");
-                if *step != "ready" || kind == InstanceAdd {
+                if *step != "ready" || kind == PeopleAdd {
                     let mut name = step.to_string();
                     name[..1].make_ascii_uppercase();
                     assert_ne!(Job::step_title(step, kind), name, "{kind:?} {step}");
@@ -2554,10 +2874,10 @@ mod tests {
             "Start it after a reboot"
         );
         assert_eq!(
-            Job::step_title("restart", InstanceUpdate),
+            Job::step_title("restart", PeopleUpdate),
             "Restart their Vendetta"
         );
-        assert_eq!(Job::step_title("ready", InstanceAdd), "Mark them ready");
+        assert_eq!(Job::step_title("ready", PeopleAdd), "Mark them ready");
         assert_eq!(
             Job::step_title("forget", ProjectRemove),
             "Forget the project"
@@ -2568,8 +2888,8 @@ mod tests {
         );
         for step in ["serve", "machines", "worker", "folder"] {
             assert_ne!(
-                Job::step_title(step, InstanceRemove),
-                Job::step_title(step, InstanceAdd)
+                Job::step_title(step, PeopleRemove),
+                Job::step_title(step, PeopleAdd)
             );
         }
         let job: Job = serde_json::from_value(serde_json::json!({
@@ -2626,6 +2946,57 @@ mod tests {
     }
 
     #[test]
+    fn people_overview_reads_the_shared_fixture_whole() {
+        // fixtures/kit/people_overview.json is what the web and iOS mocks
+        // answer from: every field of it is one these types carry.
+        fn strip(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(map) => {
+                    map.retain(|_, field| !field.is_null());
+                    // The app adds a job's steps in words.
+                    map.remove("labels");
+                    map.remove("step_label");
+                    map.values_mut().for_each(strip);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        fn same<T: serde::de::DeserializeOwned + Serialize>(value: &serde_json::Value) {
+            let mut expected = value.clone();
+            strip(&mut expected);
+            let mut read =
+                serde_json::to_value(serde_json::from_value::<T>(value.clone()).unwrap()).unwrap();
+            strip(&mut read);
+            assert_eq!(read, expected);
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let fixture: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("fixtures/kit/people_overview.json")).unwrap(),
+        )
+        .unwrap();
+        same::<PeopleOverview>(&fixture["overview"]);
+        same::<PeopleOverview>(&fixture["person_view"]);
+        for connect in fixture["connect"].as_object().unwrap().values() {
+            same::<Connect>(connect);
+        }
+        for kinds in fixture["sources"].as_object().unwrap().values() {
+            for items in kinds.as_object().unwrap().values() {
+                same::<SharingSources>(&serde_json::json!({"plugin": "running", "items": items}));
+            }
+        }
+        same::<SharingSearch>(&serde_json::json!({"items": fixture["search"]
+            .as_array().unwrap().iter().map(|item| {
+                let mut item = item.clone();
+                item["on"] = false.into();
+                item
+            }).collect::<Vec<_>>()}));
+        for entry in fixture["entries"].as_array().unwrap() {
+            same::<SharingEntry>(entry);
+        }
+    }
+
+    #[test]
     fn sharing_types_keep_their_wire_shape() {
         let shares: Shares = serde_json::from_value(serde_json::json!({
             "given": [{"id": "s-1", "project": "groceries",
@@ -2641,7 +3012,7 @@ mod tests {
         .unwrap();
         assert_eq!(origin.kind, OriginKind::Person);
         let job: Job = serde_json::from_value(serde_json::json!({
-            "id": "j1", "kind": "project_create", "instance": "ana", "target": "groceries",
+            "id": "j1", "kind": "project_create", "person": "ana", "target": "groceries",
             "step": "image", "steps": ["config", "image", "clone", "create", "ready"],
             "state": "running", "started_ms": 1}))
         .unwrap();
@@ -2663,9 +3034,9 @@ mod tests {
             },
             ContainerState::Absent,
             ContainerOrigin::Clone,
-            JobKind::InstanceAdd,
+            JobKind::PeopleAdd,
         );
-        let _: Option<(Instance, InstanceProject, Pairing, ContainerProject)> = None;
+        let _: Option<(Connect, ContainerProject)> = None;
     }
 
     #[test]
