@@ -49,20 +49,6 @@ pub(super) fn local_dir() -> Option<PathBuf> {
         .then(|| Path::new(crate::claude_proxy::MOUNT).join("shared"))
 }
 
-/// A person's shared folder as the admin's proxy keeps it in each of their
-/// machines' targets: the same picks in each, so any one shows them.
-fn person_shared() -> Option<PathBuf> {
-    let person = crate::people::person::current()?;
-    let mut folders: Vec<PathBuf> = std::fs::read_dir(person.root.join("targets/machines"))
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path().join(crate::claude_proxy::SHARED))
-        .filter(|path| path.join("plugin").is_dir())
-        .collect();
-    folders.sort();
-    folders.into_iter().next()
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Digests {
     skills: String,
@@ -749,90 +735,6 @@ fn clash_set(value: &Value) -> crate::claude_proxy::shared_tools::Set {
     }
 }
 
-/// What this person is given, for their Connections: each shared skill and
-/// server by name, read from their shared folder.
-pub(crate) fn provider(admin: &str) -> Option<Value> {
-    let dir = local_dir().or_else(person_shared)?;
-    let plugin = dir.join("plugin");
-    if !plugin.is_dir() {
-        return None;
-    }
-    let mut items = Vec::new();
-    let mcp: Value = std::fs::read(plugin.join(".mcp.json"))
-        .ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok())
-        .unwrap_or_default();
-    for name in mcp["mcpServers"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| name)
-    {
-        items.push(
-            json!({"id": format!("mcp:{name}"), "title": name, "subtitle": "MCP server",
-            "status": "shared", "detail": format!("Runs as {admin}"), "actions": []}),
-        );
-    }
-    let mut skills: Vec<_> = std::fs::read_dir(plugin.join("skills"))
-        .map(|entries| entries.flatten().collect())
-        .unwrap_or_default();
-    skills.sort_by_key(|entry| entry.file_name());
-    for entry in skills {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
-            continue;
-        }
-        let description = std::fs::read_to_string(entry.path().join("SKILL.md"))
-            .map(|text| skill_description(&text))
-            .unwrap_or_default();
-        items.push(
-            json!({"id": format!("skill:{name}"), "title": name, "subtitle": "Skill",
-            "status": "shared", "detail": description, "actions": []}),
-        );
-    }
-    let stale = reloader().lock().unwrap().stale;
-    let mut detail = if items.is_empty() {
-        format!("Nothing from {admin} yet")
-    } else {
-        format!("{} from {admin}", items.len())
-    };
-    if stale > 0 {
-        detail.push_str(&format!(
-            " · {stale} running conversation{} get new tools when restarted or reloaded",
-            if stale == 1 { "" } else { "s" }
-        ));
-    }
-    Some(json!({
-        "id": crate::claude_proxy::shared_tools::PROVIDER,
-        "name": format!("Shared by {admin}"),
-        "description": "Skills and MCP servers your agents can use",
-        "icon": {"symbol": "box"},
-        "origin": "admin",
-        "state": {"status": if items.is_empty() { "off" } else { "shared" }, "detail": detail},
-        "actions": [],
-        "offers": [],
-        "items": items,
-    }))
-}
-
-/// A SKILL.md's `description`, on one line, cut short.
-fn skill_description(text: &str) -> String {
-    let Some(front) = text
-        .strip_prefix("---")
-        .and_then(|rest| rest.split_once("\n---"))
-        .map(|(front, _)| front)
-    else {
-        return String::new();
-    };
-    let line = front
-        .lines()
-        .find_map(|line| line.strip_prefix("description:"))
-        .unwrap_or("")
-        .trim()
-        .trim_matches(['"', '\'']);
-    line.chars().take(300).collect()
-}
-
 /// The admin's view, refreshed every 15 s (`VENDETTA_TEST_SHARED_STATUS_MS` in a
 /// test): each linked person's counts and clashes, which leave clashing items
 /// out of their targets.
@@ -845,12 +747,7 @@ pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send 
                     "SHARED_STATUS",
                     Duration::from_secs(15),
                 ));
-                let (mut people, mut targets) = (false, false);
-                // Items the admin deleted lose their picks.
-                match crate::claude_proxy::shared_tools::prune() {
-                    Ok(pruned) => (people, targets) = (pruned, pruned),
-                    Err(error) => eprintln!("Shared tools: unpicking deleted items: {error:#}"),
-                }
+                let mut targets = false;
                 if let Some(peers) = crate::people::peers::peers() {
                     for person in peers.directory().people {
                         let Some(link) = peers.links.get(&person.name) else {
@@ -882,14 +779,9 @@ pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send 
                                 clash_set(clashes),
                             );
                         }
-                        people |= crate::claude_proxy::shared_tools::set_status(
-                            &person.name,
-                            json!({"stale": said["stale"], "pending": said["pending"]}),
-                        );
                     }
                 }
                 if let Some(links) = crate::people::machines::link::links() {
-                    let (mut stale, mut pending) = (0, 0);
                     let picked = crate::claude_proxy::shared_tools::requested_for(
                         crate::claude_proxy::shared_tools::MACHINES,
                     );
@@ -899,8 +791,6 @@ pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send 
                             json!({"after": u64::MAX, "names": picked}),
                             Duration::from_secs(5),
                         ) {
-                            stale += said["stale"].as_u64().unwrap_or(0);
-                            pending += said["pending"].as_u64().unwrap_or(0);
                             targets |= crate::claude_proxy::shared_tools::set_clashes(
                                 &crate::claude_proxy::shared_tools::machine_key(
                                     crate::claude_proxy::shared_tools::MACHINES,
@@ -910,16 +800,11 @@ pub(crate) fn start_admin(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send 
                             );
                         }
                     }
-                    people |= crate::claude_proxy::shared_tools::set_status(
-                        crate::claude_proxy::shared_tools::MACHINES,
-                        json!({"stale": stale, "pending": pending}),
-                    );
                 }
-                if people {
-                    publish(&vendetta_protocol::Event::People);
-                }
+                // A clash changes what a target gets and what its list shows.
                 if targets {
                     publish(&vendetta_protocol::Event::ProxyTargets);
+                    publish(&vendetta_protocol::Event::Sharing);
                 }
             }
         });
@@ -1109,13 +994,5 @@ mod tests {
             .map(|byte| format!("{byte:02x}"))
             .collect();
         assert_eq!(&digest[..16], EMPTY);
-    }
-
-    #[test]
-    fn descriptions_come_from_front_matter() {
-        assert_eq!(
-            skill_description("---\nname: a\ndescription: \"Does a\"\n---\n"),
-            "Does a"
-        );
     }
 }

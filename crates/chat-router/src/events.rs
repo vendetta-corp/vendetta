@@ -174,6 +174,7 @@ impl Router {
                 | Event::Machines
                 | Event::ProjectFiles
                 | Event::Jobs
+                | Event::Sharing
                 | Event::ProxyTargets
                 | Event::ExposeTargets
                 | Event::Services

@@ -227,8 +227,8 @@ prefix = "vendetta-test-gitproxy-"
             assert sorted(p.name for p in target.iterdir()) == ['git.sock', 'gitconfig'], list(target.iterdir())
             assert not (state / 'vendetta/machines/fixture/claude/claude.sock').exists()
             assert control.call('claude_login')['plugin'] == 'unavailable'
-            offered = wait(lambda: (lambda c: c if c['git'] else None)(control.call('capabilities')),
-                           lambda: control.call('capabilities'))
+            available = lambda: control.call('people_overview')['available']
+            offered = wait(lambda: (lambda c: c if c['git'] else None)(available()), available)
             assert offered['claude'] is False, offered
             print('PASS the target gets git.sock and a gitconfig sending each host through it, '
                   'with no Claude proxy, and people may take git alone')

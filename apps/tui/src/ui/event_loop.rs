@@ -529,6 +529,7 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             let size = terminal.size()?;
             let preview_visible = app.schedule_manager.is_none()
                 && app.tasks_screen.is_none()
+                && app.people_screen.is_none()
                 && app.overview.is_none()
                 && app.preview_visible(size.width, size.height)
                 && (app.selected_pane().is_some() || app.selected_machine().is_some())

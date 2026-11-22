@@ -14,8 +14,8 @@ Checks: the received project's own row with the sharer; the agent's mark and
 preview header; its screen through the link; refusals of what the sharer keeps,
 each a sentence, with nothing sent; a refusal from the sharer shown as its
 sentence, then a resume and a new agent sent to the sharer; the
-sender label on a prompt in the overview's card; a stopped machine; and the sharer's
-Vendetta going away. Nothing of the user's is touched.
+sender label on a prompt in the overview's card; People, read-only, with the person's
+Sharing list and project; a stopped machine; and the sharer's Vendetta going away. Nothing of the user's is touched.
 
 Usage: tests/tmux_sharing.py [--binary target/itest/vendetta] [--keep]
 """
@@ -138,6 +138,9 @@ class Sharer:
                 agent['state'] = 'question'
                 return {'as_of_ms': int(time.time() * 1000), 'attention': [agent], 'running': [],
                         'ready': [], 'ended': []}
+            if method == 'projects':
+                # Their container projects, as the admin's link reads them for People.
+                return {'projects': [{'name': self.MACHINE, 'machine': self.machine()}]}
             if method == 'prompts':
                 return {'prompts': []}
             if method == 'screen':
@@ -423,6 +426,35 @@ def main():
             shown(lambda s: 'groceries' in s and 'Shopping list' in s,
                   "the dashboard's card to name the shared agent and its project")
             print("PASS the overview names who sent a prompt on the shared agent's card")
+            close_chooser()
+
+            # People, read-only: Everyone, georgi with what they have and
+            # their project shared with the admin, and where to change it.
+            store = scratch / 'state/vendetta/sharing.json'
+            stored = store.read_bytes() if store.exists() else None
+            sent = len(sharer.mutations())
+            open_chooser()
+            press('U')
+            people_screen = shown(lambda s: 'Everyone' in s and 'Georgi' in s and 'Change sharing in the app' in s
+                                  and s, 'U to open People')
+            row = next(line for line in people_screen.splitlines() if 'Georgi' in line and '●' in line)
+            assert 'Claude · Git · Voice' in row, row
+            print('PASS U opens People: Everyone, then Georgi online with what they have')
+            press('Down')
+            shown(lambda s: 'SHARING' in s and 'Your login, through you' in s and 'groceries' in s,
+                  "Georgi's Sharing list and project")
+            press('Down')
+            shown(lambda s: any(line.startswith('│ ›') and 'groceries' in line for line in s.splitlines())
+                  and 'Georgi · groceries' in s and 'shared with you' in s and 'From Georgi' in s,
+                  "Georgi's groceries, shared with the admin, with the list it has from Georgi")
+            for keys in (('Space',), ('Enter',), ('x',)):
+                press(*keys)
+            shown(lambda s: 'Change sharing in the app' in s, 'People to stay open, unchanged')
+            assert (store.read_bytes() if store.exists() else None) == stored
+            assert len(sharer.mutations()) == sent, sharer.mutations()
+            press('Escape')
+            shown(lambda s: project_row(s), 'Esc to close People')
+            print("PASS People shows Georgi's list and project read-only; keys change nothing")
             close_chooser()
 
             # A stopped machine, then the sharer gone.

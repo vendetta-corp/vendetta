@@ -75,12 +75,15 @@ pub enum Event {
     /// state changed; reread `project_files`.
     ProjectFiles,
     /// The people this worker knows, or whether their workers answer,
-    /// changed; reread `people`.
+    /// changed; reread `people` and `people_overview`.
     People,
     /// A share was given, changed, or ended, here or by another person;
     /// reread `shares`. `agents` and `history` follow.
     Shares,
-    /// A slow job (an instance, a container project) moved a step; reread `jobs`.
+    /// The sharing store, or anything a resolved list shows, changed; reread
+    /// `people_overview`.
+    Sharing,
+    /// A slow job (a person, a container project) moved a step; reread `jobs`.
     Jobs,
     /// The proxy's targets changed; the plugin that proxies rereads
     /// `proxy_targets`.
@@ -151,6 +154,7 @@ impl Event {
             Self::ProjectFiles => Topic::ProjectFiles,
             Self::People => Topic::People,
             Self::Shares => Topic::Shares,
+            Self::Sharing => Topic::Sharing,
             Self::Jobs => Topic::Jobs,
             Self::ProxyTargets => Topic::Proxy,
             Self::ExposeTargets => Topic::Expose,
@@ -188,6 +192,7 @@ pub enum Topic {
     ProjectFiles,
     People,
     Shares,
+    Sharing,
     Jobs,
     Proxy,
     Expose,

@@ -57,6 +57,7 @@ actions! {
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
     Calendar: "Personal tasks on a week calendar" => ["C"],
+    People: "People and what each has from you, read-only" => ["U"],
     Overview: "Overview: the agents by what they need from you, and the plugins' other pages" => ["w", "Alt+w"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
@@ -319,6 +320,15 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("C").ok())
         {
             keys.bindings.insert(Action::Calendar, Vec::new());
+        }
+        if !overrides.bindings.contains_key(&Action::People)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("U").ok())
+        {
+            keys.bindings.insert(Action::People, Vec::new());
         }
         if !overrides.bindings.contains_key(&Action::Stop)
             && overrides
@@ -587,6 +597,7 @@ impl Keys {
                 "View",
                 &[
                     Overview,
+                    People,
                     CycleView,
                     Attention,
                     Exited,

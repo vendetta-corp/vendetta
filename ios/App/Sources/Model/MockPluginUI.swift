@@ -7,8 +7,8 @@ import VendettaKit
 
 /// The dashboard plugin's Overview page and its nav entry, built from the
 /// mock's overview as `plugins/dashboard/src/page.rs` builds it from the
-/// worker's; the providers' pages and slots (`MockProviders`, `MockGiven`,
-/// `MockSharedItems`); and their patches as messaging sends them.
+/// worker's; the providers' pages and slots (`MockProviders`); and their
+/// patches as messaging sends them.
 extension MockSocket {
     /// A page as a mock plugin builds it.
     struct MockPage {
@@ -35,7 +35,6 @@ extension MockSocket {
              "home": true, "modes": ["advanced"], "order": 0, "badge": .number(Double(needs)), "on": ["page": "overview"]],
         ]
         if MockProviders.on { list += MockProviders.shared.contributions }
-        if MockSharedItems.on { list += [MockGiven.shared.contribution, MockSharedItems.shared.contribution] }
         if MockSecrets.on { list.append(MockSecrets.shared.contribution) }
         return list + diffContributions + forgesContributions
     }
@@ -53,11 +52,11 @@ extension MockSocket {
         if plugin == "dashboard", page == "overview" {
             return MockPage(title: "Overview", root: "top", nodes: Self.dashboardPage(overview()))
         }
-        if MockProviders.on, let found = MockProviders.shared.page(plugin, page) ?? MockSharedItems.shared.mine(plugin, page) {
+        if MockProviders.on, let found = MockProviders.shared.page(plugin, page) {
             return found
         }
         if MockSecrets.on, let found = MockSecrets.shared.page(plugin, page) { return found }
-        return MockGiven.shared.page(plugin, page) ?? MockSharedItems.shared.page(plugin, page)
+        return nil
     }
 
     /// `ui_open`, `ui_close`, and `ui_action`; true when it was one.
@@ -96,7 +95,7 @@ extension MockSocket {
     private func action(_ frame: JSON) {
         let plugin = frame["plugin"].string ?? "", page = frame["page"].string
         let request = frame["request"]
-        func answer(_ result: Result<JSON, MockSharedItems.Refusal>) {
+        func answer(_ result: Result<JSON, MockRefusal>) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 self.refreshUi()
@@ -125,8 +124,6 @@ extension MockSocket {
         guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
         if let result = (MockSecrets.on ? MockSecrets.shared.call(plugin: plugin, page: page, on: on) : nil)
             ?? MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
-            ?? MockGiven.shared.call(plugin: plugin, page: page, on: on, socket: self)
-            ?? MockSharedItems.shared.call(plugin: plugin, page: page, on: on)
         {
             return answer(result)
         }

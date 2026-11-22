@@ -1,0 +1,50 @@
+# People, sharing, machines, and providers: tests
+
+The checks for `docs/dev/people.md`'s area, beyond `tests/map.toml`'s.
+
+Sharing changes also run `python3 tests/sharing.py`, which has the admin's owned worker and two
+people added by `vendetta people add` (`tests/people.py`) with an owned machine: shares, roles, the sender
+line, revocation, a link's raw caller, the sharer's worker going away, `sharing_set` on each target and
+its refusals, and the overview's shape against the shared fixture.
+Store and resolver changes also run `python3 tests/sharing_store.py` (an owned worker, a stand-in proxy
+report, a registry-only person: writes, refusals, agents' rights, the resolver per target, the proxy's
+targets, lock contention, a store written elsewhere) and `python3 tests/people_overview.py` (stand-in
+people on their link sockets and a stand-in Tailscale report: every field of a live, a fix, an offline,
+and a setting-up person, `outdated`, and `people_connect`).
+Chooser changes for sharing also run `python3 tests/tmux_sharing.py`, the chooser on an
+owned worker against a scripted sharer on its link socket: the received project's row, a
+viewer's and a collaborator's actions, sender labels, and an unreachable sharer.
+People changes also run `python3 tests/people_cli.py`, which drives every `vendetta people`
+command with people's real workers under the test's account, against a stand-in `systemctl`
+(`tests/stand_in_instances.py`; the units are the test's own XDG_CONFIG_HOME's), failing at
+several steps and rerunning, a new person's three defaults in the store, the `people_*` methods
+as jobs, and the settings the admin's GitHub plugin gives people; never
+sudo, the owner's units, or the tailnet.
+People's machines also run `python3 tests/machines.py --runtime podman --people`: two people
+(`test-*`) each with a Master and a machine of the same name, their names, labels, and limits,
+neither acting on the other's container, nothing inside reaching another's or any link or
+control socket, Claude counted against its own target, Claude and Git per project from the store, and
+removal, one kept.
+Machine changes also run `python3 tests/machines.py`, which has an owned worker on an owned tmux
+server link an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude talks
+to a synthetic loopback model inside it, and checks launch, the attach pane, messages, images,
+screen, focus, stop, resume, deletion, fetch and update, and the boundary; it needs Docker or Podman.
+Chooser changes for machines also run `python3 tests/tmux_machines.py`, the chooser in an owned
+client against such a machine: the badge, the read-only preview, Enter to the attach pane, stop,
+restore and delete from the history, an unreachable and a stopped machine, and refusals' sentences.
+
+Providers layer changes also run `python3 tests/providers.py`, which has an owned worker supervise a
+scripted provider plugin: a declaration of a git host alone, its connections and new project
+contributions, a call with typed context reaching it, a timeout never resent, one call per node at a
+time, the CLI driving a secret flow from stdin and listing a source, and the plugin's end taking its UI. GitHub provider changes also run `python3 tests/github.py`, which has an owned
+worker supervise the real plugin against a loopback stand-in GitHub (device flow, API, `git http-backend`):
+connect by device code through `vendetta providers`, clone and push github.com through the person's own
+token, repositories with a search, a refused token, disconnect, and no token in any log;
+`tests/machines.py` pushes to it from inside a machine, and `tests/sharing.py` checks the admin sees a
+person's providers' state.
+
+Voice for people or narration changes also run `python3 tests/voice_people.py`,
+which has the admin's owned worker and a person added through `tests/people.py`: an admin whose speech plugin has a stand-in transcription command
+and a loopback stand-in voice service on a synthetic key, and a person with neither whom the store gives
+Voice. A recording is transcribed and pieces are read through the admin, the person's app device
+gets the voice features and a reading, limits refuse, and either side turning voice off gives none.

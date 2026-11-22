@@ -1,8 +1,10 @@
-//! People, container projects, and shares from the app (docs/app-protocol.md,
-//! "People" through "Shares"): each request is one worker method, carried out by
-//! this person's own worker. The admin's devices alone manage people; every
-//! device lists people, for the share sheet. The worker's `people`, `shares`,
-//! and `jobs` events reach every device as the app's own.
+//! People, sharing, container projects, and shares from the app
+//! (docs/app-protocol.md, "People" through "Shares"): each request is one worker
+//! method, carried out by this person's own worker. The admin's devices alone
+//! manage people and what they get; every device reads the overview and lists
+//! people, for the share sheet. The worker's `people`, `shares`, and `jobs`
+//! events reach every device as the app's own, and with `sharing` and
+//! `machines` they push `people_overview` again.
 
 use super::{CALL_TIMEOUT, Shared, client, spawn_request};
 use crate::app_wire as wire;
@@ -21,7 +23,7 @@ const RECHECK: Duration = Duration::from_secs(60);
 
 const ADMIN_ONLY: &str = "admin_only: Only the admin's devices can do this.";
 
-/// One request: `people`, `projects`, `shares`, or `jobs`.
+/// One request: `people`, `sharing`, `projects`, `shares`, or `jobs`.
 pub(super) fn request(
     shared: &Arc<Shared>,
     connection: u64,
@@ -49,7 +51,7 @@ pub(super) fn request(
             planned => planned,
         };
         let (method, arguments) = planned?;
-        let timeout = if matches!(method, "people" | "shares") {
+        let timeout = if matches!(method, "people" | "shares" | "sharing_set") {
             CALL_TIMEOUT
         } else {
             PEER_TIMEOUT
@@ -84,52 +86,80 @@ fn call(kind: &str, action: &str, args: &Value, admin: bool) -> Result<(&'static
     };
     match kind {
         "people" => {
-            if action != "list" {
+            if !matches!(action, "list" | "overview") {
                 ensure!(admin, ADMIN_ONLY);
             }
             Ok(match action {
                 "list" => ("people", json!({})),
-                "instances" => ("instances", json!({})),
-                "add" => ("instance_add", picked(&["name", "display_name", "port"])),
-                "pair" => ("instance_pair", json!({"name": text("name")?})),
-                "update" => ("instance_update", picked(&["name"])),
-                "remove_plan" => ("instance_remove_plan", json!({"name": text("name")?})),
-                "remove" => ("instance_remove", json!({"plan": plan()?})),
+                "overview" => ("people_overview", json!({})),
+                "add" => ("people_add", picked(&["name", "display_name"])),
+                "connect" => ("people_connect", json!({"name": text("name")?})),
                 "rename" => (
-                    "instance_rename",
+                    "people_rename",
                     json!({"name": text("name")?, "display_name": text("display_name")?}),
                 ),
+                "master" => (
+                    "people_master",
+                    json!({"name": text("name")?,
+                           "on": args["on"].as_bool().context("Missing on")?}),
+                ),
+                "update" => ("people_update", picked(&["name"])),
+                "remove_plan" => ("people_remove_plan", json!({"name": text("name")?})),
+                "remove" => ("people_remove", json!({"plan": plan()?})),
                 _ => bail!("Unsupported people action"),
             })
         }
+        "sharing" => {
+            ensure!(admin, ADMIN_ONLY);
+            Ok(match action {
+                "set" => (
+                    "sharing_set",
+                    json!({"to": text("to")?, "what": text("what")?,
+                           "on": args["on"].as_bool().context("Missing on")?}),
+                ),
+                "sources" => (
+                    "sharing_sources",
+                    json!({"kind": text("kind")?, "to": text("to")?}),
+                ),
+                "search" => {
+                    let mut call = json!({"query": args["query"].as_str().unwrap_or_default(),
+                                          "to": text("to")?});
+                    if let Some(limit) = args["limit"].as_u64() {
+                        call["limit"] = json!(limit);
+                    }
+                    ("sharing_search", call)
+                }
+                _ => bail!("Unsupported sharing action"),
+            })
+        }
         "projects" => {
-            if args.get("instance").is_some_and(|value| !value.is_null()) {
+            if args.get("person").is_some_and(|value| !value.is_null()) {
                 ensure!(admin, ADMIN_ONLY);
             }
-            let machine = |method| Ok((method, picked(&["instance", "name", "ref"])));
+            let machine = |method| Ok((method, picked(&["person", "name", "ref"])));
             match action {
-                "list" => Ok(("container_projects", picked(&["instance"]))),
+                "list" => Ok(("container_projects", picked(&["person"]))),
                 "create" => Ok((
                     "container_project_create",
-                    picked(&["instance", "from", "make_git"]),
+                    picked(&["person", "from", "make_git"]),
                 )),
                 "start" => machine("machine_start"),
                 "stop" => machine("machine_stop"),
-                "recreate" => Ok(("machine_recreate", picked(&["instance", "name", "stop"]))),
+                "recreate" => Ok(("machine_recreate", picked(&["person", "name", "stop"]))),
                 "fetch" => machine("machine_fetch"),
                 "update" => machine("machine_update"),
                 "remove_plan" => Ok((
                     "container_project_remove_plan",
-                    json!({"instance": args["instance"], "name": text("name")?,
+                    json!({"person": args["person"], "name": text("name")?,
                            "delete_folder": args["delete_folder"].as_bool().unwrap_or(false)}),
                 )),
                 // In the person's Vendetta whose plan it is, as remove_plan was.
                 "remove" => Ok((
                     "container_project_remove",
-                    json!({"instance": args["instance"], "plan": plan()?}),
+                    json!({"person": args["person"], "plan": plan()?}),
                 )),
                 // A create a restart cut off, or that failed: finished from its record.
-                "finish" => Ok(("container_project_finish", picked(&["instance", "name"]))),
+                "finish" => Ok(("container_project_finish", picked(&["person", "name"]))),
                 _ => bail!("Unsupported projects action"),
             }
         }
@@ -171,6 +201,7 @@ fn store_admin(shared: &Shared, people: &Value) -> bool {
 fn result(shared: &Shared, kind: &str, action: &str, value: Value) -> Value {
     match (kind, action) {
         ("people", "list") => people(&value),
+        ("people", "overview") => overview(&value),
         (_, "remove_plan") => {
             let mut plan = json!({"plan": value["plan"].to_string(), "lines": value["lines"]});
             // A project's: what would be lost, and whether its folder is the person's to keep.
@@ -257,10 +288,11 @@ fn jobs(value: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|job| {
-            // What a finished job made that the app shows: an added person's pairing.
+            // What a finished job made that the app shows: how an added
+            // person connects a device.
             let mut job = job.clone();
-            if let Some(pairing) = job["result"]["pairing"].as_object().cloned() {
-                job["pairing"] = Value::Object(pairing);
+            if let Some(connect) = job["result"]["connect"].as_object().cloned() {
+                job["connect"] = Value::Object(connect);
             }
             job
         })
@@ -279,6 +311,23 @@ fn jobs(value: &Value) -> Value {
         )
         .collect();
     json!({"jobs": jobs})
+}
+
+/// `people_overview {}` as the app takes it: its jobs in words, and nothing
+/// the app's types cannot carry. One it cannot read at all is logged and
+/// sent as the worker gave it, never dropped without a word.
+fn overview(value: &Value) -> Value {
+    let mut value = value.clone();
+    if value.get("jobs").is_some() {
+        value["jobs"] = jobs(&value)["jobs"].take();
+    }
+    match serde_json::from_value::<wire::PeopleOverview>(value.clone()) {
+        Ok(overview) => json!(overview),
+        Err(error) => {
+            eprintln!("app: the people overview does not match the app's types: {error}");
+            value
+        }
+    }
 }
 
 /// `shares {}` with each received project's group here.
@@ -329,7 +378,8 @@ fn shares(shared: &Shared, value: &Value) -> Value {
 }
 
 /// Sends every device the worker's `people`, `shares`, and `jobs` changes,
-/// and keeps the admin flag current.
+/// and `people_overview` after any of them, `sharing`, or `machines`; keeps
+/// the admin flag current.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
     use vendetta_protocol::{Event, Topic};
@@ -340,7 +390,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
             let mut checked: Option<Instant> = None;
             // `people` not yet read on this connection: tried every second until it is.
             let mut people_due = true;
-            let mut last: [Option<String>; 3] = [None, None, None];
+            let mut last: [Option<String>; 4] = [None, None, None, None];
             while !shared.stop.load(Ordering::Acquire) {
                 if events
                     .as_ref()
@@ -353,6 +403,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                                 Topic::Shares,
                                 Topic::Jobs,
                                 Topic::Machines,
+                                Topic::Sharing,
                             ])?;
                             Ok(client)
                         })
@@ -407,11 +458,28 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                     frame["type"] = json!("jobs");
                     frames.push((2, frame));
                 }
+                // Anything People shows changed: the overview again, sent
+                // only when it differs from the last.
+                if [
+                    Event::People,
+                    Event::Shares,
+                    Event::Jobs,
+                    Event::Machines,
+                    Event::Sharing,
+                ]
+                .iter()
+                .any(|event| changed.contains(event))
+                    && let Ok(value) =
+                        client.call_timeout("people_overview", json!({}), PEER_TIMEOUT)
+                {
+                    let frame = json!({"type": "people_overview", "value": overview(&value)});
+                    frames.push((3, frame));
+                }
                 // A machine changed state: devices read their container projects again.
                 let machines = changed.contains(&Event::Machines);
                 if (frames.is_empty() && !machines) || shared.active.load(Ordering::Acquire) == 0 {
                     // Nobody to tell; a device asks for each list when it connects.
-                    last = [None, None, None];
+                    last = [None, None, None, None];
                     continue;
                 }
                 let mut hub = shared.hub.lock();
@@ -444,13 +512,29 @@ mod tests {
         );
         for (kind, action, args) in [
             ("people", "add", json!({"name": "mira"})),
-            ("people", "instances", json!({})),
+            ("people", "connect", json!({"name": "ana"})),
+            ("people", "master", json!({"name": "ana", "on": false})),
+            (
+                "sharing",
+                "set",
+                json!({"to": "person:ana", "what": "claude", "on": true}),
+            ),
+            (
+                "sharing",
+                "sources",
+                json!({"kind": "skill", "to": "everyone"}),
+            ),
+            (
+                "sharing",
+                "search",
+                json!({"query": "git", "to": "person:ana"}),
+            ),
             ("people", "remove", json!({"plan": "{}"})),
-            ("projects", "list", json!({"instance": "ana"})),
+            ("projects", "list", json!({"person": "ana"})),
             (
                 "projects",
                 "create",
-                json!({"instance": "ana", "from": {"new": "x"}}),
+                json!({"person": "ana", "from": {"new": "x"}}),
             ),
         ] {
             let error = call(kind, action, &args, false).unwrap_err();
@@ -474,11 +558,30 @@ mod tests {
     }
 
     #[test]
-    fn switches_and_pickers_are_no_people_requests() {
-        // They are plugin UI now: the worker's and the Claude proxy's pages.
-        for action in ["share", "reload"] {
+    fn every_device_reads_the_overview() {
+        assert_eq!(
+            call("people", "overview", &json!({}), false).unwrap().0,
+            "people_overview"
+        );
+        for action in ["instances", "pair", "share", "reload"] {
             assert!(call("people", action, &json!({"name": "ana"}), true).is_err());
         }
+    }
+
+    #[test]
+    fn the_overview_reaches_the_app_as_the_shared_fixture_has_it() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/kit/people_overview.json"
+        ))
+        .unwrap();
+        let sent = overview(&fixture["overview"]);
+        assert_eq!(
+            sent["people"][1]["fix"],
+            fixture["overview"]["people"][1]["fix"]
+        );
+        assert_eq!(sent["jobs"][0]["kind"], "people_add");
+        assert_eq!(sent["jobs"][0]["step_label"], "Make their Master");
+        assert_eq!(sent["everyone"], fixture["overview"]["everyone"]);
     }
 
     #[test]
@@ -534,7 +637,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert_eq!(method, "instance_remove");
+        assert_eq!(method, "people_remove");
         assert_eq!(args, json!({"plan": {"name": "ana", "hash": "x"}}));
         assert!(call("people", "remove", &json!({"plan": "not json"}), true).is_err());
     }
@@ -558,12 +661,12 @@ mod tests {
 
     #[test]
     fn a_job_on_the_admin_s_own_machine_before_its_first_step_reaches_the_app() {
-        // As the worker's `jobs {}` gives an `instance_add` just started.
+        // As the worker's `jobs {}` gives a `people_add` just started.
         let listed = jobs(&json!({"jobs": [
-            {"id": "j-1", "kind": "instance_add", "instance": null, "target": "mira",
+            {"id": "j-1", "kind": "people_add", "person": null, "target": "mira",
              "step": null, "steps": ["user", "home", "worker"], "state": "running",
              "started_ms": 5},
-            {"id": "j-2", "kind": "instance_add", "instance": null, "target": "ana",
+            {"id": "j-2", "kind": "people_add", "person": null, "target": "ana",
              "step": "worker", "steps": ["user", "worker"], "state": "done",
              "started_ms": 1, "ended_ms": 4, "result": {"web_url": "http://x"}},
             {"id": "j-3", "kind": "not_a_kind", "target": "x", "steps": [],
@@ -572,11 +675,11 @@ mod tests {
         assert_eq!(
             listed,
             json!({"jobs": [
-                {"id": "j-1", "kind": "instance_add", "target": "mira",
+                {"id": "j-1", "kind": "people_add", "target": "mira",
                  "steps": ["user", "home", "worker"],
                  "labels": ["User", "Home", "Start their Vendetta"], "step_label": "Starting",
                  "state": "running", "started_ms": 5},
-                {"id": "j-2", "kind": "instance_add", "target": "ana", "step": "worker",
+                {"id": "j-2", "kind": "people_add", "target": "ana", "step": "worker",
                  "steps": ["user", "worker"], "labels": ["User", "Start their Vendetta"],
                  "step_label": "Start their Vendetta", "state": "done", "started_ms": 1,
                  "ended_ms": 4},
@@ -588,22 +691,23 @@ mod tests {
     #[test]
     fn an_added_person_s_pairing_comes_with_their_job() {
         let listed = jobs(&json!({"jobs": [
-            {"id": "j-1", "kind": "instance_add", "instance": null, "target": "mira",
+            {"id": "j-1", "kind": "people_add", "person": null, "target": "mira",
              "step": "ready", "steps": ["user", "ready"], "state": "done", "started_ms": 1,
              "ended_ms": 2, "result": {"name": "mira", "web_url": "https://w/",
-             "pairing": {"code": "ABCD-EFGH", "qr": "https://w/#pair=ABCD-EFGH",
-                         "web_url": "https://w/", "expires_ms": 9}}},
-            {"id": "j-2", "kind": "instance_add", "instance": null, "target": "ana",
+             "connect": {"url": "https://w/", "code": "ABCD-EFGH",
+                         "qr": "https://w/#pair=ABCD-EFGH", "expires_ms": 9,
+                         "invite": "Open https://w/ and enter ABCD-EFGH."}}},
+            {"id": "j-2", "kind": "people_add", "person": null, "target": "ana",
              "step": "ready", "steps": ["ready"], "state": "done", "started_ms": 1,
-             "result": {"name": "ana", "web_url": "https://w/", "pairing": null}},
+             "result": {"name": "ana", "web_url": "https://w/", "connect": null}},
         ]}));
-        assert_eq!(listed["jobs"][0]["pairing"]["code"], "ABCD-EFGH");
+        assert_eq!(listed["jobs"][0]["connect"]["code"], "ABCD-EFGH");
         assert_eq!(
-            listed["jobs"][0]["pairing"]["qr"],
+            listed["jobs"][0]["connect"]["qr"],
             "https://w/#pair=ABCD-EFGH"
         );
         // Their Vendetta did not link in time: no code, and the app offers a new one.
-        assert!(listed["jobs"][1].get("pairing").is_none());
+        assert!(listed["jobs"][1].get("connect").is_none());
         assert!(listed["jobs"][0].get("result").is_none());
     }
 
@@ -612,28 +716,28 @@ mod tests {
         let (method, args) = call(
             "projects",
             "remove",
-            &json!({"instance": "qa2", "plan": "\"qa2-proj:0:abc\""}),
+            &json!({"person": "qa2", "plan": "\"qa2-proj:0:abc\""}),
             true,
         )
         .unwrap();
         assert_eq!(method, "container_project_remove");
-        assert_eq!(args["instance"], "qa2");
+        assert_eq!(args["person"], "qa2");
         let (method, args) = call(
             "projects",
             "finish",
-            &json!({"instance": "qa2", "name": "qa2-proj"}),
+            &json!({"person": "qa2", "name": "qa2-proj"}),
             true,
         )
         .unwrap();
         assert_eq!(method, "container_project_finish");
-        assert_eq!(args, json!({"instance": "qa2", "name": "qa2-proj"}));
+        assert_eq!(args, json!({"person": "qa2", "name": "qa2-proj"}));
         // One's own needs no admin.
         assert!(call("projects", "finish", &json!({"name": "mine"}), false).is_ok());
         assert!(
             call(
                 "projects",
                 "finish",
-                &json!({"instance": "qa2", "name": "x"}),
+                &json!({"person": "qa2", "name": "x"}),
                 false
             )
             .is_err()

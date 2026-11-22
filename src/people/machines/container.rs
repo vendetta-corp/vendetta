@@ -408,7 +408,7 @@ fn prepare(plan: &Plan) -> Result<()> {
 
 /// Podman restarts machines after a reboot only with this user's restart unit.
 fn enable_restart(kind: Kind) -> Result<()> {
-    // A person's machines are the admin's Podman's: `instance add` enables it.
+    // A person's machines are the admin's Podman's: `people add` enables it.
     if kind != Kind::Podman || crate::people::person::is_person() {
         return Ok(());
     }
@@ -849,6 +849,13 @@ pub fn remove(config: Option<PathBuf>, expected: &str) -> Result<()> {
         list.remove(&name);
         Ok(())
     })?;
+    // The admin's own project's sharing goes with it; a person's goes when
+    // the admin's link no longer lists it.
+    if !crate::people::person::is_person() {
+        crate::people::sharing::store::change(&state, |sharing| {
+            Ok(sharing.forget_project(None, &name))
+        })?;
+    }
     println!("{name} no longer runs in a container");
     Ok(())
 }

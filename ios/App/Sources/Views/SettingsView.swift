@@ -59,21 +59,6 @@ struct SettingsView: View {
             .quietSettingsRow()
             note("Accounts and services you connect to Vendetta, and those the admin gives you.")
 
-            SectionLabel(title: "Sharing").quietSettingsRow(separator: false)
-            NavigationLink(value: Route.sharing) {
-                SettingsLabel("Sharing", symbol: "person.2", color: .teal)
-            }
-            .accessibilityIdentifier("settings-sharing")
-            .quietSettingsRow()
-            if model.state.admin {
-                NavigationLink(value: Route.people) {
-                    SettingsLabel("People", symbol: "person.3", color: .blue)
-                }
-                .accessibilityIdentifier("settings-people")
-                .quietSettingsRow()
-                note("People are yours to manage as this computer's admin.")
-            }
-
             // The `settings` slot after the app's own entries, by order: each a
             // row opening its page, such as the worker's Secrets.
             let slot = model.uiSlot("settings")

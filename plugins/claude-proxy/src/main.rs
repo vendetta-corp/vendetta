@@ -16,7 +16,6 @@ use vendetta_claude_proxy::{
 };
 
 mod login;
-mod people;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -271,11 +270,26 @@ fn publish_login(client: &vendetta_protocol::Client, report: &Value) {
         .flatten()
         .filter_map(|target| target["instance"].as_str())
         .filter(|person| !person.is_empty())
-        .map(|person| (person.to_owned(), people::display_name(client, person)))
+        .map(|person| (person.to_owned(), display_name(client, person)))
         .collect();
     if let Err(error) = client.call("ui_set_page", login::page(report, &names)) {
         eprintln!("vendetta-claude-proxy: the Claude Login page: {error:#}");
     }
+}
+
+/// A person's display name, as the worker's `people` has it.
+fn display_name(client: &vendetta_protocol::Client, person: &str) -> String {
+    client
+        .call("people", json!({}))
+        .ok()
+        .and_then(|listed| {
+            listed["people"]
+                .as_array()?
+                .iter()
+                .find(|entry| entry["name"] == person)
+                .and_then(|entry| entry["display_name"].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| person.to_owned())
 }
 
 fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
@@ -393,12 +407,13 @@ fn run() -> Result<()> {
         &vendetta_protocol::state_directory(),
         &credentials,
     );
-    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People, Topic::UiCalls])?;
+    client.subscribe(&[Topic::Proxy, Topic::Machines, Topic::People])?;
     client.call("report_health", json!({"state": "running"}))?;
-    // The People screen's pickers: each person's skills and servers.
-    let people = Arc::new(std::sync::Mutex::new(people::People::default()));
-    people.lock().unwrap().contribute(&client)?;
-    let mut pickers_built = Instant::now();
+    // Settings' Claude Login; what is shared with whom is the worker's.
+    client.call(
+        "ui_set_contributions",
+        json!({"contributions": [login::contribution()]}),
+    )?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -412,50 +427,8 @@ fn run() -> Result<()> {
         heartbeat.beat();
         anyhow::ensure!(!client.closed(), "Control connection closed");
         let event = client.next_event(Duration::from_millis(500))?;
-        match &event {
-            Some(Event::UiWanted { plugin, page }) if plugin == people::PLUGIN => {
-                if let Err(error) = people.lock().unwrap().wanted(&client, page) {
-                    eprintln!("vendetta-claude-proxy: build {page}: {error:#}");
-                }
-                continue;
-            }
-            Some(Event::UiCall { call, plugin }) if plugin == people::PLUGIN => {
-                // A share with a reload waits for it: never in this loop.
-                let (client, people, call) = (client.clone(), people.clone(), *call);
-                thread::Builder::new()
-                    .name("people-call".into())
-                    .spawn(move || {
-                        let Ok(taken) = client.call("ui_take", json!({"call": call})) else {
-                            return;
-                        };
-                        let reply = match people::call(&client, &taken) {
-                            Ok((result, person)) => {
-                                if let Err(error) = people.lock().unwrap().changed(&client, &person)
-                                {
-                                    eprintln!(
-                                        "vendetta-claude-proxy: {person}'s picker: {error:#}"
-                                    );
-                                }
-                                json!({"call": call, "result": result})
-                            }
-                            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
-                        };
-                        if let Err(error) = client.call("ui_reply", reply) {
-                            eprintln!("vendetta-claude-proxy: answer a call: {error:#}");
-                        }
-                    })
-                    .context("Start a call")?;
-                continue;
-            }
-            Some(Event::UiCall { .. } | Event::UiWanted { .. }) => continue,
-            Some(Event::People) => pickers_built = Instant::now() - RESYNC,
-            _ => {}
-        }
-        if pickers_built.elapsed() >= RESYNC {
-            pickers_built = Instant::now();
-            if let Ok(picker) = people.try_lock() {
-                picker.refresh(&client);
-            }
+        if let Some(Event::UiCall { .. } | Event::UiWanted { .. }) = &event {
+            continue;
         }
         if event.is_some() || synced.elapsed() >= RESYNC {
             synced = Instant::now();
@@ -500,7 +473,6 @@ fn run() -> Result<()> {
         }
         if let Some(items) = sharing.refresh() {
             client.call("share_items_report", items)?;
-            pickers_built = Instant::now() - RESYNC;
         }
         for live in targets.values_mut() {
             let Some(bridge) = live.target.bridge.clone() else {

@@ -8,7 +8,21 @@ pub(crate) mod file_wake;
 pub(crate) mod live;
 pub(crate) mod notifications;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+/// Set in the worker, which reads its plugins' state itself.
+static IN_WORKER: AtomicBool = AtomicBool::new(false);
+
+/// This process is the worker from now on.
+pub(crate) fn serving() {
+    IN_WORKER.store(true, Ordering::Release);
+}
+
+/// Whether this process is the worker.
+pub(crate) fn in_worker() -> bool {
+    IN_WORKER.load(Ordering::Acquire)
+}
 
 /// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which
 /// only tests set; `real` otherwise.

@@ -745,6 +745,15 @@ fn serve(
                     Ok(json!({}))
                 }
                 "subscribe" => Err(anyhow::anyhow!("Already subscribed")),
+                // Inside a machine, an agent's secret call: its host decides.
+                method if crate::people::machines::secrets::forwards(method) => {
+                    (|| -> Result<Value> {
+                        let caller = control.call("caller_identity", json!({}))?;
+                        crate::people::machines::secrets::forward(method, params, &caller, |call| {
+                            hub.lock().unwrap().publish(&Event::HostCall { call })
+                        })
+                    })()
+                }
                 // A subscriber's listing right after an `agents` event is of the
                 // watcher's scan that published it; whatever changed since, the
                 // next event tells. A connection that hears no events, such as a
@@ -849,16 +858,6 @@ fn serve(
                             .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
                         crate::secrets::page::may_read(&who)?;
                     }
-                    // One the worker builds itself: built now.
-                    if plugin == crate::plugins::ui::WORKER
-                        && crate::plugins::ui::wanted(plugin, page)
-                        && crate::people::connections::open(page)
-                        && crate::people::connections::republish()?
-                    {
-                        hub.lock().unwrap().publish(&Event::Ui {
-                            plugin: plugin.to_owned(),
-                        });
-                    }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
                     if params["since"].is_null()
@@ -913,7 +912,7 @@ fn serve(
                             crate::secrets::page::refresh(secrets);
                             answer
                         } else {
-                            crate::people::connections::worker_call(&page, &action, &args, &caller)?
+                            anyhow::bail!("ui_unknown: no page {page}");
                         };
                         if crate::people::connections::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
@@ -1015,7 +1014,6 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "provider_inherits" => Ok(crate::people::connections::inherits()),
-                "capabilities" => Ok(crate::people::capabilities::status()),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervision
                         .plugin(peer_pid)
@@ -1172,9 +1170,8 @@ fn serve(
                     proxy_reported = true;
                     if changed {
                         let mut hub = hub.lock().unwrap();
-                        // People show how many sessions use each shared server.
                         if crate::claude_proxy::mcp_in_use_all() != in_use {
-                            hub.publish(&Event::People);
+                            hub.publish(&Event::Sharing);
                         }
                     }
                     Ok(json!({}))
@@ -1256,7 +1253,7 @@ fn serve(
                 "tailnet" => Ok(crate::plugins::tailnet::status()),
                 // The app endpoint's address in use, for its plugin, pages, and instances.
                 "app_address" => Ok(crate::plugins::tailnet::app_address()),
-                // An instance added or removed: the plugin reads its targets now.
+                // A person added or removed: the plugin reads its targets now.
                 "expose_sync" => {
                     hub.lock().unwrap().publish(&Event::ExposeTargets);
                     Ok(json!({}))

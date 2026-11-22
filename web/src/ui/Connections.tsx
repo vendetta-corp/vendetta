@@ -3,7 +3,7 @@
 // drawn inline, yours then the admin's, a connection's rows on their own
 // screen, and a `new_project` source's items to clone. Nothing here names a
 // provider.
-import { ChevronRight, Lock, Search } from "lucide-react";
+import { Lock, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type ProviderItem, type ProviderNode, type ProviderRow, SEARCH_AFTER, entryGroups, entryStatus, parseProviderItems, parseProviderNode, statusLine, statusTone } from "../kit/providers";
 import { type UiContribution, providerKey } from "../kit/ui";
@@ -12,7 +12,6 @@ import { pageKey } from "../model/slices/ui";
 import { store, useApp } from "../model/store";
 import { SectionLabel, SkeletonRows, Spinner, cx } from "./common";
 import { PluginInline } from "./plugin/PluginPage";
-import { UiIcon } from "./plugin/icons";
 import { useSlot } from "./plugin/slots";
 import { usePhone } from "./viewport";
 
@@ -159,19 +158,6 @@ export function ProviderEntries({ entries, label }: { entries: ProviderRow[]; la
         </div>
       ))}
     </div>
-  );
-}
-
-/** A `people` contribution for one person (or, with `_machines`, the admin's own container projects): a row opening its page. */
-export function PeoplePickerLink({ contribution, name }: { contribution: UiContribution & { on: { page: string } }; name: string }) {
-  return (
-    <a className="provider-items-link setting" href={`#/p/${encodeURIComponent(contribution.plugin)}/${encodeURIComponent(`${contribution.on.page}-${name}`)}`}>
-      <UiIcon icon={contribution.icon} size={16} />
-      <span className="setting__text">
-        <strong>{contribution.label}</strong>
-      </span>
-      <ChevronRight size={16} aria-hidden className="muted" />
-    </a>
   );
 }
 

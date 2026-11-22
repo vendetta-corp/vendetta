@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""People and shares between instances, on owned workers and one owned machine.
+"""People, shares, and sharing, on owned workers and one owned machine.
 
 Three people on this computer: the admin (the test's login name, shown as
-Georgi), and ana and carol, added by the real `vendetta instance add` under the
+Georgi), and ana and carol, added by the real `vendetta people add` under the
 same account with only `systemctl` and `tailscale` stood in (tests/people.py).
 The admin's worker links an owned machine (`vendetta-test-*` container, volumes,
 and image) whose Claude talks to a synthetic loopback model through the admin's
@@ -15,7 +15,9 @@ notes between people kept at the sharer, reaching the other person's worker and 
 the agent; revocation; leaving; a person who sees nothing; what a link's raw caller may and
 may not do; the sharer's worker going away and coming back; a shared agent's
 finished turn and question alerting the person, who answers it, and their mute
-silencing only their alerts; and that nothing
+silencing only their alerts; the sharing store's switches on each target and
+kind with their refusals, the overview's shape against the shared fixture, and
+a project shared with a person listing that project's sharing; and that nothing
 inside the machine reaches the link sockets. Everything it creates is
 removed by exact name; nothing is pruned.
 
@@ -210,7 +212,7 @@ for path in {paths!r}:
         assert refused.startswith('share_none'), refused
         refused = owner.call('share', {'project': name, 'person': 'ana', 'kind': 'chat'}, error=True)
         assert 'kind' in refused, refused
-        shared = json.loads(share(['project', name, '--with', 'ana'], env=envs['georgi']).stdout)
+        shared = json.loads(share([name, '--with', 'ana'], env=envs['georgi']).stdout)
         share_id = shared['share']['id']
         assert shared['share']['name'] == 'Ana' and set(shared['share']) == {
             'id', 'project', 'person', 'name', 'created_ms'}, shared
@@ -386,13 +388,13 @@ for path in {paths!r}:
         connection.close()
         print('PASS a link\'s caller gets a share\'s methods only; the admin lists project names')
 
-        share(['remove', share_id], env=envs['georgi'])
+        share([name, '--with', 'ana', '--off'], env=envs['georgi'])
         wait(lambda: not shared_agents(ana), 'the share gone at ana', timeout=30)
         refused = ana.call('send_message', {'id': seen['id'], 'text': 'still?'}, error=True)
         assert refused.split(':')[0] in ('share_none', 'share_revoked'), refused
         print('PASS revoking a share removes it at ana and refuses her next prompt')
 
-        again = json.loads(share(['project', name, '--with', 'ana'], env=envs['georgi']).stdout)['share']
+        again = json.loads(share([name, '--with', 'ana'], env=envs['georgi']).stdout)['share']
         wait(lambda: shared_agents(ana), 'shared again at ana', timeout=30)
         history = [e for e in ana.call('list_history')['entries'] if e.get('shared')]
         assert all(e['shared']['person'] == ADMIN for e in history), history
@@ -401,7 +403,7 @@ for path in {paths!r}:
         assert not owner.call('shares')['given'], 'leaving did not end the share at georgi'
         print('PASS ana leaves a share, which ends it at georgi')
 
-        share(['project', name, '--with', 'ana'], env=envs['georgi'])
+        share([name, '--with', 'ana'], env=envs['georgi'])
         wait(lambda: shared_agents(ana), 'shared again', timeout=30)
         georgi_worker.close()
         stale = wait(lambda: [a for a in shared_agents(ana) if a['shared']['state'] == 'unreachable'],
@@ -524,7 +526,8 @@ for path in {paths!r}:
         target = ana.call('proxy_target', {'machine': 'shop'})
         shop_dir = people.root('ana') / 'targets/machines/shop'
         shop_git = people.root('ana') / 'targets/git/shop'
-        assert target == {'claude': str(shop_dir), 'git': str(shop_git), 'git_served': False}, target
+        assert target == {'claude': str(shop_dir), 'git': str(shop_git), 'git_served': False,
+                          'claude_login': True}, target
         assert ana.call('proxy_target', {'machine': '../x'}, error=True).startswith('proxy_target'), 'bad name'
         targets = wait(lambda: {t['id']: t for t in owner.call('claude_login')['targets']}
                        .get('instance:ana/machine:shop') and owner.call('claude_login')['targets'],
@@ -553,16 +556,65 @@ for path in {paths!r}:
                             'state': {'status': 'connected', 'account': 'ana-acme'},
                             'actions': []}], summary
         admin_link.close()
-        georgi = owned_worker.Control(envs['georgi'])
-        wait(lambda: georgi.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})['nodes']
-             .get('own:acme', {}).get('text') == 'Acme Code: connected as ana-acme',
-             'the admin\'s People page never showed ana\'s own connection', timeout=30)
-        georgi.close()
+        account = lambda: next(p for p in owner.call('people_overview', timeout=90)['people']
+                               if p['name'] == 'ana')['account']
+        wait(lambda: account() == 'Acme Code ana-acme', lambda: f'her account line: {account()}', timeout=30)
         as_carol, carol_link = raw(links / 'ana' / 'carol.sock', 'carol')
         refused = as_carol('provider_summaries')
         assert 'admin_only' in (refused.get('error') or ''), refused
         carol_link.close()
         print('PASS the admin sees a person\'s own providers\' state over the link, and no one else does')
+
+        # Sharing: one switch each, at once, and what each target never takes.
+        def set_entry(to, what, on=True, error=False):
+            return owner.call('sharing_set', {'to': to, 'what': what, 'on': on}, error=error, timeout=90)
+        assert set_entry('person:carol', 'claude', on=False)['entry'] == {'to': 'person:carol', 'what': 'claude'}
+        set_entry('person:carol', 'claude')
+        set_entry('everyone', 'claude')
+        set_entry('everyone', 'claude', on=False)
+        for to, what, code in (
+                (f'project:{name}', 'claude', 'sharing_not_here'),
+                (f'project:{name}', 'voice', 'sharing_not_here'),
+                ('project:ana/shop', 'voice', 'sharing_not_here'),
+                ('project:ana/master', 'skill:x', 'sharing_master'),
+                ('person:nobody', 'claude', 'sharing_unknown'),
+                ('project:ana/nowhere', 'claude', 'sharing_unknown'),
+                ('project:nowhere', 'skill:x', 'not_container'),
+                ('person:carol', 'vault:pass://*', 'sharing_unknown'),
+                ('person:carol', 'vault:pass://Team', 'sharing_unknown'),
+                ('person:carol', 'voice', 'sharing_unknown')):  # no speech plugin here
+            refused = set_entry(to, what, error=True)
+            assert refused.startswith(code), (to, what, refused)
+        # Off always works, even for what the admin has not got.
+        set_entry('person:carol', 'voice', on=False)
+        set_entry('project:ana/shop', 'claude')
+        store = json.loads((scratch / 'georgi/state/vendetta/sharing.json').read_text())['entries']
+        assert {'to': 'project:ana/shop', 'what': 'claude'} in store, store
+        assert {'to': 'person:carol', 'what': 'voice'} not in store, store
+        print('PASS sharing_set on everyone, a person, and projects at once; what a target never takes refused')
+
+        # The overview: every key of the shared fixture's, and a project shared
+        # with ana listing that project's own sharing.
+        fixture = json.loads((Path(__file__).resolve().parents[1] / 'fixtures/kit/people_overview.json')
+                             .read_text())['overview']
+        overview = owner.call('people_overview', timeout=90)
+        assert set(fixture) <= set(overview), set(fixture) - set(overview)
+        ana_row = next(p for p in overview['people'] if p['name'] == 'ana')
+        assert set(fixture['people'][0]) <= set(ana_row), set(fixture['people'][0]) - set(ana_row)
+        assert set(fixture['me']) <= set(overview['me']), overview['me']
+        shop = ana_row['project_sharing']['shop']
+        assert next(i for i in shop if i['what'] == 'claude')['sources'] == ['person', 'project'], shop
+        share([name, '--with', 'ana'], env=envs['georgi'])
+        overview = owner.call('people_overview', timeout=90)
+        ana_row = next(p for p in overview['people'] if p['name'] == 'ana')
+        mine = next(p for p in ana_row['projects'] if p['owner'] == 'me')
+        assert mine['name'] == name and mine['share'], ana_row['projects']
+        assert name in overview['projects'], overview['projects']
+        listed = run([*share_cli, f'project:{name}'], env=envs['georgi']).stdout
+        assert 'Nothing shared' in listed or listed.strip(), listed
+        assert 'master' not in [p['name'] for p in ana_row['projects']], ana_row['projects']
+        print('PASS the overview carries the fixture\'s keys, and a project shared with ana is listed with '
+              'its own sharing')
     finally:
         model.terminate()
         forge.shutdown()
