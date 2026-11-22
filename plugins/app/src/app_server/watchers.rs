@@ -406,3 +406,22 @@ pub(super) fn watch_command_mode(shared: Arc<Shared>) -> Result<()> {
         })?;
     Ok(())
 }
+
+/// Takes the worker's waiting command feed events for a send to the Master:
+/// the notice the prompt ends with. `None` when nothing waits or the worker
+/// cannot be reached; those events then reach the Master in the feed's prompt.
+pub(super) fn feed_notice(shared: &Shared) -> Option<String> {
+    let taken = vendetta_protocol::Client::connect(&shared.control, "messaging").and_then(|client| {
+        client.request_timeout(
+            &vendetta_protocol::rpc::agents::CommandFeedTake {},
+            Duration::from_secs(5),
+        )
+    });
+    match taken {
+        Ok(taken) => taken.notice,
+        Err(error) => {
+            eprintln!("Command feed not taken from the worker: {error:#}");
+            None
+        }
+    }
+}
