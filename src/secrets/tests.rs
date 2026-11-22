@@ -111,14 +111,20 @@ impl Providers for Fixture {
             field: reference.field_or_default().to_owned(),
         })
     }
-    fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        _: &str,
+        _: &RevealArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(300));
         }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
-    fn save(&self, _: &str, args: &SaveArgs, _: &AtomicBool) -> Result<Item> {
+    fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Item> {
         assert!(args.fields.values().all(|value| value.expose() == VALUE));
         self.calls
             .lock()

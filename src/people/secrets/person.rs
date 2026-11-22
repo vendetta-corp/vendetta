@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::secrets::{
-    DESCRIBE, ErrorCode, ProviderStatus, ProviderSummary, REVEAL, SAVE, SEARCH, STATUS,
+    DESCRIBE, ErrorCode, ProviderStatus, REVEAL, SAVE, SEARCH, STATUS,
 };
 
 /// The plugin a provider summary names for the admin's.
@@ -83,52 +83,33 @@ fn admin_providers_now() -> Vec<(String, ProviderStatus)> {
 }
 
 /// Whether the admin's provider serves `scheme` here (core API C).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core's provider routing calls it (core API C)"
-    )
-)]
 pub(crate) fn admin_serves(scheme: &str) -> bool {
     admin_providers_now()
         .iter()
         .any(|(served, _)| served == scheme)
 }
 
-/// The admin's providers for `secret_status`: every vault they list is one
-/// the admin shares with this person, and their agents see it.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core's provider routing calls it (core API C)"
-    )
-)]
-pub(crate) fn admin_providers() -> Vec<ProviderSummary> {
+/// The schemes the admin's provider serves here.
+pub(crate) fn admin_schemes() -> Vec<String> {
     admin_providers_now()
         .into_iter()
-        .map(|(scheme, status)| ProviderSummary {
-            agent_vaults: status.vaults.iter().map(|vault| vault.id.clone()).collect(),
-            scheme,
-            plugin: ADMIN_PLUGIN.into(),
-            status,
-        })
+        .map(|(scheme, _)| scheme)
         .collect()
 }
 
 /// Whether a vault of the admin's provider is shared with this person, so
-/// their agents see it (core API C).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core's provider routing calls it (core API C)"
-    )
-)]
+/// their agents see it: as last known, never asking, since visibility is
+/// decided under the secrets store's lock. Every flow asks for the trusted
+/// providers first, which refreshes it.
 pub(crate) fn admin_vault(scheme: &str, vault: &str) -> bool {
-    admin_providers_now().iter().any(|(served, status)| {
-        served == scheme && status.vaults.iter().any(|shared| shared.id == vault)
+    let Some((_, Some(status))) = known().lock().unwrap().clone() else {
+        return false;
+    };
+    let own = seam::local_schemes();
+    status.iter().any(|(served, status)| {
+        served == scheme
+            && !own.contains(served)
+            && status.vaults.iter().any(|shared| shared.id == vault)
     })
 }
 
@@ -136,13 +117,6 @@ pub(crate) fn admin_vault(scheme: &str, vault: &str) -> bool {
 /// `save`, as the provider contract has them) answered by the admin's
 /// provider (core API C). `context` says who asked and how, for the admin's
 /// audit of a reveal or save.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the core's provider routing calls it (core API C)"
-    )
-)]
 pub(crate) fn admin_call(
     scheme: &str,
     method: &str,
@@ -275,7 +249,7 @@ mod tests {
     #[test]
     fn with_no_admin_linked_nothing_is_the_admins() {
         assert!(!admin_serves("pass"));
-        assert!(admin_providers().is_empty());
+        assert!(admin_schemes().is_empty());
         assert!(!admin_vault("pass", "v-team"));
         assert!(given_node("Admin").is_none());
         let stop = AtomicBool::new(false);

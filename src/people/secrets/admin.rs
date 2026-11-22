@@ -15,8 +15,8 @@ use std::{
 };
 use vendetta_protocol::secrets::{
     Actor, AuditAction, AuditEntry, AuditItem, DESCRIBE, DescribeArgs, Described, ErrorCode,
-    MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, ProviderStatus, REVEAL, RevealArgs, SAVE, SEARCH, STATUS, SaveArgs,
-    Saved, SearchArgs, SearchResult, SecretRef, Vault,
+    MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, ProviderStatus, REVEAL, RevealArgs, SAVE,
+    SEARCH, STATUS, SaveArgs, Saved, SearchArgs, SearchResult, SecretRef, Vault,
 };
 
 /// A person's calls under way at once, and everyone's.
@@ -275,7 +275,10 @@ impl Answer<'_> {
         ensure!(
             !args.fields.is_empty()
                 && args.fields.len() <= MAX_REFERENCES
-                && args.fields.values().all(|value| value.expose().len() <= MAX_VALUE),
+                && args
+                    .fields
+                    .values()
+                    .all(|value| value.expose().len() <= MAX_VALUE),
             "{}: a save is 1 to {MAX_REFERENCES} fields of at most {MAX_VALUE} bytes",
             ErrorCode::TooLarge.as_str()
         );
@@ -333,7 +336,7 @@ impl Answer<'_> {
         result: &Result<Value>,
     ) {
         let entry = entry(self.person, action, item, context, reason, result);
-        if let Err(error) = seam::record_audit(entry, Some(self.person)) {
+        if let Err(error) = seam::record_audit(entry) {
             eprintln!(
                 "Audit of {}'s call on a shared vault: {error:#}",
                 self.person
@@ -367,6 +370,7 @@ fn entry(
             .map(|program| clean(program.rsplit('/').next().unwrap_or_default(), 64))
             .filter(|program| !program.is_empty()),
         reason: (!reason.is_empty()).then_some(reason),
+        person: Some(person.to_owned()),
         outcome: match result {
             Ok(_) => "ok".into(),
             Err(error) => ErrorCode::of(&error.to_string())
