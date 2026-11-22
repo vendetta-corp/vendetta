@@ -268,11 +268,14 @@ export function resumeNote(place: LaunchPlace, project: string): string {
 
 /** The project new chats go to unless the owner picks another: ~/projects/conversations. */
 export const CONVERSATIONS = "conversations";
-/** The project a new chat starts in: the one it was opened from, else conversations, else the first. */
+/**
+ * The project a new chat starts in: the one it was opened from, else conversations, else the first.
+ * Opened from a project it cannot start in, none: the owner picks, rather than starting elsewhere.
+ */
 export function defaultProject(projects: readonly LaunchProject[], from?: string): LaunchProject | undefined {
   const own = projects.filter((p) => !p.by);
+  if (from !== undefined) return projects.find((p) => p.name === from);
   return (
-    (from !== undefined ? projects.find((p) => p.name === from) : undefined) ??
     own.find((p) => p.name === CONVERSATIONS || /\/conversations\/?$/.test(p.cwd)) ??
     own[0] ??
     projects[0]

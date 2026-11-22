@@ -829,7 +829,7 @@ pub(super) fn spawn_call(
             );
             value = json!({"entries": history_entries(&value["entries"])});
         } else if method == "list_tmux_sessions" {
-            value = json!({"sessions": projects(&value["sessions"])});
+            value = json!({"sessions": projects(&value)});
         } else if method == "launch_options" {
             value = json!(
                 serde_json::from_value::<wire::LaunchOptions>(value)

@@ -126,6 +126,11 @@ the schedule tools: `list_schedules`, `create_schedule`,
 `stop_scheduler`. Guards against an agent controlling itself check the calling
 process and its ancestors.
 
+`list_tmux_sessions` answers `{sessions, projects}`: the open terminal sessions, and
+`projects:[{name, cwd}]`, the other projects whose folder the worker knows and that still
+exists, from history, project files, and folders kept with each project's colour once seen,
+none with an open session. `create_agent` with such a `project` and `cwd` opens its session.
+
 `agent_in_window {pid}` answers `{agent, in_window}`: the one agent the desktop window
 of process `pid` shows, in the pane its terminal's innermost host shows or running in it
 outside every host, else `null`; several candidates are `null` too. With no terminal or

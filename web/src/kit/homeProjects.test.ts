@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
+import { projectSummaries } from "./projects";
+import type { HistoryEntry } from "./support";
+import { type ChatState, emptyState, changedProjectJobs, tree, withProjects } from "./chatState";
 import type * as Wire from "./wire";
 
 const container = (name: string, state: Wire.ContainerState = "running"): Wire.ContainerProject => ({ name, state, repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 0 });
@@ -41,5 +43,35 @@ describe("home's projects without agents", () => {
     expect(changedProjectJobs([job("j1", "done")], [job("j1", "done")])).toEqual([]);
     expect(changedProjectJobs([], [{ ...job("j2", "done"), instance: "ana" }])).toEqual(["ana"]);
     expect(changedProjectJobs([job("j3", "running", "ana", "instance_add")], [job("j3", "done", "ana", "instance_add")])).toEqual([]);
+  });
+});
+
+describe("a project whose chats are all gone", () => {
+  // Auto-delete removed shkolo-calendar's only agent; its group stays.
+  const groups = {
+    "g-cal": { id: "g-cal", name: "shkolo-calendar" },
+    "g-master": { id: "g-master", name: "master" },
+    "g-shared": { id: "g-shared", name: "recipes", sharedBy: "Ana" },
+  };
+  const state = { ...emptyState(), groups, masterProject: "master" };
+
+  it("is still listed, empty, after the projects with agents; the Master's and an ended share's are not", () => {
+    const home = withProjects(tree(state), state, []);
+    expect(home.sections.map((s) => [s.id, s.title, s.topics.length])).toEqual([["g-cal", "shkolo-calendar", 0]]);
+    expect(home.sections[0].group).toEqual(groups["g-cal"]);
+    // The Master's group holds its chat even where the Master's project is not known.
+    const unnamed = { ...state, masterProject: undefined, topics: { tm: { id: "tm", title: "Master", state: "idle", group: "g-master", master: true } as unknown as ChatState["topics"][string] } };
+    expect(withProjects(tree(unnamed), unnamed, []).sections.map((s) => s.id)).toEqual(["g-cal"]);
+  });
+
+  it("opens to its history and starts agents there", () => {
+    const history: HistoryEntry[] = [{ id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
+    const summaries = projectSummaries(state, withProjects(tree(state, "", true), state, []), history);
+    expect(summaries.map((p) => [p.name, p.section?.group?.id, p.exited])).toEqual([["shkolo-calendar", "g-cal", 1]]);
+  });
+
+  it("is searched by name with the rest", () => {
+    expect(withProjects(tree(state), state, [], "shk").sections.map((s) => s.title)).toEqual(["shkolo-calendar"]);
+    expect(withProjects(tree(state), state, [], "garden").sections).toEqual([]);
   });
 });
