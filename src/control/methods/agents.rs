@@ -88,9 +88,40 @@ fn harness_logo(_control: &mut Control, _name: &str, arguments: Value) -> Result
     Ok(json!({"data": STANDARD.encode(&data)}))
 }
 
+/// The open terminal sessions a new agent can start in, and `projects`: the
+/// other projects whose folder the worker knows, which a launch opens a
+/// session for.
 fn list_tmux_sessions(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    Ok(json!({"sessions": control.discover_sessions()?}))
+    let sessions = control.discover_sessions()?;
+    let open: Vec<(String, String)> = sessions
+        .iter()
+        .map(|session| (session.tmux_session_name.clone(), session.cwd.clone()))
+        .collect();
+    let projects = control.known_projects(&open);
+    Ok(json!({"sessions": sessions, "projects": projects}))
+}
+
+/// The projects to offer beside the open sessions: those `found` (newest
+/// first), then those the worker kept, once each by name, never one of
+/// `open`'s, and only while their folder is there.
+pub(super) fn offered(
+    open: &[(String, String)],
+    found: &[(String, String)],
+    kept: &[(String, String)],
+    exists: impl Fn(&str) -> bool,
+) -> Vec<Value> {
+    let mut named: std::collections::HashSet<&str> =
+        open.iter().map(|(name, _)| name.as_str()).collect();
+    let mut projects = Vec::new();
+    for (name, folder) in found.iter().chain(kept) {
+        if name.is_empty() || named.contains(name.as_str()) || !exists(folder) {
+            continue;
+        }
+        named.insert(name);
+        projects.push(json!({"name": name, "cwd": folder}));
+    }
+    projects
 }
 
 /// The one agent a desktop window shows, through whichever host's viewport is
@@ -669,4 +700,41 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     crate::agents::auto_delete::mark(&mut entries, master);
     crate::projects::file::mark(&mut entries);
     Ok(json!({"entries":entries}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::offered;
+    use serde_json::json;
+
+    fn pair(name: &str, folder: &str) -> (String, String) {
+        (name.to_owned(), folder.to_owned())
+    }
+
+    /// A project whose last agent was deleted and whose session closed is still
+    /// offered from the folder the worker kept; an open session is offered as
+    /// itself, history and project files before what was kept, each once, and
+    /// a folder that is gone not at all.
+    #[test]
+    fn projects_without_a_session_are_offered_from_their_known_folder() {
+        let open = [pair("vendetta", "/p/vendetta")];
+        let found = [
+            pair("blog", "/p/blog"),
+            pair("vendetta", "/p/vendetta/sub"),
+            pair("blog", "/p/blog-old"),
+        ];
+        let kept = [
+            pair("shkolo-calendar", "/p/shkolo-calendar"),
+            pair("blog", "/p/blog"),
+            pair("removed", "/p/removed"),
+        ];
+        let projects = offered(&open, &found, &kept, |folder| folder != "/p/removed");
+        assert_eq!(
+            projects,
+            [
+                json!({"name": "blog", "cwd": "/p/blog"}),
+                json!({"name": "shkolo-calendar", "cwd": "/p/shkolo-calendar"}),
+            ]
+        );
+    }
 }
