@@ -217,8 +217,10 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         # The filter's options narrow them by project.
         key('f')
         wait_for(lambda: '[ ] alpha' in screen() or '[ ] beta' in screen(), 'f did not open the filter')
-        options = [line for line in screen().splitlines() if '[ ]' in line]
-        if 'beta' not in options[0]:
+        # The level switch's option comes first; move to beta.
+        for _ in range(8):
+            if any('▌[ ] beta' in line for line in screen().splitlines()):
+                break
             key('Down')
         key('Enter')
         wait_for(lambda: '[x] beta' in screen(), 'Enter did not pick the option')
@@ -285,7 +287,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
                  'the idle manager whose member works did not move to Working')
 
         def card(title):
-            return next((line for line in screen().splitlines() if title in line), '')
+            """The line of the card titled `title`, not a member's line naming it its manager."""
+            return next((line for line in screen().splitlines()
+                         if title in line and f'↳ {title}' not in line), '')
 
         assert '⚑ [Manager] Pages beta' in card('Pages beta'), screen()
         shots = os.environ.get('VENDETTA_TEST_SHOTS')
@@ -302,23 +306,24 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         wait_for(lambda: 'Working 1' in screen() and 'Pages second' not in screen()
                  and '▸ 1 member · 1 working' in screen(),
                  't did not switch to Top level with the manager\'s team closed')
-        wait_for(lambda: '▌' in card('Pages beta') or any('▌' in line for line in screen().splitlines()),
-                 'nothing is selected')
-        for _ in range(6):
-            if '▌' in card('Pages beta'):
+        # Lanes sit side by side: the manager's card is the one in Working.
+        for _ in range(4):
+            if '▌⚑ [Manager] Pages beta' in screen():
                 break
-            key('Down')
-        assert '▌' in card('Pages beta'), screen()
+            key('Right')
+        assert '▌⚑ [Manager] Pages beta' in screen(), screen()
         key('Space')
         wait_for(lambda: '▾ 1 member · 1 working' in screen() and 'Pages second' in screen(),
                  'Space did not open the manager\'s team')
         lines = screen().splitlines()
         lead = next(line for line in lines if 'Pages beta' in line)
         member = next(line for line in lines if 'Pages second' in line)
-        assert member.index('Pages second') == lead.index('Pages beta') + 2, screen()
+        assert member.index('▶ Pages second') == lead.index('⚑ [Manager] Pages beta') + 2, screen()
+        # Beneath its manager, the member's tag no longer names it.
+        assert '↳ Pages beta' not in member, member
         shot('tui-overview-top-level-tree')
         key('Down')
-        wait_for(lambda: '▌' in card('Pages second'), 'Down did not reach the tree\'s card')
+        wait_for(lambda: '▌▶ Pages second' in screen(), 'Down did not reach the tree\'s card')
         print('PASS t shows Top level, Space opens the team beneath its manager, the arrows reach it')
         key('t')
         wait_for(lambda: 'Working 2' in screen() and '1 member' not in screen(),
