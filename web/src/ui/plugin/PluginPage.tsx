@@ -6,7 +6,7 @@ import { ArrowLeft, Check, ChevronDown, ListFilter, MoreHorizontal } from "lucid
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, segmentOptions, showsAt, teamOf, teamWords, treePath, treesKey, visible, withTrees } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, segmentOptions, showsAt, teamOf, treePath, treeWords, treesKey, visible, withTrees } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
@@ -1213,15 +1213,18 @@ function AgentNode({ k, node, path = k, above }: { k: string; node: UiNode; path
   if (!agent || typeof agent !== "object" || typeof agent.title !== "string") return null;
   const on = new Set(above).add(k);
   const members = teamOf(c.page, node).filter((m) => !on.has(m) && shown(c, m) && !c.answered.has(m));
+  const counts = c.vis.trees?.[k];
   const open = members.length > 0 && c.trees.has(k);
   const card = <AgentCard agent={agent} cardKey={path} lane={place.lane} answers={node.answers === true} actions={actions} focused={c.focused === path} onFocus={c.onFocus} onConfirm={c.onConfirm} onAnswered={path === k ? c.onAnswered : onAnswered} onAction={onAction} />;
-  if (!members.length) return card;
+  // The disclosure shows while a member passes the filter.
+  if (!members.length || !counts?.shown) return card;
+  const words = treeWords(counts);
   return (
     <div className={cx("dash-team", open && "is-open")}>
       {card}
-      <button type="button" className="dash-team__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${teamWords(c.page, members)}`} onClick={() => c.onTree(k)}>
+      <button type="button" className="dash-team__toggle" aria-expanded={open} aria-controls={open ? tree : undefined} aria-label={`Team of ${agent.title}: ${words}`} onClick={() => c.onTree(k)}>
         <ChevronDown size={13} className="dash-team__chevron" aria-hidden />
-        <span className="num">{teamWords(c.page, members)}</span>
+        <span className="num">{words}</span>
       </button>
       {open && (
         <div id={tree} className="dash-team__members" role="group" aria-label={`Team of ${agent.title}`}>

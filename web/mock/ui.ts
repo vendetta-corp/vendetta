@@ -118,8 +118,7 @@ export function dashboardPage(o: J): { title: string; root: string; nodes: Recor
     for (const m of members) {
       const { team: _, ...member } = nodes[cardOf.get(m)!];
       const own = membersOf(m);
-      // In a tree it is top level: Top level picks it, and only Top level.
-      nodes[teamKey(topic, m)] = { ...member, facets: { ...member.facets, level: ["top"] }, only: { level: ["top"] }, ...(own.length ? { team: own.map((o) => teamKey(m, o)) } : {}) };
+      nodes[teamKey(topic, m)] = { ...member, only: { level: ["top"] }, ...(own.length ? { team: own.map((o) => teamKey(m, o)) } : {}) };
     }
   }
 
