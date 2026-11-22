@@ -972,6 +972,27 @@ impl Control {
         sent
     }
 
+    /// Sends the running Master `text` as the worker, under `name`, through
+    /// `send_message`'s guards: the reason it was not taken, or `None`.
+    pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
+        let result = (|| -> Result<Option<String>> {
+            let Some(project) = self.master_project() else {
+                return Ok(Some("No [master] project is set".into()));
+            };
+            let Some(id) = self.master_handle(project)? else {
+                return Ok(Some("The Master is not running".into()));
+            };
+            let sent = self.send_as_worker(&id, text, name)?;
+            Ok((sent["submitted"] != true).then(|| {
+                sent["reason"]
+                    .as_str()
+                    .unwrap_or("The Master did not take the prompt")
+                    .to_owned()
+            }))
+        })();
+        result.unwrap_or_else(|error| Some(format!("{error:#}")))
+    }
+
     /// [`tell_manager`] with a team update: a turn it starts, the manager
     /// not running, is quiet.
     pub(crate) fn tell_team_update(&mut self, manager: &str, text: &str) -> Option<String> {

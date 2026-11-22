@@ -376,6 +376,7 @@ with each step's strip and an item reply's prompt.
 | `timer {request, action:"cancel", id}` | `timer_result {request, ok, message?}`, then an `edit` |
 | `get_message {topic?, id}` | `message_copy {topic?, id, message?}` |
 | `older {request, topic?, before, limit?}` | `older_result {request, topic?, before, messages, more}` ([Synchronization](#synchronization)) |
+| `command {on, looking_at?}` | none (see [Command mode](#command-mode)) |
 | `ping` | `pong` |
 
 The server sends a WebSocket ping every 20 seconds and closes a connection that sends
@@ -1063,6 +1064,38 @@ Once the agent has been idle for a few seconds with no other input pending,
 the first item is sent as an ordinary owner message; the next waits until the
 agent has run and stopped running again, however its turn ended. A refused message pauses the queue until
 `resume`. Queues live in memory only and are lost when the plugin restarts.
+
+### Command mode
+
+`command {on, looking_at?}` puts the device in command mode (`on: true`) or takes it
+out, and is sent again whenever `looking_at` changes: the `conversation_key` hash (32
+hex) of the agent open beside the Master in the command screen, absent when none. It
+holds for the connection: a dropped connection is `on: false`. The server calls the
+worker's [`set_command_mode`](protocol.md#command-mode) for the device, and sends it
+again after reconnecting to the worker. While a device is on:
+
+- each `send` from it to the Master's chat starts with the command marker, one line
+  before the text (for a voice note, before its transcript), which the worker records
+  as the owner's prompt:
+
+  ```
+  [Vendetta command mode: the owner hears your reply aloud. Looking at "TITLE" (vendetta://conversation/HASH).]
+  ```
+
+  The "Looking at" sentence comes only with `looking_at`; `TITLE` is that agent's
+  title, quoted as untrusted data, one line of at most 80 characters. The chat shows
+  the owner's words without it, history copies too.
+- the device gets no pushes for chats other than the Master's (the root chat counts
+  as the Master's), and its `message` and `edit` events of those chats come without
+  `alert`, so they play no sound; the Master's arrive as usual, and it speaks the rest
+  from the [command feed](protocol.md#command-mode).
+
+In the command screen, a paragraph or list item of a Master reply whose whole content
+is one `vendetta://conversation/HASH` link (bare or `[text](…)`, no reply anchor)
+renders as a live agent row: state glyph, title, project colour, and what it does now
+(its running progress line, else its last reply's opening, else its state), kept
+current from the client's own state. A hash the client does not know stays a plain
+link. Speech skips those lines. Elsewhere the reply renders as any other.
 
 ### Narration
 

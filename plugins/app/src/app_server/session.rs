@@ -149,9 +149,19 @@ pub(super) fn session(
                 mine
             };
             match state.events_after(&epoch, cursor) {
-                Some(events) => {
+                Some(mut events) => {
                     cursor = state.seq;
                     let copies = state.copies(&events, false);
+                    // In command mode, other chats' alerts play no sound here.
+                    if state.in_command(connection) {
+                        for event in &mut events {
+                            if let Some(quiet) =
+                                crate::app::without_alert(event, |topic| state.master_chat(topic))
+                            {
+                                *event = Arc::new(quiet);
+                            }
+                        }
+                    }
                     (events, copies, direct, None)
                 }
                 None => {

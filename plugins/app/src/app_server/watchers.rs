@@ -338,3 +338,71 @@ pub(super) fn watch_voice(shared: Arc<Shared>) -> Result<()> {
         })?;
     Ok(())
 }
+
+/// How often the devices in command mode are compared with what the worker holds.
+const COMMAND_CHECK: Duration = Duration::from_millis(250);
+
+/// Keeps the worker's command mode in step with the devices in it here
+/// (`set_command_mode`), over one connection: the worker forgets a
+/// connection's devices when it ends, so a new one sends them all again.
+pub(super) fn watch_command_mode(shared: Arc<Shared>) -> Result<()> {
+    thread::Builder::new()
+        .name("app-command-mode".into())
+        .spawn(move || {
+            let mut worker: Option<vendetta_protocol::Client> = None;
+            let mut held = std::collections::BTreeSet::<String>::new();
+            while !shared.stop.load(Ordering::Acquire) {
+                thread::sleep(COMMAND_CHECK);
+                if worker
+                    .as_ref()
+                    .is_some_and(vendetta_protocol::Client::closed)
+                {
+                    worker = None;
+                    held.clear();
+                }
+                let wanted = shared.hub.lock().command_devices();
+                if wanted == held {
+                    continue;
+                }
+                if worker.is_none() {
+                    worker = vendetta_protocol::Client::connect(&shared.control, "messaging").ok();
+                    if worker.is_none() {
+                        thread::sleep(Duration::from_secs(2));
+                        continue;
+                    }
+                }
+                let Some(client) = worker.as_ref() else {
+                    continue;
+                };
+                let changes: Vec<(String, bool)> = held
+                    .difference(&wanted)
+                    .map(|device| (device.clone(), false))
+                    .chain(
+                        wanted
+                            .difference(&held)
+                            .map(|device| (device.clone(), true)),
+                    )
+                    .collect();
+                for (device, on) in changes {
+                    let request = vendetta_protocol::rpc::agents::SetCommandMode {
+                        device: device.clone(),
+                        on,
+                    };
+                    match client.request_timeout(&request, Duration::from_secs(10)) {
+                        Ok(_) if on => {
+                            held.insert(device);
+                        }
+                        Ok(_) => {
+                            held.remove(&device);
+                        }
+                        Err(error) => {
+                            eprintln!("Command mode not set in the worker: {error:#}");
+                            client.close();
+                            break;
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(())
+}

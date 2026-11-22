@@ -249,6 +249,7 @@ pub(super) fn progress_plan() -> Value {
     // Something else posts: the owner's message, so the next change posts anew.
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "c-8".into(),
         topic: Some(names.topic.clone()),
         text: Some("Go on".into()),
@@ -330,6 +331,7 @@ pub(super) fn progress_plan() -> Value {
     let text = "Did you also cover the expired-token case?";
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
+        preamble: None,
         client_id: "c-9".into(),
         topic: Some(names.topic.clone()),
         text: Some(text.into()),

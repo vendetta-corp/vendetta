@@ -368,6 +368,9 @@ pub struct Incoming {
     /// after the text, with any spoken notes still to transcribe; the photos
     /// are their pictures. Set by the app only.
     pub marks: Option<marks::Pending>,
+    /// A line the prompt starts with, before the text or a voice note's
+    /// transcript: the app's command marker. Set by the app only.
+    pub preamble: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -409,6 +412,7 @@ impl Incoming {
             album_target: None,
             album_size: None,
             marks: None,
+            preamble: None,
             heard_voice: None,
             expected_agent: None,
         }

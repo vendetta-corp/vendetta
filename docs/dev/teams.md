@@ -5,6 +5,9 @@ Rules for managers, their teams, mutes, and the relay of muted members' events
 `src/worker/notifications.rs`, `integrations/manager-prompt.md`). Launches and the rest of
 the agents area: `docs/dev/agents.md`.
 
+`src/agents/command_feed.rs` holds the devices in command mode (`set_command_mode`) and prompts
+the Master with the command feed, which the same router hands it beside the relay.
+
 ## Behavior to preserve
 
 These rules are the owner's: change them only when asked, and add new ones here.
@@ -52,3 +55,7 @@ releases fixture agents through an owned worker on an owned tmux server, and
 Mute and manager relay changes also run `python3 tests/team_relay.py`, which has fixture
 members finish, ask, wait on approval, and exit, and checks their managers' notices and the
 owner's HUD notifications.
+Command feed changes also run `python3 tests/command_feed.py`, which has a scripted plugin put a
+device in command mode on an owned worker and checks a fixture Master gets a top-level agent's
+question within the short window and its finished turn after the batch window, a member's
+approval but not its turn, and nothing out of command mode or once the plugin's connection ends.

@@ -1,5 +1,7 @@
 // Agent Markdown: headings, lists, quotes, tables, tool lines, and code with
 // copy. Long text shows a part (the start, or for live progress the end).
+import { agentLine } from "../model/command";
+import { AgentRow, useAgentRow } from "./AgentRow";
 import { Check, ChevronDown, ChevronUp, Copy, FilePen, FileText, Globe, ListChecks, Search, SquareTerminal, Users, Wrench } from "lucide-react";
 import { Fragment, type ReactNode, memo, useMemo, useState } from "react";
 import { type MarkdownBlock, blocks, excerpt, totalLength } from "../kit/markdown";
@@ -253,6 +255,13 @@ export function ToolLine({ name, detail, done, title, className }: { name: strin
   );
 }
 
+/** In the command screen, a paragraph or list item that is one agent's link is that agent's live row. */
+function AgentLine({ text, children }: { text: string; children: ReactNode }) {
+  const hash = agentLine(text);
+  const topic = useAgentRow(hash);
+  return topic && hash ? <AgentRow topic={topic} hash={hash} /> : <>{children}</>;
+}
+
 function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQuotes?: boolean; onLink?: LinkHandler; index: number }) {
   // Simple mode shows what the agent says, never its tool calls; nor does this device with them hidden.
   const hidesTools = useApp((s) => s.simple || !s.showToolCalls);
@@ -262,7 +271,11 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
       return <Tag className={cx("md-heading", `md-h${Math.min(block.level, 3)}`)}>{inline(block.text, onLink, `h${index}`)}</Tag>;
     }
     case "paragraph":
-      return <p>{inline(block.text, onLink, `p${index}`)}</p>;
+      return (
+        <AgentLine text={block.text}>
+          <p>{inline(block.text, onLink, `p${index}`)}</p>
+        </AgentLine>
+      );
     case "code":
       return <CodeBlock language={block.language} code={block.text} />;
     case "quote":
@@ -279,7 +292,9 @@ function Block({ block, dimQuotes, onLink, index }: { block: MarkdownBlock; dimQ
               ) : (
                 <span className="md-marker">{item.marker}</span>
               )}
-              <span className="md-item">{inline(item.text, onLink, `l${index}-${i}`)}</span>
+              <span className="md-item">
+                <AgentLine text={item.text}>{inline(item.text, onLink, `l${index}-${i}`)}</AgentLine>
+              </span>
             </li>
           ))}
         </ul>
