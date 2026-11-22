@@ -123,6 +123,27 @@ impl Teams {
         }
     }
 
+    /// Whether an agent beneath `manager`, at any depth, is in `working`.
+    /// Each key is visited once, so a cycle ends.
+    pub(crate) fn tree_works(
+        &self,
+        manager: &str,
+        working: &std::collections::HashSet<String>,
+    ) -> bool {
+        let mut seen = std::collections::HashSet::from([manager]);
+        let mut pending: Vec<&str> = self.members(manager).iter().map(String::as_str).collect();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            if working.contains(key) {
+                return true;
+            }
+            pending.extend(self.members(key).iter().map(String::as_str));
+        }
+        false
+    }
+
     fn size(&self) -> usize {
         let mut keys = std::collections::HashSet::new();
         for (manager, team) in &self.managers {
@@ -638,12 +659,130 @@ pub(crate) fn notice(joined: &[Listed], left: &[Listed]) -> Result<String> {
     Ok(parts.join("\n\n"))
 }
 
+/// Whether a listed agent or live history entry works for its managers'
+/// `team_working`: live and running, asking, needing approval, or starting.
+pub(crate) fn works(value: &serde_json::Value) -> bool {
+    value["exited"] != true
+        && (matches!(
+            value["state"].as_str(),
+            Some("running" | "input" | "approval")
+        ) || value["question_pending"] == true
+            || value["starting"] == true)
+}
+
+/// Marks `team_working` on each of `values`: an idle, live manager with an
+/// agent beneath it, at any depth, in `working` (conversation keys of the
+/// agents that [`works`]).
+pub(crate) fn mark_team_working(
+    teams: &Teams,
+    values: &mut [serde_json::Value],
+    working: &std::collections::HashSet<String>,
+) {
+    for value in values {
+        let key = value["conversation_key"].as_str().unwrap_or_default();
+        let marked = value["exited"] != true
+            && !works(value)
+            && value["state"] == "idle"
+            && teams.is_manager(key)
+            && teams.tree_works(key, working);
+        value["team_working"] = serde_json::json!(marked);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn keys(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    /// `lead` manages `sub` and `docs`; `sub` manages `worker`.
+    fn nested(states: &[(&str, serde_json::Value)]) -> Vec<(String, bool)> {
+        let mut teams = Teams::default();
+        teams.assign("lead", &keys(&["sub", "docs"])).unwrap();
+        teams.assign("sub", &keys(&["worker"])).unwrap();
+        let mut values: Vec<serde_json::Value> = ["lead", "sub", "docs", "worker"]
+            .iter()
+            .map(|key| {
+                let mut value = serde_json::json!({"conversation_key": key, "state": "idle"});
+                if let Some((_, extra)) = states.iter().find(|(name, _)| name == key) {
+                    for (field, v) in extra.as_object().unwrap() {
+                        value[field] = v.clone();
+                    }
+                }
+                value
+            })
+            .collect();
+        let working = values
+            .iter()
+            .filter(|value| works(value))
+            .map(|value| value["conversation_key"].as_str().unwrap().to_owned())
+            .collect();
+        mark_team_working(&teams, &mut values, &working);
+        values
+            .iter()
+            .map(|value| {
+                let key = value["conversation_key"].as_str().unwrap().to_owned();
+                (key, value["team_working"] == true)
+            })
+            .collect()
+    }
+
+    fn marked(rows: &[(String, bool)]) -> Vec<&str> {
+        rows.iter()
+            .filter(|(_, marked)| *marked)
+            .map(|(key, _)| key.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn an_idle_manager_works_while_any_agent_beneath_it_does() {
+        use serde_json::json;
+        let running = nested(&[("worker", json!({"state": "running"}))]);
+        assert_eq!(marked(&running), ["lead", "sub"]);
+        let asking = nested(&[("docs", json!({"state": "input"}))]);
+        assert_eq!(marked(&asking), ["lead"]);
+        let question = nested(&[("worker", json!({"question_pending": true}))]);
+        assert_eq!(marked(&question), ["lead", "sub"]);
+        let starting = nested(&[("docs", json!({"starting": true}))]);
+        assert_eq!(marked(&starting), ["lead"]);
+        assert!(marked(&nested(&[])).is_empty(), "all idle");
+        let busy_lead = nested(&[
+            ("lead", json!({"state": "running"})),
+            ("worker", json!({"state": "running"})),
+        ]);
+        assert_eq!(
+            marked(&busy_lead),
+            ["sub"],
+            "a running manager is not team working"
+        );
+        let ended = nested(&[("worker", json!({"state": "running", "exited": true}))]);
+        assert!(
+            marked(&ended).is_empty(),
+            "an exited member works for nobody"
+        );
+    }
+
+    #[test]
+    fn a_team_loop_ends_where_it_meets_itself() {
+        let mut teams = Teams::default();
+        teams.assign("a", &keys(&["b"])).unwrap();
+        teams.assign("b", &keys(&["c"])).unwrap();
+        // `assign` refuses a loop; one in a stored file still ends.
+        teams.managers.insert(
+            "c".into(),
+            Team {
+                members: keys(&["a"]),
+                ..Team::default()
+            },
+        );
+        let none = std::collections::HashSet::new();
+        assert!(!teams.tree_works("a", &none));
+        let working = std::collections::HashSet::from(["c".to_owned()]);
+        assert!(teams.tree_works("a", &working));
+        assert!(teams.tree_works("b", &working));
+        assert!(!teams.tree_works("c", &working), "c is not beneath itself");
     }
 
     #[test]
