@@ -53,7 +53,7 @@ stay live and searchable. `?` shows the legend.
 
 ### Shared projects
 
-What another person shares with you (see [instances](instances.md)), a whole
+What another person shares with you (see [people](people.md)), a whole
 container project, is listed under its own project row, the project and the sharer
 (`groceries ⇄ Georgi`). Its agents show `nf-md-swap_horizontal` (fallback ⇄). Your own
 shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
@@ -65,6 +65,11 @@ deleting, renaming, keeping, teams, and schedules stay with the sharer; the choo
 says so and sends nothing. When the sharer's Vendetta cannot be reached, its agents
 are dimmed and refuse input. Sharing and leaving a share are in the apps and
 `vendetta share`.
+
+**U** shows [People](people.md): Everyone, each person with a status dot and what they
+have, their projects, and your container projects. Select one for its Sharing list, with
+where each item comes from, and a person's address and what fixing it takes. Nothing
+there changes anything; change sharing in the apps.
 
 In the overview, a shared conversation's prompts are labeled with who sent them.
 
@@ -117,6 +122,7 @@ not be told; the footer says why.
 | n / N | New agent, or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
+| U | People, read-only |
 | w, Alt+w | [Overview](overview.md#overview) |
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |

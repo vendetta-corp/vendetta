@@ -480,6 +480,9 @@ pub(super) fn event(
         Some(Action::Schedule) => app.open_schedules(hosts.socket()),
         Some(Action::Tasks) => app.open_tasks(hosts.socket(), false),
         Some(Action::Calendar) => app.open_tasks(hosts.socket(), true),
+        Some(Action::People) => {
+            app.people_screen = Some(crate::people_ui::Screen::new(hosts.socket()))
+        }
         Some(Action::Close) if app.focus == Focus::History || app.selected_entry().is_some() => {
             if let Some(entry) = app.selected_entry().cloned() {
                 if !entry.exited {
@@ -785,6 +788,7 @@ impl App {
         self.team_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
+        self.people_screen = None;
         self.overview = None;
         self.launched_target = None;
         self.query.clear();

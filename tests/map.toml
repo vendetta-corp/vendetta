@@ -653,7 +653,7 @@ needs = "Docker or Podman"
 
 [[test]]
 run = "python3 tests/tmux_sharing.py"
-paths = ["src/people/peers/**", "src/people/remote.rs"]
+paths = ["src/people/peers/**", "src/people/remote.rs", "src/people/sharing/overview.rs", "apps/tui/src/people_ui.rs", "tests/tmux_sharing.py"]
 before = ["itest"]
 
 [[test]]
