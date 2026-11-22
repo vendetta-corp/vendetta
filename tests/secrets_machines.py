@@ -187,12 +187,12 @@ listen = "{relay_socket}"
             print('PASS a vault agents do not see is not found from a machine, and makes no card')
 
             # The store gives this container project one item of Personal: its agent sees that alone.
-            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/i-bank', 'on': True})
+            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': True})
             given = read(ran('vendetta secret search bank', f'{clone}/.given.out'), 'search for the given item')
             assert 'test://Personal/Bank' in given, given
             others = read(ran('vendetta secret search telegram', f'{clone}/.others.out'), 'search for its neighbour')
             assert 'Telegram' not in others, others
-            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/i-bank', 'on': False})
+            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': False})
             gone = read(ran('vendetta secret search bank', f'{clone}/.gone.out'), 'search after unsharing')
             assert 'Bank' not in gone, gone
             print('PASS an item the store gives the container project shows to its agent alone, and goes with it')
