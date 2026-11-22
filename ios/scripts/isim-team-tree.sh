@@ -18,10 +18,10 @@ says() { grep -q "text=.*$2" "$out/$1.txt"; }
 overview=vendetta://page/dashboard/overview
 store=agent:conv-t-store
 checkout=team:conv-t-store:conv-t-checkout
-run all "wait 8; openurl $overview; wait 5; tapid lane-tab-working; wait 3; dump views $out/all.txt; shot $out/all.png; quit"
-run top "wait 8; openurl $overview; wait 5; tapid filter-level-top; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; quit"
+run all "wait 8; openurl $overview; wait 12; tapid lane-tab-working; wait 3; dump views $out/all.txt; shot $out/all.png; quit"
+run top "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tapid lane-tab-working; wait 3; dump views $out/top.txt; shot $out/top.png; quit"
 # Narrowed to shop in the Filter sheet, Storefront lead's tree opened two levels.
-run tree "wait 8; openurl $overview; wait 5; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
+run tree "wait 8; openurl $overview; wait 12; tapid filter-level-top; wait 3; tapid ui-filter; wait 3; tapid filter-shop; wait 2; taptext Done; wait 3; tapid lane-tab-working; wait 3; tapid tree-$store; wait 3; tapid tree-$checkout; wait 3; dump views $out/tree.txt; shot $out/tree.png; quit"
 run list "wait 8; dump views $out/list.txt; shot $out/list.png; quit"
 cases_done
 
@@ -33,7 +33,7 @@ check not has all tree-$store
 check has top card-conv-t-store
 check not has top card-conv-t-checkout
 check has top tree-$store
-check says top "3 members"
+check says top "4 members"
 check says top "2 working"
 check says top "Team working"
 # Opened two levels: Checkout lead's card, then its two.
@@ -41,6 +41,8 @@ check has tree card-conv-t-checkout
 check has tree tree-$checkout
 check has tree card-conv-t-payments
 check has tree card-conv-t-tax
+# Holiday banner, unknown, has its Ready card and so its place in the tree.
+check has tree card-conv-t-banner
 # The chat list: Release lead and Storefront lead are idle while their teams work.
 check says list "Team working"
 
