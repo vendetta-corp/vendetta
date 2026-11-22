@@ -363,7 +363,8 @@ through `send_message`'s guards, recorded with `origin {kind: "worker", name: "C
 feed"}`, never sent to the Master about itself. It covers every live agent with no
 manager, every manager's own turns, and every agent's approvals; a member's other
 events reach its managers as before, and the relay runs for managers as it does
-without command mode. A question, approval, or error goes after a 2 s window, a
+without command mode. A manager's quiet turn and an agent the owner muted with no manager
+are left out, as they are from the owner's alerts. A question, approval, or error goes after a 2 s window, a
 finished turn or exit after 60 s, and one prompt carries every event due. Agent titles
 and text are quoted as untrusted data, as the relay quotes them:
 
