@@ -77,7 +77,7 @@ struct TopicListView: View {
                         if model.simple {
                             simpleRows
                         } else {
-                            HomeTabs(tab: $tab, layout: $layout)
+                            HomeTabs(tab: $tab, layout: $layout, command: model.state.transcription ? { model.enterCommand() } : nil)
                             rows
                         }
                     }
@@ -784,17 +784,6 @@ struct TopicListChrome: ViewModifier {
     @ToolbarContentBuilder
     private func advancedItems(_ listing: Listing) -> some ToolbarContent {
         if listing.transcription {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                Haptics.select()
-                // An open line to Master, over the app: where you are stays under it.
-                model.enterCommand()
-            } label: {
-                Image(systemName: "headphones")
-            }
-            .accessibilityLabel("Command Mode")
-            .accessibilityIdentifier("command-enter")
-        }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 Haptics.select()
