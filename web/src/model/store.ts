@@ -369,6 +369,8 @@ export class AppStore {
   voiceMode?: VoiceMode;
   /** Command mode: an open line to the Master on this device, since when, and the agent open beside it by chat and conversation hash. */
   command?: { since: number; lookingAt?: { topic: string; hash?: string } };
+  /** Where the owner was when command mode began: where ending it returns. */
+  commandFrom?: Route;
   /** Command mode's cards, words, read-backs, and tick, while it is on. */
   commandLine?: CommandLine;
   readonly speaker = new Speaker();
@@ -552,7 +554,10 @@ export class AppStore {
     });
     window.addEventListener("hashchange", () => {
       if (this.voiceLink() || this.conversationLink()) return;
+      const before = this.route;
       this.route = parseRoute(location.hash);
+      // Ending the line goes back to where the owner was.
+      if (this.route.kind === "command" && before.kind !== "command") this.commandFrom = before;
       if (this.route.kind === "command") this.enterCommand();
       else if (this.command) this.leaveCommand();
       // A reference's reply is shown only by the chat it opened.
@@ -2191,8 +2196,8 @@ export class AppStore {
     this.changed();
   }
 
-  /** Ends the line, and goes from the Command screen to the Master's chat. */
-  leaveCommand() {
+  /** Ends the line, and goes from the Command screen back to where the owner was, or to `to`. */
+  leaveCommand(to?: Route) {
     if (!this.command) return;
     this.command = undefined;
     this.commandLine?.close();
@@ -2201,8 +2206,9 @@ export class AppStore {
     this.voiceMode?.end();
     this.voiceMode = undefined;
     if (this.route.kind === "command") {
-      const master = this.masterTopic;
-      this.show(master ? { kind: "topic", topic: master } : { kind: "home" });
+      const back = to ?? this.commandFrom ?? { kind: "home" };
+      this.commandFrom = undefined;
+      this.show(back.kind === "topic" && back.topic && !this.state.topics[back.topic] ? { kind: "home" } : back, true);
     }
     this.changed();
   }

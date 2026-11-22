@@ -54,13 +54,15 @@ export function commandFeed() {
     `- "Release notes" (claude, vendetta, ${keyOf("t3")}) [chat](${referenceLink("t3")}) waits on a permission dialog only the owner can answer.`,
     "  > Bash: git push origin main",
   ].join("\n");
-  // The last line names a conversation this client has no chat for: it stays a link.
+  // The last lines name conversations this client has no chat for: bare, and with link text.
   const text = [
     "Release notes wants to push to main and waits on you.",
     "",
     `[Release notes](${referenceLink("t3")})`,
     "",
     "vendetta://conversation/00000000000000000000000000000000",
+    "",
+    "[Old deploy](vendetta://conversation/11111111111111111111111111111111)",
   ].join("\n");
   masterReply(text, prompt);
   return topics.t3 ? "ok" : "no t3";
