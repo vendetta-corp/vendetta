@@ -140,8 +140,8 @@ reply reaches its managers instead of you.
 
 In the web client's command screen you talk with the Master aloud. While any device is
 in command mode, the worker sends the Master the **command feed**: your agents'
-questions, approvals, errors, finished turns, and exits, for agents with no manager,
-managers' own turns, and every agent's approvals (format and timing:
+questions, approvals, errors, finished turns, and exits, for agents that would alert
+you, managers' own turns, and every agent's approvals (format and timing:
 [protocol](protocol.md#command-mode)). The Master tells you what needs you; the other
 alerts of that device stay silent. Your words reach it with a marker line saying you
 hear the reply aloud and which agent you have open, so "tell it…" means that one
