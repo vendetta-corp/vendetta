@@ -4,7 +4,7 @@
 // a phone, one at a time.
 import { ChevronRight, Container, Copy, Download, FolderGit2, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type Item, type Overview, type Person, type PickerKind, ofKind, personTarget, plural, projectTarget } from "../kit/people";
+import { type Item, type Overview, type Person, type PickerKind, ofKind, personTarget, plural, projectTarget, shownAddress } from "../kit/people";
 import { type Job, type RemovalPlan, jobSteps, peopleJobs } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, SectionLabel, SkeletonRows, Spinner, Switch, cx } from "./common";
@@ -291,7 +291,7 @@ function PersonScreen({ overview, person }: { overview: Overview; person: Person
       {admin && !settingUp && person.address.url && (
         <div className="person-address">
           <span className="mono person-address__url" title={person.address.url}>
-            {person.address.url}
+            {shownAddress(person.address.url)}
           </span>
           <Button size="sm" variant="ghost" icon={<Copy size={14} />} onClick={() => copyText(person.address.url, "Address")}>
             Copy

@@ -59,7 +59,9 @@ for (const phone of [false, true]) {
       await open(page, "#/people/ana");
       const ana = page.getByRole("article", { name: "Ana" });
       await expect(ana.locator(".person-head__status")).toHaveText("Online · GitHub ana-k");
-      await expect(ana.locator(".person-address__url")).toHaveText("https://vendetta-ana.example.ts.net/");
+      await expect(ana.locator(".person-address__url")).toHaveText("vendetta-ana.example.ts.net");
+      await ana.getByRole("button", { name: "Copy", exact: true }).click();
+      if (page.context().browser()?.browserType().name() === "chromium") expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("https://vendetta-ana.example.ts.net/");
       // No port address and no tailnet notes on a live person.
       await expect(ana.getByText(/:8745|tailnet|policy/i)).toHaveCount(0);
       await expect(ana.getByRole("button", { name: "Update" })).toHaveCount(0);
@@ -96,7 +98,7 @@ for (const phone of [false, true]) {
       await page.getByRole("button", { name: "Connect a device" }).click();
       const card = sheet(page);
       await expect(card.getByLabel("Code", { exact: true })).toHaveText("K7Q-2MX");
-      await expect(card.getByText("https://vendetta-ana.example.ts.net/")).toBeVisible();
+      await expect(card.getByText("vendetta-ana.example.ts.net", { exact: true })).toBeVisible();
       await expect(card.getByRole("img", { name: "Pairing QR code" })).toBeVisible();
       await card.getByRole("button", { name: "Copy invite" }).click();
       await expect(page.getByText("Invite copied")).toBeVisible();
@@ -161,7 +163,7 @@ for (const phone of [false, true]) {
       await expect(sheet(page).locator(".add-progress__bar")).toBeVisible();
       await expect(sheet(page).getByRole("heading", { name: "Eve Lin is ready" })).toBeVisible({ timeout: 30_000 });
       await expect(sheet(page).getByLabel("Code", { exact: true })).toBeVisible();
-      await expect(sheet(page).getByText("https://vendetta-eve-lin.example.ts.net/")).toBeVisible();
+      await expect(sheet(page).getByText("vendetta-eve-lin.example.ts.net", { exact: true })).toBeVisible();
       await expect(page.locator(".toast--error")).toHaveCount(0);
       await shot(page, "added");
       await sheet(page).getByRole("button", { name: "Done" }).click();
