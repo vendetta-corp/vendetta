@@ -327,7 +327,7 @@ fn overview(control: &mut Control) -> Result<Value> {
         Some(peers) => peers.directory(),
         None => crate::people::peers::identity::directory(&state, None)?,
     };
-    let shares = control.call("shares", json!({})).unwrap_or_default();
+    let shares = crate::people::peers::route::list_shares().unwrap_or_default();
     let given: Vec<Value> = shares["given"].as_array().cloned().unwrap_or_default();
     let received: Vec<Value> = shares["received"].as_array().cloned().unwrap_or_default();
     let jobs = control.call_local("jobs", json!({}))?["jobs"].take();
@@ -520,7 +520,7 @@ fn person_view(control: &mut Control) -> Result<Value> {
     let peers =
         crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
     let directory = peers.directory();
-    let shares = control.call("shares", json!({})).unwrap_or_default();
+    let shares = crate::people::peers::route::list_shares().unwrap_or_default();
     let given: Vec<Value> = shares["given"].as_array().cloned().unwrap_or_default();
     let received: Vec<Value> = shares["received"].as_array().cloned().unwrap_or_default();
     let (projects, states) = my_projects(control, &given);
