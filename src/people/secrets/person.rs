@@ -1,14 +1,16 @@
 //! A person's side: for a scheme none of their own plugins serves, the
-//! admin's provider over their link stands in as theirs, showing only the
-//! vaults the admin shares with them. Their own worker keeps everything
+//! admin's provider over their link stands in as theirs, showing only what
+//! the sharing store gives them, for the container project the asking agent
+//! runs in (`project`), else for them. Their own worker keeps everything
 //! else (policy, cards, grants, audit), so they approve their own agents;
-//! the vaults it shares their agents see without a switch. Values come back
+//! what the admin gives their agents see without a switch. Values come back
 //! only in a call's answer.
 
 use super::{Call, Context, seam};
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -30,32 +32,43 @@ const STATUS_TIME: Duration = Duration::from_secs(5);
 const LOOKUP_TIME: Duration = Duration::from_secs(40);
 const USE_TIME: Duration = Duration::from_secs(60);
 
-type Known = Option<(Instant, Option<Vec<(String, ProviderStatus)>>)>;
+type Status = Option<Vec<(String, ProviderStatus)>>;
+/// The admin's status as last read, by project (none for the person's own).
+type Known = HashMap<Option<String>, (Instant, Status)>;
+
+/// Projects whose status is kept at most.
+const MAX_KNOWN: usize = 64;
 
 fn known() -> &'static Mutex<Known> {
     static KNOWN: OnceLock<Mutex<Known>> = OnceLock::new();
     KNOWN.get_or_init(Mutex::default)
 }
 
-/// Each scheme the admin shares vaults of with this person, with the
-/// provider's status as they see it; `None` on the admin's worker, while the
-/// admin cannot be reached, or when it shares none.
-fn admin_status() -> Option<Vec<(String, ProviderStatus)>> {
-    if let Some((at, status)) = known().lock().unwrap().as_ref()
+/// Each scheme the admin gives this person (in `project`) a vault or item
+/// of, with the provider's status as they see it; `None` on the admin's
+/// worker, while the admin cannot be reached, or when it gives none.
+fn admin_status(project: Option<&str>) -> Status {
+    let key = project.map(str::to_owned);
+    if let Some((at, status)) = known().lock().unwrap().get(&key)
         && at.elapsed() < STATUS_FRESH
     {
         return status.clone();
     }
-    let status = ask_status();
-    *known().lock().unwrap() = Some((Instant::now(), status.clone()));
+    let status = ask_status(project);
+    let mut known = known().lock().unwrap();
+    if known.len() >= MAX_KNOWN {
+        known.retain(|_, (at, _)| at.elapsed() < STATUS_FRESH);
+    }
+    if known.len() < MAX_KNOWN {
+        known.insert(key, (Instant::now(), status.clone()));
+    }
     status
 }
 
-fn ask_status() -> Option<Vec<(String, ProviderStatus)>> {
+fn ask_status(project: Option<&str>) -> Status {
     let (peers, link) = crate::people::shared_services::admin_link()?;
-    let answer = link
-        .call(&peers, super::STATUS, json!({}), STATUS_TIME)
-        .ok()?;
+    let params = Call::wire(None, None, project, json!({})).ok()?;
+    let answer = link.call(&peers, super::STATUS, params, STATUS_TIME).ok()?;
     let providers = answer["providers"]
         .as_array()?
         .iter()
@@ -69,10 +82,10 @@ fn ask_status() -> Option<Vec<(String, ProviderStatus)>> {
     (!providers.is_empty()).then_some(providers)
 }
 
-/// The admin's providers this worker uses: those of schemes none of its own
-/// plugins serves.
-fn admin_providers_now() -> Vec<(String, ProviderStatus)> {
-    let Some(status) = admin_status() else {
+/// The admin's providers this worker uses (for `project`): those of schemes
+/// none of its own plugins serves.
+fn admin_providers_now(project: Option<&str>) -> Vec<(String, ProviderStatus)> {
+    let Some(status) = admin_status(project) else {
         return Vec::new();
     };
     let own = seam::local_schemes();
@@ -82,52 +95,38 @@ fn admin_providers_now() -> Vec<(String, ProviderStatus)> {
         .collect()
 }
 
-/// Whether the admin's provider serves `scheme` here (core API C).
-pub(crate) fn admin_serves(scheme: &str) -> bool {
-    admin_providers_now()
+/// Whether the admin's provider serves `scheme` here, for `project`.
+pub(crate) fn admin_serves(scheme: &str, project: Option<&str>) -> bool {
+    admin_providers_now(project)
         .iter()
         .any(|(served, _)| served == scheme)
 }
 
-/// The schemes the admin's provider serves here.
-pub(crate) fn admin_schemes() -> Vec<String> {
-    admin_providers_now()
+/// The schemes the admin's provider serves here, for `project`.
+pub(crate) fn admin_schemes(project: Option<&str>) -> Vec<String> {
+    admin_providers_now(project)
         .into_iter()
         .map(|(scheme, _)| scheme)
         .collect()
 }
 
-/// Whether a vault of the admin's provider is shared with this person, so
-/// their agents see it: as last known, never asking, since visibility is
-/// decided under the secrets store's lock. Every flow asks for the trusted
-/// providers first, which refreshes it.
-pub(crate) fn admin_vault(scheme: &str, vault: &str) -> bool {
-    let Some((_, Some(status))) = known().lock().unwrap().clone() else {
-        return false;
-    };
-    let own = seam::local_schemes();
-    status.iter().any(|(served, status)| {
-        served == scheme
-            && !own.contains(served)
-            && status.vaults.iter().any(|shared| shared.id == vault)
-    })
-}
-
 /// A provider method of `scheme` (`status`, `search`, `describe`, `reveal`,
 /// `save`, as the provider contract has them) answered by the admin's
-/// provider (core API C). `context` says who asked and how, for the admin's
-/// audit of a reveal or save.
+/// provider, for the agent in container project `project` or for the
+/// person. `context` says who asked and how, for the admin's audit of a
+/// reveal or save.
 pub(crate) fn admin_call(
     scheme: &str,
     method: &str,
     args: Value,
     context: Option<&Context>,
+    project: Option<&str>,
     stop: &AtomicBool,
 ) -> Result<Value> {
     let (link_method, time) = match method {
         STATUS => {
-            *known().lock().unwrap() = None;
-            let status = admin_providers_now()
+            known().lock().unwrap().remove(&project.map(str::to_owned));
+            let status = admin_providers_now(project)
                 .into_iter()
                 .find(|(served, _)| served == scheme)
                 .map(|(_, status)| status)
@@ -141,7 +140,7 @@ pub(crate) fn admin_call(
         other => bail!("secrets_failed: no provider method {other}"),
     };
     let context = matches!(method, REVEAL | SAVE).then_some(context).flatten();
-    let params = Call::wire(scheme, context, args)?;
+    let params = Call::wire(Some(scheme), context, project, args)?;
     over_link(scheme, link_method, params, time, stop)
 }
 
@@ -214,53 +213,23 @@ fn over_link(
     })
 }
 
-/// What the admin shares of its vaults, as the person's Connections show
-/// it: a provider node they see and cannot change; none when nothing is.
-pub(crate) fn given_node(admin: &str) -> Option<(String, Value)> {
-    let providers = admin_providers_now();
-    if providers.is_empty() {
-        return None;
-    }
-    let vaults: Vec<String> = providers
-        .iter()
-        .flat_map(|(_, status)| {
-            status.vaults.iter().map(|vault| {
-                if vault.writable {
-                    format!("{} (saves too)", vault.name)
-                } else {
-                    vault.name.clone()
-                }
-            })
-        })
-        .collect();
-    Some((
-        "secrets".into(),
-        json!({"kind": "provider", "name": "Vaults",
-            "description": format!("Vaults {admin} shares with you: {}. Your agents ask; you approve.", vaults.join(", ")),
-            "icon": {"symbol": "key"}, "origin": "admin",
-            "state": {"status": "shared", "detail": format!("From {admin}")}, "actions": []}),
-    ))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn with_no_admin_linked_nothing_is_the_admins() {
-        assert!(!admin_serves("pass"));
-        assert!(admin_schemes().is_empty());
-        assert!(!admin_vault("pass", "v-team"));
-        assert!(given_node("Admin").is_none());
+        assert!(!admin_serves("pass", None));
+        assert!(admin_schemes(Some("pinebox")).is_empty());
         let stop = AtomicBool::new(false);
-        let error = admin_call("pass", STATUS, json!({}), None, &stop)
+        let error = admin_call("pass", STATUS, json!({}), None, Some("pinebox"), &stop)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("secrets_unavailable"), "{error}");
-        let error = admin_call("pass", REVEAL, json!({}), None, &stop)
+        let error = admin_call("pass", REVEAL, json!({}), None, None, &stop)
             .unwrap_err()
             .to_string();
         assert!(error.starts_with("secrets_unavailable"), "{error}");
-        assert!(admin_call("pass", "erase", json!({}), None, &stop).is_err());
+        assert!(admin_call("pass", "erase", json!({}), None, None, &stop).is_err());
     }
 }

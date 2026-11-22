@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
-"""Vaults the admin shares with people, on owned workers and the stand-in
+"""Passwords the admin shares with people, on owned workers and the stand-in
 password manager only (tests/stand_in_secrets.py, scheme `test`).
 
 The admin (the test's login name) runs an owned worker that supervises the
-stand-in. Ana and bea are people added by the real `vendetta instance add`
-(tests/people.py); ana is added with `--secret-vaults test://Agents,test://Shared`
-and `--secret-save-vaults test://Agents`, bea with none. On the admin's link
-sockets, as each person's worker calls: ana sees only her shared vaults, with
-no account name, writable only where shared for saves; searches, describes, and
-reveals reach nothing else, by name or id; a save into a vault shared for reading
-is `secrets_read_only`; the provider is told whose call it is. Bea, sharing
-nothing, gets nothing, nor does a hello naming ana on bea's socket. Unsharing
-with `instance update --secret-vaults none` applies to ana's next call on the
-same connection; the People page's switches share a vault again and its saves,
-at once; `instance list` shows them; `instance remove` drops them. No value reaches
-a log or the admin's state. The admin's audit names ana in each entry her
-calls made. Ana's own worker lists the admin's provider with her shared vault,
-which her agents see, and searches and reveals through it; her audit and the
-admin's both have the reveal. Never the owner's real password manager.
+stand-in. Ana and bea are people added by the real `vendetta people add`
+(tests/people.py). With `sharing_set`, ana gets the Agents vault and the Team
+wiki item of Shared, and her project pinebox the Bank item of Personal; bea
+gets nothing. On the admin's link sockets, as each person's worker calls: ana
+sees only the vaults she gets some of, with no account name, writable only
+where given whole; searches, describes, and reveals reach nothing else, by name
+or id, and an item's vault none of its other items; naming pinebox adds its
+item; a save into an item's vault is `secrets_read_only`; the provider is told
+whose call it is. Bea gets nothing, nor does a hello naming ana on bea's
+socket. Unsharing applies to ana's next call on the same connection, and
+sharing again too. The admin's audit names ana in each entry her calls made.
+Ana's own worker lists the admin's provider with what she gets, which her
+agents see, and searches and reveals through it; her audit and the admin's
+both have the reveal. Removing ana removes her entries and her project's. No
+value reaches a log or the admin's state. Never the owner's real password
+manager.
 
 Usage: tests/secrets_people.py
 """
@@ -80,13 +81,20 @@ def main():
         pending = waiting.wait(lambda: admin.call('secret_policy').get('config_pending'),
                                'the stand-in waits for confirmation')
         admin.call('secret_policy_confirm', {'hash': pending['hash']})
-        people.add('ana', 'Ana', shares=('--secret-vaults', 'test://Agents,test://Shared',
-                                          '--secret-save-vaults', 'test://Agents'))
+        people.add('ana', 'Ana')
         people.add('bea', 'Bea')
-        shared = json.loads((people.state / 'secrets/people.json').read_text())
-        assert shared == {'ana': [{'vault': 'test://Agents', 'save': True}, {'vault': 'test://Shared'}]}, shared
-        assert (people.state / 'secrets/people.json').stat().st_mode & 0o777 == 0o600
-        print('PASS instance add --secret-vaults and --secret-save-vaults write ana\'s shares')
+
+        def share(to, what, on=True):
+            return admin.call('sharing_set', {'to': to, 'what': what, 'on': on})
+        share('person:ana', 'vault:test://Agents')
+        share('person:ana', 'item:test://Shared/Team wiki')
+        share('project:ana/pinebox', 'item:test://Personal/Bank')
+        entries = people.store()['entries']
+        for entry in ({'to': 'person:ana', 'what': 'vault:test://v-agents'},
+                      {'to': 'person:ana', 'what': 'item:test://v-shared/i-wiki'},
+                      {'to': 'project:ana/pinebox', 'what': 'item:test://v-personal/i-bank'}):
+            assert entry in entries, entries
+        print('PASS sharing_set keeps ana\'s vault and items, and her project\'s item, by the provider\'s ids')
 
         for name in ('ana', 'bea'):
             waiting.wait(lambda: (links / ADMIN / f'{name}.sock').exists(), f'the admin serves {name}\'s link')
@@ -99,17 +107,25 @@ def main():
         assert 'account' not in seen and seen['name'] == 'Fixture Vault' and seen['state'] == 'ready', seen
         assert seen['vaults'] == [{'id': 'v-agents', 'name': 'Agents', 'writable': True},
                                   {'id': 'v-shared', 'name': 'Shared', 'writable': False}], seen
-        print('PASS ana sees her shared vaults alone, writable only where shared for saves, no account')
+        in_pinebox = result(ana('admin_secret_status', {'project': 'pinebox'}), 'status in pinebox')
+        assert [v['id'] for v in in_pinebox['providers'][0]['status']['vaults']] == \
+            ['v-agents', 'v-personal', 'v-shared'], in_pinebox
+        assert error(ana('admin_secret_status', {'project': '../x'}), 'a bad project').startswith('secrets_denied')
+        print('PASS ana sees the vaults she gets some of, writable only where given whole, no account; '
+              'her project adds its own')
 
-        def search(query, vaults=None):
+        def search(query, vaults=None, project=None):
             args = {'scheme': 'test', 'query': query, 'limit': 50}
             if vaults is not None:
                 args['vaults'] = vaults
+            if project:
+                args['project'] = project
             return [item['title'] for item in result(ana('admin_secret_search', args), f'search {query}')['items']]
         assert search('github') == ['GitHub PAT']
         assert search('bank') == [] and search('', ['v-personal']) == []
         assert set(search('')) >= {'GitHub PAT', 'Team wiki'} and 'Bank' not in search('')
-        print('PASS her searches reach only her shared vaults')
+        assert search('', ['v-personal'], 'pinebox') == ['Bank']
+        print('PASS her searches reach only what she gets, an item\'s vault only that item; her project its own')
 
         def describe(reference):
             return ana('admin_secret_describe', {'scheme': 'test', 'reference': reference})
@@ -117,11 +133,17 @@ def main():
         assert described['item']['id'] == 'i-github' and described['field'] == 'password', described
         for other in ('test://Personal/Bank', 'test://v-personal/i-bank', 'test://Twin/Token'):
             assert error(describe(other), other).startswith('secrets_not_found'), other
+        assert result(describe('test://Shared/Team wiki'), 'describe Team wiki')['item']['id'] == 'i-wiki'
+        in_pinebox = ana('admin_secret_describe', {'scheme': 'test', 'reference': 'test://Personal/Telegram bot',
+                                                   'project': 'pinebox'})
+        assert error(in_pinebox, 'Telegram bot in pinebox').startswith('secrets_not_found'), \
+            'an item\'s vault gave another of its items'
         print('PASS a reference outside her vaults is not found, by name or id, and its vault never asked')
 
-        def reveal(vault_id, item, reason='publish v1.2'):
+        def reveal(vault_id, item, reason='publish v1.2', project=None):
             return ana('admin_secret_reveal', {
                 'scheme': 'test', 'vault': vault_id, 'item': item, 'field': 'password', 'reason': reason,
+                **({'project': project} if project else {}),
                 'context': {'actor': {'kind': 'agent', 'conversation_key': THEIR_KEY, 'title': 'Release',
                                       'project': 'shop', 'person': 'admin'},
                             'granted': {'by': 'grant', 'grant': 'g1'}, 'program': '/usr/bin/gh'}})
@@ -130,18 +152,20 @@ def main():
         assert error(reveal('v-personal', 'i-bank'), 'reveal Bank').startswith('secrets_not_found')
         told = [call['args'].get('reason') for call in fake.calls(vault, 'reveal')]
         assert told == ['Shared with ana: publish v1.2'], told
-        print('PASS she reveals in a shared vault only, and the provider is told whose call it is')
+        assert result(reveal('v-personal', 'i-bank', project='pinebox'), 'reveal Bank in pinebox')['value'] == \
+            fake.value('test://Personal/Bank'), 'not the item\'s value'
+        print('PASS she reveals only what she gets, her project\'s item only there; the provider is told whose call')
 
         def save(vault_id, title):
             return ana('admin_secret_save', {
                 'scheme': 'test', 'vault': vault_id, 'title': title, 'reason': 'minted',
                 'fields': {'password': 'vt-fixture-saved-Ns3Pq8Wd1Lk6'}})
-        assert error(save('v-shared', 'Wiki token'), 'save to Shared').startswith('secrets_read_only')
+        assert error(save('v-shared', 'Wiki token'), 'save to an item\'s vault').startswith('secrets_read_only')
         assert error(save('v-personal', 'Mine'), 'save to Personal').startswith('secrets_not_found')
         saved = result(save('v-agents', 'CI token'), 'save to Agents')
         assert saved['item']['vault']['id'] == 'v-agents' and saved['item']['title'] == 'CI token', saved
         assert [call['args']['vault'] for call in fake.calls(vault, 'save')] == ['v-agents']
-        print('PASS she saves only into a vault shared for saves')
+        print('PASS she saves only into a vault given whole')
 
         bea, bea_link = raw(links / ADMIN / 'bea.sock', 'bea')
         stack.callback(bea_link.close)
@@ -158,29 +182,14 @@ def main():
             assert said == '', f'bea\'s socket called as ana said {said[:80]!r}'
         print('PASS bea, sharing nothing, gets nothing, nor does a hello naming ana on her socket')
 
-        people.instance('update', 'ana', '--secret-vaults', 'none')
+        share('person:ana', 'vault:test://Agents', False)
         assert error(reveal('v-agents', 'i-github'), 'reveal after unsharing').startswith('secrets_not_found')
-        assert result(ana('admin_secret_status'), 'status after unsharing') == {'providers': []}
-        print('PASS unsharing applies to her next call on the same link')
-
-        page = lambda: admin.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})['nodes']
-        waiting.wait(lambda: 'vault:test:v-agents' in page(), 'the People page lists the admin\'s vaults')
-        nodes = page()
-        assert nodes['vault:test:v-agents']['value'] is False and 'save:test:v-agents' not in nodes, nodes
-        assert 'vault:test:v-personal' in nodes and 'account' not in json.dumps(nodes), nodes
-        assert admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana',
-                                      'node': 'vault:test:v-agents'}) == {}
-        assert result(reveal('v-agents', 'i-github'), 'reveal after the switch')['value'] == github
-        assert error(save('v-agents', 'Second'), 'save before saves').startswith('secrets_read_only')
-        waiting.wait(lambda: 'save:test:v-agents' in page(), 'the saves switch shows')
-        assert admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana',
-                                      'node': 'save:test:v-agents'}) == {}
-        result(save('v-agents', 'Second'), 'save after the saves switch')
-        print('PASS the People page\'s switches share a vault and its saves, at once')
-
-        listed = people.instance('list').stdout
-        assert 'vaults: test://Agents (saves too)' in listed, listed
-        print('PASS instance list shows ana\'s vaults')
+        assert error(save('v-agents', 'Second'), 'save after unsharing').startswith('secrets_not_found')
+        status = result(ana('admin_secret_status'), 'status after unsharing')
+        assert [v['id'] for v in status['providers'][0]['status']['vaults']] == ['v-shared'], status
+        share('person:ana', 'vault:test://Agents')
+        assert result(reveal('v-agents', 'i-github'), 'reveal after sharing again')['value'] == github
+        print('PASS unsharing and sharing again apply to her next call on the same link')
 
         def audit(control, limit=50):
             return result(control.receive(control.send('secret_audit', {'limit': limit}), 30),
@@ -203,15 +212,15 @@ def main():
                     if p.get('plugin') == 'admin']
         listed = waiting.wait(ana_status, 'ana\'s worker lists the admin\'s provider')
         assert [p['scheme'] for p in listed] == ['test'], listed
-        assert [v['id'] for v in listed[0]['status']['vaults']] == ['v-agents'], listed
-        assert listed[0]['agent_vaults'] == ['v-agents'] and 'account' not in listed[0]['status'], listed
-        print('PASS ana\'s worker lists the admin\'s provider with her shared vault, seen by her agents')
+        assert [v['id'] for v in listed[0]['status']['vaults']] == ['v-agents', 'v-shared'], listed
+        assert listed[0]['agent_vaults'] == ['v-agents', 'v-shared'] and 'account' not in listed[0]['status'], listed
+        print('PASS ana\'s worker lists the admin\'s provider with what she gets, seen by her agents')
 
         def ana_search(query):
             frame = ana_worker.receive(ana_worker.send('secret_search', {'query': query}), 60)
             return {found['item']['title'] for found in result(frame, f'ana\'s search for {query}')['items']}
         assert ana_search('GitHub') == {'GitHub PAT'}
-        assert ana_search('Bank') == set() and ana_search('wiki') == set()
+        assert ana_search('Bank') == set() and ana_search('wiki') == {'Team wiki'}
         before = len(fake.calls(vault, 'reveal'))
         frame = ana_worker.receive(ana_worker.send('secret_reveal', {
             'references': ['test://Agents/GitHub PAT'], 'reason': 'from her worker'}), 90)
@@ -230,8 +239,9 @@ def main():
         print('PASS ana\'s worker searches and reveals with the admin\'s provider; both audits have it')
 
         people.remove('ana')
-        assert 'ana' not in json.loads((people.state / 'secrets/people.json').read_text())
-        print('PASS removing ana drops her shares')
+        left = [e for e in people.store()['entries'] if e['to'] in ('person:ana',) or e['to'].startswith('project:ana/')]
+        assert not left, left
+        print('PASS removing ana removes her entries and her project\'s')
 
         found = fake.leaks([admin_log, people.state, people.base / 'units'],
                            {**fake.values(), 'saved': 'vt-fixture-saved-Ns3Pq8Wd1Lk6'})

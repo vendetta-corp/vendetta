@@ -13,6 +13,8 @@ worker's Claude proxy. The agent inside runs `vendetta secret` there:
   the session and the value reaches only the command inside (a digest of it is
   checked, never the value printed); a second `exec` needs no card;
 - a vault agents do not see is not found;
+- an item the sharing store gives the container project shows to its agent,
+  and no other item of its vault; unsharing takes it away;
 - the host's audit has the reveal with the machine and the program; the grant
   is under the wrapped key; the value is in no file inside the machine and in
   no host log or state.
@@ -183,6 +185,17 @@ listen = "{relay_socket}"
             assert 'not_found' in denied or 'not found' in denied.lower(), denied
             assert card() is None, 'a hidden vault made a card'
             print('PASS a vault agents do not see is not found from a machine, and makes no card')
+
+            # The store gives this container project one item of Personal: its agent sees that alone.
+            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': True})
+            given = read(ran('vendetta secret search bank', f'{clone}/.given.out'), 'search for the given item')
+            assert 'test://Personal/Bank' in given, given
+            others = read(ran('vendetta secret search telegram', f'{clone}/.others.out'), 'search for its neighbour')
+            assert 'Telegram' not in others, others
+            client.call('sharing_set', {'to': f'project:{name}', 'what': 'item:test://Personal/Bank', 'on': False})
+            gone = read(ran('vendetta secret search bank', f'{clone}/.gone.out'), 'search after unsharing')
+            assert 'Bank' not in gone, gone
+            print('PASS an item the store gives the container project shows to its agent alone, and goes with it')
 
             entries = client.call('secret_audit', {'limit': 50})['entries']
             assert any(e['action'] == 'reveal' and e['outcome'] == 'ok' and e['actor'].get('machine') == name

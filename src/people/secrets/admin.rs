@@ -1,11 +1,13 @@
 //! The admin's side: a person's calls on the admin's providers, over their
-//! link, as the socket it came on names them. Only the vaults shared with
-//! them (`shares`), saves only where shared for saves and the provider's
-//! session writes; the admin's account name stays here. Each reveal and save
+//! link, as the socket it came on names them. Only what the sharing store
+//! gives them, for the project the asking agent runs in when it names one
+//! (`Given`): whole vaults and single items; saves only into a vault given
+//! whole that the provider's session writes. The admin's account name stays
+//! here. Each reveal and save
 //! goes in the admin's audit with the person's name. Nothing here asks the
 //! admin: the person approved on their side.
 
-use super::{Call, Context, clean, seam, shares};
+use super::{Call, Context, Given, clean, seam};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -38,19 +40,27 @@ pub(crate) fn serve(
         return None;
     }
     Some((|| {
-        let shared = shared_with(person)?;
+        ensure!(
+            !person.admin,
+            "secrets_unavailable: the admin uses their own vaults"
+        );
         let _slot = CALLS
             .take("secrets", method, &person.name, EACH, ALL)
             .context(
                 "secrets_failed: too many of your calls on the admin's vaults are under way",
             )?;
         if method == super::STATUS {
-            return status(&shared, stop);
+            let Value::Object(mut map) = params else {
+                anyhow::bail!("A call's arguments are an object");
+            };
+            let project = Call::project(&mut map)?;
+            return status(&given(&person.name, project.as_deref()), stop);
         }
         let call = Call::parse(params)?;
+        let given = given(&person.name, call.project.as_deref());
         let answer = Answer {
             person: &person.name,
-            shared: &shared,
+            given: &given,
             stop,
         };
         match method {
@@ -62,24 +72,17 @@ pub(crate) fn serve(
     })())
 }
 
-/// What the admin shares with someone it added and who is ready, as the
-/// socket their link came on names them.
-fn shared_with(person: &crate::people::peers::identity::Person) -> Result<Vec<shares::Shared>> {
-    ensure!(
-        !person.admin,
-        "secrets_unavailable: the admin uses their own vaults"
-    );
-    let state = vendetta_protocol::state_directory();
-    let registry = crate::people::instances::registry::Store::peek(&state)?;
-    ensure!(
-        registry.instances.iter().any(|instance| {
-            instance.name == person.name
-                && instance.state == crate::people::instances::registry::State::Ready
-        }),
-        "secrets_unavailable: the admin shares no vaults with {}",
-        person.name
-    );
-    Ok(shares::of(&state, &person.name))
+/// What the store gives `person`, in their container project `project`
+/// when the asking agent runs in one.
+fn given(person: &str, project: Option<&str>) -> Given {
+    use crate::people::sharing::To;
+    Given::of(&match project {
+        Some(name) => To::Project {
+            owner: Some(person.to_owned()),
+            name: name.to_owned(),
+        },
+        None => To::Person(person.to_owned()),
+    })
 }
 
 fn vaults_known() -> &'static Mutex<HashMap<String, (Instant, ProviderStatus)>> {
@@ -106,16 +109,16 @@ fn provider_status(scheme: &str, fresh: bool, stop: &AtomicBool) -> Result<Provi
     Ok(status)
 }
 
-/// The provider's status as a person sees it: their shared vaults alone,
-/// writable only where shared for saves, and no account name.
-fn as_shared(shared: &[shares::Shared], scheme: &str, status: ProviderStatus) -> ProviderStatus {
+/// The provider's status as a person sees it: the vaults they get some of
+/// alone, writable only where given whole, and no account name.
+fn as_shared(given: &Given, scheme: &str, status: ProviderStatus) -> ProviderStatus {
     let vaults = status
         .vaults
         .into_iter()
         .filter_map(|vault| {
-            let save = shares::access(shared, scheme, &vault)?;
+            let whole = given.vault(scheme, &vault.id)?;
             Some(Vault {
-                writable: vault.writable && save,
+                writable: vault.writable && whole,
                 ..vault
             })
         })
@@ -129,16 +132,15 @@ fn as_shared(shared: &[shares::Shared], scheme: &str, status: ProviderStatus) ->
 }
 
 /// `admin_secret_status {}`: `{providers: [{scheme, status}]}`, each scheme
-/// the person has a vault of shared.
-fn status(shared: &[shares::Shared], stop: &AtomicBool) -> Result<Value> {
-    let mut schemes: Vec<&str> = shared.iter().map(|s| s.vault.scheme.as_str()).collect();
-    schemes.sort_unstable();
-    schemes.dedup();
-    let providers: Vec<Value> = schemes
-        .into_iter()
+/// the person gets a vault or item of.
+fn status(given: &Given, stop: &AtomicBool) -> Result<Value> {
+    let providers: Vec<Value> = given
+        .schemes()
+        .iter()
         .map(|scheme| {
+            let scheme = scheme.as_str();
             let status = match provider_status(scheme, false, stop) {
-                Ok(status) => as_shared(shared, scheme, status),
+                Ok(status) => as_shared(given, scheme, status),
                 Err(_) => ProviderStatus {
                     name: scheme.to_owned(),
                     state: vendetta_protocol::secrets::ProviderState::Error,
@@ -154,7 +156,7 @@ fn status(shared: &[shares::Shared], stop: &AtomicBool) -> Result<Value> {
 
 struct Answer<'a> {
     person: &'a str,
-    shared: &'a [shares::Shared],
+    given: &'a Given,
     stop: &'a AtomicBool,
 }
 
@@ -168,7 +170,7 @@ impl Answer<'_> {
         if named.is_some_and(|named| !status.vaults.iter().any(|vault| known(vault, named))) {
             status = provider_status(scheme, true, self.stop)?;
         }
-        Ok(as_shared(self.shared, scheme, status).vaults)
+        Ok(as_shared(self.given, scheme, status).vaults)
     }
 
     fn not_found() -> anyhow::Error {
@@ -197,13 +199,15 @@ impl Answer<'_> {
             serde_json::to_value(asked)?,
             self.stop,
         )?)?;
-        found.items.retain(|item| ids.contains(&item.vault.id));
+        found.items.retain(|item| {
+            ids.contains(&item.vault.id) && self.given.item(&call.scheme, &item.vault.id, &item.id)
+        });
         Ok(serde_json::to_value(found)?)
     }
 
-    /// The item a reference names, only in a vault shared with them: the
-    /// reference's vault is matched among those first, so another vault of
-    /// the admin's is never asked about, and the answer is checked again.
+    /// The item a reference names, only one they get: the reference's vault
+    /// is matched among theirs first, so another vault of the admin's is
+    /// never asked about, and the answer is checked again.
     fn described(&self, scheme: &str, reference: &SecretRef) -> Result<Described> {
         if reference.scheme() != scheme {
             return Err(Self::not_found());
@@ -225,7 +229,9 @@ impl Answer<'_> {
             serde_json::to_value(DescribeArgs { reference: by_id })?,
             self.stop,
         )?)?;
-        if described.item.vault.id != vault.id {
+        if described.item.vault.id != vault.id
+            || !self.given.item(scheme, &vault.id, &described.item.id)
+        {
             return Err(Self::not_found());
         }
         Ok(described)
@@ -289,7 +295,7 @@ impl Answer<'_> {
             .ok_or_else(Self::not_found)?;
         ensure!(
             vault.writable,
-            "{}: the admin shares {} with you for reading only",
+            "{}: the admin shares {} with you for reading only, or only some of its items",
             ErrorCode::ReadOnly.as_str(),
             vault.name
         );
@@ -404,154 +410,25 @@ fn actor(person: &str, actor: Option<Actor>) -> Actor {
     }
 }
 
-// The People page's vault switches.
-
-/// The admin's vaults as the People page lists them: each of its own
-/// providers' as last known. A stale one is asked again in the background,
-/// so building the page never waits on a provider.
-fn page_vaults() -> Vec<(String, ProviderStatus)> {
-    static ASKING: LazyLock<Mutex<std::collections::HashSet<String>>> =
-        LazyLock::new(Default::default);
-    let mut known = Vec::new();
-    for scheme in seam::local_schemes() {
-        let entry = vaults_known().lock().unwrap().get(&scheme).cloned();
-        let stale = entry
-            .as_ref()
-            .is_none_or(|(at, _)| at.elapsed() >= VAULTS_FRESH);
-        if stale && ASKING.lock().unwrap().insert(scheme.clone()) {
-            let asked = scheme.clone();
-            let _ = std::thread::Builder::new()
-                .name("vaults".into())
-                .spawn(move || {
-                    let _ = provider_status(&asked, true, &AtomicBool::new(false));
-                    ASKING.lock().unwrap().remove(&asked);
-                });
-        }
-        if let Some((_, status)) = entry {
-            known.push((scheme, status));
-        }
-    }
-    known
-}
-
-/// One person's vault switches for their People page, by node id: a caption,
-/// a switch per vault of the admin's, and for a shared one the provider's
-/// session writes, a switch for saves into it; a share naming no vault known
-/// now is listed so it can be turned off.
-pub(crate) fn person_rows(person: &str) -> Vec<(String, Value)> {
-    rows(
-        &shares::of(&vendetta_protocol::state_directory(), person),
-        &page_vaults(),
-    )
-}
-
-fn rows(shared: &[shares::Shared], vaults: &[(String, ProviderStatus)]) -> Vec<(String, Value)> {
-    if vaults.is_empty() && shared.is_empty() {
-        return Vec::new();
-    }
-    let mut rows = vec![(
-        "vaults".to_owned(),
-        json!({"kind": "text", "text": "Vaults their agents may use, they approving", "style": "caption"}),
-    )];
-    let mut covered = vec![false; shared.len()];
-    for (scheme, status) in vaults {
-        for vault in &status.vaults {
-            let named: Vec<usize> = (0..shared.len())
-                .filter(|&i| shares::names(&shared[i].vault, scheme, vault))
-                .collect();
-            for &i in &named {
-                covered[i] = true;
-            }
-            // A switch turns off the shares naming this vault; one for every
-            // vault is its own row.
-            let own: Vec<&shares::Shared> = named
-                .iter()
-                .map(|&i| &shared[i])
-                .filter(|share| share.vault.vault.is_some())
-                .collect();
-            let by_all = named.iter().any(|&i| shared[i].vault.vault.is_none());
-            let on = !own.is_empty();
-            let selector = own.first().map_or_else(
-                || format!("{scheme}://{}", vault.name),
-                |share| share.vault.to_string(),
-            );
-            let mut row = json!({"kind": "toggle_row", "title": vault.name,
-                "detail": status.name, "value": on || by_all,
-                "on": {"action": "share_vault", "args": {"vault": selector, "on": !on}}});
-            if by_all && !on {
-                row["locked"] = json!(true);
-                row["status"] = json!("Shared with all your vaults");
-                row["tone"] = json!("muted");
-            }
-            rows.push((format!("vault:{scheme}:{}", vault.id), row));
-            let save = own.iter().any(|share| share.save);
-            if on && vault.writable {
-                rows.push((
-                    format!("save:{scheme}:{}", vault.id),
-                    json!({"kind": "toggle_row", "title": format!("Saves into {}", vault.name),
-                        "detail": "Their agents may save new items there, they approving",
-                        "value": save,
-                        "on": {"action": "share_vault",
-                            "args": {"vault": selector, "on": true, "save": !save}}}),
-                ));
-            }
-        }
-    }
-    // Every vault of a provider, and shares naming no vault known now: a
-    // switch to turn each off.
-    for (share, covered) in shared.iter().zip(covered) {
-        let selector = share.vault.to_string();
-        let mut row = json!({"kind": "toggle_row", "title": selector, "value": true,
-            "on": {"action": "share_vault", "args": {"vault": selector, "on": false}}});
-        if share.vault.vault.is_none() {
-            row["title"] = json!(format!("Every {} vault", share.vault.scheme));
-        } else if covered {
-            continue;
-        } else {
-            row["status"] = json!("No such vault now");
-            row["tone"] = json!("muted");
-        }
-        rows.push((format!("share:{selector}"), row));
-    }
-    rows
-}
-
-/// A People page's vault switch, at once: `{vault, on, save?}` shares the
-/// vault (for saves too with `save`) or stops sharing it.
-pub(crate) fn switch(person: &str, args: &Value) -> Result<()> {
-    let vault = vendetta_protocol::secrets::VaultSelector::parse(
-        args["vault"].as_str().context("Which vault")?,
-    )?;
-    let on = args["on"].as_bool().context("on is true or false")?;
-    let save = args["save"].as_bool().unwrap_or(false);
-    let state = vendetta_protocol::state_directory();
-    let registry = crate::people::instances::registry::Store::peek(&state)?;
-    ensure!(
-        registry.get(person).is_some(),
-        "{person} is not a person Vendetta added"
-    );
-    shares::change(&state, person, |shared| {
-        shares::switch(shared, &vault, on, save);
-        Ok(())
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vendetta_protocol::secrets::{AgentRef, GrantedBy, ProviderState, VaultSelector};
+    use crate::people::sharing::What;
+    use vendetta_protocol::secrets::{AgentRef, GrantedBy, ProviderState};
 
-    fn shared() -> Vec<shares::Shared> {
-        vec![
-            shares::Shared {
-                vault: VaultSelector::parse("pass://Team").unwrap(),
-                save: false,
+    /// Team given whole, and one item of Drop.
+    fn shared() -> Given {
+        Given::from([
+            What::Vault {
+                scheme: "pass".into(),
+                vault: "v-team".into(),
             },
-            shares::Shared {
-                vault: VaultSelector::parse("pass://Drop").unwrap(),
-                save: true,
+            What::Item {
+                scheme: "pass".into(),
+                vault: "v-drop".into(),
+                item: "i-ci".into(),
             },
-        ]
+        ])
     }
 
     fn vault(id: &str, name: &str, writable: bool) -> Vault {
@@ -563,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn a_person_sees_their_vaults_alone_writable_only_where_shared_for_saves() {
+    fn a_person_sees_the_vaults_they_get_some_of_writable_only_where_given_whole() {
         let status = ProviderStatus {
             name: "Proton Pass".into(),
             state: ProviderState::Ready,
@@ -582,14 +459,14 @@ mod tests {
         assert_eq!(
             seen.vaults,
             [
-                vault("v-team", "Team", false),
-                vault("v-drop", "Drop", true)
+                vault("v-team", "Team", true),
+                vault("v-drop", "Drop", false)
             ]
         );
         let mut read_only = status;
-        read_only.vaults[1].writable = false;
+        read_only.vaults[0].writable = false;
         assert!(
-            !as_shared(&shared(), "pass", read_only).vaults[1].writable,
+            !as_shared(&shared(), "pass", read_only).vaults[0].writable,
             "never more than the provider's session writes"
         );
         assert!(
@@ -666,83 +543,6 @@ mod tests {
         assert_eq!(refused.reason, None);
         let text = serde_json::to_string(&made).unwrap();
         assert!(!text.contains("admin@"), "{text}");
-    }
-
-    #[test]
-    fn the_people_page_has_a_switch_per_vault_and_one_for_saves_where_writable() {
-        let status = ProviderStatus {
-            name: "Proton Pass".into(),
-            state: ProviderState::Ready,
-            account: Some("admin@example.test".into()),
-            vaults: vec![
-                vault("v-team", "Team", true),
-                vault("v-drop", "Drop", true),
-                vault("v-ro", "Read only", false),
-            ],
-        };
-        let mut shared = shared();
-        shared.push(shares::Shared {
-            vault: VaultSelector::parse("pass://Gone").unwrap(),
-            save: false,
-        });
-        let made = rows(&shared, &[("pass".into(), status.clone())]);
-        let keys: Vec<&str> = made.iter().map(|(key, _)| key.as_str()).collect();
-        assert_eq!(
-            keys,
-            [
-                "vaults",
-                "vault:pass:v-team",
-                "save:pass:v-team",
-                "vault:pass:v-drop",
-                "save:pass:v-drop",
-                "vault:pass:v-ro",
-                "share:pass://Gone"
-            ]
-        );
-        let row = |key: &str| made.iter().find(|(k, _)| k == key).unwrap().1.clone();
-        assert_eq!(row("vault:pass:v-team")["value"], true);
-        assert_eq!(
-            row("vault:pass:v-team")["on"]["args"],
-            json!({"vault": "pass://Team", "on": false})
-        );
-        assert_eq!(row("save:pass:v-team")["value"], false);
-        assert_eq!(
-            row("save:pass:v-drop")["on"]["args"],
-            json!({"vault": "pass://Drop", "on": true, "save": false})
-        );
-        assert_eq!(row("vault:pass:v-ro")["value"], false);
-        assert_eq!(
-            row("vault:pass:v-ro")["on"]["args"],
-            json!({"vault": "pass://Read only", "on": true})
-        );
-        assert_eq!(row("share:pass://Gone")["on"]["args"]["on"], false);
-        let text = serde_json::to_string(&made).unwrap();
-        assert!(!text.contains("admin@"), "{text}");
-        // Shared with every vault: each shows on, locked, but the all row turns it off.
-        let all = [shares::Shared {
-            vault: VaultSelector::parse("pass://*").unwrap(),
-            save: false,
-        }];
-        let made = rows(&all, &[("pass".into(), status)]);
-        let team = &made
-            .iter()
-            .find(|(k, _)| k == "vault:pass:v-team")
-            .unwrap()
-            .1;
-        assert_eq!(
-            (team["value"].clone(), team["locked"].clone()),
-            (json!(true), json!(true))
-        );
-        let every = &made.iter().find(|(k, _)| k == "share:pass://*").unwrap().1;
-        assert_eq!(every["title"], "Every pass vault");
-        assert_eq!(
-            every["on"]["args"],
-            json!({"vault": "pass://*", "on": false})
-        );
-        assert!(
-            rows(&[], &[]).is_empty(),
-            "no providers and nothing shared: no rows"
-        );
     }
 
     #[test]
