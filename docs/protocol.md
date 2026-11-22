@@ -356,7 +356,7 @@ Master what the owner's agents do meanwhile (the command feed, [Master](master.m
 
 | Method | Notes |
 |---|---|
-| `set_command_mode {device, on}` | Puts device `device` (the caller's name for it) in or out of command mode: `{on, devices}`, `devices` how many are in it now. Supervised plugins only; the app plugin calls it for each device. Kept in memory: a worker restart clears it, and the plugin sends it again for the devices it holds as on once it reconnects. |
+| `set_command_mode {device, on}` | Puts device `device` (the caller's name for it) in or out of command mode: `{on, devices}`, `devices` how many are in it now. Supervised plugins only; the app plugin calls it for each device. Kept in memory while the connection that set it lasts: a worker restart clears it, and the plugin sends it again for the devices it holds as on once it reconnects. |
 
 While `devices` is above 0 the worker sends the Master the **command feed**: prompts
 through `send_message`'s guards, recorded with `origin {kind: "worker", name: "Command

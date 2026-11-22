@@ -538,6 +538,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Some(_) => Some(Relay::start(config.tmux_socket())?),
         None => None,
     };
+    // While a device is in command mode, the Master hears of the owner's agents.
+    let feed = match &control {
+        Some(_) => Some(crate::agents::command_feed::Feed::start(config.tmux_socket())?),
+        None => None,
+    };
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // Private folders `vendetta secret exec` left when killed.
@@ -616,6 +621,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             master: &current.config.master.project,
             control: control.as_ref(),
             relay: relay.as_ref(),
+            feed: feed.as_ref(),
         };
         scanner.scan(
             &directory,
@@ -1584,6 +1590,7 @@ struct Router<'a> {
     master: &'a str,
     control: Option<&'a Server>,
     relay: Option<&'a Relay<Alert>>,
+    feed: Option<&'a crate::agents::command_feed::Feed>,
 }
 
 impl Router<'_> {
@@ -1621,15 +1628,33 @@ impl Router<'_> {
             Vec::new()
         };
         let manager = (!managers.is_empty()).then_some(());
+        let master = !self.master.is_empty() && happened.project == self.master;
+        // While a device is in command mode, the Master hears of it too.
+        let feed = self
+            .feed
+            .filter(|_| crate::agents::command_feed::devices() > 0)
+            .filter(|_| {
+                let teams = crate::agents::teams::current();
+                let keys = [happened.key.as_str(), happened.process.as_str()];
+                let scope = crate::agents::command_feed::Scope {
+                    master,
+                    member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
+                    manager: keys.iter().any(|key| teams.is_manager(key)),
+                    muted,
+                };
+                crate::agents::command_feed::covered(kind, scope)
+            });
         // The owner hears of no exit, and of nothing a muted agent with no
         // manager does.
         if muted && manager.is_none() || exited && manager.is_none() {
+            if let Some(feed) = feed {
+                feed.tell(self.feed_event(&happened, kind, String::new(), String::new()));
+            }
             return true;
         }
-        let master = !self.master.is_empty() && happened.project == self.master;
         let wanted = self.control.is_some_and(Server::notifications_wanted);
         let reply = (happened.activity == Activity::Completed
-            && (self.settings.include_reply || wanted || manager.is_some()))
+            && (self.settings.include_reply || wanted || manager.is_some() || feed.is_some()))
         .then(|| last_final(happened.provider, happened.session, happened.session_file))
         .flatten();
         let (reply, anchor) =
@@ -1670,6 +1695,9 @@ impl Router<'_> {
                 })
             })
             .flatten();
+        if let Some(feed) = feed {
+            feed.tell(self.feed_event(&happened, kind, text.clone(), anchor.clone()));
+        }
         match (manager, self.relay) {
             (Some(()), Some(relay)) => {
                 // Only the owner answers an approval: it alerts them as well as the managers.
@@ -1705,6 +1733,29 @@ impl Router<'_> {
             }
         }
         true
+    }
+
+    /// The event as the command feed tells the Master of it.
+    fn feed_event(
+        &self,
+        happened: &Happened,
+        kind: relay::Kind,
+        text: String,
+        anchor: String,
+    ) -> relay::Event<()> {
+        relay::Event {
+            managers: Vec::new(),
+            member: happened.key.clone(),
+            process: happened.process.clone(),
+            title: happened.title.to_owned(),
+            provider: happened.provider.to_owned(),
+            project: happened.project.to_owned(),
+            kind,
+            text,
+            anchor,
+            at_ms: happened.updated_ms,
+            fallback: None,
+        }
     }
 
     fn alert_owner(&self, alert: Alert, awaiting: &mut Awaiting) {

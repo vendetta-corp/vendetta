@@ -1270,6 +1270,26 @@ fn serve(
                 "notification_delivered" => {
                     notification_delivered(hub, supervision.plugin(peer_pid), params)
                 }
+                // Held while this connection lasts; the plugin sets it again on its next.
+                "set_command_mode" => (|| -> Result<Value> {
+                    supervision
+                        .plugin(peer_pid)
+                        .context("set_command_mode is only available to supervised plugins")?;
+                    let args: vendetta_protocol::rpc::agents::SetCommandMode =
+                        serde_json::from_value(params)?;
+                    ensure!(
+                        !args.device.is_empty() && args.device.len() <= 128,
+                        "Name the device"
+                    );
+                    let devices =
+                        crate::agents::command_feed::set(connection, &args.device, args.on);
+                    Ok(serde_json::to_value(
+                        vendetta_protocol::rpc::agents::CommandMode {
+                            on: args.on,
+                            devices,
+                        },
+                    )?)
+                })(),
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),
@@ -1357,6 +1377,7 @@ fn serve(
         crate::plugins::tailnet::forget();
     }
     hub.shown.holders.remove(&connection);
+    crate::agents::command_feed::forget(connection);
     if crate::chooser::choosers::hide(connection) {
         hub.publish(&Event::Choosers);
     }
