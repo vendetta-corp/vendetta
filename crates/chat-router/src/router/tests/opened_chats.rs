@@ -26,6 +26,11 @@ fn an_opened_chat_holds_then_binds_its_agent_without_creating_another() {
     assert_eq!(topic.conversation_key, "conversation-a");
     assert!(topic.pending.is_none());
     assert_eq!(harness.lock().creates, 0, "no second chat");
+    // The platform named the chat before the agent had a title or state: the
+    // router renames it once bound, even when the agent's name never changes again.
+    let renamed = harness.lock().renamed.clone();
+    assert_eq!(renamed.len(), 1, "renamed once bound: {renamed:?}");
+    assert_eq!(topic.name, renamed[0]);
 
     // Bound now: later answers change nothing.
     harness.lock().opened.clear();
