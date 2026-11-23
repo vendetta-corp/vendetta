@@ -1381,6 +1381,9 @@ pub struct Router {
     pub(crate) next_topic: usize,
     next_agent: usize,
     questions: HashMap<String, Draft>,
+    /// The dialog each conversation's terminal shows that the owner answers
+    /// here as its question (the app's devices alone), by conversation key.
+    dialogs: HashMap<String, vendetta_protocol::Dialog>,
     /// The owner message this step just refused, where the transport shows
     /// why on the message itself: notices to its chat become that reason.
     refused: Option<(Destination, String)>,
@@ -1555,6 +1558,7 @@ impl Router {
             next_topic: 0,
             next_agent: 0,
             questions: HashMap::new(),
+            dialogs: HashMap::new(),
             answered: HashSet::new(),
             unannounced: HashSet::new(),
             refused: None,

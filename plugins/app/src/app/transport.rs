@@ -403,7 +403,8 @@ impl Transport for App {
         true
     }
 
-    /// The owner's own paired devices answer permission dialogs.
+    /// The owner's own paired devices answer permission dialogs, and the
+    /// dialogs a terminal shows that its bridge did not raise.
     fn approval_buttons(&self) -> bool {
         true
     }

@@ -861,7 +861,9 @@ pub trait Transport: Send {
         false
     }
     /// Whether the owner may answer a provider's permission dialog here, with
-    /// buttons bound to it: the app's devices, never a chat service.
+    /// buttons bound to it, and a dialog its terminal shows that its bridge
+    /// did not raise, as a question card: the app's devices, never a chat
+    /// service, which is told of such a dialog instead.
     fn approval_buttons(&self) -> bool {
         false
     }
