@@ -34,6 +34,13 @@ extension AppModelTests {
     func page(_ model: AppModel) throws -> UiPage { try XCTUnwrap(model.uiPages[Self.overviewKey]?.data) }
 
     /// The lane a card is in, as the page lists it.
+    /// What the mock's plugin pages and this card stood at, for a failure to say.
+    func uiState(_ card: String, _ model: AppModel) -> String {
+        "lane \(lane(of: card, model) ?? "none"), rev \(model.uiPages[Self.overviewKey]?.data.map { "\($0.rev)" } ?? "none"), "
+            + "owner \(MockSocket.uiOwner == nil ? "none" : "set"), pending \(MockSocket.uiPending), "
+            + "sent \(MockSocket.uiSent.keys.sorted()), states \(MockSocket.extraStates)"
+    }
+
     func lane(of card: String, _ model: AppModel) -> String? {
         guard let page = model.uiPages[Self.overviewKey]?.data else { return nil }
         return ["needs", "working", "ready", "ended"].first { page.nodes["lane:\($0)"]?.strings("children").contains("agent:\(card)") == true }
@@ -133,7 +140,7 @@ extension AppModelTests {
         await model.answer("conv-t-x0", options[0].button, on: message)
         XCTAssertNotNil(model.answered["conv-t-x0"])
         let moved = await wait { self.lane(of: "conv-t-x0", model) == "working" && model.answered["conv-t-x0"] == nil }
-        XCTAssertTrue(moved, "in Working once the page says so")
+        XCTAssertTrue(moved, "in Working once the page says so: \(uiState("conv-t-x0", model))")
         XCTAssertGreaterThan(try page(model).rev, rev, "by a patch")
         XCTAssertNil(model.answerErrors["conv-t-x0"])
     }
@@ -148,7 +155,7 @@ extension AppModelTests {
         }
         await model.answer("conv-t-x1", deny, on: message)
         let moved = await wait { self.lane(of: "conv-t-x1", model) == "ready" }
-        XCTAssertTrue(moved)
+        XCTAssertTrue(moved, uiState("conv-t-x1", model))
         // An approval only the terminal answers opens the chat instead.
         let deploy = try XCTUnwrap(try page(model).agents["agent:conv-t-approval"])
         XCTAssertNil(model.cardAnswer(deploy))

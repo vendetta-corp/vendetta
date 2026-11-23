@@ -73,10 +73,11 @@ struct PairingView: View {
                             .textContentType(.URL)
                             .accessibilityIdentifier("server")
                     } label: {
+                        // On the label alone: on the group it would name the field inside too.
                         Text(model.server.map { "Another server… (now \($0.host() ?? ""))" } ?? "Server")
                             .foregroundStyle(Quiet.muted)
+                            .accessibilityIdentifier("another-server")
                     }
-                    .accessibilityIdentifier("another-server")
                     Button("Pair") { pair(entered) }
                         .disabled(entered == nil || connecting)
                         .accessibilityIdentifier("pair")

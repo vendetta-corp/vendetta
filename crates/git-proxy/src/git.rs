@@ -891,10 +891,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let count = directory.path().join("count");
         let script = directory.path().join("token");
+        // BSD wc pads its count with spaces: stripped, as on Linux.
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\necho x >> {}\n[ \"$REASON\" = git ] || exit 1\necho \"t$(wc -l < {})\"\n",
+                "#!/bin/sh\necho x >> {}\n[ \"$REASON\" = git ] || exit 1\necho \"t$(wc -l < {} | tr -d ' ')\"\n",
                 count.display(),
                 count.display()
             ),

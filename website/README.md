@@ -73,7 +73,7 @@ Media files are never committed: videos, audio, and archives at any size, and an
 over 500 KiB. They live in the public R2 bucket `vendetta-media`
 (`https://pub-39b62cfd4b3c411c846b86fd9b30b2f1.r2.dev`), stored by content as
 `sha256/HASH.EXT`. `media.lock.json` names each file's path here and its hash, and
-`.gitignore` keeps the files out of git. `tests/large_files.py` fails on a tracked file
+`.gitignore` keeps the files out of git. `tests/large_files.mjs` fails on a tracked file
 over the limit.
 
 Pages still serve the videos from `vendetta.sh/media/`: the site's build downloads them

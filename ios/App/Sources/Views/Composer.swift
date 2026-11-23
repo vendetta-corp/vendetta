@@ -1381,7 +1381,10 @@ struct ComposerField: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
-            (view as? PastingTextView)?.changedFormats()
+            guard let view = view as? PastingTextView else { return }
+            // The caret moved: a style switched where it was no longer holds.
+            if view.switchedStyle != nil, view.selectedRange != view.switchedAt { view.switchedStyle = nil }
+            view.changedFormats()
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -1412,6 +1415,19 @@ struct ComposerField: UIViewRepresentable {
 /// reads and writes its styled text as Markdown.
 final class PastingTextView: UITextView {
     var pasted: ((PastedItems) -> Void)?
+    /// A style switched at the caret, for what is typed there next: UIKit types with the
+    /// style of the text before the caret, not `typingAttributes`, so this view inserts it.
+    var switchedStyle: [NSAttributedString.Key: Any]?
+    /// Where the caret was when the style was switched.
+    var switchedAt = NSRange(location: NSNotFound, length: 0)
+
+    /// What the keyboard types: in the style switched at the caret, when one was. UIKit types
+    /// with the style of the text before the caret, and its own insertText may skip the
+    /// delegate; a line break stays UIKit's, for the lists' handling.
+    override func insertText(_ text: String) {
+        if !text.contains("\n"), !typeInSwitchedStyle(selectedRange, text) { return }
+        super.insertText(text)
+    }
     /// People's names drawn as chips beside `@Photo N`, longest first.
     var chipNames: [String] = [] {
         didSet {

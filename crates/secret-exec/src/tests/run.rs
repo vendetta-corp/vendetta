@@ -97,8 +97,13 @@ fn a_file_value_is_private_and_removed_when_the_command_exits() {
     assert!(received == value, "the file held the value");
     let path = PathBuf::from(&lines[0]);
     assert_eq!(path.parent().unwrap().parent().unwrap(), root);
-    assert!(lines[1].starts_with("-rw------- ") || lines[2].starts_with("-rw------- "));
-    assert!(lines[1].starts_with("drwx------ ") || lines[2].starts_with("drwx------ "));
+    // The mode's ten characters: macOS may add `@` or `+` after them for attributes.
+    let modes: Vec<&str> = lines[1..3]
+        .iter()
+        .filter_map(|line| line.get(..10))
+        .collect();
+    assert!(modes.contains(&"-rw-------"), "{modes:?}");
+    assert!(modes.contains(&"drwx------"), "{modes:?}");
     assert_eq!(lines[3], "[secret]", "printing the file is redacted");
     assert!(!contains(&out, TOKEN));
     assert!(!path.exists() && !path.parent().unwrap().exists());

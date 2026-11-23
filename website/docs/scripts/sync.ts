@@ -88,8 +88,17 @@ function privateNames(): { hosts: string[]; owners: string[] } {
   const usable = (name: string) => name.length >= 3 && !/^(localhost|root|user|runner|vendetta)$/i.test(name);
   return {
     hosts: [hostname().split(".")[0]!, ...extra].filter(usable),
-    owners: [userInfo().username].filter(usable),
+    owners: [owner()].filter(usable),
   };
+}
+
+/** This user's name; a user with no entry (as on a CI runner) has none. */
+function owner(): string {
+  try {
+    return userInfo().username;
+  } catch {
+    return "";
+  }
 }
 
 const names = privateNames();
