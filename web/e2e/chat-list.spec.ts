@@ -200,7 +200,7 @@ test("reads a Claude agent's model, context, session, and limits from its chat m
   const dialog = page.getByRole("dialog", { name: "Web client parity" });
   await expect(dialog.getByText("Reading the agent’s records")).toBeVisible();
   const model = dialog.getByRole("region", { name: "Model" });
-  await expect(model.getByText("Opus 5.5")).toBeVisible();
+  await expect(model.locator(".usage__model-name")).toHaveText("Opus 5.5");
   await expect(model.locator(".usage__effort")).toHaveText("xhigh effort");
   await expect(model.getByText("Claude", { exact: true })).toBeVisible();
   await expect(model.getByText("thinking summarized")).toBeVisible();
@@ -229,7 +229,7 @@ test("reads a Claude agent's model, context, session, and limits from its chat m
   // Refresh asks again, keeping what it shows until the answer comes.
   await dialog.getByRole("button", { name: "Refresh" }).click();
   await expect(dialog.getByRole("button", { name: "Refresh" })).toBeDisabled();
-  await expect(model.getByText("Opus 5.5")).toBeVisible();
+  await expect(model.locator(".usage__model-name")).toHaveText("Opus 5.5");
   await expect(dialog.getByRole("button", { name: "Refresh" })).toBeEnabled();
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
