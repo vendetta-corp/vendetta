@@ -531,3 +531,82 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
     let meta = fixture.hub.lock().topic(&topic).cloned().unwrap();
     assert_eq!(fixture.hub.lock().wire_topic(&meta).deletes_ms, Some(5_000));
 }
+
+#[test]
+fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "service_call" if params["method"] == "offer" => {
+            Some(Ok(json!({"transcription":"stand-in","max_seconds":900})))
+        }
+        "service_call" if params["method"] == "transcribe" => Some(Ok(
+            json!({"text":"Ship the release","seconds":1,"cut":false}),
+        )),
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(
+            json!({"process_key":"proc-m","provider":"omp","briefed":true}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    // One second of 8 kHz WAV.
+    let samples = 8_000u32;
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    wav.extend_from_slice(&8_000u32.to_le_bytes());
+    wav.extend_from_slice(&16_000u32.to_le_bytes());
+    wav.extend_from_slice(b"\x02\0\x10\0data");
+    wav.extend_from_slice(&(samples * 2).to_le_bytes());
+    wav.resize(wav.len() + samples as usize * 2, 0);
+    let create = |socket: &mut Client, request: &str, extra: Value| {
+        let mut args = json!({"cwd":"/tmp","project":"p","provider":"omp","manager":true});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        write(
+            socket,
+            json!({"type":"agents","request":request,"action":"create","args":args}),
+        );
+        let reply = next_of(socket, "agents_result");
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["value"]["topic"].as_str().unwrap().to_owned()
+    };
+    let topic = create(
+        &mut socket,
+        "v",
+        json!({"attachments":[{"kind":"voice","mime":"audio/wav","data":STANDARD.encode(&wav)}]}),
+    );
+    wait_until("the manager's start", || {
+        start(&fixture, &topic).is_none_or(|start| start["phase"] == "failed")
+    });
+    assert_eq!(start(&fixture, &topic), None);
+    let message = first(&fixture, &topic);
+    assert_eq!(message.transcript.as_deref(), Some("Ship the release"));
+    assert_eq!(message.receipt, Some(wire::Receipt::Read));
+    let launched = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(m, p)| m == "create_agent" && p["check_only"] != true)
+        .cloned()
+        .unwrap();
+    assert_eq!(launched.1["task"], "Ship the release");
+    // Typed, a manager's request shows no first message to mark.
+    let typed = create(&mut socket, "t", json!({"task":"Tidy up"}));
+    wait_until("the typed manager's start", || {
+        start(&fixture, &typed).is_none()
+    });
+    assert!(
+        fixture
+            .hub
+            .lock()
+            .messages
+            .get(&Some(typed.clone()))
+            .is_none_or(|list| list.iter().all(|m| m.from != wire::Sender::Owner))
+    );
+}
