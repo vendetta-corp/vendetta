@@ -13,6 +13,8 @@ struct SettingsView: View {
     @AppStorage(ChatView.toolCallsKey) private var showToolCalls = true
     @AppStorage(TopicListView.projectLimitKey) private var projectLimit = 5
     @AppStorage(AlertPlayer.soundsKey) private var alertSounds = true
+    /// Unset, command mode barges in and voice mode does not; set, both follow it.
+    @AppStorage(VoiceMode.bargeInKey) private var bargeIn = true
 
     var body: some View {
         List {
@@ -56,21 +58,6 @@ struct SettingsView: View {
             .accessibilityIdentifier("settings-connections")
             .quietSettingsRow()
             note("Accounts and services you connect to Vendetta, and those the admin gives you.")
-
-            SectionLabel(title: "Sharing").quietSettingsRow(separator: false)
-            NavigationLink(value: Route.sharing) {
-                SettingsLabel("Sharing", symbol: "person.2", color: .teal)
-            }
-            .accessibilityIdentifier("settings-sharing")
-            .quietSettingsRow()
-            if model.state.admin {
-                NavigationLink(value: Route.people) {
-                    SettingsLabel("People", symbol: "person.3", color: .blue)
-                }
-                .accessibilityIdentifier("settings-people")
-                .quietSettingsRow()
-                note("People are yours to manage as this computer's admin.")
-            }
 
             // The `settings` slot after the app's own entries, by order: each a
             // row opening its page, such as the worker's Secrets.
@@ -133,6 +120,12 @@ struct SettingsView: View {
             .accessibilityIdentifier("alert-sounds")
             .quietSettingsRow()
             note("An agent's alert, such as the start of your next set, plays aloud while the app is open, even with the ring switch on silent.")
+            Toggle(isOn: $bargeIn) {
+                SettingsLabel("Talk Over Replies", symbol: "waveform", color: .green)
+            }
+            .accessibilityIdentifier("voice-barge-in")
+            .quietSettingsRow()
+            note("In command mode, speaking while a reply is read stops it and takes your turn; the iPhone's echo cancellation keeps its own voice out. On here, voice mode does it too.")
             Toggle(isOn: Binding(get: { model.liveStatusOn }, set: { model.setLiveStatus($0) })) {
                 SettingsLabel("Live Activities", symbol: "platter.filled.bottom.iphone", color: .blue)
             }

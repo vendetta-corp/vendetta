@@ -1,0 +1,195 @@
+//! The jump dialog's list as both apps rank it: agents and projects by name,
+//! fuzzily, or with nothing typed the ones last visited on this device first,
+//! as Alt+Tab orders windows (owner, 2026-11-23).
+
+/// One entry: an agent, or a project, which ranks by its newest agent.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Choice<'a> {
+    pub title: &'a str,
+    /// An agent's project; none for a project, or an agent in none.
+    pub project: Option<&'a str>,
+    /// When it was last active, in milliseconds; a project's newest agent's.
+    pub activity: i64,
+    pub exited: bool,
+    pub is_project: bool,
+    /// When this device last showed it, in milliseconds; none if never.
+    pub visited: Option<i64>,
+    /// It is the one shown now.
+    pub current: bool,
+}
+
+/// How well `query` matches `name`, higher better; `None` when it does not.
+/// Text holding the query ranks first, earlier and at a word start better;
+/// otherwise its letters in order, runs and word starts scoring more. Shorter
+/// names win ties.
+pub fn fuzzy(query: &str, name: &str) -> Option<f64> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Some(0.0);
+    }
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let length = name.len() as f64 / 100.0;
+    let boundary =
+        |at: usize| at == 0 || matches!(name[at - 1], ' ' | '\t' | '-' | '_' | '/' | '.');
+    let needle: Vec<char> = query.chars().collect();
+    if let Some(at) = (0..=name.len().saturating_sub(needle.len()))
+        .find(|&at| name.len() >= needle.len() && name[at..at + needle.len()] == needle[..])
+    {
+        let start = if boundary(at) { 500.0 } else { 0.0 };
+        return Some(1000.0 - at as f64 + start - length);
+    }
+    let (mut score, mut from, mut last) = (0.0, 0, None::<usize>);
+    for c in needle.into_iter().filter(|c| *c != ' ') {
+        let at = from + name[from..].iter().position(|n| *n == c)?;
+        score += if last.is_some_and(|last| at == last + 1) {
+            10.0
+        } else if boundary(at) {
+            8.0
+        } else {
+            1.0
+        };
+        last = Some(at);
+        from = at + 1;
+    }
+    Some(score - length)
+}
+
+/// The entries shown for `query`, best first, at most `limit`. With nothing
+/// typed: those visited on this device, last visited first, but the one shown
+/// now second, so the first is the one before it; then the rest, most recently
+/// active first, an agent before its project when they tie. With a query: by
+/// name, an agent's project counting a little less, exited agents below live
+/// ones that match as well, equal matches last visited, then most recent, first.
+pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
+    let query = query.trim();
+    let mut scored: Vec<(f64, usize)> = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, choice)| {
+            if query.is_empty() {
+                return Some((0.0, index));
+            }
+            let by_name = fuzzy(query, choice.title);
+            let by_project = choice
+                .project
+                .filter(|project| !project.is_empty())
+                .and_then(|project| fuzzy(query, &format!("{project} {}", choice.title)))
+                .map(|score| score - 200.0);
+            let score = by_name.into_iter().chain(by_project).reduce(f64::max)?;
+            Some((score - if choice.exited { 300.0 } else { 0.0 }, index))
+        })
+        .collect();
+    scored.sort_by(|(a, i), (b, j)| {
+        b.total_cmp(a)
+            .then(choices[*j].visited.cmp(&choices[*i].visited))
+            .then(choices[*j].activity.cmp(&choices[*i].activity))
+            .then(choices[*i].is_project.cmp(&choices[*j].is_project))
+            .then(i.cmp(j))
+    });
+    let mut order: Vec<usize> = scored.into_iter().map(|(_, index)| index).collect();
+    if query.is_empty() && order.len() > 1 && choices[order[0]].current {
+        order.swap(0, 1);
+    }
+    order.truncate(limit);
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn agent<'a>(title: &'a str, project: &'a str, activity: i64) -> Choice<'a> {
+        Choice {
+            title,
+            project: Some(project),
+            activity,
+            ..Choice::default()
+        }
+    }
+
+    #[test]
+    fn fuzzy_matches_as_the_web_did() {
+        assert_eq!(fuzzy("", "anything"), Some(0.0));
+        assert!(fuzzy("xyz", "web-shortcuts").is_none());
+        assert!(fuzzy("wbsc", "web-shortcuts").unwrap() > 0.0);
+        // Held text beats scattered letters; a word start beats the middle.
+        assert!(fuzzy("web", "the web app").unwrap() > fuzzy("web", "cobweb").unwrap());
+        assert!(fuzzy("web", "cobweb").unwrap() > fuzzy("wbe", "web-b-e").unwrap());
+        assert!(fuzzy("Web", "web").unwrap() > fuzzy("web", "webs").unwrap());
+    }
+
+    #[test]
+    fn nothing_typed_lists_the_newest_first_agents_before_their_projects() {
+        let choices = [
+            agent("Old", "alpha", 1),
+            agent("New", "beta", 9),
+            Choice {
+                title: "beta",
+                activity: 9,
+                is_project: true,
+                ..Choice::default()
+            },
+            Choice {
+                title: "alpha",
+                activity: 1,
+                is_project: true,
+                ..Choice::default()
+            },
+        ];
+        assert_eq!(rank(&choices, "", 60), [1, 2, 0, 3]);
+        assert_eq!(rank(&choices, "  ", 2), [1, 2]);
+    }
+
+    #[test]
+    fn nothing_typed_lists_the_last_visited_first_the_current_one_second() {
+        let visited = |title, activity, at, current| Choice {
+            title,
+            project: Some("p"),
+            activity,
+            visited: at,
+            current,
+            ..Choice::default()
+        };
+        let choices = [
+            visited("Busy, never opened here", 100, None, false),
+            visited("Opened before", 1, Some(10), false),
+            visited("Open now", 2, Some(20), true),
+            visited("Opened long ago", 3, Some(5), false),
+            Choice {
+                title: "p",
+                activity: 100,
+                is_project: true,
+                visited: Some(15),
+                ..Choice::default()
+            },
+        ];
+        // Ctrl+K Enter goes back to the one before; the never opened follow.
+        assert_eq!(rank(&choices, "", 60), [4, 2, 1, 3, 0]);
+        let mut only = choices;
+        only[4].visited = None;
+        assert_eq!(rank(&only, "", 60), [1, 2, 3, 0, 4]);
+        // Typed, an equal match goes by the last visit.
+        assert_eq!(rank(&choices, "opened", 60)[0], 1);
+    }
+
+    #[test]
+    fn a_query_ranks_names_then_projects_and_exited_below_live() {
+        let mut exited = agent("Deploy web", "infra", 9);
+        exited.exited = true;
+        let choices = [
+            agent("Fix login", "web", 5),
+            exited,
+            agent("Deploy web", "infra", 1),
+            Choice {
+                title: "web",
+                activity: 5,
+                is_project: true,
+                ..Choice::default()
+            },
+            agent("Unrelated", "other", 10),
+        ];
+        // The project named web first, then the live Deploy web, the agent
+        // only its project names, and the exited Deploy web last.
+        assert_eq!(rank(&choices, "web", 60), [3, 2, 0, 1]);
+    }
+}

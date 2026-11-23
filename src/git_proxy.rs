@@ -1,8 +1,8 @@
 //! The worker's half of the git proxy (plugins/git-proxy/AGENTS.md): which
 //! targets the `git-proxy` plugin serves the admin's git login to (each of the
 //! admin's machines, and each machine of a person who takes it), and the
-//! status it reports, read by `vendetta git-proxy status` and what people may
-//! take (`capabilities`). Never a token: the plugin alone holds the login.
+//! status it reports, read by `vendetta git-proxy status` and the sharing
+//! catalogue. Never a token: the plugin alone holds the login.
 
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -42,22 +42,22 @@ pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
 }
 
 /// A machine's git target folder on this side: the admin's under its machine
-/// folder; a person's in their folder, when they take the admin's git login.
+/// folder; a person's in their folder, always, served while the admin's
+/// resolver gives it Git.
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
-    let Some(person) = crate::people::person::current() else {
-        return Some(machine_dir(machine_directory));
-    };
-    let modes = crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
-    (modes.git == crate::people::instances::registry::Mode::Proxy)
-        .then(|| person.git_target(machine))
+    match crate::people::person::current() {
+        Some(person) => Some(person.git_target(machine)),
+        None => Some(machine_dir(machine_directory)),
+    }
 }
 
-/// Every target: the admin's machines, and the reported machines of the
-/// people who take the admin's git login.
+/// Every target: the admin's machines, and each person's reported machine
+/// the resolver gives Git.
 pub fn targets(
     machines: &[(String, PathBuf)],
     people: &[String],
     reported: &crate::proxies::Reported,
+    store: &crate::people::sharing::Store,
 ) -> Vec<Target> {
     let mut targets = Vec::new();
     for (name, directory) in machines {
@@ -72,6 +72,16 @@ pub fn targets(
     }
     for person in people {
         for machine in reported.get(person).into_iter().flatten() {
+            let project = crate::people::sharing::To::Project {
+                owner: Some(person.clone()),
+                name: machine.clone(),
+            };
+            let given = crate::people::sharing::resolve::resolve_in(store, &project)
+                .iter()
+                .any(|item| item.what == crate::people::sharing::What::Git);
+            if !given {
+                continue;
+            }
             targets.push(Target {
                 id: format!("instance:{person}/machine:{machine}"),
                 kind: "machine",
@@ -91,19 +101,11 @@ pub fn current_targets() -> Result<Vec<Target>> {
         return Ok(Vec::new());
     }
     let state = vendetta_protocol::state_directory();
-    let people: Vec<String> = crate::people::instances::registry::Store::peek(&state)?
-        .instances
-        .into_iter()
-        .filter(|instance| {
-            instance.state == crate::people::instances::registry::State::Ready
-                && instance.git == crate::people::instances::registry::Git::Proxy
-        })
-        .map(|instance| instance.name)
-        .collect();
     Ok(targets(
         &crate::people::connections::machines(),
-        &people,
+        &crate::claude_proxy::served_people(&state)?,
         &crate::proxies::reported_machines(),
+        &crate::people::sharing::store::read(&state)?,
     ))
 }
 
@@ -262,9 +264,12 @@ mod tests {
         )];
         let mut reported = BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
-        // Their own git login: none.
+        // Not given Git: none.
         reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
-        let targets = targets(&machines, &["ana".to_owned()], &reported);
+        let mut store = crate::people::sharing::Store::default();
+        store.add(crate::people::sharing::Entry::parse("person:ana", "git").unwrap());
+        let people = ["ana".to_owned(), "bo".to_owned()];
+        let targets = targets(&machines, &people, &reported, &store);
         let ids: Vec<_> = targets.iter().map(|t| t.id.as_str()).collect();
         assert_eq!(ids, ["machine:groceries", "instance:ana/machine:shop"]);
         assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/git"));

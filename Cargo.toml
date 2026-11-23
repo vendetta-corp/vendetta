@@ -51,6 +51,7 @@ license = "AGPL-3.0-only"
 vendetta-claude-proxy = { path = "plugins/claude-proxy" }
 anyhow.workspace = true
 base64.workspace = true
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 chrono.workspace = true
 chrono-tz.workspace = true
 clap.workspace = true

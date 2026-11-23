@@ -568,7 +568,7 @@ pub(super) fn handle(
                 ui::action(shared, connection, value)?;
                 Ok(None)
             }
-            "people" | "projects" | "shares" | "jobs" => {
+            "people" | "sharing" | "projects" | "shares" | "jobs" => {
                 let request = value["request"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 64)

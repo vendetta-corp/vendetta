@@ -55,10 +55,10 @@ pub fn allows(shared: Option<bool>, action: &str) -> bool {
 /// What a job does, as its row says: "Adding Ana", "Updating everyone".
 pub fn job_title(kind: &str, target: &str) -> String {
     match kind {
-        "instance_add" => format!("Adding {target}"),
-        "instance_update" if target.is_empty() || target == "all" => "Updating everyone".to_owned(),
-        "instance_update" => format!("Updating {target}"),
-        "instance_remove" | "project_remove" => format!("Removing {target}"),
+        "people_add" => format!("Adding {target}"),
+        "people_update" if target.is_empty() || target == "all" => "Updating everyone".to_owned(),
+        "people_update" => format!("Updating {target}"),
+        "people_remove" | "project_remove" => format!("Removing {target}"),
         "project_create" => format!("Creating {target}"),
         "machine_recreate" => format!("Recreating {target}"),
         _ => target.to_owned(),
@@ -286,7 +286,7 @@ pub fn machine_update_confirm(project: &str, running: bool) -> (String, String, 
 }
 
 /// What a share gives, for the share sheet.
-pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and the machine stay yours.";
+pub const SHARE_SUMMARY: &str = "They see every chat of this project, now and later, and can prompt, answer, interrupt, resume, and start agents in it. Stopping, deleting, and its container stay yours.";
 
 /// Said in place of Share for a host project.
 pub const ONLY_CONTAINERS: &str = "Only container projects can be shared.";

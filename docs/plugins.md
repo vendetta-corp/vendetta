@@ -22,14 +22,14 @@ plugin can ask but never decide.
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
-| `claude-proxy` | Your Claude login for machines and instances, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
-| `git-proxy` | Your git login for the hosts you list, for machines and instances, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](machines.md#your-git-login) |
+| `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
+| `git-proxy` | Your git login for the hosts you list, for container projects, yours and people's, through a socket of their own, never a copy | `[plugins.git-proxy]` and its `hosts` | [Git proxy](#git-proxy), [machines](machines.md#your-git-login) |
 | `github` | Your own GitHub account, connected from Settings → Connections (or `vendetta providers connect github`): your repositories for new projects, and github.com git for you and your machines from your token | `[plugins.github] client_id` | [GitHub](#github), [providers](#providers) |
 | `personal-hub` | Your [Personal Hub](tasks.md) tasks for the chooser, apps, and HUD as the [`tasks` service](protocol.md#tasks), and its reminders and captures as the Master's schedules | `[plugins.personal-hub]` with your `vault` | [Tasks](tasks.md), [protocol](protocol.md#personal-hub) |
 | `dashboard` | The apps' Overview: lanes of agents by what they need, filters, notices, and what comes up, as a [plugin page](#pages-in-the-apps) | `[plugins.dashboard]` | [Overview](overview.md#in-the-apps) |
 | `diff` | Changes: each agent's committed work on its branches, by revision, with merged state, commit links, and the owner's line comments, as [plugin pages](#pages-in-the-apps) | `[plugins.diff]` | [Changes](changes.md) |
 | `forges` | Issues and pull requests from GitHub, GitLab, and Forgejo for your projects' repositories, beside the Overview: filter, copy a link, send one to an agent, or start an agent on it | `[plugins.forges]` and its `hosts` | [Forges](#forges) |
-| `tailscale` | Your app endpoint and each instance's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
+| `tailscale` | Your app endpoint and each person's on the tailnet: by port, and at its own name (`vendetta.TAILNET`, `vendetta-ana.TAILNET`) | `[plugins.tailscale]` | [Tailscale](#tailscale) |
 | `proton-pass` | Your Proton Pass vaults for [secrets](protocol.md#secrets) (`pass://VAULT/ITEM`), through `pass-cli` with a token of its own | `[plugins.proton-pass]` | [Proton Pass](#proton-pass) |
 | `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
@@ -59,14 +59,14 @@ different thing: they run inside an agent to report its status. See
 # upstream = "https://api.anthropic.com"       # the API it forwards to; http:// only to loopback
 ```
 
-Each machine and each instance's machine that takes your Claude login gets `claude.sock`
-in a folder of its own ([machines](machines.md#your-claude-login)).
+Each container project with Claude on its [Sharing list](people.md#sharing) (your own
+always) gets `claude.sock` in a folder of its own ([machines](machines.md#your-claude-login)).
 `vendetta claude-proxy status` shows the login and each target.
 
 ### Git proxy
 
 ```toml
-# Your git login for a host, for every machine and every instance that takes it.
+# Your git login for a host, for every container project with Git (your own always).
 [plugins.git-proxy.hosts."git.example.dev"]
 username = "you"
 token = { command = ["/home/you/bin/forge-token"] }  # prints the token; or { env = "NAME" }
@@ -84,7 +84,7 @@ seconds; git sees `502` and the plugin's log says the login is unavailable. A to
 refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until then.
 Change the command to change the token; the plugin restarts with it.
 
-Each target (a machine, an instance's machine) gets `git.sock` and a `gitconfig` in a
+Each target (a container project, yours or a person's) gets `git.sock` and a `gitconfig` in a
 folder of its own, which the machine sees at `/run/vendetta-git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
@@ -97,15 +97,15 @@ cookies and challenges from the client. Each target has at most 8 git connection
 person 24, and the plugin 64. Each request is logged with its target, host, repo, status,
 and size, never a header or body. `vendetta git-proxy status` shows the hosts and each
 target's requests. It runs without the Claude proxy, and the Claude proxy without it.
-See [machines](machines.md#your-git-login) and [instances](instances.md#git).
+See [machines](machines.md#your-git-login) and [people](people.md#git).
 
 ### Skills and MCP servers you share
 
 The Claude proxy reads your Claude Code skills (`~/.claude/skills`, `~/.agents/skills`,
 and enabled plugins') and MCP servers (`~/.claude.json`'s user scope and enabled plugins')
-and shares the ones you pick, one by one, with each person, everyone, or your own
-container projects: People in the apps, or `vendetta instance pick`. Nothing is shared
-until you pick it.
+and shares the ones you pick, one by one, on [Sharing](people.md#sharing) lists: Everyone, a
+person, or a project, in the apps or with `vendetta share TARGET --skill NAME` (`--mcp NAME`
+for a server). Nothing is shared until you pick it.
 
 ```toml
 [plugins.claude-proxy.share]           # optional: these are the defaults
@@ -127,23 +127,26 @@ until you pick it.
   your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
   YOUR side", and it starts for them once it can. The target's Claude runs `vendetta mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server
-  with Claude's own sign-in (`oauth`) or the old SSE transport can't be shared. **A shared
+  you signed in to in your Claude (`/mcp`) is reached with your sign-in: the proxy sends your
+  token, renews it when it expires, and saves the new one where your Claude keeps it, so your
+  own Claude stays signed in; it never leaves the plugin. Until you sign in, or when renewing
+  fails, your picker says "Needs sign-in on your side" and their Claude is told it couldn't
+  start on YOUR side; sign in again in your Claude and it starts for them. The old SSE
+  transport can't be shared. **A shared
   server acts as you**: whoever you share it with can do with it what you can.
 - Your changes reach everyone at once, with no restart: a new skill or server shows in the
   picker; an edited skill is copied again and each idle session reloads its plugins, and the
   model of a running session is told of skills that came or went before its next prompt; a
   changed server is restarted and the bridge tells Claude to list its tools again; a
   removed one goes, and once it has been gone a minute it is unpicked everywhere, so adding
-  it back shares it with no one until you pick it again. A running conversation gets a newly shared server only once reloaded:
-  People's "Reload their sessions" (or `vendetta instance reload NAME`) runs
-  `/reload-plugins --force` in each of their sessions that predate it, once idle, never one
+  it back shares it with no one until you pick it again. A running conversation gets a newly shared server once reloaded,
+  which happens on its own: `/reload-plugins --force` runs in each session that predates it, once idle, never one
   working, asking, or awaiting approval, and their chat says "Reloaded to pick up new tools
   from YOU". Their next message in it is not cached. A session it cannot reach (no Mod
   connection, or the reload is refused or never confirmed) gets "Restart this conversation
   to use the new tools from YOU" in its chat instead, once.
-- People's picker says how many of their machines' sessions use each shared server now.
-- A machine's own skill or server of the same name wins, a person's and your container
-  projects': yours is left out there, and the picker says where.
+- A project's own skill or server of the same name wins, a person's and yours: the shared
+  one is left out there, and the picker says where.
 
 ### Tailscale
 
@@ -158,7 +161,7 @@ until you pick it.
 The plugin serves your app endpoint (the port of whichever plugin serves
 [`endpoint`](protocol.md#methods-the-worker-asks-for): the app plugin's
 `[plugins.app] listen`) and each
-[instance](instances.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
+[person](people.md)'s on its port (`tailscale serve --https=PORT`) and, on a tagged
 machine, as a [Tailscale Service](https://tailscale.com/kb/1552/tailscale-services) at
 its own name, port 443 (`tailscale serve --service=svc:NAME`). Every 30 seconds it checks
 that each name answers with an HTTPS request from this machine. A Service name belongs to
@@ -167,7 +170,8 @@ the whole tailnet, so the default names carry this machine's tailnet name (HOST 
 
 A new name answers only once a tailnet admin has defined its Service and approved this
 machine as its host. Until then the address in use stays the port's, and
-`vendetta instance list` and People in the apps say so, naming each one:
+People in the apps and `vendetta people list` show "Address not live yet", and Fix
+says what to do:
 
 1. Define each name, once: in the admin console's
    [Services](https://login.tailscale.com/admin/services), Advertise, then Define a
@@ -204,10 +208,10 @@ name address moves; a `public_url` you set to anything else stays in use.
 
 The plugin changes only what it serves for a target (`tailscale/owned.json` in the state
 directory), takes over an existing port entry that already proxies to the target, and
-never touches another entry. When an instance goes, so do its port and its name. An
+never touches another entry. When a person goes, so do their port and their name. An
 untagged machine, or a failing `tailscale`, leaves names off with the reason, and the
 ports work as before. Vendetta itself never runs `tailscale`: without the plugin,
-nothing serves a person's endpoint beyond this computer, and `instance add` says so.
+nothing serves a person's endpoint beyond this computer, and `people add` says so.
 
 ### GitHub
 
@@ -219,7 +223,7 @@ client_id = "Ov23li..."   # your GitHub OAuth App's client ID: public, no secret
 
 Make the OAuth App once at github.com/settings/developers → **New OAuth App** (any
 homepage; the callback is unused, such as `http://127.0.0.1/`), then tick **Enable Device
-Flow**. `instance add` and `update` give people the same `client_id` while the plugin runs
+Flow**. `people add` and `update` give people the same `client_id` while the plugin runs
 (it declares it as a setting people take); each person connects their own account.
 
 Connect from Settings → Connections, or `vendetta providers connect github`, which prints
@@ -381,7 +385,7 @@ only for a plugin Vendetta does not ship; Vendetta sets its own plugins':
 
 ```toml
 host_only = true          # works on this computer's terminals or desktop, or serves you alone:
-                          # a person's Vendetta (docs/instances.md) refuses to run it
+                          # a person's Vendetta (docs/people.md) refuses to run it
 delivers_alerts = true    # it calls deliver_notifications: `vendetta notify test` fails
                           # while it is enabled and not running
 exposes = true            # a role, below
@@ -435,7 +439,7 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 | `exposes` | `tailscale` | `expose_targets`, `expose_report`; it subscribes to `expose` ([protocol](protocol.md#tailscale)) |
 | `proxies` | `claude-proxy` | `proxy_targets`, `proxy_report`, `share_items_report`; it subscribes to `proxy` ([protocol](protocol.md#claude-proxy)) |
 | `proxies_git` | `git-proxy` | `git_targets`, `git_report`; it subscribes to `proxy` ([protocol](protocol.md#git-proxy)) |
-| `serves_apps` | `app` | Nothing new. A person's Vendetta ([instances](instances.md)) sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
+| `serves_apps` | `app` | Nothing new. A [person](people.md)'s Vendetta sets its table's `listen` and `public_url`, and pairs their devices by running its command with `--config FILE pair --json`, which prints `{"code", "qr", "web_url", "expires_ms"}` and works while the worker is stopped |
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others

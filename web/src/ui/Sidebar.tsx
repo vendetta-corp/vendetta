@@ -162,8 +162,9 @@ function useProjectMenu(project: string, pinned: boolean, onNewAgent: (project: 
 function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { section: chat.TreeSection; summary?: ProjectSummary; collapsed: boolean; pinned: boolean; onNewAgent: (project: string) => void }) {
   const { menu, layer } = useProjectMenu(section.title, pinned, onNewAgent, section.group);
   const simple = useApp((s) => s.simple);
+  const current = useApp((s) => s.route.kind === "project" && s.route.project === section.title);
   return (
-    <div className={cx("project", simple && "is-simple")} onContextMenu={menu.fromContext}>
+    <div className={cx("project", simple && "is-simple", current && "is-current")} data-project={section.title} onContextMenu={menu.fromContext}>
       <button
         type="button"
         className="icon-button project__fold"
@@ -173,7 +174,7 @@ function ProjectHeader({ section, summary, collapsed, pinned, onNewAgent }: { se
       >
         <ChevronDown size={14} className={cx("project__chevron", collapsed && "is-folded")} aria-hidden />
       </button>
-      <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents">
+      <a className="project__toggle" href={`#/${routePath({ kind: "project", project: section.title })}`} title="Open the project with all its agents" aria-current={current ? "page" : undefined}>
         <ProjectBar project={section.title} />
         <span className="project__name">{section.title}</span>
         {pinned && <Pin size={11} className="project__pin" aria-label="Pinned" />}
@@ -200,7 +201,7 @@ const PROJECT_STATUS: Record<chat.ProjectStatus, string> = { building: "building
 
 const PROJECT_STATUS_TITLE: Record<chat.ProjectStatus, string> = {
   building: "Its machine is being made; agents can start in it once it is ready",
-  failed: "Its machine was never finished; its Machine sheet finishes creating it, or removes it",
+  failed: "Its machine was never finished; its Container sheet finishes creating it, or removes it",
   running: "Its machine runs; no agents in it yet",
   stopped: "Its machine is stopped; starting an agent starts it",
   unreachable: "Its machine cannot be reached",
@@ -295,7 +296,8 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
       {tree.sections.map((section) => {
         const hidden = !query && s.collapsedProjects.includes(section.title);
         const { shown, hidden: more_ } = chat.simpleChats(state, section);
-        const all = more.has(section.id) || query;
+        // The chat on screen is always listed.
+        const all = more.has(section.id) || query || (!!selected && more_.some((t) => t.id === selected));
         const listed = all ? [...shown, ...more_].sort((a, b) => chat.activity(state, b) - chat.activity(state, a)) : shown;
         return (
           <section key={section.id} className="group" aria-label={section.title} data-flip={`group:${section.id}`}>
@@ -363,7 +365,11 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
   const shownRows = useMemo(() => new Map(tree.sections.map((section) => [section.id, foldTeams(section.rows, filtering ? [] : s.foldedTeams)])), [tree, filtering, s.foldedTeams]);
   const rowsOf = (section: chat.TreeSection) => shownRows.get(section.id)?.rows ?? section.rows;
   const expanded = (section: chat.TreeSection) => s.expandedProjects.includes(section.title);
-  const limitOf = (section: chat.TreeSection) => (searching || s.projectLimit <= 0 || expanded(section) ? rowsOf(section).length : s.projectLimit);
+  const limitOf = (section: chat.TreeSection) => {
+    if (searching || s.projectLimit <= 0 || expanded(section)) return rowsOf(section).length;
+    // The chat on screen is always listed, past the limit too.
+    return Math.max(s.projectLimit, rowsOf(section).findIndex((row) => row.topic.id === selected) + 1);
+  };
   /** The agents' rows as listed, for choosing a range of them. */
   const order = useRef<string[]>([]);
   order.current = titles ? tree.sections.flatMap((section) => (folded(section) ? [] : rowsOf(section).slice(0, limitOf(section)).map((row) => row.topic.id))) : [];
@@ -682,13 +688,20 @@ function NavItem({ label, icon, count, current, onClick, jump, jumpKey }: { labe
   );
 }
 
+/** People shows for the admin, and for anyone a project is shared with or by. */
+function usePeopleShown(): boolean {
+  return useApp((s) => !!s.state.admin || !!s.state.shares?.received.length || !!s.state.shares?.given.length);
+}
+
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
+  // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
+  const people = usePeopleShown() && simple ? [{ label: "People", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
-  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, settings] : [
+  const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
     ...nav,
     ...(personalHub
@@ -735,6 +748,7 @@ export function Sidebar() {
   const phone = usePhone();
   const simple = useApp((s) => s.simple);
   const voiceOn = useApp((s) => s.state.transcription);
+  const people = usePeopleShown();
   // Projects' colours: read once online, and again when a listed project has none yet.
   const colors = useBoardColors();
   const uncolored = useApp((s) => Object.values(s.state.groups).filter((g) => !colors.has(groupTitle(g))).length);
@@ -773,6 +787,47 @@ export function Sidebar() {
   const list = useRef<HTMLDivElement>(null);
   // Chats and projects that change places glide there, as on iOS.
   useFlip(list);
+  // The list shows where the app is: the chat on screen unfolded and scrolled to, its project
+  // entered in the projects layout; back home on a phone, the chat it came from in view.
+  const shownTopic = route.kind === "topic" ? route.topic : undefined;
+  const shownProject = route.kind === "project" ? route.project : undefined;
+  /** The shown chat's project: "" for none, undefined while the chat is not known yet. */
+  const placeOf = useApp((s) => {
+    const topic = shownTopic ? s.state.topics[shownTopic] : undefined;
+    if (!topic) return undefined;
+    const group = topic.group ? s.state.groups[topic.group] : undefined;
+    return group && !topic.master ? groupTitle(group) : "";
+  });
+  const lastShown = useRef<string>(undefined);
+  useEffect(() => {
+    if (shownTopic && placeOf === undefined) return;
+    if (shownTopic) {
+      lastShown.current = shownTopic;
+      store.reveal(shownTopic);
+    } else if (shownProject) store.revealProject(shownProject);
+    const project = shownTopic ? placeOf : shownProject;
+    if (!simple && layout === "projects" && project && project !== entered) setEntered(project);
+    const chatId = shownTopic ?? (route.kind === "home" ? lastShown.current : undefined);
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        const box = list.current;
+        // A phone's list is hidden while a chat is open.
+        if (!box || !box.getClientRects().length) return;
+        const target = shownProject
+          ? box.querySelector(`.project[data-project="${CSS.escape(shownProject)}"]`)
+          : chatId
+            ? (box.querySelector(".row.is-selected") ?? box.querySelector(`.row[data-flip="${CSS.escape(chatId)}"], .row[data-flip$="/${CSS.escape(chatId)}"]`))
+            : null;
+        if (!target) return;
+        const outer = box.getBoundingClientRect();
+        const inner = target.getBoundingClientRect();
+        if (inner.top < outer.top) box.scrollTop += inner.top - outer.top - 8;
+        else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom + 8;
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownTopic, shownProject, placeOf, layout, tab, route.kind, simple]);
   const more = useMenu();
   const online = link.kind === "online";
   useEffect(() => {
@@ -818,8 +873,12 @@ export function Sidebar() {
         <StatusSummary />
         <div className="sidebar__actions">
           {!selecting && <MarkAllRead />}
-          {/* A phone's dock has no room: the line starts from the corner. */}
-          {phone && voiceOn && <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />}
+          {/* The open line to the Master: in the corner, so the nav and the dock keep their places. */}
+          {voiceOn && (
+            <Hinted jump="command">
+              <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />
+            </Hinted>
+          )}
           {voiceOn && !simple && (
             <Hinted jump="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
@@ -889,18 +948,18 @@ export function Sidebar() {
                   ]),
               { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
+              ...(phone && !simple && people ? [{ label: "People", icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "people" }) }] : []),
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
             ]}
           />
         )}
       </header>
-      {(!simple || nav.length > 0 || voiceOn) && (
+      {(!simple || nav.length > 0 || people) && (
       <div className="sidebar__nav">
-        {/* An open line to the Master: talk, and hear what the agents did. */}
-        {voiceOn && <NavItem label="Command" jump="command" icon={<Headset size={15} />} current={route.kind === "command"} onClick={() => store.enterCommand()} />}
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
+        {people && <NavItem label="People" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
         {!simple && personalHub && (
           <NavItem
             label="Tasks"

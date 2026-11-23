@@ -321,19 +321,45 @@ vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}
   Its chat still updates.
   `vendetta agent mute KEY` and `unmute KEY` change that.
 
-### Sharing
+### People and sharing
 
-A whole container project can be shared with another person on this computer, in
-full: they read, prompt, answer, interrupt, resume, and start agents in it; stopping
-and deleting stay with the sharer. Share only when the owner asks.
+People are other Vendettas on this computer, the owner's to manage. Act on them, and
+share anything, only when the owner asks.
 
 ```sh
-vendetta share people                                # who can be shared with
-vendetta share project groceries --with ana
-vendetta share list                                  # given and received, with ids
-vendetta share remove ID                             # end one you gave
-vendetta share leave ID                              # leave one given to you
+vendetta people list [--json]                 # each person: status, address, what they have
+vendetta people add NAME [--display-name TEXT]
+vendetta people connect NAME                  # address, pairing code, QR, invite
+vendetta people rename NAME DISPLAY
+vendetta people update [NAME] [--master on|off]
+vendetta people remove NAME --confirm NAME    # --plan first shows what goes
 ```
+
+`add`, `update`, and `remove` take `--dry-run` and print their steps; running a failed
+one again finishes it.
+
+A whole container project can be shared with another person, in full: they read,
+prompt, answer, interrupt, resume, and start agents in it; stopping and deleting stay
+with the sharer.
+
+```sh
+vendetta share groceries --with ana           # --off ends it
+vendetta share ana/pinebox --leave            # leave one shared with you
+vendetta share --list                         # given and received, as JSON
+```
+
+Each person, each container project, and Everyone has a Sharing list: Claude, Git,
+Voice, skills, MCP servers, and passwords. Read one with `vendetta share TARGET`
+(`everyone`, a person, a project, or `PERSON/PROJECT`; `person:NAME` or `project:NAME`
+when a name is both). You can turn skills on and off:
+
+```sh
+vendetta share ana --skill writing-plans      # --off turns it off
+```
+
+Claude, Git, Voice, MCP servers, and passwords act with the owner's credentials: only
+the owner turns them on or off, in the apps (`owner_only` for you). Tell them what to
+change instead.
 
 Agents shared with this person appear in `vendetta agent list` with `shared`
 (who shares it). Create one in a project shared with you with `--person NAME`.
@@ -355,10 +381,7 @@ vendetta machine project remove NAME --confirm NAME           # its folder goes 
 Each prints its steps; running a failed one again finishes it.
 In a machine, install what your own MCP servers need under `~/.local/share` (uv, pipx,
 and npm already put tools there): it stays when the machine is recreated, as your
-`claude mcp add` servers and `~/.claude/skills` do. The owner's
-instances (other people's Vendetta on this computer) are theirs to manage
-from the apps or `vendetta instance` in a terminal. For the admin, `--instance PERSON`
-runs the same in that person's Vendetta, as them.
+`claude mcp add` servers and `~/.claude/skills` do. For the admin, `--person PERSON` runs the same in that person's Vendetta, as them.
 
 ### References
 

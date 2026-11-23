@@ -42,8 +42,6 @@ pub const MOUNT: &str = "/run/vendetta-claude";
 /// The `vendetta` a machine's processes run, which runs the MCP bridge there.
 pub const MACHINE_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = "claude.sock";
-/// The folder of what the admin shares, in each target.
-pub const SHARED: &str = "shared";
 /// What Claude runs with in a target: its native socket mode.
 pub const PLACEHOLDER: &str = "ssh-placeholder";
 /// Token mode: the forwarder's loopback address inside a machine, and the
@@ -97,19 +95,10 @@ pub struct Target {
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
-    /// The admin's skills and MCP servers picked for it.
+    /// The admin's skills and MCP servers it gets, as the resolver says.
     pub shared: crate::claude_proxy::shared_tools::Set,
     /// The `vendetta` its processes run, for the MCP bridge.
     pub bridge: Option<PathBuf>,
-}
-
-/// A person the proxy serves: their name, whether they take the admin's
-/// Claude login, and what is shared with them.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Served {
-    pub name: String,
-    pub claude: bool,
-    pub shared: crate::claude_proxy::shared_tools::Set,
 }
 
 /// An admin machine's target folder: `<state>/machines/NAME/claude`.
@@ -126,21 +115,13 @@ pub fn person_machine_dir(person: &str, machine: &str) -> PathBuf {
 }
 
 /// A machine's target folder on this side: the admin's under its machine
-/// folder; a person's in their folder: the admin's Claude login, when they
-/// take it, and what the admin shares with them, even with their own.
+/// folder; a person's in their folder, always, served what the admin's
+/// resolver gives it.
 pub fn machine_target_dir(machine_directory: &Path, machine: &str) -> Option<PathBuf> {
-    let Some(person) = crate::people::person::current() else {
-        return Some(machine_dir(machine_directory));
-    };
-    crate::people::instances::setup::shared(&vendetta_protocol::state_directory())?;
-    Some(person.machine_target(machine))
-}
-
-/// Whether a person's machines run their own Claude login.
-pub fn own_claude() -> bool {
-    crate::people::person::current().is_some()
-        && crate::people::instances::setup::shared(&vendetta_protocol::state_directory())
-            .is_none_or(|modes| modes.claude == crate::people::instances::registry::Mode::Own)
+    match crate::people::person::current() {
+        Some(person) => Some(person.machine_target(machine)),
+        None => Some(machine_dir(machine_directory)),
+    }
 }
 
 /// Before a machine runs or starts: its target folder exists (Docker would
@@ -160,17 +141,51 @@ pub fn prepare_machine(dir: &Path, admin: bool) -> Result<()> {
     Ok(())
 }
 
-/// Every target, from the machines, the registry's people, and their
-/// reported machines. A person with their own Claude and nothing shared has
-/// none.
+/// What a target gets from the resolver: the admin's Claude login, and the
+/// skills and servers shared with it.
+fn given(
+    store: &crate::people::sharing::Store,
+    target: &crate::people::sharing::To,
+) -> (bool, crate::claude_proxy::shared_tools::Set) {
+    use crate::people::sharing::What;
+    let mut shared = crate::claude_proxy::shared_tools::Set::default();
+    let mut claude = false;
+    for item in crate::people::sharing::resolve::resolve_in(store, target) {
+        match item.what {
+            What::Claude => claude = true,
+            What::Skill(name) => {
+                shared.skills.insert(name);
+            }
+            What::Mcp(name) => {
+                shared.mcp.insert(name);
+            }
+            _ => {}
+        }
+    }
+    (
+        claude,
+        crate::claude_proxy::shared_tools::shareable_now(shared),
+    )
+}
+
+/// Every target: the admin's machines (always the admin's Claude), and each
+/// person's reported machine, each with what the resolver gives it.
 pub fn targets(
     machines: &[(String, PathBuf)],
-    machines_shared: &crate::claude_proxy::shared_tools::Set,
-    people: &[Served],
+    people: &[String],
     reported: &crate::proxies::Reported,
+    store: &crate::people::sharing::Store,
 ) -> Vec<Target> {
+    use crate::people::sharing::To;
     let mut targets = Vec::new();
     for (name, directory) in machines {
+        let (_, shared) = given(
+            store,
+            &To::Project {
+                owner: None,
+                name: name.clone(),
+            },
+        );
         targets.push(Target {
             id: format!("machine:{name}"),
             kind: "machine",
@@ -179,13 +194,19 @@ pub fn targets(
             dir: machine_dir(directory),
             inside: MOUNT.into(),
             claude: true,
-            shared: machines_shared.clone(),
+            shared,
             bridge: Some(MACHINE_BRIDGE.into()),
         });
     }
-    for served in people {
-        let person = &served.name;
+    for person in people {
         for machine in reported.get(person).into_iter().flatten() {
+            let (claude, shared) = given(
+                store,
+                &To::Project {
+                    owner: Some(person.clone()),
+                    name: machine.clone(),
+                },
+            );
             targets.push(Target {
                 id: format!("instance:{person}/machine:{machine}"),
                 kind: "machine",
@@ -193,8 +214,8 @@ pub fn targets(
                 machine: Some(machine.clone()),
                 dir: person_machine_dir(person, machine),
                 inside: MOUNT.into(),
-                claude: served.claude,
-                shared: served.shared.clone(),
+                claude,
+                shared,
                 bridge: Some(MACHINE_BRIDGE.into()),
             });
         }
@@ -223,9 +244,8 @@ pub fn current_targets() -> Result<Vec<Target>> {
         .collect::<Vec<_>>();
     let people = served_people(&state)?;
     let reported = crate::proxies::reported_machines();
-    let machines_shared =
-        crate::claude_proxy::shared_tools::picked_for(crate::claude_proxy::shared_tools::MACHINES);
-    let mut targets = targets(&machines, &machines_shared, &people, &reported);
+    let store = crate::people::sharing::store::read(&state)?;
+    let mut targets = targets(&machines, &people, &reported, &store);
     // A machine's own skill or server of a name wins: a person has their own only there.
     for target in &mut targets {
         if let Some(machine) = &target.machine {
@@ -243,19 +263,13 @@ pub fn current_targets() -> Result<Vec<Target>> {
     Ok(targets)
 }
 
-/// The people the proxy serves: this registry's ready ones that use the
-/// admin's Claude login, or have something shared.
-fn served_people(state: &Path) -> Result<Vec<Served>> {
-    Ok(crate::people::instances::registry::Store::peek(state)?
+/// The people the proxies serve: this registry's ready ones.
+pub(crate) fn served_people(state: &Path) -> Result<Vec<String>> {
+    Ok(crate::people::members::registry::Store::peek(state)?
         .instances
         .into_iter()
-        .filter(|instance| instance.state == crate::people::instances::registry::State::Ready)
-        .map(|instance| Served {
-            claude: instance.claude == crate::people::instances::registry::Claude::Proxy,
-            shared: crate::claude_proxy::shared_tools::picked_for(&instance.name),
-            name: instance.name,
-        })
-        .filter(|served| served.claude || !served.shared.is_empty())
+        .filter(|instance| instance.state == crate::people::members::registry::State::Ready)
+        .map(|instance| instance.name)
         .collect())
 }
 
@@ -325,35 +339,7 @@ pub fn forget() {
     reports().lock().unwrap().take();
 }
 
-/// How many Claude sessions use each shared server now, summed over a
-/// person's targets (their host and machines), or over the admin's own
-/// machines for [`crate::claude_proxy::shared_tools::MACHINES`].
-pub fn mcp_in_use(person: &str) -> std::collections::BTreeMap<String, u64> {
-    let report = reports().lock().unwrap();
-    report
-        .as_ref()
-        .map(|report| in_use_of(report, person))
-        .unwrap_or_default()
-}
-
-fn in_use_of(report: &Value, person: &str) -> std::collections::BTreeMap<String, u64> {
-    let mut counts = std::collections::BTreeMap::new();
-    let targets = report["targets"].as_array().into_iter().flatten();
-    for target in targets {
-        let owner = target["instance"]
-            .as_str()
-            .unwrap_or(crate::claude_proxy::shared_tools::MACHINES);
-        if owner != person {
-            continue;
-        }
-        for (name, count) in target["mcp_in_use"].as_object().into_iter().flatten() {
-            *counts.entry(name.clone()).or_default() += count.as_u64().unwrap_or(0);
-        }
-    }
-    counts
-}
-
-/// Every person's in-use counts, to tell when People should hear of them.
+/// Every target's in-use counts, to tell when sharing lists should hear of them.
 pub fn mcp_in_use_all() -> Value {
     let report = reports().lock().unwrap();
     json!(
@@ -460,21 +446,17 @@ mod tests {
             "groceries".to_owned(),
             PathBuf::from("/s/machines/groceries"),
         )];
-        let served = |name: &str, claude, shared: &[&str]| Served {
-            name: name.into(),
-            claude,
-            shared: crate::claude_proxy::shared_tools::Set {
-                skills: shared.iter().map(|skill| (*skill).to_owned()).collect(),
-                ..Default::default()
-            },
-        };
-        let people = vec![served("ana", true, &[]), served("eve", false, &["notes"])];
+        let mut store = crate::people::sharing::Store::default();
+        for (to, what) in [("person:ana", "claude"), ("project:eve/x", "skill:notes")] {
+            store.add(crate::people::sharing::Entry::parse(to, what).unwrap());
+        }
+        let people = vec!["ana".to_owned(), "eve".to_owned()];
         let mut reported = std::collections::BTreeMap::new();
         reported.insert("ana".to_owned(), vec!["shop".to_owned()]);
-        reported.insert("eve".to_owned(), vec!["x".to_owned()]);
-        // Not in this registry (unregistered, or with their own login): none.
+        reported.insert("eve".to_owned(), vec!["x".to_owned(), "y".to_owned()]);
+        // Not in this registry: none.
         reported.insert("bo".to_owned(), vec!["lab".to_owned()]);
-        let targets = targets(&machines, &Default::default(), &people, &reported);
+        let targets = targets(&machines, &people, &reported, &store);
         let ids: Vec<_> = targets
             .iter()
             .map(|t| (t.id.as_str(), t.inside.display().to_string(), t.claude))
@@ -484,8 +466,9 @@ mod tests {
             vec![
                 ("machine:groceries", MOUNT.into(), true),
                 ("instance:ana/machine:shop", MOUNT.into(), true),
-                // Their own Claude, a skill shared: only that.
+                // No Claude for Eve: her folders come all the same, without it.
                 ("instance:eve/machine:x", MOUNT.into(), false),
+                ("instance:eve/machine:y", MOUNT.into(), false),
             ]
         );
         assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/claude"));
@@ -496,26 +479,6 @@ mod tests {
             "{}",
             targets[1].dir.display()
         );
-    }
-
-    #[test]
-    fn shared_servers_in_use_are_summed_over_a_persons_host_and_machines() {
-        let report = json!({"source": {}, "targets": [
-            {"id": "instance:ana", "instance": "ana", "mcp_in_use": {"gate": 2, "web": 0}},
-            {"id": "instance:ana/machine:shop", "instance": "ana", "machine": "shop", "mcp_in_use": {"gate": 1}},
-            {"id": "instance:bo", "instance": "bo", "mcp_in_use": {"gate": 5}},
-            {"id": "machine:blog", "machine": "blog", "mcp_in_use": {"gate": 1}},
-        ]});
-        assert!(valid(&report));
-        let ana = in_use_of(&report, "ana");
-        assert_eq!((ana["gate"], ana["web"]), (3, 0));
-        assert_eq!(
-            in_use_of(&report, crate::claude_proxy::shared_tools::MACHINES)["gate"],
-            1
-        );
-        assert!(!valid(&json!({"source": {}, "targets": [
-            {"id": "x", "mcp_in_use": {"gate": "/bin/gate"}},
-        ]})));
     }
 
     #[test]

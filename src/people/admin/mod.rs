@@ -1,5 +1,5 @@
-//! What the apps manage without a terminal (docs/protocol.md, "Instances",
-//! "Container projects", "Jobs"): the admin's instances, each person's
+//! What the apps manage without a terminal (docs/protocol.md, "People",
+//! "Container projects", "Jobs"): the admin's people, each person's
 //! container projects and machines, and, for the admin, another person's,
 //! carried out by that person's own worker over the link. Slow steps are
 //! jobs that run the same CLI commands a terminal would.
@@ -18,7 +18,7 @@ const ADD_STEPS: [&str; 8] = [
     "record", "units", "folder", "worker", "serve", "ready", "image", "master",
 ];
 const UPDATE_STEPS: [&str; 5] = ["image", "units", "folder", "restart", "machines"];
-const INSTANCE_REMOVE_STEPS: [&str; 7] = [
+const PEOPLE_REMOVE_STEPS: [&str; 7] = [
     "removing", "serve", "machines", "worker", "targets", "folder", "forget",
 ];
 const QUICK: Duration = Duration::from_secs(120);
@@ -26,17 +26,13 @@ const SLOW: Duration = Duration::from_secs(2 * 60 * 60);
 
 const METHODS: &[&str] = &[
     "jobs",
-    "instances",
-    "instance_add",
-    "instance_pair",
-    "instance_update",
-    "share_items",
-    "share_picker",
-    "instance_share_item",
-    "instance_reload",
-    "instance_remove_plan",
-    "instance_remove",
-    "instance_rename",
+    "people_add",
+    "people_connect",
+    "people_rename",
+    "people_master",
+    "people_update",
+    "people_remove_plan",
+    "people_remove",
     "container_projects",
     "container_project_create",
     "container_project_finish",
@@ -80,7 +76,7 @@ fn require_owner(control: &mut Control, name: &str) -> Result<()> {
     control.require_owner_or_worker(name)
 }
 
-fn require_admin(name: &str) -> Result<()> {
+pub(crate) fn require_admin(name: &str) -> Result<()> {
     ensure!(
         is_admin(),
         "admin_only: {name} is the admin's, who added the people"
@@ -94,11 +90,11 @@ fn text<'a>(args: &'a Value, field: &str) -> Result<&'a str> {
         .with_context(|| format!("{field} is required"))
 }
 
-fn instance_name(args: &Value) -> Result<&str> {
+fn person_name(args: &Value) -> Result<&str> {
     let name = text(args, "name")?;
     ensure!(
-        crate::people::instances::valid_name(name),
-        "An instance name is a lowercase Linux user name: a letter, then letters, digits, - or _"
+        crate::people::members::valid_name(name),
+        "A person's name is a lowercase Linux user name: a letter, then letters, digits, - or _"
     );
     Ok(name)
 }
@@ -121,130 +117,56 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         std::env::var_os(crate::people::machines::INSIDE_ENV).is_none(),
         "machine_unsupported: {name} is the host's, never a machine's"
     );
-    if let Some(instance) = args.get("instance").filter(|value| !value.is_null()) {
-        let instance = instance
-            .as_str()
-            .context("instance names a person")?
-            .to_owned();
-        return remote(control, name, &instance, args).map(Some);
+    if let Some(person) = args.get("person").filter(|value| !value.is_null()) {
+        let person = person.as_str().context("person names a person")?.to_owned();
+        return remote(control, name, &person, args).map(Some);
     }
     let result = match name {
         // Host agents too: a job says what it does and how far, nothing secret.
         "jobs" => Ok(json!({ "jobs": jobs::list() })),
-        "instances" => {
-            require_owner(control, name)?;
+        // The admin's host agents too, as `vendetta people` in a terminal.
+        "people_add" => {
             require_admin(name)?;
-            instances()
+            people_add(args)
         }
-        "instance_add" => {
-            require_owner(control, name)?;
+        "people_connect" => {
             require_admin(name)?;
-            instance_add(args)
+            crate::people::sharing::overview::connect(person_name(args)?)
         }
-        "instance_pair" => {
-            require_owner(control, name)?;
+        "people_update" => {
             require_admin(name)?;
-            instance_pair(args)
+            people_update(args)
         }
-        "instance_update" => {
-            require_owner(control, name)?;
+        "people_master" => {
             require_admin(name)?;
-            instance_update(args)
+            let person = person_name(args)?;
+            let on = args["on"].as_bool().context("on is required")?;
+            let job = master_job(person, on)?;
+            Ok(json!({ "job": job }))
         }
-        // The admin's skills and MCP servers, one by one: names and states.
-        "share_items" => {
-            require_owner(control, name)?;
+        "people_remove_plan" => {
             require_admin(name)?;
-            Ok(crate::claude_proxy::shared_tools::listing())
-        }
-        // One person's picker (or the admin's container projects'): each
-        // skill and server with its state and switch, which the Claude
-        // proxy's plugin draws on the People screen.
-        "share_picker" => {
-            require_owner(control, name)?;
-            require_admin(name)?;
-            let person = args["name"]
-                .as_str()
-                .context("share_picker names a person")?;
-            ensure!(
-                person == crate::claude_proxy::shared_tools::MACHINES
-                    || crate::people::instances::valid_name(person),
-                "share_picker names a person or {}",
-                crate::claude_proxy::shared_tools::MACHINES
-            );
-            Ok(crate::claude_proxy::shared_tools::provider(person))
-        }
-        "instance_share_item" => {
-            require_owner(control, name)?;
-            require_admin(name)?;
-            let result = crate::claude_proxy::shared_tools::share_call(args)?;
-            publish(Event::ProxyTargets);
-            publish(Event::People);
-            if args["reload"].as_bool() == Some(true) {
-                let person = args["name"].as_str().unwrap_or_default();
-                // Everyone's: each person is asked; one unreachable does not stop the rest.
-                let people: Vec<String> = if args["everyone"].as_bool() == Some(true) {
-                    crate::people::instances::list_rows()?
-                        .iter()
-                        .filter_map(|row| row["name"].as_str().map(str::to_owned))
-                        .collect()
-                } else {
-                    vec![person.to_owned()]
-                };
-                let reloads: Vec<Value> = people
-                    .iter()
-                    .map(|person| {
-                        reload(person).unwrap_or_else(
-                            |error| json!({"name": person, "error": format!("{error:#}")}),
-                        )
-                    })
-                    .collect();
-                let mut result = result;
-                result["reloads"] = json!(reloads);
-                return Ok(Some(result));
-            }
-            Ok(result)
-        }
-        "instance_reload" => {
-            require_owner(control, name)?;
-            require_admin(name)?;
-            let person = text(args, "name")?;
-            ensure!(
-                person == crate::claude_proxy::shared_tools::MACHINES
-                    || crate::people::instances::valid_name(person),
-                "name is a person or {}",
-                crate::claude_proxy::shared_tools::MACHINES
-            );
-            reload(person)
-        }
-        "instance_remove_plan" => {
-            require_owner(control, name)?;
-            require_admin(name)?;
-            let name = instance_name(args)?;
+            let name = person_name(args)?;
             let plan = jobs::run_now(
-                &jobs::vendetta(&["instance", "remove", name, "--plan"]),
+                &jobs::vendetta(&["people", "remove", name, "--plan"]),
                 QUICK,
             )?;
             Ok(serde_json::from_str(&plan).context("The removal plan")?)
         }
-        "instance_remove" => {
-            require_owner(control, name)?;
+        "people_remove" => {
             require_admin(name)?;
-            instance_remove(args)
+            people_remove(args)
         }
-        "instance_rename" => {
-            require_owner(control, name)?;
+        "people_rename" => {
             require_admin(name)?;
-            let instance = instance_name(args)?;
+            let person = person_name(args)?;
             let display = text(args, "display_name")?;
-            jobs::run_now(
-                &jobs::vendetta(&["instance", "rename", instance, display]),
-                QUICK,
-            )?;
+            crate::people::members::rename_here(person, display)?;
             if let Some(peers) = crate::people::peers::peers() {
                 peers.reload();
             }
-            Ok(json!({"name": instance, "display_name": display}))
+            publish(Event::Sharing);
+            Ok(json!({"name": person, "display_name": display}))
         }
         "container_projects" => {
             let machines = control.call_local("list_machines", json!({}))?;
@@ -317,64 +239,8 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
     result.map(Some)
 }
 
-/// Asks a person's Vendetta (or each of the admin's machines) to reload the
-/// Claude sessions that predate what is shared with them now. Each reloads
-/// once idle; nothing working, asking, or awaiting approval is interrupted.
-fn reload(person: &str) -> Result<Value> {
-    // The plugin delivers at its next pass; the reload usually finds it there,
-    // and a machine that finds nothing yet takes a delivery that comes soon after.
-    std::thread::sleep(Duration::from_millis(1500));
-    if person == crate::claude_proxy::shared_tools::MACHINES {
-        crate::people::machines::link::links().context("No machines")?;
-        let from = crate::people::peers::peers().map(|peers| peers.directory().me.display_name);
-        // As a person's host asks theirs: the host then follows each machine's notes.
-        let mut said = crate::claude_proxy::shared_reload::request(from.as_deref())?;
-        said["name"] = json!(person);
-        return Ok(said);
-    }
-    let peers =
-        crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
-    let link = linked(&peers, person)?;
-    let from = peers.directory().me.display_name.clone();
-    let said = link.call(
-        &peers,
-        "reload_sessions",
-        json!({"from": from}),
-        Duration::from_secs(30),
-    )?;
-    Ok(json!({"name": person, "sessions": said["sessions"], "unreachable": said["unreachable"]}))
-}
-
-fn instances() -> Result<Value> {
-    let peers = crate::people::peers::peers();
-    let mut rows = crate::people::instances::list_rows()?;
-    for row in &mut rows {
-        let name = row["name"].as_str().unwrap_or_default().to_owned();
-        let link = peers.as_ref().and_then(|peers| peers.links.get(&name));
-        let (state, projects) = match (&peers, &link) {
-            (Some(peers), Some(link))
-                if link.state() == crate::people::peers::link::State::Linked =>
-            {
-                match link.call(peers, "projects", json!({}), Duration::from_secs(20)) {
-                    Ok(listed) => ("linked", listed["projects"].clone()),
-                    Err(_) => ("unreachable", json!([])),
-                }
-            }
-            _ => ("unreachable", json!([])),
-        };
-        let map = row.as_object_mut().context("A registry row")?;
-        let web = map.get("web").cloned().unwrap_or_default();
-        map.insert("web_url".into(), web);
-        map.insert("worker_running".into(), json!(map["worker"] == "running"));
-        map.insert("endpoint_up".into(), json!(map["endpoint"] == "up"));
-        map.insert("link".into(), json!(state));
-        map.insert("projects".into(), projects);
-    }
-    Ok(json!({"instances": rows}))
-}
-
-fn instance_add(args: &Value) -> Result<Value> {
-    let name = instance_name(args)?.to_owned();
+fn people_add(args: &Value) -> Result<Value> {
+    let name = person_name(args)?.to_owned();
     let display = args["display_name"].as_str();
     if let Some(display) = display {
         ensure!(
@@ -382,9 +248,10 @@ fn instance_add(args: &Value) -> Result<Value> {
             "A display name is 1 to 40 characters with no quote, newline, or control character"
         );
     }
-    let ready = crate::people::instances::list_rows()?
-        .iter()
-        .any(|row| row["name"] == name.as_str() && row["state"] == "ready");
+    let ready =
+        crate::people::members::registry::Store::peek(&vendetta_protocol::state_directory())?
+            .get(&name)
+            .is_some_and(|person| person.state == crate::people::members::registry::State::Ready);
     ensure!(!ready, "exists: {name} is already a person here");
     let port = match args.get("port").filter(|value| !value.is_null()) {
         Some(port) => Some(
@@ -396,7 +263,7 @@ fn instance_add(args: &Value) -> Result<Value> {
         ),
         None => None,
     };
-    let mut argv = vec!["instance", "add", "--no-pair"];
+    let mut argv = vec!["people", "add", "--no-pair"];
     if let Some(display) = display {
         argv.extend(["--display-name", display]);
     }
@@ -404,7 +271,7 @@ fn instance_add(args: &Value) -> Result<Value> {
         argv.extend(["--port", port.as_str()]);
     }
     argv.extend(["--", &name]);
-    let job = jobs::begin(Kind::InstanceAdd, None, &name, &ADD_STEPS)?;
+    let job = jobs::begin(Kind::PeopleAdd, None, &name, &ADD_STEPS)?;
     let added = name.clone();
     jobs::run(&job.id, jobs::vendetta(&argv), SLOW, move |ok| {
         if let Some(peers) = crate::people::peers::peers() {
@@ -413,30 +280,27 @@ fn instance_add(args: &Value) -> Result<Value> {
         if !ok {
             return None;
         }
-        let web = crate::people::instances::list_rows()
-            .ok()?
-            .into_iter()
-            .find(|row| row["name"] == added.as_str())?["web"]
-            .clone();
-        // The code to hand over comes with Done: their Vendetta is linked
-        // first, so the apps never show the new person unreachable.
-        let pairing = first_pairing(&added);
-        Some(json!({"name": added, "web_url": web, "pairing": pairing}))
+        // How to connect comes with Done: their Vendetta is linked first,
+        // so the apps never show the new person unreachable.
+        let connect = first_link(&added)
+            .then(|| crate::people::sharing::overview::connect(&added).ok())
+            .flatten();
+        Some(json!({"name": added, "connect": connect}))
     })?;
     Ok(json!({ "job": job }))
 }
 
-fn instance_update(args: &Value) -> Result<Value> {
+fn people_update(args: &Value) -> Result<Value> {
     let name = match args.get("name").filter(|value| !value.is_null()) {
-        Some(_) => Some(instance_name(args)?.to_owned()),
+        Some(_) => Some(person_name(args)?.to_owned()),
         None => None,
     };
-    let mut argv = vec!["instance", "update"];
+    let mut argv = vec!["people", "update"];
     if let Some(name) = &name {
         argv.extend(["--", name.as_str()]);
     }
     let job = jobs::begin(
-        Kind::InstanceUpdate,
+        Kind::PeopleUpdate,
         None,
         name.as_deref().unwrap_or("all"),
         &UPDATE_STEPS,
@@ -448,52 +312,47 @@ fn instance_update(args: &Value) -> Result<Value> {
     Ok(json!({ "job": job }))
 }
 
-/// Turns one of the admin's capabilities on or off for a person: the same
-/// `instance update NAME --FLAG proxy|own` a terminal runs, as a job.
-/// Turns one of the admin's capabilities on or off for a person, as
-/// `instance update` does, in a job titled with what it switches. The People
-/// page's switches (`crate::people::connections`) start it; the job is returned at once.
-pub(super) fn share_capability(name: &str, capability: &str, on: bool) -> Result<jobs::Job> {
-    use crate::people::instances::registry::Capability;
-    ensure!(crate::people::instances::valid_name(name), "No such person");
-    require_admin("share")?;
-    let capability = Capability::parse(capability)
-        .with_context(|| format!("unknown_capability: {capability} is not one people take"))?;
+/// Turns a person's own Master on or off, as `people update NAME --master`
+/// does, in a job titled with what it does; returned at once.
+fn master_job(name: &str, on: bool) -> Result<jobs::Job> {
     let name = name.to_owned();
-    let (display, _) = crate::people::instances::given(&name)?
-        .with_context(|| format!("{name} is not a person Vendetta added"))?;
+    let display =
+        crate::people::members::registry::Store::peek(&vendetta_protocol::state_directory())?
+            .get(&name)
+            .map(|person| person.display_name.clone().unwrap_or_else(|| name.clone()))
+            .with_context(|| format!("sharing_unknown: {name} is not a person Vendetta added"))?;
     let argv = [
-        "instance",
+        "people",
         "update",
-        capability.flag(),
-        capability.value(on),
+        "--master",
+        if on { "on" } else { "off" },
         "--",
         name.as_str(),
     ];
-    let mut job = jobs::begin(Kind::InstanceUpdate, None, &name, &UPDATE_STEPS)?;
+    let mut job = jobs::begin(Kind::PeopleUpdate, None, &name, &UPDATE_STEPS)?;
     let title = format!(
-        "Turning {} {} for {display}",
-        capability.shown().0,
+        "Turning {display}'s Master {}",
         if on { "on" } else { "off" }
     );
     jobs::update(&job.id, |job| job.title = Some(title.clone()));
     job.title = Some(title);
     jobs::run(&job.id, jobs::vendetta(&argv), SLOW, |_| {
         publish(Event::People);
+        publish(Event::Sharing);
         None
     })?;
     Ok(job)
 }
 
-fn instance_remove(args: &Value) -> Result<Value> {
+fn people_remove(args: &Value) -> Result<Value> {
     let plan = text(args, "plan")?;
     let (name, _) = plan.split_once(':').context("Not a removal plan")?;
     ensure!(
-        crate::people::instances::valid_name(name),
+        crate::people::members::valid_name(name),
         "Not a removal plan"
     );
     let argv = jobs::vendetta(&[
-        "instance",
+        "people",
         "remove",
         "--confirm",
         name,
@@ -502,7 +361,7 @@ fn instance_remove(args: &Value) -> Result<Value> {
         "--",
         name,
     ]);
-    let job = jobs::begin(Kind::InstanceRemove, None, name, &INSTANCE_REMOVE_STEPS)?;
+    let job = jobs::begin(Kind::PeopleRemove, None, name, &PEOPLE_REMOVE_STEPS)?;
     jobs::run(&job.id, argv, SLOW, |_| {
         if let Some(peers) = crate::people::peers::peers() {
             peers.reload();
@@ -729,32 +588,25 @@ pub(super) fn pair_here() -> Result<Value> {
     serde_json::from_str(said.trim()).context("The pairing code")
 }
 
-fn instance_pair(args: &Value) -> Result<Value> {
-    let name = instance_name(args)?;
-    let peers =
-        crate::people::peers::peers().context("peer_unreachable: people are unavailable")?;
-    let link = linked(&peers, name)?;
-    link.call(&peers, "pair", json!({}), QUICK)
-}
-
 /// How long an added person's Vendetta has to link before their job ends
-/// without a pairing code; the apps then offer a new one.
+/// without a way to connect; the apps then offer Connect a device.
 const FIRST_LINK: Duration = Duration::from_secs(60);
 
-/// A new person's first pairing code, once their Vendetta links; none if it
-/// does not in time.
-fn first_pairing(name: &str) -> Option<Value> {
-    let peers = crate::people::peers::peers()?;
+/// Whether a new person's Vendetta links in time.
+fn first_link(name: &str) -> bool {
+    let Some(peers) = crate::people::peers::peers() else {
+        return false;
+    };
     let deadline = std::time::Instant::now() + FIRST_LINK;
     loop {
         if let Some(link) = peers.links.get(name) {
             if link.state() == crate::people::peers::link::State::Linked {
-                return link.call(&peers, "pair", json!({}), QUICK).ok();
+                return true;
             }
             link.retry_now();
         }
         if std::time::Instant::now() >= deadline {
-            return None;
+            return false;
         }
         std::thread::sleep(Duration::from_millis(250));
     }
@@ -779,7 +631,7 @@ fn linked(
 fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Result<Value> {
     ensure!(
         name.starts_with("container_project") || name.starts_with("machine_"),
-        "{name} takes no instance"
+        "{name} takes no person"
     );
     require_admin(name)?;
     if matches!(
@@ -793,7 +645,7 @@ fn remote(control: &mut Control, name: &str, instance: &str, args: &Value) -> Re
     let link = linked(&peers, instance)?;
     let mut forwarded = args.clone();
     if let Some(map) = forwarded.as_object_mut() {
-        map.remove("instance");
+        map.remove("person");
     }
     let result = link.call(&peers, name, forwarded, QUICK)?;
     // A job there is followed here, so the admin's apps see its steps.

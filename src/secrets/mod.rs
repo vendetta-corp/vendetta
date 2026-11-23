@@ -9,6 +9,7 @@ pub(crate) mod page;
 pub(crate) mod policy;
 pub(crate) mod providers;
 pub(crate) mod requests;
+mod sight;
 pub(crate) mod store;
 pub(crate) mod sweep;
 
@@ -23,12 +24,13 @@ use vendetta_protocol::{
     Event,
     secrets::{
         Access, Actor, AgentRef, AllowEntry, AuditAction, AuditEntry, AuditItem, Changed,
-        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DecideArgs, Described, ErrorCode,
-        Found, Grant, GrantItem, GrantedBy, Item, MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES,
-        MAX_SEARCH, MAX_WAIT_MS, Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus,
-        ProviderSummary, REQUEST_LIFETIME_MS, RequestState, RequestedItem, RevealArgs,
-        RevealedValue, SaveArgs, SaveTarget, Scope, SearchArgs, SearchResult, SecretRef,
-        SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
+        DEFAULT_FIELD, DEFAULT_PROJECT_MINUTES, DEFAULT_WAIT_MS, DESCRIBE, DecideArgs,
+        DescribeArgs, Described, ErrorCode, Found, Grant, GrantItem, GrantedBy, Item,
+        MAX_PROJECT_MINUTES, MAX_REASON, MAX_REFERENCES, MAX_SEARCH, MAX_VALUE, MAX_WAIT_MS,
+        Policy, PolicyView, ProviderClaim, ProviderState, ProviderStatus, ProviderSummary,
+        REQUEST_LIFETIME_MS, REVEAL, RequestState, RequestedItem, RevealArgs, Revealed,
+        RevealedValue, SAVE, SEARCH, STATUS, SaveArgs, SaveTarget, Saved, Scope, SearchArgs,
+        SearchResult, SecretRef, SecretRequest, SecretValue, StatusAnswer, Subject, VaultName,
     },
 };
 
@@ -65,20 +67,61 @@ pub(crate) enum Who {
 }
 
 /// What the worker asks its providers: `providers.rs` for the plugins
-/// serving `secrets-SCHEME`; a fixture in tests.
+/// serving `secrets-SCHEME`, or the admin's over a person's link; a fixture
+/// in tests. `asker` says who asks, from which container project, and for a
+/// reveal or save how it was let through: what the admin answers and audits.
 pub(crate) trait Providers: Send + Sync {
     /// Each scheme served, with its plugin.
     fn served(&self) -> Vec<(String, String)>;
-    fn status(&self, scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus>;
-    fn search(&self, scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult>;
+    fn status(&self, scheme: &str, asker: &Asker, stop: &AtomicBool) -> Result<ProviderStatus>;
+    fn search(
+        &self,
+        scheme: &str,
+        args: &SearchArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SearchResult>;
     fn describe(
         &self,
         reference: &SecretRef,
         wait: Duration,
+        asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<Described>;
-    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue>;
-    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item>;
+    fn reveal(
+        &self,
+        scheme: &str,
+        args: &RevealArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue>;
+    fn save(&self, scheme: &str, args: &SaveArgs, asker: &Asker, stop: &AtomicBool)
+    -> Result<Item>;
+}
+
+pub(crate) use sight::{Asker, Sight};
+
+fn from_admin<R: serde::de::DeserializeOwned>(
+    scheme: &str,
+    method: &str,
+    args: &impl serde::Serialize,
+    asker: &Asker,
+    stop: &AtomicBool,
+) -> Result<R> {
+    let answer = crate::people::secrets::person::admin_call(
+        scheme,
+        method,
+        serde_json::to_value(args)?,
+        Some(&asker.context),
+        asker.project.as_deref(),
+        stop,
+    )?;
+    serde_json::from_value(answer).map_err(|_| {
+        error(
+            ErrorCode::Failed,
+            &format!("the admin's {scheme} provider answered {method} wrongly"),
+        )
+    })
 }
 
 struct Served;
@@ -87,24 +130,66 @@ impl Providers for Served {
     fn served(&self) -> Vec<(String, String)> {
         providers::served()
     }
-    fn status(&self, scheme: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
+    fn status(&self, scheme: &str, asker: &Asker, stop: &AtomicBool) -> Result<ProviderStatus> {
+        if asker.admin_serves(scheme) {
+            return from_admin(scheme, STATUS, &serde_json::json!({}), asker, stop);
+        }
         providers::status(scheme, stop)
     }
-    fn search(&self, scheme: &str, args: &SearchArgs, stop: &AtomicBool) -> Result<SearchResult> {
+    fn search(
+        &self,
+        scheme: &str,
+        args: &SearchArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SearchResult> {
+        if asker.admin_serves(scheme) {
+            return from_admin(scheme, SEARCH, args, asker, stop);
+        }
         providers::search(scheme, args, stop)
     }
     fn describe(
         &self,
         reference: &SecretRef,
         wait: Duration,
+        asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<Described> {
+        if asker.admin_serves(reference.scheme()) {
+            let args = DescribeArgs {
+                reference: reference.clone(),
+            };
+            return from_admin(reference.scheme(), DESCRIBE, &args, asker, stop);
+        }
         providers::describe(reference, wait, stop)
     }
-    fn reveal(&self, scheme: &str, args: &RevealArgs, stop: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        scheme: &str,
+        args: &RevealArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<SecretValue> {
+        if asker.admin_serves(scheme) {
+            let revealed: Revealed = from_admin(scheme, REVEAL, args, asker, stop)?;
+            if revealed.value.expose().len() > MAX_VALUE {
+                return Err(error(ErrorCode::TooLarge, ""));
+            }
+            return Ok(revealed.value);
+        }
         Ok(providers::reveal(scheme, args, stop)?.value)
     }
-    fn save(&self, scheme: &str, args: &SaveArgs, stop: &AtomicBool) -> Result<Item> {
+    fn save(
+        &self,
+        scheme: &str,
+        args: &SaveArgs,
+        asker: &Asker,
+        stop: &AtomicBool,
+    ) -> Result<Item> {
+        if asker.admin_serves(scheme) {
+            let saved: Saved = from_admin(scheme, SAVE, args, asker, stop)?;
+            return Ok(saved.item);
+        }
         Ok(providers::save(scheme, args, stop)?.item)
     }
 }
@@ -397,22 +482,35 @@ impl Secrets {
     /// Pass as shipped, and those the owner confirmed. An impostor serving a
     /// scheme first is never called with a reference or a value.
     pub(crate) fn trusted_providers(&self) -> Vec<(String, String)> {
+        self.trusted_for(&Asker::default())
+    }
+
+    /// As [`Self::trusted_providers`], with the admin's provider as it
+    /// serves `asker` on a person's worker.
+    fn trusted_for(&self, asker: &Asker) -> Vec<(String, String)> {
         let current = (self.config)().unwrap_or_default();
         let claims = self.claims(&current);
         let confirmed = self
             .with_store(|store| Ok(store.confirmed.providers.clone()))
             .unwrap_or_default();
-        claims
+        let mut trusted: Vec<(String, String)> = claims
             .into_iter()
             .filter(|claim| policy::provider_trusted(claim, &confirmed))
             .map(|claim| (claim.scheme, claim.plugin))
-            .collect()
+            .collect();
+        // The admin's, on a person's worker: their link is the trust.
+        for scheme in asker.admin_schemes() {
+            if !trusted.iter().any(|(served, _)| *served == scheme) {
+                trusted.push((scheme, crate::people::secrets::person::ADMIN_PLUGIN.into()));
+            }
+        }
+        trusted
     }
 
     /// Refuses a scheme no trusted provider serves now.
-    fn trusted(&self, scheme: &str) -> Result<()> {
+    fn trusted(&self, scheme: &str, asker: &Asker) -> Result<()> {
         if self
-            .trusted_providers()
+            .trusted_for(asker)
             .iter()
             .any(|(served, _)| served == scheme)
         {
@@ -539,11 +637,13 @@ impl Secrets {
 
     pub(crate) fn status(&self, who: &Who, stop: &AtomicBool) -> Result<StatusAnswer> {
         let effective = self.effective()?;
+        let asker = Asker::of(who);
+        let sight = Sight::of(&effective, who);
         let mut providers = Vec::new();
-        for (scheme, plugin) in self.trusted_providers() {
+        for (scheme, plugin) in self.trusted_for(&asker) {
             let mut status = self
                 .providers
-                .status(&scheme, stop)
+                .status(&scheme, &asker, stop)
                 .unwrap_or_else(|error| {
                     let state = match ErrorCode::of(&format!("{error:#}")) {
                         Some(ErrorCode::Locked) => ProviderState::Locked,
@@ -558,8 +658,7 @@ impl Secrets {
                     }
                 });
             let visible = |vault: &vendetta_protocol::secrets::Vault| {
-                policy::agent_sees(
-                    &effective,
+                sight.vault(
                     &scheme,
                     &vendetta_protocol::secrets::VaultName {
                         id: vault.id.clone(),
@@ -608,28 +707,24 @@ impl Secrets {
             "Search for 1 to 256 bytes"
         );
         let effective = self.effective()?;
+        let asker = Asker::of(who);
+        let sight = Sight::of(&effective, who);
         let mut found = Vec::new();
-        for (served, _) in self.trusted_providers() {
+        for (served, _) in self.trusted_for(&asker) {
             if scheme.is_some_and(|scheme| scheme != served) {
                 continue;
             }
             let vaults = match who {
                 Who::Agent(_) => {
-                    let selectors: Vec<_> = effective
-                        .agent_vaults
-                        .iter()
-                        .filter(|selector| selector.scheme == served)
-                        .collect();
-                    if selectors.is_empty() {
+                    if !sight.any(&served) {
                         continue;
                     }
-                    let status = self.providers.status(&served, stop)?;
+                    let status = self.providers.status(&served, &asker, stop)?;
                     let ids: Vec<String> = status
                         .vaults
                         .iter()
                         .filter(|vault| {
-                            policy::agent_sees(
-                                &effective,
+                            sight.vault(
                                 &served,
                                 &vendetta_protocol::secrets::VaultName {
                                     id: vault.id.clone(),
@@ -654,9 +749,10 @@ impl Secrets {
                     vaults: vaults.clone(),
                     limit,
                 },
+                &asker,
                 stop,
             )?;
-            let status = self.providers.status(&served, stop).ok();
+            let status = self.providers.status(&served, &asker, stop).ok();
             let vault_unique = |vault: &VaultName| {
                 status.as_ref().is_some_and(|status| {
                     status
@@ -675,7 +771,8 @@ impl Secrets {
             for item in result.items {
                 // A provider's answer outside the vaults asked for never reaches an agent.
                 if let Some(ids) = &vaults
-                    && !ids.contains(&item.vault.id)
+                    && (!ids.contains(&item.vault.id)
+                        || !sight.item(&served, &item.vault, &item.id))
                 {
                     continue;
                 }
@@ -711,7 +808,8 @@ impl Secrets {
     fn resolve(
         &self,
         references: &[SecretRef],
-        effective: Option<&Policy>,
+        sight: Option<&Sight>,
+        asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<Vec<Resolved>> {
         ensure!(
@@ -720,16 +818,22 @@ impl Secrets {
         );
         let mut resolved = Vec::new();
         for reference in references {
-            self.trusted(reference.scheme())?;
+            self.trusted(reference.scheme(), asker)?;
             // An agent's reference is resolved in the vaults it sees alone,
             // so no answer tells of an item elsewhere.
-            let asked = match effective {
+            let asked = match sight {
                 None => reference.clone(),
-                Some(effective) => self.within_visible(reference, effective, stop)?,
+                Some(sight) => self.within_visible(reference, sight, asker, stop)?,
             };
-            let described = self.providers.describe(&asked, Duration::ZERO, stop)?;
-            if let Some(effective) = effective
-                && !policy::agent_sees(effective, reference.scheme(), &described.item.vault)
+            let described = self
+                .providers
+                .describe(&asked, Duration::ZERO, asker, stop)?;
+            if let Some(sight) = sight
+                && !sight.item(
+                    reference.scheme(),
+                    &described.item.vault,
+                    &described.item.id,
+                )
             {
                 return Err(error(ErrorCode::NotFound, ""));
             }
@@ -747,18 +851,15 @@ impl Secrets {
     fn within_visible(
         &self,
         reference: &SecretRef,
-        effective: &Policy,
+        sight: &Sight,
+        asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<SecretRef> {
         let scheme = reference.scheme();
-        if !effective
-            .agent_vaults
-            .iter()
-            .any(|selector| selector.scheme == scheme)
-        {
+        if !sight.any(scheme) {
             return Err(error(ErrorCode::NotFound, ""));
         }
-        let status = self.providers.status(scheme, stop)?;
+        let status = self.providers.status(scheme, asker, stop)?;
         // A locked or signed-out provider says so, which tells of no item.
         match status.state {
             ProviderState::Ready => {}
@@ -771,8 +872,7 @@ impl Secrets {
             .iter()
             .filter(|vault| vault.id == reference.vault() || vault.name == reference.vault())
             .filter(|vault| {
-                policy::agent_sees(
-                    effective,
+                sight.vault(
                     scheme,
                     &vendetta_protocol::secrets::VaultName {
                         id: vault.id.clone(),
@@ -840,7 +940,13 @@ impl Secrets {
             return self.still_granted(agent, asked);
         }
         let effective = self.effective()?;
-        let items = self.resolve(&ask.references, Some(&effective), stop)?;
+        let who = Who::Agent(agent.clone());
+        let items = self.resolve(
+            &ask.references,
+            Some(&Sight::of(&effective, &who)),
+            &Asker::of(&who),
+            stop,
+        )?;
         let now = now_ms();
         let covered =
             self.with_store(|store| Ok(self.covered(store, &effective, agent, &items, now)))?;
@@ -1047,13 +1153,14 @@ impl Secrets {
             same_references(&ask.references, &open)?;
             self.await_decision(open, until, stop)
         } else {
-            let items = self.resolve(&ask.references, None, stop)?;
+            let items = self.resolve(&ask.references, None, &Asker::of(&Who::Owner), stop)?;
             let effective = self.effective()?;
+            let sight = Sight::of(&effective, &Who::Owner);
             let hidden = items.iter().any(|resolved| {
-                !policy::agent_sees(
-                    &effective,
+                !sight.item(
                     resolved.scheme(),
                     &resolved.described.item.vault,
+                    &resolved.described.item.id,
                 )
             });
             if !hidden {
@@ -1139,6 +1246,7 @@ impl Secrets {
                     field: resolved.described.field.clone(),
                     reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
                 },
+                &Asker::of(who).granted(Some(granted.clone()), program.clone()),
                 stop,
             ) {
                 Ok(value) => values.push(RevealedValue {
@@ -1233,6 +1341,7 @@ impl Secrets {
             Who::Owner => None,
             Who::Plugin { .. } => bail!("owner_only: secret_save is for agents and the owner"),
         };
+        let asker = Asker::of(who);
         let (scheme, vault, title, held, granted) = match &ask.request {
             Some(id) => {
                 // Asked again: the held values and the owner's pick.
@@ -1256,8 +1365,8 @@ impl Secrets {
             }
             None => {
                 check_save(&ask)?;
-                self.trusted(&ask.scheme)?;
-                let status = self.providers.status(&ask.scheme, stop)?;
+                self.trusted(&ask.scheme, &asker)?;
+                let status = self.providers.status(&ask.scheme, &asker, stop)?;
                 match status.state {
                     ProviderState::Ready => {}
                     ProviderState::Locked => return Err(error(ErrorCode::Locked, "")),
@@ -1265,12 +1374,13 @@ impl Secrets {
                     ProviderState::Error => return Err(error(ErrorCode::Failed, "")),
                 }
                 let effective = self.effective()?;
+                let sight = Sight::of(&effective, who);
                 let name = |vault: &vendetta_protocol::secrets::Vault| VaultName {
                     id: vault.id.clone(),
                     name: vault.name.clone(),
                 };
                 let sees = |vault: &vendetta_protocol::secrets::Vault| {
-                    agent.is_none() || policy::agent_sees(&effective, &ask.scheme, &name(vault))
+                    agent.is_none() || sight.whole(&ask.scheme, &name(vault))
                 };
                 let matching: Vec<&vendetta_protocol::secrets::Vault> = status
                     .vaults
@@ -1288,12 +1398,20 @@ impl Secrets {
                 }
                 let at_once = match agent {
                     None => Some(GrantedBy::Owner),
+                    // A vault the admin gives this person saves only after a card.
                     Some(_)
-                        if policy::selects(&effective.save_vaults, &ask.scheme, &name(chosen)) =>
+                        if !asker.admin_serves(&ask.scheme)
+                            && policy::selects(
+                                &effective.save_vaults,
+                                &ask.scheme,
+                                &name(chosen),
+                            ) =>
                     {
                         Some(GrantedBy::Allow)
                     }
-                    Some(_) if effective.yolo => Some(GrantedBy::Yolo),
+                    Some(_) if effective.yolo && !asker.admin_serves(&ask.scheme) => {
+                        Some(GrantedBy::Yolo)
+                    }
                     Some(_) => None,
                 };
                 match (at_once, agent) {
@@ -1360,6 +1478,7 @@ impl Secrets {
                 note: held.note.clone(),
                 reason: reason.clone().unwrap_or_else(|| "Vendetta".to_owned()),
             },
+            &Asker::of(who).granted(Some(granted.clone()), None),
             stop,
         );
         let code = match &outcome {
@@ -1391,7 +1510,7 @@ impl Secrets {
         let item = outcome?;
         // Names when they are unique, else the provider's ids, so the
         // reference a save answers is never ambiguous.
-        let vault_part = match self.providers.status(&scheme, stop) {
+        let vault_part = match self.providers.status(&scheme, &asker, stop) {
             Ok(status)
                 if status
                     .vaults
@@ -1411,6 +1530,7 @@ impl Secrets {
                 vaults: Some(vec![vault.id.clone()]),
                 limit: MAX_SEARCH,
             },
+            &asker,
             stop,
         );
         let title_part = match alike {
@@ -1907,10 +2027,6 @@ impl Secrets {
     /// Appends an audit entry (its `seq` and, when zero, `at_ms` assigned)
     /// and tells subscribers: for callers outside this module, such as a
     /// person's use of the admin's vaults.
-    #[allow(
-        dead_code,
-        reason = "for a person's use of the admin's vaults (phase 4)"
-    )]
     pub(crate) fn record(&self, mut entry: AuditEntry) -> Result<u64> {
         if entry.at_ms == 0 {
             entry.at_ms = now_ms();
@@ -2003,8 +2119,11 @@ impl Secrets {
             std::thread::sleep(Duration::from_millis(200));
         }
         let outcome = self
-            .trusted(reference.scheme())
-            .and_then(|()| self.providers.describe(reference, Duration::ZERO, stop))
+            .trusted(reference.scheme(), &Asker::default())
+            .and_then(|()| {
+                self.providers
+                    .describe(reference, Duration::ZERO, &Asker::default(), stop)
+            })
             .and_then(|described| {
                 let value = self.providers.reveal(
                     reference.scheme(),
@@ -2013,6 +2132,13 @@ impl Secrets {
                         item: described.item.id.clone(),
                         field: described.field.clone(),
                         reason: format!("Vendetta config: plugins.{name}.{}", path.join(".")),
+                    },
+                    &Asker {
+                        context: crate::people::secrets::Context {
+                            actor: Some(actor.clone()),
+                            ..Default::default()
+                        },
+                        project: None,
                     },
                     stop,
                 )?;

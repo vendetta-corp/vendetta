@@ -520,6 +520,8 @@ enum Mode {
         hints: JumpHints,
     },
     Help,
+    /// The jump dialog, over every agent and project.
+    Switcher(switcher::Switcher),
     Rename(String),
     /// Naming the conversation `key`; empty restores its own title.
     Name {
@@ -661,6 +663,7 @@ struct App {
     hub: crate::tasks_ui::Hub,
     hub_refresh: Option<mpsc::SyncSender<()>>,
     tasks_screen: Option<crate::tasks_ui::Screen>,
+    people_screen: Option<crate::people_ui::Screen>,
     overview: Option<crate::pages_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
     /// A manager's "Team model & effort".
@@ -697,6 +700,17 @@ struct App {
     /// Exited conversations are hidden from the tree and history; the
     /// chooser remembers it.
     hide_exited: bool,
+    /// Until the first panes and agents arrive: the lists say nothing yet.
+    reading: bool,
+    /// When this chooser's device last showed each agent and project, as the
+    /// jump dialog orders them.
+    visits: HashMap<String, i64>,
+    /// The agent, or else project, the chooser was opened from.
+    current_visit: Option<String>,
+    /// Managers whose teams the owner folded, by conversation; remembered.
+    folded_teams: HashSet<String>,
+    /// What each folded team's manager row shows, by manager.
+    team_folds: HashMap<String, rebuild::TeamFold>,
     /// The search matched only rows the view or the needs-you filter hides.
     hidden_matches: bool,
     reverse: bool,
@@ -1048,6 +1062,7 @@ impl App {
             hub: crate::tasks_ui::Hub::Off,
             hub_refresh: None,
             tasks_screen: None,
+            people_screen: None,
             overview: None,
             launch_dialog: None,
             team_dialog: None,
@@ -1080,12 +1095,18 @@ impl App {
             agent_filter: config.view.clone(),
             attention_only: false,
             hide_exited: false,
+            reading: false,
+            visits: HashMap::new(),
+            current_visit: None,
+            folded_teams: HashSet::new(),
+            team_folds: HashMap::new(),
             hidden_matches: false,
             reverse: false,
             mode: Mode::Normal,
             help_scroll: 0,
             help_max_scroll: 0,
-            icons: IconSet::detect(config.icons),
+            // `run` reads the fonts, or what it remembers of them.
+            icons: IconSet::with_ranges(config.icons, Vec::new()),
             large_icons: LargeIcons::new(),
             config,
             error: String::new(),
@@ -3096,6 +3117,7 @@ mod event_loop;
 mod keys;
 mod rebuild;
 mod screen;
+mod switcher;
 
 pub use event_loop::run;
 use keys::Flow;

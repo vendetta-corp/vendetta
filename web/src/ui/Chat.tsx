@@ -1,6 +1,6 @@
 // One conversation: its messages, the bars beneath them, and the composer.
 import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
 import { type ChatRow, type Message, type Pin, latestLine, machineDown, parseToolLine, rowMessages, sameRun, simpleMachine, simpleState, simpleWorking, startable, stateLabel, turnStart } from "../kit/models";
@@ -24,9 +24,9 @@ import { TeamChoicesDialog } from "./TeamChoices";
 import { UsageDialog } from "./Usage";
 import { StartCard, StartStatus, useStartView } from "./Start";
 import { VoicePanel, VoicePill } from "./Voice";
-import { CommandSince, LineBar } from "./LineBar";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
-import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
+import { LeaveButton, SharedInputLine, SharedMark, leaveConfirmation, useLeave, useReceived } from "./Sharing";
+import { ShareProject } from "./People";
 import { usePullUpToRefresh } from "./touch";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 
@@ -120,11 +120,8 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
   return kept;
 }
 
-/**
- * `command`: the chat in the command screen. The Master's is voice only, with the line
- * at its foot in place of the composer; an agent's beside it has a way to close.
- */
-export function Chat({ topic, inspector, inspectorRoom = inspector, command, pinned: pinnedTop }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "master" | "column"; pinned?: ReactNode }) {
+/** `command`: an agent's chat beside the command screen, with a way to close. */
+export function Chat({ topic, inspector, inspectorRoom = inspector, command }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "column" }) {
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
   const startView = useStartView(info?.start);
@@ -588,11 +585,11 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
         setPending(await prepareFiles([...e.dataTransfer.files], 0));
       }}
     >
-      <header className={cx("chat__head", command === "master" && "chat__head--command")}>
+      <header className="chat__head">
         <ChatMark master={info?.master} state={info && simple ? simpleState(info.state) : info?.state} avatar={info?.avatar} dim={machineDown(simple ? simpleMachine(info?.machine) : info?.machine) || (!!info?.shared && info.shared.state !== "linked")} />
         <div className="chat__title">
           <div className="chat__name" ref={nameRow}>
-            <h1 ref={title}>{command === "master" ? "Command" : name}</h1>
+            <h1 ref={title}>{name}</h1>
             {!tagBelow && <TeamTags topic={topic} opens className="chat__tag" />}
             <MachineMark machine={simple ? simpleMachine(info?.machine) : info?.machine} />
             <SharedMark shared={shared} />
@@ -621,12 +618,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
           </div>
           <p>
             {tagBelow && <TeamTags topic={topic} opens className="chat__tag line-tag" />}
-            {command === "master" ? (
-              <>
-                <span className="chat__state">Master</span>
-                <CommandSince />
-              </>
-            ) : info ? (
+            {info ? (
               <>
                 {/* Simple says only that the agent works or needs you; ready and not running look alike. */}
                 {info.start ? (
@@ -649,7 +641,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
             )}
           </p>
         </div>
-        {command === "master" ? null : command === "column" ? (
+        {command === "column" ? (
           <div className="chat__actions">
             {topic && (
               <Button size="sm" variant="ghost" onClick={() => store.show({ kind: "topic", topic })}>
@@ -691,7 +683,6 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
         {menu.at && <Menu items={menuItems} at={menu.at} onClose={menu.close} />}
       </header>
       <div ref={pinsRef}>{topic && info?.pins?.length ? <PinnedStrip topic={topic} pins={info.pins} onOpen={setPinned} /> : null}</div>
-      {pinnedTop}
       {finding !== null && (
         <FindBar
           query={finding}
@@ -832,10 +823,8 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
         {speakingHere && !voiceHere && !command && <ListenBar />}
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
-        {command !== "master" && ((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
-        {command === "master" ? (
-          <LineBar />
-        ) : shared && blocked ? (
+        {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
+        {shared && blocked ? (
           <SharedInputLine shared={shared} />
         ) : voiceHere ? (
           <VoicePanel />
@@ -860,7 +849,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, pin
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-      {sharing && topic && project && <ShareSheet project={project} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
+      {sharing && topic && project && <ShareProject project={project} onClose={() => setSharing(false)} />}
     </main>
   );
 }

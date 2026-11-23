@@ -405,7 +405,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # credentials = "~/.claude/.credentials.json" # Read by the plugin alone, never written.
 # claude = "~/.local/bin/claude" # Runs `claude auth status` near expiry; default: on PATH, else this.
 # upstream = "https://api.anthropic.com" # The API it forwards to; http:// only to loopback.
-# Your skills and MCP servers, shared one by one from People or `vendetta instance pick`
+# Your skills and MCP servers, shared one by one from People or `vendetta share`
 # (docs/plugins.md#skills-and-mcp-servers-you-share). These are the defaults.
 # [plugins.claude-proxy.share]
 # claude_dir = "~/.claude"
@@ -573,7 +573,7 @@ ephemeral_after = "30m" # 1m to 6d
 # Each machine works on its own clone: git pull before you start, git push when done.
 # """
 
-# People on this computer (docs/instances.md): each a Vendetta under your account, their
+# People on this computer (docs/people.md): each a Vendetta under your account, their
 # agents only in their container projects, in your rootless Podman.
 # [people]
 # memory = "2g"  # each of their machines
@@ -606,6 +606,7 @@ collapse_all = ["-"]
 toggle_branch = ["Space"]
 search = ["/"]
 jump = ["f"]
+switcher = ["Ctrl+k"]
 help = ["?"]
 preview = ["v"]
 preview_enter = ["Shift+Enter"] # toggle terminal focus in/out
@@ -639,6 +640,7 @@ native = ["b"]
 schedule = ["s"] # new schedule for the selection; on a schedule row, the schedules screen
 tasks = ["p"] # tasks, from the plugin serving them
 calendar = ["C"] # tasks on a week calendar with hourly timeline
+people = ["U"] # people and what each has from you, read-only
 new_agent = ["n"] # shared managed launch: provider, project, cwd, optional provider-filtered profile
 new_session = ["N"] # ordinary tmux session: name, existing absolute cwd, confirm and open
 quit = ["q"]
