@@ -75,11 +75,23 @@ These rules are the owner's: change them only when asked, and add new ones here,
   A dialog open in Claude's terminal that the Mod did not raise (Claude's own
   confirmations, drawn as AskUserQuestion with no model call behind them; MCP
   elicitations; one found covering the prompt of a running turn gone quiet) is
-  published as `dialog`, its question and options when it can tell, read `input`,
-  and told to the chats once (`read_agent_dialog`). It is never answered from
-  Vendetta: no typing into the terminal, no changing Claude's settings for it.
-  The Mod looks for it with an empty `prompt.fill` at the caret, and only while
-  one is known or a running turn has gone quiet.
+  published as `dialog`, its question and options when it can tell, read `input`
+  (`read_agent_dialog`). No Mod API answers one, so where its terminal takes an
+  answer as keys (`answer`: a digit for a confirmation of one single-choice
+  question; Accept/Decline, one plain choice field, or one text field of an MCP
+  form) the owner, alone, may answer it from an app device the app plugin serves
+  (`answer_agent_dialog`, supervised plugins and the chooser only): the worker
+  types the keys into the agent's tmux pane through its pinned-pane guard, only
+  once its screen shows that dialog, never into another host's terminal or an
+  agent outside tmux, and the answer counts only once the Mod sees the dialog
+  closed. One still open after its keys is the terminal's from then, never typed
+  into again. Never Escape, never a cancel, never Claude's settings changed for
+  it. The chats are told of any other once; the app's devices get the answerable
+  one as the chat's question card. Agents, the Master, schedules, Telegram, and
+  Discord never answer one. The Mod looks for it with an empty `prompt.fill` at
+  the caret, every heartbeat while one is known, and now and then while a running
+  turn has gone quiet; an MCP form opens at Claude's Elicitation hook, which
+  returns before the form is drawn, and closes with its ElicitationResult.
   Claude conversation reset stays local: reject remote /new and /clear before
   input or durable reset intent; never forward them as model text. Preserve
   normal observation of local /clear. Provider-tagged OMP/Claude profiles retain
@@ -131,6 +143,10 @@ reads idle again after the subagent's report wakes it into a new turn.
 Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.
+Claude Mod dialog changes, and `answer_agent_dialog`'s, also run `python3 tests/claude_dialog.py`,
+which has a paired app device answer Claude's own "Turn on the mods" confirmation and two MCP
+forms from their cards, through the real app plugin, and checks one answered in the terminal
+closes its card.
 Claude Mod command or model-switch changes also run `python3 tests/claude_model_choice.py`,
 which checks an agent moves to another model and effort idle and mid-turn, passes Claude's
 switch check once a reply warmed its cache, and that a dialog the Mod cannot settle is told

@@ -23,6 +23,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/auto_delete.rs`: `[auto_delete]`, which stopped conversations a pass deletes and why the rest stay
   (`auto_delete_plan`), and the worker's watched pass, through `src/agents/deletion.rs`'s confirmed-deletion path.
 - `src/agents/interactive.rs` and `crates/harness/integrations/interactive.ts`: exact-process native question/image IPC.
+- `src/agents/dialogs.rs`: the owner's answer to a dialog the agent's terminal shows that its bridge did not raise (`answer_agent_dialog`), typed into its tmux pane once the screen shows it; the keys each kind takes are `Dialog::keys` in `crates/protocol/src/harness.rs`. Rules: `plugins/harness-claude/AGENTS.md`.
 - `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 

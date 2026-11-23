@@ -299,7 +299,9 @@ and enter the server and code. The iPhone app is on TestFlight:
 
 - **Approvals are yours alone.** A Claude Code session's permission dialog shows Allow
   once and Deny in the iPhone and web apps, and you answer it there or at the terminal.
-  Telegram, Discord, agents, the Master, and schedules never answer one.
+  Claude's own prompts, such as its model switch after a flagged message, come there
+  as a question card. Telegram, Discord, agents, the Master, and schedules never
+  answer either.
 - **Agents Vendetta starts ask for approval.** Each provider uses its own approval
   mode, and Codex keeps its sandbox. Agents in a [machine](https://docs.vendetta.sh/running/machines/) run without
   prompts, inside their container. To run host agents without asking (YOLO), set

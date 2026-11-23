@@ -27,7 +27,7 @@ const outbound: [string, string, string][] = [
 >
   <h2>What Vendetta does and doesn't do</h2>
   <ul>
-    <li><b>Approvals are yours alone.</b> A Claude Code session's permission dialog shows Allow once and Deny in the iPhone and web apps, and you answer it there or at the terminal. Telegram, Discord, agents, the Master, and schedules never answer one.</li>
+    <li><b>Approvals are yours alone.</b> A Claude Code session's permission dialog shows Allow once and Deny in the iPhone and web apps, and you answer it there or at the terminal. Claude's own prompts, such as its model switch after a flagged message, come there as a question card. Telegram, Discord, agents, the Master, and schedules never answer either.</li>
     <li><b>Nothing uncertain is repeated.</b> If a prompt, launch, or deletion may or may not have happened, Vendetta says so and leaves it. A failed schedule stays stopped until you check.</li>
     <li><b>Input goes to one exact process.</b> Each is pinned and revalidated, so a stale button can't reach a replacement agent. Terminal output is treated as untrusted.</li>
     <li><b>Nothing listens on the network by default.</b> The app port is on loopback until you publish it, every connection needs a paired device, and only the owner you configure can talk to the bots.</li>

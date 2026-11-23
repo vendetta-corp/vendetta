@@ -159,9 +159,14 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
-  flagged message, its usage-credit consent, or an MCP server's request, arrive once as
-  a message, "Claude is asking in its terminal:", with the question and its choices.
-  Answer them in the terminal; until then the chat refuses messages and says why.
+  flagged message, its usage-credit consent, or an MCP server's request, come to the
+  iPhone and web apps as a question card when Claude runs in a tmux pane: pick an
+  option, or reply to the card with one, or with the text an MCP form's field asks
+  for. Vendetta types your answer into Claude's terminal and checks the dialog closed;
+  if it stayed open, the chat says so and you answer it there. Messages you send
+  meanwhile wait. MCP forms of more than one field, Claude outside tmux, and Telegram
+  and Discord get a message instead, "Claude is asking in its terminal:", with the
+  question and its choices; answer it there.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
   - omp and OpenCode receive them natively;
   - other providers get a private file path.
