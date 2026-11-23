@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-23
+lastUpdated: 2026-11-24
 lead: false
 ---
 
