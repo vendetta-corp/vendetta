@@ -178,6 +178,13 @@ final class MockSecrets: @unchecked Sendable {
         row("provider:pass", "Proton Pass", detail: "owner@example.test · pass://", status: "Ready", tone: "ok")
         section("providers", "Password managers", ["provider:pass"], always: true)
 
+        // Every credential by name, as the worker's Credentials section lists them.
+        row("cred:ref:telegram", "telegram · token", detail: "pass://Vendetta/Telegram bot", status: "config")
+        row("cred:cmd:speech", "speech · narration.api_key", detail: "Read by a command in config", status: "config")
+        row("cred:item:github", "GitHub PAT", detail: "Agents · login", status: "vault")
+        row("cred:item:npm", "npm token", detail: "Agents · custom", status: "vault")
+        section("credentials", "Credentials", ["cred:ref:telegram", "cred:cmd:speech", "cred:item:github", "cred:item:npm"], always: true)
+
         var see: [String] = []
         for vault in vaults {
             let key = "vault:pass:\(vault.id)"

@@ -61,7 +61,8 @@ struct SettingsView: View {
 
             // The `settings` slot after the app's own entries, by order: each a
             // row opening its page, such as the worker's Secrets.
-            let slot = model.uiSlot("settings")
+            // The admin's Secrets live on Sharing.
+            let slot = model.uiSlot("settings").filter { !(model.state.admin && $0.isSecrets) }
             if !slot.isEmpty {
                 Color.clear.frame(height: Quiet.Metrics.sectionAbove).quietSettingsRow(separator: false)
                 ForEach(slot) { entry in
@@ -262,6 +263,11 @@ struct SettingsView: View {
 
 /// A `settings` contribution: a row that opens its page, or runs what it names,
 /// with its badge, such as a change waiting for the owner.
+extension UiContribution {
+    /// The worker's own Secrets page.
+    var isSecrets: Bool { plugin == "vendetta" && name == "secrets" }
+}
+
 struct SettingsSlotRow: View {
     @Environment(AppModel.self) private var model
     var entry: UiContribution
