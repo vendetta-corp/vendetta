@@ -9,6 +9,7 @@ use chrono::{DateTime, Duration as Span, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
+use vendetta_protocol::rpc::alerts::Origin;
 
 /// Alerts waiting to fire.
 pub(super) const MAX_PENDING: usize = 64;
@@ -46,8 +47,10 @@ pub(crate) struct Alert {
     pub(crate) id: u64,
     pub(super) text: String,
     pub(super) sound: Sound,
-    /// The conversation of the agent that set it; `null` for the root chat.
+    /// The conversation of the agent it belongs to; `null` for the root chat.
     pub(crate) conversation_key: Option<String>,
+    /// What created it; an agent's conversation is `conversation_key`.
+    pub(crate) origin: Origin,
     pub(super) set_ms: i64,
     pub(crate) at_ms: i64,
     pub(super) state: AlertState,
@@ -72,7 +75,7 @@ impl Alerts {
         text: String,
         sound: Sound,
         at_ms: i64,
-        conversation_key: Option<String>,
+        origin: Origin,
         now_ms: i64,
     ) -> Result<Alert> {
         ensure!(
@@ -86,7 +89,8 @@ impl Alerts {
             id: self.last_id,
             text,
             sound,
-            conversation_key,
+            conversation_key: origin.conversation_key.clone(),
+            origin,
             set_ms: now_ms,
             at_ms,
             state: AlertState::Pending,
@@ -355,10 +359,32 @@ pub(super) fn request(request: &Request) -> Result<Value> {
         request.at.as_deref(),
         Local::now(),
     )?;
-    worker()?.call(
-        "alert",
-        json!({"text": text, "sound": request.sound, "at_ms": at_ms}),
-    )
+    let mut params = json!({"text": text, "sound": request.sound, "at_ms": at_ms});
+    if let Some(agent) = agent() {
+        params["agent"] = json!(agent);
+    }
+    worker()?.call("alert", params)
+}
+
+/// `VENDETTA_AGENT`: the agent a detached script's alerts, timers, and Live
+/// Activities belong to, when no agent runs it; `vendetta agent key` prints it.
+pub(crate) fn agent() -> Option<String> {
+    std::env::var("VENDETTA_AGENT")
+        .ok()
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+}
+
+/// Where a reply's alert or activity shows, as the CLI words it.
+pub(crate) fn chat(reply: &Value) -> String {
+    match reply["conversation_key"].as_str() {
+        Some(_) if agent().is_none() => "this agent's chat".into(),
+        Some(key) => {
+            let name = reply["origin"]["name"].as_str().unwrap_or(key);
+            format!("the chat of {name}")
+        }
+        None => "the root chat".into(),
+    }
 }
 
 /// Cancels a pending alert through the worker.
@@ -374,11 +400,7 @@ pub(crate) fn command(alert: &Request, noun: &str) -> Result<()> {
         .as_i64()
         .and_then(|at| Local.timestamp_millis_opt(at).single())
         .context("The worker's reply has no time")?;
-    let chat = if set["conversation_key"].is_string() {
-        "this agent's chat"
-    } else {
-        "the root chat"
-    };
+    let chat = chat(&set);
     println!(
         "{noun} {} fires at {} in {chat}; cancel it with vendetta alert --cancel {}.",
         set["id"],
@@ -398,6 +420,23 @@ pub(crate) fn cancel_command(id: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vendetta_protocol::rpc::alerts::OriginKind;
+
+    fn agent(key: &str) -> Origin {
+        Origin {
+            kind: OriginKind::Agent,
+            name: "Agent".into(),
+            conversation_key: Some(key.into()),
+        }
+    }
+
+    fn process() -> Origin {
+        Origin {
+            kind: OriginKind::Process,
+            name: "watch.py".into(),
+            conversation_key: None,
+        }
+    }
 
     #[test]
     fn durations_read_hours_minutes_and_seconds_in_order() {
@@ -471,16 +510,10 @@ mod tests {
         let mut alerts = Alerts::default();
         let now = 1_800_000_000_000;
         let later = alerts
-            .add(
-                "Later".into(),
-                Sound::Bell,
-                now + 2000,
-                Some("c".into()),
-                now,
-            )
+            .add("Later".into(), Sound::Bell, now + 2000, agent("c"), now)
             .unwrap();
         let sooner = alerts
-            .add("Sooner".into(), Sound::Ping, now + 1000, None, now)
+            .add("Sooner".into(), Sound::Ping, now + 1000, process(), now)
             .unwrap();
         assert!(sooner.id > later.id, "IDs follow the order alerts are set");
         let states = |alerts: &Alerts| -> Vec<(String, AlertState)> {
@@ -515,11 +548,18 @@ mod tests {
         assert_eq!(
             serde_json::to_value(alerts.list()[0]).unwrap(),
             json!({"id": later.id, "text": "Later", "sound": "bell", "conversation_key": "c",
+                   "origin": {"kind": "agent", "name": "Agent", "conversation_key": "c"},
                    "set_ms": now, "at_ms": now + 2000, "state": "fired", "ended_ms": now + 5000})
         );
         // A cancelled alert never fires, and cancels once.
         let timer = alerts
-            .add("Rest".into(), Sound::Ping, now + 90_000, None, now + 6000)
+            .add(
+                "Rest".into(),
+                Sound::Ping,
+                now + 90_000,
+                process(),
+                now + 6000,
+            )
             .unwrap();
         let cancelled = alerts.cancel(timer.id, now + 7000).unwrap();
         assert_eq!(
@@ -533,25 +573,31 @@ mod tests {
         // A restart's IDs still increase, following the clock.
         let mut restarted = Alerts::default();
         let next = restarted
-            .add("After".into(), Sound::Ping, now + 10, None, now + 10)
+            .add("After".into(), Sound::Ping, now + 10, process(), now + 10)
             .unwrap();
         assert!(next.id > sooner.id);
 
         for index in 0..MAX_PENDING {
             alerts
-                .add(format!("{index}"), Sound::Ping, now + 60_000, None, now)
+                .add(
+                    format!("{index}"),
+                    Sound::Ping,
+                    now + 60_000,
+                    process(),
+                    now,
+                )
                 .unwrap();
         }
         assert!(
             alerts
-                .add("over".into(), Sound::Ping, now, None, now)
+                .add("over".into(), Sound::Ping, now, process(), now)
                 .is_err()
         );
         assert_eq!(alerts.list().len(), MAX_PENDING + 3);
         assert!(alerts.fire(now + 60_000));
         assert_eq!(alerts.list().len(), MAX_ENDED);
         alerts
-            .add("room".into(), Sound::Ping, now, None, now)
+            .add("room".into(), Sound::Ping, now, process(), now)
             .unwrap();
     }
 
