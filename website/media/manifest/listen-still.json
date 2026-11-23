@@ -1,0 +1,11 @@
+{
+  "slug": "listen-still",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/listen-dark.png",
+  "srcLight": "/media/listen-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The Listen player bar on iPhone reading a reply aloud, with a scrubber, pause, skip back and forward, and speed",
+  "frame": "phone"
+}

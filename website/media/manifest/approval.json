@@ -1,0 +1,12 @@
+{
+  "slug": "approval",
+  "kind": "clip",
+  "surface": "iphone",
+  "src": "/media/approval.mp4",
+  "poster": "/media/approval.jpg",
+  "width": 1206,
+  "height": 2622,
+  "seconds": 9.3,
+  "alt": "On iPhone, an approval card shows the migration command an agent wants to run on staging; after Allow once the card reads Allowed and the agent reports the result. Shown as a sequence of states.",
+  "frame": "phone"
+}

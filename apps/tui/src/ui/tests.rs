@@ -65,6 +65,53 @@ fn team_fixture() -> App {
     app
 }
 
+#[test]
+fn an_idle_manager_whose_team_works_shows_team_working() {
+    let mut app = team_fixture();
+    app.panes[2].agents[0].state = State::Running;
+    let listed = |pid: u32, title: &str, manager: bool, managed_by: Option<&str>| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "team_working": manager,
+                "managers": managed_by.into_iter().collect::<Vec<_>>()})
+    };
+    app.teams = Teams::listed(
+        &[
+            listed(200, "Lead", true, None),
+            listed(201, "Fix A", false, Some("k-200")),
+            listed(202, "Fix B", false, Some("k-200")),
+        ],
+        &[],
+    );
+    app.rebuild();
+    let lead = row_of(&app, "Lead");
+    let badges = summary(
+        &app.rows[lead],
+        &app.panes,
+        &app.unplaced,
+        &app.teams,
+        &app.icons,
+        &LargeIcons::new(),
+    );
+    // The team glyph in the running colour, never the idle one.
+    let team = app.icons.get(Icon::Manager);
+    let span = badges
+        .spans
+        .iter()
+        .find(|span| span.content.starts_with(team))
+        .unwrap_or_else(|| panic!("no team glyph: {badges}"));
+    assert_eq!(span.style.fg, Some(GREEN));
+    assert!(!badges.to_string().contains(app.icons.state(State::Idle)));
+    assert_eq!(app.teams.shown(&app.panes[0].agents[0]), Shown::TeamWorking);
+    assert_eq!(Shown::TeamWorking.label(), "TEAM WORKING");
+    // Its own state stays idle; a member's never reads Team working.
+    assert_eq!(app.panes[0].agents[0].state, State::Idle);
+    assert_eq!(app.teams.shown(&app.panes[3].agents[0]), Shown::Idle);
+    // Only an idle manager is: a running one shows running.
+    app.panes[0].agents[0].state = State::Running;
+    assert_eq!(app.teams.shown(&app.panes[0].agents[0]), Shown::Running);
+}
+
 fn row_of(app: &App, label: &str) -> usize {
     app.rows
         .iter()
@@ -1691,9 +1738,9 @@ fn projects_count_their_agents_by_state_beside_their_names() {
     app.rebuild();
     let alpha = app.project_rows()[0];
     let beta = app.project_rows()[1];
-    // Approval, input, running, idle, unknown, exited.
-    assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 1]);
-    assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0]);
+    // Approval, input, running, team working, idle, unknown, exited.
+    assert_eq!(app.project_counts(alpha), [0, 2, 1, 0, 0, 0, 1]);
+    assert_eq!(app.project_counts(beta), [0, 1, 0, 0, 0, 0, 0]);
     app.selected = alpha;
     let text = rendered(&mut app, 200, 50);
     let line = |name: &str| {
@@ -3228,7 +3275,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
         &app.rows[0],
         &app.panes,
         &app.unplaced,
-        &app.teams.machines,
+        &app.teams,
         &app.icons,
         &app.large_icons,
     );
@@ -3245,7 +3292,7 @@ fn session_shows_each_status_in_tab_pane_and_process_order() {
             &app.rows[1],
             &app.panes,
             &app.unplaced,
-            &app.teams.machines,
+            &app.teams,
             &app.icons,
             &app.large_icons
         )
@@ -3557,7 +3604,7 @@ fn agents_outside_tmux_join_their_project_and_never_target_a_pane() {
             &app.rows[child],
             &app.panes,
             &app.unplaced,
-            &app.teams.machines,
+            &app.teams,
             &app.icons,
             &LargeIcons::new()
         )
@@ -3672,7 +3719,7 @@ fn shared_agents_list_apart_and_refuse_what_their_sharer_keeps() {
             &app.rows[row],
             &app.panes,
             &app.unplaced,
-            &app.teams.machines,
+            &app.teams,
             &app.icons,
             &LargeIcons::new(),
         )
@@ -3855,7 +3902,7 @@ fn machine_agents_join_their_project_apart_from_every_host_pane() {
             &app.rows[row],
             &app.panes,
             &app.unplaced,
-            &app.teams.machines,
+            &app.teams,
             &app.icons,
             &LargeIcons::new(),
         )

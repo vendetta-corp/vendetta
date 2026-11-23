@@ -1,0 +1,11 @@
+{
+  "slug": "marks-audio-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/marks-audio-web-dark.png",
+  "srcLight": "/media/marks-audio-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "A sound effect open in the marks editor on a phone: its waveform, the play control, and the In and Out buttons that mark a segment",
+  "frame": "phone"
+}

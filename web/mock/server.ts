@@ -23,7 +23,7 @@ import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
 import { handlePage, handleTimer } from "./pages";
-import { commandFeed, commandLog, handleCommand, resetCommand } from "./command";
+import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
 import { progressRoute, resetProgress } from "./progress";
@@ -154,6 +154,8 @@ function handle(ws: any, frame: J) {
       return handleTimer(ws, frame);
     case "narrate":
       return handleNarrate(ws, frame);
+    case "transcribe":
+      return handleTranscribe(ws, frame);
     case "agents":
       return handleAgents(ws, frame);
     case "command":
@@ -181,6 +183,14 @@ Bun.serve({
       emptyWorld();
       resetLink();
       return new Response("empty");
+    }
+    if (url.pathname === "/group") {
+      // A project the server still lists whose chats are all gone, as auto-delete leaves one.
+      const name = url.searchParams.get("name") ?? "";
+      const group = { id: `g-${name}`, name };
+      groups.push(group);
+      emit({ type: "group", group });
+      return Response.json(group);
     }
     if (url.pathname === "/master-history") {
       setMasterInHistory(true);
@@ -282,6 +292,12 @@ Bun.serve({
     if (secretCard) return secretCard;
     if (url.pathname === "/command-feed") return new Response(commandFeed());
     if (url.pathname === "/command-log") return Response.json(commandLog);
+    if (url.pathname === "/transcripts") {
+      transcripts.push(...url.searchParams.getAll("text"));
+      return new Response("queued");
+    }
+    if (url.pathname === "/transcribe-log") return Response.json(transcribed);
+    if (url.pathname === "/command-approval") return new Response(commandApproval(url.searchParams.get("topic") ?? "t4"));
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
       const topic = url.searchParams.get("topic") ?? "t4";

@@ -8,10 +8,13 @@ enum HomeTab: String, CaseIterable, Identifiable {
 }
 
 /// Chats and History, under the search field at the top of each list; on
-/// Chats, beside them, whether the chats show as a tree or as projects.
+/// Chats, beside them, command mode's headset and whether the chats show as
+/// a tree or as projects.
 struct HomeTabs: View {
     @Binding var tab: HomeTab
     var layout: Binding<ChatsLayout>? = nil
+    /// Opens command mode, where Vendetta transcribes.
+    var command: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -20,6 +23,23 @@ struct HomeTabs: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("home-tab")
+            if let command, tab == .chats {
+                Button {
+                    Haptics.select()
+                    // An open line to Master, over the app: where you are stays under it.
+                    command()
+                } label: {
+                    Image(systemName: "headphones")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Quiet.ink2)
+                        .frame(width: 44, height: 32)
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Command Mode")
+                .accessibilityIdentifier("command-enter")
+            }
             if let layout, tab == .chats { ChatsLayoutToggle(layout: layout) }
         }
         .listRowSeparator(.hidden)
@@ -64,7 +84,7 @@ struct HomeStatus: View {
         return Counts(
             asking: states.filter { $0 == .question }.count,
             approvals: states.filter { $0 == .approval }.count,
-            running: states.filter { $0 == .running || $0 == .starting }.count,
+            running: states.filter(\.working).count,
             due: due)
     }
 

@@ -8,7 +8,8 @@ one; muting: who may mute whom, refusals, `muted` on every listing, and the
 change events; and a manager deleting members it no longer needs, only its
 own and never a kept one. Nested teams: a manager's create --manager starts a
 sub-manager in its team, muted, briefed with its manager, with its own members;
-cycles and the Master refuse; releasing a sub-manager keeps its team, and a
+cycles and the Master refuse; an idle manager whose member runs is team
+working in list_agents, list_history, and the overview; releasing a sub-manager keeps its team, and a
 briefed manager is told as it leaves or joins a team; a manager
 deletes a sub-manager only once its team is empty. Every agent is a harmless
 fixture that logs its input."""
@@ -208,6 +209,34 @@ def main():
             assert placed[lead]['title'] == 'Ship the release', placed[lead]
             assert history[lead]['title'] == 'Ship the release', history[lead]
             print('PASS a new manager starts with its team and is briefed with the request once')
+
+            # A member at work makes its idle manager team working, in every listing.
+            def report(name, state):
+                pid = fixtures[name][1]
+                start = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+                path = hooks / f'{pid}.json'
+                path.with_suffix('.tmp').write_text(json.dumps(dict(
+                    provider='omp', pid=pid, process_start=start, session_id=f'team-{pid}',
+                    state=state, detail='Fixture ' + state, updated_ms=int(time.time() * 1000))))
+                path.with_suffix('.tmp').replace(path)
+
+            def marks():
+                live = {agent['conversation_key']: agent for agent in agents().values()}
+                entries = {entry['conversation_key']: entry
+                           for entry in rpc.call('list_history', {'limit': 50})['entries']}
+                overview = rpc.call('overview')
+                working = {agent['conversation_key']: agent['state'] for agent in overview['running']}
+                return (live[lead]['team_working'], live[lead]['state'], entries[lead]['team_working'],
+                        working.get(lead), live[key['a']]['team_working'])
+
+            report('a', 'running')
+            wait_for(lambda: marks() == (True, 'idle', True, 'team_working', False),
+                     lambda: f'The manager was not team working: {marks()}')
+            report('a', 'idle')
+            wait_for(lambda: marks() == (False, 'idle', False, None, False),
+                     lambda: f'The manager stayed team working: {marks()}')
+            print('PASS an idle manager with a running member is team working in list_agents, '
+                  'list_history, and the overview, and not once its team is idle')
 
             for refused, reason in (
                 ({'manager': key['a'], 'members': [lead]}, 'cannot join the team of a manager'),

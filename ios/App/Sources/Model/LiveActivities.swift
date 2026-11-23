@@ -65,6 +65,10 @@ final class LiveActivities {
                     }
                 }
             }
+            // Command mode never outlives the app: one left from before is stale.
+            for activity in Activity<VendettaActivity>.activities where activity.attributes.kind == .command {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
             for activity in Activity<VendettaActivity>.activities { watch(activity) }
             Task { @MainActor in
                 for await activity in Activity<VendettaActivity>.activityUpdates { watch(activity) }
@@ -101,7 +105,9 @@ final class LiveActivities {
 
     private var activities: [JSON] {
         #if canImport(ActivityKit)
+            // Command mode's is the app's own: the server never pushes to it.
             return Activity<VendettaActivity>.activities
+                .filter { $0.attributes.kind != .command }
                 .filter { $0.activityState == .active || $0.activityState == .stale }
                 .map { activity in
                     var entry: [String: JSON] = ["key": .string(activity.attributes.key)]
@@ -166,6 +172,74 @@ final class LiveActivities {
         }
     #endif
 
+    // MARK: Command mode
+
+    /// Command mode's activity ended on the phone (swiped away, or by iOS).
+    var commandEnded: (() -> Void)?
+    private var lastCommand: LiveContent?
+    private var nextCommand: LiveContent?
+    private var updatingCommand = false
+
+    /// Command mode's activity is on the lock screen.
+    var commandShowing: Bool {
+        #if canImport(ActivityKit)
+            Activity<VendettaActivity>.activities.contains {
+                $0.attributes.kind == .command && $0.activityState == .active
+            }
+        #else
+            false
+        #endif
+    }
+
+    /// Starts command mode's activity, or updates the one running: started
+    /// here with no push token, since only the app updates it.
+    func command(_ content: LiveContent) {
+        guard content != lastCommand else { return }
+        lastCommand = content
+        #if canImport(ActivityKit)
+            let running = Activity<VendettaActivity>.activities.filter {
+                $0.attributes.kind == .command && $0.activityState == .active
+            }
+            if let activity = running.first {
+                // One update at a time, the newest content last.
+                nextCommand = content
+                guard !updatingCommand else { return }
+                updatingCommand = true
+                Task { @MainActor in
+                    while let next = self.nextCommand {
+                        self.nextCommand = nil
+                        await activity.update(ActivityContent(state: next, staleDate: nil, relevanceScore: 100))
+                    }
+                    self.updatingCommand = false
+                }
+                return
+            }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+            let key = "command@\(Int64(Date().timeIntervalSince1970 * 1000))"
+            guard
+                let activity = try? Activity.request(
+                    attributes: VendettaActivity(kind: .command, key: key),
+                    content: ActivityContent(state: content, staleDate: nil, relevanceScore: 100), pushType: nil)
+            else { return }
+            Task { @MainActor in
+                for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                    if self.lastCommand != nil { self.commandEnded?() }
+                    break
+                }
+            }
+        #endif
+    }
+
+    /// Command mode ended: its activity goes at once.
+    func endCommand() {
+        lastCommand = nil
+        #if canImport(ActivityKit)
+            for activity in Activity<VendettaActivity>.activities where activity.attributes.kind == .command {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
+        #endif
+    }
+
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
     /// The status activity's first content, from the chats the app holds,
@@ -174,7 +248,7 @@ final class LiveActivities {
     static func status(_ topics: [Topic], project: (Topic) -> (name: String, color: Int?)) -> LiveContent {
         let live = topics.filter { $0.state != .exited }
         let asking = live.filter { $0.state.needsAttention }
-        let working = live.filter { $0.state == .running || $0.state == .starting }
+        let working = live.filter { $0.state.working }
         var rows: [LiveContent.ProjectRow] = []
         for topic in asking + working {
             let (name, color) = project(topic)

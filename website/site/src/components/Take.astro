@@ -1,0 +1,73 @@
+---
+// One take of a capture inside the frame its manifest names.
+import { srcset, type Manifest } from "../lib/media";
+interface Props {
+  m: Manifest;
+  /** Which widths never draw this take, so they never fetch it: "phone" is under 760 px, "wide" is from 760 px. */
+  skip?: "phone" | "wide";
+  /** Opens enlarged when clicked on a wide screen. */
+  zoom?: boolean;
+  /** "loop" plays muted while in view; "player" shows controls. Clips loop, films play. */
+  mode?: "loop" | "player";
+  title?: string;
+  caption?: string;
+  eager?: boolean;
+  /** A clip shows as its poster only. */
+  still?: boolean;
+  /** How wide the capture is drawn, for the browser's choice of file. */
+  sizes?: string;
+  class?: string;
+}
+const { m, skip, zoom = false, title, caption, eager = false, class: cls } = Astro.props;
+// Clips loop, and so does a short film with no words on it; a film with words is played.
+const mode = Astro.props.mode ?? (m.kind === "clip" || (!m.captions && (m.seconds ?? 0) <= 20) ? "loop" : "player");
+const video = m.kind !== "still" && !Astro.props.still;
+// A clip shown as a still is its poster.
+const src = m.kind !== "still" ? (m.poster ?? m.src) : m.src;
+const window = m.frame === "browser" || m.frame === "terminal";
+// Footage with one theme keeps the product's dark chrome on a light page.
+const dark = video || !m.srcLight || m.kind !== "still";
+const sizes =
+  Astro.props.sizes ??
+  (m.frame === "phone" ? "(max-width: 759px) min(340px, 92vw), 248px" : "(max-width: 704px) 100vw, 640px");
+// A width that never draws this take gets a one-pixel image in its place and fetches nothing.
+const BLANK = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==";
+const never = skip === "phone" ? "(max-width: 759px)" : skip === "wide" ? "(min-width: 760px)" : undefined;
+const light = m.kind === "still" ? m.srcLight : undefined;
+const loop = mode === "loop";
+// A clip's poster is an image under the video, so it loads late and at the size drawn.
+// A film keeps its controls, which would cover that image, and takes a poster attribute.
+const poster = srcset(m.poster)?.split(", ").map((entry) => entry.split(" ")[0]).filter((url) => !/-(\d{4,})\.webp$/.test(url) || /-1280\.webp$/.test(url)).pop() ?? m.poster;
+const img = { width: m.width, height: m.height, sizes, loading: eager ? "eager" : "lazy", decoding: "async", fetchpriority: eager ? "high" : undefined } as const;
+---
+<figure class:list={["media", `media-${m.frame}`, skip === "phone" && "take-wide", skip === "wide" && "take-phone", cls]} data-slug={m.slug}
+  data-zoom={zoom ? (m.kind === "still" ? "still" : "clip") : undefined} data-zoom-src={zoom ? m.src : undefined} data-zoom-light={zoom ? light : undefined}
+  data-zoom-w={zoom ? m.width : undefined} data-zoom-h={zoom ? m.height : undefined} data-zoom-alt={zoom ? m.alt : undefined}>
+  <div class:list={[m.frame === "phone" ? "phone" : "frame", m.frame === "terminal" && "terminal", dark && "dark"]}>
+    {window && <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i>{title && <span>{title}</span>}</div>}
+    <div class="media-box" style={`--ar:${m.width}/${m.height}`}>
+      {video ? (
+        <Fragment>
+          {loop && m.poster && (
+            <picture>
+              {never && <source media={never} srcset={BLANK} />}
+              <img class="media-el" src={m.poster} srcset={srcset(m.poster)} alt="" {...img} />
+            </picture>
+          )}
+          <video class="media-el" width={m.width} height={m.height} preload="none" poster={loop || never ? undefined : poster} data-poster={!loop && never ? poster : undefined}
+            playsinline controls={!loop} muted={loop} loop={loop} data-mode={mode} aria-label={m.alt}>
+            <source src={m.src} type="video/mp4" />
+          </video>
+        </Fragment>
+      ) : (
+        <picture>
+          {never && <source media={never} srcset={BLANK} />}
+          {light && <source media="(prefers-color-scheme: light)" srcset={srcset(light) ?? light} sizes={sizes} />}
+          <img class="media-el" src={src} srcset={srcset(src)} alt={m.alt} {...img} />
+        </picture>
+      )}
+      {video && loop && <button class="media-play" type="button" hidden>Play</button>}
+    </div>
+  </div>
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>

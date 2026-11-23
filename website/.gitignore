@@ -1,0 +1,22 @@
+# Media lives in R2 (scripts/media.mjs, README.md "Media"): never commit these.
+*.mp4
+*.m4v
+*.mov
+*.webm
+*.mkv
+*.mp3
+*.m4a
+*.wav
+*.ogg
+*.opus
+*.aac
+*.flac
+*.zip
+*.gz
+*.tgz
+*.xz
+*.7z
+*.part-*
+# media.mjs: large files without a media extension, kept in R2
+/media/films/promo/assets/textures/promo/page.png
+# media.mjs end

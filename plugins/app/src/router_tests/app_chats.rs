@@ -318,11 +318,16 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
         assert!(state.command_marker(1, Some(&topic)).is_none());
         assert!(state.command_marker(2, None).is_none());
     }
-    // The router puts the marker before the prompt.
+    // The router puts the marker before the prompt and the feed's notice after it.
     let marker = hub.lock().command_marker(1, None);
+    let notice = format!(
+        "{}\n\n- \"Fix\" exited.",
+        vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING
+    );
     hub.submit(crate::app::OwnerInput {
         page_marks: None,
         preamble: marker.clone(),
+        postscript: Some(notice.clone()),
         client_id: "client-marked".into(),
         topic: Some(topic.clone()),
         text: Some("What's going on?".into()),
@@ -342,7 +347,10 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
         .find(|(name, _)| name == "send_message")
         .map(|(_, args)| args["text"].clone())
         .unwrap();
-    assert_eq!(sent, format!("{}\nWhat's going on?", marker.unwrap()));
+    assert_eq!(
+        sent,
+        format!("{}\nWhat's going on?\n\n{notice}", marker.unwrap())
+    );
     let shown = app_messages(&hub)
         .into_iter()
         .find(|message| message["client_id"] == "client-marked")

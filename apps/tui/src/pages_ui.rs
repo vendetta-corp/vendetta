@@ -762,6 +762,7 @@ impl Screen {
                                 let filter = self.kept_filter(&shown);
                                 let mut view = View::new(page, filter);
                                 view.drafts = self.kept_drafts(&shown);
+                                view.open_trees = self.kept_trees(&shown);
                                 self.view = Some(view);
                             }
                         }
@@ -1050,6 +1051,37 @@ impl Screen {
         }
         serde_json::from_value(crate::ui::remembered_value(&Self::filter_key(shown)))
             .unwrap_or_default()
+    }
+
+    fn trees_key(shown: &Shown) -> String {
+        format!("page_trees:{}/{}", shown.plugin, shown.page)
+    }
+
+    /// The trees this viewer left open on a page, by node key.
+    fn kept_trees(&self, shown: &Shown) -> HashSet<String> {
+        if !self.remembers {
+            return HashSet::new();
+        }
+        serde_json::from_value(crate::ui::remembered_value(&Self::trees_key(shown)))
+            .unwrap_or_default()
+    }
+
+    /// Opens or closes the focused card's team, remembered for the page.
+    fn toggle_tree(&mut self, icons: &IconSet) {
+        let mut toggled = false;
+        self.with_view(icons, |view, look| toggled = view.toggle_tree(look));
+        if !toggled {
+            self.status = Some(("This card has no team to show.".into(), true));
+            return;
+        }
+        if let (Some(view), Some(shown), true) = (&self.view, &self.shown, self.remembers) {
+            let mut open: Vec<&String> = view.open_trees.iter().collect();
+            open.sort();
+            crate::ui::remember_value(
+                &Self::trees_key(shown),
+                serde_json::to_value(open).unwrap_or_default(),
+            );
+        }
     }
 
     fn set_filter(&mut self, filter: Filter) {
@@ -1507,6 +1539,11 @@ impl Screen {
             Some(Action::NextProject | Action::PreviousProject) => {
                 return self.next_nav(action == Some(Action::NextProject));
             }
+            Some(Action::Switch) => match self.view.as_ref().and_then(View::switched) {
+                Some(filter) => self.set_filter(filter),
+                None => self.status = Some(("This page has no switch.".into(), true)),
+            },
+            Some(Action::ToggleBranch) => self.toggle_tree(icons),
             Some(Action::Actions) => self.open_menu(None),
             Some(Action::Up | Action::Down | Action::Collapse | Action::Expand) => {
                 let direction = match action {
@@ -2928,6 +2965,26 @@ impl Screen {
         {
             hints.push((Action::Filter, "filter"));
         }
+        if self
+            .view
+            .as_ref()
+            .is_some_and(|view| view.facets().iter().any(|facet| facet.toggle))
+        {
+            hints.push((Action::Switch, "switch"));
+        }
+        if let Some(view) = &self.view
+            && let Some(focus) = &view.focus
+            && view.tree_shown(focus)
+        {
+            hints.push((
+                Action::ToggleBranch,
+                if view.open_trees.contains(focus) {
+                    "close team"
+                } else {
+                    "team"
+                },
+            ));
+        }
         if self.chosen().is_some() {
             hints.extend([(Action::Prompt, "message"), (Action::Actions, "actions")]);
         } else if self.focus().is_some_and(|key| self.has_actions(&key)) {
@@ -4025,6 +4082,10 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
             "Answer the selected card's question, approval, or request for a secret",
         ),
         (keys.label(Action::Search), "Search the page; Esc clears it"),
+        (
+            keys.label(Action::ToggleBranch),
+            "Open or close the selected manager's team beneath its card",
+        ),
         (
             keys.label(Action::NextProject),
             "The next of the plugins' pages",

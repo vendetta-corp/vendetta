@@ -1,0 +1,37 @@
+<!doctype html><html><head><title>Pricing options</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>:root{--bg:#fff;--fg:#1c1c1e;--card:#f2f2f7;--line:#d1d1d6;--accent:#0a84ff;--soft:#6e6e73}
+@media (prefers-color-scheme:dark){:root{--bg:#000;--fg:#f2f2f7;--card:#1c1c1e;--line:#38383a;--soft:#98989f}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:16px -apple-system,system-ui}
+h2{margin:0}.sub{color:var(--soft);margin:4px 0 0;font-size:15px}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-top:12px;border:2px solid transparent}
+.card.on{border-color:var(--accent)}.top{display:flex;align-items:baseline;gap:8px}
+.name{font-weight:600;font-size:18px}.price{margin-left:auto;font:600 18px ui-monospace,monospace}
+.row{display:flex;justify-content:space-between;font-size:14px;color:var(--soft);margin-top:6px}
+.row b{color:var(--fg);font-weight:500}
+button{min-height:46px;border:0;border-radius:12px;padding:0 16px;font:600 16px -apple-system,system-ui;background:var(--accent);color:#fff;width:100%;margin-top:14px}
+#status{min-height:20px;color:var(--soft);font-size:14px}</style></head><body>
+<h2>Pricing options</h2><p class="sub">From 412 trials in October. Pick one to test for two weeks.</p>
+<div id="options"></div><button id="send">Test this one</button><p id="status"></p>
+<script>
+const options = [
+  ["Per seat", "€9 / seat", "Trial to paid", "11.4%", "Revenue per account", "€41"],
+  ["Flat team plan", "€49 / month", "Trial to paid", "14.8%", "Revenue per account", "€49"],
+  ["Per booking", "€0.20 / booking", "Trial to paid", "17.1%", "Revenue per account", "€33"],
+];
+let picked = 1;
+function render() {
+  const box = document.getElementById('options'); box.innerHTML = '';
+  options.forEach(([name, price, a, av, b, bv], index) => {
+    const card = document.createElement('div'); card.className = 'card' + (index === picked ? ' on' : '');
+    card.innerHTML = `<div class="top"><span class="name">${name}</span><span class="price">${price}</span></div>
+      <div class="row"><span>${a}</span><b>${av}</b></div><div class="row"><span>${b}</span><b>${bv}</b></div>`;
+    card.onclick = () => { picked = index; render(); };
+    box.append(card);
+  });
+}
+render();
+document.getElementById('send').onclick = async () => {
+  try { await vendetta.send('Test: ' + options[picked][0]); document.getElementById('status').textContent = 'Sent to the growth lead'; } catch (e) { document.getElementById('status').textContent = e.message; }
+};
+</script></body></html>

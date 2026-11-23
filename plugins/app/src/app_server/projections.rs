@@ -204,7 +204,8 @@ pub(super) fn names(text: &str, name: &str) -> bool {
 }
 
 /// History as the app lists it: clean titles, live agents first (running
-/// ones before the rest), then by recent activity.
+/// ones, and managers whose team works, before the rest), then by recent
+/// activity.
 pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let mut entries: Vec<wire::HistoryEntry> = entries
@@ -226,6 +227,9 @@ pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
                 state: match (entry["exited"].as_bool(), entry["state"].as_str()) {
                     (Some(true), _) => wire::TopicState::Exited,
                     (_, Some("running")) => wire::TopicState::Running,
+                    (_, Some("idle")) if entry["team_working"] == true => {
+                        wire::TopicState::TeamWorking
+                    }
                     (_, Some("idle")) => wire::TopicState::Idle,
                     (_, Some("input")) => wire::TopicState::Question,
                     (_, Some("approval")) => wire::TopicState::Approval,
@@ -246,7 +250,10 @@ pub(super) fn history_entries(entries: &Value) -> Vec<wire::HistoryEntry> {
         .collect();
     entries.sort_by_key(|entry| {
         let exited = entry.state == wire::TopicState::Exited;
-        let idle = entry.state != wire::TopicState::Running;
+        let idle = !matches!(
+            entry.state,
+            wire::TopicState::Running | wire::TopicState::TeamWorking
+        );
         (exited, !exited && idle, std::cmp::Reverse(entry.updated_ms))
     });
     entries
@@ -270,6 +277,7 @@ pub(super) fn app_state(state: &Value) -> wire::TopicState {
     match state.as_str().unwrap_or_default() {
         "running" => wire::TopicState::Running,
         "idle" => wire::TopicState::Idle,
+        "team_working" => wire::TopicState::TeamWorking,
         "question" => wire::TopicState::Question,
         "approval" => wire::TopicState::Approval,
         "exited" => wire::TopicState::Exited,
@@ -341,14 +349,28 @@ pub(super) fn project_colors(value: &Value) -> wire::ProjectColors {
     }
 }
 
-/// Projects a new agent can start in, once each and by name.
-pub(super) fn projects(sessions: &Value) -> Vec<wire::Project> {
+/// Projects a new agent can start in, once each and by name: the open
+/// sessions in the worker's order, most recently used first, then the
+/// projects whose folder the worker knows without one, which a launch opens.
+pub(super) fn projects(listed: &Value) -> Vec<wire::Project> {
+    let sessions = listed["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|session| {
+            (
+                session["tmux_session_name"].as_str(),
+                session["cwd"].as_str(),
+            )
+        });
+    let known = listed["projects"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|project| (project["name"].as_str(), project["cwd"].as_str()));
     let mut projects: Vec<wire::Project> = Vec::new();
-    for session in sessions.as_array().into_iter().flatten() {
-        let (Some(name), Some(cwd)) = (
-            session["tmux_session_name"].as_str(),
-            session["cwd"].as_str(),
-        ) else {
+    for (name, cwd) in sessions.chain(known) {
+        let (Some(name), Some(cwd)) = (name, cwd) else {
             continue;
         };
         if !name.is_empty() && !projects.iter().any(|project| project.name == name) {
@@ -358,6 +380,5 @@ pub(super) fn projects(sessions: &Value) -> Vec<wire::Project> {
             });
         }
     }
-    // The worker's order: most recently used first, as the chooser ranks them.
     projects
 }

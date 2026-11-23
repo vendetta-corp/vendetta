@@ -1,0 +1,11 @@
+{
+  "slug": "usage-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/usage-web-dark.png",
+  "srcLight": "/media/usage-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "Usage and context on a phone, from a chat's menu: the model, how full its context is, and the 5-hour and weekly limits with their reset times",
+  "frame": "phone"
+}

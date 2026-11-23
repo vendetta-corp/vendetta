@@ -1,0 +1,14 @@
+{
+  "slug": "tour-vertical",
+  "kind": "film",
+  "surface": "film",
+  "src": "/media/tour-vertical.mp4",
+  "poster": "/media/tour-vertical.jpg",
+  "width": 1080,
+  "height": 1920,
+  "seconds": 90,
+  "alt": "The tour of Vendetta in ninety seconds: an agent waits unseen in a terminal tab, the chooser finds it, its question and an approval are answered on a phone, then voice notes, marks on a video, a team of agents, a shared project, and one conversation on a terminal, a phone, and a browser",
+  "frame": "none",
+  "captions": "/media/tour-vertical.onscreen.srt",
+  "phone": "tour-vertical"
+}

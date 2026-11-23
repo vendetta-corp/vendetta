@@ -227,9 +227,13 @@ extension MockSocket {
                 guard !card.isEmpty, seen.insert(card).inserted else { continue }
                 let title = agent["title"].string ?? ""
                 if leading.contains(card), !leaders.contains(where: { $0.key == card }) { leaders.append((card, title)) }
+                var facets: [String: JSON] = [
+                    "project": [.string(project)], "provider": [.string(provider)], "team": .array(team(card).map(JSON.string)),
+                ]
+                // Top level: agents with no manager, and those needing you.
+                if managers[card] == nil || lane.id == "needs" { facets["level"] = ["top"] }
                 var node: [String: JSON] = [
-                    "kind": "agent", "style": "card", "agent": agent,
-                    "facets": ["project": [.string(project)], "provider": [.string(provider)], "team": .array(team(card).map(JSON.string))],
+                    "kind": "agent", "style": "card", "agent": agent, "facets": .object(facets),
                     "search": [.string(title), agent["detail"], .string(project), .string(provider)],
                 ]
                 if lane.id == "needs" { node["answers"] = true }
@@ -256,12 +260,39 @@ extension MockSocket {
             nodes["lane:\(lane.id)"] = .object(node)
             laneKeys.append(.string("lane:\(lane.id)"))
         }
+        // Each manager's direct members as `team:MANAGER:MEMBER`, shown in Top level alone, sub-managers' teams within.
+        let cardNodes = nodes.filter { $0.key.hasPrefix("agent:") }
+        func members(_ manager: String, path: [String]) -> [JSON] {
+            (teams[String(manager.dropFirst("conv-".count))] ?? []).compactMap { member -> JSON? in
+                let card = "conv-\(member)"
+                guard !path.contains(card), case .object(var node) = cardNodes["agent:\(card)"] else { return nil }
+                let key = "team:\(manager):\(card)"
+                node["only"] = ["level": ["top"]]
+                if case .object(var facets) = node["facets"] {
+                    facets["level"] = nil
+                    node["facets"] = .object(facets)
+                }
+                let team = members(card, path: path + [card])
+                if !team.isEmpty { node["team"] = .array(team) }
+                nodes[key] = .object(node)
+                return .string(key)
+            }
+        }
+        for (key, node) in cardNodes {
+            let card = String(key.dropFirst("agent:".count))
+            let team = members(card, path: [card])
+            if !team.isEmpty, case .object(var object) = node {
+                object["team"] = .array(team)
+                nodes[key] = .object(object)
+            }
+        }
         nodes["lanes"] = ["kind": "lanes", "open": needs > 0 ? "lane:needs" : "lane:working", "animate": "move", "children": .array(laneKeys)]
         projects.sort { $0.needs != $1.needs ? $0.needs : $0.name < $1.name }
         leaders.sort { ($0.title, $0.key) < ($1.title, $1.key) }
         nodes["filters"] = [
             "kind": "filter_bar",
             "facets": [
+                ["id": "level", "label": "All agents", "style": "toggle", "options": [["value": "top", "label": "Top level"]]],
                 ["id": "project", "label": "Project", "style": "chips",
                  "options": .array(projects.filter { !$0.name.isEmpty }.map { ["value": .string($0.name), "label": .string($0.name), "project": ["name": .string($0.name)]] })],
                 ["id": "provider", "label": "Provider", "style": "menu",

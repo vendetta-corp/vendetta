@@ -28,7 +28,8 @@ extension WireOverviewAgent {
     /// What a card's second line says: the question or approval asked, what
     /// it is doing, or, ready, its last reply.
     public var cardLine: String {
-        if state == .idle, let reply = peek?.last(where: { !$0.owner && !$0.text.isEmpty }) { return reply.text }
+        // A manager whose team works has ended its own turn: its last reply, too.
+        if state == .idle || state == .teamWorking, let reply = peek?.last(where: { !$0.owner && !$0.text.isEmpty }) { return reply.text }
         return detail
     }
 
