@@ -447,7 +447,11 @@ impl Server {
                         text.clone(),
                         crate::worker::alerts::Sound::default(),
                         now,
-                        None,
+                        vendetta_protocol::rpc::alerts::Origin {
+                            kind: vendetta_protocol::rpc::alerts::OriginKind::Process,
+                            name: "vendetta".into(),
+                            conversation_key: None,
+                        },
                         now,
                     )
                     .is_ok()
@@ -1305,7 +1309,8 @@ fn serve(
                 "notifications" => Ok(
                     json!({"notifications": hub.lock().unwrap().notifications.iter().collect::<Vec<_>>()}),
                 ),
-                "alert" => alert(hub, &mut control, peer_pid, params),
+                "alert" => alert(hub, &mut control, supervision, peer_pid, params),
+                "agent_key" => agent_key(&mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
                 "live_set" => live_set(hub, &mut control, supervision, peer_pid, params),
@@ -1775,34 +1780,89 @@ struct AlertRequest {
     #[serde(default)]
     sound: crate::worker::alerts::Sound,
     at_ms: Option<i64>,
+    #[serde(default)]
+    agent: Option<String>,
 }
 
-/// Sets an alert for the agent among the peer and its ancestors, matched to
-/// a listed agent by pid and start time; without one, for the root chat.
-/// One due now fires at once. Subscribers hear of it either way.
-fn alert(hub: &Mutex<Hub>, control: &mut Control, peer: u32, params: Value) -> Result<Value> {
-    let request: AlertRequest = serde_json::from_value(params)?;
-    let text = crate::worker::alerts::text(&request.text)?;
-    let now = chrono::Utc::now().timestamp_millis();
-    let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
+/// Who an alert or a Live Activity belongs to (docs/protocol.md, "Alerts"):
+/// the agent among the peer and its ancestors, matched to a listed agent by
+/// pid and start time; else the agent `agent` names (a live one alone when
+/// `live_only`); else the supervised plugin; else the peer's process.
+fn credit(
+    control: &mut Control,
+    supervision: &Supervision,
+    peer: u32,
+    agent: Option<&str>,
+    live_only: bool,
+) -> Result<vendetta_protocol::rpc::alerts::Origin> {
     let listing = control.call("list_agents", json!({}))?;
     let agents = listing["agents"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let conversation = crate::worker::alerts::caller(
+    Ok(crate::worker::origin::credit(
+        crate::worker::origin::Caller {
+            peer,
+            plugin: supervision.plugin(peer),
+            agent,
+        },
+        agents,
+        &crate::agents::discovery::processes(),
+        crate::agents::discovery::process_start,
+        || {
+            control
+                .call("list_history", json!({"limit": 2000}))
+                .ok()
+                .and_then(|history| history["entries"].as_array().cloned())
+                .unwrap_or_default()
+        },
+        live_only,
+    ))
+}
+
+/// Sets an alert for whom [`credit`] finds: an agent's lands in its chat,
+/// any other in the root chat. One due now fires at once. Subscribers hear
+/// of it either way.
+fn alert(
+    hub: &Mutex<Hub>,
+    control: &mut Control,
+    supervision: &Supervision,
+    peer: u32,
+    params: Value,
+) -> Result<Value> {
+    let request: AlertRequest = serde_json::from_value(params)?;
+    let text = crate::worker::alerts::text(&request.text)?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let at_ms = crate::worker::alerts::time(request.at_ms, now)?;
+    let origin = credit(control, supervision, peer, request.agent.as_deref(), false)?;
+    let mut hub = hub.lock().unwrap();
+    let alert = hub.alerts.add(text, request.sound, at_ms, origin, now)?;
+    hub.alerts.fire(now);
+    hub.publish(&Event::Alerts);
+    Ok(
+        json!({"id": alert.id, "at_ms": alert.at_ms, "conversation_key": alert.conversation_key,
+        "origin": alert.origin}),
+    )
+}
+
+/// The conversation of the agent among the peer and its ancestors.
+fn agent_key(control: &mut Control, peer: u32, params: Value) -> Result<Value> {
+    let _: vendetta_protocol::rpc::alerts::AgentKey = serde_json::from_value(params)?;
+    let listing = control.call("list_agents", json!({}))?;
+    let agents = listing["agents"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let conversation_key = crate::worker::alerts::caller(
         peer,
         &crate::agents::discovery::processes(),
         agents,
         crate::agents::discovery::process_start,
-    );
-    let mut hub = hub.lock().unwrap();
-    let alert = hub
-        .alerts
-        .add(text, request.sound, at_ms, conversation, now)?;
-    hub.alerts.fire(now);
-    hub.publish(&Event::Alerts);
-    Ok(json!({"id": alert.id, "at_ms": alert.at_ms, "conversation_key": alert.conversation_key}))
+    )
+    .context("No agent runs this command; `vendetta agent key` works only inside an agent")?;
+    Ok(serde_json::to_value(
+        vendetta_protocol::rpc::alerts::AgentKeyReply { conversation_key },
+    )?)
 }
 
 /// Cancels a pending alert by its ID, so it never sounds.
@@ -2061,32 +2121,21 @@ fn fire_alerts(hub: &Mutex<Hub>) {
     }
 }
 
-/// Who a Live Activity request comes from: a supervised plugin by name, else
-/// the agent among the peer and its ancestors, as for alerts, else the root chat.
+/// Who a Live Activity request comes from, as [`credit`] finds it, a live
+/// agent alone by `agent`: an activity ends with its agent.
 fn live_caller(
     control: &mut Control,
     supervision: &Supervision,
     peer: u32,
+    agent: Option<&str>,
 ) -> Result<crate::worker::live::Caller> {
-    if let Some(plugin) = supervision.plugin(peer) {
-        return Ok(crate::worker::live::Caller::Plugin(plugin));
-    }
-    let listing = control.call("list_agents", json!({}))?;
-    let agents = listing["agents"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    Ok(
-        match crate::worker::alerts::caller(
-            peer,
-            &crate::agents::discovery::processes(),
-            agents,
-            crate::agents::discovery::process_start,
-        ) {
-            Some(key) => crate::worker::live::Caller::Agent(key),
-            None => crate::worker::live::Caller::Root,
-        },
-    )
+    Ok(crate::worker::live::Caller(credit(
+        control,
+        supervision,
+        peer,
+        agent,
+        true,
+    )?))
 }
 
 fn live_set(
@@ -2097,7 +2146,7 @@ fn live_set(
     params: Value,
 ) -> Result<Value> {
     let set: crate::worker::live::Set = serde_json::from_value(params)?;
-    let caller = live_caller(control, supervision, peer)?;
+    let caller = live_caller(control, supervision, peer, set.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
     let activity = serde_json::to_value(hub.live.set(
         &caller,
@@ -2116,7 +2165,7 @@ fn live_end(
     params: Value,
 ) -> Result<Value> {
     let end: crate::worker::live::End = serde_json::from_value(params)?;
-    let caller = live_caller(control, supervision, peer)?;
+    let caller = live_caller(control, supervision, peer, end.agent.as_deref())?;
     let mut hub = hub.lock().unwrap();
     let activity = hub
         .live

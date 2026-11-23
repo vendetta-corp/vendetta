@@ -147,7 +147,17 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
     if !state.master_chat(topic.as_deref()) {
         except.extend(state.command_devices());
     }
-    let (title, subtitle) = titled(state, topic.as_deref());
+    // A root-chat alert or timer is titled with what sounded it.
+    let (title, subtitle) = match message
+        .origin
+        .as_ref()
+        .and_then(|origin| origin.name.clone())
+    {
+        Some(name) if topic.is_none() && (message.alert.is_some() || message.timer.is_some()) => {
+            (format!("From {name}"), None)
+        }
+        _ => titled(state, topic.as_deref()),
+    };
     let body = match message.kind {
         // Only who asks and for what: never the agent's reason or command.
         _ if message.secret.is_some() => secret_notice(message.secret.as_ref().unwrap()),

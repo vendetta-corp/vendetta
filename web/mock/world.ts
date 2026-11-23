@@ -485,6 +485,10 @@ add({
 });
 // An alert from earlier: it shows, and never sounds again.
 add({ topic: "t7", from: "agent", ts: now - 20 * minute, text: "Rest is over: start set 3 of squats.", format: "plain", alert: "chime" });
+// The root chat: alerts and a timer nothing in a chat sounded, each naming its source.
+add({ from: "agent", ts: now - 40 * minute, text: "P1P: the print finished.", format: "plain", alert: "bell", origin: { kind: "process", name: "bambu-watch-p1p" } });
+add({ from: "agent", ts: now - 30 * minute, text: "Deploy hook: the staging deploy failed.", format: "plain", alert: "alarm", origin: { kind: "plugin", name: "webhooks" } });
+add({ from: "agent", ts: now - 25 * minute, text: "Filament dryer", format: "plain", alert: "chime", timer: { id: "alert-dryer", ends_ms: now - 26 * minute, state: "done" }, origin: { kind: "process", name: "dryer-timer" } });
 // docs-site: its manager has one unread reply; its muted member has three that count only on its own row.
 add({ topic: "t12", from: "agent", ts: now - 18 * 60 * minute, text: "Read the last 40 merged changes.", format: "plain" });
 add({ topic: "t12", from: "agent", ts: now - 17 * 60 * minute, text: "Grouped them by area.", format: "plain" });

@@ -1,6 +1,7 @@
 //! Agents' alerts and timers. The worker sets, fires, and cancels them; each
 //! router follows every change after it starts and hands it to its transport
-//! once, in the chat of the conversation that set the alert, or the root chat.
+//! once, in the chat of the conversation that set the alert, or the root chat,
+//! where it names its source.
 
 use super::Router;
 use crate::app_wire::AlertSound;
@@ -28,6 +29,29 @@ pub(crate) enum State {
     Cancelled,
 }
 
+pub use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
+
+/// An origin's name as one line, empty as none.
+pub fn origin_name(origin: &Origin) -> Option<String> {
+    let name = origin.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
+}
+
+/// What a root-chat alert or timer carries: a plugin or process, named.
+pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
+    let kind = match origin.kind {
+        OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
+        OriginKind::Process => crate::app_wire::OriginKind::Process,
+        OriginKind::Agent => return None,
+    };
+    Some(crate::app_wire::Origin {
+        kind,
+        name: Some(origin_name(origin)?),
+        topic: None,
+        via: None,
+    })
+}
+
 #[derive(Deserialize)]
 pub struct Listed {
     pub id: u64,
@@ -39,6 +63,8 @@ pub struct Listed {
     set_ms: i64,
     at_ms: i64,
     pub state: State,
+    #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+    origin: Option<Origin>,
 }
 
 impl Router {
@@ -85,17 +111,71 @@ impl Router {
                     .and_then(|topic| topic.destination.clone())
             });
             let destination = destination.as_ref();
+            // An agent's alert is its chat's; only the root chat names its source.
+            let origin = destination
+                .is_none()
+                .then(|| alert.origin.as_ref().and_then(shown_origin))
+                .flatten();
+            let origin = origin.as_ref();
             let _ = match alert.state {
-                State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => self
-                    .transport
-                    .timer_started(destination, alert.id, &alert.text, alert.at_ms, alert.sound),
+                State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => {
+                    self.transport.timer_started(
+                        destination,
+                        alert.id,
+                        &alert.text,
+                        alert.at_ms,
+                        alert.sound,
+                        origin,
+                    )
+                }
                 State::Pending => Ok(()),
                 State::Fired => {
                     self.transport
-                        .alert(destination, alert.id, &alert.text, alert.sound)
+                        .alert(destination, alert.id, &alert.text, alert.sound, origin)
                 }
                 State::Cancelled => self.transport.timer_cancelled(destination, alert.id),
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origin(value: serde_json::Value) -> Option<crate::app_wire::Origin> {
+        #[derive(Deserialize)]
+        struct Entry {
+            #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+            origin: Option<Origin>,
+        }
+        let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
+        entry.origin.as_ref().and_then(shown_origin)
+    }
+
+    /// An origin this build cannot read is left out, never the whole listing.
+    #[test]
+    fn only_a_named_plugin_or_process_is_shown_in_the_root_chat() {
+        assert_eq!(
+            origin(json!({"kind": "process", "name": " bambu-watch-p1p "})),
+            Some(crate::app_wire::Origin {
+                kind: crate::app_wire::OriginKind::Process,
+                name: Some("bambu-watch-p1p".into()),
+                topic: None,
+                via: None,
+            })
+        );
+        assert_eq!(
+            origin(json!({"kind": "plugin", "name": "github"})).map(|shown| shown.kind),
+            Some(crate::app_wire::OriginKind::Plugin)
+        );
+        for hidden in [
+            json!({"kind": "agent", "name": "Coach", "conversation_key": "c"}),
+            json!({"kind": "process", "name": "  "}),
+            json!({"kind": "process"}),
+            json!({"kind": "martian", "name": "x"}),
+        ] {
+            assert_eq!(origin(hidden.clone()), None, "{hidden}");
         }
     }
 }

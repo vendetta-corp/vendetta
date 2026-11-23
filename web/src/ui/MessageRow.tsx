@@ -1,8 +1,8 @@
 // One message in a chat: its bubble, media, question card, and actions.
-import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle } from "lucide-react";
+import { AlertCircle, AppWindow, Highlighter, BellRing, Bot, Brain, CalendarClock, Clock, Mic, UsersRound, Link, Loader2, Check, CheckCheck, CircleCheck, CircleX, Copy, CornerUpLeft, History, MoreHorizontal, RotateCw, ScrollText, Share, Trash2, User, Volume2, Puzzle, Terminal } from "lucide-react";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { type AlertSound, alertLabel } from "../kit/alerts";
-import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, takesInput } from "../kit/models";
+import { type Blob, type Message, type Origin, isFinal, originLabel, originTitle, senderName, sourceLabel, takesInput } from "../kit/models";
 import { isVideo, isVisual } from "../kit/media";
 import { noteForMe, noteHeading, photoLink } from "../kit/mentions";
 import type { Note } from "../kit/wire";
@@ -420,8 +420,9 @@ export function MessageContent({ message, active, collapsed, onToggle, gallery, 
   );
 }
 
-/** An agent's alert: a bell, which plays its sound again, and its text. */
+/** An agent's alert: a bell, which plays its sound again, its text, and in the root chat what sounded it. */
 function AlertBubble({ message, sound, onLink, highlighted }: { message: Message; sound: AlertSound; onLink?: LinkHandler; highlighted?: boolean }) {
+  const source = sourceLabel(message);
   return (
     <div className={cx("bubble bubble--agent bubble--alert", highlighted && "is-found")} role="group" aria-label="Alert">
       <button type="button" className="alert-bubble__bell" onClick={() => store.alerts.play(sound)} aria-label={`Play the ${alertLabel(sound).toLowerCase()} again`} title={`${alertLabel(sound)}: play again`}>
@@ -430,12 +431,13 @@ function AlertBubble({ message, sound, onLink, highlighted }: { message: Message
       <div className="alert-bubble__body">
         <span className="alert-bubble__label">Alert</span>
         <p className="plain">{linkified(message.text, onLink)}</p>
+        {source && <span className="alert-source">{source}</span>}
       </div>
     </div>
   );
 }
 
-const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, agent: Bot, schedule: CalendarClock, dictation: Mic, person: User, plugin: Puzzle };
+const ORIGIN_ICONS: Record<Origin["kind"], typeof Bot> = { worker: UsersRound, agent: Bot, schedule: CalendarClock, dictation: Mic, person: User, plugin: Puzzle, process: Terminal };
 
 /**
  * A prompt someone else sent in the owner's place: a card labeled with its sender,

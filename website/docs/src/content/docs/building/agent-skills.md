@@ -107,7 +107,7 @@ The owner can pin a page to its chat. A pinned page stays above the messages, an
 
 ## Alerts and timers
 
-`vendetta alert` sends a short message that plays a sound in the app and the web client, even with notifications muted. `vendetta timer` starts a countdown the chat shows at once and rings when it ends. Both arrive in the agent's own chat.
+`vendetta alert` sends a short message that plays a sound in the app and the web client, even with notifications muted. `vendetta timer` starts a countdown the chat shows at once and rings when it ends. Both arrive in the agent's own chat; run outside every agent, in the root chat, named by the script's systemd unit or file name.
 
 ```sh
 vendetta alert "Build finished: all 512 tests pass"
@@ -124,6 +124,15 @@ vendetta alert --cancel 1793400457188000
 | `--cancel ID` | Cancels one that has not sounded |
 
 The text is one line of at most 300 characters. Each command prints its ID and when it fires. Pending alerts live in the worker's memory, and a worker restart drops them. An alert or timer from an agent in a project machine stays inside the machine and reaches nobody.
+
+A script an agent starts detached (`systemd-run`, `setsid`, `nohup`) is outside its process tree, so its alerts land in the root chat. Pass it the agent's key so they land in the agent's chat:
+
+```sh
+systemd-run --user --unit=build-watch \
+  --setenv=VENDETTA_AGENT="$(vendetta agent key)" ./watch-build.sh
+```
+
+`vendetta alert`, `timer`, and `live` read `VENDETTA_AGENT`. An alert still reaches the agent's chat after the agent exits; a Live Activity needs the agent running.
 
 ## Live Activities
 

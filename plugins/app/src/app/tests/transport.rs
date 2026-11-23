@@ -308,6 +308,7 @@ fn only_a_turns_end_a_question_and_an_alert_push_never_its_in_between_responses(
         7,
         "Rest is over",
         crate::app_wire::AlertSound::Bell,
+        None,
     )
     .unwrap();
     let alert = receiver.try_recv().unwrap();
@@ -397,6 +398,7 @@ fn timers_show_once_and_are_found_by_their_alert() {
         "Rest over",
         1_800_000_090_000,
         wire::AlertSound::Bell,
+        None,
     )
     .unwrap();
     assert!(
@@ -405,7 +407,8 @@ fn timers_show_once_and_are_found_by_their_alert() {
             41,
             "Again",
             1_800_000_090_000,
-            wire::AlertSound::Bell
+            wire::AlertSound::Bell,
+            None,
         )
         .is_err(),
         "one message per timer"
@@ -436,6 +439,7 @@ fn timers_show_once_and_are_found_by_their_alert() {
         "Pomodoro",
         1_800_001_500_000,
         wire::AlertSound::Chime,
+        None,
     )
     .unwrap();
     assert_eq!(hub.lock().timer(42).unwrap().0, None);

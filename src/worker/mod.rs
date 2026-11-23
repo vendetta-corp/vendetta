@@ -7,6 +7,7 @@ pub(crate) mod config_reload;
 pub(crate) mod file_wake;
 pub(crate) mod live;
 pub(crate) mod notifications;
+pub(crate) mod origin;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;

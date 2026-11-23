@@ -280,7 +280,10 @@ Agents can sound an alert, such as "back to work in 20 minutes", with
 `vendetta alert TEXT [--in 90s | --at 14:30] [--sound ping|chime|bell|alarm]`,
 or start a timer, such as a break between tasks, with `vendetta timer 90s
 [TEXT]` (see the `vendetta-alerts` skill). It arrives in the agent's chat, or the
-root chat outside an agent, and plays its sound even with notifications muted:
+root chat outside an agent, named by the script's systemd unit or file name. A script
+an agent starts detached alerts in that agent's chat when started with
+`VENDETTA_AGENT="$(vendetta agent key)"` in its environment. It plays its sound even
+with notifications muted:
 live on a device in the foreground, and as a time-sensitive push on the others: the
 iPhone app's when `[plugins.app.apns]` is set up, a browser's once Push
 notifications is on in its Settings. One

@@ -213,6 +213,9 @@ pub struct Listed {
     pub state: String,
     #[serde(default)]
     pub dismiss_ms: Option<i64>,
+    /// What started it: an agent, a plugin, or a process.
+    #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+    pub origin: Option<crate::router::Origin>,
 }
 
 impl Router {
