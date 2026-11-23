@@ -247,6 +247,7 @@ struct ProjectView: View {
                 ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, ancestors: line.ancestors, team: fold) {
                     stopping = $0
                 }
+                .environment(\.inProject, true)
             }
         }
     }
@@ -365,7 +366,7 @@ struct ProjectView: View {
     }
 }
 
-/// Marks an agent its project's vendetta.toml declares, with its pause or
+/// Marks an agent its project's vendetta.toml declares with an icon, and its pause or
 /// failure when `state`. Monochrome but for a failure.
 struct DeclaredMark: View {
     var declared: WireDeclared?
@@ -374,11 +375,14 @@ struct DeclaredMark: View {
     var body: some View {
         if let declared {
             let label = state ? declared.stateLabel : nil
-            Text(label.map { "declared · \($0)" } ?? "declared")
+            HStack(spacing: 3) {
+                Image(systemName: "doc.badge.gearshape")
+                if let label { Text(label).lineLimit(1) }
+            }
                 .font(Quiet.Fonts.meta.weight(.medium))
                 .foregroundStyle(declared.failed != nil && state ? Quiet.alarm : Quiet.ink2)
-                .lineLimit(1)
                 .fixedSize()
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Declared in vendetta.toml" + (declared.stateLabel.map { ", \($0)" } ?? ""))
                 .accessibilityIdentifier("declared-mark")
         }
@@ -772,5 +776,17 @@ struct QuietHeader: ViewModifier {
         content
             .padding(.bottom, 2)
             .quietHeaderSurface()
+    }
+}
+
+private struct InProjectKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Rows on a project's own screen, which leave out its container's name.
+    var inProject: Bool {
+        get { self[InProjectKey.self] }
+        set { self[InProjectKey.self] = newValue }
     }
 }

@@ -1860,6 +1860,8 @@ struct HeaderCount: View {
 struct TopicRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// On its project's own screen: its container shows only while down, unnamed.
+    @Environment(\.inProject) private var inProject
     var topic: Topic
     var title: String
     var icon: String?
@@ -1906,7 +1908,7 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    MachineMark(machine: topic.machine)
+                    MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
@@ -1948,7 +1950,7 @@ struct TopicRow: View {
                     KeptMark(kept: topic.kept, ephemeral: topic.ephemeral)
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
-                    MachineMark(machine: topic.machine)
+                    MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
