@@ -71,13 +71,12 @@ fn source(
     use crate::router::OriginKind;
     let origin = origin?;
     let name = match origin.kind {
-        OriginKind::Agent if topic.is_some() => Some(super::topics::titled(state, topic).0),
-        OriginKind::Agent => origin
-            .name()
-            .map(|name| vendetta_app_wire::clean_title(&name, None)),
-        OriginKind::Plugin | OriginKind::Process => origin.name(),
-        OriginKind::Unknown => None,
-    }?;
+        OriginKind::Agent if topic.is_some() => super::topics::titled(state, topic).0,
+        OriginKind::Agent => {
+            vendetta_app_wire::clean_title(&crate::router::origin_name(origin)?, None)
+        }
+        OriginKind::Plugin | OriginKind::Process => crate::router::origin_name(origin)?,
+    };
     let name = line(&name, vendetta_kit::live::MAX_SOURCE);
     (!name.is_empty()).then_some(name)
 }

@@ -58,7 +58,7 @@ mod alerts;
 mod chats;
 #[path = "live.rs"]
 mod live;
-pub use alerts::{Origin, OriginKind};
+pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
 pub use live::{Listed as LiveListed, ProjectCount, StatusAgent, StatusSource};
 #[path = "commands.rs"]
 pub mod commands;
