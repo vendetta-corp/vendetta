@@ -385,7 +385,14 @@ fn launch(
 ) -> std::result::Result<LaunchRecord, Failure> {
     let mut arguments = record.choices.clone();
     if record.manager {
-        if let Some(task) = task.filter(|task| task.is_string()) {
+        // A voice note's transcript is the request when nothing was typed.
+        let heard = shared
+            .hub
+            .lock()
+            .run(topic)
+            .and_then(|run| run.first.as_ref()?.prompt.clone())
+            .map(Value::String);
+        if let Some(task) = task.filter(|task| task.is_string()).or(heard) {
             arguments["task"] = task;
         }
     } else {
@@ -445,6 +452,12 @@ fn launch(
         let mut state = shared.hub.lock();
         let _ = state.set_launch(topic, Some(launch.clone()));
         if record.manager {
+            // A voice note was the brief: read once briefed.
+            state.first_outcome(
+                topic,
+                receipt["briefed"] != false,
+                Some("The manager was not briefed".into()),
+            );
             if receipt["briefed"] == false {
                 let why = receipt["brief_error"]
                     .as_str()

@@ -212,10 +212,6 @@ pub(super) fn create_with_attachments(
     args: &Value,
 ) -> Result<(Value, FirstMessage)> {
     ensure!(
-        args["manager"] != true,
-        "A manager's first message is its request"
-    );
-    ensure!(
         args["placement"] != "terminal",
         "A first message needs the project's Agents tab, not a terminal window"
     );
@@ -237,6 +233,10 @@ pub(super) fn create_with_attachments(
     ensure!(
         !voice || (attachments.len() == 1 && text.is_none()),
         "A voice note must be sent on its own"
+    );
+    ensure!(
+        args["manager"] != true || voice,
+        "A manager's first message is its request: text or one voice note"
     );
     ensure!(
         attachments
