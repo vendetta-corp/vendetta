@@ -160,8 +160,20 @@ def size(value):
     return len(json.dumps(value, separators=(',', ':')))
 
 
+def git_floor_ms(repo, base):
+    """What git alone takes to list the range's changed files, best of three: a first screen
+    can be no faster, and on this repo's last 200 commits it grows with the history."""
+    best = None
+    for _ in range(3):
+        start = time.monotonic()
+        git(repo, 'diff', '--numstat', base, 'HEAD')
+        took = (time.monotonic() - start) * 1000
+        best = took if best is None else min(best, took)
+    return best
+
+
 def measure(control, plugin, repo, base, name, idle):
-    numbers = {}
+    numbers = {'git_floor_ms': git_floor_ms(repo, base)}
     opened, numbers['open_ms'] = timed(lambda: control.call('plugin_call', {'plugin': 'diff', 'action': 'open', 'args': {
         'title': f'Bench {name}', 'agent': f'bench-{name}', 'cwd': str(repo), 'base': base}}, timeout=300))
     change = opened['id']
@@ -310,7 +322,9 @@ def main():
     if args.check:
         missed = []
         for name, numbers in results.items():
-            targets = [('changes_ms', 150), ('change_cold_ms', 300), ('commits_ms', 500), ('commit_ms', 300),
+            # A cold first screen: 300 ms past what git alone takes for the range.
+            cold = 300 + numbers.get('git_floor_ms', 0)
+            targets = [('changes_ms', 150), ('change_cold_ms', cold), ('commits_ms', 500), ('commit_ms', 300),
                        ('load_file_ms', 300), ('idle_cpu_ms_per_min', 100)]
             if name == 'self':
                 targets.append(('uncommitted_ms', 500))
