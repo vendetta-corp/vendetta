@@ -30,6 +30,54 @@ fn presses_require_a_currently_offered_choice() {
 }
 
 #[test]
+fn send_now_is_pressed_only_on_the_owners_waiting_message() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let topic = destination.thread.clone();
+    let mine = hub
+        .submit(OwnerInput {
+            page_marks: None,
+            preamble: None,
+            postscript: None,
+            client_id: "c".into(),
+            topic: topic.clone(),
+            text: Some("also check the logs".into()),
+            reply_to: None,
+            progress_item: None,
+            page: None,
+            attachments: Vec::new(),
+            marks: Vec::new(),
+        })
+        .unwrap();
+    hub.lock().incoming.clear();
+    let agent = app
+        .send_tracked(&destination, &rendered(json!({"text":"working"})))
+        .unwrap();
+    // Not yet waiting, and never on the agent's message.
+    assert!(
+        hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None)
+            .is_err()
+    );
+    assert!(
+        hub.press(1, topic.clone(), &agent, crate::SEND_NOW, None)
+            .is_err()
+    );
+    app.input_delivery(&destination, &mine, Some(wire::Receipt::Waiting))
+        .unwrap();
+    hub.press(1, topic.clone(), &mine, crate::SEND_NOW, None)
+        .unwrap();
+    let callback = hub.lock().incoming.pop_front().unwrap().callback.unwrap();
+    assert_eq!(
+        (callback.data.as_str(), callback.message_id.as_str()),
+        (crate::SEND_NOW, mine.as_str())
+    );
+    // Read: it waits no more.
+    app.input_delivery(&destination, &mine, Some(wire::Receipt::Read))
+        .unwrap();
+    assert!(hub.press(1, topic, &mine, crate::SEND_NOW, None).is_err());
+}
+
+#[test]
 fn replies_bind_only_to_prompts_and_media_in_the_same_topic() {
     let (_directory, hub, mut app) = hub();
     let destination = topic(&mut app);

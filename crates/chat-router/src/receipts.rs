@@ -4,8 +4,9 @@
 //! change to its transport once. A dropped prompt is never sent again: the
 //! owner is told, and may.
 
-use super::Router;
+use super::{AgentState, Capability, Incoming, Router};
 use crate::app_wire::Receipt;
+use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -126,6 +127,74 @@ fn line_origin(
 const ME_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl Router {
+    /// The worker's id of the prompt the owner's message holds, while it waits.
+    pub(super) fn waiting_prompt(&self, destination: &Destination, message: &str) -> Option<&str> {
+        self.receipts
+            .tracked
+            .iter()
+            .find(|(_, tracked)| tracked.destination == *destination && tracked.message == message)
+            .map(|(prompt, _)| prompt.as_str())
+    }
+
+    /// Send now on an owner's waiting message: its agent's running turn stops,
+    /// and the prompts waiting for it go at once, as its next turn. Only for a
+    /// prompt the worker took and the agent has not read, and a harness whose
+    /// interrupt sends them (`delivers_now`); the rest of the chat's queue is
+    /// untouched.
+    pub(super) fn send_now(&mut self, update: &Incoming) -> Result<()> {
+        let callback = update.callback.as_ref().context("Missing Send now press")?;
+        if self
+            .waiting_prompt(&update.destination, &callback.message_id)
+            .is_none()
+        {
+            self.callback_notice(update, "That message is no longer waiting.");
+            return Ok(());
+        }
+        let Some(index) = self.state.topics.iter().position(|topic| {
+            topic.destination.as_ref() == Some(&update.destination) && !topic.deleted
+        }) else {
+            self.callback_notice(update, "That chat has no agent now.");
+            return Ok(());
+        };
+        let key = self.state.topics[index].conversation_key.clone();
+        let agent = match self.target(&key, false) {
+            Ok(agent) => agent,
+            Err(_) => {
+                self.callback_notice(update, "The agent is not reachable. Nothing was sent.");
+                return Ok(());
+            }
+        };
+        if !self.has(agent.provider.as_str(), Capability::DeliversNow) {
+            self.callback_notice(
+                update,
+                "This agent takes it at its next step; it cannot be sent sooner.",
+            );
+            return Ok(());
+        }
+        if agent.state != AgentState::Running || agent.question_pending {
+            self.callback_notice(
+                update,
+                "The agent is not mid-turn; your message goes as soon as it can.",
+            );
+            return Ok(());
+        }
+        if self.state.topics[index].pending.is_some() {
+            self.callback_notice(
+                update,
+                "An earlier action on this agent is unresolved. Nothing was sent.",
+            );
+            return Ok(());
+        }
+        match self.interrupt(index, update.sequence, &agent) {
+            Ok(()) => self.callback_notice(update, "Stopping the turn: your message goes next."),
+            Err(_) => self.callback_notice(
+                update,
+                "The agent refused to stop its turn. Your message still waits.",
+            ),
+        }
+        Ok(())
+    }
+
     /// Follows an accepted prompt whose receipt names it, showing its first
     /// delivery on the owner's message.
     pub(super) fn follow_prompt(

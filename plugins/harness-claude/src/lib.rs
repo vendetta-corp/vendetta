@@ -107,6 +107,7 @@ impl Plugin for Claude {
                 Transcripts,
                 NativeInteraction,
                 ModBridge,
+                DeliversNow,
                 NativeReports,
                 NamesAtLaunch,
                 ResumesFromFile,

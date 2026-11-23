@@ -29,6 +29,7 @@ fn fixture_harnesses_json() -> Value {
             "transcripts",
             "native_interaction",
             "mod_bridge",
+            "delivers_now",
             "native_reports",
             "names_at_launch",
             "resumes_from_file",
@@ -61,6 +62,7 @@ fn fixture_harnesses_json() -> Value {
                 "resumes_from_file",
                 "resets_from_chat",
                 "queues_prompts",
+                "delivers_now",
                 "question_notes",
                 "changes_model_live",
                 "session_profiles"

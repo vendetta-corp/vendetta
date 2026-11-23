@@ -519,3 +519,81 @@ fn typed_question_reacts_only_after_confirmed_outcome() {
         assert_eq!(harness.lock().acknowledgments, expected, "{outcome}");
     }
 }
+
+fn send_now(harness: &Arc<Mutex<Harness>>, sequence: i64, destination: Destination, message: &str) {
+    let mut press = rich_update(sequence, destination);
+    press.message_id = None;
+    press.callback = Some(crate::Callback {
+        id: format!("callback-{sequence}"),
+        data: crate::SEND_NOW.into(),
+        message_id: message.into(),
+    });
+    harness.lock().rich_updates.push(press);
+}
+
+fn interrupts(harness: &Arc<Mutex<Harness>>) -> usize {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "interrupt_agent")
+        .count()
+}
+
+#[test]
+fn send_now_stops_the_turn_for_a_waiting_prompt_only() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+    update(&mut router, &harness, 42, "waiting prompt", false);
+    router.tick().unwrap();
+    // A message that never waited, or another chat's, stops nothing.
+    send_now(&harness, 43, destination.clone(), "owner-message-7");
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 0);
+    // The waiting one stops the running turn, once, so it goes next.
+    send_now(&harness, 44, destination.clone(), "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 1);
+    assert!(
+        harness
+            .lock()
+            .callbacks
+            .iter()
+            .any(|(_, text)| text.contains("your message goes next"))
+    );
+    assert!(router.state.topics[0].pending.is_none());
+    // Read: it waits no more, and a late press stops nothing.
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"read"})];
+    router.receipts.due = true;
+    router.tick().unwrap();
+    send_now(&harness, 45, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 1);
+}
+
+#[test]
+fn send_now_stops_nothing_while_the_agent_is_not_mid_turn() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+    update(&mut router, &harness, 42, "waiting prompt", false);
+    router.tick().unwrap();
+    harness.lock().agents[0]["state"] = json!("idle");
+    send_now(&harness, 43, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 0);
+    assert!(
+        harness
+            .lock()
+            .callbacks
+            .iter()
+            .any(|(_, text)| text.contains("not mid-turn"))
+    );
+}

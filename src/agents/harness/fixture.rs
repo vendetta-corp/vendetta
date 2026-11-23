@@ -70,6 +70,7 @@ impl Plugin for Fixture {
                 ResumesFromFile,
                 ResetsFromChat,
                 QueuesPrompts,
+                DeliversNow,
                 QuestionNotes,
                 ChangesModelLive,
                 SessionProfiles,

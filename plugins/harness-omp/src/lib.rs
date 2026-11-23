@@ -56,6 +56,7 @@ impl Plugin for Omp {
                 ResumesFromFile,
                 ResetsFromChat,
                 QueuesPrompts,
+                DeliversNow,
                 QuestionNotes,
                 ChangesModelLive,
                 SessionProfiles,
