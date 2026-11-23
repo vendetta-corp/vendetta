@@ -36,17 +36,8 @@ pub(crate) fn run(
     args: &[&str],
     input: Option<&[u8]>,
 ) -> Result<(bool, Vec<u8>)> {
-    let mut command = Command::new("git");
-    if let Some(dir) = dir {
-        command.arg("-C").arg(dir);
-    }
+    let mut command = command(dir, args);
     command
-        .args(SAFE)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("LC_ALL", "C")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -99,6 +90,112 @@ pub(crate) fn run(
         );
     }
     Ok((status.success(), out))
+}
+
+/// Git with `args`, as every call of the plugin's runs it.
+fn command(dir: Option<&Path>, args: &[&str]) -> Command {
+    let mut command = Command::new("git");
+    if let Some(dir) = dir {
+        command.arg("-C").arg(dir);
+    }
+    command
+        .args(SAFE)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("LC_ALL", "C")
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    command
+}
+
+/// Runs git `first` fed `input`, its output streamed into git `second`, and returns the
+/// second's: what passes between them is never held here, so it has no cap (a range's
+/// patches run past a hundred megabytes, where `run`'s cap cut git off mid-write).
+pub(crate) fn piped(
+    dir: Option<&Path>,
+    first: &[&str],
+    input: &[u8],
+    second: &[&str],
+) -> Result<Vec<u8>> {
+    let mut producer = command(dir, first)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("Running git")?;
+    let between = producer.stdout.take().expect("piped");
+    let mut consumer = match command(dir, second)
+        .stdin(Stdio::from(between))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(consumer) => consumer,
+        Err(error) => {
+            let _ = producer.kill();
+            let _ = producer.wait();
+            return Err(error).context("Running git");
+        }
+    };
+    let mut stdin = producer.stdin.take().expect("piped");
+    let input = input.to_vec();
+    let writer = thread::spawn(move || {
+        let _ = stdin.write_all(&input);
+    });
+    let drain = |stream: Option<std::process::ChildStderr>| {
+        thread::spawn(move || {
+            let mut out = String::new();
+            if let Some(mut stream) = stream {
+                let _ = (&mut stream).take(16 * 1024).read_to_string(&mut out);
+            }
+            out
+        })
+    };
+    let (first_errors, second_errors) =
+        (drain(producer.stderr.take()), drain(consumer.stderr.take()));
+    let mut stdout = consumer.stdout.take().expect("piped");
+    let reader = thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = (&mut stdout).take(MAX_OUTPUT as u64).read_to_end(&mut out);
+        out
+    });
+    let start = Instant::now();
+    let (mut first_status, mut second_status) = (None, None);
+    while first_status.is_none() || second_status.is_none() {
+        if first_status.is_none() {
+            first_status = producer.try_wait()?;
+        }
+        if second_status.is_none() {
+            second_status = consumer.try_wait()?;
+        }
+        if start.elapsed() > LIMIT {
+            for child in [&mut producer, &mut consumer] {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            bail!("git {} took too long", first.first().unwrap_or(&""));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    let _ = writer.join();
+    let out = reader.join().unwrap_or_default();
+    for (args, status, errors) in [
+        (first, first_status, first_errors.join().unwrap_or_default()),
+        (
+            second,
+            second_status,
+            second_errors.join().unwrap_or_default(),
+        ),
+    ] {
+        if !status.is_some_and(|status| status.success()) {
+            bail!(
+                "git {}: {}",
+                args.first().unwrap_or(&""),
+                errors.lines().next().unwrap_or("failed")
+            );
+        }
+    }
+    Ok(out)
 }
 
 fn text(out: Vec<u8>) -> String {
@@ -379,12 +476,13 @@ impl Mirror {
                 input.push_str(sha);
                 input.push('\n');
             }
-            let (_, patches) = run(
+            // The patches stream into patch-id: a range's run past any cap held here.
+            let ids = piped(
                 Some(&self.dir),
                 &["diff-tree", "--stdin", "-p", "--no-color", "-r", "--root"],
-                Some(input.as_bytes()),
+                input.as_bytes(),
+                &["patch-id", "--stable"],
             )?;
-            let (_, ids) = run(Some(&self.dir), &["patch-id", "--stable"], Some(&patches))?;
             for line in text(ids).lines() {
                 if let Some((id, sha)) = line.split_once(' ') {
                     self.patch_ids.insert(sha.to_owned(), id.to_owned());
