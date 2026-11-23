@@ -710,7 +710,13 @@ fn interrupt_agent(control: &mut Control, _name: &str, arguments: Value) -> Resu
             Err(error) if crate::agents::interactive::rejected(&error) => {
                 return reject(InputBlockReason::Unavailable);
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                eprintln!(
+                    "vendetta: native interrupt of {} failed: {error:#}",
+                    args.id
+                );
+                return Err(error);
+            }
         }
     } else {
         let Some(pane) = pane else {
