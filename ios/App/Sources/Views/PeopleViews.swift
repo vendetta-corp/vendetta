@@ -45,6 +45,7 @@ struct PeopleView: View {
                 if overview.people.isEmpty {
                     Text("Add a person to give them their own Vendetta on this computer, with their own agents and chats.").peopleNote()
                 }
+                passwords
             } else if let error = model.peopleOverviewError {
                 Text(error).peopleNote()
             } else {
@@ -56,7 +57,7 @@ struct PeopleView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Quiet.paper)
-        .navigationTitle("People")
+        .navigationTitle("Sharing")
         .toolbar {
             // The admin's overview: a person's own has their admin's row instead.
             if model.peopleOverview.map({ $0.admin == nil }) ?? model.state.admin {
@@ -70,6 +71,15 @@ struct PeopleView: View {
         .task { await model.refreshOverview() }
         .sheet(isPresented: $adding) { AddPersonSheet().environment(model) }
         .accessibilityIdentifier("people-view")
+    }
+
+    /// The worker's Secrets page: every credential, Proton Pass, and what
+    /// agents may use. On the admin's devices it is here, not in Settings.
+    @ViewBuilder private var passwords: some View {
+        if let secrets = model.uiSlot("settings").first(where: \.isSecrets) {
+            SectionLabel(title: "Passwords").quietSettingsRow(separator: false)
+            SettingsSlotRow(entry: secrets).quietSettingsRow()
+        }
     }
 
     private func row(_ person: SharingPerson) -> some View {
