@@ -151,6 +151,9 @@ pub enum Capability {
     ResetsFromChat,
     /// `/queue` from a chat queues a prompt behind the running turn.
     QueuesPrompts,
+    /// Interrupting its running turn sends the prompts waiting for it at
+    /// once, as its next turn: the apps' Send now.
+    DeliversNow,
     /// Its native questions take a free-text note beside the chosen options.
     QuestionNotes,
     /// A running agent's model and effort change through its own commands.

@@ -284,6 +284,9 @@ export class NativeBridge {
     // around; the turn Vendetta itself aborted is not one.
     this.stopped = false;
     this.aborting = null;
+    // The turn Vendetta interrupts keeps its held prompts out of the refused
+    // tools' results: they run as the next turn, right after it ends.
+    this.keepHeld = null;
   }
   cleared(id) {
     if (this.named === id) this.namedNext = true;
@@ -468,6 +471,7 @@ export class NativeBridge {
   turnEnded(e) {
     if (e.reason === 'aborted' && this.aborting !== e.turnId) this.stopped = true;
     if (this.aborting === e.turnId) this.aborting = null;
+    if (this.keepHeld === e.turnId) this.keepHeld = null;
   }
   // The shared skills the model has been listed are kept in the session
   // (across reloads). At start, a fresh session's are what Claude lists it;
@@ -809,6 +813,7 @@ export class NativeBridge {
     const blocking = [...this.tools.values()].some(t => t.tool === 'AskUserQuestion' || t.checking);
     if (turnId === null || this.state !== 'running' || blocking || this.asking() || this.cancellation) return this.settle(api, command, 'rejected', socket);
     this.pending = command;
+    this.keepHeld = turnId;
     const running = [...this.tools.values()].filter(entry => entry.interrupt);
     let status = 'uncertain';
     try {
@@ -1008,7 +1013,7 @@ export class NativeBridge {
   // A held prompt joins the next main-loop tool result, as a typed one does,
   // and is read once the row is stored.
   async deliverHeld(api, e, next) {
-    if (e.agentId !== undefined) return next(e);
+    if (e.agentId !== undefined || (this.keepHeld !== null && this.keepHeld === this.currentTurn)) return next(e);
     const held = await this.takeHeld(api).catch(() => []);
     if (!held.length) return next(e);
     const result = await next({ ...e, message: { ...e.message, content: [...e.message.content, ...held.map(({ text }) => ({ type: 'text', text: steering(text) }))] } });

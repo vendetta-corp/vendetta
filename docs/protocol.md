@@ -243,7 +243,8 @@ id no harness has as the id itself with their generic agent icon.
   `native_interaction` (a native bridge answers questions), `mod_bridge` (a Mod inside it
   reports usage, tool calls, approvals, and prompt fates), `native_reports` (todos and
   slash commands), `names_at_launch`, `resumes_from_file`, `resets_from_chat` (a chat's
-  `/new`), `queues_prompts` (a chat's `/queue`), `question_notes`, `changes_model_live`
+  `/new`), `queues_prompts` (a chat's `/queue`), `delivers_now` (an interrupt sends the
+  prompts waiting for its turn at once, as the next turn), `question_notes`, `changes_model_live`
   (`set_agent_choice`), `session_profiles`, `usage_limits` (it reports its plan's limits),
   `machines` (it runs in project machines), `completes` (it answers one prompt headless with
   `complete_command {prompt, effort?, model?}`, the `{argv, env, stdin?}` that prints the

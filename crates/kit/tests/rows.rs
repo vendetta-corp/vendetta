@@ -122,3 +122,31 @@ fn a_question_thread_ends_at_its_answer() {
     assert!(shown.iter().any(|m| m.id == "1007"));
     assert!(!shown.iter().any(|m| m.id == "1002"));
 }
+
+#[test]
+fn a_reply_to_the_question_card_itself_folds_into_its_thread() {
+    // The app's composer replies to the card: no prompt message between.
+    let card = |id: &str, step: u32| {
+        json!({"id": id, "kind": "text", "rev": 0, "ts": 1_700_000_000_000_i64 + i64::from(step) * 60_000,
+            "from": "agent", "format": "question", "text": "Which?", "buttons": [],
+            "question": {"review": false, "prompt": "Which?", "multi": false, "freeform": false,
+                "options": [], "actions": [], "extras": [], "submits_on_pick": false,
+                "step": step, "steps": 2, "resolved": true}})
+    };
+    let messages = held(&json!([
+        card("1001", 1),
+        {"id": "1002", "kind": "text", "rev": 0, "ts": 1_700_000_090_000_i64, "from": "owner",
+            "format": "plain", "text": "Yesterday", "reply_to": "1001"},
+        card("1003", 2),
+        {"id": "1004", "kind": "text", "rev": 0, "ts": 1_700_000_200_000_i64, "from": "owner",
+            "format": "plain", "text": "Today", "reply_to": "1003"},
+        {"id": "1005", "kind": "text", "rev": 0, "ts": 1_700_000_300_000_i64, "from": "agent",
+            "format": "plain", "text": "Answered",
+            "answered": {"cancelled": false, "items": [{"question": "Which?", "custom": "Today"}]}},
+    ]));
+    let (shown, threads) = rows::question_threads(messages);
+    // The reply a later page followed joins; one after the last page stays, as
+    // trailing replies do.
+    assert_eq!(ids(threads[0].run.iter()), ["1001", "1002", "1003"]);
+    assert_eq!(ids(shown.iter()), ["1001", "1004", "1005"]);
+}

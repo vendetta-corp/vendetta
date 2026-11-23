@@ -601,8 +601,8 @@ const plugin = (id: string, dark: boolean) =>
 /** The harnesses, as the worker's declarations list them in each snapshot and welcome. */
 export const HARNESSES = [
   { id: "codex", name: "Codex", logo: plugin("codex", true), capabilities: ["launch", "transcripts", "usage_limits"], efforts: ["minimal", "low", "medium", "high", "xhigh"], launchable: true, running: true },
-  { id: "omp", name: "OMP", logo: plugin("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
-  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "omp", name: "OMP", logo: plugin("omp", true), capabilities: ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
+  { id: "claude", name: "Claude", logo: plugin("claude", false), capabilities: ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"], efforts: ["low", "medium", "high", "xhigh", "max"], launchable: true, running: true },
   { id: "opencode", name: "OpenCode", logo: plugin("opencode", true), capabilities: ["launch", "native_images", "native_interaction"], efforts: [], launchable: true, running: true },
   { id: "gemini", name: "Gemini", logo: logo("gemini", "plugins/harness-gemini/src/logo.svg"), capabilities: [], efforts: [], launchable: false, running: true },
   // A harness that declares no logo: the generic agent icon.

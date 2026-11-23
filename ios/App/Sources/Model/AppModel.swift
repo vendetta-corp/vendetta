@@ -1502,6 +1502,23 @@ final class AppModel {
         return !(agent?.needsAttention ?? false)
     }
 
+    /// Whether a waiting prompt offers Send now: its agent runs a turn, and
+    /// its harness sends what waits once that turn is interrupted.
+    func canSendNow(_ message: Message) -> Bool {
+        guard message.isOwn, message.receipt == .waiting, isOnline, let topic = message.topic,
+            feed(topic).topic?.state == .running,
+            let provider = history.first(where: { $0.topic == topic })?.provider
+        else { return false }
+        return harnesses.has(provider, "delivers_now")
+    }
+
+    /// Stops the agent's turn so this waiting prompt goes next; a toast says how it went.
+    func sendNow(_ message: Message) {
+        press(Choice(text: "Send now", data: Self.sendNow), on: message)
+    }
+
+    static let sendNow = "n:now"
+
     /// Sends a dropped prompt's text again as a new message, or a voice note's
     /// transcript; the dropped one stays as it was. Nothing is replayed.
     func resendDropped(_ message: Message) {

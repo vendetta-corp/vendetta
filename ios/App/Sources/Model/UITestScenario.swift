@@ -41,8 +41,10 @@ struct UITestScenario {
         }
         // The scenarios show Advanced, all of it, unless `-UITestSimple 1` (MUX_SIMPLE=1) tests Simple.
         model.simple = MockSharing.option("-UITestSimple", "MUX_SIMPLE") == "1"
-        // `MUX_DRAFT=TEXT` starts the running chat with TEXT typed, for isim, whose keyboard covers the composer.
-        if let draft = ProcessInfo.processInfo.environment["MUX_DRAFT"] { model.setDraft(draft, for: "t-running") }
+        // `MUX_DRAFT=TEXT` starts the running chat (or `MUX_DRAFT_CHAT`) with TEXT typed, for isim, whose keyboard covers the composer.
+        let environment = ProcessInfo.processInfo.environment
+        MockSocket.startMidTurn()
+        if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
         return model
     }
 }
@@ -371,10 +373,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ["id": "codex", "name": "Codex", "logo": logo("codex", dark: true), "capabilities": ["launch", "transcripts", "usage_limits"],
          "efforts": ["minimal", "low", "medium", "high", "xhigh"], "launchable": true, "running": true],
         ["id": "omp", "name": "OMP", "logo": logo("omp", dark: true),
-         "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "changes_model_live", "session_profiles"],
+         "capabilities": ["launch", "transcripts", "native_images", "native_interaction", "delivers_now", "changes_model_live", "session_profiles"],
          "efforts": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "claude", "name": "Claude", "logo": logo("claude", dark: false),
-         "capabilities": ["launch", "transcripts", "native_interaction", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"],
+         "capabilities": ["launch", "transcripts", "native_interaction", "delivers_now", "mod_bridge", "changes_model_live", "session_profiles", "usage_limits", "machines"],
          "efforts": ["low", "medium", "high", "xhigh", "max"], "launchable": true, "running": true],
         ["id": "opencode", "name": "OpenCode", "logo": logo("opencode", dark: true), "capabilities": ["launch", "native_images", "native_interaction"],
          "efforts": [], "launchable": true, "running": true],
@@ -637,6 +639,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             let awaitingApproval = prompt && topic == "t-approval"
             let tracked = prompt && !awaitingApproval
             if tracked { message["receipt"] = "waiting" }
+            // As the router: a plain message while the question waits is held
+            // until it ends; a reply to its live menu answers it.
+            let held = tracked && topic == "t-question" && Self.asked.page != nil && frame["reply_to"].isNull
+            // Mid-turn, Claude and omp hold a prompt for the turn's end: waiting until then, or Send now.
+            let chat = topic.string ?? ""
+            let midTurn = tracked && Self.turnChats.contains(chat) && Self.running.contains(chat) && frame["reply_to"].isNull
             event(["type": "message", "message": .object(message)])
             if awaitingApproval {
                 // Refused, then why, as the server says it: two outcomes.
@@ -646,6 +654,14 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 return
             }
             event(["type": "delivered", "id": .string(id)])
+            if held {
+                Self.asked.held.append(.object(message))
+                return
+            }
+            if midTurn {
+                Self.midTurn[chat, default: []].append(.object(message))
+                return
+            }
             if rejecting {
                 refuse(topic, id, "The agent restarted before it read this.\nNothing was sent.")
             } else {
@@ -667,9 +683,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                     self.event(["type": "edit", "message": .object(settled)])
                 }
             }
-            if topic == "t-question", let prompt = Self.asked.prompt, frame["reply_to"].string == prompt.id {
-                Self.asked.record(message: .object(message))
-                answerText(frame["text"].string ?? "", to: prompt)
+            if topic == "t-question", let menu = frame["reply_to"].string, menu == Self.liveMenu {
+                if answerText(frame["text"].string ?? "", menu: menu) {
+                    Self.asked.record(message: .object(message))
+                } else {
+                    push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+                }
                 return
             }
             if topic == "t-coach" {
@@ -691,6 +710,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             }
             // A test plays this chat's agent itself.
             if let chat = topic.string, Self.scriptedAgents.contains(chat) { return }
+            if Self.turnChats.contains(chat), !words.hasPrefix("/") {
+                playTurn(chat, prompt: words)
+                return
+            }
             let text = frame["text"].string ?? "voice"
             // Router commands answer with notices, like the real server.
             let reply: (text: String, format: String) =
@@ -706,7 +729,10 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 "format": .string(reply.format), "text": .string(reply.text),
             ]])
         case "press":
-            if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
+            Self.presses.append(frame)
+            if frame["data"] == "n:now" {
+                sendNow(frame)
+            } else if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
             } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
                 press(frame["data"].string ?? "", on: frame["message"].string ?? "")
             }
@@ -1144,6 +1170,90 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             guard Self.timerEnds == ends, Self.timerState == "running" else { return }
             Self.timerState = "done"
             self.event(["type": "edit", "message": Self.restTimer()])
+        }
+    }
+
+    // MARK: A turn the mock plays, and Send now
+
+    /// Chats where a send starts a turn this mock plays: Review the release checklist (Claude).
+    static let turnChats: Set<String> = ["t-checklist"]
+    /// Each chat's turn, counted, so a stopped turn's end does nothing.
+    nonisolated(unsafe) static var turnRuns: [String: Int] = [:]
+    /// Prompts sent mid-turn, which Claude and omp hold for the turn's end:
+    /// waiting until it ends, or until Send now.
+    nonisolated(unsafe) static var midTurn: [String: [JSON]] = [:]
+    /// How long a played turn takes (`MUX_TURN_SECONDS` for isim).
+    nonisolated(unsafe) static var turnSeconds = Double(ProcessInfo.processInfo.environment["MUX_TURN_SECONDS"] ?? "") ?? 4
+
+    /// `MUX_MIDTURN=TEXT` starts Review the release checklist mid-turn with
+    /// TEXT waiting for it, for isim, whose keyboard covers the composer's Send.
+    static func startMidTurn() {
+        guard let text = ProcessInfo.processInfo.environment["MUX_MIDTURN"] else { return }
+        let ts = (Date().timeIntervalSince1970 * 1000).rounded()
+        turnRuns["t-checklist"] = 1
+        running.insert("t-checklist")
+        midTurn["t-checklist"] = [[
+            "id": "midturn-1", "topic": "t-checklist", "from": "owner", "ts": .number(ts), "kind": "text",
+            "format": "plain", "text": .string(text), "receipt": "waiting",
+        ]]
+    }
+    /// The `press` frames the app sent, for tests.
+    nonisolated(unsafe) static var presses: [JSON] = []
+
+    private func topicChanged(_ topic: String) {
+        if let changed = snapshot()["topics"].array?.first(where: { $0["id"].string == topic }) {
+            event(["type": "topic", "topic": changed])
+        }
+    }
+
+    /// Runs a turn: running, then a reply, then what waited for it as the next turn.
+    private func playTurn(_ topic: String, prompt: String) {
+        let run = (Self.turnRuns[topic] ?? 0) + 1
+        Self.turnRuns[topic] = run
+        Self.interrupted.remove(topic)
+        Self.running.insert(topic)
+        topicChanged(topic)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(Self.turnSeconds * 1e9))
+            guard Self.turnRuns[topic] == run else { return }
+            Self.running.remove(topic)
+            let first = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            self.event(["type": "message", "message": [
+                "id": .string(self.next()), "topic": .string(topic), "from": "agent", "ts": self.now(), "kind": "text",
+                "format": "markdown", "text": .string("Here is my answer to **\(first)**."),
+            ]])
+            self.topicChanged(topic)
+            self.runWaiting(topic)
+        }
+    }
+
+    /// What waited for the turn goes now, read, as the next turn.
+    private func runWaiting(_ topic: String) {
+        let waiting = Self.midTurn.removeValue(forKey: topic) ?? []
+        guard !waiting.isEmpty else { return }
+        for case .object(var owner) in waiting {
+            event(["type": "outcome", "topic": .string(topic), "id": owner["id"] ?? .null, "outcome": "accepted"])
+            owner["outcome"] = "accepted"
+            owner["receipt"] = "read"
+            event(["type": "edit", "message": .object(owner)])
+        }
+        playTurn(topic, prompt: waiting.compactMap { $0["text"].string }.joined(separator: "\n\n"))
+    }
+
+    /// Send now (`n:now` on a waiting prompt): the turn stops, and what waited for it goes next.
+    private func sendNow(_ frame: JSON) {
+        let topic = frame["topic"].string ?? ""
+        guard let id = frame["message"].string, Self.midTurn[topic]?.contains(where: { $0["id"] == .string(id) }) == true else {
+            push(["type": "toast", "text": "That message is no longer waiting."])
+            return
+        }
+        push(["type": "toast", "text": "Stopping the turn: your message goes next."])
+        Self.turnRuns[topic, default: 0] += 1
+        Self.running.remove(topic)
+        topicChanged(topic)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            self.runWaiting(topic)
         }
     }
 

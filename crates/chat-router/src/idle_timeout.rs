@@ -534,6 +534,54 @@ impl Router {
         self.notice(&update.destination, "The exact conversation was resumed, but its terminal is not ready. Your original prompt has not been submitted and is held only in this worker's memory. Resolve local approval or questions in the provider terminal; held prompts will then be submitted once in order. Do not resend while held. If the messaging worker restarts, unsent prompt text cannot be recovered and must be sent again after checking readiness.")
     }
 
+    /// Holds input sent while the agent waits on a question, in sequence
+    /// order, so a restart reports it unsent; `retry_held_prompts` sends it.
+    pub(super) fn hold_question_input(
+        &mut self,
+        update: &Incoming,
+        key: &str,
+        process_key: &str,
+    ) -> Result<()> {
+        let held = self
+            .held_prompts
+            .get(key)
+            .map_or(0, |held| held.updates.len());
+        if held >= MAX_HELD_PROMPTS {
+            return self.rejected_input(update, Refusal::HeldFull, "16 messages already wait for this question. This one was not sent or held; answer the question first.");
+        }
+        match self
+            .state
+            .held_inputs
+            .iter_mut()
+            .find(|receipt| receipt.conversation_key == key)
+        {
+            Some(receipt) => {
+                let place = receipt
+                    .sequences
+                    .partition_point(|held| *held < update.sequence);
+                receipt.sequences.insert(place, update.sequence);
+            }
+            None => self.state.held_inputs.push(HeldReceipt {
+                conversation_key: key.into(),
+                destination: update.destination.clone(),
+                sequences: vec![update.sequence],
+                recovery_notified: false,
+            }),
+        }
+        self.save()?;
+        let updates = &mut self
+            .held_prompts
+            .entry(key.into())
+            .or_insert_with(|| HeldPrompt {
+                updates: Default::default(),
+                process_key: process_key.into(),
+            })
+            .updates;
+        let place = updates.partition_point(|held| held.sequence < update.sequence);
+        updates.insert(place, update.clone());
+        Ok(())
+    }
+
     pub(super) fn hold_followup_prompt(&mut self, update: &Incoming, key: &str) -> Result<()> {
         let held = self
             .held_prompts
@@ -565,6 +613,14 @@ impl Router {
             .unwrap()
             .updates
             .push_back(retained);
+        // Where the owner's message shows it, it waits behind the others.
+        if let Some(message) = update.message_id.as_deref() {
+            let _ = self.transport.input_delivery(
+                &update.destination,
+                message,
+                Some(crate::app_wire::Receipt::Waiting),
+            );
+        }
         Ok(())
     }
 
@@ -581,7 +637,7 @@ impl Router {
             let count = receipt.sequences.len();
             self.state.held_inputs[index].recovery_notified = true;
             self.save()?;
-            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
+            self.notice(&destination, &format!("Action needed: {count} unsent prompt(s) were held only in memory, behind a conversation resuming, a question, or a voice message being transcribed, when Vendetta restarted. They were not submitted and cannot be recovered after worker interruption. Inspect the provider terminal, then resend those unsent prompts in order. No launch or prompt will be replayed automatically."))?;
         }
         Ok(())
     }
@@ -682,7 +738,13 @@ impl Router {
                 }
             }
             if !held.updates.is_empty() {
-                self.held_prompts.insert(key, held);
+                // Held again behind a new question: the rest wait after it.
+                match self.held_prompts.get_mut(&key) {
+                    Some(again) => again.updates.extend(held.updates),
+                    None => {
+                        self.held_prompts.insert(key, held);
+                    }
+                }
             }
             self.state.update = None;
             self.save()?;
