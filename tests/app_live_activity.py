@@ -274,7 +274,8 @@ def main():
             coach = {'id': 'agent:coach', 'conversation_key': worker.agent()['conversation_key'],
                      'content': {'title': 'Squats', 'subtitle': 'Set 3 of 5', 'progress': {'value': 3, 'total': 5},
                                  'timer': {'ends': now + 90_000}},
-                     'started_ms': now, 'updated_ms': now, 'state': 'active'}
+                     'started_ms': now, 'updated_ms': now, 'state': 'active',
+                     'origin': {'kind': 'agent', 'name': 'Coach', 'conversation_key': worker.agent()['conversation_key']}}
             seen = len(apns.live())
             with worker.lock:
                 worker.live = [coach]
@@ -284,6 +285,8 @@ def main():
             assert path == f'/3/device/{START}' and aps['event'] == 'start', (path, aps)
             assert aps['attributes']['kind'] == 'agent' and aps['attributes']['key'].startswith('agent:coach@'), aps
             assert aps['content-state']['title'] == 'Squats' and aps['content-state']['topic'] == chat['id'], aps
+            # Its source line names the agent as its chat is titled.
+            assert aps['content-state']['source'] == 'Shopping', aps
             assert aps['relevance-score'] == 100, aps
             coach_key = aps['attributes']['key']
             client.send({'type': 'live', 'start': START,
