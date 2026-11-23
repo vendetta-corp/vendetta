@@ -29,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
@@ -83,29 +84,43 @@ def reply(text, request):
 
 
 class Device:
-    """A paired app device that keeps every frame it was sent, to look back on."""
+    """A paired app device that reads every frame it is sent on its own thread,
+    so a wait never stops mid-frame, and keeps them to look back on."""
 
     def __init__(self, port, token):
         self.client = Client(port)
         self.client.send({'type': 'hello', 'token': token})
         self.frames = []
+        self.client.sock.settimeout(None)
+        threading.Thread(target=self.read, daemon=True).start()
         self.wait(lambda f: f['type'] == 'snapshot', 'snapshot')
         self.counter = iter(range(10000))
 
+    def read(self):
+        try:
+            while True:
+                self.frames.append(self.client.receive())
+        except (OSError, EOFError, ValueError):
+            self.frames.append({'type': 'closed'})
+
     def wait(self, predicate, description, timeout=30, since=0):
-        for frame in self.frames[since:]:
-            if predicate(frame):
-                return frame
-        return self.client.until(lambda f: self.frames.append(f) or predicate(f), description, timeout)
+        def found():
+            frames = self.frames[since:]
+            assert not any(f['type'] == 'closed' for f in frames), f'closed while waiting for {description}'
+            return next((f for f in frames if predicate(f)), None)
+        return wait(found, lambda: f'{description}; last frames '
+                    f'{[(f["type"], (f.get("message") or {}).get("text", "")[:120]) for f in self.frames[-12:]]}',
+                    timeout, every=0.05)
 
     def send(self, value):
         self.client.send(value)
 
     def agents(self, action, arguments=None):
         request = f'r{next(self.counter)}'
+        mark = len(self.frames)
         self.send({'type': 'agents', 'request': request, 'action': action, 'args': arguments})
         return self.wait(lambda f: f['type'] in ('agents_result', 'error')
-                         and request in (f.get('request'), f.get('id')), f'{action} reply')
+                         and request in (f.get('request'), f.get('id')), f'{action} reply', since=mark)
 
     def card(self, chat, prompt, since=0, timeout=60):
         """The next question card in `chat` whose prompt starts with `prompt`."""
@@ -164,7 +179,7 @@ def main():
 
         def tmux(*args):
             return subprocess.run(['tmux', '-f', '/dev/null', '-S', socket, *args],
-                                  capture_output=True, text=True, env=env).stdout
+                                  capture_output=True, text=True, env=env, timeout=15).stdout
 
         tmux('new-session', '-d', '-s', 'dialog', '-x', '160', '-y', '50', '-c', str(project),
              'claude', '--permission-mode', 'default')
@@ -269,17 +284,11 @@ def main():
         card = device.card(chat, 'elicit\nThe fixture asks through ask_choice · Color', mark)
         labels = [option['label'] for option in card['question']['options']]
         assert labels == ['red', 'green', 'blue', 'Decline'], card
-        def drain():
-            try:
-                device.wait(lambda f: False, 'drain', timeout=3)
-            except AssertionError:
-                pass
-            return device.frames[-10:]
         green = next(o for o in card['question']['options'] if o['label'] == 'green')
         device.send({'type': 'press', 'topic': chat, 'message': card['id'], 'data': green['data']})
         wait(lambda: elicited.exists() and elicited.read_text().strip(),
              lambda: f'The MCP server got no answer:\n{screen()}\n{rpc.call("read_agent_dialog", {"id": agent["id"]})}\n'
-                     f'{[(f["type"], (f.get("message") or {}).get("text", "")[:200]) for f in drain()]}')
+                     f'{[(f["type"], (f.get("message") or {}).get("text", "")[:200]) for f in device.frames[-10:]]}')
         assert json.loads(elicited.read_text().splitlines()[-1]) == {
             'action': 'accept', 'content': {'color': 'green'}}, elicited.read_text()
         wait(lambda: ELICITED in screen(), lambda: f'The choice turn did not end:\n{screen()}', timeout=60)
