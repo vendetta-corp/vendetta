@@ -3,7 +3,7 @@
 //! made of the declarations ([`HarnessInfo`], kept in a [`Harnesses`] table)
 //! and know no harness by name.
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{borrow::Borrow, fmt, str::FromStr, sync::Arc};
 
@@ -723,9 +723,10 @@ mod tests {
     }
 }
 
-/// A dialog open in the harness's terminal that its bridge did not raise and
-/// cannot answer (its own confirmations, an MCP server's request), as the
-/// bridge read it: what it asks and the choices it offers, when it can tell.
+/// A dialog open in the harness's terminal that its bridge did not raise
+/// (its own confirmations, an MCP server's request), as the bridge read it:
+/// what it asks, the choices it offers when it can tell, and how its terminal
+/// takes an answer, when the owner can give one from an app.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Dialog {
     pub id: String,
@@ -735,7 +736,45 @@ pub struct Dialog {
     pub question: Option<String>,
     #[serde(default)]
     pub options: Vec<DialogOption>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<DialogAnswer>,
 }
+
+/// How a dialog's terminal takes an answer, as keys typed into it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DialogAnswer {
+    /// A digit picks the option it numbers: Claude's own confirmations.
+    Pick,
+    /// An MCP server's form with no fields: Accept, then Decline.
+    Confirm,
+    /// An MCP server's form of one choice field: its values, then Decline.
+    Choice { values: usize },
+    /// An MCP server's form of one text field: Decline, or the text typed.
+    Text,
+}
+
+/// One key typed into a dialog's terminal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogKey {
+    /// One character, a digit.
+    Char(char),
+    Enter,
+    Down,
+    Right,
+    /// Text typed into a field, one line.
+    Text(String),
+}
+
+/// What the owner answered: an option by its index, or the text a field takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DialogChoice {
+    Option(usize),
+    Text(String),
+}
+
+/// The most text a dialog's field takes from an app.
+pub const MAX_DIALOG_TEXT: usize = 2000;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct DialogOption {
     pub label: String,
@@ -769,7 +808,60 @@ impl Dialog {
                 }),
             "Invalid dialog"
         );
+        let options = self.options.len();
+        ensure!(
+            match self.answer {
+                None => true,
+                Some(DialogAnswer::Pick) => (1..=8).contains(&options),
+                Some(DialogAnswer::Confirm) => options == 2,
+                Some(DialogAnswer::Choice { values }) =>
+                    (1..=7).contains(&values) && options == values + 1,
+                Some(DialogAnswer::Text) => options == 1,
+            },
+            "Invalid dialog answer"
+        );
         Ok(())
+    }
+    /// Whether the dialog's field takes typed text.
+    pub fn takes_text(&self) -> bool {
+        self.answer == Some(DialogAnswer::Text)
+    }
+    /// The keys that give `choice` as this dialog's answer in its terminal,
+    /// as Claude Code draws it; an error for one it does not take.
+    pub fn keys(&self, choice: &DialogChoice) -> Result<Vec<DialogKey>> {
+        use DialogKey::*;
+        let answer = self
+            .answer
+            .context("This dialog is answered only in its terminal")?;
+        let decline = vec![Down, Down, Enter];
+        let keys = match (answer, choice) {
+            (DialogAnswer::Pick, DialogChoice::Option(index)) if *index < self.options.len() => {
+                vec![Char(char::from(b'1' + *index as u8))]
+            }
+            (DialogAnswer::Confirm, DialogChoice::Option(0)) => vec![Enter],
+            (DialogAnswer::Confirm, DialogChoice::Option(1)) => vec![Down, Enter],
+            (DialogAnswer::Choice { values }, DialogChoice::Option(index)) if *index < values => {
+                let mut keys = vec![Right];
+                keys.extend(std::iter::repeat_n(Down, *index));
+                keys.extend([Enter, Enter]);
+                keys
+            }
+            (DialogAnswer::Choice { values }, DialogChoice::Option(index)) if *index == values => {
+                decline
+            }
+            (DialogAnswer::Text, DialogChoice::Option(0)) => decline,
+            (DialogAnswer::Text, DialogChoice::Text(text)) => {
+                ensure!(
+                    !text.trim().is_empty()
+                        && text.chars().count() <= MAX_DIALOG_TEXT
+                        && !text.chars().any(char::is_control),
+                    "This field takes one line of text"
+                );
+                vec![Text(text.clone()), Enter, Enter]
+            }
+            _ => bail!("This dialog does not take that answer"),
+        };
+        Ok(keys)
     }
     /// The dialog as the owner reads it in a chat: what the harness `name`
     /// asks in its terminal, and each choice.
@@ -812,6 +904,7 @@ mod dialog_tests {
                     description: None,
                 },
             ],
+            answer: None,
         };
         dialog.validate().unwrap();
         assert_eq!(
@@ -854,5 +947,106 @@ mod dialog_tests {
         ] {
             assert!(bad.validate().is_err());
         }
+    }
+
+    fn form(answer: DialogAnswer, labels: &[&str]) -> Dialog {
+        Dialog {
+            id: "0".repeat(32),
+            header: Some("elicit".into()),
+            question: Some("Pick one".into()),
+            options: labels
+                .iter()
+                .map(|label| DialogOption {
+                    label: (*label).into(),
+                    description: None,
+                })
+                .collect(),
+            answer: Some(answer),
+        }
+    }
+
+    #[test]
+    fn each_answer_is_the_keys_its_terminal_takes() {
+        use DialogKey::*;
+        let pick = form(
+            DialogAnswer::Pick,
+            &["How does this work?", "Turn them on", "Not now"],
+        );
+        pick.validate().unwrap();
+        assert_eq!(
+            pick.keys(&DialogChoice::Option(2)).unwrap(),
+            vec![Char('3')]
+        );
+        assert!(pick.keys(&DialogChoice::Option(3)).is_err());
+        assert!(pick.keys(&DialogChoice::Text("Not now".into())).is_err());
+
+        let confirm = form(DialogAnswer::Confirm, &["Accept", "Decline"]);
+        confirm.validate().unwrap();
+        assert_eq!(confirm.keys(&DialogChoice::Option(0)).unwrap(), vec![Enter]);
+        assert_eq!(
+            confirm.keys(&DialogChoice::Option(1)).unwrap(),
+            vec![Down, Enter]
+        );
+
+        let choice = form(
+            DialogAnswer::Choice { values: 3 },
+            &["red", "green", "blue", "Decline"],
+        );
+        choice.validate().unwrap();
+        assert_eq!(
+            choice.keys(&DialogChoice::Option(0)).unwrap(),
+            vec![Right, Enter, Enter]
+        );
+        assert_eq!(
+            choice.keys(&DialogChoice::Option(2)).unwrap(),
+            vec![Right, Down, Down, Enter, Enter]
+        );
+        assert_eq!(
+            choice.keys(&DialogChoice::Option(3)).unwrap(),
+            vec![Down, Down, Enter]
+        );
+
+        let text = form(DialogAnswer::Text, &["Decline"]);
+        text.validate().unwrap();
+        assert!(text.takes_text() && !choice.takes_text());
+        assert_eq!(
+            text.keys(&DialogChoice::Text("Ada Lovelace".into()))
+                .unwrap(),
+            vec![Text("Ada Lovelace".into()), Enter, Enter]
+        );
+        assert_eq!(
+            text.keys(&DialogChoice::Option(0)).unwrap(),
+            vec![Down, Down, Enter]
+        );
+        for bad in ["", "  ", "two\nlines", "tab\there"] {
+            assert!(
+                text.keys(&DialogChoice::Text(bad.into())).is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(
+            text.keys(&DialogChoice::Text("x".repeat(MAX_DIALOG_TEXT + 1)))
+                .is_err()
+        );
+
+        let unanswerable = Dialog {
+            answer: None,
+            ..pick.clone()
+        };
+        assert!(unanswerable.keys(&DialogChoice::Option(0)).is_err());
+        // An answer that does not fit the options shown is refused whole.
+        for bad in [
+            form(DialogAnswer::Pick, &[]),
+            form(DialogAnswer::Confirm, &["Accept"]),
+            form(DialogAnswer::Choice { values: 3 }, &["red", "Decline"]),
+            form(DialogAnswer::Text, &["Decline", "Other"]),
+        ] {
+            assert!(bad.validate().is_err());
+        }
+        let wire: Dialog = serde_json::from_value(serde_json::json!({
+            "id": "0".repeat(32), "options": [{"label": "a"}, {"label": "b"}, {"label": "Decline"}],
+            "answer": {"kind": "choice", "values": 2}}))
+        .unwrap();
+        assert_eq!(wire.answer, Some(DialogAnswer::Choice { values: 2 }));
     }
 }

@@ -46,8 +46,8 @@ const COMMAND_TICKS = 30;
 // Heartbeats between reads of what the session has cost.
 const USAGE_TICKS = 10;
 const MAX_LIMITS = 8;
-// Heartbeats between looks at whether a dialog the Mod cannot answer still
-// holds Claude's keys, and how many looks without one close it.
+// Heartbeats between looks for a dialog nothing told of under a quiet turn,
+// and how many looks at a known one without it close that one.
 const DIALOG_BEATS = 4;
 const DIALOG_CLOSED_LOOKS = 2;
 // Heartbeats a running turn goes without activity before the Mod looks for a
@@ -70,6 +70,46 @@ export function describeDialog(questions) {
   const header = clip(first.header, 128);
   const question = clip(first.question, 2000);
   return { ...(header ? { header } : {}), ...(question ? { question } : {}), options };
+}
+
+/** Claude's own confirmation as its dialog draws it, with how its terminal
+ * takes an answer: a digit picks one of its options. */
+export function describeConfirmation(questions) {
+  const shown = describeDialog(questions);
+  if (!shown) return null;
+  const single = Array.isArray(questions) && questions.length === 1 && questions[0]?.multiSelect !== true;
+  const all = Array.isArray(questions[0]?.options) ? questions[0].options.length : 0;
+  return single && shown.options.length > 0 && shown.options.length === all
+    ? { ...shown, answer: { kind: 'pick' } } : shown;
+}
+
+/** An MCP server's request as Claude's form draws it, and how its terminal
+ * takes an answer: a form of no fields (Accept, Decline), one field of plain
+ * string choices (each, Decline), or one text field (Decline, or the text).
+ * Any other form, or a link to open, is answered in the terminal alone. */
+export function describeElicitation(e) {
+  const header = clip(e?.mcp_server_name, 128);
+  const message = clip(e?.message, 2000);
+  const base = { ...(header ? { header } : {}), ...(message ? { question: message } : {}) };
+  const schema = e?.requested_schema;
+  const properties = schema && typeof schema === 'object' && schema.properties && typeof schema.properties === 'object'
+    ? Object.entries(schema.properties) : null;
+  if (e?.mode === 'url' || !properties) return { ...base, options: [] };
+  const decline = { label: 'Decline' };
+  if (properties.length === 0) return { ...base, options: [{ label: 'Accept' }, decline], answer: { kind: 'confirm' } };
+  const [name, field] = properties[0];
+  if (properties.length !== 1 || !field || typeof field !== 'object' || field.type !== 'string' ||
+      field.enumNames !== undefined || field.oneOf !== undefined || field.anyOf !== undefined) return { ...base, options: [] };
+  const title = clip(field.title || name, 200);
+  const question = clip([message, title].filter(Boolean).join(' · '), 2000);
+  const asked = { ...base, ...(question ? { question } : {}) };
+  if (field.enum === undefined) return field.format === undefined
+    ? { ...asked, options: [decline], answer: { kind: 'text' } } : { ...base, options: [] };
+  const values = Array.isArray(field.enum) ? field.enum : [];
+  const labels = values.map(value => clip(value, 200));
+  if (values.length < 1 || values.length > 7 || values.some((value, i) => typeof value !== 'string' || labels[i] !== value) ||
+      new Set([...labels, 'Decline']).size !== values.length + 1) return { ...base, options: [] };
+  return { ...asked, options: [...labels.map(label => ({ label })), decline], answer: { kind: 'choice', values: values.length } };
 }
 
 const clip = (text, limit) => {
@@ -957,7 +997,9 @@ export class NativeBridge {
     // for then alone, never while the person works in an idle session.
     const stalled = !dialog && this.state === 'running' && this.quietSince.beats >= QUIET_TURN_BEATS &&
       !this.pending && !this.question() && !this.asking() && !this.suspended;
-    if ((!dialog && !stalled) || dialog?.key.startsWith('elicitation:') || ++this.dialogBeats % DIALOG_BEATS) return;
+    // A known one is looked at every beat, so an answer from an app is seen
+    // closed at once; a quiet turn's only now and then.
+    if ((!dialog && !stalled) || (!dialog && ++this.dialogBeats % DIALOG_BEATS)) return;
     let covered = null;
     try {
       const box = await api.prompt.read();

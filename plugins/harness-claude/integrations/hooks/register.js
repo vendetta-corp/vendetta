@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand, describeDialog } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeConfirmation, describeElicitation } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -228,13 +228,21 @@ export const register = on => {
   });
 
   // An MCP server asks the person for input through Claude's own form: told,
-  // answered in the terminal, closed with its result.
+  // with how its terminal takes an answer, and closed with its result or
+  // once the form no longer holds Claude's keys.
+  const elicitations = new Map();
   on('classic.Elicitation', async ($, e, next) => {
     const api = nativeApi($);
     const key = `elicitation:${e.elicitation_id ?? crypto.randomUUID()}`;
-    bridge.openDialog(api, key, describeDialog([{ header: e.mcp_server_name, question: e.message, options: [] }]));
-    try { return await next(e); }
-    finally { bridge.closeDialog(api, key); }
+    if (e.elicitation_id !== undefined) elicitations.set(e.elicitation_id, key);
+    bridge.openDialog(api, key, describeElicitation(e));
+    return next(e);
+  });
+  on('classic.ElicitationResult', async ($, e, next) => {
+    const key = elicitations.get(e.elicitation_id);
+    elicitations.delete(e.elicitation_id);
+    if (key) bridge.closeDialog(nativeApi($), key);
+    return next(e);
   });
 
   on('classic.StopFailure', async ($, e, next) => {
@@ -332,7 +340,7 @@ export const register = on => {
     // usage credits, an MCP download) draw this dialog with no call of the
     // model's behind it: the owner is told, and answers in the terminal.
     if (!bridge.tools.get(e.requestId)?.wire) {
-      const shown = describeDialog(e.props?.questions);
+      const shown = describeConfirmation(e.props?.questions);
       if (shown) bridge.openDialog(api, `confirm:${e.requestId}`, shown);
     }
     void bridge.publish(api);
