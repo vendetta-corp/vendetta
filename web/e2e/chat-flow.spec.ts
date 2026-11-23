@@ -124,6 +124,26 @@ test("a prompt reads Waiting, then Read; one the agent dropped reads Not deliver
   expect(frames.at(-1)).not.toHaveProperty("attachments");
 });
 
+test("Send now on a prompt waiting mid-turn stops the turn so it goes next", async ({ page }) => {
+  const presses = sentFrames(page, ["press"]);
+  await open(page, "#/topic/t4");
+  const field = page.getByLabel("Message", { exact: true });
+  await field.fill("Start on the copy");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("main", { name: "Checkout copy" }).locator(".working")).toBeVisible();
+  await field.fill("Actually, shorter please");
+  await page.keyboard.press("Enter");
+  const waiting = page.locator(".message--owner", { hasText: "Actually, shorter please" });
+  await expect(waiting.locator(".receipt")).toContainText("Waiting");
+  await waiting.getByRole("button", { name: "Send now" }).click();
+  await expect(page.locator(".toast")).toHaveText("Stopping the turn: your message goes next.");
+  expect(presses.at(-1)).toMatchObject({ data: "n:now", topic: "t4" });
+  await expect(waiting.locator(".receipt")).toHaveText("Read");
+  await expect(waiting.getByRole("button", { name: "Send now" })).toHaveCount(0);
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer to Actually, shorter please" })).toBeVisible();
+  await expect(page.locator(".message--agent", { hasText: "Here is my answer to Start on the copy" })).toHaveCount(0);
+});
+
 test("an untracked prompt, or one the server stopped knowing, shows only how it arrived", async ({ page }) => {
   // OpenCode reports no receipts.
   await open(page, "#/topic/t5");
