@@ -40,6 +40,7 @@ class Worker(StandIn):
     def __init__(self, path):
         super().__init__(path)
         self.replies = []
+        self.alerts = []
 
     def say(self, text):
         with self.lock:
@@ -47,6 +48,9 @@ class Worker(StandIn):
         self.emit('transcript')
 
     def answer(self, method, params, connection, counter):
+        if method == 'alerts':
+            with self.lock:
+                return {'alerts': list(self.alerts)}
         if method == 'read_agent_messages':
             at = int(params.get('cursor', 'c0')[1:] or 0)
             with self.lock:
@@ -199,13 +203,26 @@ def main():
             service.status = 201
             client.send({'type': 'web_push_subscribe', 'key': key, 'subscription': subscription})
             client.until(lambda f: f['type'] == 'web_push_registered', 'registered again')
+
+            # A root-chat alert is titled with what sounded it.
+            now = int(time.time() * 1000)
+            with worker.lock:
+                worker.alerts = [{'id': 1, 'text': 'Print done', 'sound': 'chime', 'set_ms': now, 'at_ms': now,
+                                  'state': 'fired', 'origin': {'kind': 'process', 'name': 'bambu-watch-p1p'}}]
+            worker.emit('alerts')
+            _, _, opened = pushed(3)
+            notice = json.loads(opened['plaintext'])
+            assert (notice['title'], notice['body'], notice.get('topic'), notice['alert']) == (
+                'bambu-watch-p1p', 'Print done', None, 'chime'), notice
+            assert not notice.get('subtitle'), notice
+            print('PASS a root-chat alert is titled with its source')
             client.send({'type': 'web_push_unsubscribe'})
             client.until(lambda f: f['type'] == 'web_push_unregistered', 'web_push_unregistered')
             worker.say('After unsubscribing.')
             client.until(lambda f: f['type'] == 'message' and f['message']['text'] == 'After unsubscribing.',
                          'the last reply')
             time.sleep(1.5)
-            assert len(service.requests) == 2, service.requests
+            assert len(service.requests) == 3, service.requests
             print('PASS an unsubscribed browser gets nothing more')
             client.close()
             print('web push smoke passed')
