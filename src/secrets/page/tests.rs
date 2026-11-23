@@ -285,6 +285,7 @@ fn without_a_pending_config_there_is_no_badge_and_the_header_tells_the_state() {
         children(&page, "providers"),
         ["providers:empty", "providers:proton-pass"]
     );
+    passes(&contribution(&drawn.input()), &page, 7_404);
     assert_eq!(
         page["nodes"]["providers:proton-pass"]["on"],
         json!({"action": "proton_pass_on", "args": {}})
