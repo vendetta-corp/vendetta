@@ -535,11 +535,8 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
 #[test]
 fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
     let directory = tempfile::tempdir().unwrap();
-    let socket_path = directory.path().join("control.sock");
+    let socket_path = directory.path().join("speech.sock");
     let calls = fake_control(socket_path.clone(), move |method, params| match method {
-        "service_call" if params["method"] == "offer" => {
-            Some(Ok(json!({"transcription":"stand-in","max_seconds":900})))
-        }
         "service_call" if params["method"] == "transcribe" => Some(Ok(
             json!({"text":"Ship the release","seconds":1,"cut":false}),
         )),

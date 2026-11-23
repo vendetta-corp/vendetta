@@ -216,10 +216,14 @@ fn serve_control(
     reply: impl Fn(u64, &str, &Value) -> Option<Result<Value, String>> + Send + Sync + 'static,
 ) {
     use std::io::{BufRead, BufReader, Write};
-    // A socket named `*tasks*` stands for a worker where a plugin serves tasks.
+    // A socket named `*tasks*` stands for a worker where a plugin serves tasks,
+    // one named `*speech*` for one where speech is transcribed.
     let tasks = path
         .file_name()
         .is_some_and(|name| name.to_string_lossy().contains("tasks"));
+    let speech = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().contains("speech"));
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let reply = Arc::new(reply);
     thread::spawn(move || {
@@ -238,9 +242,12 @@ fn serve_control(
                             json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":"/x"}),
                         ))
                     } else if method == "service_call" && params["method"] == "offer" {
-                        // Whether the speech service transcribes or narrates: none, unless a test offers it.
-                        reply(connection, &method, &params)
-                            .or(Some(Ok(json!({"transcription": null, "narration": false}))))
+                        // The speech service's offer: transcription only on a `*speech*` socket.
+                        Some(Ok(if speech {
+                            json!({"transcription": "stand-in", "max_seconds": 900, "narration": false})
+                        } else {
+                            json!({"transcription": null, "narration": false})
+                        }))
                     } else if method == "services" {
                         // Whether tasks are served: asked at start and every few seconds.
                         let served = if tasks {
