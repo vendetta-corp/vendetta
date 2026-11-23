@@ -9,13 +9,18 @@ const TITLE_CHARS: usize = 80;
 /// How the command marker starts.
 const MARKER_LEAD: &str = "[Vendetta command mode: ";
 
-/// A prompt without the command marker line it starts with, as the chat
-/// shows the owner's words.
+/// A prompt without the command marker line it starts with and the command
+/// feed's notice it ends with, as the chat shows the owner's words.
 pub(crate) fn without_marker(prompt: &str) -> &str {
-    match prompt.split_once('\n') {
+    let words = match prompt.split_once('\n') {
         Some((first, rest)) if first.starts_with(MARKER_LEAD) && first.ends_with(']') => rest,
-        _ => prompt,
-    }
+        _ => return prompt,
+    };
+    let notice = format!(
+        "\n\n{}",
+        vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING
+    );
+    words.rfind(&notice).map_or(words, |at| &words[..at])
 }
 
 impl State {
@@ -177,6 +182,17 @@ mod tests {
             "[Vendetta is great]\nhi"
         );
         assert_eq!(without_marker(marker), marker);
+        let pending = vendetta_protocol::rpc::agents::COMMAND_FEED_PENDING;
+        assert_eq!(
+            without_marker(&format!(
+                "{marker}\nWhat's new?\n\n{pending}\n\n- \"Fix\" exited."
+            )),
+            "What's new?"
+        );
+        assert_eq!(
+            without_marker(&format!("Plain\n\n{pending}")),
+            format!("Plain\n\n{pending}")
+        );
     }
 
     #[test]

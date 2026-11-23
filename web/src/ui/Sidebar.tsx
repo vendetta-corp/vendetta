@@ -818,8 +818,12 @@ export function Sidebar() {
         <StatusSummary />
         <div className="sidebar__actions">
           {!selecting && <MarkAllRead />}
-          {/* A phone's dock has no room: the line starts from the corner. */}
-          {phone && voiceOn && <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />}
+          {/* The open line to the Master: in the corner, so the nav and the dock keep their places. */}
+          {voiceOn && (
+            <Hinted jump="command">
+              <Button variant="ghost" label="Command" icon={<Headset size={16} />} onClick={() => store.enterCommand()} />
+            </Hinted>
+          )}
           {voiceOn && !simple && (
             <Hinted jump="talkToMaster">
               <Button variant="ghost" label="Talk to Master" icon={<AudioLines size={16} />} onClick={() => store.startVoiceMode(store.masterTopic)} />
@@ -894,10 +898,8 @@ export function Sidebar() {
           />
         )}
       </header>
-      {(!simple || nav.length > 0 || voiceOn) && (
+      {(!simple || nav.length > 0) && (
       <div className="sidebar__nav">
-        {/* An open line to the Master: talk, and hear what the agents did. */}
-        {voiceOn && <NavItem label="Command" jump="command" icon={<Headset size={15} />} current={route.kind === "command"} onClick={() => store.enterCommand()} />}
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}

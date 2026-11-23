@@ -94,12 +94,17 @@ if [ "${1:-}" = "--integration" ]; then
     flock 8
   fi
   flock "$dir/integration-gate" true
-  # Timing tests fail on a loaded machine, so a new one waits (up to 5 min) while the load
-  # average is above VENDETTA_MAX_LOAD (half the core count, what the slice may use).
-  max=${VENDETTA_MAX_LOAD:-$(( VENDETTA_CORES / 2 ))}
-  for _ in $(seq 150); do
-    read -r load _ < /proc/loadavg
-    [ "${load%.*}" -lt "$max" ] && break
+  # Timing tests fail when starved of CPU, so a new one waits (up to 2 min) while the tests
+  # slice's CPU pressure (share of the last 10 s some task in it waited for a CPU) is above
+  # VENDETTA_MAX_CPU_PRESSURE percent. Not the load average: the slice's throttled threads
+  # count toward it, so it reads high while tests run fine under the slice's quota.
+  cg=$(sed -n 's/^0:://p' /proc/self/cgroup)
+  pressure=/sys/fs/cgroup${cg%/*}/cpu.pressure
+  [ -r "$pressure" ] || pressure=/proc/pressure/cpu
+  max=${VENDETTA_MAX_CPU_PRESSURE:-30}
+  for _ in $(seq 60); do
+    some=$(sed -n 's/^some avg10=\([0-9]*\).*/\1/p' "$pressure")
+    [ "${some:-0}" -lt "$max" ] && break
     sleep 2
   done
   exec 9>"$dir/integration"

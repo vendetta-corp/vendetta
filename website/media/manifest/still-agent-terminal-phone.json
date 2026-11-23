@@ -1,0 +1,11 @@
+{
+  "slug": "still-agent-terminal-phone",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/still-agent-terminal-phone.png",
+  "width": 946,
+  "height": 1176,
+  "alt": "A Claude Code agent in its own terminal pane, partway through a turn: the prompt, its tool calls and their results, a test loop in progress, and the prompt box",
+  "frame": "terminal",
+  "phone": "still-agent-terminal-phone"
+}

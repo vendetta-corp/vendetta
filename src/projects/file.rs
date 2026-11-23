@@ -1713,6 +1713,14 @@ pub(crate) fn listing() -> Value {
     json!({ "files": files() })
 }
 
+/// Each project file's project and folder.
+pub(crate) fn folders() -> Vec<(String, String)> {
+    files()
+        .into_iter()
+        .map(|file| (file.project, file.folder))
+        .collect()
+}
+
 /// The untrusted and invalid files, for the overview.
 pub(crate) fn overview() -> Vec<Value> {
     files()

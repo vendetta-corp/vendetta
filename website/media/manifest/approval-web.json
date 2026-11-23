@@ -1,0 +1,12 @@
+{
+  "slug": "approval-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/approval-web.mp4",
+  "poster": "/media/approval-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 8.4,
+  "alt": "In the web client on a phone, an approval card shows the migration command an agent wants to run; Allow once is tapped and the agent continues",
+  "frame": "phone"
+}

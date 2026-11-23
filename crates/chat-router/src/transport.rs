@@ -49,6 +49,8 @@ pub enum StatusKind {
     Question,
     Blocked,
     Running,
+    /// An idle manager whose team still works: ready for messages, not done.
+    TeamWorking,
     Ready,
     Unknown,
     Exited,
@@ -61,7 +63,7 @@ impl StatusKind {
             Self::Approval => 1,
             Self::Question => 2,
             Self::Unknown => 3,
-            Self::Running => 4,
+            Self::Running | Self::TeamWorking => 4,
             Self::Ready => 5,
             Self::Exited => 6,
         }
@@ -73,6 +75,7 @@ impl StatusKind {
             Self::Question => "Question awaiting an answer",
             Self::Blocked => "Routing blocked — inspect agent",
             Self::Running => "Running",
+            Self::TeamWorking => "Team working",
             Self::Ready => "Ready",
             Self::Unknown => "Unknown — status not verified",
             Self::Exited => "Exited",
@@ -82,7 +85,7 @@ impl StatusKind {
     pub fn color(self) -> u32 {
         match self {
             Self::Approval | Self::Question | Self::Blocked => 0xd99a21,
-            Self::Running => 0x3b82f6,
+            Self::Running | Self::TeamWorking => 0x3b82f6,
             Self::Ready => 0x2e8b57,
             Self::Unknown | Self::Exited => 0x747f8d,
         }
@@ -371,6 +374,9 @@ pub struct Incoming {
     /// A line the prompt starts with, before the text or a voice note's
     /// transcript: the app's command marker. Set by the app only.
     pub preamble: Option<String>,
+    /// Text the prompt ends with, after the owner's words: the command feed's
+    /// notice of what waited. Set by the app only.
+    pub postscript: Option<String>,
     /// The voice notes this input carries and replies to, once transcribed
     /// off the router thread; it then comes through again with them.
     #[cfg(feature = "testing")]
@@ -413,6 +419,7 @@ impl Incoming {
             album_size: None,
             marks: None,
             preamble: None,
+            postscript: None,
             heard_voice: None,
             expected_agent: None,
         }

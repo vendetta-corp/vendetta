@@ -4,7 +4,7 @@
 import { deflateRawSync } from "node:zlib";
 import { silent } from "./link";
 import { type J, now, sockets } from "./base";
-import { add, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, messages, progress, queues, sharing, stoppedMs, activeMs, topics } from "./world";
+import { add, conversationHash, deletesAt, ephemeral, features, groups, HARNESSES, kept, keyOf, machineOf, managersAbove, messages, progress, queues, sharing, shownState, stoppedMs, activeMs, topics } from "./world";
 
 /** Long frames go deflated, as the server sends them. */
 export function out(ws: any, text: string | Uint8Array) {
@@ -35,6 +35,7 @@ export function restartLog() {
   epoch = "mock-" + Date.now().toString(36);
   log.length = 0;
   seq = 0;
+  sentState.clear();
 }
 export function later(fn: () => void, ms: number) {
   const started = generation;
@@ -46,8 +47,11 @@ function wireTopic(t: J): J {
   const { managers, peerMachine: _peerMachine, ...rest } = t;
   const key = t.master ? "k-master" : keyOf(t.id);
   const project = groups.find((g) => g.id === t.group)?.name ?? "";
+  const state = shownState(t);
+  sentState.set(t.id, state);
   return {
     ...rest,
+    state,
     manager: t.manager === true,
     muted: t.muted === true,
     kept: kept.has(key),
@@ -57,6 +61,8 @@ function wireTopic(t: J): J {
     ...((managers ?? []).some((m: string) => topics[m]) ? { managers: (managers as string[]).filter((m) => topics[m]) } : {}),
     ...machineOf(t.id),
     ...sharing.topicFields(t),
+    // Bound once the agent has a conversation: a new one still starting has none.
+    ...(t.start ? {} : { conversation: conversationHash(key) }),
   };
 }
 
@@ -99,6 +105,9 @@ export function change(next: J): J {
 /** Called after every event, as plugins that watch the world see it change. */
 export const emitted = new Set<() => void>();
 
+/** Each chat's state as last sent: a member's change sends its managers' whose Team working changed with it. */
+const sentState = new Map<string, string>();
+
 export function emit(frame: J) {
   for (const watch of emitted) watch();
   seq += 1;
@@ -106,6 +115,8 @@ export function emit(frame: J) {
   log.push({ seq, frame: text });
   if (log.length > 500) log.shift();
   for (const ws of sockets) if (ws.data.authed) out(ws, text);
+  if (frame.type !== "topic" || !frame.topic?.id) return;
+  for (const m of managersAbove(frame.topic.id)) if (sentState.get(m) !== shownState(topics[m])) emit({ type: "topic", topic: topics[m] });
 }
 
 /** As the server: each chat's newest `size` messages in a snapshot, the rest read by `older`; 0 sends every one. `/window?n=20` sets it. */

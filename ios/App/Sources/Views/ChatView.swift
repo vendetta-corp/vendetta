@@ -1841,7 +1841,7 @@ struct VoiceModeBar: View {
         case .listening: return "mic.fill"
         case .sending, .waiting: return "ellipsis"
         case .speaking: return "speaker.wave.2.fill"
-        case .paused: return "mic.slash.fill"
+        case .paused, .muted: return "mic.slash.fill"
         case .needsScreen: return "hand.raised.fill"
         }
     }
@@ -1853,6 +1853,7 @@ struct VoiceModeBar: View {
         case .waiting: return "The agent is working"
         case .speaking: return "The agent is speaking"
         case .paused: return "Paused"
+        case .muted: return "Muted"
         case .needsScreen: return "The agent needs you on screen"
         }
     }
@@ -1863,6 +1864,7 @@ struct VoiceModeBar: View {
             return voice.heard ? "Pause when you're done; it sends by itself." : "Start talking."
         case .speaking: return "Swipe down or tap ✕ to stop."
         case .paused: return "Allow the microphone to talk."
+        case .muted: return "Unmute to talk."
         case .needsScreen: return "Answer on screen."
         case .sending, .waiting: return "Its reply will be read aloud."
         }

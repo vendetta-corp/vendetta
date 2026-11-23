@@ -1,0 +1,11 @@
+{
+  "slug": "voice-mode",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/voice-mode-dark.png",
+  "srcLight": "/media/voice-mode-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "Voice mode with the Master on iPhone: a sheet over the chat list with a microphone, Speak now, and Send Now",
+  "frame": "phone"
+}

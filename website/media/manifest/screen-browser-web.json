@@ -1,0 +1,11 @@
+{
+  "slug": "screen-browser-web",
+  "kind": "still",
+  "surface": "web-phone",
+  "src": "/media/screen-browser-web-dark.png",
+  "srcLight": "/media/screen-browser-web-light.png",
+  "width": 1170,
+  "height": 2532,
+  "alt": "A running agent's conversation in the web client on a phone, with its tool calls and the line that says what it is doing",
+  "frame": "phone"
+}

@@ -62,6 +62,7 @@ export const stateTone: Record<AgentState, string> = {
   question: "ask",
   approval: "alarm",
   starting: "quiet",
+  team_working: "live",
   unknown: "quiet",
   exited: "quiet",
 };
@@ -77,17 +78,24 @@ export function Logo({ size = 16 }: { size?: number }) {
   );
 }
 
-/** A glyph in the state's tone: its shape says the state too. A starting agent's spins. */
+/** A glyph in the state's tone: its shape says the state too. A starting agent's spins; a manager whose team works shows the team glyph. */
 export function StateDot({ state, size = 10 }: { state: AgentState; size?: number }) {
   return (
     <span
-      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting")}
+      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting", state === "team_working" && "is-team")}
       style={{ width: size, height: size }}
       role="img"
       aria-label={stateLabel[state]}
       title={stateLabel[state]}
-    />
+    >
+      {state === "team_working" && <TeamGlyph size={size} />}
+    </span>
   );
+}
+
+/** The team glyph a manager whose team works shows for its state. */
+function TeamGlyph({ size }: { size: number }) {
+  return <Users className="state-dot__team" size={Math.max(size, 9)} fill="currentColor" strokeWidth={1.5} aria-hidden />;
 }
 
 /**
@@ -895,12 +903,14 @@ export function ProviderIcon({ provider, size = 12, className, decorative }: { p
 export function StateGlyph({ state, size = 10, mono = false }: { state: AgentState; size?: number; mono?: boolean }) {
   return (
     <span
-      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting", mono && "is-mono")}
+      className={cx("state-dot", `tone-${stateTone[state]}`, state === "starting" && "is-starting", state === "team_working" && "is-team", mono && "is-mono")}
       style={{ width: size, height: size, "--glyph": `${size}px` } as React.CSSProperties}
       role="img"
       aria-label={stateLabel[state]}
       title={stateLabel[state]}
-    />
+    >
+      {state === "team_working" && <TeamGlyph size={size} />}
+    </span>
   );
 }
 

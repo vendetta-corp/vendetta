@@ -304,6 +304,8 @@ final class AppModel {
     @ObservationIgnored var uiAsked: [String: String] = [:]
     /// What this device narrowed each page to, search included.
     var uiFilters: [String: UiFilter] = [:]
+    /// The team trees opened on this device, by `plugin/page` and node key; kept across launches.
+    var uiOpenTrees: Set<String> = Set(UserDefaults.standard.object(forKey: "ui-open-trees") as? [String] ?? [])
     /// The owner's marks drafted on each page and the words to send them with,
     /// by `plugin/page`, kept on this device until Vendetta takes them.
     var uiMarks: [String: PageMarkDrafts] = [:]
@@ -413,6 +415,8 @@ final class AppModel {
     let speaker = Speaker()
     /// Hands-free conversation with one chat, while it is on.
     private(set) var voiceMode: VoiceMode?
+    /// Command mode: the open line to the Master, while it is on.
+    var command: CommandMode?
     /// How long a voice note may run, in seconds: Vendetta's limit as it last
     /// said it, recorded to and then sent as it is.
     var voiceLimit: Int { VoiceLimit.seconds(server: state.voiceMaxSeconds) }
@@ -452,7 +456,7 @@ final class AppModel {
     @ObservationIgnored private var sendsOut: [String: UIBackgroundTaskIdentifier] = [:]
     @ObservationIgnored private var pushToken: (token: String, sandbox: Bool)?
     /// The Live Activities this phone shows, reported to the server.
-    @ObservationIgnored private let liveActivities = LiveActivities()
+    @ObservationIgnored let liveActivities = LiveActivities()
     /// `features.live_activities`, from this connection's snapshot, welcome, or features event.
     private(set) var liveSupported = false
     /// What the server holds for this device after its last `live` frame:
@@ -800,6 +804,8 @@ final class AppModel {
         case .online:
             commandLists = [:]
             sendPresence()
+            // A dropped connection took this phone out of command mode.
+            if command != nil { sendCommandFrame() }
             takeShares()
             if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
             sendLiveActivities()
@@ -1017,6 +1023,7 @@ final class AppModel {
         }
         // Voice mode reads the chat as this frame left it.
         voiceMode?.update()
+        command?.update()
         guard !changes.isEmpty || chat.seq != seq else { return }
         updateBadge()
         scheduleSave()
@@ -1629,6 +1636,7 @@ final class AppModel {
     // MARK: Reading and presence
 
     func isViewing(_ topic: String?) -> Bool {
+        if foreground, let command { return topic == command.master || topic == command.lookingAt?.topic }
         guard foreground, case .topic(let open)? = current else { return false }
         return open == topic
     }
@@ -1709,12 +1717,16 @@ final class AppModel {
             backgrounded = Date()
             flush()
             saveShareTargets()
+            // In the background the Live Activity is the line's remote: without one, the line ends.
+            if command != nil, !liveActivities.commandShowing { leaveCommand() }
         }
     }
 
     func sendPresence() {
         var frame: [String: JSON] = ["type": "presence", "foreground": .bool(foreground)]
-        if case .topic(let topic)? = current {
+        if let command {
+            frame["topic"] = .string(command.lookingAt?.topic ?? command.master)
+        } else if case .topic(let topic)? = current {
             frame["topic"] = topic.map(JSON.string) ?? .null
         }
         send(.object(frame))
@@ -1801,6 +1813,8 @@ final class AppModel {
     func startVoiceMode(topic: String?, input: (any VoiceInput)? = nil) {
         // Nothing would transcribe what was said.
         guard state.transcription else { return }
+        // Talking to one agent ends the open line.
+        if command != nil { leaveCommand() }
         voiceMode?.end()
         let mode = VoiceMode(topic: topic, model: self, speaker: speaker, input: input)
         voiceMode = mode
@@ -1915,7 +1929,7 @@ final class AppModel {
     }
 
     /// The `live` frame, once the server says it takes it (`features.live_activities`).
-    private func sendLiveActivities() {
+    func sendLiveActivities() {
         if isOnline, liveSupported, !VendettaApp.testing { send(liveActivities.frame) }
     }
 

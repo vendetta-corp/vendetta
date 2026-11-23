@@ -1,0 +1,13 @@
+{
+  "slug": "restore",
+  "kind": "clip",
+  "surface": "terminal",
+  "src": "/media/restore.mp4",
+  "poster": "/media/restore.jpg",
+  "width": 1920,
+  "height": 1308,
+  "seconds": 8.2,
+  "alt": "A terminal showing one agent; the chooser opens on its activity history, the selection moves to an ended Codex conversation, and Enter reopens that conversation in a new pane of its project",
+  "frame": "terminal",
+  "phone": "restore-web"
+}

@@ -1,0 +1,10 @@
+{
+  "slug": "screen-terminal",
+  "kind": "still",
+  "surface": "terminal",
+  "src": "/media/screen-terminal.png",
+  "width": 2068,
+  "height": 888,
+  "alt": "The overview in a terminal: agents as cards in four lanes, Needs you, Working, Ready and Ended today, with the next scheduled runs and today's tasks along the bottom",
+  "frame": "terminal"
+}

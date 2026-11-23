@@ -50,7 +50,8 @@ export const topics: Record<string, J> = {
   t12: { id: "t12", title: "Changelog sweep", state: "idle", group: "g-shop", master: false, managers: ["t11"], read: "0", created_ms: now - 19 * 60 * minute, muted: true },
   // A sub-manager in Docs lead's team, with a team of its own: three levels, as teams nest.
   t13: { id: "t13", title: "API reference lead", state: "idle", group: "g-docs", master: false, manager: true, managers: ["t11"], read: "0", created_ms: now - 14 * 60 * minute, muted: true },
-  t14: { id: "t14", title: "Endpoint examples", state: "idle", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, muted: true },
+  // At work while both its leads are idle: API reference lead and Docs lead show Team working.
+  t14: { id: "t14", title: "Endpoint examples", state: "running", group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 13 * 60 * minute, muted: true },
   // billing's vendetta.toml declares a team: its lead runs, one member is paused, one failed in a crash loop,
   // and a fourth, added after the folder was trusted, waits for approval with no chat yet.
   t16: { id: "t16", title: "Billing lead", state: "idle", group: "g-billing", master: false, manager: true, read: "0", created_ms: now - 30 * 60 * minute, declared: { folder: "/home/demo/billing", id: "lead", paused: false, idle_stopped: false } },
@@ -59,6 +60,42 @@ export const topics: Record<string, J> = {
   // Its Claude stopped reporting its status three hours ago.
   t15: { id: "t15", title: "Error codes table", state: "unknown", stale_ms: now - 3 * 60 * minute, group: "g-docs", master: false, managers: ["t13"], read: "0", created_ms: now - 12 * 60 * minute, muted: true },
 };
+
+const WORKS: ReadonlySet<string> = new Set(["running", "question", "approval", "starting"]);
+
+/** The chats whose `managers` name this one, and theirs, at any depth. */
+function beneath(id: string): J[] {
+  const seen = new Set([id]);
+  const found: J[] = [];
+  for (let at = 0, queue = [id]; at < queue.length; at++) {
+    for (const t of Object.values(topics)) {
+      if (seen.has(t.id) || !(t.managers ?? []).includes(queue[at])) continue;
+      seen.add(t.id);
+      found.push(t);
+      queue.push(t.id);
+    }
+  }
+  return found;
+}
+
+/** The managers above a chat, at any depth. */
+export function managersAbove(id: string): string[] {
+  const seen = new Set<string>();
+  const walk = (t: string) => {
+    for (const m of topics[t]?.managers ?? []) {
+      if (!topics[m] || seen.has(m)) continue;
+      seen.add(m);
+      walk(m);
+    }
+  };
+  walk(id);
+  return [...seen];
+}
+
+/** A chat's state as the apps get it: an idle manager with an agent beneath it at work is `team_working`. */
+export function shownState(t: J): string {
+  return t.state === "idle" && beneath(t.id).some((m) => WORKS.has(m.state)) ? "team_working" : t.state;
+}
 
 /** The project machine each machine agent's chat runs in, as `machine {name, state}`; `/machine?name=&state=` changes one. */
 export const machines: Record<string, J> = { t9: { name: "groceries", state: "running" }, t10: { name: "garden", state: "stopped" } };
@@ -79,7 +116,7 @@ export const keyOf = (topic: string) => resumed[topic] ?? `k-${topic}`;
 
 /** What reference links name: the first 32 hex digits of SHA-256 over a conversation key, and 16 over "agent\n" and a final reply's trimmed text. */
 export const sha = (text: string) => createHash("sha256").update(text).digest("hex");
-const conversationHash = (key: string) => sha(key).slice(0, 32);
+export const conversationHash = (key: string) => sha(key).slice(0, 32);
 const replyAnchor = (text: string) => sha(`agent\n${text.trim()}`).slice(0, 16);
 /** A reference link to a chat, or to one final reply in it. */
 export const referenceLink = (topic: string, reply?: string) => `vendetta://conversation/${conversationHash(keyOf(topic))}${reply === undefined ? "" : `/reply/${replyAnchor(reply)}`}`;

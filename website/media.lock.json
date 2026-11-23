@@ -1,0 +1,457 @@
+{
+ "base": "https://pub-39b62cfd4b3c411c846b86fd9b30b2f1.r2.dev",
+ "files": {
+  "media/capture/ios/worlds/assets/launch-cut.mp4": {
+   "sha256": "6e416c93b2f569469bb84e446335e52c1cc1d980905116f821c4d10c71c95dc4",
+   "size": 46897
+  },
+  "media/capture/ios/worlds/assets/listen.mp3": {
+   "sha256": "836bb3223f43410692a936dcc5dcdc2e2025f0e547f61af2c0fe28e41067e410",
+   "size": 138178
+  },
+  "media/capture/ios/worlds/assets/voice-ani.m4a": {
+   "sha256": "27c4d5ccacfd8d32eb5f97a4240c0d23671deb890c2cb561c5771782b1783d54",
+   "size": 24202
+  },
+  "media/capture/ios/worlds/assets/voice-lena-note.m4a": {
+   "sha256": "e8424e78d6fcfe773709e709c609834a980e936b7b9474602c3d62987c958526",
+   "size": 11119
+  },
+  "media/capture/ios/worlds/assets/voice-lena.m4a": {
+   "sha256": "9dac07def57354fcb7a4b4f3c16eeb54a781b29ab028377b1c8b3af5e4e7e99a",
+   "size": 38138
+  },
+  "media/capture/ios/worlds/assets/voice-mara-flag.m4a": {
+   "sha256": "86a170b74ad61767e21baa86b6c51c2445a15984a780b2088a9c956afdfb2015",
+   "size": 42654
+  },
+  "media/capture/ios/worlds/assets/voice-mara-flag.wav": {
+   "sha256": "f448dea1381dc79cd4935e96ee54636583c90a198e1f0518413078800a565cd7",
+   "size": 199088
+  },
+  "media/capture/ios/worlds/assets/voice-mara.m4a": {
+   "sha256": "f1f5fbd92da9dd0c362dd463484a52ecc7461bc88a31b708824d8613c59d5df5",
+   "size": 42069
+  },
+  "media/capture/ios/worlds/assets/whoosh.m4a": {
+   "sha256": "d56d698fa876886c280a4a688da015bc6670efa91f790bc20d91929c10befbee",
+   "size": 14185
+  },
+  "media/films/promo/assets/textures/promo/page.png": {
+   "sha256": "6fcc70471030d54f5606d85ef557202754e2bf583847a6094506afe792a02183",
+   "size": 659860
+  },
+  "media/films/promo/audio/sfx/fs-120508.mp3": {
+   "sha256": "958f35c6db0d0dae235904f439dd6367582a04ae4a173b1f584293d5c2d99176",
+   "size": 4488
+  },
+  "media/films/promo/audio/sfx/fs-336495.mp3": {
+   "sha256": "904644cbc128d9ce853d7e39c66b67b8204b0a7c513648e613f832230fbf6b24",
+   "size": 6575
+  },
+  "media/films/promo/audio/sfx/fs-389590.mp3": {
+   "sha256": "8f82bf9847a8d6e77e335ca52550eb53616767acf52f73fa24a99d07b696fe0f",
+   "size": 9131
+  },
+  "media/films/promo/audio/sfx/fs-428073.mp3": {
+   "sha256": "cd886173aa0270c9adbdb04fa14eb7f4cde53bd70506a4bf8d6e14de00e6bfd9",
+   "size": 44575
+  },
+  "media/films/promo/audio/sfx/fs-476836.mp3": {
+   "sha256": "a6ab061b7522f62894658bc2783943017ddfb55e22cd482a9bac9628b88c56f7",
+   "size": 14472
+  },
+  "media/films/promo/audio/sfx/fs-478284.mp3": {
+   "sha256": "5b30711b4fbce634cb183a6af33d4b7ec8005e45a2e1b0051cf2d6e552543fb2",
+   "size": 4704
+  },
+  "media/films/promo/audio/sfx/fs-571577.mp3": {
+   "sha256": "d50fa67b0bdc84e241ceb543ca334e61afe62445ca68552dcaf0f63fa2283f58",
+   "size": 22285
+  },
+  "media/films/promo/audio/sfx/fs-623624.mp3": {
+   "sha256": "ffb0dc726a50a76c12abd0788e7a5d3ba67bb0e85c0071246d94e3002fd39f34",
+   "size": 4906
+  },
+  "media/films/promo/audio/sfx/fs-648539.mp3": {
+   "sha256": "f3445145ca4e09a230343935c3ee48c6c628a7fef8e4f9b532fdba2d271550b2",
+   "size": 74880
+  },
+  "media/films/promo/audio/sfx/fs-653910.mp3": {
+   "sha256": "02614d26b1488359c858ec1695578bec388274b9152824b1be074afcccb2b09f",
+   "size": 7411
+  },
+  "media/films/promo/audio/sfx/fs-671375.mp3": {
+   "sha256": "7a1e882564a712530bca90aa26be7e27f987245195a6912cae63329f32ce1da8",
+   "size": 74421
+  },
+  "media/films/promo/audio/sfx/fs-719636.mp3": {
+   "sha256": "de16b5ec52ce1997ab48f7ca4f3857647200cb8448eee15a3196351b70d036ea",
+   "size": 13680
+  },
+  "media/films/promo/audio/sfx/fs-719637.mp3": {
+   "sha256": "cc948fb055b69328394d6e5eccc1a44d8f7bf054e1645fe85458d93f71b41915",
+   "size": 11520
+  },
+  "media/films/promo/audio/sfx/fs-757581.mp3": {
+   "sha256": "d123d6b3dff426e0f11d9a22145787153952027f3f231f3fa4c72877014c1a06",
+   "size": 107232
+  },
+  "media/films/promo/audio/sfx/fs-856174.mp3": {
+   "sha256": "f800694abbc7bbd31aec58b7b950083b5268072366dca77b04d081ccbe8f084f",
+   "size": 91940
+  },
+  "media/films/promo/audio/sfx/fs-858810.mp3": {
+   "sha256": "ada159ae34e0cec859c7f2e056f748e1c57e95982f2e6696a135d1c38c96368e",
+   "size": 65952
+  },
+  "media/films/promo/audio/sfx/fs-859482.mp3": {
+   "sha256": "5425022716bdc5a8a8ce9ceb534ce2fc1d0b81ad3bf8aa5a03dbd03c085ee927",
+   "size": 48095
+  },
+  "media/films/promo/audio/sfx/fs-877976.mp3": {
+   "sha256": "5418599c6bb129bb6029a063c7b1ff84abd365b3829555d7db8fc9269785753b",
+   "size": 19872
+  },
+  "media/films/promo/audio/sfx/fs-96127.mp3": {
+   "sha256": "b39b077f8293c2fcf2823b973aca7f2d553c55db95101ee41242bf028717e216",
+   "size": 3549
+  },
+  "media/worlds/assets/cut-3.mp4": {
+   "sha256": "26f7575fd71402512c896ead98dc9f4d05f8cc338808a16777aee7930a79ac6e",
+   "size": 1636491
+  },
+  "media/worlds/assets/whoosh-2.wav": {
+   "sha256": "6617d068704bc7eb1f0bb314076ad0caeb5584e582e5331a773c3afacbe2839b",
+   "size": 229398
+  },
+  "site/public/media/agent-question.mp4": {
+   "sha256": "be1f4a718b769bb4aa7d8fba187d0c9d9b515b34448faba32edaeb91378aac12",
+   "size": 296783
+  },
+  "site/public/media/approval-web.mp4": {
+   "sha256": "4cdafe1e10c7b88bff5eff76d9bc671a2288fbfd7ae19d30680eca7631893f7a",
+   "size": 174529
+  },
+  "site/public/media/approval.mp4": {
+   "sha256": "9950b37f8261e4be231a5669ba19a9ee15f49f6442d534c86e00e0b8f938ff2e",
+   "size": 398962
+  },
+  "site/public/media/change-diff-full.mp4": {
+   "sha256": "64592ec1d2b791a705a7ecbbb1b95ee303b8d2df1f89b483fdaee26cf89c5d31",
+   "size": 625325
+  },
+  "site/public/media/change-diff.mp4": {
+   "sha256": "6a57096dd965bd0b6e1e60a2d5f52e7fc5a59a8fde9a6be396ddd15c0b95ec44",
+   "size": 459130
+  },
+  "site/public/media/chooser-compact.mp4": {
+   "sha256": "bfd9202ebe3f9984a27ad66deb5973f3d67fa609be1bcca6c9c0300c52fab91c",
+   "size": 102138
+  },
+  "site/public/media/chooser-jump.mp4": {
+   "sha256": "818af5e6c9033633f6c6510c7777620ae25b61a24ebe76efdeb7375de8b63fbd",
+   "size": 396083
+  },
+  "site/public/media/chooser-preview-phone.mp4": {
+   "sha256": "fbb8a09488aa5cf5777b74166c7519db706620185823df908adefe5e17471241",
+   "size": 249706
+  },
+  "site/public/media/chooser-preview.mp4": {
+   "sha256": "e6c50260acc7bfad02260f9f06b03b841bc3b0fd156ca4b6f1670675eec86e25",
+   "size": 295272
+  },
+  "site/public/media/chooser-question.mp4": {
+   "sha256": "c79a44a7247e8d0ccf7d6c6cddaffd5f390440a7fb1d984022c1f639a36e9892",
+   "size": 220275
+  },
+  "site/public/media/container-project-full.mp4": {
+   "sha256": "2e67d0c29da3605d486df552a2c5090e7e5bfd7ec8ff83baa401496e8be392dd",
+   "size": 347430
+  },
+  "site/public/media/container-project.mp4": {
+   "sha256": "0d3c6feb3251f19b13d86a856778789849fd945b0b61b9d74379c28d12b037c0",
+   "size": 269834
+  },
+  "site/public/media/cue-sheet-web.mp4": {
+   "sha256": "0d15235d979892bd2be0cfc4e407d2dcdbb7c685190ae63f7172afc357220922",
+   "size": 646233
+  },
+  "site/public/media/cue-sheet.mp4": {
+   "sha256": "f9bc7ec776e3fd60b82c91f1d8b2180cf41b37587b473902015d184da2f11286",
+   "size": 219173
+  },
+  "site/public/media/film-developers-nomusic.mp4": {
+   "sha256": "9b55109a8f7f56dcb694c5debf9eab0f7dcfa621d2596c2a3c9aee2b04ffe526",
+   "size": 7557164
+  },
+  "site/public/media/film-developers-vertical.mp4": {
+   "sha256": "86859c525d75f1707a4e670d2857b072e6888cea6fb3284361f971067e721b24",
+   "size": 8579064
+  },
+  "site/public/media/film-developers.mp4": {
+   "sha256": "00fcc39b33ef5f1872e055ccc265e1a62fc4183d99624958bca71e2cd18f558c",
+   "size": 8049110
+  },
+  "site/public/media/film-families-nomusic.mp4": {
+   "sha256": "98cb843019b4489b23fdd418900f5a5350b56ce9773bbfe81fa86660405b331f",
+   "size": 5162167
+  },
+  "site/public/media/film-families-vertical.mp4": {
+   "sha256": "0d2a84e76de23a01d503fb2685dbe68b3ef6ed66872947f94cb8f5f7c1f809f2",
+   "size": 5921083
+  },
+  "site/public/media/film-families.mp4": {
+   "sha256": "984783d789e21cb44973ebab65d904dd85013d4ed476d097391019d8c40c24e5",
+   "size": 5668275
+  },
+  "site/public/media/film-founders-nomusic.mp4": {
+   "sha256": "30b0f8b4260a82eea82055f2be3b6a76a86cf5857d6ce6a3f713e67f163ca96b",
+   "size": 7826038
+  },
+  "site/public/media/film-founders-vertical.mp4": {
+   "sha256": "692b60f4c791d06e87906ad2ef733826499c6f779e22efec600ac0382ca9ae13",
+   "size": 8586966
+  },
+  "site/public/media/film-founders.mp4": {
+   "sha256": "a240ea8dbbe0f7fe75373d4ab76f646a7fa94f65fd432ebefd2e505ba8a54ca8",
+   "size": 8325755
+  },
+  "site/public/media/film-friends-nomusic.mp4": {
+   "sha256": "4e8172627c2799e01f516d7a5c1b656554b155562f96037971fe5e2e4df9cc0d",
+   "size": 5338859
+  },
+  "site/public/media/film-friends-vertical.mp4": {
+   "sha256": "202869ecb903e2f5ed92dae78fc46212a3a86b11144e1fa2135aeab3027e6ec2",
+   "size": 6388889
+  },
+  "site/public/media/film-friends.mp4": {
+   "sha256": "c5cf7319dd8a448731a3619859aee66d33155835f77e70c3ef1b5ce744023c22",
+   "size": 5822898
+  },
+  "site/public/media/film-video-nomusic.mp4": {
+   "sha256": "2a9adf2a6555ffcb485a2b2a1a715ebcce4625a638b06501b22b1df3133e3950",
+   "size": 5523845
+  },
+  "site/public/media/film-video-vertical.mp4": {
+   "sha256": "5652c2503cb5b4f76213bbe2e1cbe839789f56cbfe6cf97095c0b1dab0b1addd",
+   "size": 7162061
+  },
+  "site/public/media/film-video.mp4": {
+   "sha256": "786c182d6e489c90450d69978b54b793ec9356d88ddec14ecab1851bbd426e19",
+   "size": 6045704
+  },
+  "site/public/media/hero-vertical.mp4": {
+   "sha256": "a54c15348064ffbe8673e5cab7030293fd2f02355102777f06b64ac2da271418",
+   "size": 3134327
+  },
+  "site/public/media/hero.mp4": {
+   "sha256": "d8717a0078f977f3f50b4ad930be932932a047666b2887f19c3f9a78a795d532",
+   "size": 3529052
+  },
+  "site/public/media/listen-web.mp4": {
+   "sha256": "1d11286244c4547b558226a364c68c0d95320523a60fdb897a42d60b8f7fc3c3",
+   "size": 476830
+  },
+  "site/public/media/listen.mp4": {
+   "sha256": "603041ee55d950de84d831a49bf73c8f7dda4bb7b2bc6d87278a20759cbb3f4b",
+   "size": 267883
+  },
+  "site/public/media/marks-audio-full.mp4": {
+   "sha256": "83a0a952dff6fabc116e3a40874e2ce7864b22a7aef6ba6c848826bc1a76bb61",
+   "size": 454823
+  },
+  "site/public/media/marks-audio.mp4": {
+   "sha256": "41f127d4e7ef8224f9ca94791b75181bc554b1aecc225a425c6a0f8a02fb955f",
+   "size": 385683
+  },
+  "site/public/media/marks-photo-full.mp4": {
+   "sha256": "c9aacce7cfd5e095f6bceec6d941bfd976a0dd2b549f5b565f57fde366d39dd5",
+   "size": 527168
+  },
+  "site/public/media/marks-photo.mp4": {
+   "sha256": "757c6fb50447531fdc2f426c536c246474ee6598f999481686b8cdec6dbc7722",
+   "size": 447665
+  },
+  "site/public/media/marks-video-web.mp4": {
+   "sha256": "f131e3ca4904265fb856a8c271e9d74a8305d05134dd07b7bb1931bb9e7ae600",
+   "size": 650871
+  },
+  "site/public/media/marks-video.mp4": {
+   "sha256": "66752321163e5d66bea0558ca2a81b081190a60a06a4d909391b32f21c6b5bd3",
+   "size": 350444
+  },
+  "site/public/media/new-agent-web.mp4": {
+   "sha256": "ef2417e11bd7699f2ca351ed37bf6e9907099329426d91ad7c193d4ae66a03e4",
+   "size": 283755
+  },
+  "site/public/media/new-agent.mp4": {
+   "sha256": "c59f494b799ec63ab2d9214fbaa571ed8cb20951ab25b893de215973adc4c29c",
+   "size": 86568
+  },
+  "site/public/media/one-conversation.mp4": {
+   "sha256": "90dd940c735db734ee92072a46145a96f7f20e265bf46412ea6f3b258ad35415",
+   "size": 311207
+  },
+  "site/public/media/overview-answer-full.mp4": {
+   "sha256": "3f359806dea2ff3b200c66147373de704f08c76d8d2f1c8816d39083381a03f2",
+   "size": 447028
+  },
+  "site/public/media/overview-answer.mp4": {
+   "sha256": "2b5e47b02f0b58a70fa04e1ba934ce13a38e47fc5268e6226deac64883b825a6",
+   "size": 398853
+  },
+  "site/public/media/page-pinned-web.mp4": {
+   "sha256": "5252651780b5a10efc0431d39f337aba0092a79832426ba662a532e45e3ee0c5",
+   "size": 196168
+  },
+  "site/public/media/plugin-page-full.mp4": {
+   "sha256": "ec5dae16057b348f3632a10d7e0410fccee56bba27ca6b446604e2192e40f0d2",
+   "size": 267678
+  },
+  "site/public/media/plugin-page.mp4": {
+   "sha256": "cc50e506d7e0585433c238b3959e6560fbc2b140e770a637f909a3bcab4f7cff",
+   "size": 235640
+  },
+  "site/public/media/promo-nomusic.mp4": {
+   "sha256": "ee31bbc725b340449e48dca0b2392c4697b1b92b4be7b55498502f132d33c5e4",
+   "size": 14126635
+  },
+  "site/public/media/promo-vertical.mp4": {
+   "sha256": "1c61a2101c9cac8155f0420a3eeda0f7775e79351bfcd7b11a00824cc7247fe1",
+   "size": 14497841
+  },
+  "site/public/media/promo.mp4": {
+   "sha256": "d171963af75aee48fd03d22ee5e57d318fe57facaa731682865dabbd8688e513",
+   "size": 14666519
+  },
+  "site/public/media/question-arrives-web.mp4": {
+   "sha256": "8b221db1e7a9a91f43c49664981065fd9d0294d41b563a568a2c1e45f5807efd",
+   "size": 269786
+  },
+  "site/public/media/question-arrives.mp4": {
+   "sha256": "92a57a9963a68e20ff451bb68b11a49c8ee6a6c9678e68d87501d319fa81f6e3",
+   "size": 385375
+  },
+  "site/public/media/question-buttons-web.mp4": {
+   "sha256": "6a641608cb935396f87f86c1fa97f948ac7a0f1fce93c5eb082529a95433ffae",
+   "size": 236477
+  },
+  "site/public/media/question-buttons.mp4": {
+   "sha256": "82134f42517be0e6a356b29a9d0a2c956c0aebf09110c1e173a65b6320580a21",
+   "size": 529135
+  },
+  "site/public/media/question-elsewhere-full.mp4": {
+   "sha256": "3321481e81caff1efd3911f718c37f9a558656a106665690b616a5935ea86869",
+   "size": 326560
+  },
+  "site/public/media/question-elsewhere.mp4": {
+   "sha256": "1a56ad979c345cd92f0cd25ec2fbc471f2497226778b1187c2471ee54d1ecb3c",
+   "size": 273070
+  },
+  "site/public/media/queue-full.mp4": {
+   "sha256": "7a2c47643d703c844155e0373924c6b3b6a3a2bc2dd530ad24eec53b41e8f176",
+   "size": 465963
+  },
+  "site/public/media/queue.mp4": {
+   "sha256": "8a2be685879a606b108d48a338fee594b2c0892486790d7c9f20180253b2a4d6",
+   "size": 403407
+  },
+  "site/public/media/restore.mp4": {
+   "sha256": "c704d727eda16a83013f5c4df380db3550ee651d6b835904fad40faa0714aa91",
+   "size": 329080
+  },
+  "site/public/media/schedule-history-full.mp4": {
+   "sha256": "f4e17c95b90c10f142d3facca2de076a9bdbd6e518d5316b6e7d19b86e06f413",
+   "size": 726329
+  },
+  "site/public/media/schedule-history.mp4": {
+   "sha256": "9f3b0c24f9ce3175e8c4641f0bc3960e434e84f59cca50091085bbda9203d5ef",
+   "size": 791417
+  },
+  "site/public/media/screen-iphone.mp4": {
+   "sha256": "3a3000b6c80e391bb7650cfa79fecd23f3b0efcd7f0bd333732b7059e72b9715",
+   "size": 271327
+  },
+  "site/public/media/search-full.mp4": {
+   "sha256": "6a706041e38f86bc02413bb98126b1b2b5dc873b293493f920e10f5c4c78bc19",
+   "size": 375652
+  },
+  "site/public/media/search.mp4": {
+   "sha256": "bed5d7e97ce7054d339785f09670437cf03fb2499a70ecea8fac72ac593cd72c",
+   "size": 317045
+  },
+  "site/public/media/share-project-web.mp4": {
+   "sha256": "728539af681e2cb8e3764b2eae038545467477f2af2f6d2d830dbd14a1ecd68e",
+   "size": 402405
+  },
+  "site/public/media/share-project.mp4": {
+   "sha256": "d155f36a602542e82e7cc40fdc341b981401b5aeaff691d74507d9be455a8767",
+   "size": 215168
+  },
+  "site/public/media/simple-advanced-web.mp4": {
+   "sha256": "aa1162dff7833d0711b12873e7accca40adb654b5f5fe0d029003c4081dd5101",
+   "size": 327199
+  },
+  "site/public/media/simple-advanced.mp4": {
+   "sha256": "4c9513ffe26fd5db631823fe2f8f2dc5bd0a7eba7546ee5487412348de866a07",
+   "size": 438138
+  },
+  "site/public/media/tab-labels-phone.mp4": {
+   "sha256": "8bb3cf7a2f80095cc86ab73368bbf6bd0d7ca757b00727c481e76c9fb1ef8f5d",
+   "size": 113776
+  },
+  "site/public/media/tab-labels.mp4": {
+   "sha256": "f9ee660ab50d8235bb447f5171caad98393da27ba6dfa68e0c7d260a0c2354c0",
+   "size": 107128
+  },
+  "site/public/media/team-tree-full.mp4": {
+   "sha256": "084bdd83b4d36a20d7e3ce43128cff0bda8b05d8aca04bdb0bc4b930a768b35c",
+   "size": 401548
+  },
+  "site/public/media/team-tree.mp4": {
+   "sha256": "3d41698a80efed9a23930417bb9a35a7560380b6cf21ad3e222c4f1740f3f85e",
+   "size": 277035
+  },
+  "site/public/media/tour-vertical.mp4": {
+   "sha256": "4d26e864adc4ac7f087bd8719a27ae9e8bd0c91310cb5b6453f963797b403005",
+   "size": 11277331
+  },
+  "site/public/media/tour.mp4": {
+   "sha256": "e2aef46b76119dc05b4c602688f98f627e68bc1064d477052a02f6392e2fcbe5",
+   "size": 11184023
+  },
+  "site/public/media/usage-full.mp4": {
+   "sha256": "75c20bf1e9902b1c8545e172331f441e9df35c0f7d3934fda5867d83abb5c4e6",
+   "size": 423732
+  },
+  "site/public/media/usage.mp4": {
+   "sha256": "b548ef8b8e767c96223ecff30cb2a8188e574ebe38037b1f35f2021aea1ba271",
+   "size": 431672
+  },
+  "site/public/media/voice-note-web.mp4": {
+   "sha256": "54b5b621190a5c267016efb4a8e48c8be5762dc75aa9d148fc971ef25d3f659b",
+   "size": 409475
+  },
+  "site/public/media/voice-note.mp4": {
+   "sha256": "21db62229b1a8392db134f673adcb0c8f5f6914214acc3ceee7da0f5bc9b06b1",
+   "size": 271092
+  },
+  "site/public/media/webhook-run-full.mp4": {
+   "sha256": "8584044b17767def9cf0d20979bc9396a4eeb07a8331d29ce60e395133ec94d3",
+   "size": 429721
+  },
+  "site/public/media/webhook-run.mp4": {
+   "sha256": "467f71cc2298a57a32950cf90b27cb69b31b9fd41c6d52e56d2f09e6afe76d4e",
+   "size": 482571
+  },
+  "site/public/media/working-line-web.mp4": {
+   "sha256": "03430d73e2dc807d20821cdb90cd28910f00d12ee9b2a1f60d78b047140f1eaf",
+   "size": 286675
+  },
+  "site/public/media/working-line.mp4": {
+   "sha256": "3446b6a06125fc20be00ebe99939fff3b13746d9cd87fedfa8280f826cfba68a",
+   "size": 349726
+  }
+ }
+}

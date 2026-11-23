@@ -1,0 +1,63 @@
+1
+00:00:00,000 --> 00:00:05,000
+Answer your coding agents from your phone
+
+2
+00:00:05,000 --> 00:00:11,000
+One is waiting in a tab you can't see
+
+3
+00:00:11,000 --> 00:00:15,500
+The chooser lists every agent
+
+4
+00:00:15,500 --> 00:00:20,000
+Jump to the one that is asking
+
+5
+00:00:20,000 --> 00:00:26,000
+Its question arrives as buttons
+
+6
+00:00:26,000 --> 00:00:32,000
+Approve a command from anywhere
+
+7
+00:00:32,000 --> 00:00:36,500
+Send a voice note
+
+8
+00:00:36,500 --> 00:00:40,500
+Hear the reply read aloud
+
+9
+00:00:40,500 --> 00:00:45,500
+Box the frame that's wrong
+
+10
+00:00:45,500 --> 00:00:52,500
+A manager agent leads a team
+
+11
+00:00:52,500 --> 00:00:57,500
+A webhook starts a run
+
+12
+00:00:57,500 --> 00:01:04,000
+Share a project with someone
+
+13
+00:01:04,000 --> 00:01:08,000
+Every message says who sent it
+
+14
+00:01:08,000 --> 00:01:16,000
+On every screen you own
+
+15
+00:01:16,000 --> 00:01:24,000
+One conversation on every screen
+
+16
+00:01:24,000 --> 00:01:30,000
+Free and open source

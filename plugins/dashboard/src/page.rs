@@ -149,6 +149,76 @@ fn project(name: &str) -> Value {
     json!({"name": name})
 }
 
+/// Each manager's tree: its card's `team` lists `team:MANAGER:MEMBER` nodes,
+/// one per direct member with a card, in lane order, each its card's copy
+/// shown only in Top level, with its own `team` when it manages one.
+fn trees(
+    nodes: &mut serde_json::Map<String, Value>,
+    carded: &[(String, bool)],
+    managers: &HashMap<String, Vec<String>>,
+) {
+    let members = |manager: &str| -> Vec<&str> {
+        carded
+            .iter()
+            .filter(|(member, _)| {
+                member != manager
+                    && managers
+                        .get(member)
+                        .is_some_and(|above| above.iter().any(|m| m == manager))
+            })
+            .map(|(member, _)| member.as_str())
+            .collect()
+    };
+    let team_keys = |manager: &str| -> Vec<String> {
+        members(manager)
+            .into_iter()
+            .map(|member| team_key(manager, member))
+            .collect()
+    };
+    for (manager, _) in carded {
+        let team = team_keys(manager);
+        if team.is_empty() {
+            continue;
+        }
+        for member in members(manager) {
+            let Some(card) = nodes.get(&format!("agent:{member}")) else {
+                continue;
+            };
+            let mut node = json!({
+                "kind": "agent",
+                "style": "card",
+                "agent": card["agent"],
+                "facets": card["facets"],
+                "search": card["search"],
+                "only": {"level": ["top"]},
+            });
+            if card["answers"] == true {
+                node["answers"] = json!(true);
+            }
+            let sub = team_keys(member);
+            if !sub.is_empty() {
+                node["team"] = json!(sub);
+            }
+            nodes.insert(team_key(manager, member), node);
+        }
+        if let Some(card) = nodes.get_mut(&format!("agent:{manager}")) {
+            card["team"] = json!(team);
+        }
+    }
+}
+
+/// A member's node in its manager's tree: a short, stable key, as node keys are at most 200
+/// bytes and two conversation keys (a machine's are wrapped) can pass that.
+pub(crate) fn team_key(manager: &str, member: &str) -> String {
+    // FNV-1a over both keys: the same on every render and every restart, so a device's open
+    // trees stay open.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in manager.bytes().chain([0]).chain(member.bytes()) {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("team:{hash:016x}")
+}
+
 /// The page for the worker's `overview`, with every chat's managers by
 /// conversation key (the worker's `teams`).
 pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built {
@@ -177,6 +247,13 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     let mut projects: Vec<(bool, String)> = Vec::new();
     let mut providers = BTreeSet::new();
     let mut leaders: Vec<(String, String)> = Vec::new();
+    // Every card in lane order: its key, and whether it needs the owner.
+    let mut carded: Vec<(String, bool)> = Vec::new();
+    let has_card: HashSet<String> = [&shown.needs, &shown.working, &shown.ready, &shown.ended]
+        .into_iter()
+        .flatten()
+        .map(|agent| key(agent))
+        .collect();
     for (id, name, lane_title, tab_title, state, empty) in LANES {
         let mut cards = Vec::new();
         let lane = match name {
@@ -216,6 +293,14 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
             if needs {
                 node["answers"] = json!(true);
             }
+            // Top level: no manager with a card here, or it needs the owner.
+            let led = managers
+                .get(&card)
+                .is_some_and(|above| above.iter().any(|m| m != &card && has_card.contains(m)));
+            if !led || needs {
+                node["facets"]["level"] = json!(["top"]);
+            }
+            carded.push((card.clone(), needs));
             if agent["manager"] == true || leading.contains(&card) {
                 node["actions"] = json!([{"label": "Show team", "aria": "Show the team of {title}", "icon": {"symbol": "team"},
                     "on": {"filter": {"team": [card]}}}]);
@@ -242,6 +327,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         nodes.insert(lane_key.clone(), lane);
         lanes.push(lane_key);
     }
+    trees(&mut nodes, &carded, &managers);
     let needs = counts["needs"];
     let open = if needs > 0 {
         "lane:needs"
@@ -272,6 +358,8 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     nodes.insert(
         "filters".into(),
         json!({"kind": "filter_bar", "facets": [
+            {"id": "level", "label": "All agents", "style": "toggle",
+                "options": [{"value": "top", "label": "Top level"}]},
             {"id": "project", "label": "Project", "style": "chips", "options": project_options},
             {"id": "provider", "label": "Provider", "style": "menu", "options": provider_options},
             {"id": "team", "label": "Team", "style": "menu", "icon": {"symbol": "team"}, "options": team_options},
@@ -457,6 +545,24 @@ pub fn contributions(needs: usize) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tree_node_key_stays_short_for_machine_conversations() {
+        // Two wrapped machine conversation keys passed the 200-byte node key limit and the
+        // plugin exited on every render.
+        let manager = format!(
+            "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{}",
+            "a".repeat(36)
+        );
+        let member = format!(
+            "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{}",
+            "b".repeat(36)
+        );
+        let key = team_key(&manager, &member);
+        assert!(key.len() <= 200 && key.starts_with("team:"));
+        assert_eq!(key, team_key(&manager, &member));
+        assert_ne!(key, team_key(&member, &manager));
+    }
+
     use super::*;
 
     fn agent(conversation: &str, project: &str, provider: &str, state: &str) -> Value {
@@ -525,9 +631,87 @@ mod tests {
                 .map(|o| o["value"].as_str().unwrap())
                 .collect()
         };
-        assert_eq!(values(0), ["web", "api"]);
-        assert_eq!(values(1), ["claude", "codex", "omp"]);
-        assert_eq!(values(2), ["lead", "sub"]);
+        assert_eq!(facets[0]["style"], "toggle");
+        assert_eq!(values(0), ["top"]);
+        assert_eq!(values(1), ["web", "api"]);
+        assert_eq!(values(2), ["claude", "codex", "omp"]);
+        assert_eq!(values(3), ["lead", "sub"]);
+    }
+
+    #[test]
+    fn top_level_cards_open_their_teams_as_trees() {
+        let mut overview = overview();
+        overview["ready"]
+            .as_array_mut()
+            .unwrap()
+            .push(agent("solo", "web", "omp", "idle"));
+        let built = build(&overview, &HashMap::new());
+        let nodes = nodes(&built);
+        let level = |key: &str| nodes[key]["facets"]["level"].clone();
+        assert_eq!(level("agent:lead"), json!(["top"]));
+        assert_eq!(level("agent:solo"), json!(["top"]));
+        assert!(level("agent:sub").is_null(), "led by a manager with a card");
+        assert_eq!(level("agent:member"), json!(["top"]), "it needs the owner");
+        assert_eq!(
+            nodes["agent:lead"]["team"],
+            json!([team_key("lead", "sub")])
+        );
+        assert_eq!(
+            nodes["agent:sub"]["team"],
+            json!([team_key("sub", "member")])
+        );
+        assert!(nodes["agent:solo"]["team"].is_null());
+        let sub = &nodes[&team_key("lead", "sub")];
+        assert_eq!(sub["only"], json!({"level": ["top"]}));
+        assert_eq!(sub["team"], json!([team_key("sub", "member")]));
+        assert_eq!(sub["facets"], nodes["agent:sub"]["facets"]);
+        assert_eq!(sub["agent"]["conversation_key"], "sub");
+        assert_eq!(nodes[&team_key("sub", "member")]["answers"], true);
+        assert!(nodes[&team_key("sub", "member")]["team"].is_null());
+        // Tree nodes are no layout's children.
+        for lane in ["lane:needs", "lane:working", "lane:ready", "lane:ended"] {
+            assert!(!nodes[lane]["children"].to_string().contains("team:"));
+        }
+        // In Top level, sub shows only in lead's tree; with All agents, as its card.
+        let page: vendetta_kit::ui::Page = serde_json::from_value(built.page.clone()).unwrap();
+        let top = vendetta_kit::ui::Filter {
+            facets: [("level".to_owned(), vec!["top".to_owned()])].into(),
+            query: String::new(),
+        };
+        let shown = vendetta_kit::ui::visible(&page, &top);
+        assert!(shown.hidden.contains(&"agent:sub".to_owned()));
+        assert!(!shown.hidden.contains(&team_key("lead", "sub")));
+        assert_eq!(
+            shown.trees["agent:lead"],
+            vendetta_kit::ui::TeamTree {
+                members: 2,
+                working: 0,
+                shown: true
+            }
+        );
+        let all = vendetta_kit::ui::visible(&page, &vendetta_kit::ui::Filter::default());
+        assert!(!all.hidden.contains(&"agent:sub".to_owned()));
+        assert!(all.hidden.contains(&team_key("lead", "sub")));
+        assert!(!all.trees["agent:lead"].shown);
+    }
+
+    #[test]
+    fn a_manager_whose_team_works_sits_in_working() {
+        let mut lead = agent("lead", "web", "claude", "team_working");
+        lead["manager"] = json!(true);
+        let mut worker = agent("worker", "web", "codex", "running");
+        worker["managers"] = json!(["lead"]);
+        let built = build(&json!({"running": [lead, worker]}), &HashMap::new());
+        let nodes = nodes(&built);
+        assert_eq!(
+            nodes["lane:working"]["children"],
+            json!(["agent:lead", "agent:worker"])
+        );
+        assert_eq!(
+            nodes["agent:lead"]["team"],
+            json!([team_key("lead", "worker")])
+        );
+        assert_eq!(nodes["head"]["subtitle"], "2 working");
     }
 
     #[test]

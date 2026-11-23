@@ -1,0 +1,11 @@
+{
+  "slug": "new-agent-still",
+  "kind": "still",
+  "surface": "iphone",
+  "src": "/media/new-agent-dark.png",
+  "srcLight": "/media/new-agent-light.png",
+  "width": 1206,
+  "height": 2622,
+  "alt": "The new agent composer on iPhone: a first message field, the project, an ephemeral switch, and chips for Agent, Claude, model, and effort",
+  "frame": "phone"
+}

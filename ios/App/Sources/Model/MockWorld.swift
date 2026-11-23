@@ -170,6 +170,8 @@ extension MockSocket {
             "master": .bool(master), "manager": .bool(teams[id] != nil), "read": "0", "created_ms": 0,
             "muted": .bool(muted.contains(id)), "kept": false, "ephemeral": false, "reload_pending": false,
         ]
+        // As the router names it from the conversation key (command mode's `looking_at`).
+        topic["conversation"] = .string(conversationHash(id))
         let managers = Self.managers(of: id)
         if !managers.isEmpty { topic["managers"] = .array(managers.map(JSON.string)) }
         if interrupted.contains(id), topic["state"] == "running" { topic["state"] = "idle" }
@@ -219,6 +221,8 @@ extension MockSocket {
             ["id": "g-master", "name": "vendetta-master"], ["id": "g-coach", "name": "peak-coach"],
             ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
         ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
+            // Projects whose chats are all gone (MUX_GROUPS, comma-separated), as auto-delete leaves them.
+            + (ProcessInfo.processInfo.environment["MUX_GROUPS"] ?? "").split(separator: ",").map { ["id": .string("g-\($0)"), "name": .string(String($0))] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
         topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
@@ -488,8 +492,8 @@ extension MockSocket {
             return .object(object)
         } + sharing.groups + Self.extraGroups())
         snapshot["topics"] = .array(
-            (topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics())
-                .filter { !Self.deletedTopics.contains($0["id"].string ?? "") })
+            Self.teamWorking((topics + sharing.topics { Self.topic($0, $1, $2, group: $3) } + Self.extraTopics())
+                .filter { !Self.deletedTopics.contains($0["id"].string ?? "") }))
         var all = messages + sharing.messages(message) + Self.extraMessages()
             + Self.firstMessages.filter { !Self.deletedTopics.contains($0.key) }.map(\.value)
         // As the plugin: an interrupted turn's chat keeps the mark on its newest message.

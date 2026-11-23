@@ -1,0 +1,223 @@
+{
+ "server": "wss://workstation.example.ts.net/v1",
+ "project_files": [],
+ "tasks": [],
+ "schedules": [],
+ "groups": [
+  {
+   "id": "g-hub",
+   "name": "home"
+  },
+  {
+   "id": "g-film",
+   "name": "launch-film"
+  }
+ ],
+ "topics": [
+  {
+   "id": "t-master",
+   "title": "Master",
+   "state": "idle",
+   "group": "g-hub",
+   "master": true,
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-media",
+   "title": "Teaser cut",
+   "state": "idle",
+   "group": "g-film",
+   "read": "9000000000000000000"
+  },
+  {
+   "id": "t-sound",
+   "title": "Sound effects",
+   "state": "idle",
+   "group": "g-film",
+   "read": "9000000000000000000"
+  }
+ ],
+ "teams": {},
+ "muted": [],
+ "kept": [],
+ "queues": {},
+ "pins": {},
+ "tools": {},
+ "sessions": [
+  {
+   "name": "launch-film",
+   "cwd": "/home/lena/projects/launch-film"
+  }
+ ],
+ "videos": {
+  "m-vid-cut": "launch-cut.mp4",
+  "m-sub-cut-narration": "launch-cut.narration.vtt",
+  "m-sub-cut-onscreen": "launch-cut.onscreen.vtt",
+  "m-aud-whoosh": "whoosh.m4a"
+ },
+ "media": {
+  "m-vid-cut": {
+   "id": "m-vid-cut",
+   "mime": "video/mp4",
+   "size": 46897,
+   "width": 1280,
+   "height": 720,
+   "duration_ms": 14000,
+   "file_name": "teaser-v1.mp4",
+   "subtitles": [
+    {
+     "id": "m-sub-cut-narration",
+     "file_name": "teaser-v1.narration.vtt",
+     "role": "narration",
+     "label": "Narration",
+     "cues": 3
+    },
+    {
+     "id": "m-sub-cut-onscreen",
+     "file_name": "teaser-v1.onscreen.vtt",
+     "role": "onscreen",
+     "label": "On-screen text",
+     "language": "en",
+     "cues": 3
+    }
+   ]
+  },
+  "m-aud-whoosh": {
+   "id": "m-aud-whoosh",
+   "mime": "audio/mp4",
+   "size": 14169,
+   "duration_ms": 1600,
+   "file_name": "whoosh.m4a"
+  }
+ },
+ "blobs": {
+  "b-voice-lena": {
+   "file": "assets/voice-lena.m4a",
+   "mime": "audio/mp4"
+  },
+  "b-voice-lena-note": {
+   "file": "assets/voice-lena-note.m4a",
+   "mime": "audio/mp4"
+  }
+ },
+ "messages": [
+  {
+   "n": 1,
+   "topic": "t-master",
+   "from": "agent",
+   "min": 1,
+   "text": "Good morning. **Teaser cut** is rendering the second version."
+  },
+  {
+   "n": 2,
+   "topic": "t-media",
+   "from": "owner",
+   "min": -30,
+   "text": "",
+   "kind": "voice",
+   "transcript": "Make a fifteen second teaser from Tuesday's screen recordings. Open on the week view.",
+   "blobs": [
+    {
+     "id": "b-voice-lena",
+     "mime": "audio/mp4",
+     "size": 24000,
+     "duration": 6
+    }
+   ]
+  },
+  {
+   "n": 3,
+   "topic": "t-media",
+   "from": "agent",
+   "min": -22,
+   "text": "Here is the first cut: 14 seconds, three scenes, with narration and on-screen text as tracks."
+  },
+  {
+   "n": 4,
+   "topic": "t-media",
+   "from": "agent",
+   "min": -21.9,
+   "text": "",
+   "kind": "video",
+   "format": "plain",
+   "blobs": [
+    {
+     "id": "m-vid-cut",
+     "mime": "video/mp4",
+     "size": 46897,
+     "width": 1280,
+     "height": 720,
+     "duration_ms": 14000,
+     "file_name": "teaser-v1.mp4",
+     "subtitles": [
+      {
+       "id": "m-sub-cut-narration",
+       "file_name": "teaser-v1.narration.vtt",
+       "role": "narration",
+       "label": "Narration",
+       "cues": 3
+      },
+      {
+       "id": "m-sub-cut-onscreen",
+       "file_name": "teaser-v1.onscreen.vtt",
+       "role": "onscreen",
+       "label": "On-screen text",
+       "language": "en",
+       "cues": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "n": 8,
+   "topic": "t-sound",
+   "from": "owner",
+   "min": -90,
+   "text": "I need a whoosh for the cut at 0:04. Keep it soft."
+  },
+  {
+   "n": 9,
+   "topic": "t-sound",
+   "from": "agent",
+   "min": -88,
+   "text": "One soft whoosh, 1.6 seconds:"
+  },
+  {
+   "n": 10,
+   "topic": "t-sound",
+   "from": "agent",
+   "min": -87.9,
+   "text": "",
+   "kind": "audio",
+   "format": "plain",
+   "blobs": [
+    {
+     "id": "m-aud-whoosh",
+     "mime": "audio/mp4",
+     "size": 14169,
+     "duration_ms": 1600,
+     "file_name": "whoosh.m4a"
+    }
+   ]
+  }
+ ],
+ "rename": [
+  [
+   "Search the homelab gateway's tools",
+   "Search the repository's issues"
+  ],
+  [
+   "gateway:search",
+   "github:search"
+  ],
+  [
+   "desk.tail1234.ts.net",
+   "workstation.example.ts.net"
+  ],
+  [
+   "\"mock-device\"",
+   "\"Lena’s iPhone\""
+  ]
+ ]
+}

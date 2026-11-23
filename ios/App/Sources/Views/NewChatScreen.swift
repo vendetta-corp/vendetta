@@ -53,8 +53,10 @@ struct NewChatScreen: View {
         return all.first { $0.name == chosen } ?? Self.defaultProject(all, opened: project)
     }
 
+    /// Opened from a project it cannot start in, none: the owner picks, rather
+    /// than starting elsewhere.
     static func defaultProject(_ projects: [ProjectSession], opened: String?) -> ProjectSession? {
-        if let opened, let found = projects.first(where: { $0.name == opened }) { return found }
+        if let opened { return projects.first { $0.name == opened } }
         return projects.first { $0.name == conversations || $0.cwd.hasSuffix("/" + conversations) } ?? projects.first
     }
 

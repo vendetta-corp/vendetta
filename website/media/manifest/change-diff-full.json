@@ -1,0 +1,13 @@
+{
+  "slug": "change-diff-full",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/change-diff-full.mp4",
+  "poster": "/media/change-diff-full.jpg",
+  "width": 2160,
+  "height": 1350,
+  "seconds": 14.5,
+  "alt": "An agent's change opens as a side-by-side diff; one new line is marked with a question and the mark is sent to the agent",
+  "frame": "browser",
+  "phone": "change-diff-web"
+}

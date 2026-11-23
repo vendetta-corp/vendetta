@@ -119,6 +119,9 @@ pub struct AgentInfo {
     /// Its managers' conversations, oldest first; empty in no team.
     #[serde(default)]
     pub managers: Vec<String>,
+    /// An idle manager with an agent beneath it, at any depth, still at work.
+    #[serde(default)]
+    pub team_working: bool,
     /// The project machine it runs in; absent for the host's own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,

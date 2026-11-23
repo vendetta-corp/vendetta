@@ -1,0 +1,12 @@
+{
+  "slug": "simple-advanced-web",
+  "kind": "clip",
+  "surface": "web-phone",
+  "src": "/media/simple-advanced-web.mp4",
+  "poster": "/media/simple-advanced-web.jpg",
+  "width": 1170,
+  "height": 2532,
+  "seconds": 13.2,
+  "alt": "The same account in Simple, with chats by project and nothing else, then with Advanced switched on in Settings: the overview, tasks, schedules, and history appear",
+  "frame": "phone"
+}

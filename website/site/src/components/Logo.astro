@@ -1,0 +1,10 @@
+---
+// The VT mark from shared/logo.svg, inlined so it takes the page's ink and cursor colours.
+import raw from "../../../shared/logo.svg?raw";
+const svg = raw
+  .replace(/<style>[\s\S]*?<\/style>/, "")
+  .replace(/class="v"/g, 'class="logo-v"')
+  .replace(/class="cursor"/g, 'class="logo-cursor"')
+  .replace(/ width="98" height="64"/, "");
+---
+<a class="logo" href="/" aria-label="Vendetta, home"><Fragment set:html={svg.replace('role="img" aria-label="Vendetta"', 'aria-hidden="true"')} /></a>

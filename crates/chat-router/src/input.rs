@@ -225,7 +225,7 @@ impl Router {
                     "{} [{}] — {}{}{}",
                     name,
                     agent.provider,
-                    state_label(agent.state),
+                    agent_state_label(agent),
                     if unique(&agents, agent) {
                         ""
                     } else {
@@ -670,7 +670,7 @@ impl Router {
             let idle = self.idle_agent_reason(&agent);
             return done(self.notice(
                 &update.destination,
-                &format!("{}\n{idle}", status(agent.state)),
+                &format!("{}\n{idle}", agent_status(&agent)),
             ));
         }
         // An agent outside tmux has no terminal to read; its input goes through
@@ -1228,6 +1228,9 @@ impl Router {
         }
         if let Some(preamble) = &update.preamble {
             prompt = format!("{preamble}\n{prompt}");
+        }
+        if let Some(postscript) = &update.postscript {
+            prompt = format!("{prompt}\n\n{postscript}");
         }
         if prompt.len() > 65536 {
             return self.rejected_input(

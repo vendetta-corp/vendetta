@@ -1,0 +1,13 @@
+{
+  "slug": "marks-audio-full",
+  "kind": "clip",
+  "surface": "web",
+  "src": "/media/marks-audio-full.mp4",
+  "poster": "/media/marks-audio-full.jpg",
+  "width": 2160,
+  "height": 1350,
+  "seconds": 14.9,
+  "alt": "A sound effect opens as a waveform; an In and Out segment is marked on its loud tail with a note, and the mark is sent to the agent",
+  "frame": "browser",
+  "phone": "marks-audio-web"
+}
