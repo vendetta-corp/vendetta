@@ -301,14 +301,17 @@ Bun.serve({
     if (url.pathname === "/command-approval") return new Response(commandApproval(url.searchParams.get("topic") ?? "t4"));
     if (url.pathname === "/alert") {
       // An agent's alert falls due: `age` ms after it was raised, as a live event, or with `quiet` only in the next snapshot.
+      // An empty `topic` is the root chat, where `origin_kind` and `origin_name` name what sounded it.
       const topic = url.searchParams.get("topic") ?? "t4";
+      const originKind = url.searchParams.get("origin_kind");
       const message = add({
-        topic,
+        ...(topic ? { topic } : {}),
         from: "agent",
         ts: Date.now() - Number(url.searchParams.get("age") ?? 0),
         text: url.searchParams.get("text") ?? "Time for the next set",
         format: "plain",
         alert: url.searchParams.get("sound") ?? "ping",
+        ...(originKind ? { origin: { kind: originKind, name: url.searchParams.get("origin_name") ?? undefined } } : {}),
       });
       if (!url.searchParams.has("quiet")) emit({ type: "message", message });
       return new Response(message.id);

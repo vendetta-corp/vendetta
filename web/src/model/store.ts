@@ -1950,7 +1950,9 @@ export class AppStore {
   private alert(message: Message, sound: AlertSound) {
     if (this.alertSounds) this.alerts.play(sound);
     if (message.topic && !this.state.topics[message.topic]) return;
-    const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    // A root-chat alert is titled with what sounded it; an agent's, with its chat.
+    const source = !message.topic && message.origin?.name;
+    const title = source || (message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic));
     // In the background the server's push shows it.
     if (this.pushEnabled && !this.foreground) return;
     if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
