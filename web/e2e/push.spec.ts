@@ -102,6 +102,35 @@ test("the service worker shows a push and its click opens the chat", async ({ pa
   await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
 });
 
+test("an alert push's click opens the agent's chat, and a root-chat alert's the root chat", async ({ page, context }) => {
+  await open(page, context, "#/settings");
+  await page.getByRole("switch", { name: "Push notifications" }).click();
+  await expect.poll(async () => (await frames()).length).toBe(1);
+  const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+  // The server's pushes: an agent's alert titled as its chat, a root-chat alert as its source.
+  const click = (notice: Record<string, unknown>) =>
+    worker.evaluate(async (notice) => {
+      const sw = self as unknown as ServiceWorkerGlobalScope;
+      for (const old of await sw.registration.getNotifications()) old.close();
+      sw.dispatchEvent(new PushEvent("push", { data: JSON.stringify(notice) }));
+      for (let i = 0; i < 50; i++) {
+        const [notification] = await sw.registration.getNotifications();
+        if (notification) {
+          const shown = { title: notification.title, data: notification.data, interaction: notification.requireInteraction };
+          sw.dispatchEvent(new NotificationEvent("notificationclick", { notification }));
+          return shown;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return undefined;
+    }, notice);
+  expect(await click({ title: "Training coach", body: "Next set", topic: "t7", message: "201", question: false, alert: "alarm" })).toEqual({ title: "Training coach", data: { topic: "t7", message: "201" }, interaction: true });
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  await expect(page.getByRole("main", { name: "Settings" })).toBeHidden();
+  expect(await click({ title: "bambu-watch-p1p", body: "P1P: the print finished.", topic: null, message: "202", question: false, alert: "bell" })).toEqual({ title: "bambu-watch-p1p", data: { topic: null, message: "202" }, interaction: false });
+  await expect(page).toHaveURL(/#\/root$/);
+});
+
 test("push notifications say why they cannot turn on", async ({ page, context }) => {
   await open(page, context, "#/settings");
   await fetch(`${MOCK}/features?web_push=off`);

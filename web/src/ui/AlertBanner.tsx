@@ -1,5 +1,5 @@
 // An agent's alert over a screen that hides its chat: tinted by its sound, with the
-// chat's name and the alert's text. A tap opens the chat; a swipe up dismisses it.
+// chat's name (in the root chat, what sounded it) and the alert's text. A tap opens the chat; a swipe up dismisses it.
 import { BellRing } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { store, useApp } from "../model/store";
@@ -31,7 +31,7 @@ export function AlertBanner() {
       type="button"
       popover="manual"
       className={`alert-banner alert-banner--${notice.sound}`}
-      aria-label={`Alert from ${notice.chat}: ${text}`}
+      aria-label={`${notice.source ? `Alert, ${notice.chat}` : `Alert from ${notice.chat}`}: ${text}`}
       title="Opens the chat"
       onPointerDown={(event) => {
         drag.current = { x: event.clientX, y: event.clientY, moved: false };

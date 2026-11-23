@@ -318,6 +318,16 @@ describe("alerts", () => {
     expect(played).toEqual(["alarm", "ping"]);
   });
 
+  it("names a root-chat alert's source over other screens, and an agent's alert its chat", () => {
+    const { store, receive } = synced();
+    const { topic: _, ...root } = alert("120", 0, "bell");
+    receive({ type: "message", seq: 2, message: { ...root, origin: { kind: "process", name: "bambu-watch-p1p" } } });
+    expect(store.alertNotice).toMatchObject({ chat: "From bambu-watch-p1p", source: true, sound: "bell" });
+    receive({ type: "message", seq: 3, message: alert("121", 0, "chime") });
+    expect(store.alertNotice).toMatchObject({ chat: "coach", sound: "chime" });
+    expect(store.alertNotice?.source).toBeUndefined();
+  });
+
   it("rings a timer once, when the edit that marks it done arrives, and never while it runs", () => {
     const { store, receive, played } = synced();
     const ends = Date.now() + 30_000;

@@ -338,10 +338,21 @@ test("a root-chat alert or timer names what sounded it, with no link; an agent's
   // A root-chat alert's banner and notification carry its source's name.
   await page.goto("/#/topic/t4");
   await fireAlert("", "Bed cooled down", { sound: "chime", origin: { kind: "process", name: "bambu-watch-p1p" } });
-  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert from bambu-watch-p1p: Bed cooled down");
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert, From bambu-watch-p1p: Bed cooled down");
+  await expect(page.locator(".alert-banner .alert-banner__chat")).toHaveText("From bambu-watch-p1p");
+  // Its tap opens the root chat, where the alert is.
+  await page.locator(".alert-banner").click();
+  await expect(page).toHaveURL(/#\/root$/);
+  await expect(card("Bed cooled down").locator(".alert-source")).toHaveText("From bambu-watch-p1p");
+  // An agent's alert banner names its chat, and its tap opens that chat.
+  await fireAlert("t7", "Next set", { sound: "chime" });
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert from Training coach: Next set");
+  await page.locator(".alert-banner").click();
+  await expect(page).toHaveURL(/#\/topic\/t7$/);
+  await page.goto("/#/topic/t4");
   await alerts.hide(true);
   await fireAlert("", "Hook fired", { origin: { kind: "plugin", name: "webhooks" } });
-  await expect.poll(async () => (await alerts.seen()).notes).toEqual([{ title: "webhooks", body: "Hook fired" }]);
+  await expect.poll(async () => (await alerts.seen()).notes).toEqual([{ title: "From webhooks", body: "Hook fired" }]);
   await alerts.hide(false);
   // In an agent's chat the chat is the source.
   await page.goto("/#/topic/t7");
