@@ -28,6 +28,9 @@ pub enum Shown<'a> {
 }
 /// At most this many bytes of rows, with their actions' drafts: a page is at most 2 MiB.
 pub const MAX_ROW_BYTES: usize = 1536 * 1024;
+/// The Open and Closed lists name their rows in at most this many bytes each: a
+/// node stays under the worker's 16 KiB, so a long list drops its oldest rows.
+const LIST_BYTES: usize = 15 * 1024;
 
 /// What the page is built from.
 pub struct View<'a> {
@@ -154,6 +157,7 @@ pub fn build(view: &View) -> (Value, usize) {
     // Open first, so a cut drops the oldest closed items.
     items.sort_by_key(|item| item.state != ItemState::Open);
     let mut bytes = 0;
+    let (mut open_bytes, mut closed_bytes) = (0, 0);
     for item in &items {
         let key = node_key(item);
         if nodes.len() >= MAX_ROWS {
@@ -162,6 +166,16 @@ pub fn build(view: &View) -> (Value, usize) {
         if nodes.contains_key(&key) {
             continue;
         }
+        // A key in `children` is quoted and comma-separated.
+        let listed = if item.state == ItemState::Open {
+            &mut open_bytes
+        } else {
+            &mut closed_bytes
+        };
+        if *listed + key.len() + 3 > LIST_BYTES {
+            continue;
+        }
+        *listed += key.len() + 3;
         let project = view.projects.get(&item.repo);
         let account = view.accounts.get(&item.repo.host).map(String::as_str);
         let node = row(item, project, account);
@@ -576,6 +590,50 @@ mod tests {
             json!(["review"])
         );
         assert_eq!(mine, 3, "authored #1, assigned #3, review on #6");
+    }
+
+    #[test]
+    fn a_long_list_drops_its_oldest_rows_to_stay_one_node() {
+        let fake = Fake::sample(ForgeKind::Forgejo, "git.example.dev", "me", &["me/app"], 0);
+        let repo = RepoId {
+            path: format!("me/a-rather-long-repository-name-{}", "x".repeat(40)),
+            ..fake.items[0].repo.clone()
+        };
+        let items: Vec<Item> = (0..MAX_ROWS as u64)
+            .map(|number| Item {
+                number,
+                updated_ms: number,
+                state: if number % 2 == 0 {
+                    ItemState::Open
+                } else {
+                    ItemState::Closed
+                },
+                repo: repo.clone(),
+                ..fake.items[0].clone()
+            })
+            .collect();
+        let (projects, accounts) = (BTreeMap::new(), BTreeMap::new());
+        let view = View {
+            items: items.iter().collect(),
+            projects: &projects,
+            accounts: &accounts,
+            problems: Vec::new(),
+        };
+        let (page, _) = build(&view);
+        let nodes = page["nodes"].as_object().unwrap();
+        for list in ["open", "closed"] {
+            let node = &nodes[list];
+            assert!(node.to_string().len() <= 16 * 1024, "{list}");
+            let children = node["children"].as_array().unwrap();
+            assert!(children.len() > 50, "{list}: {}", children.len());
+            assert!(
+                children
+                    .iter()
+                    .all(|key| nodes.contains_key(key.as_str().unwrap()))
+            );
+        }
+        let newest = node_key(&items[MAX_ROWS - 1]);
+        assert_eq!(nodes["closed"]["children"][0], newest.as_str());
     }
 
     #[test]
