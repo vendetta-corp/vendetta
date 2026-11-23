@@ -41,12 +41,14 @@ final class VendettaUITests: XCTestCase {
         add(attachment)
     }
 
-    /// Scrolls the home list until `found` holds: the list draws only the rows near the screen.
+    /// Scrolls a list (the home list unless named) until `found` holds: a list draws only the
+    /// rows near the screen.
     @discardableResult
-    func scroll(_ app: XCUIApplication, until found: () -> Bool) -> Bool {
+    func scroll(_ app: XCUIApplication, in list: XCUIElement? = nil, until found: () -> Bool) -> Bool {
+        let list = list ?? app.collectionViews.firstMatch
         for _ in 0..<15 {
             if found() { return true }
-            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+            list.swipeUp(velocity: .slow)
         }
         return found()
     }
@@ -231,7 +233,10 @@ final class VendettaUITests: XCTestCase {
         rows.firstMatch.press(forDuration: 1)
         app.buttons["Managers…"].tap()
         let refactor = app.buttons["managers-t-question"]
-        XCTAssertTrue(refactor.waitForExistence(timeout: 5))
+        // The sheet lists every agent that could manage it: Refactor may be below the fold.
+        let candidates = app.collectionViews.containing(NSPredicate(format: "identifier BEGINSWITH 'managers-t-'")).firstMatch
+        XCTAssertTrue(candidates.waitForExistence(timeout: 5))
+        XCTAssertTrue(scroll(app, in: candidates) { refactor.exists && refactor.isHittable })
         refactor.tap()
         app.buttons["managers-save"].tap()
         XCTAssertTrue(app.staticTexts["3 managers"].waitForExistence(timeout: 5))
@@ -325,8 +330,13 @@ final class VendettaUITests: XCTestCase {
         // A model the provider does not take is refused, and the old one stays.
         model.tap()
         app.buttons["Other…"].tap()
-        app.textFields["Model"].typeText("unknown-model")
-        app.buttons["Use"].tap()
+        let typed = app.textFields["Model"]
+        XCTAssertTrue(typed.waitForExistence(timeout: 5), "Other… asks for the model")
+        typed.tap()
+        typed.typeText("unknown-model")
+        let use = app.buttons["Use"]
+        XCTAssertTrue(use.isEnabled, "a typed model can be used")
+        use.tap()
         XCTAssertTrue(app.staticTexts["claude has no model unknown-model"].waitForExistence(timeout: 5))
         XCTAssertEqual(model.value as? String, "opus")
     }
