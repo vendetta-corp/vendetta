@@ -43,7 +43,7 @@ account. Nothing needs `sudo` after this:
 
 ### Add each friend
 
-In the app or the web client, open **Settings**, then **People**, and choose **Add
+In the app or the web client, open **Sharing**, and choose **Add
 person**. Fill in **Name** (lowercase, such as `tom`) and **Display name** (what the
 others see, such as `Tom`). The app shows each step as your worker runs it.
 
@@ -147,7 +147,7 @@ choose Vendetta, then the chat.
 - **The Claude login.** The project's agents run in your container on your login, so
   your friends' prompts count against your plan's limits. Their own projects can use
   their own Claude account: add them with `--claude-login own`, or turn off **Claude**
-  under **Takes from you** on their row in People.
+  under **Takes from you** on their row in Sharing.
 
 Agents in a container never ask for approval; the container is the boundary. Share
 only a project whose agents you would let run unattended.

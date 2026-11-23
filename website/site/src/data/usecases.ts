@@ -123,7 +123,7 @@ export const usecases: UseCase[] = [
     sub: "One of you runs Vendetta. The others get an invite, their own chats, and the shared project. Everyone prompts the same agents, and every message says who sent it.",
     film: "film-friends",
     beats: [
-      { title: "Add your friends", slug: "add-person", text: "Add each friend in Settings, under People. Each gets a Vendetta of their own on your computer, and a pairing code." },
+      { title: "Add your friends", slug: "add-person", text: "Add each friend under Sharing. Each gets a Vendetta of their own on your computer, and a pairing code." },
       { title: "Share the project", slug: "share-project", text: "Share the project with them. They can prompt its agents, answer their questions, and start new ones." },
       { title: "Send them the code", text: "Each friend opens your link in the iPhone app or a browser and enters the code. A code works once." },
       { title: "Work in the same chat", text: "Every message says who sent it, and the agent answers that person." },
@@ -151,7 +151,7 @@ export const usecases: UseCase[] = [
     sub: "Say what you've run out of. The agent keeps the list.",
     film: "film-families",
     beats: [
-      { title: "Add them in Settings", slug: "add-person", text: "Add the person you live with under People. Their app opens in Simple mode: their chats, by project, and nothing about models or providers." },
+      { title: "Add them in Settings", slug: "add-person", text: "Add the person you live with under Sharing. Their app opens in Simple mode: their chats, by project, and nothing about models or providers." },
       { title: "Share the list", slug: "share-project", text: "Make a project for the groceries and share it. It shows in their app as a chat." },
       { title: "Say what you need", slug: "voice-note", text: "A voice note is enough: \"we're out of olive oil and I need lemons for Saturday\". The agent updates the list." },
       { title: "Tick it at the shop", slug: "page-pinned", text: "The list is a checklist page, pinned in the chat. Tick things as they go in the basket. Your ticks stay on your own phone, so tell the agent what you bought and it updates the list for both of you." },
