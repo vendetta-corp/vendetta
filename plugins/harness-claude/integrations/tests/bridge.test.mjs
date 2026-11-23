@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { describeQuestion, nativeAnswer, questionRace, sameNativeAnswer } from '../hooks/questions.js';
 import { TaskSnapshots } from '../hooks/tasks.js';
-import { NativeBridge, ComposerReadiness, approvalText, commandList, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder } from '../hooks/bridge.js';
+import { NativeBridge, ComposerReadiness, approvalText, commandList, describeConfirmation, describeElicitation, heldBand, sharedPluginDirs, shownInput, shownUsage, skillDescription, skillsReminder } from '../hooks/bridge.js';
 import { register } from '../hooks/register.js';
 import { cleanTitle, fallbackTitle } from '../hooks/titles.js';
 import { CONTINUE } from '../hooks/continuation.js';
@@ -1874,12 +1874,14 @@ test("Claude's own confirmation is told with its choices, holds input, and close
     assert.equal(told.dialog.header, 'Model switch');
     assert.match(told.dialog.question, /^Fable 5\.2's safeguards flagged this message\. Switch to Opus 5\.5/);
     assert.deepEqual(told.dialog.options.map(option => option.label), ['Switch automatically', 'Stay on Fable 5.2']);
+    // A digit in its terminal picks one: the owner can answer it from an app.
+    assert.deepEqual(told.dialog.answer, { kind: 'pick' });
     // Redrawn, it is the same dialog.
     await harness.invoke('ui.render', confirm, async () => drawn, { component: 'AskUserQuestion' });
     assert.equal(harness.states.at(-1).dialog.id, told.dialog.id);
-    // Still covering the prompt: open. Then answered: closed after two looks, the caret left where it was.
+    // Still covering the prompt: open, looked at every beat. Then answered: closed after two looks, the caret left where it was.
     for (let beat = 0; beat < 8; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
-    assert.ok(fills.length >= 1);
+    assert.ok(fills.length >= 6, `${fills.length} looks`);
     assert.ok(fills.every(fill => fill.text === '' && fill.mode === 'append' && fill.cursor === 2));
     assert.ok(harness.states.at(-1).dialog);
     covered = false;
@@ -1893,20 +1895,76 @@ test("Claude's own confirmation is told with its choices, holds input, and close
   } finally { await harness.close(); }
 });
 
-test("an MCP server's request is told while Claude's form is open", { timeout: 2000 }, async () => {
+test("an MCP server's request is told while Claude's form is open, and closes with its result", { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {
-    const answered = deferred();
-    const asking = harness.invoke('classic.Elicitation', { hook_event_name: 'Elicitation', mcp_server_name: 'calendar',
-      message: 'Which calendar should the event go in?', elicitation_id: 'e-1', mode: 'form' }, () => answered.promise);
+    // Claude runs the hook before it draws the form: the request outlives it.
+    const asked = await harness.invoke('classic.Elicitation', { hook_event_name: 'Elicitation', mcp_server_name: 'calendar',
+      message: 'Which calendar should the event go in?', elicitation_id: 'e-1', mode: 'form',
+      requested_schema: { type: 'object', properties: { calendar: { type: 'string', title: 'Calendar', enum: ['Work', 'Home'] } } } }, async () => ({}));
+    assert.deepEqual(asked, {});
     const told = await harness.stateWhere(state => state.dialog);
-    assert.deepEqual({ header: told.dialog.header, question: told.dialog.question, options: told.dialog.options },
-      { header: 'calendar', question: 'Which calendar should the event go in?', options: [] });
+    assert.deepEqual({ header: told.dialog.header, question: told.dialog.question, options: told.dialog.options, answer: told.dialog.answer },
+      { header: 'calendar', question: 'Which calendar should the event go in? · Calendar',
+        options: [{ label: 'Work' }, { label: 'Home' }, { label: 'Decline' }], answer: { kind: 'choice', values: 2 } });
     assert.equal(told.can_submit, false);
-    answered.resolve({});
-    assert.deepEqual(await asking, {});
+    // Another request's result closes nothing.
+    await harness.invoke('classic.ElicitationResult', { hook_event_name: 'ElicitationResult', mcp_server_name: 'calendar',
+      elicitation_id: 'e-2', action: 'accept' }, async () => ({}));
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(harness.states.at(-1).dialog.id, told.dialog.id);
+    await harness.invoke('classic.ElicitationResult', { hook_event_name: 'ElicitationResult', mcp_server_name: 'calendar',
+      elicitation_id: 'e-1', action: 'accept', content: { calendar: 'Work' } }, async () => ({}));
     await harness.stateWhere(state => !state.dialog);
   } finally { await harness.close(); }
+});
+
+test("an MCP server's form that no longer holds Claude's keys closes", { timeout: 2000 }, async () => {
+  const harness = await nativeHookHarness();
+  try {
+    let covered = true;
+    harness.$.prompt.read = async () => ({ text: '', cursor: 0 });
+    harness.$.prompt.fill = async () => covered ? { isFilled: false, refusal: 'dialog', text: '' } : { isFilled: true, text: '', cursor: 0 };
+    await harness.invoke('classic.Elicitation', { hook_event_name: 'Elicitation', mcp_server_name: 'calendar',
+      message: 'Go ahead?', elicitation_id: 'e-3', requested_schema: { type: 'object', properties: {} } }, async () => ({}));
+    const told = await harness.stateWhere(state => state.dialog);
+    assert.deepEqual(told.dialog.answer, { kind: 'confirm' });
+    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    assert.ok(harness.states.at(-1).dialog);
+    covered = false;
+    for (let beat = 0; beat < 4; beat++) { harness.heartbeat(); await new Promise(resolve => setTimeout(resolve, 5)); }
+    await harness.stateWhere(state => !state.dialog);
+  } finally { await harness.close(); }
+});
+
+test("each form Claude draws for an MCP server says how its terminal takes an answer, or that only it can", () => {
+  const ask = (requested_schema, extra = {}) => describeElicitation({ mcp_server_name: 'srv', message: 'Asks', requested_schema, ...extra });
+  assert.deepEqual(ask({ type: 'object', properties: {} }),
+    { header: 'srv', question: 'Asks', options: [{ label: 'Accept' }, { label: 'Decline' }], answer: { kind: 'confirm' } });
+  assert.deepEqual(ask({ type: 'object', properties: { name: { type: 'string', title: 'Name' } } }),
+    { header: 'srv', question: 'Asks · Name', options: [{ label: 'Decline' }], answer: { kind: 'text' } });
+  assert.deepEqual(ask({ type: 'object', properties: { c: { type: 'string', enum: ['red', 'green'] } } }),
+    { header: 'srv', question: 'Asks · c', options: [{ label: 'red' }, { label: 'green' }, { label: 'Decline' }], answer: { kind: 'choice', values: 2 } });
+  const terminalOnly = { header: 'srv', question: 'Asks', options: [] };
+  for (const schema of [
+    undefined,
+    { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } } },
+    { type: 'object', properties: { ok: { type: 'boolean' } } },
+    { type: 'object', properties: { n: { type: 'number' } } },
+    { type: 'object', properties: { e: { type: 'string', format: 'email' } } },
+    { type: 'object', properties: { c: { type: 'string', enum: ['a', 'b'], enumNames: ['A', 'B'] } } },
+    { type: 'object', properties: { c: { type: 'string', enum: ['Decline', 'b'] } } },
+    { type: 'object', properties: { c: { type: 'string', enum: ['1', '2', '3', '4', '5', '6', '7', '8'] } } },
+    { type: 'object', properties: { c: { type: 'string', enum: [1, 2] } } },
+  ]) assert.deepEqual(ask(schema), terminalOnly, JSON.stringify(schema));
+  assert.deepEqual(ask({ type: 'object', properties: {} }, { mode: 'url', url: 'https://example.test' }), terminalOnly);
+  // Claude's own confirmations take a digit; more than one question, or several picks, only the terminal.
+  const options = [{ label: 'Turn them on', description: '' }, { label: 'Not now', description: 'Later' }];
+  assert.deepEqual(describeConfirmation([{ header: 'Mods', question: 'Turn on?', options, multiSelect: false }]),
+    { header: 'Mods', question: 'Turn on?', options: [{ label: 'Turn them on' }, { label: 'Not now', description: 'Later' }], answer: { kind: 'pick' } });
+  assert.equal(describeConfirmation([{ header: 'Mods', question: 'Turn on?', options, multiSelect: true }]).answer, undefined);
+  assert.equal(describeConfirmation([{ question: 'a?', options }, { question: 'b?', options }]).answer, undefined);
+  assert.equal(describeConfirmation([{ question: 'a?', options: [...options, ...options, ...options, ...options, { label: 'ninth' }] }]).answer, undefined);
 });
 
 test('a running turn gone quiet under a dialog nothing told of is told as one, and an active one is not looked at', { timeout: 4000 }, async () => {
