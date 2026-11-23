@@ -31,6 +31,8 @@ export interface Draft {
   selections: { options: boolean[]; custom?: string; note?: string }[];
   /** Every menu shown for it; all lose their buttons once it is answered or cancelled. */
   menus: string[];
+  /** One of Claude's own dialogs in its terminal: no Cancel, and a reply picks the option it names. */
+  dialog: boolean;
   /** Other / custom or note pressed: a reply to that menu is it. */
   awaiting?: { kind: "custom" | "note"; menu: string };
   /** The owner's messages sent while it is open, waiting for it. */
@@ -64,6 +66,7 @@ function answersText(d: Draft): string {
 /** The current page as the router shows it: its text, native card, and buttons. */
 function menuOf(d: Draft): J {
   const cancel = { text: "Cancel", data: token(d, "cancel"), role: "cancel" };
+  const cancels = d.dialog ? [] : [cancel];
   if (d.page === d.items.length) {
     const back = { text: "Back", data: token(d, "back") };
     const submit = { text: "Submit", data: token(d, "submit") };
@@ -97,11 +100,11 @@ function menuOf(d: Draft): J {
       multi: !!item.multi,
       freeform: !item.options.length,
       options,
-      actions: [...actions, cancel],
+      actions: [...actions, ...cancels],
       extras: extras.split("\n").filter(Boolean),
       submits_on_pick: !item.multi && d.items.length === 1,
     },
-    buttons: [...options.map((o) => [{ text: String(o.number), data: o.data }]), ...(actions.length ? [actions] : []), [cancel]],
+    buttons: [...options.map((o) => [{ text: String(o.number), data: o.data }]), ...(actions.length ? [actions] : []), ...(cancels.length ? [cancels] : [])],
   };
 }
 
@@ -115,14 +118,14 @@ function showMenu(d: Draft, ts = Date.now(), live = true): J {
 }
 
 /** An agent asks a question: its first page shows as a menu. */
-export function ask(topic: string, key: string, items: AskItem[], options: { then: string; notes?: boolean; ts?: number; live?: boolean }): J {
-  const d: Draft = { topic, key, items, notes: options.notes ?? false, then: options.then, gen: 0, page: 0, selections: items.map((item) => ({ options: item.options.map(() => false) })), menus: [], held: [] };
+export function ask(topic: string, key: string, items: AskItem[], options: { then: string; notes?: boolean; dialog?: boolean; ts?: number; live?: boolean }): J {
+  const d: Draft = { topic, key, items, notes: options.notes ?? false, then: options.then, gen: 0, page: 0, selections: items.map((item) => ({ options: item.options.map(() => false) })), menus: [], dialog: options.dialog ?? false, held: [] };
   drafts[topic] = d;
   return showMenu(d, options.ts, options.live);
 }
 
 /** Questions a test can have an agent ask (GET /ask): two at once, a release and when it broke. */
-export const askable: Record<string, { items: AskItem[]; then: string; notes?: boolean }> = {
+export const askable: Record<string, { items: AskItem[]; then: string; notes?: boolean; dialog?: boolean }> = {
   release: {
     items: [
       { header: "Target", question: "Where should the release go first?", options: [{ label: "Staging", detail: "Soak for a day" }, { label: "Production" }, { label: "Both at once" }], recommended: 0 },
@@ -130,6 +133,25 @@ export const askable: Record<string, { items: AskItem[]; then: string; notes?: b
     ],
     notes: true,
     then: "Thanks. Staging first, and I'll bisect from yesterday.",
+  },
+  // Claude's own confirmation in its terminal, as the app transport sends it.
+  mods: {
+    items: [
+      {
+        header: "Mods",
+        question: "Turn on the mods Claude writes in this session?",
+        options: [{ label: "How does this work?" }, { label: "Turn them on" }, { label: "Not now", detail: "New and changed mods load without asking the next time this session starts." }],
+        custom: false,
+      },
+    ],
+    dialog: true,
+    then: "Carrying on.",
+  },
+  // An MCP server's one-field form in Claude's terminal.
+  form: {
+    items: [{ header: "linear", question: "Which team should the issue go to?", options: [] }],
+    dialog: true,
+    then: "Filed it.",
   },
 };
 
@@ -175,10 +197,14 @@ export function pressQuestion(ws: any, message: J, data: string) {
   toast("Type your answer below.");
 }
 
-/** What a reply to a question menu is: the pressed custom answer or note, or else the current page's custom answer. */
-export function replyKind(d: Draft, replyTo: string | undefined): "custom" | "note" | undefined {
+/**
+ * What a reply to a question menu is: the pressed custom answer or note, or else the current
+ * page's custom answer; to a dialog with options, the option it names.
+ */
+export function replyKind(d: Draft, replyTo: string | undefined): "custom" | "note" | "pick" | undefined {
   if (!replyTo || !d.menus.includes(replyTo) || d.menus[d.menus.length - 1] !== replyTo) return undefined;
   if (d.awaiting?.menu === replyTo) return d.awaiting.kind;
+  if (d.dialog && d.items[d.page].options.length) return "pick";
   return d.page < d.items.length && d.items[d.page].custom !== false ? "custom" : undefined;
 }
 
@@ -188,14 +214,25 @@ export function holdBehind(d: Draft, owner: J) {
   later(() => emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "waiting" })) }), 300);
 }
 
-/** A typed custom answer or note: a custom answer to a single choice moves on, a note shows the page again. */
-export function typedAnswer(d: Draft, text: string, kind: "custom" | "note") {
+/**
+ * A typed custom answer or note: a custom answer to a single choice moves on, a note shows the
+ * page again; a dialog's pick by number or label answers it, and one naming none shows it again.
+ */
+export function typedAnswer(d: Draft, text: string, kind: "custom" | "note" | "pick") {
   const s = d.selections[d.page];
   const item = d.items[d.page];
   d.awaiting = undefined;
   later(() => {
     if (drafts[d.topic] !== d) return;
-    if (kind === "custom") {
+    if (kind === "pick") {
+      const named = text.trim().toLowerCase();
+      const picked = item.options.findIndex((o, i) => named === String(i + 1) || named === o.label.toLowerCase());
+      if (picked >= 0) {
+        s.options.fill(false);
+        s.options[picked] = true;
+        return finishQuestion(d, false);
+      }
+    } else if (kind === "custom") {
       s.custom = text;
       if (!item.multi) {
         s.options.fill(false);
