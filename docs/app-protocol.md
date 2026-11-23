@@ -1265,7 +1265,8 @@ chat's send would: photos natively where the provider takes images (OMP, OpenCod
 as private local files the prompt names (Codex, Claude); each document and video as a
 private local file the prompt names with its quoted metadata; a voice note as its
 transcript, its first `features.voice_max_seconds` heard.
-Refused with `manager: true` (a manager's first message is its `task`), a terminal
+With `manager: true` only one voice note is taken: its transcript is the `task`. Refused with other
+attachments for a manager, a terminal
 placement, and documents or videos for a [project machine](machines.md)'s agent, as `send` refuses
 them; nothing starts then.
 
