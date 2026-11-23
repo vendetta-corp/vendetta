@@ -61,9 +61,10 @@ pub(crate) enum Command {
     /// Live agents: their keys, provider, state, title, whether a question is
     /// open, and where they are shown.
     List,
-    /// Your own conversation_key, printed alone. Pass it as VENDETTA_AGENT to
-    /// a script you start detached, so its `vendetta alert`, `timer`, and
-    /// `live` are yours: systemd-run --user
+    /// Your own conversation_key, printed alone, for VENDETTA_AGENT.
+    ///
+    /// Pass it as VENDETTA_AGENT to a script you start detached, so its
+    /// `vendetta alert`, `timer`, and `live` are yours: systemd-run --user
     /// --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...
     Key,
     /// Real tmux project sessions, shell-only ones included; `create
