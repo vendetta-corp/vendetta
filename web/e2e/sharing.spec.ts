@@ -412,6 +412,23 @@ test.describe("sharing lists", () => {
     await expect(sharing(page).getByRole("button", { name: "Skills: 3" })).toBeVisible();
   });
 
+  test("Check all and Uncheck all act only on the searched skills that can change here", async ({ page }) => {
+    const sent = sentFrames(page);
+    await open(page, "#/people/ana");
+    await sharing(page).getByRole("button", { name: /^Skills/ }).click();
+    const picker = dialog(page);
+    await picker.getByLabel("Search skills").fill("refero");
+    await picker.getByRole("button", { name: "Check all", exact: true }).click();
+    await expect(picker.getByRole("checkbox", { name: "refero-design" })).toBeChecked();
+    const sets = () => sent.filter((f) => f.type === "sharing" && f.action === "set").map((f) => f.args);
+    expect(sets()).toEqual([{ to: "person:ana", what: "skill:refero-design", on: true }]);
+    await picker.getByLabel("Search skills").fill("");
+    await picker.getByRole("button", { name: "Uncheck all", exact: true }).click();
+    await expect(picker.getByRole("checkbox", { name: "humanizer" })).not.toBeChecked();
+    await expect(picker.getByRole("checkbox", { name: "writing-plans" })).toBeChecked();
+    expect(sets().filter((a) => !a.on).map((a) => a.what).sort()).toEqual(["skill:humanizer", "skill:refero-design"]);
+  });
+
   test("a refused share says why and stays off", async ({ page }) => {
     await open(page, "#/people/cleo");
     await sharing(page).getByRole("button", { name: /^MCP servers/ }).click();
