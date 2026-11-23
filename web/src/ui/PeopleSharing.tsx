@@ -184,6 +184,22 @@ export function PickerDialog({ kind, target, who, owner, onClose }: { kind: Pick
   const q = query.trim().toLowerCase();
   const matching = kind === "pass" ? list : list.filter((e) => !q || e.title.toLowerCase().includes(q) || (e.detail ?? "").toLowerCase().includes(q));
   const singles = items.filter((i) => i.kind === "item").map((i): SourceEntry => ({ what: i.what, title: i.title, detail: i.detail, state: i.state === "ok" ? "ok" : "failed", on: true, sources: i.sources }));
+  // Check all / Uncheck all act on what is listed now, past the search.
+  const visible = kind !== "pass" ? matching : typeof found === "object" ? found : found === undefined ? [...list, ...singles] : [];
+  const pick = (e: SourceEntry) => {
+    const item = items.find((i) => i.what === e.what);
+    if (item && !item.here) return "fixed";
+    if (item || e.on) return "on";
+    return e.state === "ok" || e.state === "own" ? "off" : "fixed";
+  };
+  const offs = visible.filter((e) => pick(e) === "off");
+  const ons = visible.filter((e) => pick(e) === "on");
+  const [bulking, setBulking] = useState(false);
+  const setAll = async (entries: SourceEntry[], on: boolean) => {
+    setBulking(true);
+    for (const e of entries) await store.sharingSet(target, e.what, on);
+    setBulking(false);
+  };
   const approver = target.startsWith("person:") || (target.startsWith("project:") && target.includes("/")) ? (owner ?? who) : undefined;
   const foot =
     kind === "pass"
@@ -206,6 +222,16 @@ export function PickerDialog({ kind, target, who, owner, onClose }: { kind: Pick
         <Search size={15} aria-hidden />
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={kind === "pass" ? "Search items" : `Search ${list.length ? `${list.length} ` : ""}${p.noun}`} aria-label={kind === "pass" ? "Search items" : `Search ${p.noun}`} autoFocus={finePointer()} />
       </label>
+      {(offs.length > 0 || ons.length > 0) && (
+        <div className="picker__bulk">
+          <Button variant="ghost" size="sm" disabled={bulking || offs.length === 0} onClick={() => void setAll(offs, true)}>
+            Check all
+          </Button>
+          <Button variant="ghost" size="sm" disabled={bulking || ons.length === 0} onClick={() => void setAll(ons, false)}>
+            Uncheck all
+          </Button>
+        </div>
+      )}
       {sources === undefined && <SkeletonRows count={4} label="Loading" />}
       {typeof sources === "string" && <p className="tone-alarm-text small">{sources}</p>}
       {kind !== "pass" && typeof sources === "object" && (

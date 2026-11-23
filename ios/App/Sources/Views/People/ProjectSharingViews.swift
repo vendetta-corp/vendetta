@@ -142,6 +142,7 @@ struct SharePicker: View {
     @State private var sources: [SharingSource]?
     @State private var error: String?
     @State private var found: [SharingSource] = []
+    @State private var bulking = false
 
     var body: some View {
         NavigationStack {
@@ -153,6 +154,7 @@ struct SharePicker: View {
                         passwords(sources)
                     } else {
                         let shown = sources.filter(matches)
+                        bulk(shown)
                         ForEach(shown) { option($0) }
                         if shown.isEmpty { Text(query.isEmpty ? "You have none to share." : "Nothing matches “\(query)”.").peopleNote() }
                         if row == .mcp { Text("A server runs on your side, as you. Each running chat picks it up once it is idle.").peopleNote() }
@@ -183,18 +185,61 @@ struct SharePicker: View {
     /// Whole vaults, then single items: those shared now, and what search finds.
     @ViewBuilder
     private func passwords(_ vaults: [SharingSource]) -> some View {
-        SectionLabel(title: "Whole vaults").quietSettingsRow(separator: false)
-        ForEach(vaults.filter(matches)) { option($0) }
-        SectionLabel(title: "Single items").quietSettingsRow(separator: false)
         let shared = model.sharingList(target).filter { $0.kind == .item }.map { item in
             SharingSource(what: item.what, title: item.title, detail: item.detail, state: .ok, reason: nil, on: true, sources: item.here ? nil : item.sources)
         }
         let shown = (shared.filter(matches) + found.filter { hit in !shared.contains { $0.what == hit.what } })
+        bulk(vaults.filter(matches) + shown)
+        SectionLabel(title: "Whole vaults").quietSettingsRow(separator: false)
+        ForEach(vaults.filter(matches)) { option($0) }
+        SectionLabel(title: "Single items").quietSettingsRow(separator: false)
         ForEach(shown) { option($0) }
         if shown.isEmpty {
             Text(query.isEmpty ? "Search to share one item alone." : "No item matches “\(query)”.").peopleNote()
         }
         Text("\(approver.map { "\($0) approves" } ?? "You approve") each read by an agent.").peopleNote()
+    }
+
+    /// Check all / Uncheck all: what is listed now, past the search, and can change here.
+    @ViewBuilder
+    private func bulk(_ shown: [SharingSource]) -> some View {
+        let off = shown.filter { pick($0) == .off }
+        let on = shown.filter { pick($0) == .on }
+        if !off.isEmpty || !on.isEmpty {
+            HStack(spacing: 16) {
+                Button("Check all") { setAll(off, on: true) }
+                    .disabled(off.isEmpty || bulking)
+                    .accessibilityIdentifier("pick-all")
+                Button("Uncheck all") { setAll(on, on: false) }
+                    .disabled(on.isEmpty || bulking)
+                    .accessibilityIdentifier("pick-none")
+                Spacer(minLength: 0)
+            }
+            .font(Quiet.Fonts.rowSecondary.weight(.medium))
+            .buttonStyle(.borderless)
+            .padding(.vertical, 6)
+            .quietSettingsRow(separator: false)
+        }
+    }
+
+    private enum Pick { case on, off, fixed }
+
+    /// Whether a tick here can turn `source` on or off.
+    private func pick(_ source: SharingSource) -> Pick {
+        let item = model.sharingList(target).first { $0.what == source.what }
+        if item.map({ !$0.here }) ?? false { return .fixed }
+        if item != nil || source.on { return .on }
+        return [.ok, .own].contains(source.state) ? .off : .fixed
+    }
+
+    private func setAll(_ sources: [SharingSource], on: Bool) {
+        Haptics.select()
+        bulking = true
+        Task {
+            for source in sources { _ = await model.setSharing(target, source.what, on: on) }
+            await load()
+            bulking = false
+        }
     }
 
     private func matches(_ source: SharingSource) -> Bool {
