@@ -2022,6 +2022,108 @@ fn app_timers_count_down_ring_in_place_or_stop_and_only_once() {
     assert!(receiver.try_recv().is_err());
 }
 
+#[test]
+fn app_root_chat_alerts_and_timers_name_their_source() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (sender, receiver) = std::sync::mpsc::sync_channel(8);
+    hub.lock().push = vec![sender];
+    let inbox = Arc::new(crate::inbox::Inbox::default());
+    router.set_inbox(inbox.clone());
+    let with = |mut alert: Value, origin: Value| {
+        alert["origin"] = origin;
+        alert
+    };
+    let agent = json!({"kind": "agent", "name": "Coach", "conversation_key": "conversation-a"});
+    let process = json!({"kind": "process", "name": "bambu-watch-p1p"});
+    let plugin = json!({"kind": "plugin", "name": "github"});
+    router.tick().unwrap();
+    let chat = app_topic(&hub);
+    router.tick().unwrap();
+    let mut changed = |alerts: Vec<Value>| {
+        harness.lock().alerts = alerts;
+        inbox.push(vendetta_protocol::Event::Alerts);
+        router.tick().unwrap();
+    };
+    changed(vec![
+        with(
+            listed_alert(4, "Review done", "ping", None, 60_000, "pending"),
+            plugin.clone(),
+        ),
+        with(
+            listed_alert(
+                3,
+                "Lost chat",
+                "alarm",
+                Some("conversation-gone"),
+                0,
+                "fired",
+            ),
+            agent.clone(),
+        ),
+        with(
+            listed_alert(2, "Set 3", "bell", Some("conversation-a"), 0, "fired"),
+            agent.clone(),
+        ),
+        with(
+            listed_alert(1, "Print done", "chime", None, 0, "fired"),
+            process.clone(),
+        ),
+    ]);
+    let origin = |text: &str| {
+        app_messages(&hub)
+            .into_iter()
+            .find(|message| message["text"] == text)
+            .unwrap_or_else(|| panic!("{text} shown"))
+            .get("origin")
+            .cloned()
+    };
+    assert_eq!(
+        origin("Print done"),
+        Some(json!({"kind": "process", "name": "bambu-watch-p1p"}))
+    );
+    assert_eq!(
+        origin("Review done"),
+        Some(json!({"kind": "plugin", "name": "github"}))
+    );
+    assert_eq!(origin("Set 3"), None, "an agent's chat is the agent");
+    assert_eq!(
+        origin("Lost chat"),
+        None,
+        "an agent's alert names no source"
+    );
+    let titles = |receiver: &std::sync::mpsc::Receiver<crate::apns::Notice>| -> Vec<(String, String, Option<String>)> {
+        receiver
+            .try_iter()
+            .map(|notice| (notice.body, notice.title, notice.subtitle))
+            .collect()
+    };
+    let pushed = titles(&receiver);
+    assert_eq!(pushed.len(), 3, "{pushed:?}");
+    assert_eq!(
+        pushed[0],
+        ("Print done".to_owned(), "bambu-watch-p1p".to_owned(), None)
+    );
+    assert_eq!(
+        pushed[1].1,
+        chat["title"].as_str().unwrap(),
+        "titled as its chat"
+    );
+    assert_eq!(pushed[2].1, "Vendetta");
+    // The timer rings in place, titled with its source.
+    changed(vec![with(
+        listed_alert(4, "Review done", "ping", None, 60_000, "fired"),
+        plugin,
+    )]);
+    assert_eq!(
+        origin("Review done"),
+        Some(json!({"kind": "plugin", "name": "github"}))
+    );
+    assert_eq!(
+        titles(&receiver),
+        [("Review done".to_owned(), "github".to_owned(), None)]
+    );
+}
+
 fn tiny_png(shade: u8) -> Vec<u8> {
     let mut png = Vec::new();
     {

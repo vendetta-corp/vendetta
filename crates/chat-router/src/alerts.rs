@@ -1,6 +1,7 @@
 //! Agents' alerts and timers. The worker sets, fires, and cancels them; each
 //! router follows every change after it starts and hands it to its transport
-//! once, in the chat of the conversation that set the alert, or the root chat.
+//! once, in the chat of the conversation that set the alert, or the root chat,
+//! where it names its source.
 
 use super::Router;
 use crate::app_wire::AlertSound;
@@ -28,6 +29,54 @@ pub(crate) enum State {
     Cancelled,
 }
 
+/// What the worker credits an alert or a Live Activity to.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Origin {
+    pub kind: OriginKind,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub conversation_key: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginKind {
+    Agent,
+    Plugin,
+    Process,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Origin {
+    /// The name as one line, empty as none.
+    pub fn name(&self) -> Option<String> {
+        let name = self
+            .name
+            .as_deref()?
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        (!name.is_empty()).then_some(name)
+    }
+
+    /// What a root-chat alert or timer carries: a plugin or process, named.
+    pub fn shown(&self) -> Option<crate::app_wire::Origin> {
+        let kind = match self.kind {
+            OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
+            OriginKind::Process => crate::app_wire::OriginKind::Process,
+            OriginKind::Agent | OriginKind::Unknown => return None,
+        };
+        Some(crate::app_wire::Origin {
+            kind,
+            name: Some(self.name()?),
+            topic: None,
+            via: None,
+        })
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Listed {
     pub id: u64,
@@ -39,6 +88,8 @@ pub struct Listed {
     set_ms: i64,
     at_ms: i64,
     pub state: State,
+    #[serde(default)]
+    origin: Option<Origin>,
 }
 
 impl Router {
@@ -85,17 +136,66 @@ impl Router {
                     .and_then(|topic| topic.destination.clone())
             });
             let destination = destination.as_ref();
+            // An agent's alert is its chat's; only the root chat names its source.
+            let origin = destination
+                .is_none()
+                .then(|| alert.origin.as_ref().and_then(Origin::shown))
+                .flatten();
+            let origin = origin.as_ref();
             let _ = match alert.state {
-                State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => self
-                    .transport
-                    .timer_started(destination, alert.id, &alert.text, alert.at_ms, alert.sound),
+                State::Pending if alert.at_ms - alert.set_ms >= TIMER_MS => {
+                    self.transport.timer_started(
+                        destination,
+                        alert.id,
+                        &alert.text,
+                        alert.at_ms,
+                        alert.sound,
+                        origin,
+                    )
+                }
                 State::Pending => Ok(()),
                 State::Fired => {
                     self.transport
-                        .alert(destination, alert.id, &alert.text, alert.sound)
+                        .alert(destination, alert.id, &alert.text, alert.sound, origin)
                 }
                 State::Cancelled => self.transport.timer_cancelled(destination, alert.id),
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origin(value: serde_json::Value) -> Origin {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn only_a_named_plugin_or_process_is_shown_in_the_root_chat() {
+        let process = origin(json!({"kind": "process", "name": " bambu-watch-p1p "}));
+        assert_eq!(
+            process.shown(),
+            Some(crate::app_wire::Origin {
+                kind: crate::app_wire::OriginKind::Process,
+                name: Some("bambu-watch-p1p".into()),
+                topic: None,
+                via: None,
+            })
+        );
+        let plugin = origin(json!({"kind": "plugin", "name": "github"}));
+        assert_eq!(
+            plugin.shown().map(|shown| shown.kind),
+            Some(crate::app_wire::OriginKind::Plugin)
+        );
+        for hidden in [
+            json!({"kind": "agent", "name": "Coach", "conversation_key": "c"}),
+            json!({"kind": "process", "name": "  "}),
+            json!({"kind": "process"}),
+            json!({"kind": "martian", "name": "x"}),
+        ] {
+            assert_eq!(origin(hidden.clone()).shown(), None, "{hidden}");
         }
     }
 }

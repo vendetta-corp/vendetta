@@ -60,6 +60,28 @@ fn line(text: &str, limit: usize) -> String {
     out
 }
 
+/// What started an agent's or a plugin's activity, as its small line names
+/// it: an agent as its chat is titled (else its title), a plugin or process
+/// by its name.
+fn source(
+    state: &State,
+    origin: Option<&crate::router::Origin>,
+    topic: Option<&str>,
+) -> Option<String> {
+    use crate::router::OriginKind;
+    let origin = origin?;
+    let name = match origin.kind {
+        OriginKind::Agent if topic.is_some() => Some(super::topics::titled(state, topic).0),
+        OriginKind::Agent => origin
+            .name()
+            .map(|name| vendetta_app_wire::clean_title(&name, None)),
+        OriginKind::Plugin | OriginKind::Process => origin.name(),
+        OriginKind::Unknown => None,
+    }?;
+    let name = line(&name, vendetta_kit::live::MAX_SOURCE);
+    (!name.is_empty()).then_some(name)
+}
+
 impl State {
     /// `lanes {asking, approvals, working}`: the Overview's Needs you lane
     /// split into questions and approvals, and its Working lane, counted as
@@ -213,6 +235,7 @@ impl App {
                     .as_ref()
                     .and_then(|destination| Self::check(&state, destination).ok())
                     .flatten();
+                content.source = source(&state, activity.origin.as_ref(), content.topic.as_deref());
                 AgentLive {
                     id: activity.id.clone(),
                     content,
@@ -418,10 +441,61 @@ mod tests {
             updated_ms: 1,
             state: "active".into(),
             dismiss_ms: None,
+            origin: None,
         };
         app.live_activities(&[(listed, Some(coach.clone()))]);
         let live = hub.lock().live.clone();
         assert_eq!(live[0].content.topic, coach.thread);
         assert!(live[0].active);
+    }
+
+    #[test]
+    fn activities_name_their_source_an_agent_as_its_chat() {
+        let (_directory, hub, mut app) = app();
+        let group = app.create_group("vendetta").unwrap();
+        let coach = app.create("✓ fit / coach", Some(&group)).unwrap();
+        let listed = |id: &str, origin: serde_json::Value| crate::router::LiveListed {
+            id: id.into(),
+            conversation_key: None,
+            content: Content {
+                title: "Squats".into(),
+                ..Content::default()
+            },
+            started_ms: 1,
+            updated_ms: 1,
+            state: "active".into(),
+            dismiss_ms: None,
+            origin: serde_json::from_value(origin).unwrap(),
+        };
+        let long = "x".repeat(60);
+        app.live_activities(&[
+            (
+                listed("a", serde_json::json!({"kind": "agent", "name": "ignored", "conversation_key": "c"})),
+                Some(coach.clone()),
+            ),
+            (listed("b", serde_json::json!({"kind": "agent", "name": "✳ Coach"})), None),
+            (listed("p", serde_json::json!({"kind": "process", "name": long})), None),
+            (listed("g", serde_json::json!({"kind": "plugin", "name": "github"})), None),
+            (listed("n", serde_json::Value::Null), None),
+        ]);
+        let live = hub.lock().live.clone();
+        let sources: Vec<Option<String>> = live
+            .iter()
+            .map(|activity| activity.content.source.clone())
+            .collect();
+        let chat = super::super::topics::titled(&hub.lock(), coach.thread.as_deref()).0;
+        assert_eq!(
+            sources,
+            [
+                Some(chat),
+                Some("Coach".to_owned()),
+                Some(format!("{}…", "x".repeat(39))),
+                Some("github".to_owned()),
+                None,
+            ]
+        );
+        for activity in &live {
+            vendetta_kit::live::validate(&activity.content, 0).unwrap();
+        }
     }
 }
