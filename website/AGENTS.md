@@ -13,7 +13,7 @@ slugs, and media rules: `CONTRACT.md`; writing docs pages: `docs/WRITING.md`; ca
   and commit what it writes.
 - Never commit media: videos, audio, archives, or any file over 500 KiB. Put it in R2 with
   `node scripts/media.mjs push` and commit `media.lock.json` and `.gitignore`
-  (`README.md`, "Media"). `tests/large_files.py` enforces it.
+  (`README.md`, "Media"). `tests/large_files.mjs` enforces it.
 - Encode videos as H.264, `-preset slower -crf 23 -tune animation -movflags +faststart`.
 - Copy follows the owner's website rules in `~/AGENTS.md`: no numbered steps, no AI-sounding
   phrasing.
