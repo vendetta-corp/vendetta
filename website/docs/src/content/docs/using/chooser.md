@@ -87,7 +87,9 @@ A [manager](/using/master/#managers) shows `[Manager]` before its name, and the
 agents it manages are listed beneath it, wherever they run; one from another project
 is named with its project. A member of several managers is listed beneath each, with
 `↳ also` and the others' names. When no manager's row is shown (its project folded,
-filtered out, or exited), it stays where it runs.
+filtered out, or exited), it stays where it runs. A member in none of its managers'
+projects is also listed where it runs, with its own team beneath it, and **'** moves
+between there and its manager.
 
 Wherever a member is not beneath a manager (history, the overview, the
 HUD, confirmations, or its own tab), `↳` and its managers' names follow its name: the
@@ -124,6 +126,7 @@ not be told; the footer says why.
 | Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
+| ' | On a member in another project than its manager: from its own project to its manager, from beneath the manager back to its own project |
 | Ctrl+k | Jump to any agent, live or exited, or project by a few letters of its name or project. With nothing typed, the ones you last went to from this chooser come first, the one you are in second, so Ctrl+k Enter goes back; then the rest, most recently active first. An agent opens as Enter opens its row; a project is selected in the tree |
 | / | Search names, paths, commands, providers, states, ignoring case and accents as the apps do; in the projects view, the list you are in: the projects by name, or one project's agents. Enter keeps the filter and the selection where they are |
 | Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |

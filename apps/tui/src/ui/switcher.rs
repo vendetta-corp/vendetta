@@ -271,7 +271,7 @@ impl App {
     }
 
     /// Unfolds a project, clearing what hides it from the tree.
-    fn unfilter_to(&mut self, project: &str) {
+    pub(super) fn unfilter_to(&mut self, project: &str) {
         let key = project_key(project, &self.panes);
         self.expanded.insert(key, true);
         self.rebuild();

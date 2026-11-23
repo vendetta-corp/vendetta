@@ -607,6 +607,7 @@ toggle_branch = ["Space"]
 search = ["/"]
 jump = ["f"]
 switcher = ["Ctrl+k"]
+other_place = ["'"] # on a member in another project than its manager: to its manager, and from beneath it back to its own project
 help = ["?"]
 preview = ["v"]
 preview_enter = ["Shift+Enter"] # toggle terminal focus in/out
