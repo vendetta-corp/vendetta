@@ -12,8 +12,10 @@ use vendetta_harness::native::{Dialog, DialogAnswer, DialogChoice, DialogKey};
 /// How long a dialog may take to close once its answer is typed: its Mod
 /// looks every half second and closes it after two looks without it.
 const CLOSE_WAIT: Duration = Duration::from_secs(6);
-/// Between keys, so the terminal reads each as one.
+/// Between keys, so the terminal reads each as one; after Enter, long enough
+/// for Claude's form to move to its next row (60 ms lost the second Enter).
 const KEY_GAP: Duration = Duration::from_millis(60);
+const ENTER_GAP: Duration = Duration::from_millis(400);
 /// Dialogs that stayed open after an answer was typed, never typed into again.
 const MAX_UNCLOSED: usize = 32;
 static UNCLOSED: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
@@ -140,7 +142,11 @@ pub(crate) fn answer(
     remember_unclosed_on_failure(&dialog.id, || {
         for (index, key) in keys.iter().enumerate() {
             if index > 0 {
-                std::thread::sleep(KEY_GAP);
+                std::thread::sleep(if keys[index - 1] == DialogKey::Enter {
+                    ENTER_GAP
+                } else {
+                    KEY_GAP
+                });
             }
             match key {
                 DialogKey::Char(c) => input.key(press(&c.to_string()))?,
