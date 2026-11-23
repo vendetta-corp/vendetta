@@ -320,6 +320,10 @@ struct ToastView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.toast != nil { toast.belowStatusBar() }
+    }
+
+    @ViewBuilder private var toast: some View {
         if let toast = model.toast {
             let warns = toast.isError || toast.isWarning
             Label(toast.text, systemImage: warns ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")

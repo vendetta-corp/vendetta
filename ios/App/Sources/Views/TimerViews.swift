@@ -37,6 +37,9 @@ struct TimerCard: View {
                     BigNumerals(text: AgentTimer.clock(total), finished: true)
                     label(Text("Cancelled"))
                 }
+                if let source = message.alertSource {
+                    MetaLine(source).padding(.top, 2)
+                }
             }
             Spacer(minLength: 8)
             if timer.state == .running {
@@ -82,11 +85,13 @@ struct TimerCard: View {
 
     private var accessibility: String {
         let name = message.text.isEmpty ? "Timer" : "Timer, \(message.text)"
+        let state: String
         switch timer.state {
-        case .running: return name
-        case .done: return "\(name), done"
-        case .cancelled: return "\(name), cancelled"
+        case .running: state = name
+        case .done: state = "\(name), done"
+        case .cancelled: state = "\(name), cancelled"
         }
+        return [state, message.alertSource].compactMap { $0 }.joined(separator: ", ")
     }
 
     /// Cancel while it runs; once due, the server rings it.

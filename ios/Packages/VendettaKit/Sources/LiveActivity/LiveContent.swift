@@ -24,6 +24,9 @@ public struct LiveContent: Codable, Hashable, Sendable {
     public var more: Int?
     /// The status activity's usage: one provider's weekly then 5-hour window, or each provider's weekly, Claude first.
     public var usage: [Usage]?
+    /// What made an agent activity: the agent's title, or the plugin's or
+    /// process's name. Never on the status activity.
+    public var source: String?
     /// The chat a tap opens.
     public var topic: String?
 
@@ -31,7 +34,7 @@ public struct LiveContent: Codable, Hashable, Sendable {
         title: String, subtitle: String? = nil, status: Status? = nil, progress: Progress? = nil,
         timer: Timer? = nil, counters: [Counter]? = nil, icon: String? = nil, tone: String? = nil,
         summary: Summary? = nil, projects: [ProjectRow]? = nil, more: Int? = nil, usage: [Usage]? = nil,
-        topic: String? = nil
+        source: String? = nil, topic: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
@@ -45,6 +48,7 @@ public struct LiveContent: Codable, Hashable, Sendable {
         self.projects = projects
         self.more = more
         self.usage = usage
+        self.source = source
         self.topic = topic
     }
 

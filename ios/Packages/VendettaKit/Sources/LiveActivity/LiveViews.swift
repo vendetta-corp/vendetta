@@ -49,6 +49,8 @@ public struct LivePresentation {
     public let focus: Focus
     public let title: String
     public let secondary: String?
+    /// What made an agent activity, as a small line over its title.
+    public let source: String?
     public let progress: LiveContent.Progress?
     public let symbol: String
     public let tone: String?
@@ -65,6 +67,7 @@ public struct LivePresentation {
 
     public init(kind: LiveKind, content: LiveContent) {
         title = content.title
+        source = kind == .agent ? content.source.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } : nil
         progress = content.progress
         rows = kind == .status ? content.projects ?? [] : []
         more = kind == .status ? max(content.more ?? 0, 0) : 0
@@ -408,6 +411,9 @@ public struct LiveLockScreenView: View {
                 Group {
                     if presentation.rows.isEmpty {
                         VStack(alignment: .leading, spacing: 2) {
+                            if let source = presentation.source {
+                                LiveLine(source).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            }
                             LiveLine(presentation.title).font(.headline)
                             if let secondary = presentation.secondary {
                                 LiveLine(secondary).font(.subheadline).foregroundStyle(.secondary)
@@ -476,6 +482,9 @@ public struct LiveExpandedCenter: View {
         Group {
             if presentation.rows.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
+                    if let source = presentation.source {
+                        LiveLine(source).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.6))
+                    }
                     LiveLine(presentation.title).font(.headline).foregroundStyle(.white)
                     if let secondary = presentation.secondary {
                         LiveLine(secondary).font(.subheadline).foregroundStyle(.white.opacity(0.6))

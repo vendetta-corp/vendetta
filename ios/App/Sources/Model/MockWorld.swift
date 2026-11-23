@@ -434,6 +434,15 @@ extension MockSocket {
         messages.append(message(
             25, nil, "owner", 7.5, "What needs me this morning?",
             ["format": "markdown", "origin": ["kind": "dictation"]]))
+        // Root-chat alerts and timers no agent made name what did: a watcher's
+        // systemd unit, and a plugin.
+        messages.append(message(
+            26, nil, "agent", 6.8, "Tea",
+            ["timer": ["id": "timer-tea", "ends_ms": .number(base + 7.3 * 60_000), "state": "done"], "alert": "chime",
+             "origin": ["kind": "plugin", "name": "shortcuts"]]))
+        messages.append(message(
+            27, nil, "agent", 7.8, "P1P: bracket print finished, bed cooling.",
+            ["alert": "bell", "origin": ["kind": "process", "name": "bambu-watch-p1p"]]))
         messages.append(message(
             21, "t-lead", "agent", 2.5,
             "**Fix flaky tests** is on the retry race: [its findings](\(findingsLink)). **Deploy** waits for your approval to push the release.\n\n[Docs pass](\(docsLink)) started the refactor; [the first try](\(goneLink)) is gone.",

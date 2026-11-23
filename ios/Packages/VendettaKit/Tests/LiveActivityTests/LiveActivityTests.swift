@@ -44,6 +44,15 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertEqual(attributes, LiveAttributes(kind: .agent, key: "agent.conv-1.1800000000000"))
     }
 
+    func testSourceDecodesAndEncodesWhenSet() throws {
+        let content = try JSONDecoder().decode(
+            LiveContent.self, from: Data(#"{"title":"Bracket print","source":"bambu-watch-p1p"}"#.utf8))
+        XCTAssertEqual(content.source, "bambu-watch-p1p")
+        XCTAssertNil(content.link)
+        let bare = try JSONSerialization.jsonObject(with: JSONEncoder().encode(LiveContent(title: "x"))) as! [String: Any]
+        XCTAssertNil(bare["source"])
+    }
+
     func testLinksAndProgress() {
         XCTAssertEqual(LiveContent(title: "x", topic: "t-1").link?.absoluteString, "vendetta://topic/t-1")
         XCTAssertNil(LiveContent(title: "x").link)

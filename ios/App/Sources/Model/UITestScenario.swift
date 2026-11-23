@@ -515,6 +515,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 push(uiFrame())
                 push(lanesFrame())
                 ringLater()
+                alertLater()
                 MockSharing.shared.scheduleLaunchEvents(self)
             } else {
                 push(["type": "error", "code": "unauthorized", "message": "This device is not paired"])
@@ -1183,6 +1184,35 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             guard Self.timerEnds == ends, Self.timerState == "running" else { return }
             Self.timerState = "done"
             self.event(["type": "edit", "message": Self.restTimer()])
+        }
+    }
+
+    /// `MUX_LIVE_ALERT` (or a test): a live alert a moment after connecting,
+    /// for the banner over other screens: `agent`, the coach's in its chat;
+    /// `process`, a watcher's in the root chat, credited to its unit; `toast`,
+    /// a toast instead.
+    nonisolated(unsafe) static var liveAlert = ProcessInfo.processInfo.environment["MUX_LIVE_ALERT"]
+
+    private func alertLater() {
+        guard let kind = Self.liveAlert else { return }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64((Double(ProcessInfo.processInfo.environment["MUX_LIVE_ALERT_SECONDS"] ?? "") ?? 2) * 1e9))
+            if kind == "toast" {
+                self.push(["type": "toast", "text": "Copied the reply"])
+                return
+            }
+            var message: [String: JSON] = [
+                "id": .string(self.next()), "from": "agent", "ts": self.now(), "kind": "text", "format": "plain", "alert": "bell",
+            ]
+            if kind == "process" {
+                message["topic"] = .null
+                message["text"] = "P1P: bracket print finished, bed cooling."
+                message["origin"] = ["kind": "process", "name": "bambu-watch-p1p"]
+            } else {
+                message["topic"] = "t-coach"
+                message["text"] = "Rest is over: start set 5 of bench press."
+            }
+            self.event(["type": "message", "message": .object(message)])
         }
     }
 
