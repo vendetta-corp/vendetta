@@ -182,14 +182,19 @@ pub(crate) fn validate(settings: &Settings, plugins: &[String]) -> Result<()> {
 const MODELS_KEPT: Duration = Duration::from_secs(60);
 
 impl Harness {
-    /// The models offered when creating an agent: the configured ones, else
-    /// what the provider's own picker offers, asked at most once a minute.
-    /// A harness that cannot answer now offers none.
-    fn offered(&self, provider: &str) -> Vec<String> {
-        type Kept = BTreeMap<(String, Vec<String>), (Instant, Vec<String>)>;
+    /// The models offered when creating an agent: the configured ones, shown
+    /// by their ids, else what the provider's own picker offers, by name,
+    /// asked at most once a minute. A harness that cannot answer now offers none.
+    fn offered(&self, provider: &str) -> Vec<vendetta_harness::wire::OfferedModel> {
+        type Kept =
+            BTreeMap<(String, Vec<String>), (Instant, Vec<vendetta_harness::wire::OfferedModel>)>;
         static OFFERED: Mutex<Kept> = Mutex::new(BTreeMap::new());
         if let Some(models) = &self.models {
-            return models.clone();
+            return models
+                .iter()
+                .cloned()
+                .map(vendetta_harness::wire::OfferedModel::named_by_id)
+                .collect();
         }
         let key = (provider.to_owned(), self.environment.clone());
         if let Some((asked, models)) = OFFERED.lock().unwrap().get(&key)

@@ -457,13 +457,14 @@ test("starts an agent on a model and effort of its provider's, sending only what
   const screen = page.getByRole("dialog", { name: "New chat" });
   // The server's default provider, Claude, suggests its models.
   let dialog = await choices(page);
-  expect(await segments(dialog, "Model")).toEqual({ options: ["Default", "opus", "sonnet", "haiku", "Other…"], on: "Default" });
+  expect(await segments(dialog, "Model")).toEqual({ options: ["Default", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"], on: "Default" });
   expect(await segments(dialog, "Effort")).toEqual({ options: ["Default", "low", "medium", "high", "xhigh", "max"], on: "Default" });
+  if (process.env.COMPOSER_SHOTS) await page.screenshot({ path: `${process.env.COMPOSER_SHOTS}/new-chat-models.png` });
   // A provider keeps only what it has: an effort it takes, never another's model.
   await dialog.getByRole("radiogroup", { name: "Effort" }).getByRole("radio", { name: "high", exact: true }).click();
-  await dialog.getByRole("radio", { name: "opus" }).click();
+  await dialog.getByRole("radio", { name: "Opus 5.5" }).click();
   await closeChoices(page);
-  await expect(screen.getByRole("button", { name: /^Model and effort/ })).toHaveAccessibleName("Model and effort: opus, high");
+  await expect(screen.getByRole("button", { name: /^Model and effort/ })).toHaveAccessibleName("Model and effort: Opus 5.5, high");
   await pickProvider(page, "Codex");
   dialog = await choices(page);
   expect(await segments(dialog, "Model")).toEqual({ options: ["Default", "Other…"], on: "Default" });
@@ -525,7 +526,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   // Default is the config's team choice, named where it has one.
   dialog = await choices(page);
-  expect(await segments(dialog, "Team model")).toEqual({ options: ["Default (sonnet)", "opus", "sonnet", "haiku", "Other…"], on: "Default (sonnet)" });
+  expect(await segments(dialog, "Team model")).toEqual({ options: ["Default (sonnet)", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"], on: "Default (sonnet)" });
   expect(await segments(dialog, "Team effort")).toEqual({ options: ["Default (high)", "low", "medium", "high", "xhigh", "max"], on: "Default (high)" });
   await closeChoices(page);
   await pickProvider(page, "Codex");
@@ -535,7 +536,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await closeChoices(page);
   await pickProvider(page, "Claude");
   dialog = await choices(page);
-  await dialog.getByRole("radiogroup", { name: "Model", exact: true }).getByRole("radio", { name: "haiku" }).click();
+  await dialog.getByRole("radiogroup", { name: "Model", exact: true }).getByRole("radio", { name: "Haiku 5.5" }).click();
   await dialog.getByRole("radiogroup", { name: "Effort", exact: true }).getByRole("radio", { name: "low" }).click();
   // Its team runs on a typed model, checked as its own is, and the config's effort.
   await dialog.getByRole("radiogroup", { name: "Team model" }).getByRole("radio", { name: "Other…" }).click();
@@ -550,7 +551,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await screen.getByRole("textbox", { name: "Request" }).fill("Tidy the dotfiles");
   await screen.getByRole("button", { name: "Start in dot" }).click();
   await expect(page.getByRole("main", { name: "New claude manager" })).toBeVisible();
-  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "haiku", effort: "low", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
+  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "claude-haiku-5-5", effort: "low", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
   // Its chat shows what its team runs on.
   await row(page, "New claude manager").click();
   await page.getByRole("main", { name: "New claude manager" }).getByRole("button", { name: "More", exact: true }).click();

@@ -376,6 +376,7 @@ impl Router {
             question_pending: false,
             question_menus: Vec::new(),
             approval: None,
+            dialog: None,
             running: None,
             card: None,
             control: None,
@@ -390,6 +391,13 @@ impl Router {
             // The deleted topic's no-replay watermarks stay with the conversation.
             topic.retired_operations =
                 std::mem::take(&mut self.state.topics[index].retired_operations);
+            // An inactivity stop belonged to the deleted process and names the deleted
+            // topic's place: kept, it would no longer match a topic and the state would be
+            // refused on the next start.
+            let key = topic.conversation_key.clone();
+            self.state
+                .idle_stops
+                .retain(|stop| stop.conversation_key() != key);
             self.state.topics[index] = topic;
             index
         } else {
@@ -784,6 +792,9 @@ impl Router {
         } else {
             self.state.topics[index].approval.is_some()
         };
+        if due {
+            self.sync_dialog(index, agent)?;
+        }
         let state_changed = self.state.topics[index].state != Some(shown);
         let event_changed = self.state.topics[index]
             .observed_ms

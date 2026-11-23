@@ -1,9 +1,9 @@
-"""People for tests: added by the real `vendetta instance add` under the test's
+"""People for tests: added by the real `vendetta people add` under the test's
 own account, with only `systemctl` and `tailscale` stood in
 (tests/stand_in_instances.py).
 
 The stand-in `systemctl` runs each person's workers from the template units
-`instance add` writes in the admin's own (the test's) XDG_CONFIG_HOME, as the
+`people add` writes in the admin's own (the test's) XDG_CONFIG_HOME, as the
 test's processes: never the owner's user manager, units, or tailnet. The admin
 is the test's login name, as on a real computer.
 """
@@ -68,7 +68,7 @@ class People:
         return self.root(name) / 'config/vendetta/config.toml'
 
     def app_port(self, name):
-        """The port `instance add` gave their app endpoint."""
+        """The port `people add` gave their app endpoint."""
         import tomllib
         listen = tomllib.loads(self.config_of(name).read_text())['plugins']['app']['listen']
         return int(listen.rsplit(':', 1)[1])
@@ -87,22 +87,25 @@ class People:
         env.pop('VENDETTA_CONFIG', None)
         return env
 
-    def instance(self, *args, check=True, timeout=1200):
+    def people(self, *args, check=True, timeout=1200):
         result = subprocess.run(
-            [str(self.binary), '--config', str(self.config), 'instance', *args],
+            [str(self.binary), '--config', str(self.config), 'people', *args],
             env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
         if check and result.returncode != 0:
-            raise AssertionError(f'instance {args}:\n{result.stdout}\n{result.stderr}')
+            raise AssertionError(f'people {args}:\n{result.stdout}\n{result.stderr}')
         return result
 
-    def add(self, name, display_name=None, extra='', shares=()):
+    def add(self, name, display_name=None, extra='', without=()):
         """Adds `name` and waits for their worker; `extra` is appended to their
         config (plugins of their own), their workers restarted to take it.
-        `shares` are `instance add` flags, such as ('--services', 'own')."""
+        `without` are what of the three defaults they do not get, such as
+        ('voice',), taken from the store before their worker starts."""
         arguments = ['add', '--no-pair', '--tailnet-host', 'test.ts.net', '--port', str(free_port())]
         if display_name:
             arguments += ['--display-name', display_name]
-        self.instance(*arguments, *shares, '--', name)
+        self.people(*arguments, '--', name)
+        for what in without:
+            self.set_entry(f'person:{name}', what, False)
         if extra:
             path = self.config_of(name)
             path.write_text(path.read_text() + '\n' + extra)
@@ -131,7 +134,23 @@ class People:
         return path.read_text(errors='replace') if path.exists() else ''
 
     def remove(self, name):
-        self.instance('remove', '--confirm', name, '--', name)
+        self.people('remove', '--confirm', name, '--', name)
+
+    def store(self):
+        """The admin's sharing store, as written: `{entries: [{to, what}]}`."""
+        path = self.state / 'sharing.json'
+        return json.loads(path.read_text()) if path.exists() else {'entries': []}
+
+    def set_entry(self, to, what, on):
+        """Turns one entry on or off in the store's file, as a carry-over
+        would: for a test without the admin's worker up. A worker running
+        reads it within its 2 s check."""
+        store = self.store()
+        entry = {'to': to, 'what': what}
+        entries = [e for e in store['entries'] if e != entry] + ([entry] if on else [])
+        path = self.state / 'sharing.json'
+        path.write_text(json.dumps({'entries': entries}))
+        path.chmod(0o600)
 
     def stop(self):
         """Every person's workers the stand-in started."""

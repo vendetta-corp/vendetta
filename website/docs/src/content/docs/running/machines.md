@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-11-21
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -57,12 +57,12 @@ state directory, changed only through `vendetta machine project` and the apps:
 | `vendetta machine project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of work that would be lost: uncommitted changes and commits on no remote in a folder that goes, and the machine's uncommitted changes and unfetched branches. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
 | `vendetta machine project list` | The container projects as JSON. |
 
-The admin adds `--instance PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
+The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
 `update`: that person's Vendetta does it as them, and the steps show here.
 
 Each step checks before it acts (`config`, `image`, `clone`, `claude`, `create`,
 `restart`, `ready`), so running a command that failed again finishes it. `claude` makes
-the machine's [Claude proxy](#your-claude-login) folder, in an instance by asking the
+the machine's [Claude proxy](#your-claude-login) folder, in a person's by asking the
 admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podman, `add` enables
 `podman-restart.service` for you, so machines come back after a reboot.
 
@@ -78,7 +78,7 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 | `[machines] prefix` | `"vendetta-"` | Prefix of container and volume names. |
 | `[machines] claude_proxy` | `"socket"` | How Claude reaches the Claude proxy: `socket`, or `token` for a Claude version whose socket mode broke. |
 | `[machines] checkouts` | `"~/projects"` | Where new and cloned container projects are made. |
-| `[machines] instructions` | `""` | Instructions every agent in your container projects and people's follows, as Claude's managed `CLAUDE.md` (read-only at `/etc/claude-code`). A change reaches each machine's next session, people's after `vendetta instance update`. A machine made before this setting existed needs `recreate` once. A person's Master gets none. |
+| `[machines] instructions` | `""` | Instructions every agent in your container projects and people's follows, as Claude's managed `CLAUDE.md` (read-only at `/etc/claude-code`). A change reaches each machine's next session, people's after `vendetta people update`. A machine made before this setting existed needs `recreate` once. A person's Master gets none. |
 
 A name is typed as you like: capitals, spaces, and other characters fold into the
 machine's name, `a-z 0-9 _ . -`, lowercase, with one `-` for each run of anything else,
@@ -100,7 +100,7 @@ project already has it, which the refusal names.
 | `vendetta machine recreate NAME [--stop]` | Moves a stopped machine onto the current image, keeping its login, history, and clone. |
 | `vendetta machine remove NAME [--purge [--force]]` | Removes the container. `--purge` also deletes its volumes (login, transcripts, history) and the clone; branches not yet fetched need `--force`. |
 | `vendetta machine status [NAME] [--json]` | State, image (current only when it is what this install builds), memory, link, agents, and unfetched branches. |
-| `vendetta machine login NAME` | Runs `claude` inside, for `/login`: only for a person with their own Claude account. |
+| `vendetta machine login NAME` | Runs `claude` inside, for `/login`: only for a project that does not have your Claude ([sharing](/running/people/#sharing)). |
 | `vendetta machine fetch NAME` | Brings the machine's branches into your repo as `refs/remotes/machine/*`. |
 | `vendetta machine update NAME [REF]` | Sends your `REF` (default: your current branch) into the machine. |
 | `vendetta machine shell NAME` | A shell in the clone. |
@@ -176,8 +176,8 @@ Git LFS included.
 
 ## Skills and MCP servers
 
-A machine's Claude loads the plugin of what you pick for your container projects (or
-what the admin picks for the person whose machine it is), from `/run/vendetta-claude/shared`
+A machine's Claude loads the plugin of the skills and servers on its project's
+[Sharing list](/running/people/#sharing), from `/run/vendetta-claude/shared`
 ([plugins](/running/plugins/#skills-and-mcp-servers-you-share)): shared servers run on the
 host, never inside. A machine's own skill or server of the same name wins: the shared one
 is left out of that machine. A machine made before this gets it at `recreate`.
@@ -244,6 +244,10 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - A schedule in a machine project starts a new agent in the machine, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the machine no longer has it. An exact `--session-id` is the host's only.
+- `vendetta secret` works inside a machine: its worker hands the call to the host, which
+  asks you for approval there as for any agent (the card names the machine), and values
+  come back only into the command `exec` runs inside. No vault or provider runs in a
+  machine. See [secrets](/using/secrets/).
 - An agent's `vendetta alert` and `vendetta timer` stay inside its machine, and `[auto_delete]` deletes the host's
   conversations only.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's

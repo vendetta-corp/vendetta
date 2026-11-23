@@ -733,3 +733,67 @@ fn explicit_photo_export_is_read_only_even_during_provider_approval() {
     assert_eq!(harness.lock().sent_images[0].1, image_bytes());
     assert!(mutations(&harness).is_empty());
 }
+
+#[test]
+fn a_dialog_only_the_terminal_answers_is_told_once_with_its_choices_and_again_once_reopened() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    let dialog = |id: &str| {
+        json!({"id": id, "header": "Model switch",
+               "question": "Fable 5.2's safeguards flagged this message. Switch to Opus 5.5 and keep going whenever this happens?",
+               "options": [{"label": "Switch automatically", "description": "Continue on Opus 5.5 now, and switch without asking from now on"},
+                           {"label": "Stay on Fable 5.2", "description": "Stop here without switching, and ask me each time a message is flagged"}]})
+    };
+    let told = |harness: &Arc<Mutex<Harness>>| {
+        harness
+            .lock()
+            .sent
+            .iter()
+            .filter(|sent| {
+                sent["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("is asking in its terminal"))
+            })
+            .map(|sent| sent["text"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    {
+        let mut h = harness.lock();
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["updated_ms"] = json!(5);
+        h.dialog = Some(dialog(&"d".repeat(32)));
+    }
+    router.tick().unwrap();
+    let text = told(&harness);
+    assert_eq!(text.len(), 1, "{text:?}");
+    assert!(
+        text[0].contains("is asking in its terminal: Fable 5.2's safeguards flagged this message.")
+            && text[0].contains("• Switch automatically: Continue on Opus 5.5 now")
+            && text[0].contains("• Stay on Fable 5.2: Stop here without switching")
+            && text[0].contains("Answer it there"),
+        "{}",
+        text[0]
+    );
+    // Each look at the same dialog tells it once.
+    harness.lock().agents[0]["updated_ms"] = json!(6);
+    router.tick().unwrap();
+    assert_eq!(told(&harness).len(), 1);
+    // Answered there, then another: told again.
+    {
+        let mut h = harness.lock();
+        h.dialog = None;
+        h.agents[0]["state"] = json!("running");
+        h.agents[0]["updated_ms"] = json!(7);
+    }
+    router.tick().unwrap();
+    assert!(router.state.topics[0].dialog.is_none());
+    {
+        let mut h = harness.lock();
+        h.dialog = Some(dialog(&"e".repeat(32)));
+        h.agents[0]["state"] = json!("input");
+        h.agents[0]["updated_ms"] = json!(8);
+    }
+    router.tick().unwrap();
+    assert_eq!(told(&harness).len(), 2);
+    assert!(approval_calls(&harness).is_empty());
+}

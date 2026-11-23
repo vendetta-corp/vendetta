@@ -2,7 +2,7 @@
 title: "Secrets"
 description: "Agents and Vendetta's own plugins can use passwords and tokens from your password manager."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/secrets.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-23
 lead: false
 ---
 
@@ -161,6 +161,30 @@ prints. `save` puts a new token in your vault without the agent seeing it.
 Your own `vendetta secret exec`, in a terminal you see, needs no card in the vaults agents
 see and is audited as yours; in any other vault it shows you a card first. A script or
 timer with no terminal is refused.
+
+## Machines and people
+
+An agent in a container project runs `vendetta secret` as anywhere else. Its machine
+holds no vault: the call goes to the computer the project belongs to, which shows the
+card and hands the value back into the command alone.
+
+Share passwords from People, or with `vendetta share`:
+
+```sh
+vendetta share ana --vault "pass://Team"            # the whole vault
+vendetta share ana --item "pass://Home/Wi-Fi"       # one item
+vendetta share shop --item "pass://Deploy/npm"      # one of your container projects
+vendetta share ana --vault "pass://Team" --off
+```
+
+What you share with a person reaches every project they made; a project gets its own
+shares on top. Agents see what is shared without a card, and still ask before each read.
+
+- In your own projects, whoever started the agent, you approve.
+- In a person's own projects they approve, on their Vendetta; you never get their cards.
+- Saves go only into a vault shared whole, each after a card.
+- Your audit lists every read and save of what you share, with the person's name. Your
+  account name stays with you.
 
 ## Limits
 

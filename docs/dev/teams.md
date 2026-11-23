@@ -20,7 +20,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   when the owner asks. The chooser and apps offer a model and effort at creation. An
   agent may have several managers, kept oldest first: `assign_agents` adds one, never
   moves a member; each manager hears its events and may prompt, answer, mute, and
-  release it; every client shows it beneath each, marked with the others. Teams nest
+  release it; every client shows it beneath each, marked with the others. The chooser
+  folds a manager's team on Space, remembered in `chooser.json` (`folded_teams`), its
+  row counting what it hides and the most urgent need among them. Teams nest
   to any depth: a manager may be a member of others' teams, never in a cycle (no agent
   is its own manager at any depth), and the Master neither manages nor joins one. A
   manager a manager creates is a muted member of its team; a member's events reach its

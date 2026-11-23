@@ -216,14 +216,10 @@ extension AppModelTests {
         MockProviders.testing = true
         MockProviders.shared.reset()
         MockSharing.testing = sharing
-        MockSharedItems.shared.reset()
-        MockGiven.shared.reset()
         addTeardownBlock { @MainActor in
             MockProviders.testing = false
             MockSharing.testing = false
             MockProviders.shared.reset()
-            MockSharedItems.shared.reset()
-            MockGiven.shared.reset()
             MockSocket.uiSent = [:]
             MockSocket.uiOwner = nil
         }
@@ -241,8 +237,7 @@ extension AppModelTests {
         let model = try await providersModel()
         XCTAssertEqual(
             model.uiSlot("connections").map(\.id),
-            ["lantern/lantern", "quill/quill", "orbit/orbit", "beacon/beacon", "vendetta/relay", "vendetta/chorus", "tide/tide",
-             "vendetta/shared-tools"])
+            ["lantern/lantern", "quill/quill", "orbit/orbit", "beacon/beacon", "vendetta/relay", "vendetta/chorus", "tide/tide"])
         model.openUiPage("quill", "quill")
         _ = await wait { self.provider(model, "quill", "quill") != nil }
         let quill = try XCTUnwrap(provider(model, "quill", "quill"))
@@ -293,79 +288,5 @@ extension AppModelTests {
         MockSocket.uiOwner?.refreshUi()
         _ = await wait { model.uiSlot("new_project").count == 2 }
         XCTAssertEqual(model.uiSlot("new_project").map(\.name), ["lantern-source", "beacon-source"])
-    }
-
-    func testThePeoplePickerTogglesThroughAsksAndRowActions() async throws {
-        let model = try await providersModel(sharing: true)
-        let people = model.peoplePages
-        XCTAssertEqual(people.map(\.contribution.id), ["vendetta/given", "claude-proxy/shared-tools"])
-        XCTAssertEqual(people.map(\.contribution.inline), [true, false])
-        XCTAssertEqual(people.last?.prefix, "share")
-        let key = AppModel.uiKey("claude-proxy", "share-ana")
-        model.openUiPage("claude-proxy", "share-ana")
-        _ = await wait { model.uiPages[key]?.data != nil }
-        let page = try XCTUnwrap(model.uiPages[key]?.data)
-        XCTAssertEqual(page.first("header")?.node["trailing"], ["reload"])
-        let shelf = UiToggleRow(try XCTUnwrap(page.nodes["item:mcp:shelf-scanner"]))
-        XCTAssertFalse(shelf.value)
-        let ask = try XCTUnwrap(shelf.ask, "a server asks whether to reload")
-        XCTAssertEqual(ask.choices.map(\.label), ["Later", "Reload now"])
-        XCTAssertFalse(UiToggleRow(try XCTUnwrap(page.nodes["item:mcp:old-bridge"])).switchable, "unavailable: no switch")
-
-        // Reload now: the switch's ask's second choice.
-        let reloaded = await model.uiChoice(ask.choices[1], plugin: "claude-proxy", node: "item:mcp:shelf-scanner", page: "share-ana")
-        XCTAssertTrue(reloaded)
-        XCTAssertTrue(MockSharedItems.shared.picked["ana"]?.contains("mcp:shelf-scanner") == true)
-        XCTAssertEqual(MockSharedItems.shared.stale["ana"], 0, "reloaded with it")
-        _ = await wait { model.uiPages[key]?.data?.nodes["item:mcp:shelf-scanner"]?["value"] == true }
-
-        // Everyone: the row's first action, after its ask.
-        let meal = UiToggleRow(try XCTUnwrap(model.uiPages[key]?.data?.nodes["item:skill:meal-planner"]))
-        let everyone = try XCTUnwrap(meal.actions.first)
-        XCTAssertEqual(everyone.aria, "Share meal-planner with everyone")
-        let choice = try XCTUnwrap(everyone.ask?.choices.first)
-        let shared = await model.uiChoice(choice, plugin: "claude-proxy", node: "item:skill:meal-planner", page: "share-ana", item: everyone.item)
-        XCTAssertTrue(shared)
-        XCTAssertTrue(MockSharedItems.shared.everyone.contains("skill:meal-planner"))
-        _ = await wait { model.uiPages[key]?.data?.nodes["item:skill:meal-planner"]?["locked"] == true }
-
-        // A plain flip runs the row's own `on`.
-        let flipped = await model.uiAction("claude-proxy", node: "item:skill:trip-packer", page: "share-ana")
-        XCTAssertTrue(flipped)
-        XCTAssertTrue(MockSharedItems.shared.picked["ana"]?.contains("skill:trip-packer") == true)
-        model.closeUiPage("claude-proxy", "share-ana")
-    }
-
-    /// The worker's switches: `people-NAME` per person (empty for the
-    /// container projects), each capability a switch with its note, the
-    /// Master's asking before off; a flip starts a titled update job, during
-    /// which the switches are busy.
-    func testPeoplesSwitchesComeFromTheWorkersPageAndAFlipStartsATitledJob() async throws {
-        let model = try await providersModel(sharing: true)
-        let key = AppModel.uiKey("vendetta", "people-ana")
-        model.openUiPage("vendetta", "people-ana")
-        model.openUiPage("vendetta", "people-_machines")
-        _ = await wait { model.inlinePage("vendetta", "people-ana") != nil }
-        XCTAssertNil(model.inlinePage("vendetta", "people-_machines"), "an empty page draws nothing")
-        let page = try XCTUnwrap(model.uiPages[key]?.data)
-        XCTAssertEqual(page.keys(page.nodes[page.root] ?? .null), ["caption", "claude-login", "git-proxy", "services", "master", "own:0", "own:1"])
-        let master = UiToggleRow(try XCTUnwrap(page.nodes["master"]))
-        XCTAssertTrue(master.value)
-        XCTAssertNotNil(master.confirmOff)
-        XCTAssertFalse(master.busy)
-        XCTAssertEqual(UiToggleRow(try XCTUnwrap(page.nodes["git-proxy"])).status, "Pending update")
-        XCTAssertEqual(UiToggleRow(try XCTUnwrap(page.nodes["services"])).status, "Not set up on your side")
-        XCTAssertEqual(page.nodes["own:1"]?["text"], "Quill: Token expired")
-
-        let flipped = await model.uiAction("vendetta", node: "master", page: "people-ana")
-        XCTAssertTrue(flipped)
-        _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["busy"] == true }
-        _ = await wait { model.jobs.all.contains { $0.kind == .instanceUpdate && $0.target == "ana" } }
-        let job = try XCTUnwrap(model.jobs.all.first { $0.kind == .instanceUpdate && $0.target == "ana" })
-        XCTAssertEqual(model.jobs.title(job), "Turning Master off for Ana")
-        _ = await wait { model.uiPages[key]?.data?.nodes["master"]?["value"] == false }
-        XCTAssertFalse(model.uiPages[key]?.data?.nodes["master"]?["busy"] == true, "not busy once the job ended")
-        model.closeUiPage("vendetta", "people-ana")
-        model.closeUiPage("vendetta", "people-_machines")
     }
 }

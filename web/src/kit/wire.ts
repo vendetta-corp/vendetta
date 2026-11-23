@@ -701,7 +701,7 @@ export interface Shares {
 	received: ReceivedShare[];
 }
 
-/** A person on this computer: an instance, or the admin. */
+/** A person on this computer: one the admin added, or the admin. */
 export interface Person {
 	/** Their name on this computer; what shares name. */
 	name: string;
@@ -712,32 +712,36 @@ export interface Person {
 	state: PeerState;
 }
 
-export type JobKind = "instance_add" | "instance_update" | "instance_remove" | "project_create" | "project_remove" | "machine_recreate";
+export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "machine_recreate";
 
 export type JobState = "running" | "done" | "failed";
 
-/** A new instance's pairing code, to hand over. */
-export interface Pairing {
+/** `people` `connect`: how a person connects a device. */
+export interface Connect {
+	url: string;
 	code: string;
 	/** What the QR code holds. */
 	qr: string;
-	web_url: string;
 	expires_ms: number;
+	/** What Copy invite copies. */
+	invite: string;
+	/** The port address, only while their address needs fixing. */
+	fallback_url?: string;
 }
 
 /**
- * A slow step's job: an instance or a container project being made,
+ * A slow step's job: a person or a container project being added,
  * updated, or removed.
  */
 export interface Job {
 	id: string;
 	kind: JobKind;
 	/**
-	 * The person whose instance it acts in; none for the admin's own
-	 * machine, such as an instance being added.
+	 * The person whose Vendetta it acts in; none for the admin's own,
+	 * such as a person being added.
 	 */
-	instance?: string;
-	/** The instance or project it makes or removes. */
+	person?: string;
+	/** The person or project it makes or removes. */
 	target: string;
 	/**
 	 * The step it is on, or ended on; one of `steps`. None until the
@@ -760,73 +764,239 @@ export interface Job {
 	 */
 	title?: string;
 	/**
-	 * An added person's first pairing code, on their `instance_add` once
-	 * done and their Vendetta linked; `pair` makes a new one.
+	 * How an added person connects a device, on their `people_add` once
+	 * done and their Vendetta linked; `connect` makes a new code.
 	 */
-	pairing?: Pairing;
+	connect?: Connect;
 }
 
-export interface InstanceProject {
+export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
+
+/** Someone a project is shared with, and the share's id. */
+export interface SharedWith {
+	person: string;
+	display_name: string;
+	share: string;
+}
+
+/** One of this person's projects. */
+export interface MyProject {
 	name: string;
-	machine?: AgentMachine;
+	container: boolean;
+	/** A container project's machine. */
+	state?: ContainerState;
 	/**
-	 * Its machine runs on an image an earlier install built: true until it
-	 * is recreated, which an update does only for a stopped one.
+	 * A host project's folder, which "Move into a container" passes to
+	 * `projects` `create {from: {existing}}`.
 	 */
-	old_image?: boolean;
+	folder?: string;
+	shared_with: SharedWith[];
+}
+
+/** This device's person and their projects. */
+export interface OverviewMe {
+	name: string;
+	display_name: string;
+	admin: boolean;
+	/** "3 projects · 1 shared with Ana". */
+	line: string;
+	/** Container projects first; never the Master's. */
+	projects: MyProject[];
+}
+
+export type SharingKind = "claude" | "git" | "voice" | "skill" | "mcp" | "vault" | "item";
+
+/** Where a shared item comes from, widest first. */
+export type SharingSource = "everyone" | "person" | "project";
+
+export type SharingState = "ok" | "own" | "unavailable" | "gone";
+
+/** One resolved entry of a Sharing list. */
+export interface SharingItem {
+	/** As the store keeps it: `claude`, `skill:humanizer`, `vault:pass://ID`. */
+	what: string;
+	kind: SharingKind;
+	title: string;
+	detail?: string;
+	sources: SharingSource[];
+	/**
+	 * Set on the target this list belongs to: its switch turns it off.
+	 * One that is not is dimmed ("From Everyone").
+	 */
+	here: boolean;
+	state: SharingState;
+	/** Running machines that take it when next restarted. */
+	restart?: string[];
+}
+
+/** The Everyone row: what every person and container project gets. */
+export interface EveryoneSharing {
+	sharing: SharingItem[];
+	line: string;
+}
+
+export type PersonStatus = "online" | "offline" | "setting_up" | "removing";
+
+/** The add job of a person being set up. */
+export interface PersonSetup {
+	job: string;
+	step?: string;
+	state: JobState;
+	error?: string;
+}
+
+export type AddressState = "live" | "fix" | "offline";
+
+/** A person's one address. */
+export interface Address {
+	state: AddressState;
+	url: string;
+}
+
+/** One thing to do: open `url`, or copy `copy`. */
+export interface FixStep {
+	label: string;
+	detail?: string;
+	url?: string;
+	copy?: string;
+}
+
+/** What makes a person's address live, as a list (never numbered). */
+export interface AddressFix {
+	title: string;
+	steps: FixStep[];
+	note?: string;
+}
+
+/** A project of a person's, or one of this person's shared with them. */
+export interface PersonProject {
+	name: string;
+	/** Their name, or `me` for one of this person's shared with them. */
+	owner: string;
+	/** Theirs and shared with this person. */
+	shared_with_me?: boolean;
+	/** The share's id: received for theirs, given for this person's. */
+	share?: string;
+	state: ContainerState;
 }
 
 /**
- * Where the Tailscale plugin serves an instance: by port, and at its own
- * name once a tailnet admin approved it.
+ * A person on People. On a person's own devices only `name`,
+ * `display_name`, `status`, and `projects` are set; on the admin's, all.
  */
-export interface InstanceAddress {
-	/**
-	 * `answering` (at its name), `waiting` (for approval), `unavailable`
-	 * (its name cannot be served), or `off` (by port only).
-	 */
-	state: string;
-	/** `svc:vendetta-NAME`. */
-	service?: string;
-	/** The address in use. */
-	web_url?: string;
-	port_web_url?: string;
-	service_web_url?: string;
-	/**
-	 * A sentence to show as is: the address, or the one step the owner
-	 * takes for an approval.
-	 */
-	note: string;
-	/**
-	 * While it waits: the tailnet policy that approves every current name
-	 * at once, to show as code.
-	 */
-	policy?: string;
-}
-
-/** One person, as the admin's People screen lists it. */
-export interface Instance {
+export interface OverviewPerson {
 	name: string;
 	display_name: string;
-	port: number;
-	/** Their web client's address. */
-	web_url: string;
-	/** `ready`, `incomplete: STEP`, or `removing: STEP`. */
-	state: string;
-	worker_running: boolean;
-	endpoint_up: boolean;
-	/** Their installed Vendetta matches the admin's. */
-	current: boolean;
-	link: PeerState;
-	/** Their projects' names and machines; never their chats. */
-	projects: InstanceProject[];
-	/** Their tailnet address, while the Tailscale plugin serves it. */
-	address?: InstanceAddress;
+	status: PersonStatus;
+	setup?: PersonSetup;
+	/** Their Vendetta runs another build than the admin's: offer Update. */
+	outdated?: boolean;
+	/** "Their own Master". */
+	master?: boolean;
+	/** What to ask before turning their Master off. */
+	master_off_confirm?: string;
+	address?: Address;
+	/** While `address.state` is `fix`: the steps, drawn as a list. */
+	fix?: AddressFix;
+	/**
+	 * Their connected accounts in one line ("GitHub ana-k"); none when
+	 * none is connected.
+	 */
+	account?: string;
+	/** What People prints under the name. */
+	line?: string;
+	/** Theirs, then the admin's shared with them. Never their Master's. */
+	projects: PersonProject[];
+	/** Each of their projects' resolved list. */
+	project_sharing?: Record<string, SharingItem[]>;
+	/** Their resolved list: Everyone's and theirs. */
+	sharing?: SharingItem[];
 }
 
-/** The People `instances` answer: each person's instance. */
-export interface InstancesResult {
-	instances: Instance[];
+/** Which rows a Sharing list shows at all. */
+export interface SharingAvailable {
+	claude: boolean;
+	git: boolean;
+	voice: boolean;
+	skills: boolean;
+	passwords: boolean;
+}
+
+/** On a person's devices: what the admin gives them, never a switch. */
+export interface AdminSharing {
+	name: string;
+	display_name: string;
+	sharing: SharingItem[];
+	project_sharing?: Record<string, SharingItem[]>;
+}
+
+/**
+ * `people_overview` (People `overview` and the `people_overview` frame): one
+ * read for People, a person, and each project screen. On the admin's
+ * devices `everyone`, `projects`, `available`, and `jobs` are set; on a
+ * person's, `admin` (what the admin gives them, read-only) instead.
+ */
+export interface PeopleOverview {
+	me: OverviewMe;
+	everyone?: EveryoneSharing;
+	people: OverviewPerson[];
+	/** Each of the admin's container projects' resolved list. */
+	projects?: Record<string, SharingItem[]>;
+	available?: SharingAvailable;
+	jobs?: Job[];
+	admin?: AdminSharing;
+}
+
+/** One store entry: `to` gets `what`. */
+export interface SharingEntry {
+	to: string;
+	what: string;
+}
+
+export interface SharingReload {
+	name: string;
+	sessions: number;
+}
+
+/** `sharing` `set`'s answer. */
+export interface SharingSetResult {
+	entry: SharingEntry;
+	on: boolean;
+	/** People whose chats reload once idle, and how many. */
+	reloads?: SharingReload[];
+}
+
+export type SourcesPlugin = "running" | "unavailable";
+
+export type SourceState = "ok" | "refused" | "failed" | "own" | "locked";
+
+export interface SourceItem {
+	what: string;
+	title: string;
+	detail?: string;
+	state: SourceState;
+	reason?: string;
+	/** Resolved for the target asked about. */
+	on: boolean;
+	sources?: SharingSource[];
+}
+
+/** `sharing` `sources`: what a picker lists. */
+export interface SharingSources {
+	plugin: SourcesPlugin;
+	items: SourceItem[];
+}
+
+export interface SearchItem {
+	what: string;
+	title: string;
+	detail?: string;
+	on: boolean;
+}
+
+/** `sharing` `search`: single password items by title, never a value. */
+export interface SharingSearch {
+	items: SearchItem[];
 }
 
 /**
@@ -875,8 +1045,6 @@ export interface ProviderItem {
 	updated_ms?: number;
 	clone_url: string;
 }
-
-export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
 
 /** How a container project began. */
 export type ContainerOrigin = "existing" | "new" | "clone";
@@ -1156,7 +1324,7 @@ export interface Features {
 	 * with; absent while Web Push is off.
 	 */
 	web_push_key?: string;
-	/** This device's person is the admin: it manages instances (People). */
+	/** This device's person is the admin: it manages people (People). */
 	admin?: boolean;
 	/**
 	 * The project the Master runs in: the apps list it as no project, as the
@@ -1319,6 +1487,15 @@ export interface LaunchChoice {
 }
 
 /**
+ * A model a provider's picker offers: `id`, what a launch or a change takes,
+ * and `name`, how the provider shows it ("Opus 5.5"; Codex its id).
+ */
+export interface LaunchModel {
+	id: string;
+	name: string;
+}
+
+/**
  * What a new agent of one provider can run with: suggested models (any
  * other may be typed), and what the agents a manager creates run with
  * unless it names its own. Its efforts, and whether a running agent of it
@@ -1326,7 +1503,7 @@ export interface LaunchChoice {
  */
 export interface LaunchProvider {
 	provider: string;
-	models: string[];
+	models: LaunchModel[];
 	team: LaunchChoice;
 }
 
@@ -1522,5 +1699,5 @@ export interface ProjectColors {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only" | "starting";
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_master" | "sharing_unknown" | "sharing_busy";
 

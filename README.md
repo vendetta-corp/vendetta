@@ -157,11 +157,11 @@ nothing in it runs until you trust it.
 ### People and shared projects
 
 Someone you live or work with can have a Vendetta of their own on your computer, with
-their own chats and Master, and their agents in containers: `vendetta instance add NAME`.
+their own chats and Master, and their agents in containers: `vendetta people add NAME`.
 Share a project and you both prompt its agents, each from your own phone. Every message
-says who sent it. Stopping and deleting stay with you. For each person you choose what
-goes with it: your Claude login or their own, your MCP servers and skills one by one,
-and your git login or their own GitHub. Their app starts in Simple mode:
+says who sent it. Stopping and deleting stay with you. One Sharing list, on everyone, a
+person, or a project, says what goes with them: your Claude and git logins, voice, and
+your skills, MCP servers, and passwords one by one. Their app starts in Simple mode:
 their chats by project, and one switch in Settings for the rest.
 
 <p align="center">

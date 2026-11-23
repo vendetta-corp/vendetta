@@ -958,6 +958,9 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
         return;
     };
     let result = (|| -> Result<Value> {
+        if super::secrets::is_secret(&payload) {
+            return super::secrets::serve(&link.machine.name, &payload, &AtomicBool::new(false));
+        }
         let caller = host_caller(&link.machine, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
         let (inner, plugin, answer) = crate::plugins::ui::begin_command(&params, caller)?;

@@ -5,19 +5,19 @@ The admin (the test's login name) runs an owned worker whose speech plugin
 (`vendetta-speech`) has a stand-in `[plugins.speech.transcription] command`
 and narration through a loopback stand-in voice service on a synthetic key.
 Ana's relay plugin calls the `speech` service as her plugins do. Ana and bea are people added by the real
-`vendetta instance add` under the same account (tests/people.py): ana has
-neither and takes the admin's services (`--services proxy`, the default), bea
-keeps her own (`--services own`). Ana's worker starts first; her connected app
+`vendetta people add` under the same account (tests/people.py): ana has
+neither and gets the admin's Voice (a new person's default in the sharing
+store), bea is given none. Ana's worker starts first; her connected app
 device gets voice once the admin is up, and loses it when the admin stops
-giving it or she takes her own, each with no restart. The admin serves the
+giving it, each with no restart. The admin serves the
 methods its plugins declare for people (`people`), by the socket a person's link
-arrives on: bea, on hers, is refused, and a hello naming someone else on
+arrives on: bea, given none, is refused, and a hello naming someone else on
 another's socket gets nothing. Checks: ana's worker offers
 transcription and narration from the admin; a recording is transcribed by the admin's service; narration audio comes
 back piece by piece with the admin's key, which never reaches ana; ana's app
 device gets the voice features and hears a reading; one transcription at a
 time, a recording too large, a piece too long, and a third reading are refused;
-ana with her own voice takes none; and an admin without voice gives ana none,
+Voice turned off for ana refuses her at once; and an admin without voice gives ana none,
 nor her app. Nothing reaches a log but what the workers say of themselves:
 never the key, a recording, or its text. Never the owner's real providers.
 
@@ -182,10 +182,13 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
              '-x', '120', '-y', '40', '-c', str(scratch)], env=env)
         # Ana's worker starts first, with no admin to link to: no voice yet.
         ana_env = people.add('ana', 'Ana', extra=relay('ana'))
-        people.add('bea', 'Bea', shares=('--services', 'own'))
-        # What `instance add` wrote for ana: she takes everything from the admin.
-        shared = people.root('ana') / 'state/vendetta/shared.json'
-        assert json.loads(shared.read_text())['services'] == 'proxy', shared.read_text()
+        people.add('bea', 'Bea', without=('voice',))
+        # What `people add` wrote for ana: Claude, Git, and Voice from the admin.
+        entries = people.store()['entries']
+        for what in ('claude', 'git', 'voice'):
+            assert {'to': 'person:ana', 'what': what} in entries, entries
+        assert {'to': 'person:bea', 'what': 'voice'} not in entries, entries
+        assert not (people.root('ana') / 'state/vendetta/shared.json').exists()
         port = people.app_port('ana')
         ana = Owner(relays['ana'])
         control = owned_worker.Control(ana_env)
@@ -235,7 +238,7 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
                     'plugin': f'peer:{claim}', 'protocol': 1}}) + '\n').encode())
                 said = connection.makefile().readline()
                 assert said == '', f'{path.name} called as {claim} said {said!r}'
-        print('PASS voice by the link\'s socket: bea, who keeps her own, is refused, and a hello naming '
+        print('PASS voice by the link\'s socket: bea, given none, is refused, and a hello naming '
               'someone else on another\'s socket gets nothing')
 
         reading = speak(ana, 'narrate_start', timeout=30)['reading']
@@ -288,17 +291,18 @@ endpoint = "http://127.0.0.1:{speech.server_address[1]}/v1/text-to-speech"
         assert heard.startswith(b'ID3[Read this to Ana.') and parts[0]['mime'] == 'audio/mpeg', (parts, heard)
         print('PASS ana\'s app device hears a reading in the admin\'s voice')
 
-        # Ana with her own voice takes none from the admin.
-        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'services': 'own'}))
-        # Her own is a speech plugin she does not run.
-        refused = speak(ana, 'offer', error=True)
-        assert 'service_unknown' in refused, refused
+        # Voice off for ana in the store: the admin refuses her at once, no restart.
+        people.set_entry('person:ana', 'voice', False)
+        call, connection = raw(links / ADMIN / 'ana.sock', 'ana')
+        refused = call('admin_service_call', {'service': 'speech', 'method': 'offer'}).get('error') or ''
+        assert refused.startswith('service_refused'), refused
+        connection.close()
+        features_now(device, {'transcription': False, 'narration': False}, 'voice off on ana\'s device')
         refused = speak(ana, 'narrate_start', error=True)
         assert 'service_unknown' in refused, refused
-        features_now(device, {'transcription': False, 'narration': False}, 'voice off on ana\'s device')
-        shared.write_text(json.dumps({'claude': 'proxy', 'git': 'proxy', 'services': 'proxy'}))
+        people.set_entry('person:ana', 'voice', True)
         features_now(device, {'transcription': True, 'narration': True}, 'voice back on ana\'s device')
-        print('PASS with her own voice, ana takes none from the admin, and her device follows both ways')
+        print('PASS Voice off for ana refuses her at once, and her device follows both ways, with no restart')
 
         # An admin without voice gives ana none, nor her app.
         admin_worker.close()

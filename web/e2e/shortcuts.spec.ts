@@ -43,17 +43,16 @@ test.describe("on a computer", () => {
 
   test("the switcher finds a chat by a few of its letters and opens it from the keyboard", async ({ page }) => {
     await open(page, "#/topic/t5");
-    // The chat that spoke last comes first.
-    const latest = (await page.getByRole("main").getAttribute("aria-label"))!;
-    await fetch(`${MOCK}/say?topic=t5&text=${encodeURIComponent("Fresh news")}`);
-    await expect(page.getByRole("main").getByText("Fresh news")).toBeVisible();
+    // The chat that spoke last comes first of those not visited here; the one shown is second.
+    await fetch(`${MOCK}/say?topic=t3&text=${encodeURIComponent("Fresh news")}`);
     await page.keyboard.press("Control+k");
     const switcher = page.getByRole("dialog", { name: "Jump to a chat" });
     await expect(switcher).toBeVisible();
     const input = switcher.getByRole("combobox", { name: "Chat or project" });
     await expect(input).toBeFocused();
-    // Every chat is listed, the most recently active first, with its project, provider, and state.
-    await expect(switcher.getByRole("option").first().locator(".switcher__title")).toHaveText(latest);
+    // Every chat is listed, with its project, provider, and state.
+    await expect(switcher.getByRole("option").first().locator(".switcher__title")).toHaveText("Release notes");
+    await expect(switcher.getByRole("option").nth(1).locator(".switcher__title")).toHaveText("Product photos");
     await input.fill("chk cpy");
     const first = switcher.getByRole("option").first();
     await expect(first).toContainText("Checkout copy");
@@ -74,7 +73,7 @@ test.describe("on a computer", () => {
     // Escape closes it, and nothing opens.
     await page.keyboard.press("Control+k");
     await page.keyboard.type("zzzz");
-    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toContainText("No chat matches.");
+    await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toContainText("Nothing matches.");
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog", { name: "Jump to a chat" })).toHaveCount(0);
   });

@@ -205,6 +205,10 @@ enum HomePlaces {
             DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
             DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
         ]
+        // The admin's people, beside the chats.
+        if model.state.admin {
+            items.append(DockItem(id: "people", symbol: "person.2", label: "People", identifier: "dock-people"))
+        }
         // The plugins' entries, such as the dashboard's Overview, in the modes they name.
         for entry in model.uiSlot("nav") {
             items.append(
@@ -235,6 +239,7 @@ enum HomePlaces {
             model.show(.tasks)
         case "schedules": model.show(.schedules)
         case "settings": model.push(.settings)
+        case "people": model.push(.people)
         default: break
         }
     }
@@ -772,7 +777,7 @@ struct NewAgentSheet: View {
 
     /// Asks for a model the provider does not suggest, starting from one typed before.
     private func typeModel(_ current: String?, of choices: LaunchChoices, team: Bool) {
-        typedModel = current.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+        typedModel = current.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
         typingTeam = team
         typingModel = true
     }
@@ -1056,11 +1061,11 @@ struct ModelChoice: View {
 
     var body: some View {
         let unset = LaunchPick.defaultLabel(fallback)
-        LaunchChoice(title: title, value: model ?? unset, id: id) {
+        LaunchChoice(title: title, value: model.map(choices.name) ?? unset, id: id) {
             Picker(title, selection: $model) {
                 Text(unset).tag(String?.none)
-                ForEach(choices.models, id: \.self) { Text($0).tag(Optional($0)) }
-                if let typed = model, !choices.models.contains(typed) {
+                ForEach(choices.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                if let typed = model, !choices.suggests(typed) {
                     Text(typed).tag(Optional(typed))
                 }
             }
@@ -1171,7 +1176,7 @@ struct TeamChoicesSheet: View {
                     title: "Model", id: "team-model-\(name)", choices: choices, fallback: choices.team.model,
                     model: Binding { editor.shown(name).model } set: { change(name, LaunchPick(model: $0, effort: editor.shown(name).effort)) }
                 ) {
-                    typedModel = shown.model.flatMap { choices.models.contains($0) ? nil : $0 } ?? ""
+                    typedModel = shown.model.flatMap { choices.suggests($0) ? nil : $0 } ?? ""
                     typingFor = name
                     typingModel = true
                 }

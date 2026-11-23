@@ -10,6 +10,25 @@ export type LaunchOptions = Omit<Wire.LaunchOptions, "providers"> & { providers:
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && x !== "") : []);
 const optional = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
 
+/** A provider's suggested models, each by id and the name its picker shows (its id when it names none). */
+function parseModels(value: unknown): Wire.LaunchModel[] {
+  return (Array.isArray(value) ? value : []).flatMap((entry): Wire.LaunchModel[] => {
+    const m = (entry ?? {}) as Record<string, unknown>;
+    const id = optional(m.id);
+    return id ? [{ id, name: optional(m.name) ?? id }] : [];
+  });
+}
+
+/** Whether `provider` suggests model `id`. */
+export function suggests(provider: LaunchProvider | undefined, id: string): boolean {
+  return !!provider?.models.some((m) => m.id === id);
+}
+
+/** How `provider`'s picker names model `id`: its name when suggested, else the id as typed. */
+export function modelName(provider: LaunchProvider | undefined, id: string): string {
+  return provider?.models.find((m) => m.id === id)?.name ?? id;
+}
+
 /** A model and effort as the wire carries them, keeping only the parts named. */
 function parseChoice(value: unknown): Wire.LaunchChoice {
   const raw = (value ?? {}) as Record<string, unknown>;
@@ -24,7 +43,7 @@ export function parseLaunchOptions(value: unknown, harnesses: readonly Wire.Harn
   const providers = (Array.isArray(raw.providers) ? raw.providers : []).flatMap((entry): LaunchProvider[] => {
     const p = (entry ?? {}) as Record<string, unknown>;
     if (typeof p.provider !== "string" || !p.provider) return [];
-    return [{ provider: p.provider, models: strings(p.models), efforts: [], team: parseChoice(p.team) }];
+    return [{ provider: p.provider, models: parseModels(p.models), efforts: [], team: parseChoice(p.team) }];
   });
   return withHarnesses(
     {
@@ -80,7 +99,7 @@ export interface Choice {
 export function keepChoice(choice: Choice, from: LaunchProvider | undefined, to: LaunchProvider | undefined): Choice {
   if (from?.provider === to?.provider) return choice;
   return {
-    model: choice.model && to?.models.includes(choice.model) ? choice.model : "",
+    model: choice.model && suggests(to, choice.model) ? choice.model : "",
     effort: choice.effort && to?.efforts.includes(choice.effort) ? choice.effort : "",
   };
 }
@@ -161,8 +180,8 @@ export function parseChoiceChange(value: unknown): Wire.AgentChoiceChange | unde
 }
 
 /** What the owner is told once the agent took a change, or will once its turn ends. */
-export function choiceSummary(change: Wire.AgentChoiceChange): string {
-  const pair = [change.model, change.effort && `${change.effort} effort`].filter(Boolean).join(", ");
+export function choiceSummary(change: Wire.AgentChoiceChange, provider?: LaunchProvider): string {
+  const pair = [change.model && modelName(provider, change.model), change.effort && `${change.effort} effort`].filter(Boolean).join(", ");
   return change.queued ? `Switches to ${pair} when this turn ends` : `Now on ${pair}`;
 }
 
@@ -205,7 +224,7 @@ export function launchProjects(
   const projects = all.filter((p) => p.name !== masterProject);
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
-  const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.instance && j.target === name)?.state === "done";
+  const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.person && j.target === name)?.state === "done";
   const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== masterProject);
   // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.

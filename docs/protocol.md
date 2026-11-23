@@ -91,7 +91,8 @@ connections always scan afresh.
 | `prompts` | A prompt `send_message` accepted was read or dropped; reread `prompts`. |
 | `machines` | A [project machine](#project-machines) started, stopped, or its link or runtime changed; reread `list_machines`. `agents` and `history` follow. |
 | `project_files` | A [project file](#project-files) appeared, changed, or was trusted, or a declared agent's state changed; reread `project_files`. `agents` and `history` follow. |
-| `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people`. |
+| `people` | The [people](#people-and-shares) this worker knows, or whether their workers answer, changed; reread `people` and `people_overview`. |
+| `sharing` | The [sharing store](#sharing), or anything a resolved list shows (the Claude proxy's report, a vault list, a clash, a machine's state), changed; reread `people_overview`. |
 | `shares` | A share was given, changed, or ended, here or by another person; reread `shares`. `agents` and `history` follow. |
 | `jobs` | A [job](#jobs) moved a step; reread `jobs`. |
 | `proxy` | The [proxies](#claude-proxy)' targets changed; the plugin that proxies rereads `proxy_targets`, and the one that [proxies git](#git-proxy) `git_targets`. |
@@ -300,8 +301,8 @@ beneath every one of its `managers`, marking there the others it has.
 | `teams` | `{teams: [{manager, members: [key], choices}], managers: {key: [key]}}`, members in the order they joined, and each member's managers oldest first. A member with several managers is in each of their `members`; a sub-manager is one team's `manager` and others' member. |
 | `team {manager?}` | `{manager, members, choices}`: the manager and each direct member as `list_agents` or `list_history` lists it (`{conversation_key, state: "unknown", manager, managers, muted, kept}` when neither does), and its team's `choices`. A member with `manager: true` leads a team of its own; one whose `managers` name others is in their teams too. Without `manager`, the calling agent's team. |
 | `set_team_choice {manager?, provider?, model?, effort?}` | Sets what the manager's agents of `provider` (default: `[harnesses] default`) run with, replacing what it had; a part left out falls to `[harnesses.PROVIDER] team`. `{manager, choices}`. Without `manager`, the calling agent's team; an agent sets only its own. Refuses an effort or model the provider does not take. |
-| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models, team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models (`[harnesses.PROVIDER] models`, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). Its efforts, and whether a running agent of it takes another model and effort (`changes_model_live`, for `set_agent_choice`), are its [harness](#harnesses)'s. |
-| `set_agent_choice {id or conversation_key, model?, effort?}` | Moves a running agent to another model, effort, or both, checked as `create_agent`'s are, through its provider's own commands behind `send_message`'s guards: never into an open question or approval. Claude's Mod runs `/model` then `/effort`, queued behind a running turn; OMP takes `/switch` then `/effort` typed, only while idle. The saved launch a restore repeats takes them, unless the agent runs under a session profile or Vendetta did not launch it. `{id, changed: true, queued, model?, effort?, saved, save_error?}`, or `{id, changed: false, rejected: true, reason, message}` (`working` for OMP mid-turn), changing nothing. Owner and supervised plugins only; refused across a share. The agent's `agent_info` shows the new pair once the provider records it. |
+| `launch_options` | What `create_agent` takes: `{default_provider, ephemeral_after_ms, master_start, terminal, host, providers: [{provider, models: [{id, name}], team: {model?, effort?}}]}`, `ephemeral_after_ms` how long an ephemeral conversation stays idle before it goes, `master_start` whether `start_master` can start the Master (`[master.start]` is set), `terminal` whether agents can start in a terminal window of their own (`[launch] terminal`), `host` the kind of host a launch with no place to follow goes to (`[launch] host`), each launchable provider's suggested models, by the `id` a launch takes and the `name` its picker shows (`[harnesses.PROVIDER] models`, named by id, else what Claude's and Codex's own pickers offer, read on each call; any other may be named), and what agents a manager creates run with (`[harnesses.PROVIDER] team`). Its efforts, and whether a running agent of it takes another model and effort (`changes_model_live`, for `set_agent_choice`), are its [harness](#harnesses)'s. |
+| `set_agent_choice {id or conversation_key, model?, effort?}` | Moves a running agent to another model, effort, or both, checked as `create_agent`'s are, through its provider's own commands behind `send_message`'s guards: never into an open question or approval. Claude's Mod runs `/model` then `/effort`, queued behind a running turn, and answers Claude's own check of the switch for the owner, so Claude does not ask again in its terminal; OMP takes `/switch` then `/effort` typed, only while idle. The saved launch a restore repeats takes them, unless the agent runs under a session profile or Vendetta did not launch it. `{id, changed: true, queued, model?, effort?, saved, save_error?}`, or `{id, changed: false, rejected: true, reason, message}` (`working` for OMP mid-turn; `terminal_prompt` when a dialog the command opened waits for an answer in Claude's terminal, and the change applies once it is answered there), changing nothing otherwise. While such a dialog is open, `send_message` is refused with the same `reason`. Owner and supervised plugins only; refused across a share. The agent's `agent_info` shows the new pair once the provider records it. |
 | `create_agent {…, model?, effort?}` | Starts the agent on that model and effort, refused before anything starts when the provider takes no such effort or a session profile names the model too. A restore starts it on them again. An agent a manager creates takes, for each it leaves out, its manager's team `choices` for the provider, else `[harnesses.PROVIDER] team`'s. |
 | `create_agent {…, images?}` | Up to ten photos (`[{mime_type, data}]`, as `send_image` takes them), checked before anything starts, sent with `prompt` as the first message once the agent takes input: through `send_image`'s guards for a provider with native images, else as private local files the prompt names, as messaging does. Not for a manager or `placement: "terminal"`. `files: true` says the prompt names files on this computer: a project machine's agent cannot read them, so it is refused there, as a chat's send of a document is, before the machine starts. |
 | `create_agent {…, ephemeral?}` | `ephemeral: true` makes the new conversation [ephemeral](#auto-delete) from its start, under its process key until the provider names it; the receipt adds `ephemeral`. Any caller may ask; refused for the Master's project and `placement: "terminal"`. |
@@ -543,6 +544,7 @@ Supervised plugins only:
 | Method | Notes |
 |---|---|
 | `report_health {state}` | `starting`, `running`, or `unavailable`; shown by `vendetta notify status`. |
+| `read_agent_dialog {id}` | `{id, dialog}`: a dialog a Claude Code session waits on in its terminal that Vendetta cannot answer (Claude's own confirmations, such as its model switch after a flagged message or its usage-credit consent, and MCP servers' requests), as `{id, header?, question?, options: [{label, description?}]}`, or `null`. While one is open the session reads `input` and refuses input with `terminal_prompt`; the chats show it as a notice. |
 | `answer_agent_approval {id, approval_id, allow}` | The owner's answer, from the chooser or an app device, to the dialog `read_agent_approval` named: the call ends, refused, or approved and unrun, for the agent to make again within two minutes, when it runs once. `{id, answered: true, allow}` once the call ended; `rejected: true` when that dialog is no longer open. Never for an agent, the Master, or a schedule. |
 | `trigger_schedule {id, source, name, run, data?}` | A supervised plugin's run of one schedule, as `run_schedule` does, but only while it is enabled: `{outcomes: [{id, status}]}`, `status` `disabled` when paused. `source` is the kind of trigger, such as `webhook` (a lowercase word of up to 32 letters, digits, or `-`, other than `at`, `minute`, and `manual`); `name` says which one and `run` the plugin's ID for the run (1–128 letters, digits, `-`, `_`, `.`). They make its history occurrence `SOURCE:NAME:RUN`. `data`, up to 64 KiB, follows the prompt for this run only as "The SOURCE NAME sent this", fenced as untrusted data and cut to keep the prompt within 64 KiB; it is never stored. Personal hub schedules refuse. |
 | `report_dictation {state}` | What the running dictation shows, the frontend protocol's `event` (`listening`, `transcribing`, `sending` with the `agent` it goes to, `completed`, `error` with `kept`, the name of a recording kept to send again, `canceled`), or `null` for none. The worker keeps the latest, ending included, until the plugin reports another or disconnects. |
@@ -733,7 +735,7 @@ agent's alerts from the merged list, as for its own, so mutes, holds, and the re
 ## People and shares
 
 Each person on the computer has a full Vendetta, all under the admin's account: the
-**admin**'s own, and each [person](instances.md)'s, whose agents run only in their
+**admin**'s own, and each [person](people.md)'s, whose agents run only in their
 container projects. A person shares a
 [container project](machines.md), every conversation of it now and later, with another
 person, who then has it in full: they read, prompt, answer, interrupt, resume, and start
@@ -755,7 +757,9 @@ everyone else from the admin's link.
 Every worker links to everyone in its directory. A link speaks the frames above but answers
 only these, with the caller's shares applied:
 
-- `hello` as above, then `peer_hello` `{name, display_name, admin, version}`;
+- `hello` as above, then `peer_hello` `{name, display_name, admin, version, build}`,
+  `build` a hash of the running executable (a person whose `build` differs from the
+  admin's is `outdated`);
   `subscribe` to `agents`, `history`, `teams`, `transcripts`, `prompts`, `shares`, and `people`;
 - `list_agents`, `list_history`, `overview`, and `prompts`, filtered to what is shared
   with the caller, each entry with `share` `{id}` and nothing of who else sees it;
@@ -770,10 +774,15 @@ only these, with the caller's shares applied:
   ([Notes between people](#notes-between-people)), the note written as the caller;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
-  `jobs {}`, and the [container project](#container-projects) methods; to the
-  admin only, from a person: `proxy_target {machine}`, which makes that machine a
-  [Claude proxy](#claude-proxy) and [git proxy](#git-proxy) target of theirs before its
-  container exists, `{claude, git}` (each folder); and
+  `jobs {}`, `reload_sessions {}`, `shared_status {names}`, and the
+  [container project](#container-projects) methods; to the admin only, from a person:
+  `proxy_target {machine}`, which makes that machine a [Claude proxy](#claude-proxy) and
+  [git proxy](#git-proxy) target of theirs before its container exists, `{claude, git,
+  git_served, claude_login}` (each folder, whether the admin's git proxy serves, and
+  whether the [resolver](#sharing) gives this machine the admin's Claude login, which its
+  container's environment takes when made); `sharing_for {}`, `{sharing: [item],
+  project_sharing: {PROJECT: [item]}}`, what the admin gives them, each item as
+  `people_overview`'s with `here` false; and
   [services for people](#services-for-people) (`admin_services`, `admin_service_call`) to
   people who take them. The
   instance runs them as itself; they take names, URLs, and choices, never commands.
@@ -800,10 +809,10 @@ socket names.
 
 ### Services for people
 
-A person who takes the admin's services (`instance --services proxy`, the default; their
-worker reads `shared.json` in its state folder) uses the admin's copy of any service method
-whose declaration has [`people`](#services), through the admin's worker, whose credentials
-never leave it. The admin answers only people its registry gives them, named by the socket
+A person the [sharing store](#sharing) gives `voice` uses the admin's copy of any service
+method whose declaration has [`people`](#services), through the admin's worker, whose
+credentials never leave it. Their worker always asks; the admin answers only people the
+resolver gives `voice` now (else `service_refused`, which their side treats as none), named by the socket
 their link came on, within the method's `people` bounds, and calls its plugin on their
 behalf (`caller.on_behalf` is the person's name); the plugin scopes what it keeps, such as
 open readings, by that caller and hands a person nothing private, such as a command.
@@ -923,66 +932,91 @@ Refusals start with a reason code and `: `, as machines' do: `share_none`, `shar
 
 A share ends when its project stops being a container project or its person is removed.
 
-### Instances
+### People
 
-Admin only (`admin_only` elsewhere), owner callers. They run `vendetta instance`'s steps
-in the worker, without a terminal; none needs root. A paired app device of the admin can
-therefore add and remove people and their containers.
+Admin only (`admin_only` elsewhere). Callers: owner callers, all of them; the admin's host
+agents, the reads (`people_overview`, `sharing_sources`, `sharing_search`), the `people_*`
+methods, and `sharing_set` for `skill:` only. `sharing_set` for `claude`, `git`, `voice`,
+`mcp:`, `vault:`, and `item:` is the owner's (`owner_only` for an agent): each acts with
+the owner's credentials. A machine's agents get `machine_unsupported`. On a person's worker,
+`people_overview` answers their own view. The design and every field's rules are
+[People and sharing](dev/plans/sharing.md); `vendetta people` and `vendetta share` call
+these. None needs root.
 
 | Method | Notes |
 |---|---|
-| `instances {}` | `{instances: [{name, display_name, port, web_url, state, worker_running, endpoint_up, current, link, projects: [{name, machine?, old_image?}], address?, providers}]}`: the registry, with each person's project names and machine states over the link (`old_image` when a machine runs on an image an earlier install built); never their chats. `address` is their [tailnet](#tailscale) address while the plugin runs: `{state, service, web_url, port_web_url, service_web_url, note}`. |
-| `instance_add {name, display_name?, port?}` | A job (`instance_add`): `instance add`'s steps but `pair`; `exists` when it is one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, web_url, pairing}`, `pairing` their first code as `pair` gives it, or `null` when their Vendetta did not link in time. |
-| `instance_pair {name}` | `{code, qr, web_url, expires_ms}`, made by that instance over the link. |
-| `instance_update {name?}` | A job. |
-| `instance_remove_plan {name}` | `{plan, lines}`: what goes, as `instance remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
-| `instance_remove {plan}` | A job, only while the plan is unchanged. |
-| `instance_rename {name, display_name}` | |
-| `capabilities {}` | `{claude, git, services}`: what the admin has to give people now, from the [Claude proxy](#claude-proxy)'s report, the [git proxy](#git-proxy)'s (a host it serves), and whether any service method declares [`people`](#services) other than one with `fill`, which only says what is offered. Any caller. |
+| `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle. `{entry: {to, what}, on, reloads: [{name, sessions}]}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_master` (a person's Master's project), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
+| `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
+| `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
+| `people_connect {name}` | `{url, code, qr, expires_ms, invite, fallback_url?}`: their one address, a pairing code made by their Vendetta over the link, the QR's text, the invite Copy invite copies, and the port address only while their address needs fixing. |
+| `people_rename {name, display_name}` | `{name, display_name}`. |
+| `people_master {name, on}` | A job (`people_update`): their own Master on or off. |
+| `people_update {name?}` | A job: their configuration and workers on the admin's install. |
+| `people_remove_plan {name}` | `{plan, lines}`: what goes, as `people remove` lists it, first that their home goes with their conversations, chats, devices, and container projects. |
+| `people_remove {plan}` | A job, only while the plan is unchanged; their sharing entries go with them. |
+
+### Sharing
+
+What the admin gives people and projects is one store, `sharing.json` in the admin's state
+(0600, its own lock): entries `{to, what}`, each a grant, none taking away. `to`:
+`everyone` (every person, later ones too, and every container project, the admin's
+included), `person:NAME` (every container project of theirs, their Master's included, and
+their worker), or a project, `project:NAME` (the admin's) or `project:PERSON/NAME`. `what`:
+`claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT_ID`, or
+`item:SCHEME://VAULT_ID/ITEM_ID`. A new person gets `claude`, `git`, and `voice`.
+
+The resolver gives a container Everyone's entries, then its owner person's, then its own;
+a person, Everyone's and theirs. The [Claude proxy](#claude-proxy)'s and
+[git proxy](#git-proxy)'s targets, [services for people](#services-for-people) (`voice`),
+[shared skills and servers](#shared-skills-and-mcp-servers), and [secrets](#machines-and-people)
+read it, each per target; nothing else decides what a person or project gets. An agent in a
+project shared with someone gets that project's list, whoever started it. Rules and
+shapes: [People and sharing](dev/plans/sharing.md).
 
 ### Container projects
 
-The person's own, or with `instance` (admin only) another person's, carried out by that
+The person's own, or with `person` (admin only) another person's, carried out by that
 person's worker over the link. Owner callers and host agents, except removal (owner
 callers).
 
 | Method | Notes |
 |---|---|
-| `container_projects {instance?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?}]}`, `state` as `list_machines`, or `absent`. |
-| `container_project_finish {instance?, name}` | Finishes a recorded project that has no machine, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its machine methods are refused: "NAME was never finished: finish creating it, or remove it". |
-| `container_project_create {instance?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin in an instance; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
-| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {instance?, name, ref?}` | As `vendetta machine`: `{name, said}`. |
-| `machine_recreate {instance?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
-| `container_project_remove_plan {instance?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
+| `container_projects {person?}` | `{projects: [{name, state, repo, origin, image_current, memory, agents, unfetched, shares: [{id, person}], error?}]}`, `state` as `list_machines`, or `absent`. |
+| `container_project_finish {person?, name}` | Finishes a recorded project that has no machine, from its own record, as a `project_create` job: a create that failed, or that the worker's end cut off (which the worker finishes itself as it starts). Until then its machine methods are refused: "NAME was never finished: finish creating it, or remove it". |
+| `container_project_create {person?, from, make_git?}` | `from`: `{existing: folder}`, a git repository of theirs (`not_git` otherwise, unless `make_git: true`, the person's confirmation, which runs `git init` and one commit of what is there); `{new: name}`, an empty repository with one commit in `[machines] checkouts`/NAME, NAME being the typed name folded as `vendetta_protocol::machine_name` folds it ([machines](machines.md)); or `{clone: url, name?}`, cloned there with the person's git. A job: `config`, `image`, `clone`, `claude` (the machine's [Claude proxy](#claude-proxy) target, asked of the admin for a person; `claude_unavailable` when it cannot be had), `create`, `restart`, `ready`. |
+| `machine_start`, `machine_stop`, `machine_fetch`, `machine_update {person?, name, ref?}` | As `vendetta machine`: `{name, said}`. |
+| `machine_recreate {person?, name, stop?}` | A job (`machine_recreate`); `stop` stops a running machine first. |
+| `container_project_remove_plan {person?, name, delete_folder?}` | `{plan, lines, warnings, folder, folder_optional, delete_folder}`: the container, its volumes and clone, its conversations, and the shares that end; and its `folder`, which goes when Vendetta made it (`new` or `clone`), and for one the person brought (`folder_optional`) only with `delete_folder`. `warnings`, also among `lines`, say plainly what would be lost: a deleted folder's uncommitted changes and commits on no remote, and the machine's (its uncommitted changes, read inside it while it runs, and branches not fetched). |
 | `container_project_remove {plan}` | A job, only while the plan is unchanged, its warnings included: confirming the plan is the consent. |
 
 ### Jobs
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, instance, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `instance_add`, `instance_update`, `instance_remove`, `project_create`, `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Claude on for Ana"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
 
 ### Claude login
 
-Instances and machines use the admin's Claude login through the [Claude proxy](#claude-proxy),
-which `claude_login` reports.
+People's machines the [resolver](#sharing) gives Claude, and the admin's machines, use the
+admin's Claude login through the [Claude proxy](#claude-proxy), which `claude_login` reports.
 
 ### Testing people
 
-Tests add people with the real `vendetta instance add` under their own account, with
+Tests add people with the real `vendetta people add` under their own account, with
 `systemctl` and `tailscale` stood in (`VENDETTA_INSTANCE_BIN`, tests/people.py).
 
 ## Providers
 
 What plugins declare to the worker about what a person connects: a git host they serve,
 and the settings people's copies of them take. What the apps show of a provider is the
-plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui-providers.md); on a
-person's worker, the worker publishes what the admin gives them (`claude-login`,
-`git-proxy`, `services`, `shared-tools`) the same way, as plugin `vendetta`.
+plugin's own UI, the `connections` and `new_project` [slots](dev/plugin-ui-providers.md); what the admin
+gives a person is [`people_overview`](#people)'s, never a provider.
 
 | Method | Caller | Result |
 |---|---|---|
-| `set_providers {providers: [{id, offers?, inherit?}]}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins); they end with its connection. `offers` are `git_host {hosts}` alone (1 to 8 host names; any other kind is refused). `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `instance add` and `update`. Public values only. |
+| `set_providers {providers: [{id, offers?, inherit?}]}` | supervised plugins | Replaces this plugin's providers (at most 8, ids unique across plugins); they end with its connection. `offers` are `git_host {hosts}` alone (1 to 8 host names; any other kind is refused). `inherit`: settings each person's copy of this plugin takes from this one (at most 8; a lowercase name, never `enabled` or `command`, to text of up to 256 characters, a number, or a boolean), written into their `[plugins.NAME]` by `people add` and `update`. Public values only. |
 | `provider_inherits {}` | any | `{plugins: {NAME: {KEY: VALUE}}}`: what running plugins declare in `inherit`. |
 | `provider_targets {provider}` | the owning plugin, for a provider with a `git_host` offer | `{targets: [{id, dir, inside, uid}]}`: this person's host (none for a person's worker) (`<state>/providers/ID`) and each machine (`<state>/machines/NAME/providers/ID`, seen inside as `/run/vendetta-providers/ID`). It serves `git.sock` and a `gitconfig` in each, as the [git proxy](plugins.md#claude-proxy) does. |
 
@@ -1349,16 +1383,46 @@ Event `secrets {changed}` (topic `secrets`): what to read again, of `requests`, 
 
 ### Machines and people
 
-A machine's agent calls its machine's worker, which passes `secret_*` calls to the host
-as [`host_call`](#project-machines)s; the host decides for the machine's key, its project
-the container project, and answers values over the link into the machine, where `exec`
-puts them in the command's environment. The vault and its provider never run in a machine.
+Inside a machine, the worker hands each `secret_*` call of its agents' to the host as a
+[`host_call`](#project-machines) `{secret: METHOD, args, caller: {conversation_key}}`,
+and waits the call's `wait_ms` (90 s by default, at most 10 minutes) plus 40 s. Only
+agents' methods cross (`secret_status`, `secret_search`, `secret_request`,
+`secret_reveal`, `secret_save`, `secret_grants`, `secret_revoke`); the owner's methods and
+`secret_config` are `secrets_denied` there, as is a caller that is no agent. The host
+decides for the machine-wrapped key: its project is the container project, its grants are
+kept under that key, and its card names the machine (`requester.machine`). The answer,
+values and all, goes back over the link into the machine, where `exec` hands them to the
+command. The vault and its provider never run in a machine.
 
 A person's worker serves secrets from their own provider plugin, as the owner's does. For
 a scheme none of theirs serves, it uses what the admin shares with them over their link
 (`admin_secret_status`, `admin_secret_search`, `admin_secret_reveal`, `admin_secret_save`):
-only the vaults the admin shares with them (`vendetta instance add/update --secret-vaults`), decided on the person's side by the person,
-and audited on both with the person's name (`requester.person`).
+only the vaults and items the [sharing store](#sharing) resolves for the calling agent's
+project (`project:PERSON/NAME`: Everyone's, the person's, and the project's), decided on
+the person's side by the person, and audited on both with the person's name
+(`requester.person`) and project. Saves go only into a shared vault, each after a card.
+An agent in one of the admin's machines, whoever started it, is decided by the admin,
+seeing the admin's `agent_vaults` and what the store resolves for `project:NAME`.
+
+The admin's worker answers these link methods only for a person it added, as the link's
+socket names them, at most 4 of theirs and 16 of everyone's at once. `project` is the
+person's container project the calling agent runs in, their word: the admin answers for
+`project:PERSON/NAME`, else for `person:PERSON` (and Everyone's in both). A `vault:` entry
+gives the whole vault, an `item:` entry that item alone.
+
+| Method | Result |
+|---|---|
+| `admin_secret_status {project?}` | `{providers: [{scheme, status}]}`, each scheme they get a vault or item of: the provider's status with only those vaults, `writable` only for a vault entry the admin's session writes, and no `account`. |
+| `admin_secret_search {scheme, query, vaults?, limit, project?}` | The provider's `search`, in what they get alone. |
+| `admin_secret_describe {scheme, reference, project?}` | The provider's `describe`, the reference matched among what they get first; anything else is `secrets_not_found`. |
+| `admin_secret_reveal {scheme, vault, item, field, reason, context?, project?}` | The provider's `reveal`, of what they get. |
+| `admin_secret_save {scheme, vault, title, fields, ..., reason, context?, project?}` | The provider's `save`, only in a vault entry; an item's vault is `secrets_read_only`. |
+
+`context` is `{actor?, granted?, program?}`: who asked on their side and how it was let
+through, their word, for the admin's audit. The admin's worker adds each reveal and save
+to its audit with `person`, their agent's key wrapped as theirs
+([`peer_key`](#keys-and-entries)), and passes the provider `Shared with NAME: REASON`.
+`secret_status` on the person's worker lists the admin's provider as plugin `admin`.
 
 ## Claude proxy
 
@@ -1369,7 +1433,7 @@ These carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), and whether it gets the Claude login (`claude`; without it, only what is shared): the admin's machines, and each person's machines (as the admin's link lists them or `proxy_target` asked) when they take the admin's Claude login or have something shared, in `people/NAME/targets/machines/M`. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
+| `proxy_targets {}` | the plugin that proxies | `{targets: [{id, kind: "machine", instance, machine, dir, inside, claude, shared, bridge}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-claude` in a machine), whether it gets the Claude login (`claude`), and its skills and servers (`shared` `{skills, mcp}`), both from the [resolver](#sharing) for that target: the admin's machines (`claude` always), and each person's machines (as the admin's link lists them or `proxy_target` asked), in `people/NAME/targets/machines/M`, every one of them whether or not anything is shared now, so a change is served at once. A target's folder is mounted into that machine alone, so the socket names the target. Empty on a person's worker. |
 | `proxy_sync {}` | any | Publishes `proxy`, so the proxies reread their targets now; `vendetta machine` calls it before a machine starts. `{}`. |
 | `proxy_target {machine}` | any, on a person's worker (`vendetta machine` asks it) | Asks the admin over the link to make the machine's targets, the Claude proxy's and the git proxy's; `{claude, git, git_served}`, each folder, and whether the admin's git proxy serves (without it, no git folder comes). `proxy_unavailable` without a link to the admin. |
 | `proxy_report {source, targets}` | the plugin that proxies | Its status, whole; kept until the next report or until its connection ends. The plugin's Settings page, Claude Login, shows it to the apps. |
@@ -1395,7 +1459,7 @@ carry names, states, and counts, never a token.
 
 | Method | Callers | Result |
 |---|---|---|
-| `git_targets {}` | the plugin that proxies git | `{targets: [{id, kind: "machine", instance, machine, dir, inside}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-git` in a machine): the admin's machines (`machines/NAME/git`), and each person's machines (as the admin's link lists them or `proxy_target` asked) when they take the admin's git login, in `people/NAME/targets/git/M`. A target's folder is mounted into that machine alone. Empty on a person's worker. |
+| `git_targets {}` | the plugin that proxies git | `{targets: [{id, kind: "machine", instance, machine, dir, inside}]}`: each target's socket folder, the same folder as its processes see it (`inside`: `/run/vendetta-git` in a machine): the admin's machines (`machines/NAME/git`), and each person's machines (as the admin's link lists them or `proxy_target` asked) that the [resolver](#sharing) gives `git`, in `people/NAME/targets/git/M`; a machine's folder is made whatever is shared, and served only while it is. A target's folder is mounted into that machine alone. Empty on a person's worker. |
 | `git_report {source, targets}` | the plugin that proxies git | Its status, whole; kept until the next report or until its connection ends. |
 | `git_login {}` | any | The latest report with `plugin: "running"`, or `{source: null, targets: [], plugin: "unavailable"}`. |
 
@@ -1406,26 +1470,23 @@ error}`, `state` as the Claude proxy's. The plugin rereads its targets on `proxy
 
 ## Shared skills and MCP servers
 
-The admin shares their own Claude Code skills and MCP servers one by one: nothing is
-shared until the admin picks it for a person, for everyone (current and future people),
-or for the admin's own container projects (`_machines`). The `claude-proxy` plugin
-reads them as the admin and keeps, in each [target](#claude-proxy)'s folder, a Claude
-plugin the target's Claude loads (`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the
-picked skills copied and one `vendetta mcp-bridge SOCKET` entry per picked server, whose
-socket (`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A
-server's command, arguments, environment, URL, and headers never leave the plugin, nor does
-the admin's sign-in to an HTTP server (Claude's `mcpOAuth`), which the plugin sends, renews,
-and saves back for the admin's Claude.
+The admin shares their own Claude Code skills and MCP servers one by one, as `skill:NAME`
+and `mcp:NAME` entries in the [sharing store](#sharing): nothing is shared until picked
+for everyone (every person and every container project, the admin's included), a person,
+or a project. The `claude-proxy` plugin reads them as the admin and keeps, in each
+[target](#claude-proxy)'s folder, a Claude plugin the target's Claude loads
+(`CLAUDE_CODE_PLUGIN_DIRS`): `shared/plugin` with the target's resolved skills copied and
+one `vendetta mcp-bridge SOCKET` entry per resolved server, whose socket
+(`shared/mcp/*.sock`, in the target's folder) runs the server as the admin. A server's
+command, arguments, environment, URL, and headers never leave the plugin, nor does the
+admin's sign-in to an HTTP server (Claude's `mcpOAuth`), which the plugin sends, renews, and
+saves back for the admin's Claude.
 
 | Method | Callers | Result |
 |---|---|---|
-| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable in the picker until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `people` and `proxy`. |
-| `share_items {}` | the admin's owner callers | `{plugin: "running"\|"unavailable", skills, mcp, everyone: {skills, mcp}, machines: {skills, mcp}}`. |
-| `share_picker {name}` | the admin's owner callers | One person's (or `_machines`') picker, which the Claude proxy draws on the People screen: `{name, state: {status, detail}, actions: ["reload"]?, items: [{id, title, subtitle, status, detail, everyone, reload, actions}]}`, each item's `actions` its switch (`share`/`unshare`) and everyone's (`share_all`/`unshare_all`). |
-| `instance_share_item {name?, item, on, everyone?, reload?}` | the admin's owner callers | `item` is `skill:NAME` or `mcp:NAME`; `name` a person or `_machines`; `everyone: true` for every person. Takes effect at once, no job. With `reload`, then as `instance_reload` for each: `{item, on, reloads: [...]}`. |
-| `instance_reload {name}` | the admin's owner callers | Asks that person's worker over the link (`reload_sessions`), or each of the admin's machines (`shared_reload`), to reload the Claude sessions that predate the servers shared now: `{name, sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}], unreachable: [machine]}`; `restart`, a session with no Mod connection, is told in its chat to restart (once). A machine that finds nothing yet takes a server delivered within 30 s as this request's. |
+| `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
 | `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
-| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
+| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload, which the admin's worker asks after a `sharing_set` that changes the machine's servers; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
 
 Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
 {skills, mcp}, machines: {NAME: {skills, mcp}}}`, how many of their sessions predate the shared
@@ -1433,15 +1494,17 @@ servers or wait to reload, and which of the asked names they have their own of i
 that answered within three seconds (`clashes` is empty for a person: the host's Claude is the
 admin's) (theirs win: left out for them there).
 The admin asks its own machines the same with `shared_reload_status {names}`.
-`reload_sessions {}` starts their reload.
+`reload_sessions {}` starts their reload; the admin's worker asks it after a `sharing_set`
+that changes any of their targets' servers, or at their next link when they were out of
+reach.
 
 Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
 the plugin (a person's, a machine's) watches it: when the skills change, each idle
 Claude session runs `/reload-plugins` (its conversation and cache stay); when the servers
-change, sessions that started before are stale until the admin's reload runs
+change, sessions that started before are stale until the reload the admin's worker starts runs
 `/reload-plugins --force` in each, once idle (`reload_pending` on `list_agents` until
-then), never in a session working, asking, or awaiting approval, and never again on its
-own. Done is the Mod registering again; then `agent_notes` gets the chat's note. A
+then), never in a session working, asking, or awaiting approval, and never again for the
+same change. Done is the Mod registering again; then `agent_notes` gets the chat's note. A
 changed server definition needs no reload: the bridge connects again and tells Claude
 `notifications/tools/list_changed`.
 
@@ -1458,15 +1521,16 @@ config; the endpoint's plugin asks for it with `app_address`.
 | Method | Callers | Result |
 |---|---|---|
 | `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
-| `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `instance add` and `remove` call it, then poll `tailnet`. `{}`. |
+| `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
 | `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. |
-| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `instance add` read it. |
+| `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
 | `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
 Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
 service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
 served but not answering, as before a tailnet admin defines its Service and approves its
-host. `note` is a sentence for the owner, its one-time steps among them: define `svc:NAME`
+host. `note` is a sentence for the CLI, its one-time steps among them (the apps show
+`people_overview`'s `fix` instead): define `svc:NAME`
 with endpoint `tcp:443`, then approve this machine as its host or add the policy. `policy` (top level, and on each
 `waiting` target) is the tailnet policy that approves every current name at once.

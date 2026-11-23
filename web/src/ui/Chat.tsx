@@ -25,7 +25,8 @@ import { UsageDialog } from "./Usage";
 import { StartCard, StartStatus, useStartView } from "./Start";
 import { VoicePanel, VoicePill } from "./Voice";
 import { type ChatAction as ShareAction, allows, canShare as shareableChat, inputBlocked, sharedWith } from "../kit/sharing";
-import { LeaveButton, SharedInputLine, SharedMark, ShareSheet, leaveConfirmation, useLeave, useReceived } from "./Sharing";
+import { LeaveButton, SharedInputLine, SharedMark, leaveConfirmation, useLeave, useReceived } from "./Sharing";
+import { ShareProject } from "./People";
 import { usePullUpToRefresh } from "./touch";
 import { useChatMenuItems, withPluginItems } from "./plugin/slots";
 
@@ -848,7 +849,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command }: {
       {teamChoices && topic && <TeamChoicesDialog topic={topic} onClose={closeTeamChoices} />}
       {pinned && <PageViewer page={{ id: pinned.blob, fileName: `${pinned.page}.html` }} topic={topic} title={pinned.title} onClose={() => setPinned(undefined)} />}
       {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-      {sharing && topic && project && <ShareSheet project={project} shareable={shareableChat(info)} onClose={() => setSharing(false)} />}
+      {sharing && topic && project && <ShareProject project={project} onClose={() => setSharing(false)} />}
     </main>
   );
 }

@@ -225,10 +225,13 @@ def delete_history(client, env, root, binary):
     options = agents('options')
     assert options['ok'], options
     claude = next(p for p in options['value']['providers'] if p['provider'] == 'claude')
-    assert claude['models'] == ['opus', 'fable', 'sonnet', 'haiku', 'claude-extra'], claude
+    assert claude['models'] == [
+        {'id': 'claude-opus-5-5', 'name': 'Opus 5.5'}, {'id': 'claude-fable-5-2', 'name': 'Fable 5.2'},
+        {'id': 'claude-sonnet-5-5', 'name': 'Sonnet 5.5'}, {'id': 'claude-haiku-5-5', 'name': 'Haiku 5.5'},
+        {'id': 'claude-fable-5-2[1m]', 'name': 'Fable 5.2 (1M context)'}, {'id': 'claude-extra', 'name': 'Extra'}], claude
     assert 'efforts' not in claude and 'live' not in claude, claude
     codex = next(p for p in options['value']['providers'] if p['provider'] == 'codex')
-    assert codex['models'] == ['gpt-a', 'gpt-b'], codex
+    assert codex['models'] == [{'id': 'gpt-a', 'name': 'gpt-a'}, {'id': 'gpt-b', 'name': 'gpt-b'}], codex
     print('PASS agents options lists each provider\'s models')
 
     project = root / 'delete-project'
@@ -821,8 +824,9 @@ def main():
                 {'value': 'claude-extra', 'label': 'Extra', 'description': ''}]}))
         (claude_config / f'cache/model-catalog/{organization}-0d72942d47fd-cc.json').write_text(json.dumps({
             'fetchedAt': 1, 'catalog': {'config': {
-                'models': [{'id': f'claude-{name}', 'section': 'main'}
-                           for name in ('opus-5-5', 'fable-5-2', 'sonnet-5-5', 'haiku-5-5')],
+                'models': [{'id': f'claude-{name}', 'name': shown, 'section': 'main'}
+                           for name, shown in (('opus-5-5', 'Opus 5.5'), ('fable-5-2', 'Fable 5.2'),
+                                               ('sonnet-5-5', 'Sonnet 5.5'), ('haiku-5-5', 'Haiku 5.5'))],
                 'provider_alias_targets': {alias: {'default': f'claude-{alias}-{version}'} for alias, version
                                            in (('opus', '5-5'), ('fable', '5-2'), ('sonnet', '5-5'), ('haiku', '5-5'))}}}}))
         codex_home = root / 'codex'

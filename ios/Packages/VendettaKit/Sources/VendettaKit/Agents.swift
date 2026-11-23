@@ -203,18 +203,25 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
 /// model and effort (`live`).
 public struct LaunchChoices: Equatable, Sendable {
     public var provider: String
-    public var models: [String]
+    /// Each by the id a launch takes and the name its picker shows.
+    public var models: [WireLaunchModel]
     public var efforts: [String]
     public var live: Bool
     public var team: WireLaunchChoice
 
-    public init(provider: String, models: [String], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice) {
+    public init(provider: String, models: [WireLaunchModel], efforts: [String] = [], live: Bool = false, team: WireLaunchChoice) {
         self.provider = provider
         self.models = models
         self.efforts = efforts
         self.live = live
         self.team = team
     }
+
+    /// Whether it suggests model `id`.
+    public func suggests(_ id: String) -> Bool { models.contains { $0.id == id } }
+
+    /// How its picker names model `id`; one it does not suggest, as typed.
+    public func name(_ id: String) -> String { models.first { $0.id == id }?.name ?? id }
 
     /// As `harnesses` say of it; a provider no harness has takes no effort.
     public func with(harnesses: [WireHarness]) -> LaunchChoices {
@@ -325,7 +332,7 @@ public struct LaunchPick: Equatable, Sendable {
     public func kept(from old: LaunchChoices?, to new: LaunchChoices?) -> LaunchPick {
         if let old, let new, old.provider == new.provider { return self }
         return LaunchPick(
-            model: model.flatMap { new?.models.contains($0) == true ? $0 : nil },
+            model: model.flatMap { new?.suggests($0) == true ? $0 : nil },
             effort: effort.flatMap { new?.efforts.contains($0) == true ? $0 : nil })
     }
 
@@ -378,8 +385,8 @@ public enum AgentChoice {
     }
 
     /// What the owner is told once the agent took it, or will once its turn ends.
-    public static func summary(_ change: WireAgentChoiceChange) -> String {
-        let parts = [change.model, change.effort.map { "\($0) effort" }].compactMap { $0 }
+    public static func summary(_ change: WireAgentChoiceChange, choices: LaunchChoices? = nil) -> String {
+        let parts = [change.model.map { choices?.name($0) ?? $0 }, change.effort.map { "\($0) effort" }].compactMap { $0 }
         let pair = parts.joined(separator: ", ")
         return change.queued ? "Switches to \(pair) when this turn ends" : "Now on \(pair)"
     }

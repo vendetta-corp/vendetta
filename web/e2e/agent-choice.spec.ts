@@ -19,8 +19,10 @@ test("an idle Claude agent switches model, then a typed one, each shown at once"
   const switchModel = model.getByRole("combobox", { name: "Switch model" });
   await expect(switchModel).toHaveValue("");
   await expect(switchModel.locator("option").first()).toHaveText("Change…");
-  await switchModel.selectOption("sonnet");
-  await expect(page.locator(".toast")).toHaveText("Now on sonnet");
+  // Each model by its name; the switch takes its id.
+  await expect(switchModel.locator("option")).toHaveText(["Change…", "Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5", "Fable 5.2 (1M context)", "Other…"]);
+  await switchModel.selectOption({ label: "Sonnet 5.5" });
+  await expect(page.locator(".toast")).toHaveText("Now on Sonnet 5.5");
   await expect(model.locator(".usage__model-name")).toHaveText("Sonnet 5.5");
   if (process.env.COMPOSER_SHOTS) await page.screenshot({ path: `${process.env.COMPOSER_SHOTS}/agent-choice.png` });
   // Any other model, typed: one word, sent on Enter.
@@ -35,7 +37,7 @@ test("an idle Claude agent switches model, then a typed one, each shown at once"
   await expect(model.locator(".usage__model-name")).toHaveText("claude-haiku-4-5");
   await expect(typed).toHaveCount(0);
   expect(await sent()).toEqual([
-    { topic: "master", model: "sonnet" },
+    { topic: "master", model: "claude-sonnet-5-5" },
     { topic: "master", model: "claude-haiku-4-5" },
   ]);
 });

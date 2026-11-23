@@ -153,10 +153,14 @@ impl Plugin for Codex {
         }
     }
 
-    fn models(&self, environment: &[String]) -> Vec<String> {
+    /// Codex's picker shows each model by its slug.
+    fn models(&self, environment: &[String]) -> Vec<vendetta_harness::wire::OfferedModel> {
         vendetta_harness::config_folder(environment, "CODEX_HOME", ".codex")
             .map(|home| models::listed(&home))
             .unwrap_or_default()
+            .into_iter()
+            .map(vendetta_harness::wire::OfferedModel::named_by_id)
+            .collect()
     }
 
     /// `codex exec`, ephemeral, without the user's config or rules, read-only,
