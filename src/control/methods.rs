@@ -821,6 +821,11 @@ impl Control {
         Ok((server, panes))
     }
 
+    /// The Master's project, which no listing of projects names.
+    pub(crate) fn master_project_name(&self) -> Option<String> {
+        self.master_project().map(str::to_owned)
+    }
+
     /// The project that holds the Master on this tmux server, if one does.
     fn master_project(&self) -> Option<&'static str> {
         crate::agents::master_start::project(self.host.socket())
@@ -2685,6 +2690,11 @@ impl Control {
         {
             return Err(InputBlockReason::QuestionPending);
         }
+        if inspection.as_ref().is_some_and(|inspection| {
+            inspection.terminal_prompt.is_some() || inspection.dialog.is_some()
+        }) {
+            return Err(InputBlockReason::TerminalPrompt);
+        }
         if crate::agents::harness::capabilities(agent.provider.as_str()).has_mod
             && !inspection
                 .as_ref()
@@ -3461,6 +3471,11 @@ impl Control {
     pub(crate) fn call_local(&mut self, name: &str, arguments: Value) -> Result<Value> {
         if !self.local_only {
             match crate::people::admin::route(self, name, &arguments) {
+                Ok(Some(result)) => return Ok(result),
+                Ok(None) => {}
+                Err(error) => return Err(error),
+            }
+            match crate::people::sharing::route(self, name, &arguments) {
                 Ok(Some(result)) => return Ok(result),
                 Ok(None) => {}
                 Err(error) => return Err(error),

@@ -167,6 +167,8 @@ pub enum InputBlockReason {
     Stopped,
     /// The agent is working, and what was asked waits for it to be idle.
     Working,
+    /// A dialog in the agent's terminal waits for an answer there.
+    TerminalPrompt,
 }
 
 impl InputBlockReason {
@@ -193,6 +195,9 @@ impl InputBlockReason {
             Self::NoTerminal => "This agent has no terminal that Vendetta can type into.",
             Self::NotRunning => "The agent isn't working on a turn.",
             Self::Working => "The agent is working on a turn; try again once it is idle.",
+            Self::TerminalPrompt => {
+                "The agent asks for confirmation in its terminal; it takes input again once that is answered there."
+            }
             Self::Stopped => {
                 "Escape was pressed in this agent's terminal. It takes prompts from Vendetta again once something is typed there."
             }

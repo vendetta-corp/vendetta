@@ -3,15 +3,16 @@
 
 An owned worker supervises the real `vendetta-tailscale` with the stand-in
 `tailscale` and `curl` (tests/stand_in_instances.py), whose `approved` file
-says which service names answer, and `vendetta instance` adds a person, a
+says which service names answer, and `vendetta people add` adds a person, a
 worker under the test's own account that the stand-in `systemctl` runs.
 Nothing runs sudo. Checked: the admin's port entry taken over and every
 other entry left alone; an instance served by port and by name through the
-plugin, never by `vendetta` itself; a name waiting for approval, with the
-one-time step, while the port address stays in use; the switch once it
+plugin, never by `vendetta` itself; a name waiting for approval, its address
+`fix` in `people_overview` with the steps and the port address meanwhile; the
+switch once it
 answers (kept in each worker's state, read back through `app_address`, and no
 config rewritten); the fallback to the port when it stops answering and on an
-untagged node; and removal clearing only the instance's entries.
+untagged node; and removal clearing only the person's entries.
 """
 import argparse
 import contextlib
@@ -27,7 +28,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import owned_worker  # noqa: E402
-from instances import Fixture, check, free_port  # noqa: E402
+from people_cli import Fixture, check, free_port  # noqa: E402
 
 OTHERS = {
     'TCP': {'443': {'HTTPS': True}, '6984': {'HTTPS': True}},
@@ -54,6 +55,12 @@ def target(control, id):
     if status.get('plugin') != 'running':
         return None
     return next((t for t in status['targets'] if t['id'] == id), None)
+
+
+def person(fixture, name):
+    """`name`'s row in `vendetta people list --json` (the admin's `people_overview`)."""
+    listed = json.loads(fixture.run('list', '--json').stdout)
+    return next((p for p in listed['people'] if p['name'] == name), None)
 
 
 def moved(state):
@@ -117,26 +124,24 @@ def scenario(fixture, control, admin_port):
     their_config = config.read_text()
     their_state = fixture.root_of('ana') / 'state'
     check(moved(their_state) is None, 'moved before it answered')
-    row = wait('ana waiting', lambda: (r := fixture.listed()['ana'])['address'] and
-               r['address']['state'] == 'waiting' and r)
-    check(row['web'] == f'https://arch.test.ts.net:{port}/', row)
-    note = row['address']['note']
-    check('vendetta-ana.test.ts.net is waiting for approval' in note and
-          f'Until then: https://arch.test.ts.net:{port}/' in note, note)
-    policy = row['address']['policy']
+    row = wait('ana to fix', lambda: (r := person(fixture, 'ana')) and r.get('address') and
+               r['address']['state'] == 'fix' and r)
+    check(row['address']['url'] == 'https://vendetta-ana.test.ts.net/', row)
+    fix = row['fix']
+    check(fix['title'] == "Fix ana's address" or fix['title'].endswith("'s address"), fix)
+    check(f'can use arch.test.ts.net:{port} until then' in fix['note'], fix)
+    steps = fix['steps']
+    check(steps[0]['url'] == 'https://login.tailscale.com/admin/services/new?name=vendetta-ana', steps)
+    policy = steps[-1]['copy']
     check('"svc:vendetta": ["tag:server"]' in policy and '"svc:vendetta-ana": ["tag:server"]' in policy
           and '"dst": ["svc:vendetta", "svc:vendetta-ana"], "ip": ["tcp:443"]' in policy, policy)
     listed = fixture.run('list').stdout
-    check('waiting for approval' in listed and listed.count('"autoApprovers"') == 1
-          and listed.startswith('You: vendetta.test.ts.net is waiting'), listed)
-    check('Define a Service, with endpoint tcp:443: svc:vendetta, svc:vendetta-ana.' in listed, listed)
-    # Wrapped between words: each address stays whole on one line, the admin's with its port.
-    lines = listed.splitlines()
-    check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{admin_port}/') for line in lines), listed)
-    check(any(line.rstrip().endswith(f'https://arch.test.ts.net:{port}/') for line in lines), listed)
-    check(all(len(line) <= 96 for line in lines if line.startswith(('You:', '    '))), listed)
-    app_row = control.call('instances')['instances'][0]
-    check(app_row['address']['state'] == 'waiting' and app_row['address']['note'] == note, app_row)
+    check('https://vendetta-ana.test.ts.net/ · not live yet' in listed, listed)
+    wait('ana linked', lambda: person(fixture, 'ana')['status'] == 'online')
+    connect = control.call('people_connect', {'name': 'ana'})
+    check(connect.get('fallback_url') == f'https://arch.test.ts.net:{port}/', connect)
+    app_row = control.call('people_overview')['people'][0]
+    check(app_row['address'] == row['address'] and app_row['fix'] == fix, app_row)
 
     # Approved: the name answers, and becomes their address; the port stays served.
     (base / 'approved').write_text('vendetta-ana.test.ts.net\n')
@@ -150,10 +155,8 @@ def scenario(fixture, control, admin_port):
         XDG_RUNTIME_DIR=str(Path(fixture.env['XDG_RUNTIME_DIR']) / 'vendetta/people/ana')),
         name='app')
     wait('her worker has it', lambda: ana.call('app_address')['url'] == name_url)
-    row = fixture.listed()['ana']
-    check(row['address']['state'] == 'answering' and row['web'] == 'https://vendetta-ana.test.ts.net/',
-          row)
-    check(f'the port address https://arch.test.ts.net:{port}/ keeps working' in row['address']['note'], row)
+    row = wait('ana live', lambda: (r := person(fixture, 'ana'))['address']['state'] == 'live' and r)
+    check(row['address']['url'] == 'https://vendetta-ana.test.ts.net/' and not row.get('fix'), row)
     check(serve()['Web'][f'arch.test.ts.net:{port}']['Handlers']['/']['Proxy'] ==
           f'http://127.0.0.1:{port}', 'the port entry went')
 
@@ -183,9 +186,10 @@ def scenario(fixture, control, admin_port):
     # An untagged node: no names at all, and the port in use.
     (base / 'tags').write_text('')
     sync()
-    row = wait('unavailable', lambda: (r := fixture.listed()['ana'])['address']['state'] ==
-               'unavailable' and r)
-    check('needs a tagged host' in row['address']['note'] or 'no tag' in row['address']['note'], row)
+    row = wait('unavailable', lambda: (r := person(fixture, 'ana'))['address']['state'] == 'fix'
+               and r['fix']['steps'][0]['label'] == "Its name can't be served" and r)
+    detail = row['fix']['steps'][0]['detail']
+    check('needs a tagged host' in detail or 'no tag' in detail, row)
     check(fixture.entry('ana')['public_url'] == port_url, fixture.entry('ana'))
     (base / 'tags').write_text('tag:server\n')
 

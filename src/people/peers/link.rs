@@ -124,6 +124,8 @@ pub struct Link {
     /// The directory this link's supervisor last sent, so it sends again
     /// only when it changes.
     sent: Mutex<Option<Value>>,
+    /// Their running build, as their hello said.
+    pub build: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -171,6 +173,7 @@ impl Link {
             dirty: (Mutex::new(ALL), Condvar::new()),
             retry: (Mutex::new(false), Condvar::new()),
             sent: Mutex::new(None),
+            build: Mutex::new(None),
         }
     }
 
@@ -411,6 +414,8 @@ fn linked(
     let hello = client.call_timeout("peer_hello", json!({}), REFRESH_CALL)?;
     set_state(peers, link, State::Linked);
     let person = link.name();
+    *link.build.lock().unwrap() = hello["build"].as_str().map(str::to_owned);
+    crate::people::sharing::reload::linked(&person);
     let mut last = Instant::now() - REFRESH_EVERY;
     let mut last_full = last;
     // Their prompts as last read, and whether an event asked to read them
@@ -506,6 +511,9 @@ fn proxy_targets(peers: &Peers, link: &Link, client: &Client) {
     let Ok(projects) = client.call_timeout("projects", json!({}), REFRESH_CALL) else {
         return;
     };
+    if crate::people::sharing::overview::keep_projects(&person.name, &projects) {
+        (peers.context.publish)(&Event::Sharing);
+    }
     let machines = projects["projects"]
         .as_array()
         .into_iter()

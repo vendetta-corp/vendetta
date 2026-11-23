@@ -1,4 +1,4 @@
-import { NativeBridge, ComposerReadiness, heldBand } from './bridge.js';
+import { NativeBridge, ComposerReadiness, heldBand, describeDialog } from './bridge.js';
 import { Continuation, isContinuation } from './continuation.js';
 
 // The native compiler follows $ only into same-file top-level functions.
@@ -18,7 +18,7 @@ function nativeApi($) {
       every: (ms, callback) => $.clock.every(ms, callback),
       after: (ms, callback) => $.clock.after(ms, callback),
     },
-    prompt: { submit: input => $.prompt.submit(input) },
+    prompt: { submit: input => $.prompt.submit(input), fill: input => $.prompt.fill(input), read: () => $.prompt.read() },
     turn: { abort: input => $.turn.abort(input) },
     command: { run: input => $.command.run(input), list: () => $.command.list() },
     // The plugin folders Claude loads, among them the admin's shared one.
@@ -218,6 +218,25 @@ export const register = on => {
     return result;
   });
 
+  // The owner chose the model Vendetta switches to in an app, after the
+  // switch's cost was theirs to weigh: Claude does not ask again in the
+  // terminal. Another hook's ask or block stands.
+  on('classic.PreModelSwitch', async ($, e, next) => {
+    const result = await next(e);
+    if (!bridge.switchChosen(e) || result.block !== undefined || result.permissionDecision !== undefined) return result;
+    return { ...result, permissionDecision: 'allow' };
+  });
+
+  // An MCP server asks the person for input through Claude's own form: told,
+  // answered in the terminal, closed with its result.
+  on('classic.Elicitation', async ($, e, next) => {
+    const api = nativeApi($);
+    const key = `elicitation:${e.elicitation_id ?? crypto.randomUUID()}`;
+    bridge.openDialog(api, key, describeDialog([{ header: e.mcp_server_name, question: e.message, options: [] }]));
+    try { return await next(e); }
+    finally { bridge.closeDialog(api, key); }
+  });
+
   on('classic.StopFailure', async ($, e, next) => {
     if (e.agent_id === undefined) continuation.failed(e.error);
     return next(e);
@@ -309,6 +328,13 @@ export const register = on => {
     // Exact tool_use_id, not matching text or a subagent's dialog. Pass the
     // stock UI through unchanged; only the visible native question is remote.
     bridge.showQuestion(e);
+    // Claude's own confirmations (its model switch after a flagged message,
+    // usage credits, an MCP download) draw this dialog with no call of the
+    // model's behind it: the owner is told, and answers in the terminal.
+    if (!bridge.tools.get(e.requestId)?.wire) {
+      const shown = describeDialog(e.props?.questions);
+      if (shown) bridge.openDialog(api, `confirm:${e.requestId}`, shown);
+    }
     void bridge.publish(api);
     return next(e);
   });

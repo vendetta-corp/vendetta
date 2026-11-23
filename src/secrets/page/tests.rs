@@ -581,7 +581,12 @@ impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         vec![("test".into(), "fake".into())]
     }
-    fn status(&self, _: &str, stop: &AtomicBool) -> Result<ProviderStatus> {
+    fn status(
+        &self,
+        _: &str,
+        _: &crate::secrets::Asker,
+        stop: &AtomicBool,
+    ) -> Result<ProviderStatus> {
         self.status_calls.fetch_add(1, Ordering::SeqCst);
         if self.hangs {
             let started = Instant::now();
@@ -602,10 +607,22 @@ impl Providers for Fixture {
             ],
         })
     }
-    fn search(&self, _: &str, _: &SearchArgs, _: &AtomicBool) -> Result<SearchResult> {
+    fn search(
+        &self,
+        _: &str,
+        _: &SearchArgs,
+        _: &crate::secrets::Asker,
+        _: &AtomicBool,
+    ) -> Result<SearchResult> {
         Ok(SearchResult { items: Vec::new() })
     }
-    fn describe(&self, reference: &SecretRef, _: Duration, _: &AtomicBool) -> Result<Described> {
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        _: Duration,
+        _: &crate::secrets::Asker,
+        _: &AtomicBool,
+    ) -> Result<Described> {
         ensure!(
             ["v-a", "Agents"].contains(&reference.vault())
                 && ["i-gh", "GitHub PAT"].contains(&reference.item()),
@@ -627,13 +644,20 @@ impl Providers for Fixture {
             field: reference.field_or_default().to_owned(),
         })
     }
-    fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        _: &str,
+        _: &RevealArgs,
+        _: &crate::secrets::Asker,
+        _: &AtomicBool,
+    ) -> Result<SecretValue> {
         bail!("the page never reveals")
     }
     fn save(
         &self,
         _: &str,
         _: &vendetta_protocol::secrets::SaveArgs,
+        _: &crate::secrets::Asker,
         _: &AtomicBool,
     ) -> Result<Item> {
         bail!("the page never saves")

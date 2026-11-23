@@ -233,7 +233,7 @@ prefix = "vendetta-test-proxy-"
                 list(target.iterdir())
             assert not (state / 'vendetta/machines/fixture/git/git.sock').exists()
             assert control.call('git_login')['plugin'] == 'unavailable'
-            offered = control.call('capabilities')
+            offered = control.call('people_overview')['available']
             assert offered['claude'] is True and offered['git'] is False, offered
             print('PASS the proxy makes its target\'s socket and reports it in claude_login, '
                   'with no git proxy, and people may take Claude alone')

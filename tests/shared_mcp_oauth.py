@@ -5,15 +5,15 @@ owned workers and stand-ins only.
 The admin's owned worker supervises the real `vendetta-claude-proxy`, whose
 fixture Claude credentials file holds an expired sign-in (`mcpOAuth`) to a
 loopback stand-in OAuth MCP server with its own token endpoint. ana, a person
-added by `vendetta instance add`, is given the server.
+added by `vendetta people add`, is given the server (`sharing_set`).
 
 Checks: ana's bridge lists and calls the server's tools, the proxy having
 refreshed the expired token and sent it; the refreshed sign-in is written back
 in Claude's format, the rest of the file kept, so the admin's own Claude keeps
 working, and a second session reuses it without another grant; when the
 sign-in fails, ana's Claude is told the server couldn't start on the admin's
-side (never asked to sign in) and the picker says it needs a sign-in on the
-admin's side; and no token reaches ana's side or a log.
+side (never asked to sign in), and the picker (`sharing_sources`) and her
+list in the People overview say it needs a sign-in on the admin's side; and no token reaches ana's side or a log.
 
 Usage: tests/shared_mcp_oauth.py
 """
@@ -31,7 +31,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from people import People, short_runtime  # noqa: E402
-from shared_tools import BINARY, PROXY, STAND_IN, Bridge, admin_env, inside, machine_target, wait  # noqa: E402
+from shared_tools import (BINARY, PROXY, STAND_IN, Bridge, admin_env, inside, machine_target,  # noqa: E402
+                          share, share_items, wait)
 
 CLIENT = 'stand-client-' + 'c' * 8
 FIRST_ACCESS = 'OAUTH-ACCESS-EXPIRED-' + 'a' * 16
@@ -115,12 +116,12 @@ display_name = "Georgi"
         ana = owned_worker.Control(ana_env, 'oauth-test')
         log = lambda: (scratch / 'georgi.log').read_text(errors='replace')[-3000:]
 
-        item = wait(lambda: next((s for s in georgi.call('share_items')['mcp'] if s['name'] == 'shop'), None),
+        item = wait(lambda: next((s for s in share_items(georgi)['mcp'] if s['name'] == 'shop'), None),
                     lambda: f'The server never reached the picker:\n{log()}')
         assert item['state'] == 'ok', item
         ana_shop = machine_target(ana, people, 'ana', 'shop')
         plugin = ana_shop / 'shared/plugin'
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:shop', 'on': True})
+        share(georgi, 'person:ana', 'mcp:shop')
         wait(lambda: 'shop' in (mcp_of(plugin) or {}), lambda: f'ana never got the server:\n{log()}')
         socket = inside(ana_shop, mcp_of(plugin)['shop']['args'][1])
         wait(lambda: socket.is_socket(), 'the server\'s socket in ana\'s target')
@@ -172,12 +173,17 @@ display_name = "Georgi"
         refused = failing.call('tools/call', {'name': 'shop_tool', 'arguments': {}})
         said.append(json.dumps(refused))
         assert refused['error']['message'] == 'shop couldn\'t start on Georgi\'s side', refused
-        item = wait(lambda: next((s for s in georgi.call('share_items')['mcp']
+        item = wait(lambda: next((s for s in share_items(georgi)['mcp']
                                   if s['name'] == 'shop' and s['state'] == 'failed'), None),
                     'the picker never said the server needs a sign-in', timeout=15)
         assert item['reason'].startswith('Needs sign-in on your side'), item
-        row = next(i for i in georgi.call('share_picker', {'name': 'ana'})['items'] if i['id'] == 'mcp:shop')
-        assert row['status'] == 'unavailable' and row['detail'].startswith('Needs sign-in on your side'), row
+        row = next(i for i in georgi.call('sharing_sources', {'kind': 'mcp', 'to': 'person:ana'})['items']
+                   if i['what'] == 'mcp:shop')
+        assert row['state'] == 'failed' and row['on'] is True, row
+        assert row['reason'].startswith('Needs sign-in on your side'), row
+        hers = next(p for p in georgi.call('people_overview', timeout=90)['people'] if p['name'] == 'ana')
+        listed = next(i for i in hers['sharing'] if i['what'] == 'mcp:shop')
+        assert listed['state'] == 'unavailable' and listed['detail'].startswith('Needs sign-in on your side'), listed
         assert 'sign in' not in refused['error']['message'].lower(), refused
         wait(lambda: 'shop: refresh the sign-in' in log(), 'the cause is not in the admin\'s log', timeout=15)
         again = connect()

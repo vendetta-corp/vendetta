@@ -274,6 +274,8 @@ pub struct Harness {
     pub approval: Option<Value>,
     /// The answer's receipt; else accepted for the open dialog.
     pub approval_receipt: Option<Value>,
+    /// The dialog `read_agent_dialog` answers with.
+    pub dialog: Option<Value>,
     /// How each settled permission dialog ended, by its message.
     pub settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
     /// The chats the transport was last told of.
@@ -1340,6 +1342,7 @@ pub fn open_with(
                 }
                 Ok(result)
             }
+            "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone()})),
             "read_agent_approval" => {
                 Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
             }

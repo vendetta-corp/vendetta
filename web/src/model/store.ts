@@ -18,7 +18,8 @@ import {
 import { type MentionRef, photoOutgoing, photoRefs } from "../kit/mentions";
 import { type LaunchOptions, parseHarnesses, withHarnesses } from "../kit/launch";
 import { setKnownHarnesses } from "../kit/harnesses";
-import { toggleFold } from "../kit/teams";
+import { above, toggleFold } from "../kit/teams";
+import { chatVisit, projectVisit, readVisits, withVisit } from "../kit/switcher";
 import { type ProjectFile, parseProjectFiles } from "../kit/projectFiles";
 import { type TaskList } from "../kit/tasks";
 import { type CommandList } from "../kit/commands";
@@ -42,12 +43,13 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type ContainerProject, type Instance } from "../kit/sharing";
+import { repeatsEnded, type ContainerProject } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
 import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
+import type { Overview } from "../kit/people";
 import { type UiHeld, UiSlice } from "./slices/ui";
 import { type UiContribution, pageLink } from "../kit/ui";
 
@@ -63,8 +65,7 @@ export type Route =
   | { kind: "plugin"; plugin: string; page: string }
   | { kind: "history" }
   | { kind: "settings"; section?: "connections" | "shortcuts" }
-  | { kind: "people" }
-  | { kind: "sharing" }
+  | { kind: "people"; person?: string; project?: string; owner?: string }
   | { kind: "items"; plugin: string; page: string }
   | { kind: "command" };
 
@@ -98,13 +99,17 @@ export function routePath(route: Route): string {
       return `items/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+    case "people":
+      // `people/NAME`, `people/OWNER/PROJECT` (a person's project), `project/PROJECT/sharing` (mine).
+      if (route.project) return route.owner ? `people/${encodeURIComponent(route.owner)}/${encodeURIComponent(route.project)}` : `project/${encodeURIComponent(route.project)}/sharing`;
+      return route.person ? `people/${encodeURIComponent(route.person)}` : "people";
     default:
       return route.kind;
   }
 }
 
 /** Routes an app link names: `vendetta://<route>` as iOS takes them, the voice links, and items. */
-const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "sharing", "connections", "items", "overview", "voice", "shortcuts"]);
+const LINK_ROUTES = new Set(["topic", "root", "project", "tasks", "task", "schedules", "schedule", "settings", "people", "connections", "items", "overview", "voice", "shortcuts"]);
 
 /** This client's own address for a `vendetta://` link to one of its screens; nothing for any other link. */
 export function appLink(href: string): string | undefined {
@@ -125,6 +130,7 @@ export function parseRoute(hash: string): Route {
     case "root":
       return { kind: "topic" };
     case "project":
+      if (rest[0] && rest[1] === "sharing") return { kind: "people", project: decodeURIComponent(rest[0]) };
       return rest[0] ? { kind: "project", project: decodeURIComponent(rest[0]) } : { kind: "home" };
     case "schedules": {
       // `schedules/<project>[/<id>]`: one project's schedules, and one of them open.
@@ -141,10 +147,14 @@ export function parseRoute(hash: string): Route {
       // A plugin's page: `p/<plugin>/<page>`.
       return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
     case "history":
-    case "people":
-    case "sharing":
+      return { kind: "history" };
     case "command":
-      return { kind: head };
+      return { kind: "command" };
+    case "people": {
+      const [person, project] = rest.map(decodeURIComponent);
+      if (person && project) return { kind: "people", project, owner: person };
+      return person ? { kind: "people", person } : { kind: "people" };
+    }
     case "settings":
       return { kind: "settings" };
     case "connections":
@@ -408,6 +418,8 @@ export class AppStore {
   expandedProjects: string[] = readLocal("expandedProjects", []);
   /** Managers whose teams are folded beneath them on this device, by chat. */
   foldedTeams: string[] = readLocal("foldedTeams", []);
+  /** When this device last showed each chat and project page, the newest few: the jump dialog's order. */
+  visits: Record<string, number> = readVisits(readLocal("visits", {}));
   /** Project files' sections the owner folded (true) or unfolded (false), by folder, on this device. */
   foldedFiles: Record<string, boolean> = readLocal("foldedFiles", {});
   /** Chats of exited agents show in the list too; searching always finds them. */
@@ -447,9 +459,10 @@ export class AppStore {
   focus?: Focus;
   openingLink = false;
   appearance: "system" | "light" | "dark" = readLocal("appearance", "system");
-  /** Every person's instance, as the admin's People screen last read them. */
-  instances?: Instance[];
-  instancesError?: string;
+  /** People and what is shared, as the People screens last read them. */
+  overview?: Overview;
+  overviewError?: string;
+  overviewAsked?: number;
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
   containersError?: string;
@@ -564,8 +577,10 @@ export class AppStore {
       if (this.focus && !(this.route.kind === "topic" && this.route.topic === this.focus.topic)) this.focus = undefined;
       this.sendPresence();
       if (this.route.kind === "topic") this.markRead(this.route.topic);
+      this.noteVisit();
       this.changed();
     });
+    this.noteVisit();
     const focus = () => this.setForeground(document.visibilityState === "visible" && document.hasFocus());
     document.addEventListener("visibilitychange", focus);
     let hiddenAt = 0;
@@ -710,9 +725,39 @@ export class AppStore {
     const topic = match[1] ? decodeURIComponent(match[1]) : undefined;
     history.replaceState(null, "", topic ? `#/topic/${encodeURIComponent(topic)}` : location.pathname + location.search + (this.route.kind === "home" ? "#/" : "#/" + routePath(this.route)));
     if (topic) this.route = { kind: "topic", topic };
+    this.noteVisit();
     this.startVoiceMode(topic ?? this.masterTopic);
     this.changed();
     return true;
+  }
+
+  /** Remembers that the chat or project page on screen was shown now, for the jump dialog. */
+  noteVisit() {
+    const key = this.route.kind === "topic" && this.route.topic ? chatVisit(this.route.topic) : this.route.kind === "project" ? projectVisit(this.route.project) : undefined;
+    if (!key) return;
+    this.visits = withVisit(this.visits, key, Date.now());
+    writeLocal("visits", this.visits);
+  }
+
+  /** Unfolds the chat list where it lists a chat: its projects and every team above it. */
+  reveal(topic: string) {
+    if (!this.state.topics[topic]) return;
+    const listing = new Set(chat.tree(this.view, "", true).sections.filter((s) => s.topics.some((t) => t.id === topic)).map((s) => s.title));
+    this.unfold(listing, new Set(above(this.state, topic)));
+  }
+
+  /** Unfolds a project in the chat list. */
+  revealProject(project: string) {
+    this.unfold(new Set([project]), new Set());
+  }
+
+  private unfold(projects: ReadonlySet<string>, managers: ReadonlySet<string>) {
+    const collapsed = this.collapsedProjects.filter((p) => !projects.has(p));
+    const folded = this.foldedTeams.filter((m) => !managers.has(m));
+    if (collapsed.length === this.collapsedProjects.length && folded.length === this.foldedTeams.length) return;
+    if (collapsed.length !== this.collapsedProjects.length) writeLocal("collapsedProjects", (this.collapsedProjects = collapsed));
+    if (folded.length !== this.foldedTeams.length) writeLocal("foldedTeams", (this.foldedTeams = folded));
+    this.changed();
   }
 
   /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */
@@ -877,6 +922,8 @@ export class AppStore {
     writeLocal("drafts", null);
     writeLocal("collapsed", null);
     writeLocal("foldedTeams", null);
+    this.visits = {};
+    writeLocal("visits", null);
     this.server = undefined;
     this.hasCredentials = false;
     this.link = { kind: "idle" };
@@ -924,7 +971,7 @@ export class AppStore {
       void this.refreshJobs();
       // Home lists every container project, those without agents too.
       void this.refreshContainers();
-      if (this.state.admin && this.instances) void this.refreshInstances();
+      void this.refreshOverview();
       this.colorsAt = 0;
       this.readColors();
       this.reopenUiPages();
@@ -1112,6 +1159,10 @@ export class AppStore {
         case "machines":
           // Each list shown is read again: a recreated machine reads running once it does.
           for (const instance of Object.keys(this.containers)) void this.refreshContainers(instance || undefined);
+          break;
+        case "peopleOverview":
+          // The app plugin pushes it whenever what People shows changed.
+          this.takeOverview(effect.value);
           break;
         case "narrationPart":
           this.requests.get(effect.request)?.part?.(effect);

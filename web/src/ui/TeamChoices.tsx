@@ -1,7 +1,7 @@
 // What agents run on: the model and effort pickers a new agent and a manager's
 // team share, and the dialog that changes what a manager's agents run with.
 import { useEffect, useRef, useState } from "react";
-import { type Choice, type LaunchProvider, defaultLabel, modelProblem, sameChoice, teamChoice } from "../kit/launch";
+import { type Choice, type LaunchProvider, defaultLabel, modelProblem, sameChoice, suggests, teamChoice } from "../kit/launch";
 import { providerName } from "../kit/usage";
 import type * as Wire from "../kit/wire";
 import { displayName } from "../kit/chatState";
@@ -44,7 +44,7 @@ export function ChoicePicker({
   disabled?: boolean;
 }) {
   // A model it does not suggest was typed.
-  const [typing, setTyping] = useState(() => !!choice.model && !provider.models.includes(choice.model));
+  const [typing, setTyping] = useState(() => !!choice.model && !suggests(provider, choice.model));
   /** Other… was just picked: its field takes the focus. */
   const [asked, setAsked] = useState(false);
   const problem = typing ? modelProblem(choice.model) : undefined;
@@ -68,7 +68,8 @@ export function ChoicePicker({
           disabled={disabled}
           options={[
             { value: "", label: defaultLabel(defaults?.model), title },
-            ...provider.models.map((m) => ({ value: m, label: <span className="mono">{m}</span> })),
+            // A model shows by its name; one named only by its id, as an id.
+            ...provider.models.map((m) => ({ value: m.id, label: m.name === m.id ? <span className="mono">{m.id}</span> : m.name, title: m.id })),
             { value: OTHER_MODEL, label: "Other…", title: "Type any model the provider takes" },
           ]}
         />

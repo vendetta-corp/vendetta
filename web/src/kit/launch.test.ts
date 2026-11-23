@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -11,7 +11,17 @@ const options = parseLaunchOptions(
   {
     default_provider: "claude",
     providers: [
-      { provider: "claude", models: ["opus", "sonnet", "haiku"], team: { model: "sonnet", effort: null } },
+      {
+        provider: "claude",
+        models: [
+          { id: "claude-opus-5-5", name: "Opus 5.5" },
+          { id: "claude-fable-5-2[1m]", name: "Fable 5.2 (1M context)" },
+          { id: "sonnet" },
+          "haiku",
+          { name: "nameless" },
+        ],
+        team: { model: "sonnet", effort: null },
+      },
       { provider: "codex", models: [], team: {} },
       { provider: "opencode", models: [], team: {} },
       { models: ["broken"] },
@@ -25,6 +35,16 @@ describe("launch options", () => {
     expect(options.default_provider).toBe("claude");
     expect(options.providers.map((p) => p.provider)).toEqual(["claude", "codex", "opencode"]);
     expect(options.providers[0].team).toEqual({ model: "sonnet" });
+    // Each model by id and name; a model the server names by id alone shows its id.
+    expect(options.providers[0].models).toEqual([
+      { id: "claude-opus-5-5", name: "Opus 5.5" },
+      { id: "claude-fable-5-2[1m]", name: "Fable 5.2 (1M context)" },
+      { id: "sonnet", name: "sonnet" },
+    ]);
+    expect(modelName(options.providers[0], "claude-opus-5-5")).toBe("Opus 5.5");
+    expect(modelName(options.providers[0], "typed-one")).toBe("typed-one");
+    expect(suggests(options.providers[0], "claude-fable-5-2[1m]")).toBe(true);
+    expect(suggests(options.providers[0], "opus")).toBe(false);
     expect(parseLaunchOptions(undefined)).toEqual({ default_provider: "", ephemeral_after_ms: 30 * 60 * 1000, providers: [] });
   });
 
@@ -222,7 +242,7 @@ describe("the new chat screen", () => {
 });
 
 describe("a running agent's model and effort", () => {
-  const claude = { provider: "claude", models: ["opus"], efforts: ["low"], live: true as const, team: {} };
+  const claude = { provider: "claude", models: [{ id: "opus", name: "Opus (latest)" }], efforts: ["low"], live: true as const, team: {} };
   const codex = { provider: "codex", models: [], efforts: ["low"], team: {} };
 
   test("are offered where the agent runs here and its provider changes them live", () => {
@@ -240,6 +260,7 @@ describe("a running agent's model and effort", () => {
     const now = parseChoiceChange({ model: "sonnet", effort: "low", queued: false, saved: true });
     expect(now).toEqual({ model: "sonnet", effort: "low", queued: false, saved: true });
     expect(choiceSummary(now!)).toBe("Now on sonnet, low effort");
+    expect(choiceSummary({ model: "claude-opus-5-5", queued: false, saved: true }, { provider: "claude", models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }], efforts: [], team: {} })).toBe("Now on Opus 5.5");
     expect(choiceSummary({ effort: "max", queued: true, saved: false })).toBe("Switches to max effort when this turn ends");
   });
 });

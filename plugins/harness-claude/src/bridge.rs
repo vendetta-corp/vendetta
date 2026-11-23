@@ -32,6 +32,9 @@ const FRESH: Duration = Duration::from_secs(5);
 /// How often a helper removes records its root's gone helpers left.
 const PRUNE_EVERY: Duration = Duration::from_secs(60);
 const COMMAND_TIME: Duration = Duration::from_secs(2);
+/// A slash command run while idle: Claude may take a while over one, and the
+/// Mod looks for a dialog it opened meanwhile.
+const SLASH_TIME: Duration = Duration::from_secs(8);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
 /// A command list is larger than any other reply.
@@ -82,6 +85,10 @@ struct WireSnapshot {
     stopped: bool,
     #[serde(default)]
     approval: Option<Value>,
+    #[serde(default)]
+    terminal_prompt: Option<Value>,
+    #[serde(default)]
+    dialog: Option<Value>,
 }
 /// A part of a snapshot in this build's shape, or left out.
 fn part<T: serde::de::DeserializeOwned>(value: Option<Value>) -> Option<T> {
@@ -111,6 +118,12 @@ struct Snapshot {
     /// The main loop's permission dialog open now, which the owner can answer
     /// from Vendetta.
     approval: Option<Approval>,
+    /// The slash command Vendetta ran whose dialog waits for an answer in
+    /// Claude's terminal.
+    terminal_prompt: Option<String>,
+    /// A dialog open in Claude's terminal that the Mod did not raise and
+    /// cannot answer.
+    dialog: Option<native::Dialog>,
 }
 impl Snapshot {
     fn read(bytes: &[u8]) -> Result<Self> {
@@ -130,6 +143,9 @@ impl Snapshot {
             usage: part(wire.usage),
             stopped: wire.stopped,
             approval: part(wire.approval),
+            terminal_prompt: part::<String>(wire.terminal_prompt)
+                .filter(|name| !name.is_empty() && name.len() <= 64),
+            dialog: part::<native::Dialog>(wire.dialog).filter(|dialog| dialog.validate().is_ok()),
         })
     }
 }
@@ -177,6 +193,8 @@ enum Settlement {
     Accepted,
     Rejected,
     Uncertain,
+    /// Run, and a dialog it opened waits for an answer in Claude's terminal.
+    Terminal,
 }
 #[derive(Deserialize)]
 struct Settle {
@@ -820,10 +838,10 @@ impl Host {
                     response["delivery"] = json!(delivery);
                 }
             } else {
-                response["error"] = json!(if status == Settlement::Rejected {
-                    "unavailable"
-                } else {
-                    "uncertain"
+                response["error"] = json!(match status {
+                    Settlement::Rejected => "unavailable",
+                    Settlement::Terminal => "terminal_prompt",
+                    _ => "uncertain",
                 });
                 response["rejected"] = json!(status == Settlement::Rejected);
             }
@@ -1113,12 +1131,17 @@ impl Host {
                 let queued = (submit && running)
                     .then(|| Queued::new(&self.identity.session_id))
                     .flatten();
+                let slash = submit
+                    && !running
+                    && command["text"]
+                        .as_str()
+                        .is_some_and(|text| text.trim_start().starts_with('/'));
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
                     command: Some(command),
                     stream,
-                    deadline: Instant::now() + COMMAND_TIME,
+                    deadline: Instant::now() + if slash { SLASH_TIME } else { COMMAND_TIME },
                     dispatched: false,
                     queued,
                     submit,
@@ -1159,6 +1182,22 @@ impl Host {
                 } else {
                     Value::Null
                 };
+                if let Some(name) = self
+                    .snapshot
+                    .as_ref()
+                    .filter(|_| self.fresh())
+                    .and_then(|s| s.terminal_prompt.as_ref())
+                {
+                    response["terminal_prompt"] = json!(name);
+                }
+                if let Some(dialog) = self
+                    .snapshot
+                    .as_ref()
+                    .filter(|_| self.fresh())
+                    .and_then(|s| s.dialog.as_ref())
+                {
+                    response["dialog"] = json!(dialog);
+                }
                 Ok(None)
             }
             Operation::Todos => {

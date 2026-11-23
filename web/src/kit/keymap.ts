@@ -341,31 +341,6 @@ export function warning(binding: string, mac: boolean): string | undefined {
   return r.kind === "taken" ? `The browser keeps it: it ${r.what}.` : `It replaces the browser’s own: it ${r.what}.`;
 }
 
-/**
- * How well a query matches a name, for the switcher: higher is better, undefined when
- * the query's letters are not all in the name in order. Whole-word and leading matches
- * count most, then runs of letters together.
- */
-export function fuzzy(query: string, name: string): number | undefined {
-  const q = query.trim().toLowerCase();
-  if (!q) return 0;
-  const n = name.toLowerCase();
-  const at = n.indexOf(q);
-  if (at >= 0) return 1000 - at + (at === 0 || /[\s\-_/.]/.test(n[at - 1]) ? 500 : 0) - n.length / 100;
-  let score = 0;
-  let from = 0;
-  let last = -2;
-  for (const c of q) {
-    if (c === " ") continue;
-    const i = n.indexOf(c, from);
-    if (i < 0) return undefined;
-    score += i === last + 1 ? 10 : i === 0 || /[\s\-_/.]/.test(n[i - 1]) ? 8 : 1;
-    last = i;
-    from = i + 1;
-  }
-  return score - n.length / 100;
-}
-
 // MARK: Jump mode
 
 /** The letters jump mode labels with, the home row first. */

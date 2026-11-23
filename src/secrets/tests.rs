@@ -64,7 +64,7 @@ impl Providers for Fixture {
     fn served(&self) -> Vec<(String, String)> {
         self.served.lock().unwrap().clone()
     }
-    fn status(&self, _: &str, _: &AtomicBool) -> Result<ProviderStatus> {
+    fn status(&self, _: &str, _: &super::Asker, _: &AtomicBool) -> Result<ProviderStatus> {
         Ok(ProviderStatus {
             name: "Fixture".into(),
             state: *self.state.lock().unwrap(),
@@ -80,7 +80,13 @@ impl Providers for Fixture {
             ],
         })
     }
-    fn search(&self, _: &str, args: &SearchArgs, _: &AtomicBool) -> Result<SearchResult> {
+    fn search(
+        &self,
+        _: &str,
+        args: &SearchArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SearchResult> {
         self.calls.lock().unwrap().search.push(args.vaults.clone());
         Ok(SearchResult {
             items: items()
@@ -93,7 +99,13 @@ impl Providers for Fixture {
                 .collect(),
         })
     }
-    fn describe(&self, reference: &SecretRef, _: Duration, _: &AtomicBool) -> Result<Described> {
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        _: Duration,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<Described> {
         self.calls
             .lock()
             .unwrap()
@@ -111,14 +123,20 @@ impl Providers for Fixture {
             field: reference.field_or_default().to_owned(),
         })
     }
-    fn reveal(&self, _: &str, _: &RevealArgs, _: &AtomicBool) -> Result<SecretValue> {
+    fn reveal(
+        &self,
+        _: &str,
+        _: &RevealArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SecretValue> {
         if self.slow.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(300));
         }
         self.calls.lock().unwrap().reveal += 1;
         Ok(SecretValue::new(VALUE.into()))
     }
-    fn save(&self, _: &str, args: &SaveArgs, _: &AtomicBool) -> Result<Item> {
+    fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Item> {
         assert!(args.fields.values().all(|value| value.expose() == VALUE));
         self.calls
             .lock()

@@ -1,9 +1,10 @@
 //! Providers (docs/protocol.md, "Providers"): what plugins declare for the
 //! worker (`set_providers`: a git host they serve, the settings people's
-//! copies of them take), the git plumbing for those git hosts, and what the
-//! admin gives a person, published as the worker's own `connections`
-//! contributions. What the apps show of a provider is the plugin's UI
-//! (docs/dev/plugin-ui.md, `connections`); the CLI drives it through `ui_call`.
+//! copies of them take), the git plumbing for those git hosts, and each
+//! person's own providers' summaries for the admin. What the apps show of a
+//! provider is the plugin's UI (docs/dev/plugin-ui.md, `connections`); the CLI
+//! drives it through `ui_call`. What the admin gives a person is
+//! `people_overview`'s, never a provider.
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
@@ -150,7 +151,7 @@ fn inherit(provider: &Value) -> Result<Map<String, Value>> {
 }
 
 /// `provider_inherits {}`: each plugin's settings its copy for a person
-/// takes, `{plugins: {PLUGIN: {KEY: VALUE}}}`, which `instance add` and
+/// takes, `{plugins: {PLUGIN: {KEY: VALUE}}}`, which `people add` and
 /// `update` write into their config.
 pub(crate) fn inherits() -> Value {
     let registry = registry().lock().unwrap();
@@ -370,243 +371,6 @@ pub(crate) fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
     }
 }
 
-// What the admin gives this person, as the worker's own connections.
-
-/// The admin's name as this person sees it.
-fn admin_name() -> String {
-    crate::people::peers::peers()
-        .and_then(|peers| {
-            peers
-                .directory()
-                .people
-                .into_iter()
-                .find(|person| person.admin)
-                .map(|person| person.display_name)
-        })
-        .unwrap_or_else(|| "the admin".into())
-}
-
-/// What the admin gives this person, as `provider` nodes they see and
-/// cannot change, by id: none on the admin's own worker.
-fn given() -> Vec<(String, Value)> {
-    let state = vendetta_protocol::state_directory();
-    let Some(modes) = crate::people::instances::setup::shared(&state) else {
-        return Vec::new();
-    };
-    let admin = admin_name();
-    let given = |mode: crate::people::instances::registry::Mode| {
-        mode == crate::people::instances::registry::Mode::Proxy
-    };
-    let state_of = |on: bool, available: Option<bool>| -> Value {
-        match (on, available) {
-            (false, _) => json!({"status": "off", "detail": "Your own"}),
-            (true, Some(false)) => {
-                json!({"status": "unavailable", "detail": format!("{admin} has none set up")})
-            }
-            (true, _) => json!({"status": "shared", "detail": format!("From {admin}")}),
-        }
-    };
-    let services_available = given(modes.services)
-        .then(crate::people::shared_services::admin_shares_any)
-        .flatten();
-    let git_hosts = git_proxy_hosts();
-    let node = |name: &str, description: &str, symbol: &str, state: Value| {
-        json!({"kind": "provider", "name": name, "description": description,
-            "icon": {"symbol": symbol}, "origin": "admin", "state": state, "actions": []})
-    };
-    let mut nodes = vec![
-        (
-            "claude-login".to_owned(),
-            node(
-                "Claude",
-                "Claude Code with the admin's login",
-                "sparkles",
-                state_of(given(modes.claude), None),
-            ),
-        ),
-        (
-            "git-proxy".to_owned(),
-            node(
-                "Git",
-                "Git through the admin's login for their git hosts",
-                "git",
-                state_of(given(modes.git), Some(!git_hosts.is_empty())),
-            ),
-        ),
-        (
-            "services".to_owned(),
-            node(
-                "Services",
-                "The admin's shared services, such as transcription and reading aloud",
-                "server",
-                state_of(given(modes.services), services_available),
-            ),
-        ),
-    ];
-    // What the admin picked for this person: each shared skill and server.
-    if let Some(shared) = crate::claude_proxy::shared_reload::provider(&admin) {
-        let mut shared_node = node(
-            shared["name"].as_str().unwrap_or_default(),
-            shared["description"].as_str().unwrap_or_default(),
-            "box",
-            shared["state"].clone(),
-        );
-        shared_node["items"] = shared["items"].clone();
-        nodes.push((
-            crate::claude_proxy::shared_tools::PROVIDER.to_owned(),
-            shared_node,
-        ));
-    }
-    nodes
-}
-
-/// The worker's `connections` contributions and their pages, one each.
-fn given_ui() -> (Vec<Value>, Vec<(String, Value)>) {
-    let mut contributions = Vec::new();
-    let mut pages = Vec::new();
-    for (order, (id, node)) in given().into_iter().enumerate() {
-        contributions.push(json!({
-            "id": id, "slot": "connections", "label": node["name"],
-            "icon": node["icon"], "order": 100 + order, "on": {"page": id},
-        }));
-        pages.push((
-            id,
-            json!({"title": node["name"], "root": "provider", "nodes": {"provider": node}}),
-        ));
-    }
-    (contributions, pages)
-}
-
-// What the admin gives each person, as switches on People.
-
-/// The People pages the worker builds on request: `people-NAME`.
-pub(super) const PEOPLE_PAGE: &str = "people-";
-/// People pages kept at once; the least recently opened goes first.
-const PEOPLE_KEPT: usize = 24;
-
-fn opened() -> &'static Mutex<BTreeMap<String, std::time::Instant>> {
-    static OPENED: OnceLock<Mutex<BTreeMap<String, std::time::Instant>>> = OnceLock::new();
-    OPENED.get_or_init(Default::default)
-}
-
-/// A device opened `page`: whether it is a People page of the worker's,
-/// which it builds from now on.
-pub(crate) fn open(page: &str) -> bool {
-    let Some(person) = page.strip_prefix(PEOPLE_PAGE) else {
-        return false;
-    };
-    if !crate::people::admin::is_admin() || person.is_empty() {
-        return false;
-    }
-    let mut opened = opened().lock().unwrap();
-    opened.insert(person.to_owned(), std::time::Instant::now());
-    while opened.len() > PEOPLE_KEPT {
-        let oldest = opened
-            .iter()
-            .min_by_key(|(_, at)| **at)
-            .map(|(person, _)| person.clone())
-            .expect("over the limit");
-        opened.remove(&oldest);
-    }
-    true
-}
-
-/// One person's switches and own connections: a caption, a `toggle_row`
-/// per capability, and a line per provider of their own. Empty for anyone
-/// Vendetta did not add, such as `_machines`.
-fn person_page(person: &str) -> Value {
-    let mut nodes = Map::new();
-    let mut children = Vec::new();
-    let given = crate::people::instances::given(person).ok().flatten();
-    if let Some((_, providers)) = &given {
-        // An update for them under way: every switch waits for it.
-        let busy = crate::people::admin::jobs::list().iter().any(|job| {
-            job.target == person
-                && job.instance.is_none()
-                && matches!(job.state, crate::people::admin::jobs::State::Running)
-                && matches!(job.kind, crate::people::admin::jobs::Kind::InstanceUpdate)
-        });
-        children.push("takes".to_owned());
-        nodes.insert(
-            "takes".into(),
-            json!({"kind": "text", "text": "Takes from you", "style": "caption"}),
-        );
-        for provider in providers.as_array().into_iter().flatten() {
-            let Some(id) = provider["id"].as_str() else {
-                continue;
-            };
-            let on = provider["state"]["status"] == "shared";
-            let mut row = json!({"kind": "toggle_row", "title": provider["name"],
-                "detail": provider["description"], "value": on,
-                "on": {"action": "share", "args": {"capability": id, "on": !on}}});
-            if let Some(note) = provider["state"]["detail"].as_str() {
-                row["status"] = json!(note);
-                row["tone"] = json!("muted");
-            }
-            if busy {
-                row["busy"] = json!(true);
-            }
-            if on && let Some(confirm) = provider["confirm_off"].as_str() {
-                row["confirm_off"] = json!(confirm);
-            }
-            let key = format!("cap:{id}");
-            nodes.insert(key.clone(), row);
-            children.push(key);
-        }
-    }
-    // Their own connections, as their worker last said: status only.
-    let theirs = crate::people::peers::peers()
-        .and_then(|peers| {
-            peers
-                .links
-                .get(person)
-                .map(|link| link.snapshot().providers)
-        })
-        .unwrap_or_default();
-    if given.is_some() {
-        for provider in theirs {
-            let (Some(id), Some(name)) = (provider["id"].as_str(), provider["name"].as_str())
-            else {
-                continue;
-            };
-            let state = &provider["state"];
-            let line = vendetta_kit::providers::person_line(
-                name,
-                state["status"].as_str().unwrap_or_default(),
-                state["account"].as_str(),
-                state["detail"].as_str(),
-            );
-            let key = format!("own:{id}");
-            nodes.insert(
-                key.clone(),
-                json!({"kind": "text", "text": line, "style": "caption"}),
-            );
-            children.push(key);
-        }
-    }
-    nodes.insert(
-        "top".into(),
-        json!({"kind": "stack", "axis": "column", "children": children}),
-    );
-    json!({"title": "Takes from you", "root": "top", "nodes": nodes})
-}
-
-/// The People contribution and each page a device opened: the admin's only.
-fn people_ui() -> (Vec<Value>, Vec<(String, Value)>) {
-    if !crate::people::admin::is_admin() {
-        return (Vec::new(), Vec::new());
-    }
-    let contribution = json!({"id": "given", "slot": "people", "label": "Takes from you",
-        "icon": {"symbol": "person"}, "inline": true, "order": -10,
-        "on": {"page": PEOPLE_PAGE.trim_end_matches('-')}});
-    let people: Vec<String> = opened().lock().unwrap().keys().cloned().collect();
-    let pages = people
-        .into_iter()
-        .map(|person| (format!("{PEOPLE_PAGE}{person}"), person_page(&person)))
-        .collect();
-    (vec![contribution], pages)
-}
-
 /// Builds the worker's own UI again and publishes what changed: whether
 /// anything did, for the `ui` event.
 pub(crate) fn republish() -> Result<bool> {
@@ -614,41 +378,12 @@ pub(crate) fn republish() -> Result<bool> {
     // one never puts back what a newer one replaced.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap();
-    let (mut contributions, mut pages) = given_ui();
+    let (mut contributions, mut pages) = (Vec::new(), Vec::new());
     if let Some((contribution, page)) = crate::secrets::page::published() {
         contributions.push(contribution);
         pages.push(page);
     }
-    let (people, people_pages) = people_ui();
-    let on_demand = if people.is_empty() {
-        Value::Null
-    } else {
-        json!([PEOPLE_PAGE])
-    };
-    contributions.extend(people);
-    pages.extend(people_pages);
-    crate::plugins::ui::publish_worker(&Value::Array(contributions), &on_demand, &pages)
-}
-
-/// A device's call on one of the worker's own nodes: a People switch. The
-/// owner's alone; it starts the update and answers at once.
-pub(crate) fn worker_call(page: &str, action: &str, args: &Value, caller: &Value) -> Result<Value> {
-    ensure!(
-        caller["owner"] == true,
-        "Only you change what people take from you, from the apps or a terminal"
-    );
-    let person = page
-        .strip_prefix(PEOPLE_PAGE)
-        .context("ui_unknown: no such page")?;
-    match action {
-        "share" => {
-            let capability = args["capability"].as_str().context("Which capability")?;
-            let on = args["on"].as_bool().context("on is true or false")?;
-            crate::people::admin::share_capability(person, capability, on)?;
-            Ok(json!({}))
-        }
-        other => bail!("ui_unknown: no action {other}"),
-    }
+    crate::plugins::ui::publish_worker(&Value::Array(contributions), &Value::Null, &pages)
 }
 
 /// Keeps the worker's own UI current: built again every couple of seconds,
@@ -668,26 +403,6 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
                 std::thread::sleep(TICK);
             }
         });
-}
-
-/// The hosts the admin's git proxy serves this person, from the gitconfig it
-/// keeps in their machines' git folders.
-fn git_proxy_hosts() -> Vec<String> {
-    let Some(person) = crate::people::person::current() else {
-        return Vec::new();
-    };
-    let machines = person.root.join("targets/git");
-    let text = std::fs::read_dir(machines)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .find_map(|entry| std::fs::read_to_string(entry.path().join(GITCONFIG)).ok());
-    text.unwrap_or_default()
-        .lines()
-        .filter_map(|line| line.trim().strip_prefix("insteadOf = https://"))
-        .filter_map(|rest| rest.strip_suffix('/'))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// A person's own connections as the admin may see them: each plugin's

@@ -530,7 +530,7 @@ fn validate_changed_at(schedule: &Schedule, previous: Option<&Schedule>, now: i6
 /// to declare, a schedule names one it knows; elsewhere any harness id
 /// stands, and a run of one that is off says so.
 fn known_harness(schedule: &Schedule) -> Result<()> {
-    if !crate::people::capabilities::in_worker()
+    if !crate::worker::in_worker()
         || crate::agents::harness::registry::get(&schedule.provider).is_some()
     {
         return Ok(());

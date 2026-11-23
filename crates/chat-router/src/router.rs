@@ -385,6 +385,14 @@ struct ApprovalMenu {
     token: String,
 }
 
+/// A dialog the agent waits on in its terminal that the chat was told of.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct DialogNotice {
+    id: String,
+    process_key: String,
+}
+
 /// A permission dialog as `read_agent_approval` describes it.
 #[derive(Deserialize)]
 struct OpenApproval {
@@ -543,6 +551,9 @@ pub struct Topic {
     /// The Allow/Deny message for the agent's open permission dialog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     approval: Option<ApprovalMenu>,
+    /// The terminal dialog the chat was told of, so it is told once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dialog: Option<DialogNotice>,
     #[serde(default)]
     running: Option<RunningMessage>,
     #[serde(default)]

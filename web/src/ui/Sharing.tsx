@@ -1,8 +1,6 @@
-// People, container projects, and shares: the admin's People screen, the
-// machine panel, new container projects with their jobs, the share sheet, and
-// the marks shared chats carry (docs/app-protocol.md).
-import { KIT } from "../kit/constants";
-import { ArrowLeftRight, ArrowUpCircle, Check, CircleAlert, Container, Copy, Download, FolderGit2, GitBranch, LogOut, Play, QrCode as QrIcon, RefreshCw, RotateCw, Share2, Square, Trash2, UserRound, UserRoundPlus, UsersRound, X } from "lucide-react";
+// Container projects and shares: the machine panel, new container projects
+// with their jobs, and the marks shared chats carry (docs/app-protocol.md).
+import { ArrowLeftRight, ArrowUpCircle, Check, Container, Download, FolderGit2, GitBranch, LogOut, Play, RefreshCw, RotateCw, Share2, Square, Trash2, X } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { useEffect, useMemo, useState } from "react";
 import type { AgentMachine } from "../kit/models";
@@ -10,7 +8,6 @@ import { shortPath } from "../kit/launch";
 import {
   type ContainerProject,
   type Job,
-  type Pairing,
   type Person,
   type RemovalPlan,
   type SharedFrom,
@@ -20,30 +17,22 @@ import {
   cloneName,
   inputBlocked,
   jobSteps,
-  shareable,
   sharedWith,
-  until,
-  validDisplayName,
-  validPersonName,
   folderName,
   machineName,
   plainJobFailure,
   machineError,
-  jobTitle,
-  peopleJobs,
-  OWN_MACHINES,
 } from "../kit/sharing";
 import * as kit from "../kit/rust";
 import { type ProviderItem } from "../kit/providers";
 import { type UiContribution } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
-import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, MachineMark, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
-import { finePointer, usePhone } from "./viewport";
-import { PeoplePickerLink, SourcePicker, useOpenPages } from "./Connections";
-import { pageKey } from "../model/slices/ui";
-import { PluginInline } from "./plugin/PluginPage";
+import { Button, type Confirmation, ConfirmDialog, Dialog, Segmented, SkeletonRows, Spinner, Switch, cx } from "./common";
+import { finePointer } from "./viewport";
+import { SourcePicker } from "./Connections";
 import { UiIcon } from "./plugin/icons";
 import { useSlot } from "./plugin/slots";
+import { ShareProject } from "./People";
 
 // MARK: Marks
 
@@ -144,11 +133,11 @@ export function JobProgress({ job, onRetry, retrying }: { job: Job; onRetry?: ()
 }
 
 /** The job a request started, live from `jobs` events; `undefined` before any. */
-function useJob(id?: string): Job | undefined {
+export function useJob(id?: string): Job | undefined {
   return useApp((s) => (id ? s.state.jobs?.find((j) => j.id === id) : undefined));
 }
 
-const jobId = (outcome: RequestOutcome): string | undefined => (outcome.kind === "done" ? store.jobOf(outcome.value)?.id ?? jobRef(outcome.value) : undefined);
+export const jobId = (outcome: RequestOutcome): string | undefined => (outcome.kind === "done" ? store.jobOf(outcome.value)?.id ?? jobRef(outcome.value) : undefined);
 function jobRef(value: unknown): string | undefined {
   const job = (value as { job?: unknown } | null)?.job;
   if (typeof job === "string") return job;
@@ -174,423 +163,6 @@ export function QrCode({ text, size = 176 }: { text: string; size?: number }) {
       <rect width={path.count} height={path.count} className="qr__paper" />
       <path d={path.d} className="qr__ink" />
     </svg>
-  );
-}
-
-/** What the admin hands a new person: the code, its QR, the address, and the tailnet reminder. */
-export function PairingHandover({ pairing, person }: { pairing: Pairing; person: string }) {
-  const copy = (text: string, what: string) => void navigator.clipboard?.writeText(text).then(() => store.showToast(`${what} copied`));
-  return (
-    <div className="handover">
-      <QrCode text={pairing.qr || pairing.code} />
-      <div className="handover__text">
-        <span className="field__label">Pairing code for {person}</span>
-        <div className="handover__code">
-          <code className="mono">{pairing.code}</code>
-          <Button size="sm" variant="ghost" label="Copy code" icon={<Copy size={14} />} onClick={() => copy(pairing.code, "Code")} />
-        </div>
-        {pairing.web_url && (
-          <>
-            <span className="field__label">Web address</span>
-            <div className="handover__code">
-              <code className="mono">{pairing.web_url}</code>
-              <Button size="sm" variant="ghost" label="Copy address" icon={<Copy size={14} />} onClick={() => copy(pairing.web_url, "Address")} />
-            </div>
-          </>
-        )}
-        {pairing.expires_ms > 0 && <span className="small muted">Expires {until(pairing.expires_ms)}.</span>}
-        <p className="small muted">Their phone or computer needs access to this tailnet to reach that address.</p>
-      </div>
-    </div>
-  );
-}
-
-// MARK: People
-
-/** The admin's People screen: each person's Vendetta, their projects' machines, and what the admin does for them. */
-export function People() {
-  const admin = useApp((s) => s.state.admin);
-  const simple = useApp((s) => s.simple);
-  const instances = useApp((s) => s.instances);
-  const slot = useSlot("people");
-  const paged = useMemo(() => slot.filter((c): c is UiContribution & { on: { page: string } } => "page" in c.on), [slot]);
-  // Inline contributions' pages are drawn in each card; the others are rows opening theirs.
-  const inline = useMemo(() => paged.filter((c) => c.inline), [paged]);
-  const pickers = useMemo(() => paged.filter((c) => !c.inline), [paged]);
-  const names = admin ? [OWN_MACHINES, ...(instances ?? []).map((i) => i.name)].join("\n") : "";
-  useOpenPages(useMemo(() => inline.flatMap((c) => (names ? names.split("\n") : []).map((name) => ({ plugin: c.plugin, page: `${c.on.page}-${name}` }))), [inline, names]));
-  const machinesInline = useApp((s) => inline.some((c) => filled(s.uiPages.get(pageKey(c.plugin, `${c.on.page}-${OWN_MACHINES}`))?.data)));
-  const error = useApp((s) => s.instancesError);
-  const online = useApp((s) => s.link.kind === "online");
-  const busy = useApp((s) => s.sharingBusy);
-  const [adding, setAdding] = useState(false);
-  const [pairing, setPairing] = useState<{ person: string; pairing: Pairing }>();
-  const [removing, setRemoving] = useState<{ name: string; display: string; plan: RemovalPlan }>();
-  const [renaming, setRenaming] = useState<{ name: string; display: string }>();
-  const [machine, setMachine] = useState<{ instance: string; display: string; project: string }>();
-  const allJobs = useApp((s) => s.state.jobs);
-  const jobs = useMemo(() => peopleJobs(allJobs), [allJobs]);
-  useEffect(() => {
-    if (online && admin) void store.refreshInstances();
-  }, [online, admin]);
-  // Any person's job that ends, here or on another device, changes the list: read it again.
-  const ended = useApp((s) => (s.state.jobs ?? []).filter((j) => j.kind.startsWith("instance_") && j.state !== "running").map((j) => j.id).join(" "));
-  useEffect(() => {
-    if (ended && online && admin) void store.refreshInstances();
-  }, [ended]);
-  if (!admin) {
-    return (
-      <main className="screen" aria-label="People">
-        <header className="screen__head">
-          <h1>People</h1>
-        </header>
-        <div className="screen__body">
-          <Empty icon={<UsersRound size={22} />} title="Only the admin manages people" />
-        </div>
-      </main>
-    );
-  }
-  const behind = (instances ?? []).filter((i) => !i.current).length;
-  const update = async (name?: string) => {
-    await store.sharing("people", "update", name ? { name } : {}, name ? `update:${name}` : "update", undefined, 60);
-  };
-  const retry = (job: Job) => {
-    if (job.kind === "instance_add") return void store.sharing("people", "add", { name: job.target }, "add", undefined, 60);
-    if (job.kind === "instance_update") return void update(!job.target || job.target === "all" ? undefined : job.target);
-  };
-  const pair = async (name: string, display: string) => {
-    const result = await store.pairPerson(name);
-    if (result) setPairing({ person: display, pairing: result });
-  };
-  return (
-    <main className="screen screen--people" aria-label="People">
-      <header className="screen__head">
-        <h1>People</h1>
-        <span className="screen__spacer" />
-        {behind > 0 && !simple && (
-          <Button size="sm" icon={<Download size={14} />} busy={busy.has("update")} onClick={() => void update()}>
-            Update all
-          </Button>
-        )}
-        <Button size="sm" variant="primary" icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>
-          Add person
-        </Button>
-      </header>
-      <div className="screen__body">
-        <div className="people">
-          {jobs.length > 0 && (
-            <section className="panel" aria-label="In progress">
-              <h2>In progress</h2>
-              {jobs.map((job) => (
-                <div key={job.id} className="people__job">
-                  <strong>{jobTitle(job)}</strong>
-                  <JobProgress job={job} onRetry={job.kind === "instance_remove" ? undefined : () => retry(job)} />
-                </div>
-              ))}
-            </section>
-          )}
-          {(pickers.length > 0 || machinesInline) && (
-            <section className="panel person" aria-label="Your container projects">
-              <div className="person__head">
-                <Container size={18} aria-hidden />
-                <div className="setting__text">
-                  <strong>Your container projects</strong>
-                </div>
-              </div>
-              {inline.map((c) => (
-                <PeopleInline key={`${c.plugin}/${c.id}`} contribution={c} name={OWN_MACHINES} display="your container projects" />
-              ))}
-              {pickers.map((c) => (
-                <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={OWN_MACHINES} />
-              ))}
-            </section>
-          )}
-          {!instances && !error && <SkeletonRows count={3} label="Loading people" />}
-          {error && !instances && <Empty icon={<CircleAlert size={22} />} title="Couldn’t list people">{error}</Empty>}
-          {instances && !instances.length && (
-            <Empty icon={<UsersRound size={22} />} title="Nobody else yet" action={<Button icon={<UserRoundPlus size={14} />} onClick={() => setAdding(true)}>Add person</Button>}>
-              Each person gets their own Vendetta on this computer, with their own chats. Their agents run only in their container projects.
-            </Empty>
-          )}
-          {instances?.map((i) => (
-            <section key={i.name} className="panel person" aria-label={i.display_name}>
-              <div className="person__head">
-                <UserRound size={18} aria-hidden />
-                <div className="setting__text">
-                  <strong>{i.display_name}</strong>
-                  {simple ? <span className="small muted">{i.projects.length === 1 ? "1 project" : `${i.projects.length} projects`}</span> : <span className="small muted mono">{i.name}</span>}
-                </div>
-                {/* As iOS: Simple says whether they are up, Advanced the whole status, toned by whether they are current. */}
-                <span className={cx("person__state small", i.worker_running && i.link === "linked" ? (simple || i.current ? "tone-live-text" : "tone-ask-text") : "tone-alarm-text")}>
-                  {simple ? (i.worker_running && i.link === "linked" ? "Up" : "Not reachable") : kit.sharingInstanceStatus(i.worker_running, i.link === "linked", i.current, i.state)}
-                </span>
-              </div>
-              {/* Simple shows a person's address only while it needs the admin. */}
-              {i.address && (!simple || i.address.state === "waiting" || i.address.state === "unavailable") && (
-                <p className={cx("small person__address", i.address.state === "waiting" ? "tone-ask-text" : i.address.state === "unavailable" ? "tone-alarm-text" : "muted")}>
-                  {kit.sharingAddressShown(i.address.state, i.address.note)}
-                </p>
-              )}
-              {i.address?.policy && !simple && (
-                <details className="person__policy small">
-                  <summary>Policy snippet for every name</summary>
-                  <pre className="mono">{i.address.policy}</pre>
-                  <Button size="sm" variant="ghost" label="Copy policy snippet" icon={<Copy size={14} />} onClick={() => void navigator.clipboard?.writeText(i.address!.policy!).then(() => store.showToast("Policy snippet copied"))} />
-                </details>
-              )}
-              {inline.map((c) => (
-                <PeopleInline key={`${c.plugin}/${c.id}`} contribution={c} name={i.name} display={i.display_name} />
-              ))}
-              {pickers.map((c) => (
-                <PeoplePickerLink key={`${c.plugin}/${c.id}`} contribution={c} name={i.name} />
-              ))}
-              {!simple && <ul className="person__projects" aria-label={`${i.display_name}’s projects`}>
-                {i.projects.length === 0 && <li className="small muted">No projects yet</li>}
-                {i.projects.map((p) =>
-                  p.machine ? (
-                    <li key={p.name}>
-                      <button type="button" className="person__project" onClick={() => setMachine({ instance: i.name, display: i.display_name, project: p.name })} aria-label={`${p.name} machine`}>
-                        <span className="mono">{p.name}</span>
-                        <MachineMark machine={p.machine} named={false} />
-                      </button>
-                    </li>
-                  ) : (
-                    <li key={p.name} className="person__project is-plain">
-                      <span className="mono">{p.name}</span>
-                    </li>
-                  ),
-                )}
-              </ul>}
-              <div className="person__actions">
-                <Button size="sm" icon={<QrIcon size={14} />} busy={busy.has(`pair:${i.name}`)} onClick={() => void pair(i.name, i.display_name)}>
-                  New pairing code
-                </Button>
-                {!i.current && !simple && (
-                  <Button size="sm" icon={<Download size={14} />} busy={busy.has(`update:${i.name}`)} onClick={() => void update(i.name)}>
-                    Update
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" onClick={() => setRenaming({ name: i.name, display: i.display_name })}>
-                  Rename
-                </Button>
-                <span className="screen__spacer" />
-                <Button
-                  size="sm"
-                  variant="danger"
-                  icon={<Trash2 size={14} />}
-                  busy={busy.has(`remove:${i.name}`)}
-                  onClick={async () => {
-                    const plan = await store.removalPlan("people", { name: i.name }, `remove:${i.name}`);
-                    if (plan) setRemoving({ name: i.name, display: i.display_name, plan });
-                  }}
-                >
-                  Remove
-                </Button>
-              </div>
-            </section>
-          ))}
-          <p className="small muted">A paired admin device can add and remove people and their containers on this computer. Revoke a lost one at once.</p>
-        </div>
-      </div>
-      {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
-      {pairing && (
-        <Dialog title={`Pair ${pairing.person}`} onClose={() => setPairing(undefined)} footer={<Button onClick={() => setPairing(undefined)}>Done</Button>}>
-          <PairingHandover pairing={pairing.pairing} person={pairing.person} />
-        </Dialog>
-      )}
-      {removing && <RemovePersonDialog {...removing} onClose={() => setRemoving(undefined)} />}
-      {renaming && <RenamePersonDialog {...renaming} onClose={() => setRenaming(undefined)} />}
-      {machine && <MachinePanel project={machine.project} instance={machine.instance} owner={machine.display} onClose={() => setMachine(undefined)} />}
-    </main>
-  );
-}
-
-/** A page with something to draw: its root has children. */
-function filled(page: { root: string; nodes: Record<string, { children?: string[] }> } | undefined): boolean {
-  return !!page && (page.nodes[page.root]?.children?.length ?? 0) > 0;
-}
-
-/** An inline `people` contribution's page for one person (or their own machines), drawn in their card; nothing while it has nothing to show. */
-function PeopleInline({ contribution, name, display }: { contribution: UiContribution & { on: { page: string } }; name: string; display: string }) {
-  const phone = usePhone();
-  const page = `${contribution.on.page}-${name}`;
-  const shown = useApp((s) => filled(s.uiPages.get(pageKey(contribution.plugin, page))?.data));
-  if (!shown) return null;
-  return (
-    <div className="person__inline" role="group" aria-label={`${contribution.label}: ${display}`}>
-      <PluginInline plugin={contribution.plugin} page={page} narrow={phone} />
-    </div>
-  );
-}
-
-function AddPersonDialog({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("");
-  const [display, setDisplay] = useState("");
-  const [id, setId] = useState<string>();
-  const [pairing, setPairing] = useState<Pairing>();
-  const job = useJob(id);
-  const busy = useApp((s) => s.sharingBusy.has("add") || s.sharingBusy.has(`pair:${name}`));
-  const people = useApp((s) => s.state.people ?? NOBODY);
-  const instances = useApp((s) => s.instances);
-  const shownName = display.trim() || name;
-  const nameOk = validPersonName(name);
-  const displayOk = !display.trim() || validDisplayName(display.trim());
-  // Someone already here, by their user's name or the one others see.
-  const taken = (typed: string) =>
-    !!typed &&
-    [...people.flatMap((p) => [p.name, p.display_name]), ...(instances ?? []).flatMap((i) => [i.name, i.display_name])].some((known) => !!known && known.toLowerCase() === typed.toLowerCase());
-  const nameTaken = taken(name);
-  const displayTaken = !!display.trim() && taken(display.trim());
-  useEffect(() => {
-    if (!instances) void store.refreshInstances();
-  }, []);
-  const start = async () => {
-    const outcome = await store.sharing("people", "add", { name, ...(display.trim() ? { display_name: display.trim() } : {}) }, "add", undefined, 60);
-    setId(jobId(outcome));
-  };
-  // Done brings the code to hand over, once their Vendetta linked; if it was
-  // still starting, a new code is a tap away rather than a refusal.
-  useEffect(() => {
-    if (job?.state !== "done" || pairing) return;
-    void store.refreshInstances();
-    if (job.pairing) setPairing(job.pairing);
-  }, [job?.state, job?.pairing]);
-  const newCode = async () => {
-    const p = await store.pairPerson(name);
-    if (p) setPairing(p);
-  };
-  return (
-    <Dialog
-      title={pairing ? `Pair ${shownName}` : "Add person"}
-      onClose={onClose}
-      footer={
-        job ? (
-          <Button variant={job.state === "done" ? "primary" : "secondary"} onClick={onClose}>
-            {job.state === "running" ? "Close, it keeps going" : "Done"}
-          </Button>
-        ) : (
-          <>
-            <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" busy={busy} disabled={!nameOk || !displayOk || nameTaken || displayTaken} onClick={() => void start()}>
-              Add
-            </Button>
-          </>
-        )
-      }
-    >
-      {!job && (
-        <>
-          <label className="field">
-            <span className="field__label">Name</span>
-            <input value={name} onChange={(e) => setName(e.target.value.trim().toLowerCase())} placeholder="ana" aria-label="Name" autoFocus={finePointer()} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
-            <span className={cx("field__help", ((name && !nameOk) || nameTaken) && "is-error")} aria-live="polite">
-              {nameTaken ? "Someone is already called that." : name && !nameOk ? "Lowercase letters, digits, dashes, and underscores, starting with a letter." : "Lowercase letters, digits, dashes, and underscores."}
-            </span>
-          </label>
-          <label className="field">
-            <span className="field__label">Display name</span>
-            <input value={display} onChange={(e) => setDisplay(e.target.value)} placeholder={name || "Ana"} aria-label="Display name" spellCheck={false} autoComplete="off" />
-            <span className={cx("field__help", (!displayOk || displayTaken) && "is-error")} aria-live="polite">
-              {displayTaken ? "Someone is already called that." : displayOk ? "What others see when they share with them." : "1–40 characters, no quotes."}
-            </span>
-          </label>
-        </>
-      )}
-      {job && !pairing && <JobProgress job={job} onRetry={() => void start()} retrying={busy} />}
-      {job?.state === "done" && !pairing && (
-        <div className="pair-later">
-          <p className="small muted">{shownName}’s Vendetta is still starting. Make a pairing code once it is up.</p>
-          <Button variant="primary" busy={busy} onClick={() => void newCode()}>
-            New pairing code
-          </Button>
-        </div>
-      )}
-      {pairing && <PairingHandover pairing={pairing} person={shownName} />}
-    </Dialog>
-  );
-}
-
-function RenamePersonDialog({ name, display, onClose }: { name: string; display: string; onClose: () => void }) {
-  const [value, setValue] = useState(display);
-  const busy = useApp((s) => s.sharingBusy.has(`rename:${name}`));
-  const ok = validDisplayName(value.trim());
-  const save = async () => {
-    const outcome = await store.sharing("people", "rename", { name, display_name: value.trim() }, `rename:${name}`, `${name} is now ${value.trim()}`);
-    if (outcome.kind === "done") {
-      void store.refreshInstances();
-      onClose();
-    }
-  };
-  return (
-    <Dialog
-      title={`Rename ${display}`}
-      onClose={onClose}
-      className="dialog--confirm"
-      footer={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={busy} disabled={!ok || value.trim() === display} onClick={() => void save()}>
-            Rename
-          </Button>
-        </>
-      }
-    >
-      <label className="field">
-        <span className="field__label">Display name</span>
-        <input value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && ok && void save()} autoFocus spellCheck={false} autoComplete="off" />
-        {!ok && <span className="field__help is-error">1–40 characters, no quotes.</span>}
-      </label>
-    </Dialog>
-  );
-}
-
-function RemovePersonDialog({ name, display, plan, onClose }: { name: string; display: string; plan: RemovalPlan; onClose: () => void }) {
-  const [typed, setTyped] = useState("");
-  const [id, setId] = useState<string>();
-  const job = useJob(id);
-  const busy = useApp((s) => s.sharingBusy.has(`remove:${name}`));
-  const remove = async () => {
-    const outcome = await store.sharing("people", "remove", { plan: plan.plan }, `remove:${name}`, undefined, 60);
-    setId(jobId(outcome));
-  };
-  useEffect(() => {
-    if (job?.state === "done") void store.refreshInstances();
-  }, [job?.state]);
-  return (
-    <Dialog
-      title={job?.state === "done" ? `${display} was removed` : job?.state === "failed" ? `Removing ${display} failed` : job ? `Removing ${display}` : `Remove ${display}?`}
-      onClose={onClose}
-      footer={
-        job ? (
-          <Button onClick={onClose}>{job.state === "running" ? "Close, it keeps going" : "Done"}</Button>
-        ) : (
-          <>
-            <Button onClick={onClose}>Cancel</Button>
-            <Button variant="danger" busy={busy} disabled={typed !== name} onClick={() => void remove()}>
-              Remove {display}
-            </Button>
-          </>
-        )
-      }
-    >
-      {job ? (
-        <JobProgress job={job} />
-      ) : (
-        <>
-          {plan.lines.length > 0 && (
-            <ul className="confirm__items">
-              {plan.lines.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          )}
-          <label className="field">
-            <span className="field__label">Type {name} to remove them</span>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus spellCheck={false} autoComplete="off" aria-label={`Type ${name} to confirm`} />
-          </label>
-        </>
-      )}
-    </Dialog>
   );
 }
 
@@ -629,7 +201,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
     const timer = setTimeout(() => void store.refreshContainers(instance), 1500);
     return () => clearTimeout(timer);
   }, [expecting, p?.state, list]);
-  const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { instance } : {}), ...extra });
+  const args = (extra: Record<string, unknown> = {}) => ({ name: project, ...(instance ? { person: instance } : {}), ...extra });
   const act = async (action: string, done?: string) => {
     // Recreate was confirmed, its stopping included.
     const extra = action === "recreate" ? { stop: true } : {};
@@ -647,18 +219,18 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
   // As asked while the list catches up: Stop right after Start, Start right after Stop.
   const running = expecting ? expecting.state === "running" : p?.state === "running";
   // A recorded project with no machine is being made while its create runs; else it was never finished.
-  const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.instance ?? "") === (instance ?? "")));
+  const creating = useApp((s) => !!s.state.jobs?.some((j) => j.kind === "project_create" && j.state === "running" && j.target === project && (j.person ?? "") === (instance ?? "")));
   const absent = p?.state === "absent";
   return (
     <Dialog title={<span className="machine-title"><Container size={16} aria-hidden /> {owner ? `${owner}’s ${project}` : project}</span>} onClose={onClose} className="machine-panel">
-      {!list && !error && <SkeletonRows count={2} label="Loading the machine" />}
+      {!list && !error && <SkeletonRows count={2} label="Loading the container" />}
       {error && !list && <p className="tone-alarm-text small">{error}</p>}
       {list && !p && !removing && <p className="muted">{project} isn’t a container project.</p>}
       {p && (
         <>
           <dl className="facts">
             <div>
-              <dt>Machine</dt>
+              <dt>Container</dt>
               <dd className={cx(expecting ? "muted" : running ? "tone-live-text" : p.state === "stopped" ? "muted" : "tone-alarm-text")} aria-live="polite">
                 {expecting ? expecting.label : kit.machineStateLabel(p.state)}
               </dd>
@@ -686,7 +258,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
               </div>
             )}
           </dl>
-          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the machine to use it." : "Vendetta was updated: recreate the machine to run its new image."}</p>}
+          {!p.image_current && !absent && <p className="small tone-ask-text">{simple ? "Vendetta was updated: update the container to use it." : "Vendetta was updated: recreate the container to run its new image."}</p>}
           {p.unfetched?.length && !simple ? (
             <p className="small muted">
               <GitBranch size={13} aria-hidden /> Not fetched yet: <span className="mono">{p.unfetched.join(", ")}</span>
@@ -695,7 +267,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
           {/* A runtime's own error helps; a link's ("event channel closed") is how it reads while it stops. */}
           {machineError(p, !!expecting) && <p className="small tone-alarm-text">{machineError(p, !!expecting)}</p>}
           {job && <JobProgress job={job} onRetry={() => void act(job.kind === "machine_recreate" ? "recreate" : job.kind === "project_create" ? "finish" : "update")} />}
-          {absent && !job && (creating ? <p className="small muted">Its machine is being made.</p> : <p className="small tone-alarm-text">Its machine was never finished. Finish creating it, or remove it.</p>)}
+          {absent && !job && (creating ? <p className="small muted">Its container is being made.</p> : <p className="small tone-alarm-text">Its container was never finished. Finish creating it, or remove it.</p>)}
           {said && (
             <p className="small muted machine-panel__said" role="status">
               <Check size={13} aria-hidden /> {said}
@@ -734,7 +306,7 @@ export function MachinePanel({ project, instance, owner, onClose }: { project: s
             {/* Simple mode recreates only to update an old image, and says so. */}
             {!absent && (!simple || !p.image_current) && (
               <Button size="sm" icon={<RefreshCw size={14} />} busy={busy.has(`machine:recreate:${project}`)} onClick={() => setRecreating(true)}>
-                {simple ? "Update the machine" : "Recreate"}
+                {simple ? "Update the container" : "Recreate"}
               </Button>
             )}
             <span className="screen__spacer" />
@@ -786,7 +358,7 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   const busy = useApp((s) => s.sharingBusy.has(key));
   useEffect(() => {
     setPlan(undefined);
-    void store.removalPlan("projects", { name: project.name, ...(deleteFolder ? { delete_folder: true } : {}), ...(instance ? { instance } : {}) }, key).then(setPlan);
+    void store.removalPlan("projects", { name: project.name, ...(deleteFolder ? { delete_folder: true } : {}), ...(instance ? { person: instance } : {}) }, key).then(setPlan);
   }, [deleteFolder]);
   useEffect(() => {
     if (job?.state !== "done") return;
@@ -801,13 +373,13 @@ function RemoveContainerDialog({ project, instance, onClose, onRemoved }: { proj
   const remove = async () => {
     if (!plan) return;
     setRefused(undefined);
-    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(instance ? { instance } : {}) }, key, undefined, 60, true);
+    const outcome = await store.sharing("projects", "remove", { plan: plan.plan, ...(instance ? { person: instance } : {}) }, key, undefined, 60, true);
     if (outcome.kind !== "done") return setRefused(outcome.kind === "uncertain" ? `${outcome.message} It may have started; look before trying again.` : outcome.message);
     setId(jobId(outcome));
   };
   return (
     <Dialog
-      title={`Remove ${project.name}’s machine?`}
+      title={`Remove ${project.name}’s container?`}
       onClose={job?.state === "done" ? onRemoved : onClose}
       footer={
         job ? (
@@ -875,7 +447,7 @@ export type ContainerFrom = "existing" | "new" | "clone";
 export function ContainerDialog({ existing, folder, onClose }: { existing?: string; folder?: string; onClose: () => void }) {
   const admin = useApp((s) => s.state.admin);
   const people = useApp((s) => s.state.people ?? NOBODY);
-  const instances = useApp((s) => s.instances);
+  const overviewPeople = useApp((s) => s.overview?.people);
   const [from, setFrom] = useState<ContainerFrom>(existing ? "existing" : "new");
   // Simple mode: a name, or a Git URL instead; no folder of one's own, and only one's own project.
   const simple = useApp((s) => s.simple) && !existing;
@@ -911,9 +483,9 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   // Changing what to make clears an earlier refusal.
   useEffect(() => setRefused(undefined), [from, path, name, url, instance, source]);
   useEffect(() => {
-    if (admin && !instances) void store.refreshInstances();
+    if (admin && !overviewPeople) void store.refreshOverview();
   }, [admin]);
-  const others = admin ? (instances ?? []).map((i) => ({ name: i.name, display: i.display_name })) : [];
+  const others = admin ? (overviewPeople ?? []).filter((p) => p.status !== "setting_up" && p.status !== "removing").map((p) => ({ name: p.name, display_name: p.display_name })) : [];
   const me = people.find((p) => p.me);
   const cloneAs = name.trim() || cloneName(url);
   const typed = from === "new" ? name.trim() : from === "clone" ? cloneAs : folderName(path);
@@ -922,7 +494,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   const target = from === "existing" ? path.trim() : (folded ?? typed);
   const ready = from === "existing" ? !!path.trim() : from === "new" ? !!folded : !!url.trim() && !!folded;
   const request = (makeGit = false) => ({
-    ...(instance ? { instance } : {}),
+    ...(instance ? { person: instance } : {}),
     from: from === "existing" ? { existing: path.trim() } : from === "new" ? { new: name.trim() } : { clone: url.trim(), ...(name.trim() ? { name: name.trim() } : {}) },
     ...(makeGit ? { make_git: true } : {}),
   });
@@ -939,8 +511,8 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
   useEffect(() => {
     if (job?.state !== "done") return;
     void store.refreshContainers(instance || undefined);
-    if (instance) void store.refreshInstances();
-    store.showToast(`${job.target} runs in its machine`);
+    if (instance) void store.refreshOverview();
+    store.showToast(`${job.target} runs in its container`);
   }, [job?.state]);
   return (
     <Dialog
@@ -972,7 +544,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
         <>
           <p className="small muted">
             <span className="mono">{job.target || target}</span>
-            {job.instance && instance ? ` for ${others.find((o) => o.name === instance)?.display ?? instance}` : ""}
+            {job.person && instance ? ` for ${others.find((o) => o.name === instance)?.display_name ?? instance}` : ""}
           </p>
           <JobProgress job={job} onRetry={() => void create()} retrying={busy} />
         </>
@@ -991,7 +563,7 @@ export function ContainerDialog({ existing, folder, onClose }: { existing?: stri
                 <option value="">{me ? `${me.display_name} (you)` : "Yours"}</option>
                 {others.map((o) => (
                   <option key={o.name} value={o.name}>
-                    {o.display}
+                    {o.display_name}
                   </option>
                 ))}
               </select>
@@ -1094,88 +666,6 @@ function SourceLabel({ source }: { source: UiContribution }) {
   );
 }
 
-// MARK: Share sheet
-
-/**
- * Shares one container project, in full: a person and Share; then who has it,
- * each with Remove. Stopping, deleting, and its machine stay the sharer's.
- */
-export function ShareSheet({ project, shareable: can, onClose }: { project: string; shareable: boolean; onClose: () => void }) {
-  const everyone = useApp((s) => s.state.people ?? NOBODY);
-  const people = useMemo(() => shareable([...everyone]), [everyone]);
-  const given = useApp((s) => s.state.shares?.given);
-  const busy = useApp((s) => s.sharingBusy);
-  const [person, setPerson] = useState("");
-  useEffect(() => {
-    void store.refreshPeople();
-    void store.refreshShares();
-  }, []);
-  const current = (given ?? []).filter((s) => s.project === project);
-  // Whom it can go to: those who do not have it yet.
-  const choices = people.filter((p) => !current.some((s) => s.person === p.name));
-  // Nobody is picked for the person: Share straight away shared with whoever came first, the admin.
-  useEffect(() => {
-    if (person && !choices.some((p) => p.name === person)) setPerson("");
-  }, [choices.length]);
-  const [confirm, setConfirm] = useState<Confirmation>();
-  const share = async () => {
-    const name = people.find((p) => p.name === person)?.display_name ?? person;
-    await store.changeShare("share", { project, person }, `Shared ${project} with ${name}`);
-  };
-  return (
-    <Dialog title={<span className="machine-title"><Share2 size={16} aria-hidden /> Share {project}</span>} onClose={onClose} className="share-sheet">
-      {!can ? (
-        <p className="muted">{KIT.onlyContainers}</p>
-      ) : (
-        <>
-          {people.length === 0 ? (
-            <p className="muted small">Nobody else is on this computer yet.</p>
-          ) : choices.length === 0 ? (
-            <p className="muted small">Everyone here has it already.</p>
-          ) : (
-            <div className="share-sheet__new">
-              <label className="field">
-                <span className="field__label">Person</span>
-                <select className="setting__select" value={person} onChange={(e) => setPerson(e.target.value)} aria-label="Person">
-                  <option value="" disabled>
-                    Choose a person
-                  </option>
-                  {choices.map((p) => (
-                    <option key={p.name} value={p.name}>
-                      {p.display_name}
-                      {p.state !== "linked" ? " (not reachable)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button variant="primary" icon={<Share2 size={14} />} busy={busy.has(`share:share:${project}`)} disabled={!person} onClick={() => void share()}>
-                Share
-              </Button>
-            </div>
-          )}
-          <p className="small muted">{KIT.shareSummary}</p>
-          <h3 className="share-sheet__heading">Shared with</h3>
-          {current.length === 0 ? (
-            <p className="small muted">Nobody yet.</p>
-          ) : (
-            <ul className="share-sheet__list" aria-label="Shared with">
-              {current.map((s) => (
-                <li key={s.id} className="share-sheet__row">
-                  <UserRound size={15} aria-hidden />
-                  <span className="share-sheet__name">{s.name}</span>
-                  <span className="screen__spacer" />
-                  <Button size="sm" variant="ghost" label={`Stop sharing with ${s.name}`} icon={<X size={14} />} busy={busy.has(`share:unshare:${s.id}`)} onClick={() => setConfirm(unshareConfirmation(s))} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
-      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-    </Dialog>
-  );
-}
-
 /** Asks before a share ends, as iOS does. */
 export function unshareConfirmation(share: Share): Confirmation {
   return {
@@ -1226,124 +716,6 @@ export function LeaveButton({ id, by, project, compact }: { id: string; by: stri
   );
 }
 
-/** Settings → Sharing: what others share with this person, with Leave, and what this person shares, with Remove. */
-export function Shares() {
-  const shares = useApp((s) => s.state.shares);
-  const groups = useApp((s) => s.state.groups);
-  const online = useApp((s) => s.link.kind === "online");
-  const busy = useApp((s) => s.sharingBusy);
-  const leave = useLeave();
-  const [confirm, setConfirm] = useState<Confirmation>();
-  useEffect(() => {
-    if (online) void store.refreshShares();
-  }, [online]);
-  const received = shares?.received ?? [];
-  const given = [...(shares?.given ?? [])].sort((a, b) => a.project.localeCompare(b.project) || a.name.localeCompare(b.name));
-  return (
-    <main className="screen screen--shares" aria-label="Sharing">
-      <header className="screen__head">
-        <h1>Sharing</h1>
-      </header>
-      <div className="screen__body">
-        {!shares ? (
-          <SkeletonRows count={3} />
-        ) : (
-          <>
-            <section className="panel" aria-label="Shared with me">
-              <h2>Shared with me</h2>
-              {received.length === 0 ? (
-                <p className="small muted">Nobody shares a project with you yet.</p>
-              ) : (
-                <ul className="share-sheet__list">
-                  {received.map((r) => {
-                    const project = r.group ? groups[r.group]?.name : undefined;
-                    return (
-                      <li key={r.id} className="share-sheet__row">
-                        <UserRound size={15} aria-hidden />
-                        <span className="share-sheet__name">
-                          {project ? <a href={`#/project/${encodeURIComponent(project)}`}>{r.project}</a> : r.project}
-                          <span className="small muted">
-                            {" "}
-                            Shared by {r.by}
-                            {r.state === "linked" ? "" : " · not reachable"}
-                          </span>
-                        </span>
-                        <span className="screen__spacer" />
-                        <Button size="sm" variant="ghost" icon={<LogOut size={14} />} busy={busy.has(`share:leave:${r.id}`)} onClick={() => setConfirm(leaveConfirmation(r, leave))}>
-                          Leave
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </section>
-            <section className="panel" aria-label="Shared by me">
-              <h2>Shared by me</h2>
-              {given.length === 0 ? (
-                <p className="small muted">Share a container project from its menu.</p>
-              ) : (
-                <ul className="share-sheet__list">
-                  {given.map((g) => (
-                    <li key={g.id} className="share-sheet__row">
-                      <UserRound size={15} aria-hidden />
-                      <span className="share-sheet__name">
-                        {g.name}
-                        <span className="small muted"> {g.project}</span>
-                      </span>
-                      <span className="screen__spacer" />
-                      <Button size="sm" variant="ghost" busy={busy.has(`share:unshare:${g.id}`)} onClick={() => setConfirm(unshareConfirmation(g))}>
-                        Remove
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          </>
-        )}
-      </div>
-      {confirm && <ConfirmDialog confirmation={confirm} onClose={() => setConfirm(undefined)} />}
-    </main>
-  );
-}
-
-/** Settings' Sharing row: the screen of every share. */
-export function SharingRow() {
-  return (
-    <div className="setting">
-      <Share2 size={18} aria-hidden />
-      <div className="setting__text">
-        <strong>Sharing</strong>
-        <span className="small muted">Projects shared with you, and those you share.</span>
-      </div>
-      <Button size="sm" onClick={() => store.show({ kind: "sharing" })}>
-        Open
-      </Button>
-    </div>
-  );
-}
-
-// MARK: Settings rows
-
-/** Settings' People row (admin): the screen of everyone's Vendetta. */
-export function PeopleRow() {
-  const people = useApp((s) => s.state.people ?? NOBODY);
-  const others = people.filter((p) => !p.me);
-  return (
-    <div className="setting">
-      <UsersRound size={18} aria-hidden />
-      <div className="setting__text">
-        <strong>People</strong>
-        <span className="small muted">{others.length ? `${others.map((p) => p.display_name).join(", ")}: their Vendetta, projects, and pairing codes.` : "Give someone their own Vendetta on this computer."}</span>
-      </div>
-      <Button size="sm" onClick={() => store.show({ kind: "people" })}>
-        Open
-      </Button>
-    </div>
-  );
-}
-
 // MARK: Project actions
 
 /** The project screen's container and share buttons: Share and Machine for one's own container project, Run in a container otherwise; a shared one's sharer and Leave. */
@@ -1352,7 +724,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
   const [sheet, setSheet] = useState(false);
   const [container, setContainer] = useState(false);
   const received = useReceived(group);
-  // One's own container project has its Machine sheet, made or not.
+  // One's own container project has its Container sheet, made or not.
   const recorded = useApp((s) => s.containers[""]?.find((p) => p.name === project)?.state);
   if (sharedBy) {
     return (
@@ -1367,7 +739,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
       {machine || recorded ? (
         <>
           <Button variant="ghost" icon={<Container size={16} />} onClick={() => setPanel(true)}>
-            Machine
+            Container…
           </Button>
           {(machine || recorded !== "absent") && (
             <Button variant="ghost" icon={<Share2 size={16} />} onClick={() => setSheet(true)}>
@@ -1381,7 +753,7 @@ export function ProjectSharing({ project, folder, group, machine, sharedBy }: { 
         </Button>
       )}
       {panel && <MachinePanel project={project} onClose={() => setPanel(false)} />}
-      {sheet && <ShareSheet project={project} shareable onClose={() => setSheet(false)} />}
+      {sheet && <ShareProject project={project} onClose={() => setSheet(false)} />}
       {container && <ContainerDialog existing={project} folder={folder} onClose={() => setContainer(false)} />}
     </>
   );

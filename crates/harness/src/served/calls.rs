@@ -259,8 +259,11 @@ mod tests {
         fn model_command(&self, model: &str) -> String {
             format!("/switch {model}")
         }
-        fn models(&self, environment: &[String]) -> Vec<String> {
-            vec![format!("model-{}", environment.len())]
+        fn models(&self, environment: &[String]) -> Vec<crate::wire::OfferedModel> {
+            vec![crate::wire::OfferedModel {
+                id: format!("model-{}", environment.len()),
+                name: format!("Model {}", environment.len()),
+            }]
         }
         fn prepare(&self, cwd: &Path) -> Result<()> {
             std::fs::write(cwd.join("prepared"), "")?;
@@ -428,7 +431,10 @@ mod tests {
             );
             assert_eq!(
                 harness.models(&["A=1".into(), "B=2".into()]).unwrap(),
-                ["model-2"]
+                [crate::wire::OfferedModel {
+                    id: "model-2".into(),
+                    name: "Model 2".into()
+                }]
             );
             let request = |reported: Option<Vec<Reported>>| CommandsRequest {
                 reported,

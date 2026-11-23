@@ -41,11 +41,11 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/harness-opencode` | `plugins/harness-opencode/AGENTS.md` |
 | `plugins/harness-codex` | `plugins/harness-codex/AGENTS.md` |
 | `plugins/harness-omp` | `plugins/harness-omp/AGENTS.md` |
-| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
+| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
 | teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
-| people, instances, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
+| people, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `src/secrets/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
@@ -114,4 +114,4 @@ Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` 
 it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
 `vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
 `git worktree remove` a merged branch's worktree.
-New rules go in the area's file (the table above), never here; a new area gets its own file and a row.
+New rules go in the area's file, never here; a new area gets its own file and a row.

@@ -23,6 +23,7 @@ import "./styles/home.css";
 import "./styles/marks.css";
 import "./styles/photo-editor.css";
 import "./styles/sharing.css";
+import "./styles/people.css";
 import "./styles/quiet.css";
 import "./styles/phone.css";
 import { StrictMode } from "react";

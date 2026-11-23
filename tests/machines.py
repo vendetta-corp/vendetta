@@ -18,7 +18,7 @@ A second machine, created while the worker runs, has its clone's origin on a
 stand-in git host (tests/git_proxy.py's) and pushes there from inside through
 the admin's git proxy, on a synthetic token.
 
-With --people (Podman), two people instead, added by the real `vendetta instance
+With --people (Podman), two people instead, added by the real `vendetta people
 add` under the test's account (tests/people.py): each gets a Master in its own
 container project and a machine of the same name as the other's. Checked: their
 names and labels never meet, the limits, neither's worker acts on the other's
@@ -814,12 +814,13 @@ except OSError as error:
             # The admin's own container projects get only what is picked for them.
             assert run([*inside, 'printenv', 'CLAUDE_CODE_PLUGIN_DIRS']).stdout.strip() == \
                 '/run/vendetta-claude/shared/plugin'
-            wait(lambda: any(item['name'] == 'stand' for item in client.call('share_items')['mcp']),
+            wait(lambda: any(item['title'] == 'stand' for item in client.call(
+                'sharing_sources', {'kind': 'mcp', 'to': f'project:{name}'})['items']),
                  'the plugin never listed the admin\'s servers')
             assert run([*inside, 'test', '-e', '/run/vendetta-claude/shared/plugin/skills/machine-notes'],
                        check=False).returncode != 0, 'a skill reached the machine unpicked'
             for item in ('skill:machine-notes', 'mcp:stand'):
-                client.call('instance_share_item', {'name': '_machines', 'item': item, 'on': True})
+                client.call('sharing_set', {'to': f'project:{name}', 'what': item, 'on': True})
             wait(lambda: run([*inside, 'cat', '/run/vendetta-claude/shared/plugin/skills/machine-notes/SKILL.md'],
                              check=False).stdout.count('Notes for machines') == 1,
                  'the picked skill never reached the machine')
@@ -861,9 +862,9 @@ path.write_text(json.dumps(config))
                                          'cat /run/vendetta-claude/shared/plugin/.mcp.json'], check=False).stdout
             wait(lambda: 'machine-notes' not in shared_plugin() and '"stand"' not in shared_plugin(),
                  'the admin\'s skill and server stayed beside the machine\'s own', timeout=60, every=2)
-            given = client.call('share_picker', {'name': '_machines'})
-            detail = next(item for item in given['items'] if item['id'] == 'skill:machine-notes')['detail']
-            assert 'their own wins in' in detail.lower(), detail
+            given = client.call('sharing_sources', {'kind': 'skill', 'to': f'project:{name}'})
+            notes = next(item for item in given['items'] if item['what'] == 'skill:machine-notes')
+            assert notes['state'] == 'own' and notes['on'] is True, notes
             run([*as_agent, 'python3', '-c', '''
 import json, pathlib, shutil
 home = pathlib.Path("/home/agent/.claude")
@@ -1283,14 +1284,14 @@ listen = "{relay_socket}"
         # The Master runs alone in its project, which goes to nobody else.
         refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
         assert refused.returncode != 0 and 'the Master runs alone there' in refused.stderr, refused.stderr
-        refused = person(ana, 'share', 'project', 'master', '--with', bo, check=False)
+        refused = person(ana, 'share', 'master', '--with', bo, check=False)
         assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
         print('PASS the Master alone in its project, never shared')
 
         # Her Master off: stopped, its machine kept, her config without one.
         config = people.root(ana) / 'config/vendetta/config.toml'
         status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
-        people.instance('update', '--master', 'off', '--', ana)
+        people.people('update', '--master', 'off', '--', ana)
         assert status(f'vendetta.{ana}.master') == 'exited', status(f'vendetta.{ana}.master')
         assert '[master]\nkept = "master"\nproject = ""' in config.read_text(), config.read_text()
         assert status(f'vendetta.{bo}.master') == 'running', 'his Master stopped too'
@@ -1302,7 +1303,7 @@ listen = "{relay_socket}"
         refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
         assert refused.returncode != 0 and 'kept for your Master' in refused.stderr, refused.stderr
         # On again: a Master of hers runs, as after add.
-        people.instance('update', '--master', 'on', '--', ana)
+        people.people('update', '--master', 'on', '--', ana)
         assert '[master]\nproject = "master"' in config.read_text(), config.read_text()
         control = owned_worker.Control(envs[ana])
         wait(lambda: any(a.get('machine') and a['project'] == 'master' and a['title'] == 'Master'
@@ -1409,6 +1410,39 @@ listen = "{relay_socket}"
         assert requests(f'instance:{bo}/machine:demo') == before[1], 'counted against him'
         print('PASS Claude reaches the admin\'s proxy through its own target, counted against it')
 
+        # Claude and Git per project: Bo without Claude has none in his Master,
+        # one project of his given it has it, and the folders stay mounted.
+        bo_demo, bo_master = people.root(bo) / 'targets/machines/demo', people.root(bo) / 'targets/machines/master'
+        own_env = lambda machine: run([runtime, 'exec', machine, 'printenv', 'VENDETTA_CLAUDE_PROXY'],
+                                      check=False).stdout.strip()
+        assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo had its own Claude while he has the admin\'s'
+        said = owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'claude', 'on': False})
+        assert said['on'] is False, said
+        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': True})
+        wait(lambda: not (bo_master / 'claude.sock').exists(), 'his Master\'s Claude socket gone', timeout=30)
+        assert (bo_demo / 'claude.sock').exists(), 'the project given Claude lost its socket'
+        overview = owner.call('people_overview', timeout=90)
+        his = next(p for p in overview['people'] if p['name'] == bo)
+        assert not any(i['what'] == 'claude' for i in his['sharing']), his['sharing']
+        demo_list = his['project_sharing']['demo']
+        assert next(i for i in demo_list if i['what'] == 'claude')['sources'] == ['project'], demo_list
+        person(bo, 'machine', 'recreate', '--stop', 'demo', timeout=600)
+        assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo given Claude made its own'
+        person(bo, 'machine', 'recreate', '--stop', 'master', timeout=600)
+        assert own_env(f'vendetta.{bo}.master') == 'own', 'his Master kept the admin\'s Claude'
+        mounts = run([runtime, 'exec', f'vendetta.{bo}.master', 'ls', '-a', '/run/vendetta-claude',
+                      '/run/vendetta-git'], check=False)
+        assert mounts.returncode == 0, mounts.stderr
+        # Taken from the project: its socket goes at once; no Git for him, no git socket.
+        owner.call('sharing_set', {'to': f'project:{bo}/demo', 'what': 'claude', 'on': False})
+        wait(lambda: not (bo_demo / 'claude.sock').exists(), 'the project\'s Claude socket gone', timeout=30)
+        owner.call('sharing_set', {'to': f'person:{bo}', 'what': 'git', 'on': False})
+        his = next(p for p in owner.call('people_overview', timeout=90)['people'] if p['name'] == bo)
+        assert not any(i['what'] == 'git' for i in his['project_sharing']['demo']), his
+        assert (people.root(bo) / 'targets/git/demo').is_dir(), 'his git folder went with Git'
+        print('PASS Claude and Git per project: a project of his given Claude while he has none, his Master '
+              'without it, taken away at once, and every target folder mounted')
+
         # Removal takes only that person's; one keeps their state.
         people.remove(ana)
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
@@ -1418,7 +1452,7 @@ listen = "{relay_socket}"
         assert not any(v.startswith(f'vendetta.{ana}.') for v in volumes), volumes
         assert not people.root(ana).exists(), 'her folder stayed'
         assert state(f'vendetta.{bo}.demo') == 'running'
-        people.instance('remove', '--keep-state', '--confirm', bo, '--', bo)
+        people.people('remove', '--keep-state', '--confirm', bo, '--', bo)
         kept = people.root(bo).parent / '.removed' / f'{bo}-{time.strftime("%Y%m%d")}'
         exported = sorted(p.name for p in kept.with_name(kept.name + '.volumes').iterdir())
         assert f'vendetta.{bo}.demo-claude.tar' in exported and len(exported) == 6, exported

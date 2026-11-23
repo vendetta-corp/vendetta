@@ -5,10 +5,9 @@ Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.r
 ## Files
 
 - `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it; `login.rs` draws its report as Settings' Claude Login page (`claude-login`). Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
-- `src/claude_proxy/shared_tools.rs`: the admin's skills and MCP servers picked one by one (`shared-items.json`), the
-  picker (`share_picker`), and each target's picks; `plugins/claude-proxy/src/people.rs` draws each
-  person's picker as a `people` page (`share-NAME`) and refuses callers who aren't the owner;
-  `plugins/claude-proxy/src/share/` reads them
+- `src/claude_proxy/shared_tools.rs`: the plugin's report of the admin's skills and MCP servers, and what
+  of them each target may take; who gets which is the sharing store's (`src/people/sharing/`,
+  `docs/dev/people.md`), each target's from its resolver. `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
   plugin (`deliver.rs`), the admin's own sign-in to a shared HTTP server (`oauth.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
   and `plugins/claude-proxy/src/mcp_bridge.rs` on the target's side, which `vendetta mcp-bridge` runs since machines carry only `vendetta`). `src/claude_proxy/shared_reload.rs` is a person's (or machine's) side:
@@ -29,9 +28,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   file; machines keep their own network for the agents' work.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git
   proxy, and the git proxy without it.
-- The admin's skills and MCP servers are the exception to a person having the admin's
-  capabilities by default: none is shared until the admin picks it for that person, for
-  everyone, or for the admin's own container projects. A shared MCP server runs as the
+- The admin's skills and MCP servers are shared one by one: none is shared until the sharing
+  store gives it to Everyone, a person, or a container project. A shared MCP server runs as the
   admin, on the admin's side, reached only through the target's socket;
   its command, arguments, environment, URL, and headers never leave `vendetta-claude-proxy`.
   An HTTP server the admin signed in to with Claude's own sign-in is reached with the admin's
@@ -49,9 +47,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   reconnect and `list_changed`. Claude lists new skills to the model only with a typed prompt,
   so the Mod tells a running session the shared skills that came or went at a reload once,
   as a row the model reads (`$.session.append`), never the owner's input, before its next
-  Vendetta prompt, unless Claude listed them first. An item the admin deleted is unpicked everywhere once gone a
-  minute; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
-  admin's reload request: `/reload-plugins --force` in that person's sessions that predate
+  Vendetta prompt, unless Claude listed them first. An item the admin deleted serves nothing and shows gone;
+  the store keeps it until turned off; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
+  admin's reload, which the admin's worker asks on its own after a `sharing_set` changes a target's servers: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
   registering again, then one note in its chat; never sent again on its own, and never
   another person's session. A session it cannot reach (no Mod connection, refused, or never
@@ -71,11 +69,11 @@ Shared skill and MCP server changes also run `python3 tests/shared_tools.py`, wh
 admin's owned worker and a person added through `tests/people.py`, the real plugin reading fixture skills and
 stand-in stdio and HTTP MCP servers: nothing shared until picked, the bridge running servers as
 the admin with nothing of theirs on the person's side, the admin's changes with no restart, own
-names winning, everyone's picks, a deleted item unpicked, and unsharing; and `python3 tests/claude_shared.py`, which has
+names winning, Everyone's entries, a deleted item gone, and turning off; and `python3 tests/claude_shared.py`, which has
 real Claude in the person's environment on a synthetic model take a shared skill, reload for an
 edit and for a new server in place, a busy session only once idle, a session with no Mod told
 once to restart, a new or unshared skill told once before a Vendetta prompt, and leave another's alone.
 `python3 tests/shared_mcp_oauth.py` has a stand-in OAuth MCP server with its own token endpoint and an
 expired admin sign-in: renewed, sent, written back in Claude's format, reused, a failed renewal told
 as couldn't start, and no token on the person's side or in a log.
-`tests/machines.py` checks a machine gets what is picked for it and keeps its own across recreate.
+`tests/machines.py` checks a machine gets what is shared with it and keeps its own across recreate.

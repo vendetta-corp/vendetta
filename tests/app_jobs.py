@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Jobs reach the app when they name no instance or step yet, against a stand-in worker.
+"""Jobs reach the app when they name no person or step yet, against a stand-in worker.
 
 After cargo build --profile itest --locked -p vendetta-app:
     python3 tests/app_jobs.py
 Runs the real vendetta-app plugin as a stand-in worker's supervised
-plugin. The stand-in's `jobs {}` lists an `instance_add` as the worker gives
-one just started on the admin's own machine: `instance` and `step` null. Pairs
+plugin. The stand-in's `jobs {}` lists a `people_add` as the worker gives
+one just started on the admin's own machine: `person` and `step` null. Pairs
 a device and checks that a `jobs list` request returns it (what a device asks
 on connect), that each `jobs` event carries it through its steps to done, and
-that a job the app cannot read is logged by kind and id. A connecting
+that a job the app cannot read is logged by kind and id, and that a worker
+`sharing` event pushes the People overview, never twice the same. A connecting
 device's burst of reads, more than run at once against a slow worker, all get
 their replies, `projects` and `jobs` among them. No credentials, tmux, or network.
 """
@@ -27,23 +28,24 @@ from app_transport import ROOT, free_port, wait_for  # noqa: E402
 from app_machine import StandIn, connect  # noqa: E402
 
 STEPS = ['user', 'home', 'worker', 'endpoint']
-SLOW = {'people', 'instances', 'shares', 'jobs', 'container_projects', 'list_tmux_sessions', 'launch_options',
+SLOW = {'people', 'people_overview', 'shares', 'jobs', 'container_projects', 'list_tmux_sessions', 'launch_options',
         'list_history', 'scheduler_status', 'project_files'}
 # What the web client and the app ask for as they connect, and the admin's devices more.
 BURST = [('agents', 'history'), ('agents', 'projects'), ('agents', 'options'),
-         ('agents', 'project_files'), ('people', 'list'), ('people', 'instances'),
+         ('agents', 'project_files'), ('people', 'list'), ('people', 'overview'),
          ('shares', 'list'), ('jobs', 'list'), ('projects', 'list'), ('schedule', 'list'),
          ('agents', 'history'), ('projects', 'list'), ('jobs', 'list'), ('people', 'list')]
 
 
 class Jobs(StandIn):
-    """The machine stand-in, with people, shares, and one instance_add job."""
+    """The machine stand-in, with people, shares, and one people_add job."""
 
     def __init__(self, path):
-        self.job = {'id': 'job-1', 'kind': 'instance_add', 'instance': None, 'target': 'mira',
+        self.job = {'id': 'job-1', 'kind': 'people_add', 'person': None, 'target': 'mira',
                     'step': None, 'steps': STEPS, 'state': 'running',
                     'started_ms': 1_700_000_000_000}
         self.broken = None
+        self.line = ''
         super().__init__(path)
 
     def answer(self, method, params, connection, counter):
@@ -59,8 +61,15 @@ class Jobs(StandIn):
                                   'origin': 'new', 'image_current': True, 'memory': '1g', 'agents': 0}]}
         if method == 'scheduler_status':
             return {'running': True, 'schedules': []}
-        if method == 'instances':
-            return {'instances': []}
+        if method == 'people_overview':
+            with self.lock:
+                line = self.line
+            return {'me': {'name': 'georgi', 'display_name': 'Georgi', 'admin': True,
+                           'line': '', 'projects': []},
+                    'everyone': {'sharing': [], 'line': line}, 'people': [], 'projects': {},
+                    'available': {'claude': True, 'git': True, 'voice': True, 'skills': True,
+                                  'passwords': False},
+                    'jobs': []}
         if method == 'project_files':
             return {'files': []}
         if method == 'people':
@@ -126,9 +135,28 @@ def main():
             listed = client.until(lambda f: f.get('request') == 'j', 'the jobs reply')
             assert listed['type'] == 'jobs_result' and listed['ok'] is True, listed
             [job] = listed['value']['jobs']
-            assert job['id'] == 'job-1' and job['kind'] == 'instance_add', job
-            assert 'instance' not in job and 'step' not in job, job
-            print('PASS a device asking on connect gets a job with no instance or step')
+            assert job['id'] == 'job-1' and job['kind'] == 'people_add', job
+            assert 'person' not in job and 'step' not in job, job
+            print('PASS a device asking on connect gets a job with no person or step')
+
+            # The sharing store changed: the overview comes again, once.
+            with worker.lock:
+                worker.line = 'writing-plans'
+            worker.emit('sharing')
+            pushed = client.until(lambda f: f['type'] == 'people_overview'
+                                  and f['value']['everyone']['line'] == 'writing-plans',
+                                  'the overview after a sharing event', timeout=30)
+            assert pushed['value']['me']['name'] == 'georgi', pushed
+            worker.emit('sharing')
+            client.send({'type': 'ping'})
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                try:
+                    again = client.until(lambda f: f['type'] == 'people_overview', 'none', timeout=1)
+                except AssertionError:
+                    continue
+                raise AssertionError(f'the same overview was sent again: {again}')
+            print('PASS a sharing event pushes the People overview, and an identical one is not resent')
 
             def event(predicate, description):
                 return client.until(lambda f: f['type'] == 'jobs' and predicate(f['jobs']),
@@ -145,7 +173,7 @@ def main():
                                   result={'web_url': 'http://127.0.0.1:1/'})
             worker.emit('jobs')
             [done] = event(lambda jobs: jobs and jobs[0]['state'] == 'done', 'the job never ended')
-            assert 'instance' not in done and done['step'] == 'endpoint', done
+            assert 'person' not in done and done['step'] == 'endpoint', done
             print('PASS jobs events follow it through every step to done')
 
             # A machine changing state, as a recreated one comes back: devices hear it and reread.

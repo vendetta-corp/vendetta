@@ -5,14 +5,15 @@ After cargo build --profile itest --locked:
     python3 tests/sharing_app.py [--runtime docker|podman] [--keep]
 Two people on this computer: the admin (the test's login name, shown as
 Georgi), whose owned worker has its own state and tmux server, and ana, added by
-the real `vendetta instance add` under the same account with only `systemctl`
+the real `vendetta people add` under the same account with only `systemctl`
 and `tailscale` stood in (tests/people.py). Each runs the real messaging
 plugin's app endpoint, with a device paired with each. The admin's worker links
 an owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it.
 
 Checks: the admin flag on the admin's device only; people for the share sheet, and
-admin requests refused on ana's; a project share from georgi's device; ana's
+admin requests refused on ana's; the People overview on each device, ana's with
+what the admin gives her, and pushed to georgi's on a sharing change; a project share from georgi's device; ana's
 chat in a group of its own with the sharer, georgi's with who sees it; no chat
 shares or roles; ana's prompt
 answered in ana's chat and a person card with her name in georgi's; georgi's own
@@ -184,11 +185,28 @@ public_url = "wss://georgi.example.invalid:{ports['georgi']}/v1"
         assert listed['ana']['me'] and not listed['ana']['admin'], listed
         assert listed[ADMIN] == {'name': ADMIN, 'display_name': 'Georgi', 'admin': True, 'me': False,
                                  'state': 'linked'}, listed
-        for kind, action, args in (('people', 'add', {'name': 'mira'}), ('people', 'instances', {}),
-                                   ('projects', 'list', {'instance': ADMIN})):
+        for kind, action, args in (('people', 'add', {'name': 'mira'}),
+                                   ('sharing', 'set', {'to': 'person:ana', 'what': 'claude', 'on': False}),
+                                   ('projects', 'list', {'person': ADMIN})):
             refused = request(ana, kind, action, args)
             assert not refused['ok'] and refused['reason'] == 'admin_only' and not refused['uncertain'], refused
         print('PASS every device lists people; ana\'s devices are refused the admin\'s requests')
+
+        her_view = request(ana, 'people', 'overview')
+        assert her_view['ok'] and her_view['value']['me']['name'] == 'ana', her_view
+        given = her_view['value']['admin']
+        assert given['name'] == ADMIN and [i['what'] for i in given['sharing']][:1] == ['claude'], given
+        assert all(i['here'] is False for i in given['sharing']), given
+        mine_view = request(georgi, 'people', 'overview')
+        assert mine_view['ok'] and any(p['name'] == 'ana' for p in mine_view['value']['people']), mine_view
+        # A switch on georgi's device: the overview comes again, pushed.
+        said = request(georgi, 'sharing', 'set', {'to': 'person:ana', 'what': 'voice', 'on': False})
+        assert said['ok'] and said['value']['entry'] == {'to': 'person:ana', 'what': 'voice'}, said
+        georgi.until(lambda: next((f for f in georgi.frames if f['type'] == 'people_overview' and not any(
+            i['what'] == 'voice' for p in f['value']['people'] if p['name'] == 'ana' for i in p['sharing'])),
+            None), 'the overview pushed after a switch', timeout=30)
+        print('PASS each device reads its People overview, ana\'s with what georgi gives her, and a switch '
+              'on georgi\'s device pushes it again')
 
         owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
         wait(lambda: next((a for a in owner.call('list_agents')['agents']

@@ -41,12 +41,12 @@ final class MachineTests: XCTestCase {
         let running = WireAgentMachine(name: "groceries", state: .running)
         XCTAssertFalse(running.dimmed)
         XCTAssertNil(running.stateLabel)
-        XCTAssertEqual(running.accessibilityLabel, "In machine groceries")
+        XCTAssertEqual(running.accessibilityLabel, "In the groceries container")
         for (state, label) in [(WireMachineState.stopped, "stopped"), (.unreachable, "unreachable"), (.unavailable, "unavailable")] {
             let machine = WireAgentMachine(name: "groceries", state: state)
             XCTAssertTrue(machine.dimmed)
             XCTAssertEqual(machine.stateLabel, label)
-            XCTAssertEqual(machine.accessibilityLabel, "In machine groceries, \(label)")
+            XCTAssertEqual(machine.accessibilityLabel, "In the groceries container, \(label)")
         }
     }
 

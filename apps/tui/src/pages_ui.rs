@@ -3366,7 +3366,7 @@ fn watch(
                 .map_err(|error| format!("{error:#}"))
         };
         let mut read = Read::default();
-        let shown = wanted.lock().unwrap().clone();
+        let mut shown = wanted.lock().unwrap().clone();
         if held.as_ref().map(|(at, _)| at) != shown.as_ref() {
             held = None;
             page = true;
@@ -3376,6 +3376,20 @@ fn watch(
             match call("ui_contributions", json!({})) {
                 Ok(listed) => read.contributions = Some(listed),
                 Err(error) => read.error = Some(error),
+            }
+            // With no page chosen yet, the contributions choose one: they go
+            // at once, and the page comes before the rest.
+            if shown.is_none() && read.contributions.is_some() {
+                if sender.send(std::mem::take(&mut read)).is_err() {
+                    return;
+                }
+                if let Some(wake) = wake {
+                    let _ = wake.try_send(());
+                }
+                if refresh.recv_timeout(Duration::from_millis(250)).is_ok() {
+                    shown = wanted.lock().unwrap().clone();
+                    page = true;
+                }
             }
         }
         if page && let Some(shown) = &shown {

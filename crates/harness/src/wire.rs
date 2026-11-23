@@ -300,6 +300,26 @@ pub struct Watched {
     pub path: PathBuf,
 }
 
+/// A model the harness's own picker offers: what `--model` takes, and its
+/// name as the harness shows it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OfferedModel {
+    pub id: String,
+    pub name: String,
+}
+
+impl OfferedModel {
+    /// A model shown by its id.
+    pub fn named_by_id(id: impl Into<String>) -> Self {
+        let id = id.into();
+        Self {
+            name: id.clone(),
+            id,
+        }
+    }
+}
+
 /// A model and an effort, each already checked against the declaration.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
