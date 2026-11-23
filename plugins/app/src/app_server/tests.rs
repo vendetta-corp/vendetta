@@ -238,8 +238,9 @@ fn serve_control(
                             json!({"protocol":vendetta_protocol::PROTOCOL,"tmux_socket":"/x"}),
                         ))
                     } else if method == "service_call" && params["method"] == "offer" {
-                        // The start's question whether the speech service narrates: no test's.
-                        Some(Ok(json!({"transcription": null, "narration": false})))
+                        // Whether the speech service transcribes or narrates: none, unless a test offers it.
+                        reply(connection, &method, &params)
+                            .or(Some(Ok(json!({"transcription": null, "narration": false}))))
                     } else if method == "services" {
                         // Whether tasks are served: asked at start and every few seconds.
                         let served = if tasks {
