@@ -1,7 +1,8 @@
 #!/bin/bash
 # A question card in isim, on the app's own mock (-UITestScenario paired): tapping
 # Other / custom puts the composer in reply to the card, saying "Your answer";
-# a message sent while the question waits shows Waiting beside the one card.
+# a message sent while the question waits shows Waiting beside the one card;
+# one sent while the agent runs a turn shows Waiting with Send now.
 # One isim process per case, all at once, each capped at 8 GB, driven from here
 # and waiting on the screen. SHOTS=DIR keeps the screenshots there too.
 #
@@ -34,8 +35,20 @@ hold() {
   wait_for held
   look held; to "shot $out/held.png"
 }
+# Send now: a prompt waiting while the mock plays a turn (MUX_MIDTURN), beside Send now.
+waiting_now() { grep -q 'text=Send now$' "$1" && grep -q 'text=Actually, shorter please$' "$1"; }
+# Pressed: the turn stops, the prompt is read and goes as the next turn.
+sent_now() { grep -q 'id=receipt-read\b' "$1" && ! grep -q 'text=Send now$' "$1"; }
+now() {
+  until_says Master; to "openurl vendetta://topic/t-checklist"
+  wait_for waiting_now
+  look now; to "shot $out/now.png; taptext Send now"
+  wait_for sent_now
+  look sent
+}
 drive custom custom
 drive hold hold MUX_DRAFT="Also check evictions" MUX_DRAFT_CHAT=t-question
+drive now now MUX_MIDTURN="Actually, shorter please" MUX_TURN_SECONDS=600
 cases_done
 
 check replying "$out/custom.txt"
@@ -44,7 +57,10 @@ check not says custom "Reply to this message with your custom answer (up to 16 K
 check held "$out/held.txt"
 check cards held 1
 check not has held receipt-read
+check waiting_now "$out/now.txt"
+check has now receipt-waiting
+check sent_now "$out/sent.txt"
 
-if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$SHOTS"/; fi
+if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$out"/now.png "$SHOTS"/; fi
 [ $failed = 0 ] && echo "isim question passed" || echo "isim question FAILED"
 exit $failed

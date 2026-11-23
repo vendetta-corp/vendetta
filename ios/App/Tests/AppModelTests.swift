@@ -995,6 +995,68 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(MockSocket.asked.held.isEmpty)
     }
 
+    /// Send now on a prompt waiting mid-turn presses `n:now` on it: the turn
+    /// stops, and the prompt goes as the next turn.
+    func testSendNowStopsTheTurnSoAWaitingPromptGoesNext() async throws {
+        MockSocket.turnSeconds = 60
+        defer {
+            MockSocket.turnSeconds = 4
+            MockSocket.turnRuns = [:]
+            MockSocket.midTurn = [:]
+            MockSocket.running.remove("t-checklist")
+            MockSocket.presses = []
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        // As an open chat's composer reads it: which harness each chat runs.
+        let listed = await model.refreshHistory()
+        XCTAssertTrue(listed)
+        model.send(text: "Start on the copy", topic: "t-checklist")
+        let running = await wait { model.state.topics["t-checklist"]?.state == .running }
+        XCTAssertTrue(running)
+        model.send(text: "Actually, shorter please", topic: "t-checklist")
+        let waiting = await wait {
+            let last = model.state.messages["t-checklist"]?.last
+            return last?.text == "Actually, shorter please" && last?.receipt == .waiting
+        }
+        XCTAssertTrue(waiting)
+        let held = try XCTUnwrap(model.state.messages["t-checklist"]?.last)
+        XCTAssertTrue(model.canSendNow(held))
+        // Not for an agent that runs no turn, nor for a harness without delivers_now.
+        var idle = held
+        idle.topic = "t-lead"
+        XCTAssertFalse(model.canSendNow(idle))
+        let harnesses = model.harnesses
+        model.harnesses = harnesses.map {
+            WireHarness(id: $0.id, name: $0.name, logo: $0.logo, capabilities: $0.capabilities.filter { $0 != "delivers_now" },
+                        efforts: $0.efforts, launchable: $0.launchable, running: $0.running)
+        }
+        XCTAssertFalse(model.canSendNow(held))
+        model.harnesses = harnesses
+        // The next turn, what waited, ends soon.
+        MockSocket.turnSeconds = 0.5
+        model.sendNow(held)
+        let toasted = await wait { model.toast?.text == "Stopping the turn: your message goes next." }
+        XCTAssertTrue(toasted)
+        let press = try XCTUnwrap(MockSocket.presses.last)
+        XCTAssertEqual(press["data"], "n:now")
+        XCTAssertEqual(press["topic"], "t-checklist")
+        XCTAssertEqual(press["message"].string, held.id)
+        let read = await wait { model.state.find("t-checklist", id: held.id)?.receipt == .read }
+        XCTAssertTrue(read)
+        XCTAssertFalse(model.canSendNow(try XCTUnwrap(model.state.find("t-checklist", id: held.id))))
+        let answered = await wait {
+            model.state.messages["t-checklist"]?.contains { $0.text == "Here is my answer to **Actually, shorter please**." } == true
+        }
+        XCTAssertTrue(answered)
+        XCTAssertFalse(model.state.messages["t-checklist"]?.contains { $0.text == "Here is my answer to **Start on the copy**." } ?? true)
+        // Pressed again, it no longer waits.
+        model.sendNow(held)
+        let refused = await wait { model.toast?.text == "That message is no longer waiting." }
+        XCTAssertTrue(refused)
+    }
+
     func testACancelledQuestionSaysSo() async throws {
         defer { MockSocket.asked = MockSocket.Asked() }
         let model = model()
