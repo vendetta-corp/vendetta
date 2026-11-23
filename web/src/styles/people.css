@@ -369,6 +369,11 @@ button.q-grow:disabled {
 .picker__search {
   width: 100%;
 }
+.picker__bulk {
+  display: flex;
+  gap: var(--space-xs);
+  margin-top: 6px;
+}
 .picker .q-section {
   margin-top: 6px;
   border-bottom: 0;
