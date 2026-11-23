@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let topic = response.notification.request.content.userInfo["topic"] as? String
-        await MainActor.run { Self.model?.open(topic: topic) }
+        let info = response.notification.request.content.userInfo
+        await MainActor.run { Self.model?.openPush(info) }
     }
 }

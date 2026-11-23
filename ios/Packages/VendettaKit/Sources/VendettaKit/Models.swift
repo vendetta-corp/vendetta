@@ -686,6 +686,13 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
                 topic: sender.topic.flatMap { $0.isEmpty ? nil : $0 }, via: sender.via)
             self.delivery = nil
             receipt = nil
+        } else if wire.from != .owner, alert != nil || timer != nil, let sender = wire.origin,
+            sender.kind == .process || sender.kind == .plugin
+        {
+            // A root-chat alert or timer names what sounded it; no chat to open.
+            origin = WireOrigin(
+                kind: sender.kind, name: sender.name.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 },
+                topic: nil, via: nil)
         }
         // As the kit's engine reads it: the references block off, each name a
         // link; Vendetta's prompts as Markdown, a team update in its shown form.
