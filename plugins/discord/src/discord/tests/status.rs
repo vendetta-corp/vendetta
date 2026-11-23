@@ -149,6 +149,7 @@ fn dashboard_receipt_trimming_does_not_lose_creation_or_repeat_edits() {
             latest_url: None,
             control_token: None,
             can_stop: false,
+            managed_by: None,
         }],
         &crate::DashboardHealth {
             observed_ms: 0,
