@@ -359,11 +359,38 @@ struct ReceiptMark: View {
     @Environment(AppModel.self) private var model
     let message: Message
     let receipt: WireReceipt
+    /// Send now was pressed: it waits for the router's answer.
+    @State private var sentNow = false
 
     var body: some View {
         switch receipt {
         case .waiting:
-            mark("Waiting", "clock").accessibilityIdentifier("receipt-waiting")
+            HStack(spacing: 6) {
+                mark("Waiting", "clock").accessibilityIdentifier("receipt-waiting")
+                if model.canSendNow(message) {
+                    Button {
+                        sentNow = true
+                        model.sendNow(message)
+                    } label: {
+                        Text("Send now")
+                            .fixedSize()
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(sentNow ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sentNow)
+                    .accessibilityHint("Stops the agent's turn so this message goes now")
+                    .accessibilityIdentifier("receipt-send-now")
+                }
+            }
+            .task(id: message.id) {
+                // Send now needs the chat's harness, which history names.
+                if let topic = message.topic, model.isOnline, !model.history.contains(where: { $0.topic == topic }) {
+                    await model.refreshHistory()
+                }
+            }
         case .read:
             mark("Read", "checkmark.circle.fill").accessibilityIdentifier("receipt-read")
         case .dropped:
