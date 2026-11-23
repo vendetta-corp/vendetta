@@ -179,7 +179,7 @@ extension AppModelTests {
         _ = await wait { model.uiPages[key]?.data != nil }
         let page = try XCTUnwrap(model.uiPages[key]?.data)
         XCTAssertEqual(page.nodes["top"]?["children"].array?.compactMap(\.string), [
-            "head", "confirm", "providers", "vaults", "saves", "free", "grants", "approvals", "activity",
+            "head", "confirm", "providers", "credentials", "vaults", "saves", "free", "grants", "approvals", "activity",
         ])
         XCTAssertEqual(page.nodes["yolo"]?["value"], false)
         let flipped = await model.uiAction("vendetta", node: "yolo", page: "secrets")
