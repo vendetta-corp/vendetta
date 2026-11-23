@@ -97,7 +97,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const problem = modelProblem(choice.model) ?? (managing ? modelProblem(teamPick.model) : undefined);
   const after = idleWords(options?.ephemeral_after_ms ?? 30 * 60_000);
   const filled = !!text.trim() || attachments.length > 0;
-  // Photos, files, and voice go with a new agent's first message, never a manager's request.
+  // Photos and files go with a new agent's first message, never a manager's request; voice goes with both.
   const admin = useApp((s) => s.state.admin);
   const place = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
   const uploading = useApp((s) => s.creatingUpload);
@@ -131,7 +131,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     const runs = simple ? { provider: inMachine ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
       managing && !simple
-        ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: typed, team: teamArg(choices?.provider, teamPick) })
+        ? await store.createAgent({ ...where, ...runs, manager: true, members: [], task: voice ? undefined : typed, team: teamArg(choices?.provider, teamPick), voice })
         : await store.createAgent({ ...where, ...runs, prompt: typed || undefined, attachments: attachments.length ? attachments : undefined, voice });
     setBusy(null);
     if (outcome.kind === "failed") {
@@ -260,14 +260,14 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
         {busy === "start" && uploading === undefined && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
         {/* Where it starts, as New agent always said; Simple leaves it out. */}
         {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
-        {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text alone: remove the attachments, or start an Agent.</p>}
+        {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text or a voice note: remove the attachments, or start an Agent.</p>}
         {error && (
           <p className="new-chat__error" role="alert">
             {error}
           </p>
         )}
         <footer className="new-chat__foot">
-          {/* A manager's request is text alone, as on iOS. */}
+          {/* A manager's request is text or a voice note, as on iOS. */}
           {takesFiles && <Button variant="ghost" label="Attach" icon={<Plus size={20} />} onClick={attachMenu.fromButton} disabled={recording} />}
           {!simple && (
             <div className="new-chat__chips" role="group" aria-label="Agent">
@@ -292,7 +292,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
               To Master
             </Button>
           )}
-          {!filled && takesFiles && (voiceOn || recording) ? (
+          {!filled && (voiceOn || recording) ? (
             <VoiceButton recorder={recorder} onNote={onNote} cancelling={cancelling} setCancelling={setCancelling} />
           ) : (
             <button

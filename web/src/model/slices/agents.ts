@@ -184,9 +184,10 @@ export class AgentsSlice {
     if (args.provider) payload.provider = args.provider;
     if (args.model) payload.model = args.model;
     if (args.effort) payload.effort = args.effort;
-    // Its first message: photos and files with the text as their caption, or a voice note alone.
+    // Its first message: photos and files with the text as their caption, or a voice note alone,
+    // which is all a manager takes: its transcript the request.
     const prompt = args.prompt?.trim();
-    const files: Outgoing[] = args.manager ? [] : args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : (args.attachments ?? []);
+    const files: Outgoing[] = args.voice ? [{ kind: "voice", mime: args.voice.mime, data: args.voice.data, fileName: args.voice.fileName, duration: args.voice.duration }] : args.manager ? [] : (args.attachments ?? []);
     if (files.some(uploaded)) {
       // Videos and large files upload first; the request names them.
       try {

@@ -596,9 +596,9 @@ export function handleAgents(ws: any, frame: J) {
       const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
       if (managing && prompt !== undefined) return fail("A manager's first message is its request (task)");
       if (prompt !== undefined && !prompt.trim()) return fail("A first message is 1 to 32768 bytes of text");
-      // As the server: photos and documents, or one voice note alone, with the first message; never a manager's, and checked before anything starts.
+      // As the server: photos and documents, or one voice note alone, with the first message; a manager's only a voice note, its request; checked before anything starts.
       const atts: J[] = Array.isArray(args.attachments) ? args.attachments : [];
-      if (atts.length && managing) return fail("A manager's first message is its request (task), without attachments");
+      if (managing && atts.some((a) => a.kind !== "voice")) return fail("A manager's first message is its request: text or one voice note");
       if (atts.some((a) => !["photo", "voice", "document", "video"].includes(a.kind) || typeof a.mime !== "string" || (a.upload === undefined ? typeof a.data !== "string" || a.kind === "video" : typeof a.upload !== "string"))) return fail("An attachment is not a photo, voice note, document, or video");
       for (const a of atts) {
         const why = a.upload !== undefined ? uploadRefusal(a) : undefined;
@@ -636,9 +636,11 @@ export function handleAgents(ws: any, frame: J) {
       const sent = atts.map((a) => (a.upload !== undefined ? keptUpload(a) : blob(a.mime, a.data, { file_name: a.file_name, duration: a.duration })));
       for (const a of atts) if (a.kind === "photo") sentPhotos.push({ topic: topicId, mime: a.mime, size: Buffer.from(a.data, "base64").length, file_name: a.file_name, text: prompt ?? "" });
       const kind = atts.length === 0 ? "text" : atts.length > 1 ? "album" : atts[0].kind === "photo" ? "image" : atts[0].kind;
-      const first = !managing && (prompt !== undefined || atts.length) ? firstMessage(topicId, prompt, sent, kind) : undefined;
+      const first = (managing ? atts.length : prompt !== undefined || atts.length) ? firstMessage(topicId, prompt, sent, kind) : undefined;
       ok({ topic: topicId });
-      playStart(topicId, first, managing, () => {
+      // A manager's voice note shows at once, read once briefed: its scenario has no first message.
+      if (managing && first) emit({ type: "message", message: add({ ...first, receipt: "read", outcome: "accepted" }) });
+      playStart(topicId, managing ? undefined : first, managing, () => {
         if (managing) {
           // Briefed: the owner's request with its team, as the brief the manager took.
           const names = team.map((m) => m.title).join(", ") || "none yet";
