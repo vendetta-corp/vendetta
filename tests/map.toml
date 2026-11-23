@@ -52,7 +52,7 @@ files = [
 # Core checks
 
 [[test]]
-run = "python3 tests/large_files.py"
+run = "node tests/large_files.mjs"
 paths = ["**"]
 
 [[test]]
