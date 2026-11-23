@@ -49,6 +49,14 @@
       }
     },
     {
+      "name": "with source",
+      "content": {
+        "title": "Print",
+        "subtitle": "Layer 12 of 80",
+        "source": "bambu-watch-p1p"
+      }
+    },
+    {
       "name": "status activity",
       "content": {
         "title": "vendetta",
@@ -336,6 +344,13 @@
             "window": ""
           }
         ]
+      }
+    },
+    {
+      "name": "long source",
+      "content": {
+        "title": "x",
+        "source": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       }
     }
   ],

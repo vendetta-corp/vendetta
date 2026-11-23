@@ -425,7 +425,7 @@ export interface Timer {
 	state: TimerState;
 }
 
-export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person" | "plugin";
+export type OriginKind = "agent" | "worker" | "schedule" | "dictation" | "person" | "plugin" | "process";
 
 export type OriginViaKind = "app" | "terminal" | "agent" | "dictation" | "schedule";
 
@@ -439,7 +439,10 @@ export interface OriginVia {
 	name?: string;
 }
 
-/** Who sent an owner-side message in the owner's place. */
+/**
+ * Who sent an owner-side message in the owner's place, or what sounded a
+ * root-chat alert or timer (`plugin` or `process`).
+ */
 export interface Origin {
 	kind: OriginKind;
 	/**

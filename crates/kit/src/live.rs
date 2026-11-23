@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TITLE: usize = 40;
+pub const MAX_SOURCE: usize = 40;
 pub const MAX_SUBTITLE: usize = 60;
 pub const MAX_STATUS: usize = 20;
 pub const MAX_COUNTER_LABEL: usize = 12;
@@ -85,6 +86,10 @@ pub struct Content {
     /// The chat a tap opens; messaging sets it, absent opens the app.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// What started the activity: the agent's title, or the plugin's or
+    /// process's name. Messaging sets it; never on the status activity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 /// How much of one provider's limit is left: `name` as the apps
@@ -344,6 +349,9 @@ pub fn validate(content: &Content, now_ms: i64) -> Result<(), String> {
     }
     if let Some(topic) = &content.topic {
         text("topic", topic, 128, false)?;
+    }
+    if let Some(source) = &content.source {
+        text("source", source, MAX_SOURCE, false)?;
     }
     let bytes = serde_json::to_vec(content).map_or(usize::MAX, |json| json.len());
     if bytes > MAX_BYTES {

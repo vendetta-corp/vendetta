@@ -772,7 +772,11 @@ public enum WireOriginKind: String, Codable, Equatable, Sendable {
 	/// `name` is their display name.
 	case person
 	/// A plugin (`plugin_prompt`): `name` is its label, such as "Changes".
+	/// On a root-chat alert or timer: the plugin that sounded it, `name` its name.
 	case plugin
+	/// On a root-chat alert or timer: the process that sounded it, `name` its
+	/// systemd unit or program.
+	case process
 }
 
 public enum WireOriginViaKind: String, Codable, Equatable, Sendable {
@@ -796,7 +800,8 @@ public struct WireOriginVia: Codable, Equatable, Sendable {
 	}
 }
 
-/// Who sent an owner-side message in the owner's place.
+/// Who sent an owner-side message in the owner's place, or what sounded a
+/// root-chat alert or timer (`plugin` or `process`).
 public struct WireOrigin: Codable, Equatable, Sendable {
 	public let kind: WireOriginKind
 	/// What to call the sender: "Team update", the sending agent's title,
