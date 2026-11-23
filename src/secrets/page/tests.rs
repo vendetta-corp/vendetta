@@ -992,6 +992,34 @@ fn two_devices_switches_both_apply() {
 }
 
 #[test]
+fn a_vault_switch_shows_its_press_before_the_providers_are_read_again() {
+    let store = store();
+    // The status as last read, before the press: its agent_vaults stay old.
+    let status = store.status();
+    let value = |page: &Value| page["nodes"]["vault:test:v-p"]["value"].clone();
+    let before = build(&store.secrets, &status, &[], &[], NOW).unwrap().1;
+    assert_eq!(value(&before), json!(false));
+    store
+        .act(
+            &app_plugin(),
+            "agents_see",
+            vault_args("v-p", "Private", true),
+        )
+        .unwrap();
+    let after = build(&store.secrets, &status, &[], &[], NOW).unwrap().1;
+    assert_eq!(value(&after), json!(true));
+    store
+        .act(
+            &app_plugin(),
+            "agents_see",
+            vault_args("v-p", "Private", false),
+        )
+        .unwrap();
+    let off = build(&store.secrets, &status, &[], &[], NOW).unwrap().1;
+    assert_eq!(value(&off), json!(false));
+}
+
+#[test]
 fn agents_see_adds_by_id_once_and_removes_by_id_or_name() {
     let store = store();
     store
