@@ -285,13 +285,13 @@ fn providers(page: &mut Builder, status: &StatusAnswer) -> String {
             json!({"kind": "empty", "title": "No password manager",
                 "text": "Proton Pass is off: its plugin has no table in config.toml."}),
         ));
+        let on = json!({"action": "proton_pass_on", "args": {}});
         children.push(page.add(
             "providers:proton-pass",
-            json!({"kind": "button", "label": "Turn on Proton Pass", "style": "primary",
+            json!({"kind": "button", "label": "Turn on Proton Pass", "style": "primary", "on": on,
                 "ask": {"title": "Turn on Proton Pass?",
                     "text": "Adds [plugins.proton-pass] to config.toml; the worker starts it.",
-                    "choice": "Turn on"},
-                "on": {"action": "proton_pass_on", "args": {}}}),
+                    "choices": [{"label": "Turn on", "style": "primary", "on": on}]}}),
         ));
     }
     let pass_ready = status.providers.iter().any(|provider| {
