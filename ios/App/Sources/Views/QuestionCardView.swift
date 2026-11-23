@@ -72,6 +72,8 @@ struct QuestionCardView: View {
             pending = nil
             toggled = []
         }
+        // A container: on iOS 27 an identifier on a group replaces its parts' own (option-N).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("question-card")
         .onAppear { if message.edited == nil { Haptics.attention() } }
     }

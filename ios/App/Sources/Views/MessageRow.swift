@@ -167,6 +167,8 @@ struct MessageRow: View, Equatable {
                 Button(role: .destructive) { model.discard(message) } label: { Label("Discard", systemImage: "trash") }
             }
         }
+        // A container: on iOS 27 an identifier on a group replaces its parts' own (option-1…).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("message-\(message.id)")
     }
 

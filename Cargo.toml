@@ -83,6 +83,11 @@ tempfile.workspace = true
 [profile.dev.package."*"]
 opt-level = 2
 
+# The harness socket carries answers of a hundred megabytes of images, serialized by generic
+# serde code compiled into this crate: unoptimized, one took longer than its call's deadline.
+[profile.dev.package.vendetta-harness]
+opt-level = 2
+
 [profile.release]
 strip = true
 lto = "thin"
