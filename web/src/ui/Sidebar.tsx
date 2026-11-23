@@ -414,7 +414,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                 rowsOf(section)
                   .slice(0, limit)
                   .map((r) => ({ ...r, key: chat.rowKey(r) }))
-                  .map(({ topic, depth, above, key }) => (
+                  .map(({ topic, depth, above, managedBy, elsewhere, key }) => (
                     <TopicRow
                       key={key}
                       above={above?.join("\n")}
@@ -425,6 +425,8 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
                       onConfirm={onConfirm}
                       query={query}
                       depth={depth}
+                      managedBy={managedBy}
+                      elsewhere={elsewhere}
                       onPick={pick}
                       {...teamProps(shownRows.get(section.id)?.teams.get(topic.id), !filtering)}
                     />
@@ -531,7 +533,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
   const resumable = (s.history ?? []).filter((e) => e.exited && entryProject(e) === summary.name && !(e.topic && s.state.topics[e.topic]) && matches(e.title)).map((e) => shownEntry(e, s.resuming, s.state.topics));
   const row =
     (teams: typeof live.teams) =>
-    ({ topic, depth, above }: chat.TreeRow) => (
+    ({ topic, depth, above, managedBy, elsewhere }: chat.TreeRow) => (
       <TopicRow
         key={chat.rowKey({ topic, depth, above })}
         above={above?.join("\n")}
@@ -542,6 +544,8 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         onConfirm={onConfirm}
         query={query}
         depth={depth}
+        managedBy={managedBy}
+        elsewhere={elsewhere}
         onPick={pick}
         {...teamProps(teams.get(topic.id), !filtering)}
       />

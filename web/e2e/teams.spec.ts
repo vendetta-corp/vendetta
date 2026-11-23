@@ -29,19 +29,21 @@ test("tags managers wherever their names show, and members wherever they are not
   await open(page);
   const lead = row(page, "Docs lead");
   await expect(lead.locator(".team-tag--manager")).toHaveText("Manager");
-  // Beneath its manager, from another project, a member wears no tag.
+  // Beneath its manager, from another project, a member wears no member tag, only its own project.
   const sweep = titled(projectGroup(page, "docs-site"), "Changelog sweep");
   await expect(sweep).toHaveClass(/row--member/);
-  await expect(sweep.locator(".team-tag")).toHaveCount(0);
+  await expect(sweep.locator(".team-tag--member")).toHaveCount(0);
+  await expect(sweep.locator(".elsewhere-tag")).toHaveText("acme-art.shop");
   await expect(page.locator(".sidebar .row--member .team-tag--member")).toHaveCount(0);
-  await expect(titled(projectGroup(page, "acme-art.shop"), "Changelog sweep")).toHaveCount(0);
-  // A search that leaves its manager out lists it alone, tagged with its manager's name.
+  // In its own project it heads its own row, managed by its manager elsewhere.
+  await expect(titled(projectGroup(page, "acme-art.shop"), "Changelog sweep").locator(".managed-by")).toHaveText("Managed by Docs lead");
+  // A search that leaves its manager out lists it once, in its own project, managed by its manager.
   await page.getByLabel("Search chats").fill("sweep");
   const alone = page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: /^Changelog sweep$/ }) });
   await expect(alone).not.toHaveClass(/row--member/);
   const tag = alone.locator(".team-tag--member");
-  await expect(tag).toHaveText("Docs leadManaged by Docs lead");
-  await expect(tag.locator(".visually-hidden")).toHaveText("Managed by Docs lead");
+  await expect(tag).toHaveText("Managed by Docs lead");
+  await expect(tag).toHaveAccessibleName("Managed by Docs lead");
   await expect(tag).toBeVisible();
   await page.getByLabel("Search chats").fill("");
   // History lists every agent away from its manager.
@@ -323,9 +325,9 @@ test("adds agents to a manager from another project, and warns when it was not t
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveText("Added 1 agent to Fix the HUD resize");
   await expect(selectionBar(page)).toHaveCount(0);
-  // It shows beneath its manager, and no longer in its own project.
+  // It shows beneath its manager, and in its own project managed by it.
   await expect(titled(projectGroup(page, "vendetta"), "Checkout copy")).toHaveClass(/row--member/);
-  await expect(titled(projectGroup(page, "acme-art.shop"), "Checkout copy")).toHaveCount(0);
+  await expect(titled(projectGroup(page, "acme-art.shop"), "Checkout copy").locator(".managed-by")).toHaveText("Managed by Fix the HUD resize");
   await expect(row(page, "Fix the HUD resize").locator(`.team-tag--manager[title="Manager of 3 agents"]`)).toBeVisible();
   // A manager that was not told still has its new member.
   await fetch(`${MOCK}/fail?request=notice&message=${encodeURIComponent("It is waiting on an approval")}`);
