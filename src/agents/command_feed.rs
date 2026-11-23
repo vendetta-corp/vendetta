@@ -458,6 +458,15 @@ mod tests {
         assert!(!covered(Kind::Approval, muted_alone));
     }
 
+    /// The feed's state is process-wide, and `cargo test` runs tests as threads of one
+    /// process: the tests that touch it take turns.
+    fn globals() -> MutexGuard<'static, ()> {
+        static GLOBALS: Mutex<()> = Mutex::new(());
+        GLOBALS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     #[test]
     fn urgent_events_go_after_the_short_window_and_the_rest_after_the_long_one() {
         let (short, long) = (Duration::from_secs(2), Duration::from_secs(60));
@@ -492,6 +501,7 @@ mod tests {
 
     #[test]
     fn the_owners_words_take_everything_waiting_once() {
+        let _globals = globals();
         waiting().add(event(Kind::Finished, "Done."), Instant::now());
         waiting().add(event(Kind::Question, "Which?"), Instant::now());
         let notice = take().unwrap();
@@ -509,6 +519,7 @@ mod tests {
 
     #[test]
     fn what_waits_goes_when_the_last_device_leaves() {
+        let _globals = globals();
         set(9101, "phone", true);
         Feed(()).tell(event(Kind::Question, "Asked while on"));
         forget(9101);
@@ -525,6 +536,7 @@ mod tests {
 
     #[test]
     fn an_event_from_before_command_mode_began_is_never_told() {
+        let _globals = globals();
         let mut before = event(Kind::Question, "Asked while off");
         before.at_ms = now_ms() - 1000;
         set(9201, "phone", true);
@@ -543,6 +555,7 @@ mod tests {
 
     #[test]
     fn devices_count_across_connections_and_go_with_theirs() {
+        let _globals = globals();
         let base = devices();
         assert_eq!(set(9001, "phone", true), base + 1);
         assert_eq!(set(9001, "phone", true), base + 1);
