@@ -356,7 +356,11 @@ impl Router {
             retired_input: None,
             retired_operations: Vec::new(),
             destination: original_destination,
-            name: if self.transport.status_root().is_some() {
+            // A chat the platform opened has the platform's placeholder name:
+            // none recorded, so the agent's name is applied once bound.
+            name: if opened {
+                String::new()
+            } else if self.transport.status_root().is_some() {
                 stable_topic_name(agent, master)
             } else {
                 topic_name(agent, master)
