@@ -10,7 +10,8 @@ test("counts each project's agents by state beside its name in the tree, and sta
   // What needs the owner first; exited chats and history's exited conversations after.
   await expect(countsOf(vendetta.locator(".project"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   await expect(countsOf(vendetta.locator(".project")).locator(".state-dot")).toHaveCount(5);
-  await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "2 ready, 1 exited");
+  // Changelog sweep, whose manager runs in docs-site, counts here too.
+  await expect(countsOf(projectGroup(page, "acme-art.shop").locator(".project"))).toHaveAttribute("aria-label", "3 ready, 1 exited");
   await vendetta.getByRole("button", { name: "Start an agent in vendetta" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });
   // That project, already chosen.
