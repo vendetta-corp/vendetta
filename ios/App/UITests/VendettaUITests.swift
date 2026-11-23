@@ -333,6 +333,9 @@ final class VendettaUITests: XCTestCase {
         let typed = app.textFields["Model"]
         XCTAssertTrue(typed.waitForExistence(timeout: 5), "Other… asks for the model")
         typed.tap()
+        // It starts with the model in use: cleared first.
+        let start = (typed.value as? String) ?? ""
+        typed.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: start.count))
         typed.typeText("unknown-model")
         let use = app.buttons["Use"]
         XCTAssertTrue(use.isEnabled, "a typed model can be used")
