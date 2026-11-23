@@ -26,8 +26,8 @@ struct RootView: View {
             .fullScreenCover(isPresented: commandOn) {
                 if let command = model.command { CommandScreen(command: command).environment(model) }
             }
-            .overlay(alignment: .top) { ToastView() }
-            .overlay(alignment: .top) { AlertBannerView() }
+            .overlay(alignment: .top) { ToastView(overStack: true) }
+            .overlay(alignment: .top) { AlertBannerView(overStack: true) }
             .animation(.snappy, value: model.alertNotice?.id)
             .overlay(alignment: .bottom) {
                 // Voice mode follows you around the app; its chat shows the full controls.
@@ -318,9 +318,11 @@ struct TerminalView: View {
 
 struct ToastView: View {
     @Environment(AppModel.self) private var model
+    /// Over the navigation stack, which spans the whole screen.
+    var overStack = false
 
     var body: some View {
-        if model.toast != nil { toast.belowStatusBar() }
+        if overStack { toast.belowStatusBar() } else { toast }
     }
 
     @ViewBuilder private var toast: some View {
