@@ -414,6 +414,26 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(reread)
     }
 
+    /// A root-chat alert over another screen says what sounded it in place of
+    /// the chat's name; a tapped push opens the chat it names, so an agent's
+    /// alert opens the agent's chat.
+    func testAnAlertOutsideItsChatNamesItsSourceAndAPushOpensItsChat() async throws {
+        MockSocket.liveAlert = "process"
+        defer { MockSocket.liveAlert = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let shown = await wait(8) { model.alertNotice != nil }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(model.alertNotice?.chat, "From bambu-watch-p1p")
+        XCTAssertNil(model.alertNotice?.message.topic)
+        // The push as the server sends it (plugins/app/src/apns.rs): `topic` beside `aps`.
+        model.openPush(["aps": ["alert": ["title": "Training coach", "body": "Rest is over"], "sound": "alert-alarm.wav"], "topic": "t-coach", "message": "1"])
+        XCTAssertEqual(model.path, [.topic("t-coach")])
+        model.openPush(["aps": ["alert": ["title": "bambu-watch-p1p", "body": "P1P done"]], "message": "2"])
+        XCTAssertEqual(model.path, [.topic(nil)])
+    }
+
     /// Prompts the owner did not send arrive with their sender, are never the
     /// owner's to track, and start their own run.
     func testPromptsSomeoneElseSentCarryTheirSender() async throws {

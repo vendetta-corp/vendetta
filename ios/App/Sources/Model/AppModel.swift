@@ -1818,8 +1818,8 @@ final class AppModel {
     private func announce(_ message: Message, _ sound: AlertSound) {
         alerts.announce(sound)
         guard foreground, !isViewing(message.topic) || pagesOpen > 0 else { return }
-        // A root-chat alert is titled with what sounded it, as its push is.
-        let source = message.topic == nil ? message.origin?.name : nil
+        // A root-chat alert says what sounded it in place of the chat's name.
+        let source = message.topic == nil ? message.alertSource : nil
         alertNotice = AlertNotice(message: message, chat: source ?? state.displayName(message.topic))
     }
 
@@ -1995,6 +1995,12 @@ final class AppModel {
 
     func open(topic: String?) {
         show(.topic(topic))
+    }
+
+    /// A tapped push: the chat its `topic` names, an agent's alert its
+    /// agent's; a root-chat push, without one, opens the root chat.
+    func openPush(_ info: [AnyHashable: Any]) {
+        open(topic: info["topic"] as? String)
     }
 
     /// Opens a route in whichever layout is active; unknown topics are ignored.
