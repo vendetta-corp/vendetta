@@ -45,14 +45,71 @@ impl Router {
                 images_supported: false,
             });
         }
-        let state: QuestionState =
+        let mut state: QuestionState =
             serde_json::from_value(self.call("read_agent_question", json!({"id":agent.id}))?)
                 .map_err(|_| anyhow::anyhow!("Invalid native question inspection"))?;
         ensure!(state.id == agent.id, "Native question target changed");
         if let Some(question) = &state.question {
             question.validate()?;
+            self.dialogs.remove(&agent.conversation_key);
+        } else {
+            state.question = self.dialog_question(agent)?;
         }
         Ok(state)
+    }
+
+    /// A dialog the agent's terminal shows that its bridge did not raise
+    /// (its harness's own confirmation, an MCP server's form), as the question
+    /// the owner answers here: only where the owner may answer it, on the
+    /// app's devices, and only one its terminal takes an answer to.
+    fn dialog_question(&mut self, agent: &Agent) -> Result<Option<vendetta_protocol::Question>> {
+        let key = &agent.conversation_key;
+        if !self.transport.approval_buttons()
+            || agent.state != AgentState::Input
+            || agent.question_pending
+        {
+            self.dialogs.remove(key);
+            return Ok(None);
+        }
+        let read = self.call("read_agent_dialog", json!({"id": agent.id}))?;
+        ensure!(read["id"] == agent.id, "Dialog target changed");
+        let Some(dialog) =
+            serde_json::from_value::<Option<vendetta_protocol::Dialog>>(read["dialog"].clone())
+                .ok()
+                .flatten()
+                .filter(|dialog| dialog.validate().is_ok() && dialog.answer.is_some())
+        else {
+            self.dialogs.remove(key);
+            return Ok(None);
+        };
+        let (header, question) = match (&dialog.header, &dialog.question) {
+            (header, Some(question)) => (header.clone(), question.clone()),
+            (Some(header), None) => (None, header.clone()),
+            (None, None) => (None, "Answer the dialog in its terminal.".to_owned()),
+        };
+        let question = vendetta_protocol::Question {
+            id: dialog.id.clone(),
+            questions: vec![vendetta_protocol::QuestionItem {
+                id: "dialog".into(),
+                question,
+                header,
+                options: dialog
+                    .options
+                    .iter()
+                    .map(|option| vendetta_protocol::QuestionOption {
+                        label: option.label.clone(),
+                        description: option.description.clone(),
+                        preview: None,
+                    })
+                    .collect(),
+                multi: false,
+                recommended: None,
+                custom: dialog.takes_text(),
+            }],
+        };
+        question.validate()?;
+        self.dialogs.insert(key.clone(), dialog);
+        Ok(Some(question))
     }
 
     pub(super) fn clear_question_menus(&mut self, index: usize) -> Result<bool> {
@@ -214,7 +271,13 @@ impl Router {
                 .get(key)
                 .is_none_or(|draft| draft.nonce() != question.id)
             {
-                let draft = Draft::new(question, self.harnesses().get(agent.provider.as_str()))?;
+                let dialog = self.dialogs.contains_key(key);
+                let harness = self.harnesses().get(agent.provider.as_str());
+                let draft = if dialog {
+                    Draft::dialog(question, harness)?
+                } else {
+                    Draft::new(question, harness)?
+                };
                 self.questions.insert(key.clone(), draft);
             }
         } else {
@@ -391,6 +454,10 @@ impl Router {
             }
             return Ok(());
         };
+        // One the owner answers here is its question card instead.
+        if self.transport.approval_buttons() && open.answer.is_some() {
+            return Ok(());
+        }
         let notice = DialogNotice {
             id: open.id.clone(),
             process_key: agent.process_key.clone(),
@@ -633,6 +700,10 @@ impl Router {
                 });
                 self.save()?;
                 delivery_event(DeliveryEvent::Dispatching, update, None);
+                if let Some(dialog) = self.dialogs.get(key).filter(|dialog| dialog.id == nonce) {
+                    let dialog = dialog.clone();
+                    return self.answer_dialog(index, agent, update, &dialog, &answers);
+                }
                 let receipt = self.call(
                     "answer_agent_question",
                     json!({
@@ -661,42 +732,126 @@ impl Router {
                     self.sync_question(index, agent, true)?;
                     return Ok(true);
                 }
-                let draft = self.questions.get(key);
-                let answered = draft.map(|draft| draft.answered(cancel));
-                let summary = if cancel {
-                    "Question cancelled.".to_owned()
-                } else {
-                    draft
-                        .context("Accepted question draft is unavailable")?
-                        .submitted_summary()
-                };
-                self.state.topics[index].pending = None;
-                self.state.topics[index].question_id = None;
-                self.state.topics[index].question_pending = false;
-                self.questions.remove(key);
-                self.answered.insert(key.clone());
-                self.accept_input(update)?;
-                let cleared = self.clear_question_menus(index)?;
-                self.callback_notice(
-                    update,
-                    if !cleared {
-                        "Answer accepted, but some menu buttons could not be cleared."
-                    } else if cancel {
-                        "Question cancelled."
-                    } else {
-                        "Answer submitted."
-                    },
-                );
-                // Clients that draw question cards show the answer as one too.
-                let mut parts = self.transport.render(&summary, Format::Plain)?;
-                if self.transport.question_cards()
-                    && let (Some(answered), Some(last)) = (answered, parts.last_mut())
-                {
-                    last.payload["answered"] = serde_json::to_value(answered)?;
-                }
-                self.notice_parts(&update.destination, &parts)?;
+                self.question_answered(index, key, update, cancel)?;
             }
         }
+        Ok(true)
+    }
+
+    /// The agent took the owner's answer to its open question: its menus lose
+    /// their buttons, and the chat shows what was answered.
+    fn question_answered(
+        &mut self,
+        index: usize,
+        key: &str,
+        update: &Incoming,
+        cancel: bool,
+    ) -> Result<()> {
+        let draft = self.questions.get(key);
+        let answered = draft.map(|draft| draft.answered(cancel));
+        let summary = if cancel {
+            "Question cancelled.".to_owned()
+        } else {
+            draft
+                .context("Accepted question draft is unavailable")?
+                .submitted_summary()
+        };
+        self.state.topics[index].pending = None;
+        self.state.topics[index].question_id = None;
+        self.state.topics[index].question_pending = false;
+        self.questions.remove(key);
+        self.dialogs.remove(key);
+        self.answered.insert(key.to_owned());
+        self.accept_input(update)?;
+        let cleared = self.clear_question_menus(index)?;
+        self.callback_notice(
+            update,
+            if !cleared {
+                "Answer accepted, but some menu buttons could not be cleared."
+            } else if cancel {
+                "Question cancelled."
+            } else {
+                "Answer submitted."
+            },
+        );
+        // Clients that draw question cards show the answer as one too.
+        let mut parts = self.transport.render(&summary, Format::Plain)?;
+        if self.transport.question_cards()
+            && let (Some(answered), Some(last)) = (answered, parts.last_mut())
+        {
+            last.payload["answered"] = serde_json::to_value(answered)?;
+        }
+        self.notice_parts(&update.destination, &parts)
+    }
+
+    /// The owner's answer to a dialog its card showed: the worker types it
+    /// into the agent's terminal, once, and it counts as given only once the
+    /// dialog closed. One typed that stayed open is the terminal's from then.
+    fn answer_dialog(
+        &mut self,
+        index: usize,
+        agent: &Agent,
+        update: &Incoming,
+        dialog: &vendetta_protocol::Dialog,
+        answers: &[vendetta_protocol::Answer],
+    ) -> Result<bool> {
+        let key = agent.conversation_key.clone();
+        let mut arguments = json!({"id": agent.id, "dialog_id": dialog.id});
+        match answers {
+            [answer] => match (answer.selected_options.as_slice(), &answer.custom_input) {
+                ([label], None) => {
+                    arguments["option"] = json!(
+                        dialog
+                            .options
+                            .iter()
+                            .position(|option| &option.label == label)
+                            .context("Unknown dialog option")?
+                    );
+                }
+                ([], Some(text)) => arguments["text"] = json!(text),
+                _ => bail!("A dialog takes one answer"),
+            },
+            _ => bail!("A dialog takes one answer"),
+        }
+        let receipt = self.call("answer_agent_dialog", arguments)?;
+        ensure!(
+            receipt["id"] == agent.id,
+            "Dialog answer receipt target changed"
+        );
+        if receipt["answered"] == true {
+            self.question_answered(index, &key, update, false)?;
+            return Ok(true);
+        }
+        self.state.topics[index].pending = None;
+        if receipt["rejected"] == true {
+            self.refuse_input(update, Refusal::AnswerRefused)?;
+            self.callback_notice(
+                update,
+                "The dialog changed or was answered in the terminal. Nothing was typed.",
+            );
+            self.sync_question(index, agent, true)?;
+            return Ok(true);
+        }
+        ensure!(
+            receipt["reason"] == "not_closed",
+            "Dialog answer outcome is uncertain"
+        );
+        // Typed, and still open: the card goes, and the terminal answers it.
+        self.state.topics[index].question_id = None;
+        self.state.topics[index].question_pending = false;
+        self.questions.remove(&key);
+        self.dialogs.remove(&key);
+        self.answered.insert(key);
+        self.accept_input(update)?;
+        self.clear_question_menus(index)?;
+        let name = self.harnesses().name(agent.provider.as_str());
+        self.callback_notice(update, "The dialog is still open.");
+        self.notice(
+            &update.destination,
+            &format!(
+                "Your answer was typed into {name}'s terminal, but its dialog is still open. Answer it there."
+            ),
+        )?;
         Ok(true)
     }
 }

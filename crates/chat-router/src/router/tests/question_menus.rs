@@ -988,3 +988,242 @@ fn a_reply_to_the_question_menu_is_its_custom_answer_on_every_platform() {
         assert!(sent_prompts(&harness).is_empty());
     }
 }
+
+fn dialog_calls(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .calls
+        .iter()
+        .filter(|(name, _)| name == "answer_agent_dialog")
+        .map(|(_, args)| args.clone())
+        .collect()
+}
+
+/// Claude's own confirmation open in the agent's terminal, which a digit
+/// there answers; on the app's devices, as `card_chat` without a question.
+fn dialog_chat(dialog: Value) -> (TempDir, Arc<Mutex<Harness>>, Router, Destination) {
+    let (directory, harness, mut router) = fixture("input");
+    {
+        let mut h = harness.lock();
+        h.question_cards = true;
+        h.holds_behind_questions = true;
+        h.approval_buttons = true;
+        h.dialog = Some(dialog);
+    }
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    (directory, harness, router, destination)
+}
+
+fn mods_dialog(id: &str) -> Value {
+    json!({"id": id, "header": "Mods", "question": "Turn on the mods Claude writes in this session?",
+           "options": [{"label": "How does this work?"}, {"label": "Turn them on"},
+                       {"label": "Not now", "description": "New and changed mods load without asking the next time this session starts."}],
+           "answer": {"kind": "pick"}})
+}
+
+fn cards(harness: &Arc<Mutex<Harness>>) -> Vec<Value> {
+    harness
+        .lock()
+        .sent
+        .iter()
+        .filter(|sent| sent.get("question").is_some())
+        .map(|sent| sent["question"].clone())
+        .collect()
+}
+
+#[test]
+fn the_app_answers_a_dialog_from_its_one_live_card_and_sends_held_messages_after() {
+    let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    let shown = cards(&harness);
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    let card = &shown[0];
+    assert_eq!(
+        card["prompt"],
+        "Mods\nTurn on the mods Claude writes in this session?"
+    );
+    let labels: Vec<_> = card["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            json!("How does this work?"),
+            json!("Turn them on"),
+            json!("Not now")
+        ]
+    );
+    assert_eq!(card["submits_on_pick"], true);
+    // Picked or nothing: no Cancel, no Other, as the dialog takes neither.
+    assert_eq!(card["actions"], json!([]), "{card}");
+    // The card replaces the notice that sent the owner to the terminal.
+    assert!(!harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("is asking in its terminal"))
+    }));
+    router.tick().unwrap();
+    assert_eq!(cards(&harness).len(), 1, "one live card");
+    // A message meanwhile waits for it.
+    let mut message = rich_update(1, destination.clone());
+    message.text = Some("held while the dialog is open".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty());
+    click(&harness, 2, destination, &button(&harness, "3"));
+    router.tick().unwrap();
+    let calls = dialog_calls(&harness);
+    assert_eq!(
+        calls,
+        [json!({"id": calls[0]["id"], "dialog_id": "d".repeat(32), "option": 2})]
+    );
+    assert!(native_answers(&harness).is_empty());
+    // Answered as a card says, its buttons gone.
+    let menus = harness.lock().tracked.clone();
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    assert!(
+        harness
+            .lock()
+            .sent
+            .iter()
+            .any(|sent| sent["answered"]["items"][0]["choices"] == json!(["Not now"]))
+    );
+    harness.lock().agents[0]["state"] = json!("idle");
+    harness.lock().agents[0]["updated_ms"] = json!(9);
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(sent_prompts(&harness).len(), 1);
+    assert!(sent_prompts(&harness)[0].contains("held while the dialog is open"));
+    assert_eq!(dialog_calls(&harness).len(), 1);
+}
+
+#[test]
+fn a_reply_to_a_dialogs_card_picks_the_option_it_names_or_is_the_text_its_field_takes() {
+    let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    let card = harness.lock().tracked[0].1.clone();
+    let mut reply = rich_update(1, destination);
+    reply.reply_to = Some(card);
+    reply.text = Some("turn them on".into());
+    harness.lock().rich_updates.push(reply);
+    router.tick().unwrap();
+    assert_eq!(dialog_calls(&harness)[0]["option"], 1);
+
+    let field = json!({"id": "e".repeat(32), "header": "calendar", "question": "Name the event · Name",
+                       "options": [{"label": "Decline"}], "answer": {"kind": "text"}});
+    let (_directory, harness, mut router, destination) = dialog_chat(field);
+    let shown = cards(&harness);
+    let actions: Vec<_> = shown[0]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["text"].clone())
+        .collect();
+    assert_eq!(actions, [json!("Other / custom")]);
+    let card = harness.lock().tracked[0].1.clone();
+    let mut reply = rich_update(1, destination);
+    reply.reply_to = Some(card);
+    reply.text = Some("Team offsite".into());
+    harness.lock().rich_updates.push(reply);
+    router.tick().unwrap();
+    let calls = dialog_calls(&harness);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["text"], "Team offsite");
+    assert!(calls[0].get("option").is_none());
+}
+
+#[test]
+fn a_dialog_answered_in_the_terminal_closes_its_card_and_one_that_stays_open_is_the_terminals() {
+    let (_directory, harness, mut router, _destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    {
+        let mut h = harness.lock();
+        h.dialog = None;
+        h.agents[0]["state"] = json!("idle");
+        h.agents[0]["updated_ms"] = json!(9);
+    }
+    router.tick().unwrap();
+    let menus = harness.lock().tracked.clone();
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    assert!(dialog_calls(&harness).is_empty());
+
+    // Typed, still open: told so, its card gone, never typed again from here.
+    let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    harness.lock().dialog_receipt = Some(
+        json!({"id": harness.lock().agents[0]["id"], "answered": false, "reason": "not_closed"}),
+    );
+    click(&harness, 1, destination.clone(), &button(&harness, "2"));
+    router.tick().unwrap();
+    assert_eq!(dialog_calls(&harness).len(), 1);
+    assert!(
+        harness
+            .lock()
+            .sent
+            .iter()
+            .any(|sent| sent["text"].as_str().is_some_and(|text| {
+                text.contains("typed into") && text.contains("still open. Answer it there.")
+            }))
+    );
+    let menus = harness.lock().tracked.clone();
+    assert_eq!(harness.lock().cleared_keyboards, menus);
+    // The worker now reads it as the terminal's alone, as a notice.
+    {
+        let mut h = harness.lock();
+        h.dialog
+            .as_mut()
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .remove("answer");
+        h.agents[0]["updated_ms"] = json!(10);
+    }
+    router.tick().unwrap();
+    assert!(harness.lock().sent.iter().any(|sent| {
+        sent["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("is asking in its terminal"))
+    }));
+
+    // Refused, nothing typed: said so, and the card stays the dialog's.
+    let (_directory, harness, mut router, destination) = dialog_chat(mods_dialog(&"d".repeat(32)));
+    harness.lock().dialog_receipt = Some(
+        json!({"id": harness.lock().agents[0]["id"], "answered": false, "rejected": true, "reason": "not_on_screen"}),
+    );
+    click(&harness, 1, destination, &button(&harness, "1"));
+    router.tick().unwrap();
+    assert!(
+        harness
+            .lock()
+            .callbacks
+            .iter()
+            .any(|(_, text)| text.contains("Nothing was typed")),
+        "{:?}",
+        harness.lock().callbacks
+    );
+    assert_eq!(
+        router.state.topics[0].question_id.as_deref(),
+        Some("d".repeat(32).as_str())
+    );
+}
+
+#[test]
+fn a_chat_service_only_tells_of_a_dialog_the_app_could_answer() {
+    let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
+    harness.lock().dialog = Some(mods_dialog(&"d".repeat(32)));
+    router.tick().unwrap();
+    assert!(cards(&harness).is_empty());
+    assert!(harness.lock().sent.iter().any(|sent| {
+        sent["text"].as_str().is_some_and(|text| {
+            text.contains("is asking in its terminal") && text.contains("• Not now")
+        })
+    }));
+    assert!(
+        !harness
+            .lock()
+            .sent
+            .iter()
+            .any(|sent| sent["reply_markup"]["inline_keyboard"].is_array())
+    );
+    assert!(dialog_calls(&harness).is_empty());
+}

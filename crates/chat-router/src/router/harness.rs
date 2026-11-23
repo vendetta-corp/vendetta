@@ -284,6 +284,8 @@ pub struct Harness {
     pub approval_receipt: Option<Value>,
     /// The dialog `read_agent_dialog` answers with.
     pub dialog: Option<Value>,
+    /// `answer_agent_dialog`'s receipt; else answered for the open dialog.
+    pub dialog_receipt: Option<Value>,
     /// How each settled permission dialog ended, by its message.
     pub settled: Vec<(String, crate::app_wire::ApprovalDecision)>,
     /// The chats the transport was last told of.
@@ -1325,8 +1327,13 @@ pub fn open_with(
                 };
                 let mut snapshot = json!({"id":args["id"],"text":text,"untrusted":true});
                 if args["check_input"] == true {
-                    snapshot["input_ready"] = json!(harness.readiness_block.is_none());
-                    snapshot["input_blocked_reason"] = json!(harness.readiness_block);
+                    // A dialog open in the terminal holds input, as the worker reads it.
+                    let block = harness
+                        .readiness_block
+                        .clone()
+                        .or_else(|| harness.dialog.is_some().then(|| "terminal_prompt".into()));
+                    snapshot["input_ready"] = json!(block.is_none());
+                    snapshot["input_blocked_reason"] = json!(block);
                 }
                 Ok(snapshot)
             }
@@ -1370,6 +1377,26 @@ pub fn open_with(
                 Ok(result)
             }
             "read_agent_dialog" => Ok(json!({"id":args["id"],"dialog":harness.dialog.clone()})),
+            "answer_agent_dialog" => {
+                if let Some(receipt) = &harness.dialog_receipt {
+                    return Ok(receipt.clone());
+                }
+                let id = args["id"].as_str().unwrap();
+                if harness
+                    .dialog
+                    .as_ref()
+                    .is_none_or(|open| open["id"] != args["dialog_id"])
+                {
+                    return Ok(json!({"id":id,"answered":false,"rejected":true,"reason":"closed"}));
+                }
+                harness.dialog = None;
+                for agent in &mut harness.agents {
+                    if agent["id"] == id {
+                        agent["state"] = json!("running");
+                    }
+                }
+                Ok(json!({"id":id,"answered":true}))
+            }
             "read_agent_approval" => {
                 Ok(json!({"id":args["id"],"approval":harness.approval.clone()}))
             }

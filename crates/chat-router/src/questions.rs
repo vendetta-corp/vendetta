@@ -1,4 +1,4 @@
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use vendetta_protocol::{Capability, HarnessInfo};
 
@@ -46,6 +46,9 @@ pub struct Draft {
     page: usize,
     generation: u32,
     reply: Option<Reply>,
+    /// A dialog's terminal takes no cancel the app can send: Escape there
+    /// would also stop the turn.
+    cancellable: bool,
 }
 
 impl Draft {
@@ -71,6 +74,22 @@ impl Draft {
             page: 0,
             generation: 0,
             reply: None,
+            cancellable: true,
+        })
+    }
+
+    /// A dialog the agent's terminal shows that its bridge did not raise, as
+    /// one question: answered with one of its options, or the text its field
+    /// takes, never cancelled.
+    pub(crate) fn dialog(question: Question, harness: Option<&HarnessInfo>) -> Result<Self> {
+        ensure!(
+            question.questions.len() == 1 && !question.questions[0].multi,
+            "A dialog asks one question"
+        );
+        Ok(Self {
+            notes: false,
+            cancellable: false,
+            ..Self::new(question, harness)?
         })
     }
 
@@ -240,7 +259,9 @@ impl Draft {
                 rows.push(controls);
             }
         }
-        rows.push(vec![self.button("Cancel".into(), "cancel", None)?]);
+        if self.cancellable {
+            rows.push(vec![self.button("Cancel".into(), "cancel", None)?]);
+        }
         ensure!(
             rows.iter().all(|row| row.len() <= 8) && rows.iter().map(Vec::len).sum::<usize>() <= 32,
             "Question keyboard exceeds Telegram limits"
@@ -274,11 +295,14 @@ impl Draft {
                 multi: false,
                 freeform: false,
                 options: Vec::new(),
-                actions: vec![
-                    button("Back", "back", None)?,
-                    button("Submit", "submit", None)?,
-                    cancel,
-                ],
+                actions: [
+                    Some(button("Back", "back", None)?),
+                    Some(button("Submit", "submit", None)?),
+                    self.cancellable.then_some(cancel),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
                 extras: Vec::new(),
                 submits_on_pick: false,
                 resolved: false,
@@ -319,7 +343,9 @@ impl Draft {
         if self.page > 0 {
             actions.push(button("Back", "back", None)?);
         }
-        actions.push(cancel);
+        if self.cancellable {
+            actions.push(cancel);
+        }
         let mut extras = String::new();
         Self::render_extra(&mut extras, selection);
         Ok(Question {
@@ -420,7 +446,7 @@ impl Draft {
     /// keyboard live and acknowledge state through a toast rather than rerendering.
     pub(crate) fn callback(&mut self, data: &str) -> Result<Action> {
         ensure!(data.len() <= 64, "Invalid question callback");
-        if data == self.token("cancel", None) {
+        if self.cancellable && data == self.token("cancel", None) {
             self.reply = None;
             return Ok(Action::Cancel);
         }
@@ -512,6 +538,33 @@ impl Draft {
         });
         let kind = match pending {
             Some(reply) => reply.kind,
+            // A reply to a live menu that takes no typed answer picks the
+            // option it names, by its number or its label.
+            None if menu
+                && reply_to.is_some()
+                && self
+                    .question
+                    .questions
+                    .get(self.page)
+                    .is_some_and(|item| !item.custom && !item.multi) =>
+            {
+                let item = &self.question.questions[self.page];
+                let wanted = text.trim();
+                let index = item
+                    .options
+                    .iter()
+                    .enumerate()
+                    .position(|(index, option)| {
+                        wanted == (index + 1).to_string()
+                            || wanted.eq_ignore_ascii_case(option.label.trim())
+                    })
+                    .context("Reply with one of the question's options")?;
+                let selection = &mut self.selections[self.page];
+                selection.options.fill(false);
+                selection.options[index] = true;
+                selection.custom = None;
+                return self.advance();
+            }
             None => {
                 ensure!(
                     menu && reply_to.is_some()
@@ -735,6 +788,46 @@ mod tests {
         assert_eq!(answers[0].note, None);
         assert!(Draft::new(question(false, 1), fixture_harnesses().get("codex")).is_err());
         assert!(Draft::new(question(false, 1), fixture_harnesses().get("zeta")).is_err());
+    }
+
+    #[test]
+    fn a_dialog_has_no_cancel_and_a_reply_to_its_card_picks_the_option_it_names() {
+        let mut source = question(false, 1);
+        source.questions[0].custom = false;
+        let draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let card = draft.card().unwrap();
+        assert!(
+            card.actions.iter().all(|action| action.text != "Cancel"),
+            "{:?}",
+            card.actions
+        );
+        assert!(card.submits_on_pick);
+        assert!(!draft.render().unwrap().0.contains("Cancel"));
+        let (_, markup) = draft.render().unwrap();
+        assert!(!markup.to_string().contains("Cancel"));
+        let mut pressed = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        assert!(pressed.callback(&pressed.token("cancel", None)).is_err());
+        assert!(pressed.callback(&pressed.token("custom", None)).is_err());
+        for (reply, label) in [("2", "Beta"), ("  alpha ", "Alpha")] {
+            let mut draft =
+                Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+            let answers = submitted(draft.text(Some("menu"), reply, true).unwrap());
+            assert_eq!(answers[0].selected_options, [label]);
+            assert_eq!(answers[0].custom_input, None);
+        }
+        let mut draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        assert!(draft.text(Some("menu"), "something else", true).is_err());
+        assert!(
+            draft.text(Some("menu"), "1", false).is_err(),
+            "not a reply to its card"
+        );
+        // One that takes text: a reply is that text.
+        source.questions[0].custom = true;
+        let mut draft = Draft::dialog(source.clone(), fixture_harnesses().get("claude")).unwrap();
+        let answers = submitted(draft.text(Some("menu"), "Ada", true).unwrap());
+        assert_eq!(answers[0].custom_input.as_deref(), Some("Ada"));
+        assert!(Draft::dialog(question(true, 1), fixture_harnesses().get("claude")).is_err());
+        assert!(Draft::dialog(question(false, 2), fixture_harnesses().get("claude")).is_err());
     }
 
     #[test]
