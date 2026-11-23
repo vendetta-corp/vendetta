@@ -539,6 +539,25 @@ def alerts(client, seen, env, root, binary, chat):
     assert (message['topic'], message['alert'], message['from']) == (chat, 'bell', 'agent'), message
     print("PASS an agent's alert sounds in its own chat")
 
+    # A script the agent starts detached alerts in its chat through VENDETTA_AGENT.
+    command.write_text(json.dumps([str(binary), 'agent', 'key']))
+    outcome = json.loads(wait_for(lambda: result.exists() and result.read_text(), 'the agent ran no agent key'))
+    result.unlink()
+    assert outcome['code'] == 0 and outcome['out'].strip(), outcome
+    key = outcome['out'].strip()
+    outside = subprocess.run([str(binary), 'agent', 'key'], env=env, capture_output=True, text=True, timeout=20)
+    assert outside.returncode != 0 and 'only inside an agent' in outside.stderr, outside
+    printed = subprocess.run([str(binary), 'alert', 'Watcher saw it'], env={**env, 'VENDETTA_AGENT': key},
+                             capture_output=True, text=True, timeout=20, check=True).stdout
+    assert ' in the chat of ' in printed, printed
+    message = arrived('Watcher saw it')
+    assert message['topic'] == chat, message
+    stray = subprocess.run([str(binary), 'alert', 'Stray watcher'], env={**env, 'VENDETTA_AGENT': 'gone'},
+                           capture_output=True, text=True, timeout=20, check=True).stdout
+    assert 'in the root chat;' in stray, stray
+    assert arrived('Stray watcher').get('topic') is None
+    print("PASS VENDETTA_AGENT from `vendetta agent key` credits a detached script's alert to its agent")
+
     started = time.monotonic()
     printed = subprocess.run([str(binary), 'alert', 'Back to work', '--in', '2s', '--sound', 'chime'], env=env,
                              capture_output=True, text=True, timeout=20, check=True).stdout

@@ -343,7 +343,7 @@ needs = "Chrome"
 
 [[test]]
 run = "python3 tests/app_transport.py"
-paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**"]
+paths = ["plugins/app/src/app*.rs", "plugins/app/src/app/**", "plugins/app/src/app_server/**", "crates/chat-router/src/app_wire.rs", "crates/app-wire/**", "src/worker/origin.rs"]
 before = ["itest"]
 
 [[test]]
