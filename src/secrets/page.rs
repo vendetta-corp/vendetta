@@ -18,9 +18,9 @@ use std::{
 };
 use vendetta_protocol::secrets::{
     Access, Actor, AllowEntry, AuditAction, AuditAnswer, AuditEntry, Changed, Grant, GrantItem,
-    GrantedBy, PendingConfig, Policy, PolicyView, ProviderState, ProviderSummary,
-    SECRET_POLICY_CONFIRM, SECRET_REVOKE, Scope, StatusAnswer, Subject, Vault, VaultSelector,
-    valid_scheme,
+    GrantedBy, Item, MAX_SEARCH, PendingConfig, Policy, PolicyView, ProviderState, ProviderSummary,
+    SECRET_POLICY_CONFIRM, SECRET_POLICY_SET, SECRET_REVOKE, Scope, SearchArgs, StatusAnswer,
+    Subject, Vault, VaultSelector, valid_scheme,
 };
 
 /// The page and the `settings` contribution opening it.
@@ -65,6 +65,10 @@ pub(crate) struct Input<'a> {
     pub approvals: &'a [ChatApprovals],
     /// Agents' titles by conversation key.
     pub titles: &'a BTreeMap<String, String>,
+    /// Config's `{ secret }` references and `{ command }` values.
+    pub config: &'a super::policy::FromConfig,
+    /// The items in the vaults agents see, by provider scheme, as last read.
+    pub items: &'a [(String, Item)],
     pub now_ms: u64,
 }
 
@@ -87,6 +91,7 @@ pub(crate) fn page(input: &Input) -> Value {
         top.push(confirm(&mut page, &input.policy.config, pending));
     }
     top.push(providers(&mut page, input.status));
+    top.push(credentials(&mut page, input));
     top.extend(vaults(&mut page, input));
     top.extend(saves(&mut page, input));
     top.push(free(&mut page, input.policy));
@@ -278,10 +283,76 @@ fn providers(page: &mut Builder, status: &StatusAnswer) -> String {
         children.push(page.add(
             "providers:empty",
             json!({"kind": "empty", "title": "No password manager",
-                "text": "Turn on a provider plugin, such as proton-pass, in config.toml."}),
+                "text": "Proton Pass is off: its plugin has no table in config.toml."}),
+        ));
+        children.push(page.add(
+            "providers:proton-pass",
+            json!({"kind": "button", "label": "Turn on Proton Pass", "style": "primary",
+                "ask": {"title": "Turn on Proton Pass?",
+                    "text": "Adds [plugins.proton-pass] to config.toml; the worker starts it.",
+                    "choice": "Turn on"},
+                "on": {"action": "proton_pass_on", "args": {}}}),
+        ));
+    }
+    let pass_ready = status.providers.iter().any(|provider| {
+        provider.plugin == super::policy::SHIPPED_PROVIDER.1
+            && provider.status.state == ProviderState::Ready
+    });
+    let pass_on = status
+        .providers
+        .iter()
+        .any(|provider| provider.plugin == super::policy::SHIPPED_PROVIDER.1);
+    if pass_on && !pass_ready {
+        children.push(page.add(
+            "providers:token",
+            json!({"kind": "text", "style": "caption", "text": TOKEN_STEPS}),
         ));
     }
     page.section("providers", "Password managers", children)
+}
+
+/// How the owner gives the plugin its token: from a pass-cli they are
+/// signed in to, never through Vendetta.
+const TOKEN_STEPS: &str = "Proton Pass needs its own token. On this computer, from a pass-cli you are signed in to: pass-cli agent create vendetta --expiration 1y --vault Agents | jq -r .token | secret-tool store --label \"Vendetta Proton Pass\" application vendetta credential proton-pass";
+
+/// Every credential Vendetta knows of, by name: config's references and
+/// commands, and the items in the vaults agents see. Never a value.
+fn credentials(page: &mut Builder, input: &Input) -> String {
+    let mut children = Vec::new();
+    for reference in &input.config.references {
+        let path = reference.path.join(".");
+        children.push(page.add(
+            &key("cred:ref", &[&reference.plugin, &path]),
+            json!({"kind": "toggle_row",
+                "title": format!("{} · {}", line(&reference.plugin), line(&path)),
+                "detail": line(&reference.reference.to_string()), "status": "config"}),
+        ));
+    }
+    for (plugin, path) in &input.config.commanded {
+        let path = path.join(".");
+        children.push(page.add(
+            &key("cred:cmd", &[plugin, &path]),
+            json!({"kind": "toggle_row",
+                "title": format!("{} · {}", line(plugin), line(&path)),
+                "detail": "Read by a command in config", "status": "config"}),
+        ));
+    }
+    for (scheme, item) in input.items {
+        children.push(page.add(
+            &key("cred:item", &[scheme, &item.vault.id, &item.id]),
+            json!({"kind": "toggle_row", "title": line(&item.title),
+                "detail": format!("{} · {}", line(&item.vault.name), line(&item.kind)),
+                "status": "vault"}),
+        ));
+    }
+    if children.is_empty() {
+        children.push(page.add(
+            "credentials:empty",
+            json!({"kind": "empty", "title": "No credentials",
+                "text": "Config names none, and agents see no vault."}),
+        ));
+    }
+    page.section("credentials", "Credentials", children)
 }
 
 /// Whether a selector names this vault: by id, by name, or `SCHEME://*`.
@@ -755,6 +826,7 @@ fn titles(secrets: &Secrets, audit: &[AuditEntry]) -> BTreeMap<String, String> {
 pub(crate) fn build(
     secrets: &Secrets,
     status: &StatusAnswer,
+    items: &[(String, Item)],
     chats: &[String],
     now_ms: u64,
 ) -> Result<(Value, Value)> {
@@ -776,6 +848,7 @@ pub(crate) fn build(
         })
         .collect();
     let titles = titles(secrets, &audit.entries);
+    let current = (secrets.config)().unwrap_or_default();
     let input = Input {
         status,
         policy: &policy,
@@ -783,6 +856,8 @@ pub(crate) fn build(
         audit: &audit,
         approvals: &approvals,
         titles: &titles,
+        config: &current,
+        items,
         now_ms,
     };
     Ok((contribution(&input), page(&input)))
@@ -861,10 +936,43 @@ pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<Statu
     })
 }
 
+/// The items in the vaults agents see, of each ready provider, as the
+/// owner's search reads them: names and kinds, never a value. A provider
+/// that fails or runs out of `deadline` lists none.
+fn read_items(secrets: &Secrets, status: &StatusAnswer, deadline: Duration) -> Vec<(String, Item)> {
+    let mut items = Vec::new();
+    for provider in &status.providers {
+        if provider.status.state != ProviderState::Ready || provider.agent_vaults.is_empty() {
+            continue;
+        }
+        let args = SearchArgs {
+            query: String::new(),
+            vaults: Some(provider.agent_vaults.clone()),
+            limit: MAX_SEARCH,
+        };
+        let found = with_deadline(deadline, |stop| {
+            secrets
+                .providers
+                .search(&provider.scheme, &args, &super::Asker::default(), stop)
+        });
+        if let Ok(found) = found {
+            let mut found = found.items;
+            found.sort_by(|a, b| (&a.vault.name, &a.title).cmp(&(&b.vault.name, &b.title)));
+            items.extend(
+                found
+                    .into_iter()
+                    .map(|item| (provider.scheme.clone(), item)),
+            );
+        }
+    }
+    items
+}
+
 /// What the loop last read and built.
 #[derive(Default)]
 struct Cache {
     status: Option<StatusAnswer>,
+    items: Vec<(String, Item)>,
     chats: Vec<String>,
     built: Option<(Value, Value)>,
 }
@@ -872,6 +980,7 @@ struct Cache {
 fn cache() -> &'static Mutex<Cache> {
     static CACHE: Mutex<Cache> = Mutex::new(Cache {
         status: None,
+        items: Vec::new(),
         chats: Vec::new(),
         built: None,
     });
@@ -906,14 +1015,18 @@ pub(crate) fn published() -> Option<(Value, (String, Value))> {
 /// Builds the page again from the store and the cached status; whether it
 /// changed. No provider call, so `ui_call` runs it inline.
 pub(crate) fn refresh(secrets: &Secrets) -> bool {
-    let (status, chats) = {
+    let (status, items, chats) = {
         let cache = cache().lock().unwrap();
-        (cache.status.clone(), cache.chats.clone())
+        (
+            cache.status.clone(),
+            cache.items.clone(),
+            cache.chats.clone(),
+        )
     };
     let Some(status) = status else {
         return false;
     };
-    match build(secrets, &status, &chats, super::now_ms()) {
+    match build(secrets, &status, &items, &chats, super::now_ms()) {
         Ok(built) => {
             let mut cache = cache().lock().unwrap();
             let changed = cache.built.as_ref() != Some(&built);
@@ -946,7 +1059,12 @@ pub(crate) fn start(
                     || PROVIDERS.swap(false, Ordering::AcqRel);
                 if due {
                     match read_status(secrets, STATUS_DEADLINE) {
-                        Ok(status) => cache().lock().unwrap().status = Some(status),
+                        Ok(status) => {
+                            let items = read_items(secrets, &status, STATUS_DEADLINE);
+                            let mut cache = cache().lock().unwrap();
+                            cache.status = Some(status);
+                            cache.items = items;
+                        }
                         Err(error) => eprintln!("The Secrets page's providers: {error:#}"),
                     }
                     read = Some(Instant::now());
@@ -1073,8 +1191,45 @@ pub(crate) fn act(
             })?;
             Ok(json!({}))
         }
+        "proton_pass_on" => {
+            crate::control::methods::secrets::check(SECRET_POLICY_SET, who)?;
+            proton_pass_on()?;
+            Ok(json!({"notice": "Proton Pass turned on"}))
+        }
         other => bail!("ui_unknown: no action {other}"),
     }
+}
+
+/// Adds `[plugins.proton-pass]` to the config the worker runs with, when no
+/// such table is there; the worker's config reload starts the plugin. The
+/// rest of the file is kept as written.
+fn proton_pass_on() -> Result<()> {
+    let path = crate::agents::master_start::config_path()
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(crate::config::default_path);
+    let raw = match std::fs::read_to_string(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        other => other.with_context(|| format!("Read {}", path.display()))?,
+    };
+    let table: toml::Table = toml::from_str(&raw).context("Parse the config")?;
+    if table
+        .get("plugins")
+        .and_then(|plugins| plugins.get(super::policy::SHIPPED_PROVIDER.1))
+        .is_some()
+    {
+        return Ok(());
+    }
+    let mut text = raw;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("\n[plugins.proton-pass]\n");
+    let temporary = path.with_extension("toml.proton-pass");
+    std::fs::write(&temporary, &text).with_context(|| format!("Write {}", temporary.display()))?;
+    if let Ok(meta) = std::fs::metadata(&path) {
+        std::fs::set_permissions(&temporary, meta.permissions())?;
+    }
+    std::fs::rename(&temporary, &path).with_context(|| format!("Write {}", path.display()))
 }
 
 fn text(args: &Value, field: &str) -> Result<String> {

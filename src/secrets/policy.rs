@@ -26,6 +26,9 @@ pub(crate) struct FromConfig {
     pub approvals_off: Vec<String>,
     /// Each plugin's `command`, for those whose table sets one.
     pub commands: BTreeMap<String, Vec<String>>,
+    /// Each `{ command = [...] }` value under a `[plugins.NAME]` table: the
+    /// plugin and the value's path, never the command (it may hold a token).
+    pub commanded: Vec<(String, Vec<String>)>,
 }
 
 impl FromConfig {
@@ -59,6 +62,7 @@ pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
     let mut references = Vec::new();
     let mut approvals_off = Vec::new();
     let mut commands = BTreeMap::new();
+    let mut commanded = Vec::new();
     if let Some(toml::Value::Table(plugins)) = table.get("plugins") {
         for (plugin, value) in plugins {
             if let Some(toml::Value::Array(argv)) = value.get("command") {
@@ -69,7 +73,13 @@ pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
                         .collect::<Vec<_>>(),
                 );
             }
-            walk(plugin, value, &mut Vec::new(), &mut references);
+            walk(
+                plugin,
+                value,
+                &mut Vec::new(),
+                &mut references,
+                &mut commanded,
+            );
             if value.get("secret_approvals") == Some(&toml::Value::Boolean(false)) {
                 approvals_off.push(plugin.clone());
             }
@@ -83,13 +93,25 @@ pub(crate) fn parse_config(raw: &str) -> Result<FromConfig> {
         references,
         approvals_off,
         commands,
+        commanded,
     })
 }
 
-/// Collects each `{ secret = "REF" }` table under `value`, at its path.
-fn walk(plugin: &str, value: &toml::Value, path: &mut Vec<String>, out: &mut Vec<ConfigReference>) {
+/// Collects each `{ secret = "REF" }` table under `value`, at its path, and
+/// the paths of `{ command = [...] }` values.
+fn walk(
+    plugin: &str,
+    value: &toml::Value,
+    path: &mut Vec<String>,
+    out: &mut Vec<ConfigReference>,
+    commanded: &mut Vec<(String, Vec<String>)>,
+) {
     match value {
         toml::Value::Table(table) => {
+            if !path.is_empty() && matches!(table.get("command"), Some(toml::Value::Array(_))) {
+                commanded.push((plugin.to_owned(), path.clone()));
+                return;
+            }
             if table.len() == 1
                 && let Some(toml::Value::String(text)) = table.get("secret")
                 && let Ok(reference) = SecretRef::parse(text)
@@ -105,14 +127,14 @@ fn walk(plugin: &str, value: &toml::Value, path: &mut Vec<String>, out: &mut Vec
             }
             for (key, value) in table {
                 path.push(key.clone());
-                walk(plugin, value, path, out);
+                walk(plugin, value, path, out, commanded);
                 path.pop();
             }
         }
         toml::Value::Array(values) => {
             for (index, value) in values.iter().enumerate() {
                 path.push(index.to_string());
-                walk(plugin, value, path, out);
+                walk(plugin, value, path, out, commanded);
                 path.pop();
             }
         }
