@@ -244,4 +244,113 @@ extension MockSocket {
     }
 }
 
+// MARK: Claude's own dialog, as the router asks it on the app's devices
+
+extension MockSocket {
+    /// Claude's confirmation open in Mods setup's terminal: a card with no
+    /// Cancel that a pick answers, or a reply naming an option. Only with
+    /// `MUX_DIALOG` set (isim), or a test setting it, so other chats stay as they are.
+    struct Dialog {
+        /// The option picked; nil while it takes answers.
+        var answer: Int?
+        /// Presses on its card, stale ones too.
+        var presses = 0
+        var messages: [JSON] = []
+    }
+
+    nonisolated(unsafe) static var dialog: Dialog? =
+        ProcessInfo.processInfo.environment["MUX_DIALOG"] == nil ? nil : Dialog()
+
+    static let dialogOptions: [(label: String, detail: String?)] = [
+        ("How does this work?", nil), ("Turn them on", nil),
+        ("Not now", "New and changed mods load without asking the next time this session starts."),
+    ]
+
+    /// The dialog's card, as the router sends it: options, no actions, picked at once.
+    static func dialogMenu(id: String, ts: Double) -> JSON {
+        var options: [JSON] = []
+        var rows: [JSON] = []
+        var text = "Mods\nTurn on the mods Claude writes in this session?\n"
+        for (index, option) in dialogOptions.enumerated() {
+            let data = JSON.string("dlg:mods:pick:\(index)")
+            var entry: [String: JSON] = [
+                "number": .number(Double(index + 1)), "label": .string(option.label), "recommended": false,
+                "selected": false, "data": data,
+            ]
+            if let detail = option.detail { entry["detail"] = .string(detail) }
+            options.append(.object(entry))
+            rows.append([["text": .string("\(index + 1)"), "data": data]])
+            text += "\n\(index + 1). \(option.label)\n" + (option.detail.map { $0 + "\n" } ?? "")
+        }
+        return [
+            "id": .string(id), "topic": "t-dialog", "from": "agent", "ts": .number(ts), "kind": "text", "format": "question",
+            "text": .string(text), "buttons": .array(rows),
+            "question": [
+                "step": 1, "steps": 1, "review": false,
+                "prompt": "Mods\nTurn on the mods Claude writes in this session?", "multi": false, "freeform": false,
+                "options": .array(options), "actions": [], "extras": [], "submits_on_pick": true,
+            ],
+        ]
+    }
+
+    /// The dialog's chat and its card, for the snapshot.
+    static func dialogWorld(base: Double) -> (topic: JSON, messages: [JSON])? {
+        guard var dialog else { return nil }
+        if dialog.messages.isEmpty {
+            dialog.messages = [dialogMenu(id: String(UInt64(base + 6 * 60_000) * 1000 + 6), ts: base + 6 * 60_000)]
+            Self.dialog = dialog
+        }
+        return (topic("t-dialog", "Mods setup", dialog.answer == nil ? "question" : "running", group: "g-mux"), dialog.messages)
+    }
+
+    /// A press on the dialog's card: the first answers it, a stale one is refused.
+    func pressDialog(_ data: String) -> Bool {
+        let parts = data.split(separator: ":").map(String.init)
+        guard parts.count == 4, parts[0] == "dlg", var dialog = Self.dialog else { return false }
+        dialog.presses += 1
+        Self.dialog = dialog
+        FileHandle.standardError.write(Data("MOCK dialog press: \(data)\n".utf8))
+        guard dialog.answer == nil, let option = Int(parts[3]), Self.dialogOptions.indices.contains(option) else {
+            push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+            return true
+        }
+        answerDialog(option)
+        return true
+    }
+
+    /// A reply to the dialog's card picks the option it names. False when it names none.
+    func replyDialog(_ text: String, menu: String) -> Bool {
+        guard let dialog = Self.dialog, dialog.answer == nil, dialog.messages.first?["id"].string == menu else { return false }
+        let said = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let option = Self.dialogOptions.firstIndex(where: { $0.label.lowercased() == said }) else { return false }
+        answerDialog(option)
+        return true
+    }
+
+    private func answerDialog(_ option: Int) {
+        guard var dialog = Self.dialog else { return }
+        dialog.answer = option
+        for (index, menu) in dialog.messages.enumerated() {
+            guard case .object(var value) = menu, value["buttons"] != nil, case .object(var card)? = value["question"] else { continue }
+            value["buttons"] = nil
+            card["resolved"] = true
+            value["question"] = .object(card)
+            dialog.messages[index] = .object(value)
+            event(["type": "buttons_cleared", "topic": "t-dialog", "id": value["id"] ?? .null])
+        }
+        let label = Self.dialogOptions[option].label
+        let receipt: JSON = [
+            "id": .string(next()), "topic": "t-dialog", "from": "agent", "ts": now(), "kind": "text", "format": "plain",
+            "text": .string("Question answered.\nMods\nTurn on the mods Claude writes in this session?\nChoice: \(label)"),
+            "answered": ["cancelled": false, "items": [[
+                "header": "Mods", "question": "Turn on the mods Claude writes in this session?", "choices": [.string(label)],
+            ]]],
+        ]
+        dialog.messages.append(receipt)
+        Self.dialog = dialog
+        event(["type": "message", "message": receipt])
+        event(["type": "topic", "topic": Self.topic("t-dialog", "Mods setup", "running", group: "g-mux")])
+    }
+}
+
 #endif

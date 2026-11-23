@@ -283,6 +283,11 @@ extension MockSocket {
                 id: String(UInt64(base + 5 * 60_000) * 1000 + 5), ts: base + 5 * 60_000, page: 0)]
         }
         messages += Self.asked.messages
+        // Claude's own dialog in Mods setup, when a test asks for it.
+        if let dialog = Self.dialogWorld(base: base) {
+            topics.append(dialog.topic)
+            messages += dialog.messages
+        }
         // Prompts waiting for a played turn's end (`MUX_MIDTURN` starts with one, for isim).
         messages += Self.midTurn.keys.sorted().flatMap { Self.midTurn[$0] ?? [] }
         // A prompt the worker refused while Deploy waited on its approval, with why.

@@ -947,6 +947,57 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(drawn.shown.contains { $0.text == "Redis" || $0.format == .question })
     }
 
+    /// Claude's own dialog is the chat's one card with no Cancel or other
+    /// action: picked at once, a pick sends its option once, and it ends as
+    /// an answered card with its buttons gone.
+    func testAClaudeDialogIsACardWithoutCancelAnsweredByOnePick() async throws {
+        MockSocket.dialog = MockSocket.Dialog()
+        let presses = MockSocket.presses.count
+        defer { MockSocket.dialog = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(model.state.messages["t-dialog"]?.first { $0.format == .question })
+        let card = try XCTUnwrap(QuestionCard(message: menu))
+        XCTAssertEqual(card.actions, [])
+        XCTAssertTrue(card.submitsOnPick)
+        XCTAssertEqual(card.options.map(\.label), ["How does this work?", "Turn them on", "Not now"])
+        XCTAssertEqual(QuestionThread.title(try XCTUnwrap(menu.question)), "Mods")
+        // Command mode offers its options, as for any question picked at once.
+        let topic = try XCTUnwrap(model.state.topics["t-dialog"])
+        XCTAssertEqual(PriorityCard.question(topic, menu)?.options.map(\.text), ["How does this work?", "Turn them on", "Not now"])
+        model.press(card.options[2].button, on: menu)
+        let answered = await wait { model.state.messages["t-dialog"]?.last?.answered != nil }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(MockSocket.presses.count - presses, 1)
+        XCTAssertEqual(MockSocket.presses.last?["data"].string, "dlg:mods:pick:2")
+        XCTAssertEqual(MockSocket.dialog?.presses, 1)
+        let now = try XCTUnwrap(model.state.find("t-dialog", id: menu.id))
+        XCTAssertTrue(now.isResolvedQuestion)
+        XCTAssertNil(QuestionCard(message: now))
+        let answer = try XCTUnwrap(model.state.messages["t-dialog"]?.last?.answered)
+        XCTAssertEqual(AnsweredQuestion.list(answer).map(\.choices), [["Not now"]])
+        let drawn = model.rows("t-dialog", RowsOptions(rows: 1000, showThinking: true, showToolCalls: true, foldResponses: false))
+        XCTAssertFalse(drawn.shown.contains { $0.format == .question })
+        XCTAssertEqual(drawn.threads.values.first?.ending, .answered)
+    }
+
+    /// A reply to a dialog's card picks the option it names.
+    func testAReplyToADialogsCardPicksTheOptionItNames() async throws {
+        MockSocket.dialog = MockSocket.Dialog()
+        defer { MockSocket.dialog = nil }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        let menu = try XCTUnwrap(model.state.messages["t-dialog"]?.first { $0.format == .question })
+        model.send(text: "turn them on", topic: "t-dialog", replyTo: menu.id)
+        let answered = await wait { model.state.messages["t-dialog"]?.last?.answered != nil }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(MockSocket.dialog?.answer, 1)
+        XCTAssertEqual(MockSocket.dialog?.presses, 0)
+        XCTAssertTrue(model.state.find("t-dialog", id: menu.id)?.isResolvedQuestion ?? false)
+    }
+
     /// A reply to the open card without pressing anything is its custom answer.
     func testAReplyToTheCardIsItsCustomAnswer() async throws {
         defer { MockSocket.asked = MockSocket.Asked() }
