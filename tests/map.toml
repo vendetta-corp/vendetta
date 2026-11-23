@@ -232,7 +232,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/tmux_teams.py"
-paths = ["src/agents/teams.rs", "apps/tui/src/ui.rs"]
+paths = ["src/agents/teams.rs", "apps/tui/src/ui.rs", "apps/tui/src/ui/rebuild.rs", "tests/tmux_teams.py"]
 before = ["itest"]
 
 [[test]]

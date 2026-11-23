@@ -5,7 +5,9 @@ An owned worker lists harmless fixture agents. A manager's team, assigned
 through the worker, shows beneath it in the tree, the member from another
 project named with it; the chooser's keys then release a member, give the
 manager a tagged agent, offer a new manager for tagged agents, and dissolve
-the team. A member made a manager nests three levels, a cycle refuses, and
+the team. The member from another project shows in its own too, in the tree and
+the projects view, and ' moves between it and its manager. A member made a
+manager nests three levels, a cycle refuses, and
 dissolving the top team keeps the sub-manager's. A manager started from the chooser takes its team's model and effort,
 and E changes them through the worker. Nothing reaches a real provider or a
 user's session.
@@ -236,11 +238,15 @@ def main():
                     return False
                 depth = rows[lead][0]
                 below = rows[lead + 1:lead + 1 + len(members)]
+                # One from another project also heads its own, naming its manager.
                 return len(below) == len(members) and all(
                     indent == depth + 2 and any(member in label for member in members)
                     and '↳' not in label
                     for indent, label in below) and all(
-                    sum(member in label for _, label in rows) == 1 for member in members)
+                    sum(member.split(' / ')[-1] in label for _, label in rows) == (2 if ' / ' in member else 1)
+                    for member in members) and all(
+                    any(member.split(' / ')[-1] + ' ↳ Lead task' in label for _, label in rows)
+                    for member in members if ' / ' in member)
 
             wait_for(lambda: nested_under_lead('Worker one', 'beta / Remote task'),
                      'the team did not show beneath its manager')
@@ -248,10 +254,58 @@ def main():
             assert '↳' not in line('Worker two'), screen()
             print('PASS members show beneath their manager, the other project\'s named, never twice')
 
+            def selected(text):
+                return any(text in row and '›' in row for row in screen().splitlines())
+
+            # The member in another project heads its own too; ' moves to its
+            # manager, and from beneath the manager back to its own project.
+            assert line('Remote task ↳ Lead task', after='beta'), screen()
+            select_row('Remote task ↳ Lead task')
+            wait_for(lambda: "' manager" in screen(), "the footer did not offer ' on the member's own row")
+            key('-l', "'")
+            wait_for(lambda: selected('[Manager] Lead task'), "' did not move to the member's manager")
+            select_row('beta / Remote task')
+            wait_for(lambda: "' its project" in screen(), "the footer did not offer ' beneath the manager")
+            key('-l', "'")
+            wait_for(lambda: selected('Remote task ↳ Lead task'), "' did not move back to the member's project")
+            print('\n'.join(['Tree, cross-project member:', *[row.split('││')[0].rstrip()
+                                                               for row in screen().splitlines()]]))
+            # The projects view: the member is among its project's agents, and ' goes
+            # into its manager's.
+            projects_config = temp / 'projects.toml'
+            projects_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + harness)
+            tree_chooser = chooser
+            chooser = tmux('new-window', '-P', '-F', '#{pane_id}', '-t', 'chooser-home:', '-n', 'projects',
+                           'env', f'XDG_STATE_HOME={state}', str(TUI), '--socket', socket,
+                           '--client', client_name, '--config', str(projects_config))
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+
+            def project_row(name):
+                return next((row for row in screen().splitlines()
+                             if re.match(rf'^│.\s+\S*\s+{name}\b', row)), None)
+
+            row = wait_for(lambda: project_row('beta'), 'the projects view did not list beta')
+            key('-l', row[3:5].strip())
+            wait_for(lambda: selected('beta'), 'beta was not selected')
+            key('Enter')
+            wait_for(lambda: selected('Remote task ↳ Lead task'),
+                     "beta's agents did not list the member, naming its manager")
+            print('\n'.join(['Projects view, member in its own project:', *screen().splitlines()]))
+            key('-l', "'")
+            wait_for(lambda: selected('[Manager] Lead task') and 'beta / Remote task' in screen(),
+                     "' did not move into the manager's project")
+            print('\n'.join(["Projects view, after ':", *screen().splitlines()]))
+            key('-l', 'q')
+            wait_for(lambda: chooser not in tmux('list-panes', '-a', '-F', '#{pane_id}'), 'q did not close it')
+            chooser = tree_chooser
+            tmux('switch-client', '-c', client_name, '-t', chooser)
+            print("PASS a member in another project than its manager heads its own too, and ' moves between them")
+
             # Space on the manager folds its team: its row says how many it hides.
             select_row('Lead task')
             key('Space')
-            wait_for(lambda: not line('Worker one') and not line('Remote task') and '▸2' in (line('Lead task') or ''),
+            wait_for(lambda: not line('Worker one') and not line('beta / Remote task')
+                     and line('Remote task ↳ Lead task', after='beta') and '▸2' in (line('Lead task') or ''),
                      'Space did not fold the manager\'s team')
             print('Folded:', line('Lead task').rstrip())
             key('Space')
