@@ -587,7 +587,7 @@ extension AppModel {
 
     /// Moves the running agent behind a chat to another model or effort; the
     /// toast says what it runs on now, or when it will, or why not. Never resent.
-    func setAgentChoice(topic: String, _ pick: LaunchPick) async -> Bool {
+    func setAgentChoice(topic: String, _ pick: LaunchPick, choices: LaunchChoices? = nil) async -> Bool {
         switch await request("agents", "set_choice", AgentChoice.set(topic: topic, pick), timeout: 20) {
         case .done(let value):
             guard let change = try? value.decode(WireAgentChoiceChange.self) else {
@@ -596,7 +596,7 @@ extension AppModel {
                 return false
             }
             Haptics.success()
-            toast = Toast(text: AgentChoice.summary(change))
+            toast = Toast(text: AgentChoice.summary(change, choices: choices))
             return true
         case .failed(let message):
             Haptics.error()

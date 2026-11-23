@@ -3,13 +3,13 @@
 //! agents run with, and whether agents start in a terminal window of their own.
 //! Efforts are the harness's (`crate::harnesses`). The chooser keeps the last it read.
 use std::sync::RwLock;
-use vendetta_app_wire::LaunchOptions;
+use vendetta_app_wire::{LaunchModel, LaunchOptions};
 use vendetta_protocol::rpc::launch::Choice;
 
 #[derive(Clone)]
 struct Options {
     default_provider: String,
-    providers: Vec<(String, Vec<String>, Choice)>,
+    providers: Vec<(String, Vec<LaunchModel>, Choice)>,
     terminal: bool,
     host: String,
 }
@@ -82,8 +82,8 @@ pub(crate) fn default_provider() -> String {
     }
 }
 
-/// The models suggested for a provider's new agents.
-pub(crate) fn models(provider: &str) -> Vec<String> {
+/// The models suggested for a provider's new agents, by id and name.
+pub(crate) fn models(provider: &str) -> Vec<LaunchModel> {
     with(|options| {
         options
             .providers
@@ -92,6 +92,14 @@ pub(crate) fn models(provider: &str) -> Vec<String> {
             .map(|(_, models, _)| models.clone())
             .unwrap_or_default()
     })
+}
+
+/// How `provider`'s picker names model `id`, when it suggests that one.
+pub(crate) fn model_name(provider: &str, id: &str) -> Option<String> {
+    models(provider)
+        .into_iter()
+        .find(|model| model.id == id)
+        .map(|model| model.name)
 }
 
 /// What a manager's agents of `provider` run with when its team chose nothing.
@@ -119,21 +127,34 @@ pub(crate) fn terminal() -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use vendetta_app_wire::{LaunchChoice, LaunchOptions, LaunchProvider};
+    use vendetta_app_wire::{LaunchChoice, LaunchModel, LaunchOptions, LaunchProvider};
 
     /// The worker's options under its default config, for unit tests.
     pub(crate) fn defaults() {
-        let listed: [(&str, &[&str]); 4] = [
+        let listed: [(&str, &[(&str, &str)]); 4] = [
             ("codex", &[]),
             ("omp", &[]),
-            ("claude", &["opus", "sonnet", "haiku"]),
+            (
+                "claude",
+                &[
+                    ("opus", "Opus (latest)"),
+                    ("sonnet", "Sonnet (latest)"),
+                    ("haiku", "Haiku (latest)"),
+                ],
+            ),
             ("opencode", &[]),
         ];
         let providers = listed
             .iter()
             .map(|(name, models)| LaunchProvider {
                 provider: (*name).into(),
-                models: models.iter().map(|model| (*model).to_owned()).collect(),
+                models: models
+                    .iter()
+                    .map(|(id, name)| LaunchModel {
+                        id: (*id).into(),
+                        name: (*name).into(),
+                    })
+                    .collect(),
                 team: LaunchChoice {
                     model: None,
                     effort: None,

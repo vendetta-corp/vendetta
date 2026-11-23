@@ -196,8 +196,14 @@ impl Harness for Echo {
             .map(|e| format!("/effort {e}"))
             .collect())
     }
-    fn models(&self, environment: &[String]) -> Result<Vec<String>> {
-        Ok(environment.to_vec())
+    fn models(&self, environment: &[String]) -> Result<Vec<crate::wire::OfferedModel>> {
+        Ok(environment
+            .iter()
+            .map(|id| crate::wire::OfferedModel {
+                id: id.clone(),
+                name: id.to_uppercase(),
+            })
+            .collect())
     }
     fn check_profile(&self, profile: &Profile) -> Result<()> {
         ensure!(profile.name != "bad", "invalid: bad profile");
@@ -411,7 +417,12 @@ fn every_call_answers_over_the_socket_as_in_process() {
             harness.live_commands(&launch.choice).unwrap(),
             ["/effort high"]
         );
-        assert_eq!(harness.models(&environment).unwrap(), environment);
+        let models = harness.models(&environment).unwrap();
+        assert_eq!(
+            models.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            environment
+        );
+        assert_eq!(models[0].name, environment[0].to_uppercase());
         harness
             .check_profile(launch.profile.as_ref().unwrap())
             .unwrap();

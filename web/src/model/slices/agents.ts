@@ -8,7 +8,7 @@ import { obj, str } from "../../kit/models";
 import { type HistoryEntry, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
-import { type Choice as LaunchPick, choiceArgs, choiceSummary, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
+import { type Choice as LaunchPick, type LaunchProvider, choiceArgs, choiceSummary, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
 import { count, selectable } from "../../kit/teams";
 import { parseColors, recolored } from "../../kit/colors";
 import { type ProjectFile, changedRefusal, parseProjectFiles } from "../../kit/projectFiles";
@@ -276,10 +276,10 @@ export class AgentsSlice {
    * only the part chosen; the toast says what it runs on now, or when it will,
    * or why not. Never retried.
    */
-  async setAgentChoice(this: AppStore, topic: string, choice: LaunchPick): Promise<boolean> {
+  async setAgentChoice(this: AppStore, topic: string, choice: LaunchPick, provider?: LaunchProvider): Promise<boolean> {
     const outcome = await this.call("agents", "set_choice", { topic, ...choiceArgs(choice) }, 30);
     const change = outcome.kind === "done" ? parseChoiceChange(outcome.value) : undefined;
-    if (change) this.showToast(choiceSummary(change));
+    if (change) this.showToast(choiceSummary(change, provider));
     else if (outcome.kind === "done") this.showToast("The server's answer could not be read; the model may have changed.", true);
     else this.showToast(outcome.kind === "uncertain" ? `${outcome.message} It may have changed.` : outcome.message, true);
     return !!change;

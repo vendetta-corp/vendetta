@@ -98,6 +98,7 @@ impl Approval {
         Ok(())
     }
 }
+pub use vendetta_protocol::{Dialog, DialogOption};
 /// The account's rate-limit windows as Claude's responses reported them, each
 /// as of when its value last changed, and what the session has cost so far.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
