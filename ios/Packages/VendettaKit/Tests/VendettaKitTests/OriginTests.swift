@@ -40,6 +40,21 @@ final class OriginTests: XCTestCase {
         XCTAssertNil(Message(json: owner(["ts": "late", "origin": ["kind": "robot"]])))
     }
 
+    func testARootChatAlertOrTimerKeepsWhatSoundedIt() throws {
+        let agent: [String: JSON] = ["from": "agent", "topic": .null, "format": "plain", "text": "Print done"]
+        func read(_ fields: [String: JSON]) -> Message? { Message(json: owner(agent.merging(fields) { $1 })) }
+        let alert = try XCTUnwrap(read(["alert": "bell", "origin": ["kind": "process", "name": "bambu-watch-p1p", "topic": "t9"]]))
+        XCTAssertEqual(alert.origin, WireOrigin(kind: .process, name: "bambu-watch-p1p", topic: nil, via: nil))
+        let timer = try XCTUnwrap(read([
+            "timer": ["id": "t", "ends_ms": 2_000, "state": "running"], "origin": ["kind": "plugin", "name": " "],
+        ]))
+        XCTAssertEqual(timer.origin, WireOrigin(kind: .plugin, name: nil, topic: nil, via: nil))
+        // Only an alert or timer, and only a process's or plugin's.
+        XCTAssertNil(read(["origin": ["kind": "process", "name": "x"]])?.origin)
+        XCTAssertNil(read(["alert": "bell", "origin": ["kind": "agent", "name": "Coach", "topic": "t9"]])?.origin)
+        XCTAssertTrue(WireOrigin(kind: .process, name: "bambu-watch-p1p", topic: nil, via: nil).label == ("From bambu-watch-p1p", nil))
+    }
+
     func testCardsAreLabeledWithTheirSender() {
         XCTAssertTrue(WireOrigin(kind: .worker, name: "Team update", topic: nil, via: nil).label == ("Team update", nil))
         XCTAssertTrue(WireOrigin(kind: .worker, name: nil, topic: nil, via: nil).label == ("Vendetta", nil))
