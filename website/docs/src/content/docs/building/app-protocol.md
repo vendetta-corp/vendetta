@@ -199,8 +199,12 @@ even with notifications muted, and never for a snapshot or history copy.
 `receipt`, on an accepted owner prompt, is `waiting` until the agent has it in
 its input, then `read`, or `dropped` when it never will (Claude refused it after
 Escape in its terminal, or the agent exited first): clients mark a dropped one
-not delivered and offer to send its text again, as a new message. Each change
-comes as an `edit`; one without `receipt` is untracked or no longer known.
+not delivered and offer to send its text again, as a new message. While one
+waits and its agent runs a turn, and the agent's harness has `delivers_now`,
+clients offer Send now: `press` with `data: "n:now"` on that owner message stops
+the turn (an interrupt) and what waits for it goes at once as the next turn; a
+toast says how it went. Each change comes as an `edit`; one without `receipt` is
+untracked or no longer known.
 Photos, albums, and slash commands carry none, nor do history copies.
 `reason`, on a `rejected` owner message, says why the worker refused it; clients show
 it from the message's failure mark. The chat gets no notice for it, nor for a
