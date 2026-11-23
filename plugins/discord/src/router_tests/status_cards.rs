@@ -714,3 +714,53 @@ fn an_idle_manager_whose_team_works_has_a_team_working_card() {
     assert!(encoded.contains("Team working"), "{encoded}");
     assert!(!encoded.contains("Ready"), "{encoded}");
 }
+
+#[test]
+fn member_in_another_project_than_its_managers_is_marked_with_the_oldest() {
+    let (_directory, harness, mut router) = fixture("idle");
+    {
+        let mut h = harness.lock();
+        h.status_enabled = true;
+        h.drawing = Some(discord_drawing());
+        let mut lead = project_agent("other-project", "lead");
+        lead["title"] = json!("Lead");
+        lead["manager"] = json!(true);
+        let mut second = project_agent("third-project", "second");
+        second["title"] = json!("Second");
+        second["manager"] = json!(true);
+        h.agents[0]["managers"] = json!(["conversation-lead", "conversation-second"]);
+        h.agents.push(lead);
+        h.agents.push(second);
+    }
+    router.tick().unwrap();
+    let lead = router
+        .state
+        .topics
+        .iter()
+        .find(|topic| topic.conversation_key == "conversation-lead")
+        .unwrap();
+    let thread = lead.destination.as_ref().unwrap().thread.clone().unwrap();
+    router
+        .handle(&dashboard_click(&router, "d:view:all:0"))
+        .unwrap();
+    let text = crate::discord_components::text_content(&harness.lock().views[0].1).unwrap();
+    assert!(text.contains(&format!(
+        "Managed by [Lead](https://discord.com/channels/1/{thread})"
+    )));
+    assert_eq!(text.matches("Managed by").count(), 1);
+
+    // A manager in its own project: no mark.
+    {
+        let mut h = harness.lock();
+        let mut peer = project_agent("project", "peer");
+        peer["manager"] = json!(true);
+        h.agents[0]["managers"] = json!(["conversation-lead", "conversation-peer"]);
+        h.agents.push(peer);
+    }
+    router.tick().unwrap();
+    router
+        .handle(&dashboard_click(&router, "d:view:all:0"))
+        .unwrap();
+    let text = crate::discord_components::text_content(&harness.lock().views[1].1).unwrap();
+    assert!(!text.contains("Managed by"));
+}

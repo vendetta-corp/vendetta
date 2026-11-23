@@ -608,6 +608,26 @@ a.team-tag--member:hover {
   color: var(--color-ink-2);
   text-decoration: underline;
 }
+/* "Managed by" stays whole, as the kit shortens it; the words after it clip instead. */
+.team-tag--member.managed-by {
+  flex: none;
+  max-width: none;
+}
+/* A member's own project, on its row beneath a manager in another one: its colour's bar, then its name. */
+.elsewhere-tag {
+  gap: 4px;
+  max-width: 45%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+}
+.elsewhere-tag .q-pbar.is-small {
+  height: 10px;
+}
+.elsewhere-tag .team-tag__names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Leading a row's second line, so the name keeps the first: "Manager  Approval required". */
 .team-tag.line-tag {
   margin-left: 0;

@@ -2,7 +2,7 @@
 title: "Configuration"
 description: "~/.config/vendetta/config.toml holds every setting; the chooser, vendetta tui, reads its [tui] table each time it opens and says there what is wrong with it."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/configuration.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-24
 lead: false
 ---
 
@@ -109,6 +109,7 @@ collapse_all = ["-"]
 toggle_branch = ["Space"]
 search = ["/"]
 jump = ["f"]
+other_place = ["'"]
 help = ["?"]
 preview = ["v"]
 preview_enter = ["Shift+Enter"]

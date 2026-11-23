@@ -2,7 +2,7 @@
 title: "Telegram and Discord"
 description: "Messaging gives each conversation its own Telegram topic or Discord channel."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/messaging.md"
-lastUpdated: 2026-11-23
+lastUpdated: 2026-11-24
 lead: false
 ---
 
@@ -101,7 +101,9 @@ Discord layout and behavior:
   channel inside it. Channel names don't change after creation.
 - Each channel has a pinned status card with **Open**, **Latest reply**,
   **Refresh**, and **Stop** (interrupt only). A manager whose team still works
-  shows **Team working**, listed with the running ones.
+  shows **Team working**, listed with the running ones. A team member whose
+  managers all work in other projects is marked **Managed by** its oldest such
+  manager, linked to that manager's channel, on its card and in the dashboard.
 - `#control` has a pinned dashboard with filtered, paged views of all
   conversations, and text there goes to the Master.
 - After downtime, missed messages are recovered from channel history, in order.

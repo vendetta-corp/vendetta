@@ -106,6 +106,17 @@ pub struct StatusEntry {
     pub latest_url: Option<String>,
     pub control_token: Option<String>,
     pub can_stop: bool,
+    /// Set on a member none of whose managers share its project: its oldest
+    /// manager in another project.
+    pub managed_by: Option<ManagedBy>,
+}
+
+/// The manager a member in another project is marked with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ManagedBy {
+    pub title: String,
+    /// The manager's channel, when the platform links it.
+    pub url: Option<String>,
 }
 
 #[derive(Clone, Copy)]

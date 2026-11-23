@@ -13,14 +13,21 @@ the Master with the command feed, which the same router hands it beside the rela
 These rules are the owner's: change them only when asked, and add new ones here.
 
 - A manager is an agent with a team; every client shows members beneath it, wherever
-  they run, and the apps collapse them under it. Its brief tells it to delete members it
+  they run, and the apps collapse them under it. A member none of whose managers share
+  its project (owner, 2026-11-24) also heads its own project's list, its team beneath
+  it, marked "Managed by" its oldest manager in another project, which opens that
+  manager's chat; beneath a manager elsewhere it shows its own project's name. The kit
+  marks both (`Row.managed_by`, `Row.elsewhere` in `crates/kit/src/tree.rs`). Its brief tells it to delete members it
   no longer needs. Agents it creates take its team's model and effort for their provider,
   else `[harnesses.PROVIDER] team`'s, unless it names them; the owner sets a team's in the
   chooser and apps, at the manager's creation or later, and a manager sets only its own,
   when the owner asks. The chooser and apps offer a model and effort at creation. An
   agent may have several managers, kept oldest first: `assign_agents` adds one, never
   moves a member; each manager hears its events and may prompt, answer, mute, and
-  release it; every client shows it beneath each, marked with the others. The chooser
+  release it; every client shows it beneath each, marked with the others. A member in
+  none of its managers' projects also shows in its own project, as a top-level agent
+  with its team beneath it, marked with its oldest such manager, and beneath a manager
+  it is marked with its project; the chooser's `other_place` key moves between the two. The chooser
   folds a manager's team on Space, remembered in `chooser.json` (`folded_teams`), its
   row counting what it hides and the most urgent need among them. Teams nest
   to any depth: a manager may be a member of others' teams, never in a cycle (no agent

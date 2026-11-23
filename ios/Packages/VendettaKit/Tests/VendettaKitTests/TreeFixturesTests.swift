@@ -6,7 +6,12 @@ import XCTest
 /// searches, and Simple mode's lists as this kit built them, through the shared Rust kit.
 final class TreeFixturesTests: XCTestCase {
     func flat(_ rows: [TreeRow], _ depth: Int = 0) -> [JSON] {
-        rows.flatMap { [["id": .string($0.topic.id), "depth": .number(Double(depth))]] + flat($0.team, depth + 1) }
+        rows.flatMap { row -> [JSON] in
+            var fields: [String: JSON] = ["id": .string(row.topic.id), "depth": .number(Double(depth))]
+            if let manager = row.managedBy { fields["managedBy"] = .string(manager) }
+            if row.elsewhere { fields["elsewhere"] = .bool(true) }
+            return [.object(fields)] + flat(row.team, depth + 1)
+        }
     }
     func section(_ s: TreeSection) -> JSON { ["id": .string(s.id), "title": .string(s.title), "rows": .array(flat(s.rows))] }
     func testTreesAsBefore() throws {
