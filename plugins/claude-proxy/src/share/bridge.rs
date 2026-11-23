@@ -118,16 +118,26 @@ fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(Outco
     let mut stdin = child.stdin.take().context("The server's stdin")?;
     let mut stdout = child.stdout.take().context("The server's stdout")?;
     let mut from_client = stream.try_clone()?;
+    let client_gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gone = client_gone.clone();
     let inbound = thread::Builder::new()
         .name("mcp bridge in".into())
         .spawn(move || {
             let _ = pump(&mut from_client, &mut stdin);
             drop(stdin);
             // The client is gone: the server goes with it.
+            gone.store(true, std::sync::atomic::Ordering::SeqCst);
             signal_group(pid, libc::SIGTERM);
         })?;
     let mut to_client = stream.try_clone()?;
-    let _ = pump(&mut stdout, &mut to_client);
+    let sent = pump(&mut stdout, &mut to_client).unwrap_or(1);
+    // It ended before saying anything, while the client was still there: it
+    // would not start, which the target is told as such, not as a change.
+    let silent = sent == 0 && !client_gone.load(std::sync::atomic::Ordering::SeqCst);
+    if silent {
+        started(Outcome::Failed);
+        start_failed(&stream, &server.name);
+    }
     let _ = stream.shutdown(std::net::Shutdown::Both);
     signal_group(pid, libc::SIGTERM);
     let deadline = Instant::now() + GRACE;
@@ -145,22 +155,29 @@ fn stdio(stream: UnixStream, server: &Server, cwd: &Path, started: &dyn Fn(Outco
     // Anything it left in its group goes too.
     signal_group(pid, libc::SIGKILL);
     let _ = inbound.join();
+    ensure!(
+        !silent,
+        "{}: the server ended before answering",
+        server.name
+    );
     Ok(())
 }
 
 /// Copies until the end, each read written at once: messages are lines and
-/// must not wait for a fuller buffer.
-fn pump(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<()> {
+/// must not wait for a fuller buffer. Ok is how many bytes went across.
+fn pump(from: &mut impl Read, to: &mut impl Write) -> std::io::Result<usize> {
     let mut buffer = vec![0u8; 64 * 1024];
+    let mut sent = 0;
     loop {
         let read = match from.read(&mut buffer) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Ok(sent),
             Ok(read) => read,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
         to.write_all(&buffer[..read])?;
         to.flush()?;
+        sent += read;
     }
 }
 
@@ -671,6 +688,35 @@ mod tests {
         assert_eq!(line.trim(), r#"{"echo":"M1"}"#);
         client.shutdown(std::net::Shutdown::Both).unwrap();
         handle.join().unwrap().unwrap();
+    }
+
+    #[test]
+    fn a_stdio_server_ending_before_it_answers_is_told_as_would_not_start() {
+        let directory = tempfile::tempdir().unwrap();
+        let (client, served) = UnixStream::pair().unwrap();
+        let stand = server(
+            Transport::Stdio,
+            json!({"command": "/bin/sh", "args": ["-c", "read line; exit 1"]}),
+        );
+        let cwd = directory.path().to_path_buf();
+        let store = Arc::new(Store::new(cwd.join(".credentials.json")));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let heard = said.clone();
+        let handle = thread::spawn(move || {
+            serve(served, &stand, &cwd, &store, &|outcome| {
+                heard.lock().unwrap().push(outcome)
+            })
+        });
+        let mut writer = client.try_clone().unwrap();
+        writer
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(client).read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["method"], vendetta_protocol::MCP_START_FAILED);
+        assert!(handle.join().unwrap().is_err());
+        assert_eq!(*said.lock().unwrap(), [Outcome::Started, Outcome::Failed]);
     }
 
     #[test]
