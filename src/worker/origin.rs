@@ -100,9 +100,11 @@ pub(crate) fn process(peer: u32) -> String {
         peer
     };
     let cgroup = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok();
+    // The CLI as a unit's own main process has the user manager as parent,
+    // which runs in no service: the CLI's unit is then the caller's.
     if let Some(unit) = cgroup(caller)
-        .or_else(|| cgroup(peer))
         .and_then(|c| unit(&c))
+        .or_else(|| cgroup(peer).and_then(|c| unit(&c)))
     {
         return unit;
     }
