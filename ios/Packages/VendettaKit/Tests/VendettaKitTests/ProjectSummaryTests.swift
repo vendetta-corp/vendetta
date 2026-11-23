@@ -111,7 +111,7 @@ final class ProjectSummaryTests: XCTestCase {
                 .sections.first { $0.title == project }?.topics ?? []
         }
         let byTree = ProjectSummary.list(tree: tree, history: [])
-        XCTAssertNil(byTree.first { $0.name == "shop" }?.attention, "the tree shows the member under its manager")
+        XCTAssertEqual(byTree.first { $0.name == "shop" }?.attention, .approval, "the member heads its own project too")
         let entered = ProjectSummary.list(tree: tree, history: [], topics: shown)
         XCTAssertEqual(entered.first { $0.name == "shop" }?.attention, .approval)
         XCTAssertEqual(entered.first { $0.name == "vendetta" }?.attention, .approval)

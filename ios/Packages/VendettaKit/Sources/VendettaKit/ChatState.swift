@@ -80,15 +80,22 @@ public struct TreeRow: Equatable, Sendable, Identifiable {
     public var topic: Topic
     /// Its direct members, in the list's order, wherever they run.
     public var team: [TreeRow]
+    /// At the top of its own project, a member none of whose managers run
+    /// there: its oldest manager's chat, which the row's "Managed by" opens.
+    public var managedBy: String?
+    /// Beneath a manager in another project than its own: the row shows its project.
+    public var elsewhere: Bool
     public var id: String { topic.id }
 
     /// Everyone beneath it at any depth, each manager followed by its own,
     /// each once though listed beneath several of its managers.
     public var members: [Topic] { team.flatMap { [$0.topic] + $0.members }.once }
 
-    public init(topic: Topic, team: [TreeRow] = []) {
+    public init(topic: Topic, team: [TreeRow] = [], managedBy: String? = nil, elsewhere: Bool = false) {
         self.topic = topic
         self.team = team
+        self.managedBy = managedBy
+        self.elsewhere = elsewhere
     }
 
     /// A team one level deep.
@@ -536,22 +543,27 @@ extension Tree {
         self.init(master: built.master.map { shown[Int($0)] }, sections: built.sections.map { TreeSection(kit: $0, topics: shown) })
     }
 
-    /// The tree as the kit reads it: rows by index into `topics`, which come back with it.
-    func kit() -> (tree: KitTree, topics: [Topic]) {
+    /// The tree as the kit reads it: rows by index into `topics`, which come
+    /// back with it, and each row's `managedBy` by the same index.
+    func kit() -> (tree: KitTree, topics: [Topic], managers: [String?]) {
         var topics: [Topic] = master.map { [$0] } ?? []
+        var managers: [String?] = master.map { _ in [nil] } ?? []
         let sections = sections.map { section in
             KitTreeSection(
                 id: section.id, title: section.title,
                 rows: section.flat.map { row in
                     topics.append(row.topic)
-                    return KitTreeRow(topic: UInt32(topics.count - 1), depth: UInt32(row.depth))
+                    managers.append(row.managedBy)
+                    return KitTreeRow(topic: UInt32(topics.count - 1), depth: UInt32(row.depth), elsewhere: row.elsewhere)
                 })
         }
-        return (KitTree(master: master == nil ? nil : 0, sections: sections), topics)
+        return (KitTree(master: master == nil ? nil : 0, sections: sections), topics, managers)
     }
 
-    init(kit tree: KitTree, topics: [Topic]) {
-        self.init(master: tree.master.map { topics[Int($0)] }, sections: tree.sections.map { TreeSection(kit: $0, topics: topics) })
+    init(kit tree: KitTree, topics: [Topic], managers: [String?]? = nil) {
+        self.init(
+            master: tree.master.map { topics[Int($0)] },
+            sections: tree.sections.map { TreeSection(kit: $0, topics: topics, managers: managers) })
     }
 
     /// The project a chat runs in, as its section is titled.
@@ -565,43 +577,51 @@ extension Tree {
 
 extension TreeSection {
     /// Rows nested from the kit's, each with how deep it is listed.
-    init(kit section: KitTreeSection, topics: [Topic]) {
-        self.init(id: section.id, title: section.title, rows: Self.nested(section.rows, topics: topics))
+    init(kit section: KitTreeSection, topics: [Topic], managers: [String?]? = nil) {
+        self.init(id: section.id, title: section.title, rows: Self.nested(section.rows, topics: topics, managers: managers))
     }
 
-    static func nested(_ rows: [KitTreeRow], topics: [Topic]) -> [TreeRow] {
+    /// `managers`, by the rows' topic indexes, gives back the `managedBy` of
+    /// rows that went to the kit and back; without, the kit's own index names it.
+    static func nested(_ rows: [KitTreeRow], topics: [Topic], managers: [String?]? = nil) -> [TreeRow] {
         var index = 0
         func level(_ depth: UInt32) -> [TreeRow] {
             var found: [TreeRow] = []
             while index < rows.count, rows[index].depth == depth {
-                let topic = topics[Int(rows[index].topic)]
+                let row = rows[index]
+                let topic = topics[Int(row.topic)]
+                let managedBy = managers.map { $0[Int(row.topic)] } ?? row.managedBy.map { topics[Int($0)].id }
                 index += 1
-                found.append(TreeRow(topic: topic, team: level(depth + 1)))
+                found.append(TreeRow(topic: topic, team: level(depth + 1), managedBy: managedBy, elsewhere: row.elsewhere))
             }
             return found
         }
         return level(rows.first?.depth ?? 0)
     }
 
-    /// Every row in order with how deep it is.
-    var flat: [(topic: Topic, depth: Int)] {
-        func walk(_ rows: [TreeRow], _ depth: Int) -> [(topic: Topic, depth: Int)] {
-            rows.flatMap { [($0.topic, depth)] + walk($0.team, depth + 1) }
+    /// Every row in order with how deep it is and its marks.
+    var flat: [(topic: Topic, depth: Int, managedBy: String?, elsewhere: Bool)] {
+        func walk(_ rows: [TreeRow], _ depth: Int) -> [(topic: Topic, depth: Int, managedBy: String?, elsewhere: Bool)] {
+            rows.flatMap { [($0.topic, depth, $0.managedBy, $0.elsewhere)] + walk($0.team, depth + 1) }
         }
         return walk(rows, 0)
     }
 
-    /// Its rows as the kit reads them, with their topics.
-    var kit: (rows: [KitTreeRow], topics: [Topic]) {
+    /// Its rows as the kit reads them, with their topics and, by the same
+    /// index, each row's `managedBy`.
+    var kit: (rows: [KitTreeRow], topics: [Topic], managers: [String?]) {
         let flat = flat
-        return (flat.enumerated().map { KitTreeRow(topic: UInt32($0.offset), depth: UInt32($0.element.depth)) }, flat.map(\.topic))
+        return (
+            flat.enumerated().map { KitTreeRow(topic: UInt32($0.offset), depth: UInt32($0.element.depth), elsewhere: $0.element.elsewhere) },
+            flat.map(\.topic), flat.map(\.managedBy)
+        )
     }
 
     /// A project page's teams: those with anyone still running or declared by a file, then those that ended, each whole.
     public var liveAndEnded: (live: [TreeRow], ended: [TreeRow]) {
-        let (rows, topics) = kit
+        let (rows, topics, managers) = kit
         let split = treeLiveAndEnded(rows: rows, alive: topics.map { $0.state != .exited || $0.declared != nil || $0.start != nil })
-        return (Self.nested(split.live, topics: topics), Self.nested(split.ended, topics: topics))
+        return (Self.nested(split.live, topics: topics, managers: managers), Self.nested(split.ended, topics: topics, managers: managers))
     }
 }
 

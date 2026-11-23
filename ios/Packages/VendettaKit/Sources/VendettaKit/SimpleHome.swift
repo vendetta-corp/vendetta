@@ -81,8 +81,13 @@ public enum SimpleHome {
     /// shared ones) stay, empty, as `withProjects` adds them.
     public static func sections(_ tree: Tree, activity: (Topic) -> Int64) -> [SimpleSection] {
         tree.sections.map { section in
-            let (rows, topics) = section.kit
-            let simple = treeSimple(rows: rows, activity: topics.map(activity), states: topics.map(\.state.rawValue), expanded: true)
+            // Each chat by one index, though listed beneath several managers, so it shows once.
+            let (rows, listed, _) = section.kit
+            let topics = listed.once
+            let index = Dictionary(topics.enumerated().map { ($0.element.id, UInt32($0.offset)) }, uniquingKeysWith: { first, _ in first })
+            let simple = treeSimple(
+                rows: rows.map { KitTreeRow(topic: index[listed[Int($0.topic)].id]!, depth: $0.depth) },
+                activity: topics.map(activity), states: topics.map(\.state.rawValue), expanded: true)
             return SimpleSection(section: section, chats: simple.chats.map { topics[Int($0)] })
         }
     }
