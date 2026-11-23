@@ -31,6 +31,8 @@ pub(crate) type Pane = vendetta_host::Pane<Agent>;
 pub(crate) trait Input {
     fn submit(&self, text: &str) -> Result<()>;
     fn key(&self, key: KeyPress) -> Result<()>;
+    /// Text typed as one paste, with no Enter after it.
+    fn paste(&self, text: &str) -> Result<()>;
 }
 
 /// The hosts of `socket`, or of the tmux server this process runs in.
@@ -315,6 +317,11 @@ impl Input for PinnedPane {
 
     fn key(&self, key: KeyPress) -> Result<()> {
         self.hosts.type_into(&self.pin, &Typed::Key(key))
+    }
+
+    fn paste(&self, text: &str) -> Result<()> {
+        self.hosts
+            .type_into(&self.pin, &Typed::Paste(text.to_owned()))
     }
 }
 

@@ -3543,6 +3543,7 @@ const ACTS: &[&str] = &[
     "send_message",
     "answer_agent_question",
     "answer_agent_approval",
+    "answer_agent_dialog",
     "interrupt_agent",
     "close_agent",
     "rename_agent",

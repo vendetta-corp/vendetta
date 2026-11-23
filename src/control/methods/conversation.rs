@@ -2,8 +2,9 @@
 
 use super::*;
 use vendetta_protocol::rpc::conversation::{
-    AnswerAgentApproval, AnswerAgentQuestion, ReadAgentHistory, ReadAgentMessages,
-    ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentChoice, SetAgentPlan,
+    AnswerAgentApproval, AnswerAgentDialog, AnswerAgentQuestion, ReadAgentHistory,
+    ReadAgentMessages, ReadAgentProgress, ReadFinal, RecordPrompt, SendMessage, SetAgentChoice,
+    SetAgentPlan,
 };
 
 pub(super) const METHODS: &[Method] = &[
@@ -20,6 +21,7 @@ pub(super) const METHODS: &[Method] = &[
     ("read_agent_question", read_agent_question),
     ("read_agent_approval", read_agent_approval),
     ("read_agent_dialog", read_agent_dialog),
+    ("answer_agent_dialog", answer_agent_dialog),
     ("answer_agent_approval", answer_agent_approval),
     ("answer_agent_question", answer_agent_question),
     ("send_message", send_message),
@@ -332,12 +334,14 @@ fn read_agent_approval(control: &mut Control, _name: &str, arguments: Value) -> 
     Ok(json!({"id": args.id, "approval": approval}))
 }
 
-/// A dialog a Mod-bridged agent waits on in its terminal that Vendetta cannot
-/// answer (Claude's own confirmations, an MCP server's request), for the
-/// owner to read: `{id, dialog}`, `dialog` null when none is open.
+/// A dialog a Mod-bridged agent waits on in its terminal that its bridge did
+/// not raise (Claude's own confirmations, an MCP server's request), for the
+/// owner to read: `{id, dialog}`, `dialog` null when none is open. Its
+/// `answer` says how the owner can answer it from an app, absent where only
+/// the terminal can: an agent in no tmux pane, or a dialog typed into once.
 fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: Id = serde_json::from_value(arguments)?;
-    let (_, agent) = control.resolve(&args.id)?;
+    let (pane, agent) = control.resolve(&args.id)?;
     let start = control
         .agents
         .get(&args.id)
@@ -346,10 +350,54 @@ fn read_agent_dialog(control: &mut Control, _name: &str, arguments: Value) -> Re
         .clone();
     let dialog = if agent.state == State::Input && !agent.question_pending {
         crate::agents::interactive::read_dialog(&agent, &start)?
+            .map(|dialog| crate::agents::dialogs::shown(dialog, pane.as_ref()))
     } else {
         None
     };
     Ok(json!({"id": args.id, "dialog": dialog}))
+}
+
+/// The owner's answer to that dialog, from an app device through the
+/// supervised plugin serving it or the chooser: never an agent's, the
+/// Master's, or a schedule's. `answered` once its Mod saw it closed;
+/// `rejected`, with a `reason`, when nothing was typed; neither when it was
+/// typed and the dialog stayed open (`not_closed`), the terminal's from then.
+fn answer_agent_dialog(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
+    control.require_owner(name)?;
+    let args: AnswerAgentDialog = serde_json::from_value(arguments)?;
+    let refused = |reason: &str| {
+        Ok(json!({"id": args.id, "answered": false, "rejected": true, "reason": reason}))
+    };
+    let choice = match (args.option, args.text.clone()) {
+        (Some(index), None) => vendetta_harness::native::DialogChoice::Option(index),
+        (None, Some(text)) => vendetta_harness::native::DialogChoice::Text(text),
+        _ => return refused("invalid_answer"),
+    };
+    let Ok((pane, agent)) = control.controllable(&args.id) else {
+        return refused("unavailable");
+    };
+    if agent.state != State::Input || agent.question_pending {
+        return refused("closed");
+    }
+    let start = control
+        .agents
+        .get(&args.id)
+        .context("Agent identity unavailable")?
+        .start
+        .clone();
+    use crate::agents::dialogs::{Outcome, answer};
+    match answer(
+        &agent,
+        &start,
+        pane.as_ref(),
+        &*control.host,
+        &args.dialog_id,
+        &choice,
+    )? {
+        Outcome::Answered => Ok(json!({"id": args.id, "answered": true})),
+        Outcome::Refused(reason) => refused(reason),
+        Outcome::NotClosed => Ok(json!({"id": args.id, "answered": false, "reason": "not_closed"})),
+    }
 }
 
 /// The owner's answer to that dialog, from the chooser or an app device

@@ -387,10 +387,8 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
         .send_image(images, text)
 }
 
-/// The main loop's permission dialog a Mod-bridged agent has open now, which the
-/// owner can answer from Vendetta; `None` when there is none to answer.
 /// The dialog a Mod-bridged agent has open in its terminal that the bridge
-/// cannot answer, for the owner to read.
+/// did not raise, as its Mod reads it.
 pub(crate) fn read_dialog(
     agent: &Agent,
     start: &str,
@@ -401,6 +399,8 @@ pub(crate) fn read_dialog(
     Ok(inspect(agent, start)?.and_then(|inspection| inspection.dialog))
 }
 
+/// The main loop's permission dialog a Mod-bridged agent has open now, which the
+/// owner can answer from Vendetta; `None` when there is none to answer.
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
