@@ -7,9 +7,12 @@ import { open, row, selectionBar, test } from "./helpers";
 // and API reference lead's own team two more, one each.
 const team = ["Docs lead", "Changelog sweep", "API reference lead", "Endpoint examples", "Error codes table"];
 
+/** The first chat-list row titled exactly `title`: a row's other words may name another chat. */
+const titledRow = (page: Page, title: string) => page.locator(".sidebar .row").filter({ has: page.locator(".row__title", { hasText: new RegExp(`^${title}$`) }) }).first();
+
 async function unreadIn(page: Page, titles: string[]) {
   const counts: string[] = [];
-  for (const title of titles) counts.push((await row(page, title).first().locator(".badge").allTextContents()).join(""));
+  for (const title of titles) counts.push((await titledRow(page, title).locator(".badge").allTextContents()).join(""));
   return counts;
 }
 
@@ -30,7 +33,7 @@ test("a project's Mark as read marks every chat it shows, its manager's team els
 
 test("a manager's Mark as read marks its team at any depth, each chat once", async ({ page }) => {
   await open(page);
-  await row(page, "Docs lead").first().click({ button: "right" });
+  await titledRow(page, "Docs lead").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Mark as read" }).click();
   await expect(page.locator(".toast")).toHaveText("Marked 5 chats as read");
   await expect.poll(() => unreadIn(page, team)).toEqual(["", "", "", "", ""]);
