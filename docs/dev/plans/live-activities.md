@@ -42,6 +42,7 @@ Content {
   more?                       // how many more busy projects
   usage?    [{name ≤ 12, left 0–100, window ≤ 8, resets?}]  // the status activity only, at most 2
   topic?                      // the chat a tap opens; messaging sets it
+  source?                     // ≤ 40; the agent's title, or the plugin's or process's name; messaging sets it, never on the status activity
 }
 Attributes {kind: status | agent, key}         // attributes-type "VendettaActivity"
 ```

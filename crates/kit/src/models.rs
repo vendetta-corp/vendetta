@@ -434,6 +434,21 @@ impl Message {
                     shown.text = text;
                 }
             }
+        } else if shown.from != Sender::Owner
+            && (shown.alert.is_some() || shown.timer.is_some())
+            && let Some(origin) = message.origin
+            && matches!(
+                origin.kind,
+                wire::OriginKind::Process | wire::OriginKind::Plugin
+            )
+        {
+            // A root-chat alert or timer names what sounded it; no chat to open.
+            shown.origin = Some(wire::Origin {
+                kind: origin.kind,
+                name: origin.name.filter(|name| !name.trim().is_empty()),
+                topic: None,
+                via: None,
+            });
         }
         shown
     }
@@ -888,6 +903,13 @@ pub fn origin_label(origin: &wire::Origin) -> (String, Option<String>) {
         K::Schedule => ("Schedule".to_owned(), name),
         K::Dictation => ("Dictation".to_owned(), None),
         K::Plugin => (name.unwrap_or_else(|| "A plugin".to_owned()), None),
+        K::Process => (
+            name.map_or_else(
+                || "From a process".to_owned(),
+                |name| format!("From {name}"),
+            ),
+            None,
+        ),
         K::Person => match name {
             Some(name) => ("From".to_owned(), Some(name)),
             None => ("From someone else".to_owned(), None),
@@ -970,6 +992,7 @@ pub fn origin(kind: &str, name: Option<String>) -> wire::Origin {
         "dictation" => K::Dictation,
         "person" => K::Person,
         "plugin" => K::Plugin,
+        "process" => K::Process,
         _ => K::Agent,
     };
     wire::Origin {

@@ -228,6 +228,11 @@ update (text starting `Vendetta team update:`) one line per member: its title
 linking to its chat, the event, the reply's link, and the quote, without the
 preamble, provider, project, or conversation key the manager's copy carries.
 Without `origin`, the owner sent it, or no one knows.
+An agent-side alert or timer message (`alert` or `timer` set) in the root chat
+carries `origin` `{kind,name}` naming what sounded it: `process` (`name` its systemd
+unit or program, such as `bambu-watch-p1p`) or `plugin` (`name` the plugin's name).
+Clients show "From NAME" on the alert or timer card, with no tap. Alerts in an
+agent's own chat carry none: the chat is the agent.
 Clients derive what agent text reads aloud when they read it, with the shared kit
 (`crates/kit`), as the server's narration does; `fixtures/kit/speakable.json` holds cases.
 
@@ -1467,6 +1472,8 @@ unread from then on; when it is due, an `edit` sets `timer.state` `done` and
 with the alert's sound when it is due. The owner cancels a running timer with
 `timer {action:"cancel", id}` and the agent with `vendetta alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
+An alert's push is titled as its chat, as any notice is, except in the root chat:
+there it is titled with its `origin`'s `name`.
 
 ### Live Activities
 
@@ -1475,7 +1482,11 @@ Activities on iPhones through it (`apns-push-type: liveactivity`, topic the app'
 bundle identifier plus `.push-type.liveactivity`). Both kinds use the attributes type
 `VendettaActivity` with `{kind: "status"|"agent", key}`, `key` the activity's id and
 start (`ID@MS`); `content-state` is `vendetta_kit::live::Content`
-(`crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. The device
+(`crates/kit/src/live.rs`): one-word keys, times in integer milliseconds. An agent's
+activity carries `source` (at most 40 characters): the agent's title, or the plugin's or
+process's name that started it; the status activity never does. The widget shows it as a
+small line on the lock screen and in the expanded island; a tap opens `topic`, the
+agent's chat, and nothing for a source without one. The device
 sends `live {start?, activities: [{key, token?}], status, info}`, tokens in hex, once
 the snapshot, welcome, or `features` event says the server takes it, and whenever its
 push-to-start token or any activity or its update token changes; it replaces the
@@ -1509,7 +1520,8 @@ counts still count its agent.
 One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
-  `alert.subtitle`), and names its chat and message (`topic`, `message`).
+  `alert.subtitle`), and names its chat and message (`topic`, `message`); a root-chat
+  alert or timer is titled with its `origin`'s `name` instead.
 - `badge` is what the apps count as unread: an agent's messages past a chat's read
   marker, not history copies, in agent chats that are not muted (a timer from its
   start); never the root chat.

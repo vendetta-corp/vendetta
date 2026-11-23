@@ -909,7 +909,8 @@ pub struct MessageCopy {
     pub message: Option<Message>,
 }
 
-/// Who sent an owner-side message in the owner's place.
+/// Who sent an owner-side message in the owner's place, or what sounded a
+/// root-chat alert or timer (`plugin` or `process`).
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -967,7 +968,11 @@ pub enum OriginKind {
     /// `name` is their display name.
     Person,
     /// A plugin (`plugin_prompt`): `name` is its label, such as "Changes".
+    /// On a root-chat alert or timer: the plugin that sounded it, `name` its name.
     Plugin,
+    /// On a root-chat alert or timer: the process that sounded it, `name` its
+    /// systemd unit or program.
+    Process,
 }
 
 /// A link to another agent's chat, or to one final reply in it.
