@@ -131,6 +131,8 @@ struct Drawn {
     audit: AuditAnswer,
     chats: Vec<ChatApprovals>,
     titles: BTreeMap<String, String>,
+    config: crate::secrets::policy::FromConfig,
+    items: Vec<(String, vendetta_protocol::secrets::Item)>,
     now_ms: u64,
 }
 
@@ -143,6 +145,15 @@ impl Drawn {
             audit: audit(),
             chats: chats(),
             titles: BTreeMap::from([("claude:abc".to_owned(), "Release".to_owned())]),
+            config: crate::secrets::policy::parse_config(
+                "[plugins.telegram]\ntoken = { secret = \"pass://Agents/Bot\" }\napi = { command = [\"pass-cli\"] }\n",
+            )
+            .unwrap(),
+            items: vec![(
+                "pass".to_owned(),
+                from(json!({"id": "i1", "vault": {"id": "v1", "name": "Agents"},
+                    "title": "GitHub PAT", "kind": "login", "fields": ["password"]})),
+            )],
             now_ms: NOW,
         }
     }
@@ -155,6 +166,8 @@ impl Drawn {
             audit: &self.audit,
             approvals: &self.chats,
             titles: &self.titles,
+            config: &self.config,
+            items: &self.items,
             now_ms: self.now_ms,
         }
     }
@@ -207,6 +220,7 @@ fn the_page_and_its_contribution_pass_the_workers_checks() {
             "head",
             "confirm",
             "providers",
+            "credentials",
             "vaults",
             "saves",
             "free",
@@ -218,6 +232,32 @@ fn the_page_and_its_contribution_pass_the_workers_checks() {
     assert_eq!(
         page["nodes"]["head"]["subtitle"],
         "Config changes wait for you"
+    );
+}
+
+#[test]
+fn credentials_name_config_secrets_and_vault_items_never_values() {
+    let page = Drawn::new(false).page();
+    let rows: Vec<(String, String)> = children(&page, "credentials")
+        .iter()
+        .map(|key| {
+            let node = &page["nodes"][key.as_str()];
+            (
+                node["title"].as_str().unwrap().to_owned(),
+                node["detail"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("telegram · token".into(), "pass://Agents/Bot".into()),
+            (
+                "telegram · api".into(),
+                "Read by a command in config".into()
+            ),
+            ("GitHub PAT".into(), "Agents · login".into()),
+        ]
     );
 }
 
@@ -241,7 +281,14 @@ fn without_a_pending_config_there_is_no_badge_and_the_header_tells_the_state() {
         page["nodes"]["head"]["subtitle"],
         "No password manager running · YOLO on"
     );
-    assert_eq!(children(&page, "providers"), ["providers:empty"]);
+    assert_eq!(
+        children(&page, "providers"),
+        ["providers:empty", "providers:proton-pass"]
+    );
+    assert_eq!(
+        page["nodes"]["providers:proton-pass"]["on"],
+        json!({"action": "proton_pass_on", "args": {}})
+    );
     for gone in ["vaults", "saves", "grants"] {
         assert!(page["nodes"].get(gone).is_none(), "{gone}");
     }
@@ -766,7 +813,7 @@ impl Store {
 
     fn page(&self, chats: &[String]) -> (Value, Value) {
         let status = self.status();
-        build(&self.secrets, &status, chats, super::super::now_ms()).unwrap()
+        build(&self.secrets, &status, &[], chats, super::super::now_ms()).unwrap()
     }
 
     /// A session grant for agent c1 on test://Agents/GitHub PAT.
@@ -818,6 +865,7 @@ fn the_page_builds_from_the_store_without_calling_a_provider() {
     let (contribution, page) = build(
         &store.secrets,
         &status,
+        &[],
         &["discord".into(), "telegram".into()],
         NOW,
     )
