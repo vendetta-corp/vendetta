@@ -2,13 +2,14 @@
 // one per project for whom it is shared with and what it gets
 // (docs/dev/plans/sharing.md). Desktop shows the list beside the open screen;
 // a phone, one at a time.
-import { ChevronRight, Container, Copy, Download, FolderGit2, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
+import { ChevronRight, Container, Copy, Download, FolderGit2, KeyRound, Plus, QrCode as QrIcon, UserRound, UsersRound } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type Item, type Overview, type Person, type PickerKind, ofKind, personTarget, plural, projectTarget, shownAddress } from "../kit/people";
 import { type Job, type RemovalPlan, jobSteps, peopleJobs } from "../kit/sharing";
 import { store, useApp } from "../model/store";
 import { Button, type Confirmation, ConfirmDialog, Dialog, Empty, SectionLabel, SkeletonRows, Spinner, Switch, cx } from "./common";
 import { leaveConfirmation, unshareConfirmation } from "./Sharing";
+import { runContribution, useSlot } from "./plugin/slots";
 import { BASIC, type Basic, BasicRow, KindIcon, PICKER, PickerDialog, PickerRow, SharingList, itemNote } from "./PeopleSharing";
 import { AddPersonFlow, ConnectDialog, FixDialog, RemoveDialog, RenameDialog, ShareProjectDialog, copyText } from "./PeopleSheets";
 
@@ -49,14 +50,14 @@ export function PeopleScreen({ view }: { view: PeopleView }) {
   const open = "project" in view || !!view.person;
   const admin = !!overview?.me.admin;
   return (
-    <main className={cx("screen screen--people", narrow && open && "is-detail")} aria-label="People">
+    <main className={cx("screen screen--people", narrow && open && "is-detail")} aria-label="Sharing">
       {narrow && open ? (
         <header className="screen__head">
           <h1>{"project" in view ? view.project : view.person === ME ? "You" : view.person === EVERYONE ? "Everyone" : (overview?.people.find((p) => p.name === view.person)?.display_name ?? overview?.admin?.display_name ?? view.person)}</h1>
         </header>
       ) : (
         <header className="screen__head">
-          <h1>People</h1>
+          <h1>Sharing</h1>
           <span className="screen__spacer" />
           {admin && (
             <Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => setAdding(true)}>
@@ -101,6 +102,8 @@ export function PeopleScreen({ view }: { view: PeopleView }) {
 
 function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; error?: string; view: PeopleView; onAdd: () => void }) {
   const allJobs = useApp((s) => s.state.jobs);
+  // The worker's Secrets page: every credential, Proton Pass, and what agents may use.
+  const secrets = useSlot("settings").find((c) => c.plugin === "vendetta" && c.id === "secrets");
   if (!overview) return error ? <Empty title="Couldn’t list people">{error}</Empty> : <SkeletonRows count={4} label="Loading people" />;
   // An add shows as its person's row once listed; until then, its own.
   const jobs = peopleJobs(allJobs).filter((j) => !overview.people.some((p) => p.name === j.target));
@@ -139,6 +142,17 @@ function PeopleList({ overview, error, view, onAdd }: { overview?: Overview; err
             Add person
           </Button>
         </div>
+      )}
+      {overview.me.admin && secrets && (
+        <>
+          <SectionLabel title="Passwords" />
+          <ListRow
+            mark={<span className="people-mark"><KeyRound size={16} aria-hidden /></span>}
+            title={secrets.label}
+            sub={secrets.badge ? "Config changes wait for you" : "Every credential, Proton Pass, and what agents may use"}
+            onClick={() => runContribution(secrets)}
+          />
+        </>
       )}
     </nav>
   );

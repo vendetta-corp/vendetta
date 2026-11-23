@@ -147,7 +147,9 @@ function AccentPicker() {
  * when another plugin than the worker's own offers it.
  */
 function PluginSettings() {
-  const slot = useSlot("settings");
+  // The admin's Secrets live on Sharing.
+  const admin = useApp((s) => !!s.state.admin);
+  const slot = useSlot("settings").filter((c) => !(admin && c.plugin === "vendetta" && c.id === "secrets"));
   if (!slot.length) return null;
   return (
     <section className="panel panel--slot" aria-label="More settings">
