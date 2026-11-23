@@ -172,10 +172,17 @@ final class ChatStateTests: XCTestCase {
         XCTAssertEqual(state.topics["t3"]?.managers, ["lead"])
         let tree = state.tree()
         XCTAssertEqual(tree.master?.id, "tm", "the Master stays the root")
-        XCTAssertEqual(tree.sections.map(\.title), ["vendetta"], "a project whose chats are all in a team elsewhere goes")
-        let vendetta = tree.sections[0]
+        XCTAssertEqual(tree.sections.map(\.title), ["shop", "vendetta"])
+        // cart's only manager runs in vendetta: it heads shop too, managed by lead.
+        let shop = tree.sections[0]
+        XCTAssertEqual(shop.rows.map(\.id), ["t3"])
+        XCTAssertEqual(shop.rows[0].managedBy, "lead")
+        XCTAssertFalse(shop.rows[0].elsewhere)
+        let vendetta = tree.sections[1]
         XCTAssertEqual(vendetta.rows.map(\.id), ["t2", "lead"])
         XCTAssertEqual(vendetta.rows[1].members.map(\.id), ["t3", "t1"], "members in the usual order: attention first")
+        XCTAssertEqual(vendetta.rows[1].team.map(\.elsewhere), [true, false], "cart beneath lead shows its own project")
+        XCTAssertEqual(vendetta.rows.map(\.managedBy), [nil, nil])
         XCTAssertEqual(vendetta.topics.map(\.id), ["t2", "lead", "t3", "t1"], "each manager followed by its members, once")
         XCTAssertTrue(vendetta.rows[0].members.isEmpty)
     }
@@ -204,12 +211,12 @@ final class ChatStateTests: XCTestCase {
         let tree = state.tree()
         // docs manages lead, which manages its own; nothing nests under the Master.
         XCTAssertEqual(tree.master?.id, "tm")
-        let rows = tree.sections.flatMap(\.rows)
+        let rows = tree.sections.first { $0.title == "vendetta" }!.rows
         XCTAssertEqual(rows.map(\.id), ["t2"])
         XCTAssertEqual(rows[0].team.map(\.id), ["lead"])
         XCTAssertEqual(rows[0].team[0].team.map(\.id), ["t3", "t1"])
         XCTAssertEqual(rows[0].members.map(\.id), ["lead", "t3", "t1"], "everyone beneath, each manager before its own")
-        XCTAssertEqual(tree.sections[0].topics.map(\.id), ["t2", "lead", "t3", "t1"])
+        XCTAssertEqual(tree.sections.first { $0.title == "vendetta" }?.topics.map(\.id), ["t2", "lead", "t3", "t1"])
     }
 
     /// Three levels across projects: each project shows its chats and
@@ -220,8 +227,10 @@ final class ChatStateTests: XCTestCase {
         state.topics["t2"]?.managers = ["t3"]
         // lead (vendetta) > cart (shop) > docs (vendetta)
         let vendetta = state.tree(project: "vendetta")
-        XCTAssertEqual(vendetta.sections[0].rows.map(\.id), ["lead"])
-        XCTAssertEqual(vendetta.sections[0].topics.map(\.id), ["lead", "t3", "t2", "t1"])
+        // docs's only manager, cart, runs in shop: docs heads vendetta too.
+        XCTAssertEqual(vendetta.sections[0].rows.map(\.id), ["t2", "lead"])
+        XCTAssertEqual(vendetta.sections[0].rows.map(\.managedBy), ["t3", nil])
+        XCTAssertEqual(vendetta.sections[0].topics.map(\.id), ["t2", "lead", "t3", "t1"])
         // In shop, cart heads its row with docs beneath, as lead runs elsewhere.
         let shop = state.tree(project: "shop")
         XCTAssertEqual(shop.sections[0].rows.map(\.id), ["t3"])
@@ -236,10 +245,11 @@ final class ChatStateTests: XCTestCase {
         state.topics["lead"]?.managers = ["t1"]
         state.topics["t2"]?.managers = ["t1"]
         let rows = state.tree().sections.flatMap(\.rows)
-        XCTAssertEqual(Set(rows.map(\.id)), ["lead", "t1"])
+        // cart heads shop too: its only manager runs in vendetta.
+        XCTAssertEqual(Set(rows.map(\.id)), ["lead", "t1", "t3"])
         XCTAssertEqual(rows.first { $0.id == "lead" }?.team.map(\.id), ["t3"])
         XCTAssertEqual(rows.first { $0.id == "t1" }?.team.map(\.id), ["t2"])
-        XCTAssertEqual(state.tree().sections.flatMap(\.topics).count, 4, "every chat once")
+        XCTAssertEqual(Set(state.tree().sections.flatMap(\.topics).map(\.id)).count, 4, "every chat")
     }
 
     /// Past the deepest level, the rest of a chain shows at that level.
@@ -287,8 +297,10 @@ final class ChatStateTests: XCTestCase {
         pins.toggle(chat: "t1")
         pins.toggle(chat: "lead")
         let tree = pins.arrange(team().tree())
-        XCTAssertEqual(tree.sections[0].rows.map(\.id), ["lead", "t2"])
-        XCTAssertEqual(tree.sections[0].rows[0].members.map(\.id), ["t1", "t3"])
+        let vendetta = tree.sections.first { $0.title == "vendetta" }!
+        XCTAssertEqual(vendetta.rows.map(\.id), ["lead", "t2"])
+        XCTAssertEqual(vendetta.rows[0].members.map(\.id), ["t1", "t3"])
+        XCTAssertEqual(tree.sections.first { $0.title == "shop" }?.rows.map(\.managedBy), ["lead"], "arranging keeps the marks")
         // Inside a sub-manager's team too.
         var state = team()
         state.topics["t2"]?.manager = true
@@ -299,7 +311,7 @@ final class ChatStateTests: XCTestCase {
         pins = Pins()
         pins.toggle(chat: "t1")
         let nested = pins.arrange(state.tree())
-        XCTAssertEqual(nested.sections[0].rows[0].team[0].team.map(\.id), ["t1", "t3"])
+        XCTAssertEqual(nested.sections.first { $0.title == "vendetta" }!.rows[0].team[0].team.map(\.id), ["t1", "t3"])
     }
 
     func testTeamActionsInAChatsMenu() {

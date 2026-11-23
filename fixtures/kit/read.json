@@ -184,6 +184,31 @@
    ]
   },
   {
+   "name": "a member none of whose managers share its project, in its own",
+   "chats": [],
+   "projects": [
+    "gamma"
+   ],
+   "covers": [
+    "sub"
+   ]
+  },
+  {
+   "name": "its own project and its manager's count it once",
+   "chats": [],
+   "projects": [
+    "alpha",
+    "gamma"
+   ],
+   "covers": [
+    "a1",
+    "lead",
+    "x1",
+    "x2",
+    "sub"
+   ]
+  },
+  {
    "name": "a selection of a chat and a project",
    "chats": [
     "x1"

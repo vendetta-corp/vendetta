@@ -520,6 +520,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "One isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
 [[test]]
+run = "ios/scripts/isim-cross-project.sh --build"
+paths = ["ios/App/Sources/Views/TopicListView.swift", "ios/App/Sources/Views/ProjectView.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/ChatState.swift", "crates/kit/src/tree.rs", "ios/scripts/isim-cross-project.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Each case is its own isim process under MemoryMax=6G, all at once; SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-command.sh --build"
 paths = ["ios/App/Sources/Views/CommandScreen.swift", "ios/App/Sources/Model/CommandMode.swift", "ios/App/Sources/Model/CommandWords.swift", "ios/App/Sources/Model/CommandControl.swift", "ios/App/Sources/Model/MockCommand.swift", "ios/App/Sources/Model/VoiceMode.swift", "ios/App/Sources/Views/LiveActivityGallery.swift", "ios/Packages/VendettaKit/Sources/LiveActivity/LiveCommand.swift", "ios/scripts/isim-command.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
