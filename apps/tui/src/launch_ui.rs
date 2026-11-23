@@ -129,7 +129,7 @@ enum Input {
 fn cycled_model(provider: &str, current: &str, backwards: bool) -> String {
     let models = crate::launch_options::models(provider);
     let mut choices = vec![""];
-    choices.extend(models.iter().map(String::as_str));
+    choices.extend(models.iter().map(|model| model.id.as_str()));
     let count = choices.len();
     let next = match choices.iter().position(|choice| *choice == current) {
         Some(index) => cycled(index, count, backwards),
@@ -773,6 +773,9 @@ impl Dialog {
             fallback.model.as_deref(),
             focused.is_some_and(|index| inputs[index] == Input::TeamModel),
         );
+        // A suggested model shows by its name; a typed one as typed.
+        let model_name = crate::launch_options::model_name(&self.provider, &self.model);
+        let team_model_name = crate::launch_options::model_name(&self.provider, &self.team_model);
         let request = if self.manager {
             "Request"
         } else {
@@ -804,11 +807,18 @@ impl Dialog {
                 Input::Model if self.model.is_empty() => {
                     dialog::Field::choice("Model", "Default · or type one")
                 }
+                Input::Model if model_name.is_some() => {
+                    dialog::Field::choice("Model", model_name.as_deref().unwrap_or_default())
+                }
                 Input::Model => dialog::Field::text("Model", &self.model),
                 Input::Effort => dialog::Field::choice("Effort", &effort),
                 Input::TeamModel if self.team_model.is_empty() => {
                     dialog::Field::choice("Team model", &team_model)
                 }
+                Input::TeamModel if team_model_name.is_some() => dialog::Field::choice(
+                    "Team model",
+                    team_model_name.as_deref().unwrap_or_default(),
+                ),
                 Input::TeamModel => dialog::Field::text("Team model", &self.team_model),
                 Input::TeamEffort => dialog::Field::choice("Team effort", &team_effort),
                 Input::Request if self.task.is_empty() && focused != Some(index) => {
@@ -1234,11 +1244,15 @@ impl TeamDialog {
         let effort = effort_name(provider, self.effort)
             .unwrap_or_else(|| team_default(fallback.effort.as_deref()));
         let provider_name = crate::harnesses::name(provider);
+        let model_name = crate::launch_options::model_name(provider, &self.model);
         let mut fields = vec![dialog::Field::fixed("Manager", &self.name)];
         fields.extend(inputs.iter().map(|input| match input {
             TeamInput::Provider => dialog::Field::choice("Provider", &provider_name),
             TeamInput::Model if !loaded => dialog::Field::fixed("Model", "…"),
             TeamInput::Model if self.model.is_empty() => dialog::Field::choice("Model", &model),
+            TeamInput::Model if model_name.is_some() => {
+                dialog::Field::choice("Model", model_name.as_deref().unwrap_or_default())
+            }
             TeamInput::Model => dialog::Field::text("Model", &self.model),
             TeamInput::Effort if !loaded => dialog::Field::fixed("Effort", "…"),
             TeamInput::Effort => dialog::Field::choice("Effort", &effort),

@@ -314,14 +314,14 @@ struct NewChatScreen: View {
                 .id(model.logos.generation)
                 .task(id: model.harnesses) { model.logos.want(model.harnesses.launchable, dark: scheme == .dark) }
                 if let current {
-                    ChoiceChip(value: pick.model ?? LaunchPick.defaultLabel(nil), id: "new-chat-model") {
+                    ChoiceChip(value: pick.model.map(current.name) ?? LaunchPick.defaultLabel(nil), id: "new-chat-model") {
                         Picker("Model", selection: $pick.model) {
                             Text(LaunchPick.defaultLabel(nil)).tag(String?.none)
-                            ForEach(current.models, id: \.self) { Text($0).tag(Optional($0)) }
-                            if let typed = pick.model, !current.models.contains(typed) { Text(typed).tag(Optional(typed)) }
+                            ForEach(current.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                            if let typed = pick.model, !current.suggests(typed) { Text(typed).tag(Optional(typed)) }
                         }
                         Button {
-                            typedModel = pick.model.flatMap { current.models.contains($0) ? nil : $0 } ?? ""
+                            typedModel = pick.model.flatMap { current.suggests($0) ? nil : $0 } ?? ""
                             typingModel = true
                         } label: {
                             Label("Other…", systemImage: "keyboard")

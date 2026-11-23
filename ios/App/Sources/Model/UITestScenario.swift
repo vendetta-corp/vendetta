@@ -401,7 +401,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         "default_provider": "claude",
         "ephemeral_after_ms": 1_800_000,
         "providers": [
-            ["provider": "claude", "models": ["opus", "sonnet", "haiku"], "team": ["model": "sonnet", "effort": "high"]],
+            ["provider": "claude", "models": [
+                ["id": "claude-opus-5-5", "name": "Opus 5.5"],
+                ["id": "claude-fable-5-2", "name": "Fable 5.2"],
+                ["id": "claude-sonnet-5-5", "name": "Sonnet 5.5"],
+                ["id": "claude-haiku-5-5", "name": "Haiku 5.5"],
+                ["id": "claude-fable-5-2[1m]", "name": "Fable 5.2 (1M context)"],
+            ], "team": ["model": "sonnet", "effort": "high"]],
             ["provider": "codex", "models": [], "team": ["effort": "medium"]],
             ["provider": "omp", "models": [], "team": [:]],
             ["provider": "opencode", "models": [], "team": [:]],
@@ -1395,7 +1401,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if args["model"].string == "unknown-model" {
             return answer(false, "Claude didn't take the model unknown-model.")
         }
-        let names = ["opus": "Opus 5.5", "sonnet": "Sonnet 5.5", "haiku": "Haiku 5.5"]
+        // As the agent's records read once it moved: the model's name.
+        var names: [String: String] = [:]
+        for provider in Self.launchOptions["providers"].array ?? [] {
+            for offered in provider["models"].array ?? [] {
+                if let id = offered["id"].string, let name = offered["name"].string { names[id] = name }
+            }
+        }
         var choice = Self.agentChoices[topic] ?? (name: "Opus 5.5", effort: "xhigh")
         if let model = args["model"].string { choice.name = names[model] ?? model }
         if let effort = args["effort"].string { choice.effort = effort }

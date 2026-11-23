@@ -719,3 +719,137 @@ mod tests {
         assert!(!plain.large_glyph);
     }
 }
+
+/// A dialog open in the harness's terminal that its bridge did not raise and
+/// cannot answer (its own confirmations, an MCP server's request), as the
+/// bridge read it: what it asks and the choices it offers, when it can tell.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Dialog {
+    pub id: String,
+    #[serde(default)]
+    pub header: Option<String>,
+    #[serde(default)]
+    pub question: Option<String>,
+    #[serde(default)]
+    pub options: Vec<DialogOption>,
+}
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct DialogOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+impl Dialog {
+    pub fn validate(&self) -> Result<()> {
+        let text = |text: &str, chars: usize| {
+            text.chars().count() <= chars && !text.chars().any(|c| c.is_control() && c != '\n')
+        };
+        ensure!(
+            self.id.len() == 32
+                && self
+                    .id
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "Invalid dialog id"
+        );
+        ensure!(
+            self.header
+                .as_deref()
+                .is_none_or(|h| text(h, 128) && !h.contains('\n'))
+                && self.question.as_deref().is_none_or(|q| text(q, 2000))
+                && self.options.len() <= 8
+                && self.options.iter().all(|option| {
+                    !option.label.is_empty()
+                        && text(&option.label, 200)
+                        && !option.label.contains('\n')
+                        && option.description.as_deref().is_none_or(|d| text(d, 500))
+                }),
+            "Invalid dialog"
+        );
+        Ok(())
+    }
+    /// The dialog as the owner reads it in a chat: what the harness `name`
+    /// asks in its terminal, and each choice.
+    pub fn text(&self, name: &str) -> String {
+        let mut text = match (&self.question, &self.header) {
+            (Some(question), _) => format!("{name} is asking in its terminal: {question}"),
+            (None, Some(header)) => format!("{name} is asking in its terminal ({header})."),
+            (None, None) => format!("{name} is asking something in its terminal."),
+        };
+        for option in &self.options {
+            text.push_str(&format!("\n• {}", option.label));
+            if let Some(description) = option.description.as_deref().filter(|d| !d.is_empty()) {
+                text.push_str(&format!(": {description}"));
+            }
+        }
+        text.push_str("\nAnswer it there; the chat takes messages again once it is answered.");
+        text
+    }
+}
+
+#[cfg(test)]
+mod dialog_tests {
+    use super::*;
+
+    #[test]
+    fn a_dialog_reads_as_its_question_and_choices_and_bounds_what_it_carries() {
+        let dialog = Dialog {
+            id: "0".repeat(32),
+            header: Some("Model switch".into()),
+            question: Some(
+                "Fable 5.2's safeguards flagged this message. Switch to Opus 5.5?".into(),
+            ),
+            options: vec![
+                DialogOption {
+                    label: "Switch automatically".into(),
+                    description: Some("Continue on Opus 5.5 now".into()),
+                },
+                DialogOption {
+                    label: "Stay on Fable 5.2".into(),
+                    description: None,
+                },
+            ],
+        };
+        dialog.validate().unwrap();
+        assert_eq!(
+            dialog.text("Claude"),
+            "Claude is asking in its terminal: Fable 5.2's safeguards flagged this message. Switch to Opus 5.5?\n\
+             • Switch automatically: Continue on Opus 5.5 now\n• Stay on Fable 5.2\n\
+             Answer it there; the chat takes messages again once it is answered."
+        );
+        let unknown = Dialog {
+            header: None,
+            question: None,
+            options: Vec::new(),
+            ..dialog.clone()
+        };
+        assert!(
+            unknown
+                .text("Claude")
+                .starts_with("Claude is asking something in its terminal.")
+        );
+        for bad in [
+            Dialog {
+                id: "x".into(),
+                ..dialog.clone()
+            },
+            Dialog {
+                header: Some("two\nlines".into()),
+                ..dialog.clone()
+            },
+            Dialog {
+                question: Some("q".repeat(2001)),
+                ..dialog.clone()
+            },
+            Dialog {
+                options: vec![DialogOption {
+                    label: String::new(),
+                    description: None,
+                }],
+                ..dialog.clone()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+        }
+    }
+}

@@ -2364,8 +2364,17 @@ pub struct LaunchChoice {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LaunchProvider {
     pub provider: String,
-    pub models: Vec<String>,
+    pub models: Vec<LaunchModel>,
     pub team: LaunchChoice,
+}
+
+/// A model a provider's picker offers: `id`, what a launch or a change takes,
+/// and `name`, how the provider shows it ("Opus 5.5"; Codex its id).
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LaunchModel {
+    pub id: String,
+    pub name: String,
 }
 
 /// `agents set_choice`: the model and effort a chat's running agent was

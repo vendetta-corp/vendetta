@@ -391,6 +391,7 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         "foreign",
         "malformed",
         "missing",
+        "terminal",
     ] {
         let fixture = Fixture::new();
         let inspection = fixture.response(Some(question()), None);
@@ -422,6 +423,10 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
         if receipt == "foreign" {
             response["identity"]["session_id"] = json!("another-session");
         }
+        if receipt == "terminal" {
+            response["error"] = json!("terminal_prompt");
+            response["rejected"] = json!(false);
+        }
         let mut first = serde_json::to_vec(&inspection).unwrap();
         first.push(b'\n');
         let mut second = match receipt {
@@ -439,6 +444,11 @@ fn distinguishes_native_rejection_from_uncertain_mutation_receipts() {
             .err()
             .unwrap();
         assert_eq!(rejected(&error), receipt == "rejected");
+        // Dispatched, and waiting on a dialog in the terminal: told as such.
+        assert_eq!(
+            error.downcast_ref::<InputBlockReason>() == Some(&InputBlockReason::TerminalPrompt),
+            receipt == "terminal"
+        );
         let requests = server.join().unwrap();
         assert_eq!(requests[1]["op"], "answer");
     }

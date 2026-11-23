@@ -19,7 +19,9 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use vendetta_harness::native::{connect, directory};
-use vendetta_protocol::{Answer, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce};
+use vendetta_protocol::{
+    Answer, InputBlockReason, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, valid_nonce,
+};
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 /// A command list is larger than any other reply.
@@ -44,6 +46,12 @@ pub(crate) struct Inspection {
     /// until someone types there.
     #[serde(default)]
     pub(crate) stopped: bool,
+    /// The slash command whose dialog waits for an answer in the terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_prompt: Option<String>,
+    /// A dialog open in the terminal that the bridge cannot answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dialog: Option<vendetta_harness::native::Dialog>,
 }
 
 // Native plans remain memory-only, including their serializable transport form.
@@ -95,6 +103,10 @@ struct Response {
     config: Option<std::path::PathBuf>,
     #[serde(default)]
     approval: Option<vendetta_harness::native::Approval>,
+    #[serde(default)]
+    terminal_prompt: Option<String>,
+    #[serde(default)]
+    dialog: Option<vendetta_harness::native::Dialog>,
     /// A Mod bridge's submission's command id, which names its fate.
     #[serde(default)]
     prompt: Option<String>,
@@ -377,6 +389,18 @@ pub(crate) fn send_image(agent: &Agent, start: &str, images: &[Image], text: &st
 
 /// The main loop's permission dialog a Mod-bridged agent has open now, which the
 /// owner can answer from Vendetta; `None` when there is none to answer.
+/// The dialog a Mod-bridged agent has open in its terminal that the bridge
+/// cannot answer, for the owner to read.
+pub(crate) fn read_dialog(
+    agent: &Agent,
+    start: &str,
+) -> Result<Option<vendetta_harness::native::Dialog>> {
+    if !crate::agents::harness::capabilities(agent.provider.as_str()).has_mod {
+        return Ok(None);
+    }
+    Ok(inspect(agent, start)?.and_then(|inspection| inspection.dialog))
+}
+
 pub(crate) fn read_approval(
     agent: &Agent,
     start: &str,
@@ -495,6 +519,8 @@ impl Client {
             can_submit: response.can_submit,
             text_supported: response.text_supported,
             stopped: response.stopped,
+            terminal_prompt: response.terminal_prompt,
+            dialog: response.dialog.filter(|dialog| dialog.validate().is_ok()),
         }))
     }
 
@@ -694,6 +720,10 @@ impl Client {
                 return Err(rejection(
                     "Native interaction was rejected before submission",
                 ));
+            }
+            // Run, and a dialog it opened waits in the terminal.
+            if response.error.as_deref() == Some("terminal_prompt") {
+                return Err(InputBlockReason::TerminalPrompt.into());
             }
             bail!("Native interaction outcome is unknown");
         }

@@ -155,6 +155,10 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   custom answers, and cancel. For a custom answer, use **Reply** on the bot's
   prompt. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
+- **Claude's own prompts** in its terminal, such as its offer to switch models after a
+  flagged message, its usage-credit consent, or an MCP server's request, arrive once as
+  a message, "Claude is asking in its terminal:", with the question and its choices.
+  Answer them in the terminal; until then the chat refuses messages and says why.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
   - omp and OpenCode receive them natively;
   - other providers get a private file path.

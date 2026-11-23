@@ -102,6 +102,10 @@ fn model_and_effort_follow_the_provider() {
     dialog.field = at(&dialog, Input::Model);
     press(&mut dialog, KeyCode::Right);
     assert_eq!(dialog.model, "opus");
+    // A suggested model shows by its name; the launch takes its id.
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(screen.contains("Opus (latest)"), "{screen}");
+    assert_eq!(dialog.arguments().unwrap()["model"], "opus");
     press(&mut dialog, KeyCode::Left);
     assert_eq!(dialog.model, "");
     press(&mut dialog, KeyCode::Left);
@@ -113,6 +117,7 @@ fn model_and_effort_follow_the_provider() {
     dialog.paste("-x");
     assert!(dialog.arguments().is_err());
     dialog.model = "claude-fable-5-1".into();
+    assert!(rendered(|frame| dialog.draw(frame, &Keys::default())).contains("claude-fable-5-1"));
     dialog.field = at(&dialog, Input::Effort);
     press(&mut dialog, KeyCode::Right);
     press(&mut dialog, KeyCode::Right);

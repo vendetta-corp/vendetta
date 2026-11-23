@@ -376,6 +376,7 @@ impl Router {
             question_pending: false,
             question_menus: Vec::new(),
             approval: None,
+            dialog: None,
             running: None,
             card: None,
             control: None,
@@ -791,6 +792,9 @@ impl Router {
         } else {
             self.state.topics[index].approval.is_some()
         };
+        if due {
+            self.sync_dialog(index, agent)?;
+        }
         let state_changed = self.state.topics[index].state != Some(shown);
         let event_changed = self.state.topics[index]
             .observed_ms

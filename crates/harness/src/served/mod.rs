@@ -257,7 +257,7 @@ impl Harness for Served {
         calls::live_commands(&self.kit, choice)
     }
 
-    fn models(&self, environment: &[String]) -> Result<Vec<String>> {
+    fn models(&self, environment: &[String]) -> Result<Vec<crate::wire::OfferedModel>> {
         Ok(self.kit.models(environment))
     }
 
