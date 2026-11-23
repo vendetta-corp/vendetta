@@ -211,7 +211,7 @@ the new extension in the same IPA; no review step is involved for internal teste
   `live::Content` as the push's `content-state`, decoded with plain `Codable` (one-word
   keys, millisecond integers, never `Date`); `LiveActivityTests` replays
   `fixtures/kit/live.json`. The views live in the library so the app draws them too:
-  `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` (`status`, `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`, `usage`, `usage-low`, `usage-critical`, `usage-critical-needs`, `usage-two`) shows every presentation over a busy wallpaper for isim.
+  `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` (`status`, `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `print`, `ended`, `usage`, `usage-low`, `usage-critical`, `usage-critical-needs`, `usage-two`) shows every presentation over a busy wallpaper for isim.
   The app reports its push-to-start token and each activity's key and update token in the
   `live` frame (`App/Sources/Model/LiveActivities.swift`) once `features.live_activities`
   says the server takes it. Its bundle ID is the app's plus `.widgets`, with no
