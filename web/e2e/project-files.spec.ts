@@ -106,7 +106,8 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await open(page, "#/project/billing");
   const main = page.getByRole("main", { name: "billing" });
   const lead = main.locator(".row:not(.declared-row)").filter({ has: page.locator(".row__title", { hasText: /^Billing lead$/ }) });
-  await expect(lead.locator(".declared-mark")).toHaveText("declared");
+  await expect(lead.locator(".declared-mark")).toHaveAccessibleName("Declared in vendetta.toml");
+  await expect(lead.locator(".declared-mark")).toHaveText("");
   await lead.getByRole("button", { name: "Actions for Billing lead" }).click();
   await expect(page.getByRole("menuitem", { name: "Pause agent" })).toBeVisible();
   for (const name of ["Rename", "Stop agent", "Stop Managing", "Start agent"]) await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
@@ -131,7 +132,7 @@ test("a declared agent's menu offers no rename or leaving its team, pauses inste
   await head.getByRole("button", { name: "Start" }).click();
   await expect(page.locator(".toast")).toContainText("Starting Billing lead");
   expect(started).toEqual([{ folder: "/home/demo/billing", id: "lead" }]);
-  await expect(head.locator(".declared-mark")).toHaveText("declared");
+  await expect(head.locator(".declared-mark")).toHaveText("");
   await expect(head.getByRole("button", { name: "Start" })).toHaveCount(0);
 });
 

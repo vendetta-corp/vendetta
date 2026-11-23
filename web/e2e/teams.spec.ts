@@ -633,6 +633,11 @@ test("a machine agent carries its machine's badge on its row, chat, and history,
   await expect(badge(chat.locator(".chat__head"), "Machine groceries, unreachable")).toBeVisible();
   await fetch(`${MOCK}/machine?name=groceries&state=running`);
   await expect(badge(chat.locator(".chat__head"), "Machine groceries")).toBeVisible();
+  // Its project's own page names the project already: the row leaves the badge out.
+  await page.goto("/#/project/groceries");
+  const listed = page.getByRole("main", { name: "groceries" }).locator(".row", { hasText: "Pantry sync" });
+  await expect(listed).toBeVisible();
+  await expect(listed.locator(".machine-mark")).toHaveCount(0);
 });
 
 test("a machine refusal shows the worker's sentence where it was asked, never as something to retry", async ({ page }) => {

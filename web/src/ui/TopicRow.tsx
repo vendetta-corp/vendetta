@@ -116,7 +116,10 @@ export const TopicRow = memo(function TopicRow({
   foldable = true,
   onOpen,
   above = "",
+  inProject = false,
 }: TeamProps & {
+  /** Drawn on its project's own page, which names the project already. */
+  inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
   above?: string;
   /** What a tap does instead of opening the chat. */
@@ -170,7 +173,8 @@ export const TopicRow = memo(function TopicRow({
         <span className="row__top">
           {unreadCount > 0 && <UnreadDot muted={topic.muted} />}
           <span className="row__title">{highlight(title, query)}</span>
-          <MachineMark machine={topic.machine} className="row__machine" />
+          {/* On its project's own page, its container shows only while down, unnamed. */}
+          {!(inProject && !machineDown(topic.machine)) && <MachineMark machine={topic.machine} named={!inProject} className="row__machine" />}
           <SharedMark shared={topic.shared} className="row__shared" />
           <SharesMark shares={topic.shares} className="row__shared" />
           {topic.muted && <MutedMark className="row__muted" />}

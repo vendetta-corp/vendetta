@@ -1,5 +1,5 @@
 // Shared controls: buttons, avatars, menus, dialogs, and small states.
-import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
+import { BellOff, Bookmark, Flame, Check as CheckIcon, Container, Cpu, Crown, FileCog, Folder, Loader2, Palette, RefreshCw, Users } from "lucide-react";
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { AgentMachine, AgentState, Avatar as ChatAvatar, MachineState } from "../kit/models";
@@ -342,7 +342,7 @@ export function MachineMark({ machine, className, named = true }: { machine?: Ag
 }
 
 /**
- * An agent its project's vendetta.toml declares: "declared", and "paused" or
+ * An agent its project's vendetta.toml declares: an icon, and "paused" or
  * "failed" while it waits for the owner's Start, or "idle stopped" until a
  * prompt starts it. Failure alone takes colour.
  */
@@ -352,8 +352,8 @@ export function DeclaredMark({ declared, state, reason, className }: { declared?
   const why = reasonText(reason ?? declared?.failed);
   const title = `Declared in its project’s vendetta.toml: it always runs, a stop pauses it${shown === "paused" ? ". Paused: Start runs it again" : shown === "idle_stopped" ? ". Stopped while idle: a prompt, schedule, or team update starts it again" : shown === "failed" ? `. Failed${why ? `: ${why}` : ""}. Start runs it again` : ""}`;
   return (
-    <span className={cx("team-tag", "declared-mark", shown === "failed" && "is-failed", className)} title={title}>
-      declared
+    <span className={cx("team-tag", "declared-mark", shown === "failed" && "is-failed", className)} title={title} role="img" aria-label={`Declared in vendetta.toml${shown && shown !== "running" ? `, ${shown.replace("_", " ")}` : ""}`}>
+      <FileCog size={12} aria-hidden />
       {shown && shown !== "running" && <span className="declared-mark__state">{shown.replace("_", " ")}</span>}
     </span>
   );
