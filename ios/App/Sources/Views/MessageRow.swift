@@ -521,6 +521,7 @@ struct OriginCard: View {
         case .dictation: "mic.fill"
         case .person: "person.fill"
         case .plugin: "puzzlepiece.extension.fill"
+        case .process: "gearshape.fill"
         }
     }
 }

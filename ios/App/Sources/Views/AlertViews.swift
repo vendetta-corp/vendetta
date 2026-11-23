@@ -17,7 +17,7 @@ extension Message {
     /// agent's own alerts are in its chat and carry none.
     var alertSource: String? {
         guard from != .owner, alert != nil || timer != nil, let origin else { return nil }
-        return origin.name.map { "From \($0)" } ?? origin.title
+        return "From \(origin.name ?? (origin.kind == .process ? "a process" : "a plugin"))"
     }
 }
 
