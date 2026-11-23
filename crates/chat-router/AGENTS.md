@@ -138,16 +138,15 @@ progress retries with backoff, blocking nothing.
 ### Questions, bridges, and interrupts
 
 OMP/Claude/OpenCode ordinary questions use native APIs and retain the local UI; custom
-replies bind to exact question prompts. Stale answers must never become ordinary
+replies bind to exact question prompts. Stale answers never become ordinary
 input. Provider approvals stay with the owner (see Claude). OMP/OpenCode native image input uses the
 same guarded bridge; other providers get explicit private-file/caption/path delivery.
-OMP/OpenCode text prompts also use the bridge when it advertises text, so long
+OMP/OpenCode text prompts also use the bridge when advertised, so long
 pastes never meet provider paste dialogs; slash commands stay terminal input.
-Interrupts end only a running turn: Claude/OMP/OpenCode through their native
-abort (also outside tmux), others with one Ctrl+C in the pinned pane. Refuse
-them, sending nothing, while idle or with a question or approval open.
-An uncertain interrupt settles, never repeated, once its exact process is seen
-out of its turn; until then it holds the chat as any fence does.
+Interrupts end only a running turn: native abort for Claude/OMP/OpenCode, one
+Ctrl+C in the pinned pane for others; refused while idle or a question or
+approval is open. An uncertain one settles, unrepeated, once its exact process
+leaves its turn.
 Track question-menu receipts and remove their buttons after accepted answers,
 cancellation, or local resolution. A question still open whose menu the app lost
 to a restart is shown again once. Preserve failed/uncertain answer controls;
