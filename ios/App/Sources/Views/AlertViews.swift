@@ -117,7 +117,7 @@ struct AlertBannerView: View {
                 withAnimation(.quietMotion) { model.alertNotice = nil }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("Alert from \(notice.chat): \(notice.message.text)")
+            .accessibilityLabel("Alert, \(notice.chat): \(notice.message.text)")
             .accessibilityHint("Opens the chat")
             .accessibilityIdentifier("alert-banner")
         }
