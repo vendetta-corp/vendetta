@@ -26,7 +26,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `crates/chat-router`: routing, checkpoints, the `Transport` trait | `crates/chat-router/AGENTS.md` |
 | `plugins/telegram` | `plugins/telegram/AGENTS.md` and `crates/chat-router/AGENTS.md` |
 | `plugins/discord` | `plugins/discord/AGENTS.md` and `crates/chat-router/AGENTS.md` |
-| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (e2e map: `docs/dev/web-impact.md`; iOS checks: `docs/dev/apps-ios-checks.md`) and `crates/chat-router/AGENTS.md` |
+| `plugins/app` (the app transport, media, marks), `web/`, `ios/` | `docs/dev/apps.md` (beside it: `web-impact.md` e2e map, `apps-ios-checks.md`, `apps-command.md`) and `crates/chat-router/AGENTS.md` |
 | `plugins/harness-claude` (the Mod in its `integrations/`), native bridges (`src/agents/native.rs`, `crates/harness/src/native.rs`) | `plugins/harness-claude/AGENTS.md` |
 | hosts and keys: `crates/host`, `crates/tmux`, `src/hosts/`, `plugins/host-*`, `plugins/shortcuts` | `crates/host/AGENTS.md` |
 | `plugins/hud`, `crates/hyprland-ui` | `plugins/hud/AGENTS.md` |
@@ -41,11 +41,11 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | `plugins/harness-opencode` | `plugins/harness-opencode/AGENTS.md` |
 | `plugins/harness-codex` | `plugins/harness-codex/AGENTS.md` |
 | `plugins/harness-omp` | `plugins/harness-omp/AGENTS.md` |
-| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md` |
+| the chooser: `apps/tui`, `src/chooser/` | `docs/dev/chooser.md`, `docs/dev/chooser-start.md` |
 | the chooser's secret requests and Settings tab: `apps/tui/src/secrets_ui.rs`, `apps/tui/src/plugin_page/controls.rs` | `docs/dev/chooser.md` and `docs/dev/chooser-secrets.md` |
 | agents: `src/agents/`, `src/control/methods*`, `src/projects/`, schedules (`src/scheduling*`), webhooks | `docs/dev/agents.md` |
 | teams, mutes, the manager relay: `src/agents/{teams,mutes,relay}.rs`, `integrations/manager-prompt.md` | `docs/dev/teams.md` and `docs/dev/agents.md` |
-| people, instances, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
+| people, sharing, machines, providers: `src/people/`, `plugins/github` | `docs/dev/people.md` |
 | worker: `src/worker/`, `src/control/server*`, `src/plugins.rs` and `src/plugins/` (supervision, commands, services), `crates/protocol`, `crates/ui-common`, alerts, ntfy, Personal Hub | `docs/dev/worker.md` |
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `src/secrets/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
@@ -110,9 +110,8 @@ credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tes
 
 ## Changes and commits
 
-Keep changes focused and preserve unrelated user edits. Update `docs/`, the `website/` pages, the README where
+Keep changes focused; keep unrelated user edits. Update `docs/`, the `website/` pages, the README where
 it says the same thing, and the example config when public behavior or defaults change. Update the `vendetta`,
-`vendetta-pages`, and `vendetta-alerts` skills when what an agent can send the owner,
-or how it reaches them, changes. Do not add compatibility shims or migrations unless
-requested.
-New rules go in the area's file (the table above), never here; a new area gets its own file and a row.
+`vendetta-pages`, and `vendetta-alerts` skills when what agents send the owner, or how, changes. No compatibility shims or migrations unless requested.
+`git worktree remove` a merged branch's worktree.
+New rules go in the area's file, never here; a new area gets its own file and a row.

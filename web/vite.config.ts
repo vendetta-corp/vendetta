@@ -62,7 +62,8 @@ export default defineConfig({
     sourcemap: false,
     chunkSizeWarningLimit: 900,
     assetsInlineLimit: (file: string, content: Buffer) =>
-      !file.endsWith(".wasm") && !file.endsWith(".woff2") && content.length < 100_000,
+      // A worklet loads only from a file: the page's policy takes no script from a data URL.
+      !file.endsWith(".wasm") && !file.endsWith(".woff2") && !file.endsWith(".worklet.js") && content.length < 100_000,
   },
   // The module cache keeps a test's old glob, which would skip new server fixtures.
   test: { include: ["src/**/*.test.ts"], fsModuleCache: false },

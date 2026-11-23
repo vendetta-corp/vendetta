@@ -299,7 +299,7 @@ final class MockSecrets: @unchecked Sendable {
     }
 
     /// One of the page's actions, as the worker answers it.
-    func call(plugin: String, page: String?, on: JSON) -> Result<JSON, MockSharedItems.Refusal>? {
+    func call(plugin: String, page: String?, on: JSON) -> Result<JSON, MockRefusal>? {
         guard plugin == Self.plugin, page == Self.page else { return nil }
         let action = on["action"].string ?? ""
         let args = on["args"]

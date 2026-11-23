@@ -53,7 +53,7 @@ stay live and searchable. `?` shows the legend.
 
 ### Shared projects
 
-What another person shares with you (see [instances](instances.md)), a whole
+What another person shares with you (see [people](people.md)), a whole
 container project, is listed under its own project row, the project and the sharer
 (`groceries ⇄ Georgi`). Its agents show `nf-md-swap_horizontal` (fallback ⇄). Your own
 shared projects and their agents show `nf-fa-share_alt` (fallback ⇉) with how many
@@ -65,6 +65,11 @@ deleting, renaming, keeping, teams, and schedules stay with the sharer; the choo
 says so and sends nothing. When the sharer's Vendetta cannot be reached, its agents
 are dimmed and refuse input. Sharing and leaving a share are in the apps and
 `vendetta share`.
+
+**U** shows [People](people.md): Everyone, each person with a status dot and what they
+have, their projects, and your container projects. Select one for its Sharing list, with
+where each item comes from, and a person's address and what fixing it takes. Nothing
+there changes anything; change sharing in the apps.
 
 In the overview, a shared conversation's prompts are labeled with who sent them.
 
@@ -93,6 +98,9 @@ no `↳`.
 - Tag agents, select another, and press **m**: the selected agent manages them too;
   they keep their other managers.
 - **M** takes the selected or tagged agents out of every team.
+- **Space** on a manager folds its team, as the apps do; the chooser remembers it. A
+  folded manager shows how many it hides (`▸3`) and the icon of an approval or
+  question among them.
 
 Managers are told who joined or left. A change stands even when its manager could
 not be told; the footer says why.
@@ -108,6 +116,7 @@ not be told; the footer says why.
 | Enter | Open the selection; restore an exited conversation; on a project, go into its agents |
 | 0–9, aa, ab… | Select a row by its hint (Enter opens) |
 | f | Explicit hint mode |
+| Ctrl+k | Jump to any agent, live or exited, or project by a few letters of its name or project. With nothing typed, the ones you last went to from this chooser come first, the one you are in second, so Ctrl+k Enter goes back; then the rest, most recently active first. An agent opens as Enter opens its row; a project is selected in the tree |
 | / | Search names, paths, commands, providers, states, ignoring case and accents as the apps do; in the projects view, the list you are in: the projects by name, or one project's agents. Enter keeps the filter and the selection where they are |
 | Esc | Leave search; in a project's agents, back to the projects; otherwise clear search and filters and show every project, including those with no agent |
 | c | Cycle view: all → agents → each provider |
@@ -117,11 +126,12 @@ not be told; the footer says why.
 | n / N | New agent, or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
+| U | People, read-only |
 | w, Alt+w | [Overview](overview.md#overview) |
 | v | Toggle the preview |
 | Shift+Enter, Alt+q | Type into the previewed terminal / back to navigation |
 | Alt+arrows, V | Scroll the preview / follow its cursor again |
-| +, = / - / Space | Expand all / collapse all / toggle branch |
+| +, = / - / Space | Expand all / collapse all / toggle branch; Space on a manager folds or unfolds its team |
 | O / r | Cycle sort / reverse |
 | t / T / Ctrl+t | Select (tag) rows for X, S, n, m, or M / tag visible / clear tags |
 | x / X | Close selected / tagged after a confirmation listing everything affected; on an exited row, delete it from history |

@@ -139,13 +139,13 @@ enum Action {
         #[command(subcommand)]
         command: agents::pages::Command,
     },
-    /// Add, update, and remove people: a Vendetta each under your account, their agents in containers.
-    Instance {
+    /// Add, connect, update, and remove people: a Vendetta each under your account, their agents in containers.
+    People {
         #[command(subcommand)]
-        command: people::instances::Command,
+        command: people::members::Command,
     },
     /// A one-time pairing code for a new app device, from the plugin that
-    /// pairs them; what `vendetta instance pair` runs as the person.
+    /// pairs them; what `vendetta people connect` runs as the person.
     #[command(hide = true)]
     Pair {
         /// Print `{code, qr, web_url, expires_ms}` as JSON.
@@ -164,11 +164,9 @@ enum Action {
         #[command(subcommand)]
         command: people::machines::cli::Command,
     },
-    /// Share container projects and chats with other people on this computer.
-    Share {
-        #[command(subcommand)]
-        command: people::peers::cli::Command,
-    },
+    /// What people and projects get from you (Claude, Git, Voice, skills, MCP
+    /// servers, passwords), and container projects shared with a person.
+    Share(people::sharing::cli::Share),
     /// What you can connect or are given (GitHub and the like): list, connect, disconnect.
     Providers {
         #[command(subcommand)]
@@ -398,8 +396,8 @@ fn main() -> Result<()> {
     if let Some(Action::Person { name, command }) = &cli.command {
         return people::person::run(name, command);
     }
-    if let Some(Action::Instance { command }) = cli.command {
-        return people::instances::command(cli.config, command);
+    if let Some(Action::People { command }) = cli.command {
+        return people::members::command(cli.config, command);
     }
     if let Some(Action::Machine { command }) = cli.command {
         return people::machines::cli::command(cli.config, command);
@@ -407,8 +405,8 @@ fn main() -> Result<()> {
     if let Some(Action::Secret { command }) = cli.command {
         return secrets::cli::command(command);
     }
-    if let Some(Action::Share { command }) = cli.command {
-        return people::peers::cli::command(command);
+    if let Some(Action::Share(args)) = cli.command {
+        return people::sharing::cli::share(args);
     }
     if let Some(Action::Providers { command }) = cli.command {
         return people::connections::command(

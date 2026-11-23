@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""`vendetta instance` against stand-ins: never sudo, the owner's units, or tailscale.
+"""`vendetta people` against stand-ins: never sudo, the owner's units, or tailscale.
 
 People live under the test's own account: each is a real Vendetta worker that
 the stand-in `systemctl` (tests/stand_in_instances.py) starts from the template
-units `instance add` writes in the test's own XDG_CONFIG_HOME, in their folder
+units `people add` writes in the test's own XDG_CONFIG_HOME, in their folder
 under the test's state directory. `tailscale` is a stand-in too. Nothing here
 needs Podman: the admin's config turns people's Masters off (tests/machines.py
 makes them).
 
+`people add` writes a new person's three defaults (Claude, Git, Voice) to the
+sharing store, and `remove` takes their entries.
+
 Then the same through an owned worker's methods, as the apps call them: jobs
-and their steps, a pairing code made by the person's own worker over the link
-it serves the admin, and the job ending with its worker.
+and their steps, `people_connect` with a pairing code made by the person's own
+worker over the link it serves the admin, a host agent's `people_*` calls,
+their Master off and on as a titled job, `vendetta people list`, and the job
+ending with its worker.
 """
 import argparse
 import contextlib
@@ -69,7 +74,7 @@ class Fixture:
             'LANG': 'C.UTF-8',
             'HOME': os.environ['HOME'],
             'XDG_STATE_HOME': str(self.state),
-            # Their own: units, and `instance list` never reaching the owner's worker.
+            # Their own: units, and `people list` never reaching the owner's worker.
             'XDG_CONFIG_HOME': str(self.xdg_config),
             'XDG_RUNTIME_DIR': str(self.runtime),
             'VENDETTA_INSTANCE_ROOT': str(self.root),
@@ -105,7 +110,7 @@ class Fixture:
         return result
 
     def run(self, *args, ok=True):
-        return self.vendetta('--config', str(self.config), 'instance', *args, ok=ok)
+        return self.vendetta('--config', str(self.config), 'people', *args, ok=ok)
 
     def commands(self):
         """The logged commands since the last call, as strings."""
@@ -128,8 +133,13 @@ class Fixture:
         registry = json.loads(self.registry.read_text()) if self.registry.exists() else {}
         return next((i for i in registry.get('instances', []) if i['name'] == name), None)
 
-    def listed(self):
-        return {row['name']: row for row in json.loads(self.run('list', '--json').stdout)}
+    def entries(self, person=None):
+        """The sharing store's entries, or those naming `person`."""
+        path = self.state / 'vendetta/sharing.json'
+        entries = json.loads(path.read_text())['entries'] if path.exists() else []
+        if person is None:
+            return entries
+        return [e for e in entries if e['to'] == f'person:{person}' or e['to'].startswith(f'project:{person}/')]
 
     def stop_workers(self):
         os.environ.update({'VENDETTA_INSTANCE_ROOT': str(self.root),
@@ -166,7 +176,7 @@ def main():
     binary = Path(options.binary).resolve()
     check((binary.parent / 'vendetta-app').exists(), 'build vendetta-app first')
     check((binary.parent / 'vendetta-github').exists(), 'build vendetta-github first')
-    with tempfile.TemporaryDirectory(prefix='mx-instances-', dir=HERE.parent / 'target') as base:
+    with tempfile.TemporaryDirectory(prefix='mx-people-', dir=HERE.parent / 'target') as base:
         cli = Path(base) / 'cli'
         cli.mkdir()
         fixture = Fixture(cli, binary)
@@ -181,7 +191,7 @@ def main():
             worker_scenario(fixture)
         finally:
             fixture.close()
-    print('instances: ok')
+    print('people: ok')
 
 
 def scenario(fixture):
@@ -215,14 +225,13 @@ def scenario(fixture):
     for failing in ('daemon-reload', 'enable --now'):
         fixture.fail_at(failing)
         result = fixture.run('add', 'ana', '--port', str(port), *HOST, ok=False)
-        check('Rerun `vendetta instance add ana`' in result.stderr, result.stderr)
+        check('Rerun `vendetta people add ana`' in result.stderr, result.stderr)
         ran = fixture.actions()
         if done:
             check(any(done[-1] in command for command in ran), f'{done[-1]} was not retried: {ran}')
         for earlier in done[:-1]:
             check(not any(earlier in command for command in ran), f'{earlier} ran again: {ran}')
         check(fixture.entry('ana')['state'] == 'adding', fixture.entry('ana'))
-        check(fixture.listed()['ana']['state'].startswith('incomplete: '), fixture.listed())
         done.append(failing)
     check(fixture.entry('ana')['failed_step'] == 'worker', fixture.entry('ana'))
     result = fixture.run('add', 'ana')
@@ -254,26 +263,21 @@ def scenario(fixture):
     for name in ('vendetta-person-schedule@.service', 'vendetta-person-notify@.service'):
         text = (units / name).read_text()
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
-    everything = {'claude': 'proxy', 'git': 'proxy', 'services': 'proxy', 'master': True}
     # Without [people] master, no one has a Master, whatever their switch says.
     check('[master]\nkept = "master"\nproject = ""' in config, config)
-    shared = lambda: json.loads((root / 'state/vendetta/shared.json').read_text())
-    check(shared() == everything, shared())
-    check(fixture.entry('ana')['applied'] == everything, fixture.entry('ana'))
+    # What a new person gets: Claude, Git, and Voice, in the sharing store; no
+    # file of what they take in their folder, no flags in the registry.
+    defaults = [{'to': 'person:ana', 'what': what} for what in ('claude', 'git', 'voice')]
+    check(fixture.entries('ana') == defaults, fixture.entries())
+    check(mode(fixture.state / 'vendetta/sharing.json') == 0o600, 'the store is not private')
+    check(not (root / 'state/vendetta/shared.json').exists(), 'shared.json was written')
+    check(not {'claude', 'git', 'services', 'applied'} & set(fixture.entry('ana')), fixture.entry('ana'))
     # Her worker serves the admin on its own socket, private.
     served = fixture.links() / 'ana' / f'{ADMIN}.sock'
     wait(served.exists, f'{served} never came')
     check(mode(fixture.links() / 'ana') == 0o700 and mode(served) == 0o600, 'link modes')
-    providers = {p['id']: p for p in fixture.listed()['ana']['providers']}
-    check(set(providers) == {'claude-login', 'git-proxy', 'services', 'master'}
-          and all(p['origin'] == 'admin' and p['state']['status'] == 'shared'
-                  for p in providers.values()), providers)
-    # Turning off her Master asks first, in the apps.
-    check('not deleted' in providers['master'].get('confirm_off', ''), providers['master'])
-    listed = fixture.listed()['ana']
-    check(listed['state'] == 'ready' and listed['endpoint'] == 'up'
-          and listed['worker'] == 'running', listed)
-    check('uid' not in listed, listed)
+    check(fixture.entry('ana')['state'] == 'ready', fixture.entry('ana'))
+    check('uid' not in fixture.entry('ana'), fixture.entry('ana'))
 
     # Her agents run only in her container projects.
     ana = fixture.person_env('ana')
@@ -295,29 +299,29 @@ def scenario(fixture):
     fixture.run('add', 'ana', '--no-pair', *HOST)
     check(fixture.actions() == [], f'a finished add ran something: {fixture.actions()}')
 
-    # Update: what she takes changes; her worker restarts and her machines move.
-    result = fixture.run('update', 'ana', '--git', 'own', '--services', 'own')
+    # Update: her worker restarts and her machines move; no flag says what she takes.
+    refused = fixture.run('update', 'ana', '--git', 'own', ok=False)
+    check('--git' in refused.stderr, refused.stderr)
+    result = fixture.run('update', 'ana')
     ran = fixture.actions()
     check('systemctl --user restart vendetta-person-schedule@ana.service '
           'vendetta-person-notify@ana.service' in ran, ran)
     check('$ vendetta person ana machine image refresh' in result.stdout, result.stdout)
     check('No machines' in result.stdout, result.stdout)
-    check(shared() == {**everything, 'git': 'own', 'services': 'own'}, shared())
-    check('their own: git-proxy, services' in fixture.run('list').stdout, fixture.run('list').stdout)
-    # Her Master off, then on again: what her worker reads follows, with no machine to stop.
+    check(fixture.entries('ana') == defaults, 'an update changed what she gets')
+    # Her Master off, then on again: the registry follows, with no machine to stop.
     fixture.run('update', 'ana', '--master', 'off')
-    check(shared()['master'] is False, shared())
-    master = {p['id']: p for p in fixture.listed()['ana']['providers']}['master']
-    check(master['state']['status'] == 'off' and master['actions'] == ['share'], master)
+    check(fixture.entry('ana')['master'] is False, fixture.entry('ana'))
     fixture.run('update', 'ana', '--master', 'on')
-    check(shared()['master'] is True, shared())
+    check(fixture.entry('ana')['master'] is True, fixture.entry('ana'))
     # A table the admin added by hand stays; what Vendetta owns comes back.
     config_path.write_text(config_path.read_text().replace('pids = 1024', 'pids = 9')
                            + '\n[plugins.ntfy]\nenabled = false\nurl = "https://ntfy.sh/t"\n')
     fixture.run('update', 'ana')
     config = config_path.read_text()
     check('pids = 1024' in config and 'ntfy.sh/t' in config, config)
-    wait(lambda: fixture.listed()['ana']['endpoint'] == 'up', 'not back after update')
+    served = fixture.links() / 'ana' / f'{ADMIN}.sock'
+    wait(served.exists, 'not back after update')
 
     # Remove needs a terminal or --confirm, then takes everything listed.
     refused = fixture.run('remove', 'ana', ok=False)
@@ -336,7 +340,7 @@ def scenario(fixture):
     check(not (fixture.runtime / 'vendetta/people/ana').exists(), 'runtime left behind')
     check(not (fixture.links() / 'ana').exists(), 'link sockets left behind')
     check(fixture.entry('ana') is None, 'registry entry left behind')
-    check(fixture.listed() == {}, fixture.listed())
+    check(fixture.entries('ana') == [], f'her sharing entries stayed: {fixture.entries()}')
 
     # --keep-state keeps the folder.
     fixture.run('add', 'cat', '--port', str(free_port()), '--no-pair', *HOST)
@@ -366,7 +370,7 @@ def wait_job(control, job, timeout=90):
 
 
 def job_processes(name):
-    """Vendetta processes running `instance add ... NAME` for a job."""
+    """Vendetta processes running `people add ... NAME` for a job."""
     found = []
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
@@ -375,7 +379,7 @@ def job_processes(name):
             argv = (entry / 'cmdline').read_bytes().split(b'\0')
         except OSError:
             continue
-        if b'instance' in argv and b'add' in argv and name.encode() in argv \
+        if b'people' in argv and b'add' in argv and name.encode() in argv \
                 and not any(b'stand_in' in word for word in argv):
             found.append(int(entry.name))
     return found
@@ -399,7 +403,7 @@ def worker_scenario(fixture):
             base / 'worker.log'))
         admin = owned_worker.Control(fixture.env, name='app')
         fixture.commands()
-        check(admin.call('instances')['instances'] == [], 'people before any')
+        check(admin.call('people_overview')['people'] == [], 'people before any')
         # The admin's GitHub plugin declares the client ID people take, and messaging
         # its endpoint, whose host new people's addresses use.
         wait(lambda: admin.call('provider_inherits')['plugins'].get('github') ==
@@ -410,33 +414,39 @@ def worker_scenario(fixture):
         # A failing step fails the job with its output; running it again finishes it.
         port = free_port()
         fixture.fail_at('enable --now')
-        job = admin.call('instance_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
-        check(job['kind'] == 'instance_add' and job['state'] == 'running', job)
+        job = admin.call('people_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
+        check(job['kind'] == 'people_add' and job['state'] == 'running' and job['person'] is None, job)
         check(job['steps'][0] == 'record' and 'pair' not in job['steps'], job)
         ended, steps = wait_job(admin, job)
         check(ended['state'] == 'failed' and ended['step'] == 'worker', ended)
         check('injected failure' in ended['error'], ended)
-        job = admin.call('instance_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
+        job = admin.call('people_add', {'name': 'ana', 'display_name': 'Ana', 'port': port})['job']
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
-        check(ended['result']['web_url'] == f'https://test.ts.net:{port}/', ended)
         their_config = (fixture.root_of('ana') / 'config/vendetta/config.toml').read_text()
         check('client_id = "Ov23liFixture"' in their_config, their_config)
-        # Done brings her first code: her worker linked first.
-        first = ended['result']['pairing']
-        check(first and len(first['code']) >= 16 and first['qr'].startswith('vendetta://pair?'), ended)
-        refused = admin.call('instance_add', {'name': 'ana'}, error=True)
+        # Done brings how to connect: her worker linked first.
+        first = ended['result']['connect']
+        address = f'https://test.ts.net:{port}/'
+        check(first and first['url'] == address and len(first['code']) >= 16, ended)
+        check(first['qr'] == f'{address}#pair={first["code"]}', first)
+        check(first['invite'] == f'Open {address} and enter {first["code"]}.', first)
+        check('fallback_url' not in first, first)
+        refused = admin.call('people_add', {'name': 'ana'}, error=True)
         check(refused.startswith('exists'), refused)
 
         # Each side serves the other on its own socket; the socket names the caller.
         ana = owned_worker.Control(fixture.person_env('ana'), name='app')
-        row = admin.call('instances')['instances'][0]
-        check(row['link'] == 'linked' and row['state'] == 'ready' and row['endpoint_up'], row)
+        row = admin.call('people_overview')['people'][0]
+        check(row['status'] == 'online' and row['address'] == {'state': 'live', 'url': address}, row)
+        check(row['sharing'][0]['what'] == 'claude' and row['line'].startswith('Claude · Git · Voice'), row)
         check('uid' not in row, row)
         check((fixture.links() / ADMIN / 'ana.sock').exists(), 'the admin does not serve her')
         check((fixture.links() / 'ana' / f'{ADMIN}.sock').exists(), 'she does not serve the admin')
-        refused = ana.call('instances', error=True)
+        refused = ana.call('people_add', {'name': 'x'}, error=True)
         check(refused.startswith('admin_only'), refused)
+        her_view = ana.call('people_overview')
+        check(her_view['me']['name'] == 'ana' and 'everyone' not in her_view, her_view)
         # A caller on her socket that names someone else is nobody.
         with socket.socket(socket.AF_UNIX) as raw:
             raw.connect(str(fixture.links() / ADMIN / 'ana.sock'))
@@ -447,62 +457,59 @@ def worker_scenario(fixture):
             check(answered == b'', f'a misnamed caller got an answer: {answered!r}')
 
         # A pairing code made by her worker, as her, never by the admin's.
-        paired = admin.call('instance_pair', {'name': 'ana'})
-        check(len(paired['code']) >= 16 and paired['qr'].startswith('vendetta://pair?'), paired)
+        paired = admin.call('people_connect', {'name': 'ana'})
+        check(len(paired['code']) >= 16 and paired['code'] != first['code'] and paired['url'] == address, paired)
         devices = fixture.root_of('ana') / 'state/vendetta/notifications/app-devices.json'
         check(json.loads(devices.read_text()).get('pairing'), 'no pairing in her own state')
-        refused = ana.call('instance_pair', {'name': ADMIN}, error=True)
+        refused = ana.call('people_connect', {'name': ADMIN}, error=True)
         check(refused.startswith('admin_only'), refused)
+        shown = fixture.vendetta('--config', str(fixture.config), 'people', 'connect', 'ana').stdout
+        check('Code: ' in shown and f'Open {address} and enter' in shown and '▀' in shown, shown)
 
-        admin.call('instance_rename', {'name': 'ana', 'display_name': 'Ana B'})
+        # A host agent runs `vendetta people` as the owner does.
+        renamed = owned_worker.call_without_terminal(
+            fixture.env, 'people_rename', {'name': 'ana', 'display_name': 'Ana B'})
+        check(renamed.get('result') == {'name': 'ana', 'display_name': 'Ana B'}, renamed)
         check(fixture.entry('ana')['display_name'] == 'Ana B', fixture.entry('ana'))
+        listed = fixture.vendetta('--config', str(fixture.config), 'people', 'list').stdout
+        check('Ana B (ana) · online' in listed and 'Claude · Git · Voice' in listed, listed)
 
         # Update and a share switch, as jobs.
-        job = admin.call('instance_update', {'name': 'ana'})['job']
+        job = admin.call('people_update', {'name': 'ana'})['job']
         ended, steps = wait_job(admin, job)
-        check(ended['state'] == 'done' and ended['target'] == 'ana', ended)
-        # The switch is the worker's People page, as the apps draw it.
-        given = next(c for c in admin.call('ui_contributions')['contributions']
-                     if c['plugin'] == 'vendetta' and c['slot'] == 'people')
-        check(given['inline'] is True and given['on'] == {'page': 'people'}, given)
-        page = admin.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})
-        rows = page['nodes']
-        check(rows['cap:services']['value'] is True and rows['cap:services']['kind'] == 'toggle_row', rows)
-        check('not deleted' in rows['cap:master'].get('confirm_off', ''), rows['cap:master'])
-        check(admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana', 'node': 'cap:services'}) == {},
-              'the switch did not start')
-        titled = lambda: next((j for j in admin.call('jobs')['jobs']
-                               if j.get('title') == 'Turning Services off for Ana B'), None)
-        wait(titled, 'no titled job for the switch')
-        job = titled()
+        check(ended['state'] == 'done' and ended['target'] == 'ana' and ended['kind'] == 'people_update', ended)
+        # Their Master off and on, as titled jobs; off asks first in the apps.
+        check('not deleted' in row['master_off_confirm'], row)
+        job = admin.call('people_master', {'name': 'ana', 'on': False})['job']
+        check(job['title'] == 'Turning Ana B\'s Master off', job)
         ended, _ = wait_job(admin, job)
-        check(ended['state'] == 'done', ended)
-        wait(lambda: admin.call('ui_page', {'plugin': 'vendetta', 'page': 'people-ana'})['nodes']
-             ['cap:services']['value'] is False, 'the page never showed the switch off')
-        check('ui_unknown' in admin.call('ui_call', {'plugin': 'vendetta', 'page': 'people-ana',
-                                                     'node': 'takes'}, error=True), 'a caption acted')
-        modes = json.loads((fixture.root_of('ana') / 'state/vendetta/shared.json').read_text())
-        check(modes['services'] == 'own', modes)
+        check(ended['state'] == 'done' and fixture.entry('ana')['master'] is False, ended)
+        check(admin.call('people_overview')['people'][0]['master'] is False, 'the overview kept her Master')
+        ended, _ = wait_job(admin, admin.call('people_master', {'name': 'ana', 'on': True})['job'])
+        check(ended['state'] == 'done' and fixture.entry('ana')['master'] is True, ended)
+        # No People page or switch of the worker's own any more.
+        check(not any(c['plugin'] == 'vendetta' and c['slot'] == 'people'
+                      for c in admin.call('ui_contributions')['contributions']), 'a People page stayed')
         fixture.actions()
 
         # The admin's machine commands in her Vendetta, through his worker.
-        wait(lambda: admin.call('instances')['instances'][0]['link'] == 'linked', 'not relinked')
-        listed = fixture.vendetta('machine', 'project', 'list', '--instance', 'ana')
+        wait(lambda: admin.call('people_overview')['people'][0]['status'] == 'online', 'not relinked')
+        listed = fixture.vendetta('machine', 'project', 'list', '--person', 'ana')
         check(json.loads(listed.stdout) == {'projects': []}, listed.stdout)
-        refused = fixture.vendetta('machine', 'project', 'list', '--instance', ADMIN,
+        refused = fixture.vendetta('machine', 'project', 'list', '--person', ADMIN,
                                    env=fixture.person_env('ana'), ok=False)
         check('admin_only' in refused.stderr or 'contained' in refused.stderr, refused.stderr)
 
         # Removal goes only while the plan is the one shown.
-        plan = admin.call('instance_remove_plan', {'name': 'ana'})
+        plan = admin.call('people_remove_plan', {'name': 'ana'})
         check(plan['lines'][0].startswith("Ana B's folder goes"), plan)
         stale = plan['plan'].split(':')[0] + ':0000000000000000'
-        job = admin.call('instance_remove', {'plan': stale})['job']
+        job = admin.call('people_remove', {'plan': stale})['job']
         ended, _ = wait_job(admin, job)
         check(ended['state'] == 'failed' and 'changed' in ended['error'], ended)
         check(fixture.root_of('ana').exists(), 'removed on a stale plan')
         ana.close()
-        job = admin.call('instance_remove', {'plan': plan['plan']})['job']
+        job = admin.call('people_remove', {'plan': plan['plan']})['job']
         ended, steps = wait_job(admin, job)
         check(ended['state'] == 'done', ended)
         check(not fixture.root_of('ana').exists(), 'not removed')
@@ -512,7 +519,7 @@ def worker_scenario(fixture):
 
         # A job's process ends with its worker.
         (base / 'hang').write_text('enable --now vendetta-person-schedule@zed')
-        job = admin.call('instance_add', {'name': 'zed', 'port': free_port()})['job']
+        job = admin.call('people_add', {'name': 'zed', 'port': free_port()})['job']
         wait(lambda: next(j for j in admin.call('jobs')['jobs'] if j['id'] == job['id'])['step']
              == 'worker', 'the job never reached worker', timeout=60)
         admin.close()
@@ -530,5 +537,5 @@ if __name__ == '__main__':
     try:
         main()
     except AssertionError as error:
-        print(f'instances: FAILED: {error}', file=sys.stderr)
+        print(f'people: FAILED: {error}', file=sys.stderr)
         sys.exit(1)

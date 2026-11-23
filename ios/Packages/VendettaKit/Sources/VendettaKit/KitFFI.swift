@@ -5866,13 +5866,20 @@ public struct KitTopic {
      * The wire `Start`, as JSON; `start_view` words it.
      */
     public var start: String?
+    /**
+     * Its conversation's hash, while it has one.
+     */
+    public var conversation: String?
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
     public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, deletesMs: Int64?, machine: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
-         */start: String?) {
+         */start: String?, 
+        /**
+         * Its conversation's hash, while it has one.
+         */conversation: String?) {
         self.id = id
         self.title = title
         self.state = state
@@ -5896,6 +5903,7 @@ public struct KitTopic {
         self.shared = shared
         self.shares = shares
         self.start = start
+        self.conversation = conversation
     }
 }
 
@@ -5975,6 +5983,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.start != rhs.start {
             return false
         }
+        if lhs.conversation != rhs.conversation {
+            return false
+        }
         return true
     }
 
@@ -6002,6 +6013,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(shared)
         hasher.combine(shares)
         hasher.combine(start)
+        hasher.combine(conversation)
     }
 }
 
@@ -6036,7 +6048,8 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 declared: FfiConverterOptionString.read(from: &buf), 
                 shared: FfiConverterOptionString.read(from: &buf), 
                 shares: FfiConverterOptionString.read(from: &buf), 
-                start: FfiConverterOptionString.read(from: &buf)
+                start: FfiConverterOptionString.read(from: &buf), 
+                conversation: FfiConverterOptionString.read(from: &buf)
         )
     }
 
@@ -6064,6 +6077,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.shared, into: &buf)
         FfiConverterOptionString.write(value.shares, into: &buf)
         FfiConverterOptionString.write(value.start, into: &buf)
+        FfiConverterOptionString.write(value.conversation, into: &buf)
     }
 }
 
@@ -6638,7 +6652,7 @@ public enum Block {
     )
     case rule
     /**
-     * A tool call, as Claude Code shows it: `⏺ Bash(cargo test)`.
+     * A tool call, as a terminal agent shows it: `⏺ Bash(cargo test)`.
      */
     case tool(name: String, detail: String?
     )

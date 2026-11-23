@@ -3,7 +3,7 @@
 
 The setup of tests/shared_tools.py: the admin (the test's login name) with the
 real `vendetta-claude-proxy` reading fixture skills and a stand-in stdio MCP
-server, and ana, a person added by the real `vendetta instance add`
+server, and ana, a person added by the real `vendetta people add`
 (tests/people.py). A person has no host Claude: her Claude runs in her
 machines, each of which mounts its target at /run/vendetta-claude. Her worker
 asks the admin's proxies for machine `shop`'s targets (`proxy_target`), and the
@@ -13,8 +13,9 @@ namespace of the test's own, where the target's folder is
 holding the machine's own worker (`VENDETTA_MACHINE`, as a machine's runs) and
 its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
 Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
-as a machine's do, and a synthetic loopback model. The admin's reload reaches a
-machine from her worker over its machine link, as `shared_reload`; with no
+as a machine's do, and a synthetic loopback model. A `sharing_set` of a server
+has the admin's worker ask her worker to reload on its own (no Reload); her
+worker reaches a machine over its machine link, as `shared_reload`; with no
 container to link, the test calls the machine worker's `shared_reload` with
 what her worker sends, as soon as the server is delivered, before the
 machine's own pass may have seen it. A Claude session of the admin's own, on the host,
@@ -233,11 +234,12 @@ def main():
         ana_env = people.add('ana', 'Ana')
         georgi = owned_worker.Control(env, 'claude-shared-test')
         ana = owned_worker.Control(ana_env, 'claude-shared-test')
-        wait(lambda: any(s['name'] == 'notes' for s in georgi.call('share_items')['skills']),
+        wait(lambda: any(i['title'] == 'notes' for i in
+                         georgi.call('sharing_sources', {'kind': 'skill', 'to': 'everyone'})['items']),
              'no inventory from the plugin', timeout=60)
         shop = machine_target(ana, people, 'ana', 'shop')
         ana_plugin = shop / 'shared/plugin'
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:notes', 'on': True})
+        georgi.call('sharing_set', {'to': 'person:ana', 'what': 'skill:notes', 'on': True}, timeout=90)
         wait(lambda: (ana_plugin / 'skills/notes/SKILL.md').exists(), 'ana never got notes')
 
         # Her machine: the namespace, its tmux, and its worker, all inside.
@@ -322,9 +324,10 @@ def main():
         # A new skill shared with her running session.
         before_probe = helper_one()
         skill(skills, 'probe', 'PROBE-DESCRIPTION-NEW')
-        wait(lambda: any(s['name'] == 'probe' for s in georgi.call('share_items')['skills']),
+        wait(lambda: any(i['title'] == 'probe' for i in
+                         georgi.call('sharing_sources', {'kind': 'skill', 'to': 'everyone'})['items']),
              'the new skill never reached the picker', timeout=30)
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': True})
+        georgi.call('sharing_set', {'to': 'person:ana', 'what': 'skill:probe', 'on': True}, timeout=90)
         wait(lambda: (ana_plugin / 'skills/probe/SKILL.md').exists(), 'ana never got probe')
         wait(lambda: helper_one() != before_probe, 'her session never reloaded for the new skill', timeout=60)
         wait(lambda: ready(inner, pid_one), 'ana\'s session did not settle', timeout=60)
@@ -346,7 +349,7 @@ def main():
         assert text_of(request).index(changed) < text_of(request).index('PROBE VIA MOD'), 'told after the prompt'
         request = via_mod('PROBE AGAIN')
         assert text_of(request).count(changed) == 1, 'the new skill was told twice'
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'skill:probe', 'on': False})
+        georgi.call('sharing_set', {'to': 'person:ana', 'what': 'skill:probe', 'on': False}, timeout=90)
         before_probe = helper_one()
         wait(lambda: not (ana_plugin / 'skills/probe').exists(), 'probe stayed with ana')
         wait(lambda: helper_one() != before_probe, 'her session never reloaded for the removed skill', timeout=60)
@@ -381,7 +384,9 @@ def main():
         time.sleep(2)
         state_json = shop / 'shared/state.json'
         mcp_before = json.loads(state_json.read_text())['mcp']
-        georgi.call('instance_share_item', {'name': 'ana', 'item': 'mcp:stand', 'on': True})
+        said = georgi.call('sharing_set', {'to': 'person:ana', 'what': 'mcp:stand', 'on': True}, timeout=90)
+        # The admin asked her worker on its own; with no machine link, none of hers reloaded there.
+        assert said['reloads'] == [{'name': 'ana', 'sessions': 0}], said
         # state.json is written last: the delivery is whole once its digest moves.
         deadline = time.monotonic() + 30
         while json.loads(state_json.read_text())['mcp'] == mcp_before:

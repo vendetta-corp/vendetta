@@ -15,9 +15,9 @@ extension WireAgentMachine {
         }
     }
 
-    /// What VoiceOver reads for the badge, such as "In machine groceries, stopped".
+    /// What VoiceOver reads for the badge, such as "In the groceries container, stopped".
     public var accessibilityLabel: String {
-        "In machine \(name)" + (stateLabel.map { ", \($0)" } ?? "")
+        "In the \(name) container" + (stateLabel.map { ", \($0)" } ?? "")
     }
 }
 

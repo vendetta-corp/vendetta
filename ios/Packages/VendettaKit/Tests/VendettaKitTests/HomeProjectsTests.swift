@@ -10,9 +10,9 @@ final class HomeProjectsTests: XCTestCase {
             agents: 0, unfetched: nil, shares: nil, error: nil)
     }
 
-    func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, instance: String? = nil) -> WireJob {
-        WireJob(id: id, kind: kind, instance: instance, target: target, step: nil, steps: ["config", "ready"], labels: nil, step_label: nil, state: state, error: nil, started_ms: 1, ended_ms: nil,
-            title: nil, pairing: nil)
+    func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, person: String? = nil) -> WireJob {
+        WireJob(id: id, kind: kind, person: person, target: target, step: nil, steps: ["config", "ready"], labels: nil, step_label: nil, state: state, error: nil, started_ms: 1, ended_ms: nil,
+            title: nil, connect: nil)
     }
 
     func testEveryContainerProjectIsListedWithItsMachineAfterThoseWithAgents() {
@@ -109,7 +109,7 @@ final class HomeProjectsTests: XCTestCase {
         XCTAssertEqual(Jobs([job("j1", .running)]).changedProjects(since: Jobs()), [nil])
         XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .running)])), [nil])
         XCTAssertEqual(Jobs([job("j1", .done)]).changedProjects(since: Jobs([job("j1", .done)])), [])
-        XCTAssertEqual(Jobs([job("j2", .done, instance: "ana")]).changedProjects(since: Jobs()), ["ana"])
-        XCTAssertEqual(Jobs([job("j3", .done, "ana", kind: .instanceAdd)]).changedProjects(since: Jobs()), [])
+        XCTAssertEqual(Jobs([job("j2", .done, person: "ana")]).changedProjects(since: Jobs()), ["ana"])
+        XCTAssertEqual(Jobs([job("j3", .done, "ana", kind: .peopleAdd)]).changedProjects(since: Jobs()), [])
     }
 }

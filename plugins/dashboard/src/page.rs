@@ -149,6 +149,24 @@ fn project(name: &str) -> Value {
     json!({"name": name})
 }
 
+/// The longest node key the worker takes.
+const MAX_KEY: usize = 200;
+
+/// A node's key: `PREFIX:NAME`, or, when that is longer than the worker
+/// takes (machines' conversation keys are long, and a team's names two),
+/// `PREFIX#` and a stable hash of the name.
+fn node_key(prefix: &str, name: &str) -> String {
+    let key = format!("{prefix}:{name}");
+    if key.len() <= MAX_KEY && !key.chars().any(char::is_control) {
+        return key;
+    }
+    // FNV-1a: the same name keys the same node on every build.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("{prefix}#{hash:016x}")
+}
+
 /// Each manager's tree: its card's `team` lists `team:MANAGER:MEMBER` nodes,
 /// one per direct member with a card, in lane order, each its card's copy
 /// shown only in Top level, with its own `team` when it manages one.
@@ -172,7 +190,7 @@ fn trees(
     let team_keys = |manager: &str| -> Vec<String> {
         members(manager)
             .into_iter()
-            .map(|member| format!("team:{manager}:{member}"))
+            .map(|member| node_key("team", &format!("{manager}:{member}")))
             .collect()
     };
     for (manager, _) in carded {
@@ -181,7 +199,7 @@ fn trees(
             continue;
         }
         for member in members(manager) {
-            let Some(card) = nodes.get(&format!("agent:{member}")) else {
+            let Some(card) = nodes.get(&node_key("agent", member)) else {
                 continue;
             };
             let mut node = json!({
@@ -199,12 +217,19 @@ fn trees(
             if !sub.is_empty() {
                 node["team"] = json!(sub);
             }
-            nodes.insert(format!("team:{manager}:{member}"), node);
+            nodes.insert(node_key("team", &format!("{manager}:{member}")), node);
         }
-        if let Some(card) = nodes.get_mut(&format!("agent:{manager}")) {
+        if let Some(card) = nodes.get_mut(&node_key("agent", manager)) {
             card["team"] = json!(team);
         }
     }
+}
+
+/// A member's node in its manager's tree: a short, stable key, as node keys are at most 200
+/// bytes and two conversation keys (a machine's are wrapped) can pass that.
+#[cfg(test)]
+fn team_key(manager: &str, member: &str) -> String {
+    node_key("team", &format!("{manager}:{member}"))
 }
 
 /// The page for the worker's `overview`, with every chat's managers by
@@ -266,7 +291,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
             if leading.contains(&card) && !leaders.iter().any(|(k, _)| *k == card) {
                 leaders.push((card.clone(), name.clone()));
             }
-            let node_key = format!("agent:{card}");
+            let card_key = node_key("agent", &card);
             let mut node = json!({
                 "kind": "agent",
                 "style": "card",
@@ -293,8 +318,8 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
                 node["actions"] = json!([{"label": "Show team", "aria": "Show the team of {title}", "icon": {"symbol": "team"},
                     "on": {"filter": {"team": [card]}}}]);
             }
-            nodes.insert(node_key.clone(), node);
-            cards.push(node_key);
+            nodes.insert(card_key.clone(), node);
+            cards.push(card_key);
         }
         counts.insert(id, cards.len());
         let mut lane = json!({
@@ -380,14 +405,14 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         if !name.is_empty() {
             notice["project"] = project(name);
         }
-        let key = format!("notice:schedule:{id}");
+        let key = node_key("notice:schedule", id);
         nodes.insert(key.clone(), notice);
         notices.push(key);
     }
     for file in list(overview, "project_files") {
         let name = text(&file["project"]);
         let error = file["error"].as_str().is_some_and(|e| !e.is_empty());
-        let key = format!("notice:file:{}", text(&file["folder"]));
+        let key = node_key("notice:file", text(&file["folder"]));
         if nodes.contains_key(&key) {
             continue;
         }
@@ -448,7 +473,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         if !name.is_empty() {
             row["project"] = project(name);
         }
-        let key = format!("run:{id}");
+        let key = node_key("run", id);
         nodes.insert(key.clone(), row);
         coming.push(key);
     }
@@ -460,7 +485,7 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
         if task["overdue"] == true {
             row["tone"] = json!("alarm");
         }
-        let key = format!("task:{id}");
+        let key = node_key("task", id);
         nodes.insert(key.clone(), row);
         coming.push(key);
     }
@@ -533,6 +558,24 @@ pub fn contributions(needs: usize) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tree_node_key_stays_short_for_machine_conversations() {
+        // Two wrapped machine conversation keys passed the 200-byte node key limit and the
+        // plugin exited on every render.
+        let manager = format!(
+            "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{}",
+            "a".repeat(36)
+        );
+        let member = format!(
+            "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{}",
+            "b".repeat(36)
+        );
+        let key = team_key(&manager, &member);
+        assert!(key.len() <= 200 && key.starts_with("team"));
+        assert_eq!(key, team_key(&manager, &member));
+        assert_ne!(key, team_key(&member, &manager));
+    }
+
     use super::*;
 
     fn agent(conversation: &str, project: &str, provider: &str, state: &str) -> Value {
@@ -609,6 +652,35 @@ mod tests {
     }
 
     #[test]
+    fn machines_teams_keep_keys_the_worker_takes() {
+        // Two machine conversation keys make a team key longer than 200 bytes.
+        let long = |id: &str| {
+            format!(
+                "vendetta:machine:v1/15:acme-web-company/73:vendetta:conversation:v1/6:claude/36:{id:0>36}"
+            )
+        };
+        let mut lead = agent(&long("lead"), "company", "claude", "idle");
+        lead["manager"] = json!(true);
+        let mut member = agent(&long("member"), "company", "claude", "running");
+        member["managers"] = json!([long("lead")]);
+        let overview = json!({"attention": [], "running": [member], "ready": [lead], "ended": []});
+        let built = build(&overview, &HashMap::new());
+        let nodes = nodes(&built);
+        for key in nodes.keys() {
+            assert!(
+                key.len() <= 200 && !key.chars().any(char::is_control),
+                "{key}"
+            );
+        }
+        let lead = &nodes[&node_key("agent", &long("lead"))];
+        let team = lead["team"].as_array().expect("the lead's team");
+        assert_eq!(team.len(), 1);
+        let copy = &nodes[team[0].as_str().unwrap()];
+        assert_eq!(copy["agent"]["conversation_key"], json!(long("member")));
+        assert_eq!(node_key("team", "a:b"), "team:a:b");
+    }
+
+    #[test]
     fn top_level_cards_open_their_teams_as_trees() {
         let mut overview = overview();
         overview["ready"]
@@ -622,16 +694,22 @@ mod tests {
         assert_eq!(level("agent:solo"), json!(["top"]));
         assert!(level("agent:sub").is_null(), "led by a manager with a card");
         assert_eq!(level("agent:member"), json!(["top"]), "it needs the owner");
-        assert_eq!(nodes["agent:lead"]["team"], json!(["team:lead:sub"]));
-        assert_eq!(nodes["agent:sub"]["team"], json!(["team:sub:member"]));
+        assert_eq!(
+            nodes["agent:lead"]["team"],
+            json!([team_key("lead", "sub")])
+        );
+        assert_eq!(
+            nodes["agent:sub"]["team"],
+            json!([team_key("sub", "member")])
+        );
         assert!(nodes["agent:solo"]["team"].is_null());
-        let sub = &nodes["team:lead:sub"];
+        let sub = &nodes[&team_key("lead", "sub")];
         assert_eq!(sub["only"], json!({"level": ["top"]}));
-        assert_eq!(sub["team"], json!(["team:sub:member"]));
+        assert_eq!(sub["team"], json!([team_key("sub", "member")]));
         assert_eq!(sub["facets"], nodes["agent:sub"]["facets"]);
         assert_eq!(sub["agent"]["conversation_key"], "sub");
-        assert_eq!(nodes["team:sub:member"]["answers"], true);
-        assert!(nodes["team:sub:member"]["team"].is_null());
+        assert_eq!(nodes[&team_key("sub", "member")]["answers"], true);
+        assert!(nodes[&team_key("sub", "member")]["team"].is_null());
         // Tree nodes are no layout's children.
         for lane in ["lane:needs", "lane:working", "lane:ready", "lane:ended"] {
             assert!(!nodes[lane]["children"].to_string().contains("team:"));
@@ -644,7 +722,7 @@ mod tests {
         };
         let shown = vendetta_kit::ui::visible(&page, &top);
         assert!(shown.hidden.contains(&"agent:sub".to_owned()));
-        assert!(!shown.hidden.contains(&"team:lead:sub".to_owned()));
+        assert!(!shown.hidden.contains(&team_key("lead", "sub")));
         assert_eq!(
             shown.trees["agent:lead"],
             vendetta_kit::ui::TeamTree {
@@ -655,7 +733,7 @@ mod tests {
         );
         let all = vendetta_kit::ui::visible(&page, &vendetta_kit::ui::Filter::default());
         assert!(!all.hidden.contains(&"agent:sub".to_owned()));
-        assert!(all.hidden.contains(&"team:lead:sub".to_owned()));
+        assert!(all.hidden.contains(&team_key("lead", "sub")));
         assert!(!all.trees["agent:lead"].shown);
     }
 
@@ -671,7 +749,10 @@ mod tests {
             nodes["lane:working"]["children"],
             json!(["agent:lead", "agent:worker"])
         );
-        assert_eq!(nodes["agent:lead"]["team"], json!(["team:lead:worker"]));
+        assert_eq!(
+            nodes["agent:lead"]["team"],
+            json!([team_key("lead", "worker")])
+        );
         assert_eq!(nodes["head"]["subtitle"], "2 working");
     }
 

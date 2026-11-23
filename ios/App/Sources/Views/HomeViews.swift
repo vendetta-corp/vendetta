@@ -8,10 +8,13 @@ enum HomeTab: String, CaseIterable, Identifiable {
 }
 
 /// Chats and History, under the search field at the top of each list; on
-/// Chats, beside them, whether the chats show as a tree or as projects.
+/// Chats, beside them, command mode's headset and whether the chats show as
+/// a tree or as projects.
 struct HomeTabs: View {
     @Binding var tab: HomeTab
     var layout: Binding<ChatsLayout>? = nil
+    /// Opens command mode, where Vendetta transcribes.
+    var command: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -20,6 +23,23 @@ struct HomeTabs: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("home-tab")
+            if let command, tab == .chats {
+                Button {
+                    Haptics.select()
+                    // An open line to Master, over the app: where you are stays under it.
+                    command()
+                } label: {
+                    Image(systemName: "headphones")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(Quiet.ink2)
+                        .frame(width: 44, height: 32)
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Command Mode")
+                .accessibilityIdentifier("command-enter")
+            }
             if let layout, tab == .chats { ChatsLayoutToggle(layout: layout) }
         }
         .listRowSeparator(.hidden)
@@ -185,6 +205,10 @@ enum HomePlaces {
             DockItem(id: "compose", symbol: "square.and.pencil", label: "New Agent", identifier: "new-agent"),
             DockItem(id: "chats", symbol: "bubble.left.and.bubble.right", label: "Chats"),
         ]
+        // The admin's people, beside the chats.
+        if model.state.admin {
+            items.append(DockItem(id: "people", symbol: "person.2", label: "People", identifier: "dock-people"))
+        }
         // The plugins' entries, such as the dashboard's Overview, in the modes they name.
         for entry in model.uiSlot("nav") {
             items.append(
@@ -215,6 +239,7 @@ enum HomePlaces {
             model.show(.tasks)
         case "schedules": model.show(.schedules)
         case "settings": model.push(.settings)
+        case "people": model.push(.people)
         default: break
         }
     }

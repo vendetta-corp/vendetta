@@ -52,10 +52,12 @@ actions! {
     ToggleBranch: "Toggle selected branch" => ["Space"],
     Search: "Search names, paths, commands, agent state" => ["/"],
     Jump: "Enter explicit jump mode" => ["f"],
+    Switcher: "Jump to any agent or project by name" => ["Ctrl+k"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
     Calendar: "Personal tasks on a week calendar" => ["C"],
+    People: "People and what each has from you, read-only" => ["U"],
     Overview: "Overview: the agents by what they need from you, and the plugins' other pages" => ["w", "Alt+w"],
     NewAgent: "Launch a new agent in its project's Agents tab" => ["n"],
     NewSession: "Create and open an ordinary tmux session" => ["N"],
@@ -319,6 +321,15 @@ impl<'de> Deserialize<'de> for Keys {
         {
             keys.bindings.insert(Action::Calendar, Vec::new());
         }
+        if !overrides.bindings.contains_key(&Action::People)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("U").ok())
+        {
+            keys.bindings.insert(Action::People, Vec::new());
+        }
         if !overrides.bindings.contains_key(&Action::Stop)
             && overrides
                 .bindings
@@ -336,6 +347,15 @@ impl<'de> Deserialize<'de> for Keys {
                 .any(|value| parse(value).ok() == parse("Alt+A").ok())
         {
             keys.bindings.insert(Action::FocusMaster, Vec::new());
+        }
+        if !overrides.bindings.contains_key(&Action::Switcher)
+            && overrides
+                .bindings
+                .values()
+                .flatten()
+                .any(|value| parse(value).ok() == parse("Ctrl+k").ok())
+        {
+            keys.bindings.insert(Action::Switcher, Vec::new());
         }
         if !overrides.bindings.contains_key(&Action::Keep)
             && overrides
@@ -567,6 +587,7 @@ impl Keys {
                     Confirm,
                     Search,
                     Jump,
+                    Switcher,
                     FocusHistory,
                     FocusMaster,
                 ],
@@ -576,6 +597,7 @@ impl Keys {
                 "View",
                 &[
                     Overview,
+                    People,
                     CycleView,
                     Attention,
                     Exited,

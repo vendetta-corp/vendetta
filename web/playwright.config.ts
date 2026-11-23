@@ -15,7 +15,7 @@ const webkitContainer = process.env.E2E_WEBKIT !== "local";
 const projects = process.argv.flatMap((arg, i, all) =>
   arg === "--project" ? [all[i + 1]] : arg.startsWith("--project=") ? [arg.slice("--project=".length)] : []);
 // Named specs none of which WebKit runs need no WebKit server either.
-const WEBKIT_SPECS = /(centring|qa-ui|simple|advanced-new-project)\.spec\.ts/;
+const WEBKIT_SPECS = /(centring|qa-ui|simple|advanced-new-project|people)\.spec\.ts/;
 const specs = process.argv.slice(2).filter((arg) => /\.spec\.ts(:\d+)*$/.test(arg));
 const webkitRuns = webkitContainer && (projects.length === 0 || projects.includes("webkit")) && (specs.length === 0 || specs.some((spec) => WEBKIT_SPECS.test(spec)));
 const version = JSON.parse(readFileSync(new URL("node_modules/playwright-core/package.json", import.meta.url), "utf8")).version;

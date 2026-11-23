@@ -224,7 +224,7 @@ export function launchProjects(
   const projects = all.filter((p) => p.name !== masterProject);
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
-  const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.instance && j.target === name)?.state === "done";
+  const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.person && j.target === name)?.state === "done";
   const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== masterProject);
   // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.

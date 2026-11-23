@@ -140,10 +140,12 @@ public struct LiveContent: Codable, Hashable, Sendable {
     }
 }
 
-/// Which activity: messaging's status, or an agent's own.
+/// Which activity: messaging's status, an agent's own, or command mode's
+/// line, which the app starts, updates, and ends itself.
 public enum LiveKind: String, Codable, Hashable, Sendable {
     case status
     case agent
+    case command
 }
 
 /// The activity's fixed attributes as the server's start push sets them

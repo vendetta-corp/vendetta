@@ -46,20 +46,22 @@ their questions, approvals, and errors within seconds, finished turns about a mi
 grouped. Meanwhile that device makes no sound and gets no notifications for other chats.
 See [Master: command mode](master.md#command-mode).
 
-**Command** at the top of the web client's sidebar (K in jump mode; on a phone,
-the headset at the top of the chat list) opens an open line to the Master: you talk, it answers aloud, and between your
+The headset (**Command**) in the top row of the web client's sidebar, also on a phone's
+chat list (K in jump mode), opens an open line to the Master: you talk, it answers aloud, and between your
 turns it tells you what your agents did, from the [command feed](master.md#command-mode),
-after a short tone, never over you. Its chat shows in the middle with no message box;
-each agent a reply names on a line of its own is a live row (state, project, what it does
+after a short tone, never over you. Command mode takes the whole screen, like a call: the
+Master's latest reply large, its earlier replies and what you said smaller above. Each
+agent a reply names on a line of its own is a live row (state, project, what it does
 now), and the reply is read without those lines. Click a row to open that agent's chat
-beside the Master, with its own message box; the Master is told which agent you are
-looking at. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
+beside it (a sheet on a phone), with its own message box; the Master is told which
+agent you are looking at. The Master's own chat stays as it is: **Master's chat** ends
+command mode and opens it. The line at the bottom shows Listening, Thinking (for how long), Speaking (the
 words being read), or Muted (how many replies wait). M mutes: nothing is heard or sent,
 and what arrives is read when you unmute. R reads the last reply again. Escape closes the
-agent's chat, then ends command mode, as End does.
+agent's chat, then ends command mode, as End does, back where you were.
 
 Every open question and approval the feed covers (agents with no manager, managers, and
-every agent's approvals) shows as a card pinned above the Master's chat until answered:
+every agent's approvals) shows as a card pinned at the top of the command screen until answered:
 the agent, what it asks or the tool and command, and Open, which opens its chat beside
 the Master. A new one plays a tone and is read at once, after you finish speaking; it
 cuts in on a reply being read, which is read again after it. An approval card has its
@@ -79,6 +81,23 @@ first, and what is not a word goes to the Master as that text.
 The line listens while the Master thinks, with a quiet tick every few seconds until it
 speaks. Talking over the Master stops it and takes your turn, using the page's echo
 cancellation; `vendetta.voiceBargeIn` set to `false` in the browser's storage turns that off.
+
+On the iPhone, the headset beside Chats and History opens command mode as a call over
+the app; End, saying "end", or a swipe down closes it back to where you were. It shows the
+Master's last reply large, up to three agents it named (state and title; more as "and N
+more"), the line's state, and Mute, Repeat, and End. A question or approval takes the
+screen with its two big answers, or a question's one-press answers; Open shows its chat,
+and Back to call sets it aside until the next one. "Allow" and "deny" work as on the web,
+with the read-back and 3 seconds to say "cancel", counted only while you are not
+speaking. Tap an agent to open its chat as a sheet, with its message box; the Master is
+told you are looking at it. The words are recognised by the iPhone's on-device speech
+recognition, else transcribed by Vendetta; while muted it listens only for "unmute".
+Speaking over a reply or a read-back stops it and takes your turn, with the iPhone's echo
+cancellation keeping its own voice out; Settings → Talk Over Replies turns that off (or,
+on, gives voice mode the same). A quiet tick plays every few seconds while the Master
+thinks, until it speaks or you press Stop. A Live Activity shows the line's state and the Master's last line with Mute,
+Repeat, and End, so it works from the lock screen while the iPhone listens on in the
+background; swiping it away in the background ends command mode.
 
 A video shows its first frame and length; alone in its message it plays in place,
 and its full-screen button opens it in the viewer with the same player, still playing.
@@ -346,7 +365,10 @@ and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first fre
 its name and keeps it as more plugins arrive. The list takes the letters left, in order,
 home row first, with two keys each once they run out. With shortcut hints
 on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
-chat by a few letters of its name or project, Alt+Up and Alt+Down step through the list,
+chat or project by a few letters of its name or project's; with nothing typed it lists what
+you opened on this device, last first, with the chat open now second, so Ctrl+K Enter goes
+back to the one before. The chat list keeps the open chat selected and in view, unfolding its
+project and team. Alt+Up and Alt+Down step through the list,
 Alt+I goes to the message box, Alt+R marks the chat read, Shift+Enter outside a text box
 sends the open chat's message (in the box it is a new line), and `?` outside a text box shows
 every shortcut. Settings → Shortcuts rebinds,

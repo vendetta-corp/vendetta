@@ -25,6 +25,9 @@ pub(super) fn event(
         if matches!(app.mode, Mode::Search) {
             app.query.push_str(&crate::dialog::pasted_line(text));
             app.rebuild();
+        } else if let Mode::Switcher(switcher) = &mut app.mode {
+            switcher.query.push_str(&crate::dialog::pasted_line(text));
+            switcher.active = 0;
         } else if let Mode::Rename(name) | Mode::Name { input: name, .. } = &mut app.mode {
             name.push_str(&crate::dialog::pasted_line(text));
         }
@@ -141,8 +144,73 @@ pub(super) fn event(
         }
     }
     match &mut app.mode {
+        Mode::Switcher(switcher) => {
+            let mut switcher = std::mem::take(switcher);
+            let typed = matches!(key.code, KeyCode::Char(_))
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let count = app.switcher_shown(&switcher.query).len();
+            match action {
+                Some(Action::Cancel | Action::Switcher) => {
+                    app.mode = Mode::Normal;
+                    return Ok(Flow::Stay);
+                }
+                Some(Action::Confirm) => {
+                    let goal = app
+                        .switcher_shown(&switcher.query)
+                        .into_iter()
+                        .nth(switcher.active)
+                        .map(|entry| entry.goal);
+                    let Some(goal) = goal else {
+                        app.mode = Mode::Switcher(switcher);
+                        return Ok(Flow::Stay);
+                    };
+                    return Ok(match app.switch_to(&goal, hosts) {
+                        Some(target) => Flow::Exit(Some(target)),
+                        None if app.close => Flow::Exit(None),
+                        None => Flow::Stay,
+                    });
+                }
+                Some(Action::Backspace) => {
+                    switcher.query.pop();
+                    switcher.active = 0;
+                }
+                Some(Action::ClearInput) => {
+                    switcher.query.clear();
+                    switcher.active = 0;
+                }
+                Some(Action::Down) if !typed && count > 0 => {
+                    switcher.active = (switcher.active + 1) % count;
+                }
+                Some(Action::Up) if !typed && count > 0 => {
+                    switcher.active = (switcher.active + count - 1) % count;
+                }
+                Some(Action::PageDown) if count > 0 => {
+                    switcher.active = (switcher.active + 8).min(count - 1);
+                }
+                Some(Action::PageUp) => switcher.active = switcher.active.saturating_sub(8),
+                _ => {
+                    if let (true, KeyCode::Char(c)) = (typed, key.code) {
+                        switcher.query.push(c);
+                        switcher.active = 0;
+                    }
+                }
+            }
+            app.mode = Mode::Switcher(switcher);
+            return Ok(Flow::Stay);
+        }
         Mode::Search => {
             match action {
+                Some(Action::Switcher)
+                    if key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        || !matches!(key.code, KeyCode::Char(_)) =>
+                {
+                    app.mode = Mode::Switcher(Default::default());
+                    return Ok(Flow::Stay);
+                }
                 Some(Action::Cancel) => {
                     app.query.clear();
                     app.search_scope = None;
@@ -480,6 +548,9 @@ pub(super) fn event(
         Some(Action::Schedule) => app.open_schedules(hosts.socket()),
         Some(Action::Tasks) => app.open_tasks(hosts.socket(), false),
         Some(Action::Calendar) => app.open_tasks(hosts.socket(), true),
+        Some(Action::People) => {
+            app.people_screen = Some(crate::people_ui::Screen::new(hosts.socket()))
+        }
         Some(Action::Close) if app.focus == Focus::History || app.selected_entry().is_some() => {
             if let Some(entry) = app.selected_entry().cloned() {
                 if !entry.exited {
@@ -556,7 +627,10 @@ pub(super) fn event(
         Some(Action::Collapse) => app.branch(false),
         Some(Action::Expand) => app.branch(true),
         Some(Action::ToggleBranch) => {
-            if let Some(row) = app.rows.get(app.selected) {
+            // On a manager, its team folds and unfolds.
+            if let Some(manager) = app.row_team(app.selected) {
+                app.toggle_team(manager);
+            } else if let Some(row) = app.rows.get(app.selected) {
                 app.branch(!app.is_expanded(&row.key));
             }
         }
@@ -564,6 +638,7 @@ pub(super) fn event(
         Some(Action::CollapseAll) => app.all_branches(false),
         Some(Action::Search) => app.begin_search(),
         Some(Action::Jump) => app.begin_jump(String::new()),
+        Some(Action::Switcher) => app.mode = Mode::Switcher(Default::default()),
         Some(Action::Help) => {
             app.help_scroll = 0;
             app.mode = Mode::Help;
@@ -785,6 +860,7 @@ impl App {
         self.team_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
+        self.people_screen = None;
         self.overview = None;
         self.launched_target = None;
         self.query.clear();
