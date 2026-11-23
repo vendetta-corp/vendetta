@@ -11,6 +11,16 @@ extension AlertSound {
     }
 }
 
+extension Message {
+    /// What sounded a root-chat alert or timer, as its card says it: "From
+    /// bambu-watch-p1p". Not a link: a process or plugin has no chat. An
+    /// agent's own alerts are in its chat and carry none.
+    var alertSource: String? {
+        guard from != .owner, alert != nil || timer != nil, let origin else { return nil }
+        return origin.name.map { "From \($0)" } ?? origin.title
+    }
+}
+
 /// A bell in a neutral circle, as a row's mark; red only for the alarm.
 struct AlertIcon: View {
     let sound: AlertSound
@@ -41,7 +51,7 @@ struct AlertBubble: View {
                 RichText(Linkify.plain(message.text))
                     .font(Quiet.Fonts.rowTitle)
                     .foregroundStyle(Quiet.ink)
-                MetaLine("Alert", sound.label)
+                MetaLine("Alert", sound.label, message.alertSource)
             }
         }
         .padding(.leading, 10)
@@ -49,7 +59,7 @@ struct AlertBubble: View {
         .padding(.vertical, 9)
         .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Alert: \(message.text)")
+        .accessibilityLabel(["Alert: \(message.text)", message.alertSource].compactMap { $0 }.joined(separator: ", "))
         .accessibilityIdentifier("alert-row")
     }
 }

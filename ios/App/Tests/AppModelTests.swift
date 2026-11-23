@@ -430,7 +430,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(brief.origin!.label == ("From", "Release lead"))
         XCTAssertEqual(brief.origin?.topic, "t-lead")
         XCTAssertEqual(model.state.messages["t-coach"]?.first { $0.origin != nil }?.origin?.title, "Schedule morning-training")
-        XCTAssertEqual(model.state.messages[ChatState.rootKey]?.first { $0.origin != nil }?.origin?.title, "Dictation")
+        XCTAssertEqual(model.state.messages[ChatState.rootKey]?.first { $0.origin != nil && $0.from == .owner }?.origin?.title, "Dictation")
         // The owner's own prompt right after is its own run.
         model.send(text: "Hold off until the tests are green", topic: "t-lead")
         let mine = try XCTUnwrap(model.state.messages["t-lead"]?.last { $0.isOwn })

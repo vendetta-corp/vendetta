@@ -1818,7 +1818,9 @@ final class AppModel {
     private func announce(_ message: Message, _ sound: AlertSound) {
         alerts.announce(sound)
         guard foreground, !isViewing(message.topic) || pagesOpen > 0 else { return }
-        alertNotice = AlertNotice(message: message, chat: state.displayName(message.topic))
+        // A root-chat alert is titled with what sounded it, as its push is.
+        let source = message.topic == nil ? message.origin?.name : nil
+        alertNotice = AlertNotice(message: message, chat: source ?? state.displayName(message.topic))
     }
 
     // MARK: Narration
