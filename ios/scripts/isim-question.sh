@@ -2,7 +2,9 @@
 # A question card in isim, on the app's own mock (-UITestScenario paired): tapping
 # Other / custom puts the composer in reply to the card, saying "Your answer";
 # a message sent while the question waits shows Waiting beside the one card;
-# one sent while the agent runs a turn shows Waiting with Send now.
+# one sent while the agent runs a turn shows Waiting with Send now; Claude's own
+# dialog (MUX_DIALOG) is a card of three options and no Cancel, which one tap on
+# Not now answers once, its card then answered.
 # One isim process per case, all at once, each capped at 8 GB, driven from here
 # and waiting on the screen. SHOTS=DIR keeps the screenshots there too.
 #
@@ -46,7 +48,17 @@ now() {
   wait_for sent_now
   look sent
 }
+# Claude's dialog: no action row at all; tapped twice, one press reaches the mock.
+# The row's own id names the first option's control, so its text says it is there.
+answered() { grep -q 'text=Answered$' "$1"; }
+dialog() {
+  until_says Master; to "openurl vendetta://topic/t-dialog"; until_has option-3
+  look dialog; to "shot $out/dialog.png; tapid option-3; tapid option-3"
+  wait_for answered
+  look dialog-answered; to "shot $out/dialog-answered.png"
+}
 drive custom custom
+drive dialog dialog MUX_DIALOG=1
 drive hold hold MUX_DRAFT="Also check evictions" MUX_DRAFT_CHAT=t-question
 drive now now MUX_MIDTURN="Actually, shorter please" MUX_TURN_SECONDS=600
 cases_done
@@ -60,7 +72,19 @@ check not has held receipt-read
 check waiting_now "$out/now.txt"
 check has now receipt-waiting
 check sent_now "$out/sent.txt"
+check says dialog "How does this work?"
+check has dialog option-2
+check has dialog option-3
+check says dialog "Not now"
+check grep -q "text=.*Turn on the mods Claude writes in this session?" "$out/dialog.txt"
+check not grep -q "id=action-" "$out/dialog.txt"
+check answered "$out/dialog-answered.txt"
+check says dialog-answered "Not now"
+check not has dialog-answered option-2
+check not has dialog-answered option-3
+check [ "$(grep -c 'MOCK dialog press: dlg:mods:pick:2' "$out/dialog.log")" = 1 ]
+check [ "$(grep -c 'MOCK dialog press:' "$out/dialog.log")" = 1 ]
 
-if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$out"/now.png "$SHOTS"/; fi
+if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/custom.png "$out"/held.png "$out"/now.png "$out"/dialog.png "$out"/dialog-answered.png "$SHOTS"/; fi
 [ $failed = 0 ] && echo "isim question passed" || echo "isim question FAILED"
 exit $failed

@@ -691,6 +691,12 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 }
                 return
             }
+            if topic == "t-dialog", let menu = frame["reply_to"].string {
+                if !replyDialog(frame["text"].string ?? "", menu: menu) {
+                    push(["type": "toast", "text": "Question view changed. Use the latest question buttons."])
+                }
+                return
+            }
             if topic == "t-coach" {
                 coach(after: frame["text"].string ?? "")
                 return
@@ -732,6 +738,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             Self.presses.append(frame)
             if frame["data"] == "n:now" {
                 sendNow(frame)
+            } else if pressDialog(frame["data"].string ?? "") {
             } else if pressApproval(frame["data"].string ?? "") || pressSecret(frame["data"].string ?? "", vault: frame["vault"].string) {
             } else if !pressExtra(frame["data"].string ?? "", on: frame["message"].string ?? "") {
                 press(frame["data"].string ?? "", on: frame["message"].string ?? "")

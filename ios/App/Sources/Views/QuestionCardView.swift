@@ -84,6 +84,9 @@ struct QuestionCardView: View {
             reply(message)
             return
         }
+        // A second tap before the card redraws sends nothing: a dialog's card
+        // is answered by its first pick.
+        guard pending == nil else { return }
         pending = button.data
         model.press(button, on: message)
         // A press the router answers only with a toast must not lock the card.
