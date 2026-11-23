@@ -797,3 +797,194 @@ fn a_dialog_only_the_terminal_answers_is_told_once_with_its_choices_and_again_on
     assert_eq!(told(&harness).len(), 2);
     assert!(approval_calls(&harness).is_empty());
 }
+
+fn card_chat() -> (TempDir, Arc<Mutex<Harness>>, Router, Destination) {
+    let (directory, harness, mut router) = fixture("input");
+    {
+        let mut harness = harness.lock();
+        harness.question_cards = true;
+        harness.holds_behind_questions = true;
+    }
+    pending_question(&harness);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    (directory, harness, router, destination)
+}
+
+fn sent_prompts(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    mutations(harness)
+        .into_iter()
+        .filter(|(name, _)| name == "send_message")
+        .map(|(_, args)| args["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_app_holds_messages_sent_during_a_question_and_sends_them_after_it() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    for (sequence, text) in [(1, "first held sentinel"), (2, "second held sentinel")] {
+        let mut message = rich_update(sequence, destination.clone());
+        message.text = Some(text.into());
+        harness.lock().rich_updates.push(message);
+    }
+    router.tick().unwrap();
+    // Held, shown waiting: neither refused, sent, nor followed by another card.
+    assert!(sent_prompts(&harness).is_empty());
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(harness.lock().cleared_keyboards.is_empty());
+    assert!(
+        !harness
+            .lock()
+            .acknowledgments
+            .iter()
+            .any(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
+    );
+    assert_eq!(
+        harness.lock().input_deliveries,
+        [
+            (
+                "owner-message-1".into(),
+                Some(crate::app_wire::Receipt::Waiting)
+            ),
+            (
+                "owner-message-2".into(),
+                Some(crate::app_wire::Receipt::Waiting)
+            ),
+        ]
+    );
+    // Still open on the next look: still held.
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty());
+    // Answered: both go, in order, once each.
+    click(&harness, 3, destination, &button(&harness, "1"));
+    router.tick().unwrap();
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(native_answers(&harness).len(), 1);
+    assert!(
+        sent_prompts(&harness)
+            .iter()
+            .map(|text| text.contains("first held sentinel"))
+            .eq([true, false])
+    );
+    assert!(sent_prompts(&harness)[1].contains("second held sentinel"));
+    assert!(router.held_prompts.is_empty() && router.state.held_inputs.is_empty());
+}
+
+#[test]
+fn a_chat_service_still_refuses_messages_during_a_question_with_one_live_menu() {
+    let (_directory, harness, mut router) = super::super::harness::platform_fixture("input", true);
+    pending_question(&harness);
+    router.tick().unwrap();
+    let first = harness.lock().tracked.clone();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    let mut message = rich_update(1, destination);
+    message.text = Some("refused sentinel".into());
+    harness.lock().rich_updates.push(message);
+    router.tick().unwrap();
+    assert!(sent_prompts(&harness).is_empty());
+    assert!(
+        harness
+            .lock()
+            .acknowledgments
+            .iter()
+            .any(|(_, _, outcome)| *outcome == InputOutcome::Rejected)
+    );
+    // The menu comes again below, and the one above loses its buttons.
+    assert_eq!(harness.lock().tracked.len(), 2);
+    assert_eq!(harness.lock().cleared_keyboards, first);
+    assert_eq!(router.state.topics[0].question_menus.len(), 1);
+}
+
+#[test]
+fn a_card_is_never_posted_twice_for_one_question() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    // Refused input (a voice note) leaves the one card on screen alone.
+    let mut voice = rich_update(1, destination.clone());
+    voice.voice = Some(crate::RemoteVoice {
+        id: "voice".into(),
+        unique_id: "voice-unique".into(),
+        size: Some(10),
+        duration: 1,
+    });
+    harness.lock().rich_updates.push(voice);
+    // So does a reply that matches nothing.
+    let mut stray = rich_update(2, destination);
+    stray.text = Some("stray".into());
+    stray.reply_to = Some("not-a-menu".into());
+    harness.lock().rich_updates.push(stray);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().tracked.len(), 1);
+    assert!(harness.lock().cleared_keyboards.is_empty());
+    assert!(native_answers(&harness).is_empty());
+}
+
+#[test]
+fn other_custom_on_a_card_posts_no_prompt_and_the_reply_to_the_card_answers() {
+    let (_directory, harness, mut router, destination) = card_chat();
+    let card = harness.lock().tracked[0].1.clone();
+    let sent = harness.lock().sent.len();
+    click(
+        &harness,
+        1,
+        destination.clone(),
+        &button(&harness, "Other / custom"),
+    );
+    router.tick().unwrap();
+    // No "Reply to this message" prompt: the composer replies to the card.
+    assert_eq!(harness.lock().sent.len(), sent);
+    assert!(
+        !harness
+            .lock()
+            .sent
+            .iter()
+            .any(|message| message["force_reply"] == true)
+    );
+    let mut reply = rich_update(2, destination);
+    reply.reply_to = Some(card);
+    reply.text = Some("custom via card sentinel".into());
+    harness.lock().rich_updates.push(reply);
+    router.tick().unwrap();
+    let answers = native_answers(&harness);
+    assert_eq!(answers.len(), 1);
+    assert_eq!(
+        answers[0]["answers"][0]["custom_input"],
+        "custom via card sentinel"
+    );
+    assert!(sent_prompts(&harness).is_empty());
+}
+
+#[test]
+fn a_reply_to_the_question_menu_is_its_custom_answer_on_every_platform() {
+    for cards in [false, true] {
+        let (_directory, harness, mut router) = fixture("input");
+        harness.lock().question_cards = cards;
+        pending_question(&harness);
+        router.tick().unwrap();
+        let destination = router.state.topics[0].destination.clone().unwrap();
+        let menu = harness.lock().tracked[0].1.clone();
+        let mut reply = rich_update(1, destination);
+        reply.reply_to = Some(menu.clone());
+        reply.text = Some("typed without pressing sentinel".into());
+        harness.lock().rich_updates.push(reply);
+        router.tick().unwrap();
+        let answers = native_answers(&harness);
+        assert_eq!(answers.len(), 1, "cards: {cards}");
+        assert_eq!(
+            answers[0]["answers"][0]["custom_input"],
+            "typed without pressing sentinel"
+        );
+        assert!(
+            answers[0]["answers"][0]["selected_options"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            harness.lock().cleared_keyboards,
+            [(router.state.topics[0].destination.clone().unwrap(), menu)]
+        );
+        assert!(sent_prompts(&harness).is_empty());
+    }
+}

@@ -31,8 +31,10 @@ export interface Draft {
   selections: { options: boolean[]; custom?: string; note?: string }[];
   /** Every menu shown for it; all lose their buttons once it is answered or cancelled. */
   menus: string[];
-  /** The reply prompt a typed custom answer or note answers, and the menu that asked for it. */
-  awaiting?: { kind: "custom" | "note"; prompt: string; menu: string };
+  /** Other / custom or note pressed: a reply to that menu is it. */
+  awaiting?: { kind: "custom" | "note"; menu: string };
+  /** The owner's messages sent while it is open, waiting for it. */
+  held: J[];
 }
 
 function token(d: Draft, action: string, option?: number): string {
@@ -80,8 +82,8 @@ function menuOf(d: Draft): J {
   const extras = extrasText(s);
   text += extras;
   const actions: J[] = [];
-  if (item.custom !== false) actions.push({ text: "Other / custom", data: token(d, "custom") });
-  if (d.notes) actions.push({ text: "Add / edit note", data: token(d, "note") });
+  if (item.custom !== false) actions.push({ text: "Other / custom", data: token(d, "custom"), role: "reply" });
+  if (d.notes) actions.push({ text: "Add / edit note", data: token(d, "note"), role: "reply" });
   if (item.multi) actions.push({ text: "Done", data: token(d, "done") });
   if (d.page > 0) actions.push({ text: "Back", data: token(d, "back") });
   const options = item.options.map((o, i) => ({ number: i + 1, label: o.label, ...(o.detail ? { detail: o.detail } : {}), recommended: item.recommended === i, selected: s.options[i], data: token(d, "pick", i) }));
@@ -114,7 +116,7 @@ function showMenu(d: Draft, ts = Date.now(), live = true): J {
 
 /** An agent asks a question: its first page shows as a menu. */
 export function ask(topic: string, key: string, items: AskItem[], options: { then: string; notes?: boolean; ts?: number; live?: boolean }): J {
-  const d: Draft = { topic, key, items, notes: options.notes ?? false, then: options.then, gen: 0, page: 0, selections: items.map((item) => ({ options: item.options.map(() => false) })), menus: [] };
+  const d: Draft = { topic, key, items, notes: options.notes ?? false, then: options.then, gen: 0, page: 0, selections: items.map((item) => ({ options: item.options.map(() => false) })), menus: [], held: [] };
   drafts[topic] = d;
   return showMenu(d, options.ts, options.live);
 }
@@ -168,24 +170,28 @@ export function pressQuestion(ws: any, message: J, data: string) {
   if (item.multi && data === token(d, "done")) return advance();
   const typed = item.custom !== false && data === token(d, "custom") ? "custom" : d.notes && data === token(d, "note") ? "note" : undefined;
   if (!typed) return stale();
-  const prompt = add({
-    topic: d.topic,
-    from: "agent",
-    ts: Date.now(),
-    format: "plain",
-    reply_prompt: true,
-    text: typed === "custom" ? "Reply to this message with your custom answer (up to 16 KiB)." : "Reply to this message with a note (up to 16 KiB). The note accompanies your answer; it does not select an option.",
-  });
-  d.awaiting = { kind: typed, prompt: prompt.id, menu: message.id };
-  toast("Reply to the new question prompt.");
-  emit({ type: "message", message: prompt });
+  // The app's composer replies to the card: no prompt message.
+  d.awaiting = { kind: typed, menu: message.id };
+  toast("Type your answer below.");
+}
+
+/** What a reply to a question menu is: the pressed custom answer or note, or else the current page's custom answer. */
+export function replyKind(d: Draft, replyTo: string | undefined): "custom" | "note" | undefined {
+  if (!replyTo || !d.menus.includes(replyTo) || d.menus[d.menus.length - 1] !== replyTo) return undefined;
+  if (d.awaiting?.menu === replyTo) return d.awaiting.kind;
+  return d.page < d.items.length && d.items[d.page].custom !== false ? "custom" : undefined;
+}
+
+/** A message sent while the question is open: it waits, and goes once the question ends. */
+export function holdBehind(d: Draft, owner: J) {
+  d.held.push(owner);
+  later(() => emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "waiting" })) }), 300);
 }
 
 /** A typed custom answer or note: a custom answer to a single choice moves on, a note shows the page again. */
-export function typedAnswer(d: Draft, text: string) {
+export function typedAnswer(d: Draft, text: string, kind: "custom" | "note") {
   const s = d.selections[d.page];
   const item = d.items[d.page];
-  const kind = d.awaiting!.kind;
   d.awaiting = undefined;
   later(() => {
     if (drafts[d.topic] !== d) return;
@@ -233,6 +239,13 @@ function finishQuestion(d: Draft, cancelled: boolean, toast?: (text: string) => 
   const text = cancelled ? "Question cancelled." : "Question answered.\n" + answersText(d);
   emit({ type: "message", message: add({ topic: d.topic, from: "agent", ts: Date.now(), format: "plain", text, answered }) });
   setState(d.topic, "running");
+  // What waited for the question goes now, read with the turn.
+  for (const owner of d.held) {
+    later(() => {
+      emit({ type: "outcome", topic: d.topic, id: owner.id, outcome: "accepted" });
+      emit({ type: "edit", message: Object.assign(owner, derive({ ...owner, receipt: "read" })) });
+    }, 600);
+  }
   later(() => {
     emit({ type: "message", message: add({ topic: d.topic, from: "agent", ts: Date.now(), text: cancelled ? "Understood, I'll leave it as it is." : d.then }) });
     setState(d.topic, "idle");

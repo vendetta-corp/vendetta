@@ -283,6 +283,8 @@ extension MockSocket {
                 id: String(UInt64(base + 5 * 60_000) * 1000 + 5), ts: base + 5 * 60_000, page: 0)]
         }
         messages += Self.asked.messages
+        // Prompts waiting for a played turn's end (`MUX_MIDTURN` starts with one, for isim).
+        messages += Self.midTurn.keys.sorted().flatMap { Self.midTurn[$0] ?? [] }
         // A prompt the worker refused while Deploy waited on its approval, with why.
         messages.append(message(
             90, "t-approval", "owner", 5.5, "Push the release tag too",

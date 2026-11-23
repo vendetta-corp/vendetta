@@ -29,6 +29,7 @@ fn fixture_harnesses_json() -> Value {
             "transcripts",
             "native_interaction",
             "mod_bridge",
+            "delivers_now",
             "native_reports",
             "names_at_launch",
             "resumes_from_file",
@@ -61,6 +62,7 @@ fn fixture_harnesses_json() -> Value {
                 "resumes_from_file",
                 "resets_from_chat",
                 "queues_prompts",
+                "delivers_now",
                 "question_notes",
                 "changes_model_live",
                 "session_profiles"
@@ -270,6 +272,12 @@ pub struct Harness {
     pub shown: Option<HashSet<String>>,
     /// The transport offers Allow/Deny, as the app does.
     pub approval_buttons: bool,
+    /// The transport draws question cards, as the app does.
+    pub question_cards: bool,
+    /// Input sent during a question waits for it, as the app's does.
+    pub holds_behind_questions: bool,
+    /// Receipts shown on the owner's messages, by message.
+    pub input_deliveries: Vec<(String, Option<crate::app_wire::Receipt>)>,
     /// The permission dialog open in the agent, as its bridge reads it.
     pub approval: Option<Value>,
     /// The answer's receipt; else accepted for the open dialog.
@@ -733,6 +741,25 @@ impl Transport for FakeTransport {
     }
     fn approval_buttons(&self) -> bool {
         self.0.lock().approval_buttons
+    }
+    fn question_cards(&self) -> bool {
+        self.0.lock().question_cards
+    }
+    fn holds_input_behind_questions(&self) -> bool {
+        self.0.lock().holds_behind_questions
+    }
+    fn input_delivery(
+        &mut self,
+        _destination: &Destination,
+        message_id: &str,
+        delivery: Option<crate::app_wire::Receipt>,
+    ) -> Result<bool> {
+        let mut harness = self.0.lock();
+        if !harness.holds_behind_questions {
+            return Ok(false);
+        }
+        harness.input_deliveries.push((message_id.into(), delivery));
+        Ok(true)
     }
     fn edit(
         &mut self,

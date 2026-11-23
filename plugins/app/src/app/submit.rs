@@ -755,7 +755,20 @@ impl Hub {
         let target = state
             .message(&topic, message)
             .context("The message is no longer available")?;
-        ensure!(target.offers(data), "That choice is no longer offered");
+        // Send now, on the owner's message while it waits for the agent.
+        let send_now = data == crate::SEND_NOW;
+        ensure!(
+            if send_now {
+                target.from == Sender::Owner && target.receipt == Some(wire::Receipt::Waiting)
+            } else {
+                target.offers(data)
+            },
+            if send_now {
+                "That message is no longer waiting"
+            } else {
+                "That choice is no longer offered"
+            }
+        );
         let data = match target.secret.as_ref().and_then(|secret| {
             let save = secret.save.as_ref()?;
             secret

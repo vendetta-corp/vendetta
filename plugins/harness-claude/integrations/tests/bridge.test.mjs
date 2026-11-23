@@ -1309,6 +1309,35 @@ test('a prompt sent mid-turn joins the next root tool result as typed input does
 
 const held = (n, text) => ({ id: String(n).repeat(32), text });
 
+test('a prompt held when Vendetta interrupts a running tool runs right after the turn, not inside the refused result', async () => {
+  const { bridge, $ } = fixture();
+  let store = { value: [held(1, 'send this now')], version: 1 };
+  $.held = {
+    get: async () => store,
+    set: async (value, version) => version === store.version ? (store = { value, version: version + 1 }, { isSet: true }) : { isSet: false },
+  };
+  const submitted = [];
+  $.prompt.submit = async ({ text }) => { submitted.push(text); return { text }; };
+  $.clock = { after: () => ({ cancel: () => {} }) };
+  bridge.currentTurn = 'turn';
+  bridge.state = 'running';
+  bridge.tools.set('bash', { tool: 'Bash', interrupt: () => {} });
+  void bridge.dispatch($, { id: commandId, session_id: 'session', op: 'interrupt' }, bridge.socket);
+  const row = { message: { content: [{ type: 'tool_result', tool_use_id: 'bash', content: 'denied' }] } };
+  // The refused tool's result takes no held prompt: no request would answer it.
+  const result = await bridge.deliverHeld($, row, async e => e);
+  assert.equal(result.message.content.length, 1);
+  assert.deepEqual(store.value.map(({ text }) => text), ['send this now']);
+  // The turn ends; the held prompt runs as the next one.
+  bridge.turnEnded({ turnId: 'turn', reason: 'end_turn' });
+  await bridge.flushHeld($);
+  assert.deepEqual(submitted, ['send this now']);
+  // A later turn's tool results take held prompts again.
+  bridge.currentTurn = 'next';
+  store = { value: [held(2, 'later')], version: store.version };
+  assert.equal((await bridge.deliverHeld($, row, async e => e)).message.content.length, 2);
+});
+
 test('prompts held when the turn ends without a tool result run next, once, and are read', { timeout: 2000 }, async () => {
   const harness = await nativeHookHarness();
   try {

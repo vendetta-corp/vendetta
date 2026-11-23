@@ -567,6 +567,14 @@ impl Message {
                 if self.timer.is_some() {
                     return format!("⏱ {}", self.text);
                 }
+                // A question card, what it asks, never its menu's text.
+                if let Some(question) = &self.question {
+                    return if question.review {
+                        "Review answers".to_owned()
+                    } else {
+                        plain_line(lines(&question.prompt).next().unwrap_or("Question"))
+                    };
+                }
                 // Nor its tool calls: a turn that has only called tools previews nothing.
                 let shown = match &self.responses {
                     Some(_) => {

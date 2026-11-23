@@ -7,6 +7,8 @@ struct QuestionCardView: View {
     @Environment(AppModel.self) private var model
     let card: QuestionCard
     let message: Message
+    /// Makes the chat's composer reply to this card, as a row's Reply does.
+    var reply: (Message) -> Void = { _ in }
     @State private var pending: String?
     /// Multi-select ticks the router has acknowledged only with a toast; it
     /// keeps its buttons live instead of redrawing the card.
@@ -75,6 +77,13 @@ struct QuestionCardView: View {
     }
 
     private func tap(_ button: Choice) {
+        // Other / custom and the note: the router only toasts, and the
+        // owner's reply to this card from the composer is that answer.
+        if button.role == .reply {
+            model.press(button, on: message)
+            reply(message)
+            return
+        }
         pending = button.data
         model.press(button, on: message)
         // A press the router answers only with a toast must not lock the card.

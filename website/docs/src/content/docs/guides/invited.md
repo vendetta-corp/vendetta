@@ -59,7 +59,8 @@ If there is no microphone, voice isn't set up on their computer. Type your messa
 ## Answer when it asks
 
 When the agent needs a decision, the chat shows a card with choices. Tap one. To
-answer in your own words, choose **Other / custom** and reply.
+answer in your own words, choose **Other / custom** and type it, or reply to the
+card. A message you send while it asks waits until you answer.
 
 ::clip{slug=question-buttons-web}
 

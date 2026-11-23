@@ -31,6 +31,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
   of what Claude's status line shows, figures only.
   Mid-turn prompts are held in native session state (`$.state`), join the next root
   tool result exactly once, and fall back to Claude's own queue at turn end or reload;
+  a turn Vendetta interrupts keeps them out of its refused tools' results, so they run
+  as the next turn (the apps' Send now);
   until then a band above Claude's prompt shows them, marked sent from Vendetta.
   The Mod reports each accepted prompt read once it joins or enters Claude's input, and
   dropped when Claude refuses it (after Escape), by its command id; never sent again.

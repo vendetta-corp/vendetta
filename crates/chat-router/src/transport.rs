@@ -471,6 +471,10 @@ pub struct ReplyDocument {
     pub caption: Option<String>,
 }
 
+/// The press an app sends for Send now on the owner's waiting message:
+/// the agent's turn stops, and what waits for it goes next.
+pub const SEND_NOW: &str = "n:now";
+
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]
 pub struct ReplyText {
@@ -840,7 +844,15 @@ pub trait Transport: Send {
         false
     }
     /// Whether question menus also carry a structured card for native display.
+    /// Such a client's composer replies to the card when Other / custom or a
+    /// note is pressed, so no reply prompt is posted, and an open card is never
+    /// posted again: its pages turn in place.
     fn question_cards(&self) -> bool {
+        false
+    }
+    /// Whether a message sent while the agent waits on a question is held,
+    /// shown waiting, and sent once the question ends, rather than refused.
+    fn holds_input_behind_questions(&self) -> bool {
         false
     }
     /// Whether the worker holds agents' alerts until this transport shows

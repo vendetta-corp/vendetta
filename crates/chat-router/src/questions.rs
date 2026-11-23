@@ -495,22 +495,40 @@ impl Draft {
         }
     }
 
-    pub(crate) fn text(&mut self, reply_to: Option<&str>, text: &str) -> Result<Action> {
-        let reply = self
-            .reply
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No question text reply is pending"))?;
-        ensure!(
+    /// Text replied to this question. It answers the pending Other / custom
+    /// or note when it replies to that prompt or the menu pressed; otherwise,
+    /// when it replies to a live menu of this question (`menu`), it is the
+    /// current page's custom answer.
+    pub(crate) fn text(
+        &mut self,
+        reply_to: Option<&str>,
+        text: &str,
+        menu: bool,
+    ) -> Result<Action> {
+        let pending = self.reply.as_ref().filter(|reply| {
             reply.page == self.page
                 && reply.target.as_deref().is_some()
-                && (reply.target.as_deref() == reply_to || reply.menu.as_deref() == reply_to),
-            "Reply must target the current question prompt"
-        );
+                && (reply.target.as_deref() == reply_to || reply.menu.as_deref() == reply_to)
+        });
+        let kind = match pending {
+            Some(reply) => reply.kind,
+            None => {
+                ensure!(
+                    menu && reply_to.is_some()
+                        && self
+                            .question
+                            .questions
+                            .get(self.page)
+                            .is_some_and(|item| item.custom),
+                    "Reply must target the current question prompt"
+                );
+                TextKind::Custom
+            }
+        };
         ensure!(
             !text.is_empty() && text.len() <= MAX_TEXT_BYTES,
             "Question text must contain 1 to 16384 bytes"
         );
-        let kind = reply.kind;
         let selection = &mut self.selections[self.page];
         match kind {
             TextKind::Custom => {
@@ -626,31 +644,62 @@ mod tests {
     fn custom_requires_exact_current_reply_binding_and_preserves_whitespace() {
         let mut draft =
             Draft::new(question(false, 1), fixture_harnesses().get("opencode")).unwrap();
-        assert!(draft.text(None, "ordinary chat").is_err());
+        assert!(draft.text(None, "ordinary chat", false).is_err());
         assert!(matches!(
             press(&mut draft, "custom", None),
             Action::AwaitText(_)
         ));
-        assert!(draft.text(None, "unbound").is_err());
+        assert!(draft.text(None, "unbound", false).is_err());
         draft.set_reply_target("100".into(), "menu-1".into());
-        assert!(draft.text(Some("99"), "wrong prompt").is_err());
-        assert!(draft.text(None, "nearby text").is_err());
+        assert!(draft.text(Some("99"), "wrong prompt", false).is_err());
+        assert!(draft.text(None, "nearby text", false).is_err());
         assert!(
             draft
-                .text(Some("100"), &"x".repeat(MAX_TEXT_BYTES + 1))
+                .text(Some("100"), &"x".repeat(MAX_TEXT_BYTES + 1), false)
                 .is_err()
         );
-        assert!(draft.text(Some("100"), " \n\t ").is_err());
+        assert!(draft.text(Some("100"), " \n\t ", false).is_err());
         press(&mut draft, "custom", None);
-        assert!(draft.text(Some("100"), "previous prompt").is_err());
+        assert!(draft.text(Some("100"), "previous prompt", false).is_err());
         draft.set_reply_target("101".into(), "menu-2".into());
-        assert!(draft.text(Some("menu-1"), "previous menu").is_err());
-        let answers = submitted(draft.text(Some("101"), "  exact\nanswer  ").unwrap());
+        assert!(draft.text(Some("menu-1"), "previous menu", false).is_err());
+        let answers = submitted(draft.text(Some("101"), "  exact\nanswer  ", false).unwrap());
         assert_eq!(
             answers[0].custom_input.as_deref(),
             Some("  exact\nanswer  ")
         );
         assert!(answers[0].selected_options.is_empty());
+    }
+
+    #[test]
+    fn a_reply_to_the_live_menu_is_the_custom_answer_without_pressing_other() {
+        let mut draft = Draft::new(question(false, 1), fixture_harnesses().get("claude")).unwrap();
+        // Only a reply the router matched to this question's live menu.
+        assert!(draft.text(Some("menu"), "typed", false).is_err());
+        assert!(draft.text(None, "typed", true).is_err());
+        let answers = submitted(draft.text(Some("menu"), "typed answer", true).unwrap());
+        assert_eq!(answers[0].custom_input.as_deref(), Some("typed answer"));
+        assert!(answers[0].selected_options.is_empty());
+        // A pressed note still takes the reply to its menu as the note.
+        let mut noted = Draft::new(question(false, 1), fixture_harnesses().get("omp")).unwrap();
+        press(&mut noted, "note", None);
+        noted.set_reply_target("menu".into(), "menu".into());
+        assert!(matches!(
+            noted.text(Some("menu"), "why", true).unwrap(),
+            Action::Render
+        ));
+        let answers = submitted(noted.text(Some("menu"), "mine", true).unwrap());
+        assert_eq!(answers[0].custom_input.as_deref(), Some("mine"));
+        assert_eq!(answers[0].note.as_deref(), Some("why"));
+        // No custom answer on a question that takes none, nor on the review page.
+        let mut source = question(false, 1);
+        source.questions[0].custom = false;
+        let mut closed = Draft::new(source, fixture_harnesses().get("omp")).unwrap();
+        assert!(closed.text(Some("menu"), "typed", true).is_err());
+        let mut review = Draft::new(question(false, 2), fixture_harnesses().get("omp")).unwrap();
+        press(&mut review, "pick", Some(0));
+        press(&mut review, "pick", Some(0));
+        assert!(review.text(Some("menu"), "typed", true).is_err());
     }
 
     #[test]
@@ -660,15 +709,15 @@ mod tests {
         draft.set_reply_target("note".into(), "menu".into());
         assert!(
             draft
-                .text(Some("note"), &"x".repeat(MAX_TEXT_BYTES + 1))
+                .text(Some("note"), &"x".repeat(MAX_TEXT_BYTES + 1), false)
                 .is_err()
         );
         assert!(matches!(
-            draft.text(Some("note"), "  rationale\n").unwrap(),
+            draft.text(Some("note"), "  rationale\n", false).unwrap(),
             Action::Render
         ));
         assert!(draft.answers().is_err());
-        assert!(draft.text(Some("note"), "duplicate").is_err());
+        assert!(draft.text(Some("note"), "duplicate", false).is_err());
         let answers = submitted(press(&mut draft, "pick", Some(0)));
         assert_eq!(answers[0].note.as_deref(), Some("  rationale\n"));
         assert_eq!(answers[0].selected_options, ["Alpha"]);
@@ -696,7 +745,7 @@ mod tests {
         press(&mut draft, "custom", None);
         draft.set_reply_target("custom".into(), "menu".into());
         let text = "é".repeat(MAX_TEXT_BYTES / 2);
-        let answers = submitted(draft.text(Some("custom"), &text).unwrap());
+        let answers = submitted(draft.text(Some("custom"), &text, false).unwrap());
         assert_eq!(answers[0].custom_input.as_deref(), Some(text.as_str()));
         assert!(answers[0].selected_options.is_empty());
     }
@@ -708,12 +757,12 @@ mod tests {
         press(&mut draft, "custom", None);
         draft.set_reply_target("custom".into(), "menu".into());
         assert!(matches!(
-            draft.text(Some("custom"), "my alternative").unwrap(),
+            draft.text(Some("custom"), "my alternative", false).unwrap(),
             Action::Render
         ));
         press(&mut draft, "note", None);
         draft.set_reply_target("note".into(), "menu".into());
-        draft.text(Some("note"), "my reason").unwrap();
+        draft.text(Some("note"), "my reason", false).unwrap();
         press(&mut draft, "done", None);
         press(&mut draft, "done", None);
         let rendered = draft.render().unwrap().0;
@@ -754,7 +803,7 @@ mod tests {
         press(&mut draft, "note", None);
         draft.set_reply_target("note".into(), "menu".into());
         assert!(matches!(press(&mut draft, "cancel", None), Action::Cancel));
-        assert!(draft.text(Some("note"), "cancelled").is_err());
+        assert!(draft.text(Some("note"), "cancelled", false).is_err());
     }
 
     #[test]
@@ -762,7 +811,9 @@ mod tests {
         let mut draft = Draft::new(question(true, 2), fixture_harnesses().get("omp")).unwrap();
         press(&mut draft, "note", None);
         draft.set_reply_target("note".into(), "menu".into());
-        draft.text(Some("note"), "only with an answer").unwrap();
+        draft
+            .text(Some("note"), "only with an answer", false)
+            .unwrap();
         press(&mut draft, "done", None);
         press(&mut draft, "done", None);
         let answers = submitted(press(&mut draft, "submit", None));

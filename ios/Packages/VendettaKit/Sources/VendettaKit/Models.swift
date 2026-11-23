@@ -422,7 +422,8 @@ public struct Blob: Codable, Equatable, Sendable, Identifiable {
 public struct Choice: Codable, Equatable, Sendable, Hashable {
     public var text: String
     public var data: String
-    /// Confirms something irreversible, or backs out.
+    /// Confirms something irreversible, backs out, or (a question's Other /
+    /// custom or note) makes the composer reply to its card.
     public var role: WireButtonRole?
 
     public init(text: String, data: String, role: WireButtonRole? = nil) {
@@ -737,6 +738,14 @@ public struct Message: Codable, Equatable, Sendable, Identifiable {
             if marked > 0, text.isEmpty { return marked == 1 ? "1 mark" : "\(marked) marks" }
             if alert != nil { return "🔔 \(text)" }
             if timer != nil { return "⏱ \(text)" }
+            // A question card, what it asks, never its menu's text.
+            if let question {
+                if question.review { return "Review answers" }
+                let line = question.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Question"
+                return Self.linkLabels(line).replacingOccurrences(of: "**", with: "")
+                    .replacingOccurrences(of: "`", with: "")
+                    .trimmingCharacters(in: .whitespaces)
+            }
             // Nor its tool calls: a turn that has only called tools previews nothing.
             let shown = responses.map { all in
                 let said = spoken(all)

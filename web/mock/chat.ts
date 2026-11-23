@@ -5,7 +5,7 @@ import { type J, newId } from "./base";
 import { pressSecret } from "./secrets";
 import { change, emit, later, out, refuse, reply, setState, setTools } from "./engine";
 import { add, blob, blobs, delays, derive, drafts, failures, groups, imageType, keyOf, machineRefusal, machines, marks, messages, pageNameOf, pageTitleOf, plan, providers, queues, sentPhotos, sha, sharing, tasks, tone, topics, voices } from "./world";
-import { pressQuestion, typedAnswer } from "./questions";
+import { holdBehind, pressQuestion, replyKind, typedAnswer } from "./questions";
 import { historyEntries, keep, mute } from "./agents";
 import { keptUpload, uploadRefusal } from "./uploads";
 import { takePageMarks } from "./diff";
@@ -15,9 +15,29 @@ import { progressItemOf } from "./progress";
 export const turns: Record<string, number> = {};
 
 /** Runs a turn: running, a growing progress message with separate responses, then a final reply. */
+/** Prompts sent mid-turn to a harness that holds them for the turn's end: waiting until it ends, or Send now. */
+export const midTurn: Record<string, J[]> = {};
+export function resetTurns() {
+  for (const k of Object.keys(midTurn)) delete midTurn[k];
+  turning.clear();
+}
+/** Chats whose agent runs a turn this mock plays, which can end. */
+const turning = new Set<string>();
+
+/** What waited for the turn goes now, read, as the next turn. */
+function runWaiting(topic: string): boolean {
+  const waiting = midTurn[topic] ?? [];
+  delete midTurn[topic];
+  if (!waiting.length) return false;
+  for (const owner of waiting) receipt(owner, "read");
+  turn(topic, waiting.map((owner) => owner.text).join("\n\n"));
+  return true;
+}
+
 function turn(topic: string, prompt: string) {
   const run = (turns[topic] = (turns[topic] ?? 0) + 1);
   const current = (fn: () => void) => () => turns[topic] === run && fn();
+  turning.add(topic);
   setState(topic, "running");
   const progress = add({ topic, from: "agent", ts: Date.now(), text: "", format: "progress", plan: plan([["Look at it", "active"], ["Answer", "pending"]]) });
   const steps = [
@@ -40,8 +60,9 @@ function turn(topic: string, prompt: string) {
     current(() => {
       change({ ...last, plan: plan([["Look at it", "done"], ["Answer", "done"]]), edited: Date.now() });
       emit({ type: "message", message: add({ topic, from: "agent", ts: Date.now(), text: `Here is my answer to **${prompt.split("\n")[0].slice(0, 60) || "your note"}**.\n\nIt is short, with a list:\n\n- first point\n- second point` }) });
+      turning.delete(topic);
       setState(topic, "idle");
-      drainQueue(topic);
+      if (!runWaiting(topic)) drainQueue(topic);
     }),
     700 + steps.length * 900 + 600,
   );
@@ -207,9 +228,18 @@ export function handleSend(ws: any, frame: J) {
   if (failures.prompt && kind === "text" && !frame.text?.startsWith("/")) return refuse(topic, owner, failures.prompt.message, 400);
   if (typeof frame.text === "string" && frame.text.startsWith("/")) return command(ws, topic, frame.text.trim());
   const draft = topic ? drafts[topic] : undefined;
-  if (draft?.awaiting && kind === "text" && frame.text?.trim() && (frame.reply_to === draft.awaiting.prompt || frame.reply_to === draft.awaiting.menu)) {
+  const answers = draft && kind === "text" && frame.text?.trim() ? replyKind(draft, frame.reply_to) : undefined;
+  if (draft && answers) {
     later(() => emit({ type: "outcome", topic, id: owner.id, outcome: "accepted" }), 400);
-    return typedAnswer(draft, frame.text);
+    return typedAnswer(draft, frame.text, answers);
+  }
+  // Sent while a question is open: it waits for the question, never refused.
+  if (draft && kind !== "voice" && !frame.reply_to) return holdBehind(draft, owner);
+  // Mid-turn, Claude and omp hold a prompt for the turn's end: waiting until then, or until Send now.
+  if (topic && kind === "text" && turning.has(topic) && topics[topic].state === "running" && ["claude", "omp"].includes(providers[topic] ?? "claude")) {
+    (midTurn[topic] ??= []).push(owner);
+    later(() => receipt(owner, "waiting"), 400);
+    return;
   }
   // A prompt to an agent whose provider reports reading it: accepted waiting, then read; a voice note once transcribed.
   if (topic && (kind === "text" || kind === "voice") && ["claude", "codex", "omp"].includes(providers[topic] ?? "claude")) {
@@ -239,6 +269,20 @@ export function handleSend(ws: any, frame: J) {
 
 export function handlePress(ws: any, frame: J) {
   const message = messages.find((m) => m.id === frame.message);
+  // Send now: the turn stops, and what waited for it goes next.
+  if (frame.data === "n:now") {
+    const topic = message?.topic;
+    if (!message || message.from !== "owner" || message.receipt !== "waiting" || !midTurn[topic]?.includes(message)) {
+      return out(ws, JSON.stringify({ type: "toast", text: "That message is no longer waiting." }));
+    }
+    out(ws, JSON.stringify({ type: "toast", text: "Stopping the turn: your message goes next." }));
+    turns[topic] = (turns[topic] ?? 0) + 1;
+    turning.delete(topic);
+    setTools(topic, []);
+    setState(topic, "idle");
+    later(() => runWaiting(topic), 300);
+    return;
+  }
   if (!message?.buttons?.flat().some((b: J) => b.data === frame.data)) {
     return out(ws, JSON.stringify({ type: "toast", text: "That choice is no longer available" }));
   }

@@ -104,13 +104,16 @@ impl TopicState {
     }
 }
 
-/// A button that confirms something irreversible, or backs out.
+/// A button that confirms something irreversible, or backs out; or a
+/// question's Other / custom or note, which also makes the composer reply to
+/// its card: the reply is that answer.
 #[typeshare]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ButtonRole {
     Destructive,
     Cancel,
+    Reply,
 }
 
 #[typeshare]
@@ -2706,6 +2709,8 @@ pub fn button_role(text: &str, data: &str) -> Option<ButtonRole> {
     let lower = text.to_lowercase();
     if data.starts_with("x:") && data.ends_with(":yes") {
         Some(ButtonRole::Destructive)
+    } else if data.starts_with("q:") && (data.contains(":custom-") || data.contains(":note-")) {
+        Some(ButtonRole::Reply)
     } else if lower == "cancel"
         || lower == "no"
         || data.ends_with(":no")
@@ -3119,6 +3124,15 @@ mod tests {
         );
         assert_eq!(button_role("1", "q:1:0:pick-0:0"), None);
         assert_eq!(button_role("Deny", "k:1:deny"), Some(ButtonRole::Cancel));
+        assert_eq!(
+            button_role("Other / custom", "q:0123:0:custom-0"),
+            Some(ButtonRole::Reply)
+        );
+        assert_eq!(
+            button_role("Add / edit note", "q:0123:1:note-2"),
+            Some(ButtonRole::Reply)
+        );
+        assert_eq!(button_role("Done", "q:0123:0:done-0"), None);
         assert_eq!(button_role("Once", "k:1:once"), None);
     }
 }

@@ -152,8 +152,11 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   Finished calls are not kept.
 
 - **Questions** from omp, Claude, and OpenCode appear as buttons, with multi-select,
-  custom answers, and cancel. For a custom answer, use **Reply** on the bot's
-  prompt. A receipt confirms what was accepted. Answering locally removes the
+  custom answers, and cancel. For a custom answer, reply to the question, or
+  choose **Other / custom**: the app puts your message box in reply to the card,
+  Telegram opens a reply, and Discord posts a prompt to reply to. In the app, a
+  message sent while a question is open waits, shown Waiting, and goes once the
+  question is answered or cancelled. A receipt confirms what was accepted. Answering locally removes the
   buttons. Permission dialogs are never offered remotely.
 - **Claude's own prompts** in its terminal, such as its offer to switch models after a
   flagged message, its usage-credit consent, or an MCP server's request, arrive once as

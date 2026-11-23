@@ -137,6 +137,9 @@ bubble says what the agent did with it:
 
 - **Waiting**, with a clock: the agent has not taken it yet, as while Claude holds it
   for its running turn or Codex and omp have not written it to their transcripts.
+  While a Claude or omp agent works, **Send now** beside it stops the turn, and what
+  waits goes at once as its next turn. A message sent while a question is open waits
+  for the question instead, and goes once you answer or cancel it.
 - **Read**: it is in the agent's input: it started a turn or joined the running one.
 - **Not delivered**, in red: the agent will never read it, as when Escape in Claude's
   terminal dropped it, or the agent exited or its conversation was replaced first.

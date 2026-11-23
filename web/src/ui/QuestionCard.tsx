@@ -8,7 +8,8 @@ import { type AskedPage as AskedPageData, type QuestionCard as Card, askedPages,
 import { store } from "../model/store";
 import { Button, cx } from "./common";
 
-export function QuestionCard({ card, message }: { card: Card; message: Message }) {
+/** `onReply` puts the composer in reply to the card: Other / custom and the note are typed there. */
+export function QuestionCard({ card, message, onReply }: { card: Card; message: Message; onReply?: (m: Message) => void }) {
   const [pending, setPending] = useState<string | null>(null);
   // Multi-select ticks the router acknowledges only with a toast; keep the card live.
   const [toggled, setToggled] = useState<Set<string>>(new Set());
@@ -17,6 +18,12 @@ export function QuestionCard({ card, message }: { card: Card; message: Message }
     setToggled(new Set());
   }, [message.text, message.buttons]);
   const tap = (button: Choice) => {
+    // The router only notes which answer the reply will be; the card stays live.
+    if (button.role === "reply") {
+      store.press(button, message);
+      onReply?.(message);
+      return;
+    }
     setPending(button.data);
     store.press(button, message);
     // A press the router answers only with a toast must not lock the card.

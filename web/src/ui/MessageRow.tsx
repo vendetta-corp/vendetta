@@ -49,9 +49,12 @@ function ReceiptMark({ message }: { message: Message }) {
   switch (message.receipt) {
     case "waiting":
       return (
-        <span className="receipt" title="Vendetta has it; the agent has not read it yet">
-          <Clock size={12} aria-hidden /> Waiting
-        </span>
+        <>
+          <span className="receipt" title="Vendetta has it; the agent has not read it yet">
+            <Clock size={12} aria-hidden /> Waiting
+          </span>
+          <SendNow message={message} />
+        </>
       );
     case "read":
       return (
@@ -81,6 +84,39 @@ function ReceiptMark({ message }: { message: Message }) {
     default:
       return null;
   }
+}
+
+/** The press that stops the running turn so the waiting prompt goes next. */
+export const SEND_NOW = "n:now";
+
+/**
+ * Send now, beside a waiting prompt while its agent runs a turn: the turn
+ * stops and what waits goes next. Only for a harness whose interrupt sends
+ * them (`delivers_now`); the others take it at their next step.
+ */
+function SendNow({ message }: { message: Message }) {
+  const shown = useApp((s) => {
+    const topic = message.topic;
+    if (!topic || s.state.topics[topic]?.state !== "running" || s.link.kind !== "online") return false;
+    const provider = s.history?.find((e) => e.topic === topic)?.provider;
+    return !!provider && !!s.harnesses.find((h) => h.id === provider)?.capabilities.includes("delivers_now");
+  });
+  const [pressed, setPressed] = useState(false);
+  if (!shown) return null;
+  return (
+    <button
+      type="button"
+      className="receipt__resend"
+      disabled={pressed}
+      title="Stop the agent's turn so this message goes now"
+      onClick={() => {
+        setPressed(true);
+        if (!store.press({ text: "Send now", data: SEND_NOW }, message)) setPressed(false);
+      }}
+    >
+      Send now
+    </button>
+  );
 }
 
 /** Whether the chat takes a prompt now, as Resend needs: it takes input, on a live link. */
@@ -645,7 +681,7 @@ export const MessageRow = memo(function MessageRow({
           </span>
         )}
         {bubble}
-        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} /> : <ChoiceButtons message={message} />)}
+        {message.buttons.length > 0 && !approval && !message.secret && (card ? <QuestionCard card={card} message={message} onReply={onReply} /> : <ChoiceButtons message={message} />)}
         {message.replyPrompt && onReply && (
           <button type="button" className="btn btn--secondary btn--sm reply-prompt" onClick={() => onReply(message)}>
             <CornerUpLeft size={14} aria-hidden /> Reply

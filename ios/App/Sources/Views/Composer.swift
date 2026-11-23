@@ -318,7 +318,7 @@ struct Composer: View {
     }
 
     private var placeholder: String {
-        if replyTo?.replyPrompt == true { return "Your answer" }
+        if replyTo?.replyPrompt == true || replyTo?.question != nil { return "Your answer" }
         if queues { return "Queue a message" }
         return topic == nil ? "Message Vendetta" : "Message"
     }
