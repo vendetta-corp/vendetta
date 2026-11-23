@@ -103,6 +103,16 @@ fn project(entry: &StatusEntry) -> &str {
     }
 }
 
+// "Managed by <manager>", linked to the manager's channel when known.
+fn managed_by(entry: &StatusEntry, limit: usize) -> Option<String> {
+    let manager = entry.managed_by.as_ref()?;
+    let title = text(&manager.title, limit);
+    Some(match &manager.url {
+        Some(url) => format!("Managed by [{title}]({url})"),
+        None => format!("Managed by {title}"),
+    })
+}
+
 fn observed(ms: i64) -> String {
     if ms > 0 {
         format!("<t:{}:R>", ms / 60_000 * 60)
@@ -144,9 +154,10 @@ pub(crate) fn card(entry: &StatusEntry) -> Rendered {
         children.push(components::text(text(detail, 500)));
     }
     children.push(components::text(format!(
-        "{} · {}\nLast activity {}",
+        "{} · {}{}\nLast activity {}",
         text(&entry.provider, 80),
         text(project(entry), 160),
+        managed_by(entry, 180).map_or(String::new(), |mark| format!("\n{mark}")),
         observed(entry.updated_ms)
     )));
     let mut buttons = Vec::new();
@@ -253,6 +264,9 @@ fn agent_section(entry: &StatusEntry) -> Value {
         text(project(entry), 64),
         text(&entry.provider, 24)
     );
+    if let Some(mark) = managed_by(entry, 64) {
+        body.push_str(&format!("\n{mark}"));
+    }
     if let Some(detail) = entry
         .detail
         .as_deref()

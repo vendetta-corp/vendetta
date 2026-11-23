@@ -294,6 +294,7 @@ impl Router {
             self.last_status_observed_ms = now - now.rem_euclid(60_000);
         }
         let mut entries = Vec::new();
+        let mut managers = Vec::new();
         let mut changed = false;
         for index in 0..self.state.topics.len() {
             let topic = &self.state.topics[index];
@@ -461,13 +462,62 @@ impl Router {
                         .filter(|control| control.process_key == topic.process_key)
                         .map(|control| control.token.clone()),
                     can_stop: controls.is_some_and(|agent| agent.state == AgentState::Running),
+                    managed_by: None,
                 },
             ));
+            managers.push(
+                observed
+                    .map(|agent| agent.managers.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        for ((index, entry), keys) in entries.iter_mut().zip(&managers) {
+            entry.managed_by = self.managed_by(*index, keys, agents);
         }
         if changed {
             self.save()?;
         }
         Ok(entries)
+    }
+
+    /// The mark of a member none of whose managers (by their topics, any state)
+    /// share its project: its oldest manager in another project.
+    fn managed_by(
+        &self,
+        index: usize,
+        keys: &[String],
+        agents: Option<&[Agent]>,
+    ) -> Option<crate::ManagedBy> {
+        let project = &self.state.topics[index].project;
+        let mut found = None;
+        for key in keys {
+            let Some(topic) = self.state.topics.iter().find(|topic| {
+                !topic.deleted && topic.destination.is_some() && &topic.conversation_key == key
+            }) else {
+                continue;
+            };
+            if &topic.project == project {
+                return None;
+            }
+            found.get_or_insert(topic);
+        }
+        let topic = found?;
+        let live = agents.and_then(|agents| {
+            agents
+                .iter()
+                .find(|agent| agent.conversation_key == topic.conversation_key)
+        });
+        let title = live
+            .map(|agent| agent.title.as_str())
+            .filter(|title| !title.is_empty())
+            .or_else(|| (!topic.title.is_empty()).then_some(topic.title.as_str()))
+            .unwrap_or(topic.name.as_str());
+        Some(crate::ManagedBy {
+            title: title.chars().take(2048).collect(),
+            url: self
+                .transport
+                .status_link(topic.destination.as_ref().unwrap(), None),
+        })
     }
 
     pub(super) fn dashboard_health(&self, available: bool) -> crate::DashboardHealth {
