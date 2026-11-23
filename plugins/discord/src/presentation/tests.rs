@@ -18,6 +18,7 @@ fn entry(project: &str, title: &str, kind: StatusKind, id: usize) -> StatusEntry
         latest_url: None,
         control_token: Some("0123456789abcdef0123456789abcdef".into()),
         can_stop: true,
+        managed_by: None,
     }
 }
 
@@ -328,6 +329,10 @@ fn malicious_metadata_stays_literal_and_extreme_metadata_fits_native_budgets() {
     agent.provider = agent.title.clone();
     agent.detail = Some(agent.title.clone());
     agent.latest_url = Some("https://discord.com/channels/18446744073709551615/18446744073709551615/18446744073709551615".into());
+    agent.managed_by = Some(crate::ManagedBy {
+        title: agent.title.clone(),
+        url: Some("https://discord.com/channels/18446744073709551615/18446744073709551615".into()),
+    });
     let entries = vec![agent.clone(); 7];
     assert_budget(&card(&agent), components::AGENT_MARKER);
     assert_budget(
