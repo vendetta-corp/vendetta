@@ -1189,13 +1189,18 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
 
     /// `MUX_LIVE_ALERT` (or a test): a live alert a moment after connecting,
     /// for the banner over other screens: `agent`, the coach's in its chat;
-    /// `process`, a watcher's in the root chat, credited to its unit.
+    /// `process`, a watcher's in the root chat, credited to its unit; `toast`,
+    /// a toast instead.
     nonisolated(unsafe) static var liveAlert = ProcessInfo.processInfo.environment["MUX_LIVE_ALERT"]
 
     private func alertLater() {
         guard let kind = Self.liveAlert else { return }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64((Double(ProcessInfo.processInfo.environment["MUX_LIVE_ALERT_SECONDS"] ?? "") ?? 2) * 1e9))
+            if kind == "toast" {
+                self.push(["type": "toast", "text": "Copied the reply"])
+                return
+            }
             var message: [String: JSON] = [
                 "id": .string(self.next()), "from": "agent", "ts": self.now(), "kind": "text", "format": "plain", "alert": "bell",
             ]
