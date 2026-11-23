@@ -1294,6 +1294,13 @@ pub struct KitTreeTopic {
 pub struct KitTreeRow {
     pub topic: u32,
     pub depth: u32,
+    /// On a top-level row of a member none of whose managers share its
+    /// project: its oldest manager's topic index, which "Managed by" opens.
+    #[uniffi(default = None)]
+    pub managed_by: Option<u32>,
+    /// On a nested row in another project than its manager's: the row shows its project.
+    #[uniffi(default = false)]
+    pub elsewhere: bool,
 }
 
 #[derive(uniffi::Record)]
@@ -1338,6 +1345,8 @@ fn kit_rows(rows: &[crate::tree::Row]) -> Vec<KitTreeRow> {
         .map(|r| KitTreeRow {
             topic: r.topic as u32,
             depth: r.depth,
+            managed_by: r.managed_by.map(|m| m as u32),
+            elsewhere: r.elsewhere,
         })
         .collect()
 }
@@ -1347,6 +1356,8 @@ fn tree_rows(rows: &[KitTreeRow]) -> Vec<crate::tree::Row> {
         .map(|r| crate::tree::Row {
             topic: r.topic as usize,
             depth: r.depth,
+            managed_by: r.managed_by.map(|m| m as usize),
+            elsewhere: r.elsewhere,
         })
         .collect()
 }

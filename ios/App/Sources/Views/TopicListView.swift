@@ -283,7 +283,7 @@ struct TopicListView: View {
                             // A manager's team beneath it, a sub-manager's beneath that.
                             ForEach(row.lines(folded: folds, searching: filtered)) { line in
                                 let team = filtered ? nil : TeamFold(row: line.row, folded: folds.contains(line.row.id)) { fold(line.row.id) }
-                                chatRow(line.topic, depth: line.depth, ancestors: line.ancestors, team: team)
+                                chatRow(line.topic, depth: line.depth, ancestors: line.ancestors, team: team, row: line.row)
                             }
                         }
                         if section.rows.count > limit {
@@ -577,14 +577,17 @@ struct TopicListView: View {
         }
     }
 
-    private func chatRow(_ topic: Topic, depth: Int = 0, ancestors: [String] = [], team: TeamFold? = nil) -> some View {
+    private func chatRow(_ topic: Topic, depth: Int = 0, ancestors: [String] = [], team: TeamFold? = nil, row: TreeRow? = nil) -> some View {
         let choice = selecting
             ? ChatListRow.Choice(selected: selected.contains(topic.id)) {
                 Haptics.select()
                 if let index = selected.firstIndex(of: topic.id) { selected.remove(at: index) } else { selected.append(topic.id) }
             }
             : nil
-        return ChatListRow(topic: topic, title: topic.title, depth: depth, ancestors: ancestors, team: team, choice: choice) { stopping = $0 }
+        return ChatListRow(
+            topic: topic, title: topic.title, depth: depth, ancestors: ancestors, team: team, choice: choice,
+            managedBy: row?.managedBy, elsewhere: row?.elsewhere == true
+        ) { stopping = $0 }
     }
 
     /// The chosen chats still listed, in the order chosen.
@@ -949,11 +952,16 @@ struct ChatListRow: View {
     /// A manager's team, which the row folds and unfolds.
     var team: TeamFold? = nil
     var choice: Choice? = nil
+    /// At the top of its own project: the manager elsewhere its "Managed by" opens.
+    var managedBy: String? = nil
+    /// Beneath a manager in another project: the row shows its own.
+    var elsewhere = false
     var stop: (Topic) -> Void
 
     var body: some View {
         let row = TopicRow(
-            topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), depth: depth, under: ancestors.last, team: team)
+            topic: topic, title: title, pinned: model.pins.pinned(chat: topic.id), depth: depth, under: ancestors.last, team: team,
+            managedBy: managedBy, elsewhere: elsewhere)
             .modifier(TeamFoldActions(team: team))
         if choice == nil {
             content(row).modifier(ChatActions(topic: topic, title: title, stop: stop, under: ancestors.last))
@@ -1875,6 +1883,11 @@ struct TopicRow: View {
     var under: String? = nil
     /// A manager's team, whose control beside the row stands for the manager's mark.
     var team: TeamFold? = nil
+    /// At the top of its own project, a member none of whose managers run
+    /// there: its oldest manager's chat, named in place of the member tag.
+    var managedBy: String? = nil
+    /// Beneath a manager in another project: its own project leads the second line.
+    var elsewhere = false
     /// The rows pad themselves (`Quiet.Metrics.rowPad`); the list adds the gutter.
     static let insets = EdgeInsets(top: 0, leading: Quiet.Metrics.gutter, bottom: 0, trailing: Quiet.Metrics.gutter)
 
@@ -1912,7 +1925,10 @@ struct TopicRow: View {
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
-                HStack(spacing: 6) { TeamTagMark(topic: topic, under: under) }
+                HStack(spacing: 6) {
+                    if elsewhere { ElsewhereMark(topic: topic) }
+                    teamTags(followed: false)
+                }
                 if !topic.starting { DeletesIn(deletesMs: topic.deletesMs) }
                 StaleFor(staleMs: topic.staleMs)
                 if topic.starting {
@@ -1968,8 +1984,9 @@ struct TopicRow: View {
                     UnreadCount(count: unread, muted: topic.muted)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    // The name keeps the first line; its team tag leads the second.
-                    TeamTagMark(topic: topic, under: under, followed: true)
+                    // The name keeps the first line; its project when away from it, then its team tag, lead the second.
+                    if elsewhere { ElsewhereMark(topic: topic, followed: true) }
+                    teamTags(followed: true)
                         .font(Quiet.Fonts.rowSecondary)
                     if topic.starting {
                         // A new agent's start, as its chat shows it.
@@ -2012,6 +2029,18 @@ struct TopicRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityValue("\(state.label)\(unread > 0 ? ", \(unread) unread" : "")")
+    }
+
+    /// Its team tags; at the top of its own project, "Managed by" its manager
+    /// elsewhere in place of the member tag.
+    @ViewBuilder
+    private func teamTags(followed: Bool) -> some View {
+        if let managedBy, !model.simple {
+            TeamTagMark(topic: topic, part: .manager, followed: true)
+            ManagedByMark(manager: managedBy, followed: followed)
+        } else {
+            TeamTagMark(topic: topic, under: under, followed: followed)
+        }
     }
 
     /// The chat's picture, the Master's crown, a manager's team glyph on its
@@ -2224,6 +2253,61 @@ struct TeamTagMark: View {
         case (.all, _), (.manager, .manager), (.member, .member): true
         default: false
         }
+    }
+}
+
+/// On a member's row at the top of its own project: "Managed by" its
+/// manager in another project, in the manager's colour; a tap opens the
+/// manager's chat.
+struct ManagedByMark: View {
+    @Environment(AppModel.self) private var model
+    /// The manager's chat.
+    var manager: String
+    /// At the start of a second line, before what follows it there.
+    var followed = false
+
+    var body: some View {
+        let topic = model.listing.topics[manager]
+        let name = topic.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        if !name.isEmpty {
+            HStack(spacing: 3) {
+                Image(systemName: "person.2.fill").imageScale(.small)
+                    .foregroundStyle(model.managerColor(id: manager).map(Quiet.project) ?? Quiet.faint)
+                Text("Managed by \(TeamTag.shortened(name, limit: 18))").foregroundStyle(Quiet.muted)
+            }
+            .font(Quiet.Fonts.meta.weight(.medium))
+            .lineLimit(1)
+            .fixedSize()
+            .layoutPriority(1)
+            .accessibilityLabel("Managed by \(name)")
+            .accessibilityIdentifier("managed-by")
+            .modifier(OpensManagers(managers: topic.map { [$0] } ?? []))
+            if followed { Text("·").foregroundStyle(Quiet.faint) }
+        }
+    }
+}
+
+/// On a member's row beneath a manager in another project: the member's own
+/// project, with its colour's bar.
+struct ElsewhereMark: View {
+    @Environment(AppModel.self) private var model
+    var topic: Topic
+    /// At the start of a second line, before what follows it there.
+    var followed = false
+
+    var body: some View {
+        let project = model.listing.projectName(topic)
+        HStack(spacing: 4) {
+            ProjectBar(color: model.projectColor(project, group: topic.group), height: 10)
+            Text(TeamTag.shortened(project, limit: 18)).foregroundStyle(Quiet.muted)
+        }
+        .font(Quiet.Fonts.meta.weight(.medium))
+        .lineLimit(1)
+        .fixedSize()
+        .layoutPriority(1)
+        .accessibilityLabel("In \(project)")
+        .accessibilityIdentifier("elsewhere-project")
+        if followed { Text("·").foregroundStyle(Quiet.faint) }
     }
 }
 

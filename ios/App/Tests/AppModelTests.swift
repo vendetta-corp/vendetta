@@ -1492,7 +1492,12 @@ final class AppModelTests: XCTestCase {
         let lead = try XCTUnwrap(model.state.tree().sections.flatMap(\.rows).first { $0.id == "t-lead" })
         XCTAssertTrue(lead.topic.manager)
         XCTAssertEqual(Set(lead.members.map(\.id)), ["t-running", "t-approval", "t-checklist"])
-        XCTAssertFalse(model.state.tree().sections.flatMap(\.rows).contains { $0.id == "t-approval" })
+        XCTAssertEqual(lead.team.first { $0.id == "t-approval" }?.elsewhere, true, "beneath its manager Deploy shows shop")
+        XCTAssertEqual(lead.team.first { $0.id == "t-running" }?.elsewhere, false)
+        // Its only manager runs in vendetta: Deploy heads shop too, managed by Release lead.
+        let shop = try XCTUnwrap(model.state.tree().sections.first { $0.title == "shop" })
+        XCTAssertEqual(shop.rows.first { $0.id == "t-approval" }?.managedBy, "t-lead")
+        XCTAssertNil(shop.rows.first { $0.id == "t-store" }?.managedBy)
         // Adding Refactor to the team: its chat follows.
         let added = await model.assign(["t-question"], to: "t-lead")
         XCTAssertTrue(added)
