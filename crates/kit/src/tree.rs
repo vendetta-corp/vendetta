@@ -1,5 +1,6 @@
 //! The chat list as both apps show it, as the iOS kit built it: chats by
-//! project, each team beneath its managers wherever its members run, a
+//! project, each team beneath its managers wherever its members run, a member
+//! none of whose managers share its project also at the top of its own, a
 //! project's page with its teams together, pinned projects and chats first,
 //! a project's search, and Simple mode's flat lists.
 use crate::models::AgentState;
@@ -28,10 +29,17 @@ pub struct TreeTopic<'a> {
 /// above it it is listed beneath. A chat with several shown managers has a
 /// row beneath each; the row's manager is the nearest row above it one
 /// level up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub topic: usize,
     pub depth: u32,
+    /// On a top-level row of a member none of whose managers share its
+    /// project: its oldest manager, by topic index, in any state. The row
+    /// reads "Managed by" it, which opens the manager's chat.
+    pub managed_by: Option<usize>,
+    /// On a nested row whose chat's project differs from its manager's: the
+    /// row shows the member's project.
+    pub elsewhere: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +176,26 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
                 _ => Some(i),
             });
     let by_id: HashMap<&str, usize> = topics.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
+    // A member none of whose managers, shown or not, share its project: its
+    // oldest manager. The Master manages no team: a link to it counts for nothing.
+    let away = |index: usize| -> Option<usize> {
+        let topic = &topics[index];
+        let mut present = topic
+            .managers
+            .iter()
+            .filter_map(|m| by_id.get(m).copied())
+            .filter(|&m| m != index && !topics[m].master)
+            .peekable();
+        present.peek()?;
+        let mut first = None;
+        for manager in present {
+            if topics[manager].group == topic.group {
+                return None;
+            }
+            first = first.or(Some(manager));
+        }
+        first
+    };
     let mut shown: HashSet<usize> = visible
         .iter()
         .copied()
@@ -221,33 +249,44 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
         }
     }
     // Beneath the deepest level, the rest of a team shows at that level.
+    // A row at the deepest level is marked against its listed manager's
+    // project; past it, against the head of the team it shows beneath.
     fn beneath(
+        topics: &[TreeTopic],
         members: &HashMap<usize, Vec<usize>>,
         order: &dyn Fn(&usize, &usize) -> std::cmp::Ordering,
         topic: usize,
         depth: u32,
         rows: &mut Vec<Row>,
     ) {
+        let row = |member: usize| Row {
+            topic: member,
+            depth,
+            managed_by: None,
+            elsewhere: topics[member].group != topics[topic].group,
+        };
         if depth >= DEEPEST {
             let mut all = Vec::new();
             everyone(members, topic, &mut all);
             all.sort_by(order);
-            rows.extend(all.into_iter().map(|t| Row { topic: t, depth }));
+            rows.extend(all.into_iter().map(row));
             return;
         }
         let mut team = members.get(&topic).cloned().unwrap_or_default();
         team.sort_by(order);
         for member in team {
-            rows.push(Row {
-                topic: member,
-                depth,
-            });
-            beneath(members, order, member, depth + 1, rows);
+            rows.push(row(member));
+            beneath(topics, members, order, member, depth + 1, rows);
         }
     }
     let mut by_group: Vec<(&str, Vec<usize>)> = Vec::new();
     for &index in &shown {
-        if manager_of.contains_key(&index) {
+        // Also at the top of its own project, where that project shows.
+        let own = away(index).is_some()
+            && query
+                .project
+                .is_none_or(|p| group_title(topics[index].group).unwrap_or("Other") == p);
+        if manager_of.contains_key(&index) && !own {
             continue;
         }
         let group = topics[index].group.unwrap_or("");
@@ -265,8 +304,10 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
                 rows.push(Row {
                     topic: head,
                     depth: 0,
+                    managed_by: away(head),
+                    elsewhere: false,
                 });
-                beneath(&members, &order, head, 1, &mut rows);
+                beneath(topics, &members, &order, head, 1, &mut rows);
             }
             let latest = rows
                 .iter()

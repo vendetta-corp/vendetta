@@ -54,7 +54,9 @@ final class ListingTests: XCTestCase {
                 topic.tools = []
                 return topic
             }
-            func stripped(_ row: TreeRow) -> TreeRow { TreeRow(topic: strip(row.topic), team: row.team.map(stripped)) }
+            func stripped(_ row: TreeRow) -> TreeRow {
+                TreeRow(topic: strip(row.topic), team: row.team.map(stripped), managedBy: row.managedBy, elsewhere: row.elsewhere)
+            }
             return Tree(
                 master: tree.master.map(strip),
                 sections: tree.sections.map { section in
@@ -72,7 +74,8 @@ final class ListingTests: XCTestCase {
                 stripped(state.tree(filter: filter, exited: exited, starting: starting, project: project)),
                 "\(filter) \(exited) \(starting) \(project ?? "-")")
         }
-        XCTAssertEqual(listing.tree().sections.map(\.title), ["vendetta", "shop"])
+        // Member runs in shop under Lead in vendetta: it heads shop too, whose newest chat it is.
+        XCTAssertEqual(listing.tree().sections.map(\.title), ["shop", "vendetta"])
         XCTAssertEqual(listing.projectName(state.topics["c"]!), "shop")
         XCTAssertEqual(listing.displayName("c"), "Cart totals")
         XCTAssertEqual(listing.displayName(nil), "Vendetta")

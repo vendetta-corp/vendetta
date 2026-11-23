@@ -712,6 +712,18 @@ export interface TreeRow {
    * the manager of this row. A member of several managers has a row beneath each.
    */
   above?: string[];
+  /**
+   * At the top of its own project, a member none of whose managers run there:
+   * its oldest manager's chat, which the row's "Managed by" opens.
+   */
+  managedBy?: string;
+  /** Beneath a manager in another project than its own: the row shows its project. */
+  elsewhere?: boolean;
+}
+
+/** A row's marks, only those it has. */
+function marksOf(row: TreeRow | undefined): Pick<TreeRow, "managedBy" | "elsewhere"> {
+  return { ...(row?.managedBy ? { managedBy: row.managedBy } : {}), ...(row?.elsewhere ? { elsewhere: true } : {}) };
 }
 
 /** The rows with each one's `above` read from where it is listed: the rows above it, one level up each. */
@@ -867,11 +879,17 @@ export function tree(state: ChatState, filter = "", exited = true, options: { st
         project: options.project ?? null,
       }),
     ),
-  ) as { master: number | null; sections: { id: string; title: string; rows: [number, number][] }[] };
+  ) as { master: number | null; sections: { id: string; title: string; rows: [number, number, { managedBy?: number; elsewhere?: boolean }?][] }[] };
   const sections = built.sections.map((section) =>
     withRows(
       { id: section.id, title: section.title, rows: [], topics: [], ...(state.groups[section.id] ? { group: state.groups[section.id] } : {}) },
-      placed(section.rows.map(([topic, depth]) => ({ topic: shown[topic], depth }))),
+      placed(
+        section.rows.map(([topic, depth, marks]) => ({
+          topic: shown[topic],
+          depth,
+          ...marksOf({ topic: shown[topic], depth, managedBy: marks?.managedBy === undefined ? undefined : shown[marks.managedBy]?.id, elsewhere: marks?.elsewhere }),
+        })),
+      ),
     ),
   );
   return { master: built.master === null ? undefined : shown[built.master], sections };
@@ -887,11 +905,13 @@ export function kitRows(rows: readonly TreeRow[]): { flat: Uint32Array; topics: 
   return { flat, topics: rows.map((row) => row.topic) };
 }
 
-function fromKitRows(pairs: ArrayLike<number> | [number, number][], topics: Topic[]): TreeRow[] {
-  if (Array.isArray(pairs) && Array.isArray(pairs[0])) return placed((pairs as [number, number][]).map(([topic, depth]) => ({ topic: topics[topic], depth })));
+/** Rows back from the kit, each with the marks of `source`'s row at its topic index: the rows that went in. */
+function fromKitRows(pairs: ArrayLike<number> | [number, number][], topics: Topic[], source: readonly TreeRow[]): TreeRow[] {
+  const row = (topic: number, depth: number): TreeRow => ({ topic: topics[topic], depth, ...marksOf(source[topic]) });
+  if (Array.isArray(pairs) && Array.isArray(pairs[0])) return placed((pairs as [number, number][]).map(([topic, depth]) => row(topic, depth)));
   const flat = pairs as ArrayLike<number>;
   const rows: TreeRow[] = [];
-  for (let i = 0; i + 1 < flat.length; i += 2) rows.push({ topic: topics[flat[i]], depth: flat[i + 1] });
+  for (let i = 0; i + 1 < flat.length; i += 2) rows.push(row(flat[i], flat[i + 1]));
   return placed(rows);
 }
 
@@ -899,27 +919,31 @@ function fromKitRows(pairs: ArrayLike<number> | [number, number][], topics: Topi
 export function matchingRows(rows: readonly TreeRow[], query: string): TreeRow[] {
   if (!query.trim()) return [...rows];
   const { flat, topics } = kitRows(rows);
-  return fromKitRows(kit.treeMatching(flat, topics.map((t) => t.title), query), topics);
+  return fromKitRows(kit.treeMatching(flat, topics.map((t) => t.title), query), topics, rows);
 }
 
 /** A project page's teams: those with anyone still running or declared by a file, then those that ended, each team whole. */
 export function liveAndEnded(rows: readonly TreeRow[]): { live: TreeRow[]; ended: TreeRow[] } {
   const { flat, topics } = kitRows(rows);
   const split = JSON.parse(kit.treeLiveAndEnded(flat, Uint8Array.from(topics.map((t) => (t.state !== "exited" || !!t.declared || !!t.start ? 1 : 0))))) as { live: [number, number][]; ended: [number, number][] };
-  return { live: fromKitRows(split.live, topics), ended: fromKitRows(split.ended, topics) };
+  return { live: fromKitRows(split.live, topics, rows), ended: fromKitRows(split.ended, topics, rows) };
 }
 
 /** Pinned projects first in pin order, then the rest; inside each, pinned chats first in pin order, and so in each team. */
 export function arrangeTree(tree: Tree, pins: { projects: string[]; chats: string[] }): Tree {
   const topics: Topic[] = [];
+  const source: TreeRow[] = [];
   const sections = tree.sections.map((section) => ({
     id: section.id,
     title: section.title,
-    rows: section.rows.map((row) => [topics.push(row.topic) - 1, row.depth]),
+    rows: section.rows.map((row) => {
+      source.push(row);
+      return [topics.push(row.topic) - 1, row.depth];
+    }),
   }));
   const arranged = JSON.parse(kit.treeArrange(JSON.stringify({ sections, ids: topics.map((t) => t.id), projects: pins.projects, chats: pins.chats }))) as { id: string; rows: [number, number][] }[];
   const byId = new Map(tree.sections.map((section) => [section.id, section]));
-  return { master: tree.master, sections: arranged.map((section) => withRows(byId.get(section.id)!, fromKitRows(section.rows, topics))) };
+  return { master: tree.master, sections: arranged.map((section) => withRows(byId.get(section.id)!, fromKitRows(section.rows, topics, source))) };
 }
 
 /** The state with these chats read as starting, as while their conversations resume; the same state when none changes. */
@@ -999,8 +1023,11 @@ export function displayName(state: ChatState, topic?: string): string {
  * `limit`; `hidden` the rest, for "Show N more".
  */
 export function simpleChats(state: ChatState, section: TreeSection): { shown: Topic[]; hidden: Topic[] } {
+  // Each chat by one index, though listed beneath several managers, so it shows once.
   const rows = section.rows.filter((row) => !row.topic.master);
-  const { flat, topics } = kitRows(rows);
+  const topics = [...new Map(rows.map((row) => [row.topic.id, row.topic])).values()];
+  const index = new Map(topics.map((t, i) => [t.id, i]));
+  const flat = Uint32Array.from(rows.flatMap((row) => [index.get(row.topic.id)!, row.depth]));
   const read = JSON.parse(kit.treeSimple(flat, Float64Array.from(topics.map((t) => activity(state, t))), topics.map((t) => t.state), false)) as { chats: number[]; shown: boolean[] };
   const chats = read.chats.map((i) => topics[i]);
   return { shown: chats.filter((_, i) => read.shown[i]), hidden: chats.filter((_, i) => !read.shown[i]) };

@@ -244,7 +244,10 @@ struct ProjectView: View {
             if line.topic.isPlaceholder {
                 DeclaredAgentRow(topic: line.topic, depth: line.depth, ancestors: line.ancestors, team: fold)
             } else {
-                ChatListRow(topic: line.topic, title: line.topic.title, depth: line.depth, ancestors: line.ancestors, team: fold) {
+                ChatListRow(
+                    topic: line.topic, title: line.topic.title, depth: line.depth, ancestors: line.ancestors, team: fold,
+                    managedBy: line.row.managedBy, elsewhere: line.row.elsewhere
+                ) {
                     stopping = $0
                 }
                 .environment(\.inProject, true)

@@ -103,9 +103,9 @@ extension TreeSection {
     /// with those of its members that do, at any depth.
     public func matching(_ query: String) -> TreeSection {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return self }
-        let (rows, topics) = kit
+        let (rows, topics, managers) = kit
         var section = self
-        section.rows = Self.nested(treeMatching(rows: rows, titles: topics.map(\.title), query: query), topics: topics)
+        section.rows = Self.nested(treeMatching(rows: rows, titles: topics.map(\.title), query: query), topics: topics, managers: managers)
         return section
     }
 }

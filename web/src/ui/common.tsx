@@ -7,7 +7,7 @@ import { stateLabel } from "../kit/models";
 import { belowButton } from "../kit/press";
 import { reasonText } from "../kit/projectFiles";
 import { deletesIn, initials, staleFor } from "../kit/support";
-import { isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
+import { clip, isManager, memberNames, memberSpoken, memberTags, teamSize } from "../kit/teams";
 import { PROJECT_COLOR_NAMES, colorsByProject, managerColor, projectColor } from "../kit/colors";
 import { providerName } from "../kit/usage";
 import { type ReceivedShare, groupTitle } from "../kit/sharing";
@@ -308,6 +308,59 @@ export function TeamTags({ topic, under, opens = false, part, className }: { top
     </>
   ) : (
     managerTag ?? memberChip
+  );
+}
+
+/**
+ * On a member's row at the top of its own project, in place of its member tag:
+ * "Managed by" its manager in another project, the team glyph in the manager's
+ * colour; a press opens the manager's chat.
+ */
+export function ManagedByTag({ manager, className }: { manager: string; className?: string }) {
+  const name = useApp((s) => s.state.topics[manager]?.title.trim() ?? "");
+  const color = useManagerColor(manager);
+  if (!name) return null;
+  const open = (event: React.MouseEvent<HTMLElement> | React.KeyboardEvent<HTMLElement>) => {
+    // A press beside the drawn tag, or one a touch screen moved onto it, is the row's.
+    if ("clientX" in event && event.detail > 0 && !onDrawnTag(event.currentTarget, pressedAt ?? { x: event.clientX, y: event.clientY })) return;
+    event.preventDefault();
+    event.stopPropagation();
+    store.show({ kind: "topic", topic: manager });
+  };
+  return (
+    <span
+      className={cx("team-tag", "team-tag--member", "managed-by", "is-opening", className, ...colored(color))}
+      style={colorStyle(color)}
+      role="button"
+      tabIndex={0}
+      title={`Managed by ${name}`}
+      aria-label={`Managed by ${name}`}
+      data-testid="managed-by"
+      onClick={open}
+      onPointerDown={(e) => onDrawnTag(e.currentTarget, { x: e.clientX, y: e.clientY }) && e.stopPropagation()}
+      onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && open(e)}
+    >
+      <Users size={11} className="team-tag__glyph" fill="currentColor" strokeWidth={1.5} aria-hidden />
+      <span className="team-tag__names" aria-hidden>
+        Managed by {clip(name, MEMBER_REFERENCE)}
+      </span>
+    </span>
+  );
+}
+
+/** On a member's row beneath a manager in another project: the member's own project, after its colour's bar. */
+export function ElsewhereTag({ topic, className }: { topic: string; className?: string }) {
+  const project = useApp((s) => {
+    const group = s.state.topics[topic]?.group;
+    return group && s.state.groups[group] ? groupTitle(s.state.groups[group]) : "Other";
+  });
+  return (
+    <span className={cx("team-tag", "elsewhere-tag", className)} title={`Runs in ${project}`} role="img" aria-label={`In ${project}`} data-testid="elsewhere-project">
+      <ProjectBar project={project} small />
+      <span className="team-tag__names" aria-hidden>
+        {clip(project, MEMBER_REFERENCE)}
+      </span>
+    </span>
   );
 }
 
