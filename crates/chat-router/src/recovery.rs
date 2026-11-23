@@ -12,6 +12,8 @@ pub(super) enum Disposition {
     WithoutReplay,
     /// The router retired the fence after its timeout.
     Expired,
+    /// The turn an uncertain interrupt targeted ended, so it can do nothing more.
+    TurnEnded,
 }
 
 #[derive(Deserialize, Serialize)]
