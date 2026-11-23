@@ -353,7 +353,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/web_push.py"
-paths = ["plugins/app/src/web_push.rs", "web/public/sw.js"]
+paths = ["plugins/app/src/web_push.rs", "web/public/sw.js", "tests/web_push.py"]
 before = ["itest"]
 needs = "bun"
 
