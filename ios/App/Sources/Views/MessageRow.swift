@@ -35,7 +35,7 @@ struct MessageRow: View, Equatable {
     enum Card: Equatable { case note, origin, other }
 
     static func card(_ message: Message) -> Card {
-        message.note != nil ? .note : message.origin != nil ? .origin : .other
+        message.note != nil ? .note : message.origin != nil && message.from == .owner ? .origin : .other
     }
 
     /// Question menus render as their own card, without a text bubble.
@@ -59,7 +59,7 @@ struct MessageRow: View, Equatable {
                 }
                 if Self.card(message) == .note, let note = message.note {
                     NoteCard(message: message, note: note)
-                } else if let origin = message.origin {
+                } else if let origin = message.origin, message.from == .owner {
                     OriginCard(message: message, origin: origin, toggle: toggle ?? { model.toggleCollapsed(message.id) })
                 } else if message.isThinking == true {
                     ThinkingNote(text: message.text)
