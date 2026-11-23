@@ -21,6 +21,21 @@ extension Message {
     }
 }
 
+extension View {
+    /// A top overlay below the status bar and the island. The overlays over
+    /// the navigation stack span the whole screen, as the stack does, so their
+    /// content starts under the status bar: this pads it by the safe area its
+    /// frame still overlaps, none once it is laid out inside it.
+    func belowStatusBar() -> some View {
+        GeometryReader { proxy in
+            self
+                .padding(.top, proxy.safeAreaInsets.top)
+                .frame(maxWidth: .infinity, alignment: .top)
+                .ignoresSafeArea(edges: .top)
+        }
+    }
+}
+
 /// A bell in a neutral circle, as a row's mark; red only for the alarm.
 struct AlertIcon: View {
     let sound: AlertSound
@@ -72,6 +87,10 @@ struct AlertBannerView: View {
     var leave: (() -> Void)? = nil
 
     var body: some View {
+        if model.alertNotice != nil { banner.belowStatusBar() }
+    }
+
+    @ViewBuilder private var banner: some View {
         if let notice = model.alertNotice {
             let sound = notice.message.alert ?? .ping
             Button {
