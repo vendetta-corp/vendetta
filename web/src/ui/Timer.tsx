@@ -3,7 +3,7 @@
 import { BellRing, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { alertLabel } from "../kit/alerts";
-import type { Message } from "../kit/models";
+import { type Message, sourceLabel } from "../kit/models";
 import { type Timer, countdown, elapsed, secondsLeft } from "../kit/timers";
 import { formatTime } from "../kit/time";
 import { store } from "../model/store";
@@ -42,6 +42,7 @@ export function TimerCard({ message, timer, highlighted }: { message: Message; t
   const left = running ? 1 - elapsed(timer, message.ts, now) : timer.state === "done" ? 0 : 1;
   const seconds = secondsLeft(timer, now);
   const readout = running ? countdown(seconds) : timer.state === "done" ? "Done" : "Cancelled";
+  const source = sourceLabel(message);
   return (
     <div className={cx("bubble bubble--agent timer-card", `is-${timer.state}`, highlighted && "is-found")} role="group" aria-label="Timer">
       <div className="timer-card__body">
@@ -57,6 +58,7 @@ export function TimerCard({ message, timer, highlighted }: { message: Message; t
         <span className="timer-card__meta num">
           {running ? `Rings at ${formatTime(new Date(timer.endsMs))}` : timer.state === "done" ? `Rang at ${formatTime(new Date(timer.endsMs))}` : `Was due at ${formatTime(new Date(timer.endsMs))}`}
         </span>
+        {source && <span className="alert-source">{source}</span>}
       </div>
       {running ? (
         <span className="timer-card__control">

@@ -325,6 +325,30 @@ test("an alert sounds in another chat and, while the tab is hidden, notifies; Se
   await expect.poll(async () => (await alerts.seen()).tones.length).toBe(12);
 });
 
+test("a root-chat alert or timer names what sounded it, with no link; an agent's own alert names nothing and is titled after its chat", async ({ page }) => {
+  const alerts = await watchAlerts(page);
+  await open(page, "#/root");
+  const card = (text: string) => page.getByRole("group", { name: /^(Alert|Timer)$/ }).filter({ hasText: text });
+  const source = card("P1P: the print finished.");
+  await expect(source.locator(".alert-source")).toHaveText("From bambu-watch-p1p");
+  await expect(source.locator(".alert-source")).not.toHaveAttribute("href");
+  await expect(source.getByRole("link")).toHaveCount(0);
+  await expect(card("Deploy hook: the staging deploy failed.").locator(".alert-source")).toHaveText("From webhooks");
+  await expect(card("Filament dryer").locator(".alert-source")).toHaveText("From dryer-timer");
+  // A root-chat alert's banner and notification carry its source's name.
+  await page.goto("/#/topic/t4");
+  await fireAlert("", "Bed cooled down", { sound: "chime", origin: { kind: "process", name: "bambu-watch-p1p" } });
+  await expect(page.locator(".alert-banner")).toHaveAccessibleName("Alert from bambu-watch-p1p: Bed cooled down");
+  await alerts.hide(true);
+  await fireAlert("", "Hook fired", { origin: { kind: "plugin", name: "webhooks" } });
+  await expect.poll(async () => (await alerts.seen()).notes).toEqual([{ title: "webhooks", body: "Hook fired" }]);
+  await alerts.hide(false);
+  // In an agent's chat the chat is the source.
+  await page.goto("/#/topic/t7");
+  await expect(card("Rest is over: start set 3 of squats.")).toBeVisible();
+  await expect(card("Rest is over: start set 3 of squats.").locator(".alert-source")).toHaveCount(0);
+});
+
 /** An agent starts a timer that rings after `seconds`, or with `done` one that rang before the next snapshot. */
 async function startTimer(topic: string, text: string, options: { seconds?: number; sound?: string; done?: boolean } = {}): Promise<string> {
   const query = new URLSearchParams({ topic, text, seconds: String(options.seconds ?? 5), sound: options.sound ?? "chime" });

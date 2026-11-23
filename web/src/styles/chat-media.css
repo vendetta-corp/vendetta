@@ -428,6 +428,13 @@
   color: var(--tone-alarm);
   font: 500 var(--text-2xs) / 1.4 var(--font-mono);
 }
+/* What sounded a root-chat alert or timer: a quiet sans line, never a link. */
+.alert-source {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--q-muted);
+  font: 400 var(--q-meta) / 1.35 var(--font-body);
+}
 /* An agent's timer: the same size as it ticks, so the chat never moves. Big light
    numerals in ink while it runs, muted once it ended; one round control in the running tone. */
 .timer-card {
