@@ -15,7 +15,7 @@ that are the owner's; `on_demand: ["item-"]`.
 | `refresh` | `button` "Refresh", ghost, `{action: "refresh"}` → notice "Refreshing" |
 | `filters` | `filter_bar`: `project` (chips, with `project`), `kind` (`issue`, `pull`), `state` (`open`, `closed`, `merged`), `mine` "Role" (`assigned`, `authored`, `review` "Review requested"), `label` "Label" (menu: the 30 most used labels on the page, by name) |
 | `notices` | `list` `notices` of `notice:N`: a host or repo that failed, in words, `alarm`, → settings |
-| `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first |
+| `open`, `closed` | `list`s "Open" and "Closed in the last 30 days" of `item:KEY`, newest first; each names at most 15 KiB of keys, so a long one drops its oldest rows (a node is at most 16 KiB) |
 | `item:KEY` | `row`: kicker `PATH #12` (`!12` for an MR), title, spans (kind word, Draft, state when not open, CI, review, author, age), `project`, `muted` when not open, facets `project`, `kind`, `state`, `mine`, `label`, search title/path/reference/author, `{page: "item-HASH"}`, `actions` New agent, Send to agent, Copy link (the item page's `on`s below) |
 
 CI spans: "Checks passed" `ok`, "Checks failed" `alarm`, "Checks running" faint. Review:
