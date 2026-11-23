@@ -10,9 +10,19 @@ fn fixture() -> Value {
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
 }
 
+/// Each row `{id, depth}`, with `managedBy` (the manager's ID) and `elsewhere` when set.
 fn rows(rows: &[Row], topics: &[TreeTopic]) -> Value {
     rows.iter()
-        .map(|r| json!({"id": topics[r.topic].id, "depth": r.depth}))
+        .map(|r| {
+            let mut row = json!({"id": topics[r.topic].id, "depth": r.depth});
+            if let Some(manager) = r.managed_by {
+                row["managedBy"] = json!(topics[manager].id);
+            }
+            if r.elsewhere {
+                row["elsewhere"] = json!(true);
+            }
+            row
+        })
         .collect()
 }
 
@@ -209,7 +219,7 @@ fn a_member_of_several_managers_shows_beneath_each() {
     );
     assert_eq!(
         rows(&page.sections[0].rows, &elsewhere),
-        json!([{"id": "lead", "depth": 0}, {"id": "both", "depth": 1}])
+        json!([{"id": "lead", "depth": 0}, {"id": "both", "depth": 1, "elsewhere": true}])
     );
 }
 
