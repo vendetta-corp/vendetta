@@ -501,8 +501,9 @@ public struct Pins: Codable, Equatable, Sendable {
     /// Pinned projects first in pin order, then the rest in their own order;
     /// inside each, pinned chats first in pin order, and so in each team at any depth.
     public func arrange(_ tree: Tree) -> Tree {
-        let (kit, topics) = tree.kit()
-        var arranged = Tree(kit: treeArrange(tree: kit, ids: topics.map(\.id), projects: projects, chats: chats), topics: topics)
+        let (kit, topics, managers) = tree.kit()
+        var arranged = Tree(
+            kit: treeArrange(tree: kit, ids: topics.map(\.id), projects: projects, chats: chats), topics: topics, managers: managers)
         // A container project with no agents keeps how its machine is.
         let status = Dictionary(tree.sections.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
         for index in arranged.sections.indices { arranged.sections[index].status = status[arranged.sections[index].id] ?? nil }
