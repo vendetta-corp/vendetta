@@ -83,7 +83,7 @@ struct NewChatScreen: View {
             text: $text, attachments: $attachments,
             placeholder: managing ? "What should it get done?" : "What should it do?",
             attaches: !managing,
-            voice: managing ? nil : { note in start(with: [note]) },
+            voice: { note in start(with: [note]) },
             beside: { canSend in AnyView(toMasterButton(canSend)) }
         ) {
             topBar
@@ -376,7 +376,7 @@ struct NewChatScreen: View {
             let ok = await model.startAgent(
                 in: session, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
-                attachments: manager ? [] : sent)
+                attachments: manager ? notes : sent)
             starting = false
             if ok {
                 // Vendetta holds what it was given now.
