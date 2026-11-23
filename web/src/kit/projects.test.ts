@@ -52,17 +52,17 @@ describe("the projects view", () => {
     entry("h-live", "shop", "idle", 1000, "cart"),
   ];
 
-  it("counts each project's agents by state as the tree lists them, members with their manager", () => {
+  it("counts each project's agents by state as the tree lists them, a member with its manager and in its own project", () => {
     const state = world();
     const summaries = projectSummaries(state, chat.tree(state), history);
     const vendetta = summaries.find((p) => p.name === "vendetta")!;
-    // lead's member y runs in shop but is listed, and counted, beneath lead.
+    // lead's member y runs in shop: listed, and counted, beneath lead and in shop.
     expect(vendetta.counts).toEqual({ idle: 1, running: 3, approval: 1 });
     // d's chat and one conversation only history knows.
     expect(vendetta.exited).toBe(2);
     expect(vendetta.attention).toBe(1);
     const shop = summaries.find((p) => p.name === "shop")!;
-    expect(shop.counts).toEqual({ idle: 1, question: 1 });
+    expect(shop.counts).toEqual({ idle: 1, question: 1, running: 1 });
     expect(shop.exited).toBe(0);
     expect(shop.attention).toBe(1);
   });

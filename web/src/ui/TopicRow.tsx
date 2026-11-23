@@ -7,7 +7,7 @@ import { isResolvedMenu } from "../kit/question";
 import { type TeamFold, count, isManager } from "../kit/teams";
 import { store, useApp } from "../model/store";
 import { StartStatus } from "./Start";
-import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, StaleFor, TeamTags, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
+import { type Confirmation, DeclaredMark, DeletesIn, EphemeralMark, KeptMark, MachineMark, ReloadMark, MutedMark, StaleFor, TeamTags, ManagedByTag, ElsewhereTag, Spinner, StateDot, UnreadBadge, cx, ChatMark, TintedStatus, UnreadDot, age, ManagerMark, colored, colorStyle, useManagerColor } from "./common";
 import { useSwipeActions } from "./touch";
 import { SharedMark, SharesMark } from "./Sharing";
 import { useChatActions } from "./chatActions";
@@ -117,7 +117,13 @@ export const TopicRow = memo(function TopicRow({
   onOpen,
   above = "",
   inProject = false,
+  managedBy,
+  elsewhere = false,
 }: TeamProps & {
+  /** At the top of its own project, a member none of whose managers run there: its oldest manager's chat, named in place of the member tag. */
+  managedBy?: string;
+  /** Beneath a manager in another project: its own project leads the second line. */
+  elsewhere?: boolean;
   /** Drawn on its project's own page, which names the project already. */
   inProject?: boolean;
   /** The managers it is listed beneath, outermost first, one per line: the last is this row's. */
@@ -187,8 +193,17 @@ export const TopicRow = memo(function TopicRow({
           <UnreadBadge count={unreadCount} muted={topic.muted} />
         </span>
         <span className="row__bottom">
-          {/* The name keeps the first line: its team tag leads the second. */}
-          {!simple && <TeamTags topic={topic.id} under={under} opens className="line-tag" />}
+          {/* The name keeps the first line: its project when away from it, then its team tag, lead the second. */}
+          {elsewhere && !simple && <ElsewhereTag topic={topic.id} className="line-tag" />}
+          {!simple &&
+            (managedBy ? (
+              <>
+                <TeamTags topic={topic.id} part="manager" className="line-tag" />
+                <ManagedByTag manager={managedBy} className="line-tag" />
+              </>
+            ) : (
+              <TeamTags topic={topic.id} under={under} opens className="line-tag" />
+            ))}
           {topic.start ? (
             // A new agent's start, as its chat says it; the first message waits under it.
             <StartStatus start={topic.start} className="row__status" />

@@ -61,17 +61,26 @@ describe("teams in the tree", () => {
     expect(engineTopic(topic("c", "idle", "g1"))).not.toHaveProperty("managers");
   });
 
-  it("lists members beneath their manager in the list's own order, even from another project, and not again at their own place", () => {
+  it("lists members beneath their manager in the list's own order, even from another project, and also at their own place, managed by it", () => {
     const tree = chat.tree(world());
     expect(tree.master?.id).toBe("tm");
     expect(rows(sectionOf(tree, "vendetta"))).toEqual(["c", "lead", "  b", "  a", "  x"]);
     expect(sectionOf(tree, "vendetta")?.topics.map((t) => t.id)).toEqual(["c", "lead", "b", "a", "x"]);
-    expect(rows(sectionOf(tree, "shop"))).toEqual(["cart"]);
+    // Beneath lead, x shows its own project; a and b share lead's.
+    expect(sectionOf(tree, "vendetta")?.rows.filter((r) => r.elsewhere).map((r) => r.topic.id)).toEqual(["x"]);
+    expect(rows(sectionOf(tree, "shop"))).toEqual(["x", "cart"]);
+    expect(sectionOf(tree, "shop")?.rows.map((r) => r.managedBy ?? null)).toEqual(["lead", null]);
+    // The marks last through pins and a project page's split.
+    const pinned = chat.arrangeTree(tree, { projects: ["vendetta"], chats: ["x"] });
+    expect(sectionOf(pinned, "shop")?.rows[0]).toMatchObject({ managedBy: "lead" });
+    expect(sectionOf(pinned, "vendetta")?.rows.find((r) => r.topic.id === "x")).toMatchObject({ elsewhere: true });
+    expect(chat.liveAndEnded(sectionOf(tree, "shop")!.rows).live[0]).toMatchObject({ managedBy: "lead" });
   });
 
-  it("leaves out a project whose only agents are listed under a manager elsewhere", () => {
+  it("lists a project whose only agents run under a manager elsewhere, each managed by it", () => {
     const tree = chat.tree(world((topics) => topics.filter((t) => t.id !== "cart")));
-    expect(tree.sections.map((s) => s.title)).toEqual(["vendetta"]);
+    expect(tree.sections.map((s) => s.title)).toEqual(["shop", "vendetta"]);
+    expect(sectionOf(tree, "shop")?.rows.map((r) => [r.topic.id, r.managedBy])).toEqual([["x", "lead"]]);
   });
 
   it("lists members at their own place when their manager is not shown: exited and hidden, or filtered out", () => {
@@ -101,7 +110,8 @@ describe("teams in the tree", () => {
     // c manages lead, which manages a, b, and x, wherever they run.
     expect(rows(sectionOf(tree, "vendetta"))).toEqual(["c", "  lead", "    b", "    a", "    x"]);
     // A loop nests nowhere; one that names a chat in it still goes beneath that chat.
-    expect(rows(sectionOf(tree, "shop"))).toEqual(["cart", "loop1", "  into-loop", "loop2", "self", "under-master"]);
+    // x, beneath lead in vendetta, also heads its own.
+    expect(rows(sectionOf(tree, "shop"))).toEqual(["x", "cart", "loop1", "  into-loop", "loop2", "self", "under-master"]);
   });
 
   it("lists the rest of a chain past the deepest level at that level, as iOS does", () => {
@@ -248,7 +258,8 @@ describe("selecting agents for teams", () => {
   it("offers neither the Master, the chosen, nor any agent in their teams at any depth as their manager, managers first", () => {
     const state = world();
     // lead manages a already: adding it again changes nothing.
-    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["c", "b", "x", "cart"]);
+    // shop lists first now: x heads it too, its newest chat.
+    expect(managerChoices(state, ["a"]).map((t) => t.id)).toEqual(["x", "cart", "c", "b"]);
     // lead manages a, not c: offered for both.
     expect(managerChoices(state, ["a", "c"]).map((t) => t.id)).toContain("lead");
     expect(managerChoices(state, ["cart", "lead"]).map((t) => t.id)).toEqual(["c"]);
