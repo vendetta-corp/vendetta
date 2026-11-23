@@ -29,52 +29,27 @@ pub(crate) enum State {
     Cancelled,
 }
 
-/// What the worker credits an alert or a Live Activity to.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct Origin {
-    pub kind: OriginKind,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub conversation_key: Option<String>,
+pub use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
+
+/// An origin's name as one line, empty as none.
+pub fn origin_name(origin: &Origin) -> Option<String> {
+    let name = origin.name.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!name.is_empty()).then_some(name)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OriginKind {
-    Agent,
-    Plugin,
-    Process,
-    #[serde(other)]
-    Unknown,
-}
-
-impl Origin {
-    /// The name as one line, empty as none.
-    pub fn name(&self) -> Option<String> {
-        let name = self
-            .name
-            .as_deref()?
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        (!name.is_empty()).then_some(name)
-    }
-
-    /// What a root-chat alert or timer carries: a plugin or process, named.
-    pub fn shown(&self) -> Option<crate::app_wire::Origin> {
-        let kind = match self.kind {
-            OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
-            OriginKind::Process => crate::app_wire::OriginKind::Process,
-            OriginKind::Agent | OriginKind::Unknown => return None,
-        };
-        Some(crate::app_wire::Origin {
-            kind,
-            name: Some(self.name()?),
-            topic: None,
-            via: None,
-        })
-    }
+/// What a root-chat alert or timer carries: a plugin or process, named.
+pub fn shown_origin(origin: &Origin) -> Option<crate::app_wire::Origin> {
+    let kind = match origin.kind {
+        OriginKind::Plugin => crate::app_wire::OriginKind::Plugin,
+        OriginKind::Process => crate::app_wire::OriginKind::Process,
+        OriginKind::Agent => return None,
+    };
+    Some(crate::app_wire::Origin {
+        kind,
+        name: Some(origin_name(origin)?),
+        topic: None,
+        via: None,
+    })
 }
 
 #[derive(Deserialize)]
@@ -88,7 +63,7 @@ pub struct Listed {
     set_ms: i64,
     at_ms: i64,
     pub state: State,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
     origin: Option<Origin>,
 }
 
@@ -139,7 +114,7 @@ impl Router {
             // An agent's alert is its chat's; only the root chat names its source.
             let origin = destination
                 .is_none()
-                .then(|| alert.origin.as_ref().and_then(Origin::shown))
+                .then(|| alert.origin.as_ref().and_then(shown_origin))
                 .flatten();
             let origin = origin.as_ref();
             let _ = match alert.state {
@@ -168,15 +143,21 @@ impl Router {
 mod tests {
     use super::*;
 
-    fn origin(value: serde_json::Value) -> Origin {
-        serde_json::from_value(value).unwrap()
+    fn origin(value: serde_json::Value) -> Option<crate::app_wire::Origin> {
+        #[derive(Deserialize)]
+        struct Entry {
+            #[serde(default, deserialize_with = "vendetta_protocol::rpc::lenient")]
+            origin: Option<Origin>,
+        }
+        let entry: Entry = serde_json::from_value(json!({ "origin": value })).unwrap();
+        entry.origin.as_ref().and_then(shown_origin)
     }
 
+    /// An origin this build cannot read is left out, never the whole listing.
     #[test]
     fn only_a_named_plugin_or_process_is_shown_in_the_root_chat() {
-        let process = origin(json!({"kind": "process", "name": " bambu-watch-p1p "}));
         assert_eq!(
-            process.shown(),
+            origin(json!({"kind": "process", "name": " bambu-watch-p1p "})),
             Some(crate::app_wire::Origin {
                 kind: crate::app_wire::OriginKind::Process,
                 name: Some("bambu-watch-p1p".into()),
@@ -184,9 +165,8 @@ mod tests {
                 via: None,
             })
         );
-        let plugin = origin(json!({"kind": "plugin", "name": "github"}));
         assert_eq!(
-            plugin.shown().map(|shown| shown.kind),
+            origin(json!({"kind": "plugin", "name": "github"})).map(|shown| shown.kind),
             Some(crate::app_wire::OriginKind::Plugin)
         );
         for hidden in [
@@ -195,7 +175,7 @@ mod tests {
             json!({"kind": "process"}),
             json!({"kind": "martian", "name": "x"}),
         ] {
-            assert_eq!(origin(hidden.clone()).shown(), None, "{hidden}");
+            assert_eq!(origin(hidden.clone()), None, "{hidden}");
         }
     }
 }
