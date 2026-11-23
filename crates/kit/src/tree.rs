@@ -177,14 +177,14 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
             });
     let by_id: HashMap<&str, usize> = topics.iter().enumerate().map(|(i, t)| (t.id, i)).collect();
     // A member none of whose managers, shown or not, share its project: its
-    // oldest manager.
+    // oldest manager. The Master manages no team: a link to it counts for nothing.
     let away = |index: usize| -> Option<usize> {
         let topic = &topics[index];
         let mut present = topic
             .managers
             .iter()
             .filter_map(|m| by_id.get(m).copied())
-            .filter(|&m| m != index)
+            .filter(|&m| m != index && !topics[m].master)
             .peekable();
         present.peek()?;
         let mut first = None;
