@@ -561,6 +561,36 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
         )
     );
     assert!(first["set_ms"].as_i64() <= first["ended_ms"].as_i64());
+    // No agent runs this test: the alert is its process's, in the root chat.
+    assert_eq!(first["conversation_key"], json!(null));
+    assert_eq!(first["origin"]["kind"], "process");
+    assert!(
+        first["origin"]["name"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty())
+    );
+    assert_eq!(set["origin"], first["origin"]);
+    // An agent no one knows is ignored, never refused.
+    let stray = agent
+        .call(
+            "alert",
+            json!({"text": "Watcher", "at_ms": now + 60_000, "agent": "gone"}),
+        )
+        .unwrap();
+    assert_eq!(
+        (&stray["conversation_key"], &stray["origin"]["kind"]),
+        (&json!(null), &json!("process"))
+    );
+    assert_eq!(event(), Some(Event::Alerts));
+    agent
+        .call("cancel_alert", json!({"id": stray["id"]}))
+        .unwrap();
+    assert_eq!(event(), Some(Event::Alerts));
+    let outside = agent.call("agent_key", json!({})).unwrap_err();
+    assert!(
+        outside.to_string().contains("only inside an agent"),
+        "{outside}"
+    );
     // The later one fires when its time comes; a cancelled one never does.
     assert_eq!(event(), Some(Event::Alerts));
     assert_eq!(
@@ -575,6 +605,7 @@ fn alerts_are_listed_as_they_are_set_fire_and_are_cancelled() {
         [
             ("Rest over".into(), "cancelled".into()),
             ("Back to work".into(), "fired".into()),
+            ("Watcher".into(), "cancelled".into()),
             ("Next set".into(), "fired".into()),
         ]
     );
@@ -612,14 +643,14 @@ fn live_activities_belong_to_their_caller_and_publish_live() {
         )
         .unwrap();
     assert_eq!(
-        (&shown["id"], &shown["state"]),
-        (&json!("root"), &json!("active"))
+        (&shown["id"], &shown["state"], &shown["origin"]["kind"]),
+        (&json!("root"), &json!("active"), &json!("process"))
     );
     assert_eq!(event(), Some(Event::Live));
     let updated = agent
         .call(
             "live_set",
-            json!({"update": {"subtitle": "Set 4 of 5", "clear": ["progress"]}}),
+            json!({"update": {"subtitle": "Set 4 of 5", "clear": ["progress"]}, "agent": "gone"}),
         )
         .unwrap();
     assert_eq!(

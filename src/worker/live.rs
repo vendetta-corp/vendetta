@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use vendetta_kit::live::{self as kit, Content, Counter, Progress, Status, Timer, Tone, Update};
+use vendetta_protocol::rpc::alerts::{Origin, OriginKind};
 
 /// Activities showing at once, across every caller.
 pub(super) const MAX_ACTIVE: usize = 4;
@@ -34,6 +35,8 @@ pub(crate) struct Activity {
     /// The agent's conversation, whose chat a tap opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) conversation_key: Option<String>,
+    /// What set it last; an agent's conversation is `conversation_key`.
+    pub(super) origin: Origin,
     pub(super) content: Content,
     pub(super) started_ms: i64,
     pub(super) updated_ms: i64,
@@ -45,20 +48,24 @@ pub(crate) struct Activity {
     pub(super) dismiss_ms: Option<i64>,
 }
 
-/// Who calls: what `live_set` and `live_end` act on.
+/// Who calls: what `live_set` and `live_end` act on. Every process no agent
+/// or plugin claims shares the root's one activity.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Caller {
-    Agent(String),
-    Plugin(String),
-    Root,
-}
+pub(crate) struct Caller(pub(crate) Origin);
 
 impl Caller {
     fn id(&self) -> String {
-        match self {
-            Self::Agent(key) => format!("agent:{key}"),
-            Self::Plugin(name) => format!("plugin:{name}"),
-            Self::Root => "root".into(),
+        match (&self.0.kind, &self.0.conversation_key) {
+            (OriginKind::Agent, Some(key)) => format!("agent:{key}"),
+            (OriginKind::Plugin, _) => format!("plugin:{}", self.0.name),
+            _ => "root".into(),
+        }
+    }
+
+    fn conversation_key(&self) -> Option<String> {
+        match self.0.kind {
+            OriginKind::Agent => self.0.conversation_key.clone(),
+            _ => None,
         }
     }
 }
@@ -78,6 +85,9 @@ pub(crate) struct Set {
     pub(super) content: Option<Content>,
     #[serde(default)]
     pub(super) update: Option<Update>,
+    /// The agent it belongs to when no agent calls: a live agent's key.
+    #[serde(default)]
+    pub(crate) agent: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +96,9 @@ pub(crate) struct End {
     /// How long the ended activity stays on the lock screen.
     #[serde(default)]
     pub(super) dismiss_after_ms: Option<i64>,
+    /// As [`Set::agent`].
+    #[serde(default)]
+    pub(crate) agent: Option<String>,
 }
 
 impl Live {
@@ -108,13 +121,11 @@ impl Live {
             _ => bail!("live_set takes either content or an update"),
         };
         kit::validate(&content, now_ms).map_err(anyhow::Error::msg)?;
-        let conversation_key = match caller {
-            Caller::Agent(key) => Some(key.clone()),
-            _ => None,
-        };
+        let conversation_key = caller.conversation_key();
         let at = match at {
             Some(at) => {
                 let activity = &mut self.active[at];
+                activity.origin = caller.0.clone();
                 activity.content = content;
                 activity.updated_ms = now_ms;
                 at
@@ -127,6 +138,7 @@ impl Live {
                 self.active.push(Activity {
                     id,
                     conversation_key,
+                    origin: caller.0.clone(),
                     content,
                     started_ms: now_ms,
                     updated_ms: now_ms,
@@ -382,15 +394,18 @@ pub(super) fn request(command: Command, now_ms: i64) -> Result<(&'static str, Va
 
 pub(crate) fn command(command: Command) -> Result<()> {
     let ending = matches!(command, Command::End { .. });
-    let (method, params) = request(command, chrono::Utc::now().timestamp_millis())?;
+    let (method, mut params) = request(command, chrono::Utc::now().timestamp_millis())?;
+    if let Some(agent) = crate::worker::alerts::agent() {
+        params["agent"] = json!(agent);
+    }
     let socket = vendetta_protocol::socket_path()?;
     let reply = vendetta_protocol::Client::connect(&socket, "live")
         .context("The Vendetta worker is not running; start it with `vendetta notify start`")?
         .call(method, params)?;
-    let chat = if reply["conversation_key"].is_string() {
-        "this agent's"
-    } else {
-        "the root chat's"
+    let chat = match reply["conversation_key"].as_str() {
+        Some(_) if crate::worker::alerts::agent().is_none() => "this agent's".to_owned(),
+        Some(key) => format!("{}'s", reply["origin"]["name"].as_str().unwrap_or(key)),
+        None => "the root chat's".to_owned(),
     };
     if ending {
         println!("Ended {chat} Live Activity.");
@@ -407,6 +422,30 @@ pub(crate) fn command(command: Command) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn agent(key: &str) -> Caller {
+        Caller(Origin {
+            kind: OriginKind::Agent,
+            name: format!("{key} title"),
+            conversation_key: Some(key.into()),
+        })
+    }
+
+    fn plugin(name: &str) -> Caller {
+        Caller(Origin {
+            kind: OriginKind::Plugin,
+            name: name.into(),
+            conversation_key: None,
+        })
+    }
+
+    fn root() -> Caller {
+        Caller(Origin {
+            kind: OriginKind::Process,
+            name: "watch.py".into(),
+            conversation_key: None,
+        })
+    }
+
     const NOW: i64 = 1_800_000_000_000;
 
     fn start(title: &str) -> Set {
@@ -416,33 +455,38 @@ mod tests {
                 ..Content::default()
             }),
             update: None,
+            agent: None,
         }
     }
 
     #[test]
     fn each_caller_has_one_and_at_most_four_show() {
         let mut live = Live::default();
-        let coach = Caller::Agent("coach".into());
+        let coach = agent("coach");
         live.set(&coach, start("Squats"), NOW).unwrap();
         live.set(&coach, start("Lunges"), NOW + 1).unwrap();
         assert_eq!(live.list().len(), 1);
         assert_eq!(live.list()[0].content.title, "Lunges");
         assert_eq!(live.list()[0].started_ms, NOW);
+        assert_eq!(
+            serde_json::to_value(live.list()[0]).unwrap()["origin"],
+            json!({"kind": "agent", "name": "coach title", "conversation_key": "coach"})
+        );
         for name in ["a", "b", "c"] {
-            live.set(&Caller::Plugin(name.into()), start(name), NOW)
-                .unwrap();
+            live.set(&plugin(name), start(name), NOW).unwrap();
         }
-        let refused = live.set(&Caller::Root, start("fifth"), NOW).unwrap_err();
+        let refused = live.set(&root(), start("fifth"), NOW).unwrap_err();
         assert!(refused.to_string().contains("4 live activities"));
         live.end(
             &coach,
             End {
                 dismiss_after_ms: Some(300_000),
+                agent: None,
             },
             NOW + 2,
         )
         .unwrap();
-        live.set(&Caller::Root, start("fifth"), NOW + 3).unwrap();
+        live.set(&root(), start("fifth"), NOW + 3).unwrap();
         let ended = live
             .list()
             .into_iter()
@@ -455,7 +499,7 @@ mod tests {
     #[test]
     fn updates_need_a_showing_activity_and_valid_fields() {
         let mut live = Live::default();
-        let coach = Caller::Agent("coach".into());
+        let coach = agent("coach");
         let update = |clear: &[&str]| Set {
             content: None,
             update: Some(Update {
@@ -463,6 +507,7 @@ mod tests {
                 clear: clear.iter().map(|s| s.to_string()).collect(),
                 ..Update::default()
             }),
+            agent: None,
         };
         assert!(live.set(&coach, update(&[]), NOW).is_err());
         live.set(&coach, start("Squats"), NOW).unwrap();
@@ -478,9 +523,10 @@ mod tests {
         assert!(live.set(&coach, start(""), NOW).is_err());
         assert!(
             live.end(
-                &Caller::Root,
+                &root(),
                 End {
-                    dismiss_after_ms: None
+                    dismiss_after_ms: None,
+                    agent: None,
                 },
                 NOW
             )
@@ -490,7 +536,8 @@ mod tests {
             live.end(
                 &coach,
                 End {
-                    dismiss_after_ms: Some(5 * 60 * 60 * 1000)
+                    dismiss_after_ms: Some(5 * 60 * 60 * 1000),
+                    agent: None,
                 },
                 NOW
             )
@@ -501,11 +548,9 @@ mod tests {
     #[test]
     fn agents_that_exit_and_old_activities_end() {
         let mut live = Live::default();
-        live.set(&Caller::Agent("coach".into()), start("Squats"), NOW)
-            .unwrap();
-        live.set(&Caller::Agent("other".into()), start("Build"), NOW)
-            .unwrap();
-        live.set(&Caller::Root, start("Root"), NOW).unwrap();
+        live.set(&agent("coach"), start("Squats"), NOW).unwrap();
+        live.set(&agent("other"), start("Build"), NOW).unwrap();
+        live.set(&root(), start("Root"), NOW).unwrap();
         let listed = vec![
             json!({"conversation_key": "coach", "state": "idle"}),
             json!({"conversation_key": "other", "state": "exited"}),
