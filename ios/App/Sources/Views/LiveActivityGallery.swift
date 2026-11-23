@@ -4,7 +4,7 @@ import SwiftUI
 #if DEBUG
 
 /// `-UITestScenario liveactivity` with `MUX_LIVE_GALLERY` one of `status`,
-/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `ended`, `command`, `command-muted`, and with usage `usage`,
+/// `many`, `needs`, `needs-busy`, `long`, `quiet`, `coach`, `print`, `ended`, `command`, `command-muted`, and with usage `usage`,
 /// `usage-low`, `usage-critical`, `usage-critical-needs`, `usage-two`: the Live Activity views as the
 /// lock screen and the Dynamic Island place them, over a busy wallpaper, for
 /// screenshots where WidgetKit cannot run.
@@ -66,7 +66,14 @@ struct LiveActivityGallery: View {
                 title: "Squats · set 3 of 5", subtitle: "Next: 8 reps at 100 kg",
                 status: .init(text: "Rest", tone: "accent"), progress: .init(value: 3, total: 5),
                 timer: .init(ends: ms(90)), icon: "figure.strengthtraining.traditional", tone: "accent",
-                topic: "t-coach")),
+                source: "Coach", topic: "t-coach")),
+        // A watcher's: credited to its process, with no chat to open.
+        "print": .init(
+            kind: .agent,
+            content: LiveContent(
+                title: "Bracket print", subtitle: "Layer 112 of 240",
+                status: .init(text: "Printing", tone: "live"), progress: .init(value: 47, total: 100),
+                icon: "printer.fill", tone: "ok", source: "bambu-watch-p1p")),
         "command": .init(
             kind: .command,
             content: LiveCommand.content(state: "listening", last: "Two agents finished. Nothing waits on you.", began: ms(-724))),
