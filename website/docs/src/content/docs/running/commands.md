@@ -115,6 +115,26 @@ Live agents: their keys, provider, state, title, whether a question is open, and
 vendetta agent list [OPTIONS]
 ```
 
+### `vendetta agent key`
+
+Your own conversation\_key, printed alone, for VENDETTA\_AGENT.
+
+Pass it as VENDETTA\_AGENT to a script you start detached, so its `vendetta alert`, `timer`, and `live` are yours: systemd-run --user --setenv=VENDETTA\_AGENT="$(vendetta agent key)" ...
+
+```text
+vendetta agent key [OPTIONS]
+```
+
+```text
+Options:
+      --socket <SOCKET>
+          Connect to a specific tmux socket
+      --client <CLIENT>
+          Originating tmux client (set by the popup binding)
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `vendetta agent sessions`
 
 Real tmux project sessions, shell-only ones included; `create --project` takes a name
