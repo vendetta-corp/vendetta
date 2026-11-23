@@ -370,6 +370,20 @@ fn held(selectors: &[VaultSelector], scheme: &str, vault: &Vault) -> bool {
         .any(|selector| names(selector, scheme, vault))
 }
 
+/// Whether agents see a vault under the policy now: never the status's
+/// `agent_vaults`, which holds the policy of its last read, a minute old, so a
+/// switch rebuilt right after its press showed the old value.
+fn sees(policy: &PolicyView, scheme: &str, vault: &Vault) -> bool {
+    super::policy::agent_sees(
+        &policy.effective,
+        scheme,
+        &vendetta_protocol::secrets::VaultName {
+            id: vault.id.clone(),
+            name: vault.name.clone(),
+        },
+    )
+}
+
 /// A vault's detail: its provider and whether its session writes there.
 fn vault_detail(provider: &ProviderSummary, vault: &Vault) -> String {
     let name = line(&provider.status.name);
@@ -403,7 +417,7 @@ fn vaults(page: &mut Builder, input: &Input) -> Option<String> {
     let mut children = Vec::new();
     for provider in &input.status.providers {
         for vault in &provider.status.vaults {
-            let value = provider.agent_vaults.contains(&vault.id);
+            let value = sees(input.policy, &provider.scheme, vault);
             let in_config = held(&input.policy.config.agent_vaults, &provider.scheme, vault);
             children.push(page.add(
                 &key("vault", &[&provider.scheme, &vault.id]),
@@ -419,7 +433,7 @@ fn saves(page: &mut Builder, input: &Input) -> Option<String> {
     let policy = input.policy;
     for provider in &input.status.providers {
         for vault in &provider.status.vaults {
-            if !vault.writable || !provider.agent_vaults.contains(&vault.id) {
+            if !vault.writable || !sees(policy, &provider.scheme, vault) {
                 continue;
             }
             let value = held(&policy.effective.save_vaults, &provider.scheme, vault);
