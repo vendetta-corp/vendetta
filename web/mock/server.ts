@@ -21,7 +21,7 @@ import { ask, askable } from "./questions";
 import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
-import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt } from "./chat";
+import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
 import { handlePage, handleTimer } from "./pages";
 import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
@@ -76,6 +76,7 @@ function reset() {
   for (const k of Object.keys(blobs)) delete blobs[k];
   Object.assign(blobs, structuredClone(initial.blobs));
   for (const k of Object.keys(queues)) delete queues[k];
+  resetTurns();
   for (const k of Object.keys(pageStates)) delete pageStates[k];
   setTasks(structuredClone(initial.tasks));
   setSchedules(structuredClone(initial.schedules));
