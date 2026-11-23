@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import * as chat from "../kit/chatState";
 import { displayName } from "../kit/chatState";
 import type * as Wire from "../kit/wire";
-import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, notifies } from "../kit/models";
+import { type Blob as WireBlob, type Choice, type Message, type MessageKind, fromWire, isBlank, isFinal, notifies, sourceLabel } from "../kit/models";
 import { type SchedulerStatus } from "../kit/schedules";
 import {
   type HistoryEntry,
@@ -273,7 +273,10 @@ type Listener = () => void;
 export interface AlertNotice {
   id: number;
   message: Message;
+  /** The chat's name, or for a root-chat alert what sounded it: "From bambu-watch-p1p". */
   chat: string;
+  /** `chat` names the alert's source, not its chat. */
+  source?: boolean;
   sound: AlertSound;
 }
 
@@ -1950,7 +1953,9 @@ export class AppStore {
   private alert(message: Message, sound: AlertSound) {
     if (this.alertSounds) this.alerts.play(sound);
     if (message.topic && !this.state.topics[message.topic]) return;
-    const title = message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic);
+    // A root-chat alert says what sounded it, "From bambu-watch-p1p"; an agent's names its chat.
+    const source = message.topic ? undefined : sourceLabel(message);
+    const title = source ?? (message.topic && this.state.topics[message.topic]?.master ? "Master" : displayName(this.state, message.topic));
     // In the background the server's push shows it.
     if (this.pushEnabled && !this.foreground) return;
     if (document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
@@ -1960,7 +1965,7 @@ export class AppStore {
         this.show({ kind: "topic", topic: message.topic });
         n.close();
       };
-    } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: ++toastSeq, message, chat: title, sound });
+    } else if (!this.isViewing(message.topic) || pagesOpen().length) this.noticeAlert({ id: ++toastSeq, message, chat: title, ...(source ? { source: true } : {}), sound });
   }
 
   private noticeAlert(notice: AlertNotice) {

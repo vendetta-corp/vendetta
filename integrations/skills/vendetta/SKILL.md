@@ -180,7 +180,9 @@ vendetta schedule add --id deploy-check-nov-1 \
   `vendetta schedule remove --id ID` removes one.
 - Schedule only what the owner asked for or agreed to. To ping the owner rather
   than yourself, use `vendetta alert` or `vendetta timer` (the
-  `vendetta-alerts` skill).
+  `vendetta-alerts` skill). A script you start detached that runs them needs
+  `VENDETTA_AGENT="$(vendetta agent key)"` in its environment to alert in your
+  chat, as `systemd-run --user --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...`.
 
 ## Project files
 

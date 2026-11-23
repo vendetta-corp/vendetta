@@ -1148,8 +1148,9 @@ pub trait Transport: Send {
     /// Live display of a running agent's tool calls in flight, oldest first.
     fn show_tools(&mut self, _destination: &Destination, _tools: &[app_wire::ToolCall]) {}
     /// An agent's timer started: a countdown to alert `id`, in `destination`
-    /// or, without one, the root chat. Best effort and never retried, as are
-    /// `alert` and `timer_cancelled`; only the app shows them.
+    /// or, without one, the root chat, where `origin` names the plugin or
+    /// process that set it. Best effort and never retried, as are `alert` and
+    /// `timer_cancelled`; only the app shows them.
     fn timer_started(
         &mut self,
         _destination: Option<&Destination>,
@@ -1157,6 +1158,7 @@ pub trait Transport: Send {
         _text: &str,
         _ends_ms: i64,
         _sound: app_wire::AlertSound,
+        _origin: Option<&app_wire::Origin>,
     ) -> Result<()> {
         Ok(())
     }
@@ -1168,6 +1170,7 @@ pub trait Transport: Send {
         _id: u64,
         _text: &str,
         _sound: app_wire::AlertSound,
+        _origin: Option<&app_wire::Origin>,
     ) -> Result<()> {
         Ok(())
     }

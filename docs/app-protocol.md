@@ -1473,7 +1473,7 @@ with the alert's sound when it is due. The owner cancels a running timer with
 `timer {action:"cancel", id}` and the agent with `vendetta alert --cancel ID`;
 an `edit` then sets `cancelled`, and nothing sounds.
 An alert's push is titled as its chat, as any notice is, except in the root chat:
-there it is titled with its `origin`'s `name`.
+there it is titled "From NAME", `NAME` its `origin`'s `name`.
 
 ### Live Activities
 
@@ -1521,7 +1521,7 @@ One rule makes them agree:
 
 - A notice is titled as the apps title the chat, its project beneath (APNs
   `alert.subtitle`), and names its chat and message (`topic`, `message`); a root-chat
-  alert or timer is titled with its `origin`'s `name` instead.
+  alert or timer is titled "From NAME", `NAME` its `origin`'s `name`, instead.
 - `badge` is what the apps count as unread: an agent's messages past a chat's read
   marker, not history copies, in agent chats that are not muted (a timer from its
   start); never the root chat.

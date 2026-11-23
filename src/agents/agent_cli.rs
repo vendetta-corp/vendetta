@@ -61,6 +61,12 @@ pub(crate) enum Command {
     /// Live agents: their keys, provider, state, title, whether a question is
     /// open, and where they are shown.
     List,
+    /// Your own conversation_key, printed alone, for VENDETTA_AGENT.
+    ///
+    /// Pass it as VENDETTA_AGENT to a script you start detached, so its
+    /// `vendetta alert`, `timer`, and `live` are yours: systemd-run --user
+    /// --setenv=VENDETTA_AGENT="$(vendetta agent key)" ...
+    Key,
     /// Real tmux project sessions, shell-only ones included; `create
     /// --project` takes a name.
     Sessions,
@@ -416,6 +422,11 @@ fn worker() -> Result<Client> {
 /// `vendetta agent`: prints the core's JSON reply. Exits 1 on an error or a
 /// refusal, 2 when the outcome is uncertain.
 pub(crate) fn command(command: Command) -> Result<()> {
+    if let Command::Key = command {
+        let reply = worker()?.request(&vendetta_protocol::rpc::alerts::AgentKey {})?;
+        println!("{}", reply.conversation_key);
+        return Ok(());
+    }
     let result = worker().and_then(|client| run(&client, command));
     finish(result)
 }
@@ -463,6 +474,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
     let mut replies = None;
     let (method, arguments) = match command {
         Command::List => typed(ListAgents {})?,
+        Command::Key => typed(vendetta_protocol::rpc::alerts::AgentKey {})?,
         Command::Sessions => typed(ListTmuxSessions {})?,
         Command::History { limit } => typed(ListHistory {
             limit,

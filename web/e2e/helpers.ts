@@ -95,10 +95,11 @@ export async function refresh(page: Page) {
   await expect.poll(() => page.evaluate(() => (window as unknown as { pills: string[] }).pills), { timeout: 20_000 }).toContain("Up to date");
 }
 
-/** An agent's alert falls due: live now, `age` ms after it was raised, or only in the next snapshot. */
-export async function fireAlert(topic: string, text: string, options: { sound?: string; age?: number; quiet?: boolean } = {}) {
+/** An agent's alert falls due (`topic` "" in the root chat, from `origin`): live now, `age` ms after it was raised, or only in the next snapshot. */
+export async function fireAlert(topic: string, text: string, options: { sound?: string; age?: number; quiet?: boolean; origin?: { kind: string; name: string } } = {}) {
   const query = new URLSearchParams({ topic, text, sound: options.sound ?? "ping", age: String(options.age ?? 0) });
   if (options.quiet) query.set("quiet", "1");
+  if (options.origin) query.set("origin_kind", options.origin.kind), query.set("origin_name", options.origin.name);
   expect((await fetch(`${MOCK}/alert?${query}`)).ok).toBe(true);
 }
 

@@ -8,7 +8,8 @@ description: Sound an alert or start a countdown timer on the owner's phone and 
 `vendetta alert` sends the owner a short message that plays a sound in the
 Vendetta app, even with notifications muted. `vendetta timer` starts a
 countdown the chat shows at once and rings when it ends. Both arrive in your
-own chat (the root chat when run outside an agent).
+own chat (the root chat when run outside an agent, shown as from the script's
+systemd unit or name).
 
 Only the Vendetta app and web client show them. Telegram and Discord show
 neither, and the command still succeeds. If the owner follows you there, say
@@ -37,6 +38,24 @@ vendetta alert --cancel 1793400457188000
   one that has not sounded, such as a rest timer the owner no longer needs.
 - Pending alerts live in the Vendetta worker's memory; a worker restart drops
   them.
+
+## Scripts you start detached
+
+A script you start in the background outside your process tree (`systemd-run`,
+`setsid`, `nohup`, a cron job) is no longer yours: its `vendetta alert`,
+`timer`, and `live` land in the root chat. Pass it your key as `VENDETTA_AGENT`
+so they land in your chat and the owner can tap through to you:
+
+```sh
+systemd-run --user --unit=build-watch \
+  --setenv=VENDETTA_AGENT="$(vendetta agent key)" ./watch-build.sh
+VENDETTA_AGENT="$(vendetta agent key)" setsid -f ./watch-build.sh
+```
+
+The key keeps working after you exit: the alert still lands in your chat. A
+Live Activity needs you running and ends when you exit. Without it, the owner
+sees the alert in the root chat as from the unit's name (`build-watch`), else
+the script's file name.
 
 ## Live Activities on the iPhone
 

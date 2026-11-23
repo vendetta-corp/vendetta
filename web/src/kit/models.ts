@@ -509,7 +509,7 @@ export interface Origin {
   via?: Wire.OriginVia;
 }
 
-const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation", "person", "plugin"] satisfies Wire.OriginKind[];
+const ORIGIN_KINDS: readonly string[] = ["agent", "worker", "schedule", "dictation", "person", "plugin", "process"] satisfies Wire.OriginKind[];
 const VIA_KINDS: readonly string[] = ["app", "terminal", "agent", "dictation", "schedule"] satisfies Wire.OriginViaKind[];
 
 function parseOrigin(value: unknown): Origin | undefined {
@@ -543,8 +543,19 @@ export function originTitle(origin: Origin): string {
   return kitOriginTitle(origin.kind, origin.name);
 }
 
+/**
+ * What sounded a root-chat alert or timer, as its card names it: "From bambu-watch-p1p".
+ * An agent's own alerts have none: their chat is the agent.
+ */
+export function sourceLabel(message: Message): string | undefined {
+  const origin = message.from === "agent" ? message.origin : undefined;
+  if (!origin || (origin.kind !== "process" && origin.kind !== "plugin") || (!message.alert && !message.timer)) return undefined;
+  return origin.name ? `From ${origin.name}` : origin.kind === "process" ? "From a process" : "From a plugin";
+}
+
 /** Who wrote a message, in a reply's quote. */
 export function senderName(message: Message): string {
+  if (message.from === "agent") return message.origin?.name ?? "Agent";
   if (message.origin) {
     const { lead, name } = originLabel(message.origin);
     return name && message.origin.kind === "agent" ? name : name ? `${lead} ${name}` : lead;
