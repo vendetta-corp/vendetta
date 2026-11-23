@@ -1377,8 +1377,7 @@ struct ComposerField: UIViewRepresentable {
                 view.finishEdit(NSRange(location: chip.location, length: 0))
                 return false
             }
-            guard view.handleBlockEdit(range, replacement: text) else { return false }
-            return view.typeInSwitchedStyle(range, text)
+            return view.handleBlockEdit(range, replacement: text)
         }
 
         func textViewDidChangeSelection(_ view: UITextView) {
@@ -1421,6 +1420,14 @@ final class PastingTextView: UITextView {
     var switchedStyle: [NSAttributedString.Key: Any]?
     /// Where the caret was when the style was switched.
     var switchedAt = NSRange(location: NSNotFound, length: 0)
+
+    /// What the keyboard types: in the style switched at the caret, when one was. UIKit types
+    /// with the style of the text before the caret, and its own insertText may skip the
+    /// delegate; a line break stays UIKit's, for the lists' handling.
+    override func insertText(_ text: String) {
+        if !text.contains("\n"), !typeInSwitchedStyle(selectedRange, text) { return }
+        super.insertText(text)
+    }
     /// People's names drawn as chips beside `@Photo N`, longest first.
     var chipNames: [String] = [] {
         didSet {
