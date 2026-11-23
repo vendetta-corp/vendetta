@@ -259,7 +259,8 @@ extension AppModel {
         let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         if !manager && !prompt.isEmpty { args["prompt"] = .string(prompt) }
         if ephemeral { args["ephemeral"] = true }
-        if !manager && !attachments.isEmpty { args[Self.createAttachmentsKey] = .array(attachments.map(\.wire)) }
+        // A manager takes only a voice note, its transcript the request.
+        if !attachments.isEmpty { args[Self.createAttachmentsKey] = .array(attachments.map(\.wire)) }
         if manager {
             args["manager"] = true
             if !members.isEmpty { args["members"] = .array(members.map(JSON.string)) }
