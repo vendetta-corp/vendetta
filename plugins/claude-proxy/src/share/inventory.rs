@@ -525,7 +525,9 @@ fn server(name: &str, definition: &Value, source: &str, root: Option<&Path>) -> 
 }
 
 /// `${VAR}` and `${VAR:-default}` in every string, as Claude expands them;
-/// `${CLAUDE_PLUGIN_ROOT}` is a plugin's folder.
+/// `${CLAUDE_PLUGIN_ROOT}` is a plugin's folder. An unset `${VAR}` with no
+/// default stays as written, as in Claude: the server may expand it itself
+/// from its own environment (`pass-cli run`, `mcp-remote`'s headers).
 fn expand(value: &mut Value, root: Option<&Path>) {
     match value {
         Value::String(text) => *text = expand_text(text, root),
@@ -554,7 +556,10 @@ pub fn expand_text(text: &str, root: Option<&Path>) -> String {
         } else {
             std::env::var(variable).ok()
         };
-        out.push_str(&value.or(default.map(str::to_owned)).unwrap_or_default());
+        match value.or(default.map(str::to_owned)) {
+            Some(value) => out.push_str(&value),
+            None => out.push_str(&rest[start..start + end + 1]),
+        }
         rest = &rest[start + end + 1..];
     }
     out.push_str(rest);
@@ -714,7 +719,7 @@ mod tests {
         std::fs::write(
             &paths.claude_json,
             json!({"mcpServers": {
-                "gate": {"command": "/bin/gate", "args": ["--key", "${VENDETTA_SHARE_TEST_TOKEN}"], "env": {"TOKEN": "S3CRET-ENV"}},
+                "gate": {"command": "/bin/gate", "args": ["--key", "${VENDETTA_SHARE_TEST_TOKEN}", "--header", "Bearer ${VENDETTA_SHARE_TEST_UNSET}", "${VENDETTA_SHARE_TEST_UNSET:-fallback}"], "env": {"TOKEN": "S3CRET-ENV"}},
                 "web": {"type": "http", "url": "http://127.0.0.1:9/mcp", "headers": {"Authorization": "Bearer S3CRET-HEADER"}},
                 "old": {"type": "sse", "url": "http://127.0.0.1:9/sse"},
                 "bad name": {"command": "x"},
@@ -727,6 +732,11 @@ mod tests {
             inventory.servers["gate"].definition["args"][1],
             "S3CRET-VALUE"
         );
+        assert_eq!(
+            inventory.servers["gate"].definition["args"][3],
+            "Bearer ${VENDETTA_SHARE_TEST_UNSET}"
+        );
+        assert_eq!(inventory.servers["gate"].definition["args"][4], "fallback");
         let report = inventory.report().to_string();
         for secret in ["S3CRET", "/bin/gate", "127.0.0.1", "Bearer"] {
             assert!(
