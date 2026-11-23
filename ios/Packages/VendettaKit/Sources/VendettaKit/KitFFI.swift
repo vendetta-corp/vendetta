@@ -6275,12 +6275,30 @@ public func FfiConverterTypeKitTree_lower(_ value: KitTree) -> RustBuffer {
 public struct KitTreeRow {
     public var topic: UInt32
     public var depth: UInt32
+    /**
+     * On a top-level row of a member none of whose managers share its
+     * project: its oldest manager's topic index, which "Managed by" opens.
+     */
+    public var managedBy: UInt32?
+    /**
+     * On a nested row in another project than its manager's: the row shows its project.
+     */
+    public var elsewhere: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(topic: UInt32, depth: UInt32) {
+    public init(topic: UInt32, depth: UInt32, 
+        /**
+         * On a top-level row of a member none of whose managers share its
+         * project: its oldest manager's topic index, which "Managed by" opens.
+         */managedBy: UInt32? = nil, 
+        /**
+         * On a nested row in another project than its manager's: the row shows its project.
+         */elsewhere: Bool = false) {
         self.topic = topic
         self.depth = depth
+        self.managedBy = managedBy
+        self.elsewhere = elsewhere
     }
 }
 
@@ -6297,12 +6315,20 @@ extension KitTreeRow: Equatable, Hashable {
         if lhs.depth != rhs.depth {
             return false
         }
+        if lhs.managedBy != rhs.managedBy {
+            return false
+        }
+        if lhs.elsewhere != rhs.elsewhere {
+            return false
+        }
         return true
     }
 
     public func hash(into hasher: inout Hasher) {
         hasher.combine(topic)
         hasher.combine(depth)
+        hasher.combine(managedBy)
+        hasher.combine(elsewhere)
     }
 }
 
@@ -6316,13 +6342,17 @@ public struct FfiConverterTypeKitTreeRow: FfiConverterRustBuffer {
         return
             try KitTreeRow(
                 topic: FfiConverterUInt32.read(from: &buf), 
-                depth: FfiConverterUInt32.read(from: &buf)
+                depth: FfiConverterUInt32.read(from: &buf), 
+                managedBy: FfiConverterOptionUInt32.read(from: &buf), 
+                elsewhere: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitTreeRow, into buf: inout [UInt8]) {
         FfiConverterUInt32.write(value.topic, into: &buf)
         FfiConverterUInt32.write(value.depth, into: &buf)
+        FfiConverterOptionUInt32.write(value.managedBy, into: &buf)
+        FfiConverterBool.write(value.elsewhere, into: &buf)
     }
 }
 

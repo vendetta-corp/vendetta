@@ -1013,9 +1013,24 @@ fn yes() -> bool {
     true
 }
 
+/// Each row `[topic, depth]`, with a third element `{managedBy, elsewhere}`
+/// holding whichever it has.
 fn rows_json(rows: &[crate::tree::Row]) -> serde_json::Value {
     rows.iter()
-        .map(|r| serde_json::json!([r.topic, r.depth]))
+        .map(|r| {
+            let mut marks = serde_json::Map::new();
+            if let Some(manager) = r.managed_by {
+                marks.insert("managedBy".into(), manager.into());
+            }
+            if r.elsewhere {
+                marks.insert("elsewhere".into(), true.into());
+            }
+            if marks.is_empty() {
+                serde_json::json!([r.topic, r.depth])
+            } else {
+                serde_json::json!([r.topic, r.depth, marks])
+            }
+        })
         .collect()
 }
 
@@ -1026,6 +1041,7 @@ fn rows_read(rows: &[u32]) -> Vec<crate::tree::Row> {
         .map(|pair| crate::tree::Row {
             topic: pair[0] as usize,
             depth: pair[1],
+            ..Default::default()
         })
         .collect()
 }
@@ -1048,7 +1064,7 @@ fn list_topics(topics: &[ListTopic]) -> Vec<crate::tree::TreeTopic<'_>> {
 }
 
 /// The chats by project, pinned ones first: `ListQuery` in, and out
-/// `{master, sections: [{id, title, rows: [[topic, depth], …]}]}`, topics by
+/// `{master, sections: [{id, title, rows: [[topic, depth, {managedBy, elsewhere}?], …]}]}`, topics by
 /// their index in the query.
 #[wasm_bindgen(js_name = treeBuild)]
 pub fn tree_build(json: &str) -> String {
@@ -1290,7 +1306,11 @@ pub fn tree_arrange(json: &str) -> String {
                 rows: s
                     .rows
                     .into_iter()
-                    .map(|(topic, depth)| crate::tree::Row { topic, depth })
+                    .map(|(topic, depth)| crate::tree::Row {
+                        topic,
+                        depth,
+                        ..Default::default()
+                    })
                     .collect(),
             })
             .collect(),
