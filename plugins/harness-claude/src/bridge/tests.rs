@@ -260,6 +260,15 @@ fn a_prompt_tells_the_mod_how_it_names_the_session() {
     assert_eq!(shared(json!("none")), "none");
 }
 #[test]
+fn an_interrupt_outlasts_the_mods_turn_end_wait() {
+    // The Mod waits 2000 ms for a refused tool's turn to end before settling.
+    let mod_wait = Duration::from_millis(2000);
+    assert!(command_time(&json!({"op":"interrupt"}), false) >= mod_wait + Duration::from_secs(2));
+    assert!(command_time(&json!({"op":"interrupt"}), false) < Duration::from_secs(10));
+    assert_eq!(command_time(&json!({"op":"submit"}), false), COMMAND_TIME);
+    assert_eq!(command_time(&json!({"op":"submit"}), true), SLASH_TIME);
+}
+#[test]
 fn interrupt_needs_a_running_turn_without_a_question() {
     let mut host = host();
     let interrupt = |host: &Host| {

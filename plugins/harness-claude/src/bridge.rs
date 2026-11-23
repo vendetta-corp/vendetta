@@ -35,6 +35,9 @@ const COMMAND_TIME: Duration = Duration::from_secs(2);
 /// A slash command run while idle: Claude may take a while over one, and the
 /// Mod looks for a dialog it opened meanwhile.
 const SLASH_TIME: Duration = Duration::from_secs(8);
+/// An interrupt: the Mod waits up to 2 s for a turn whose tools it refused to
+/// end, then settles; the helper outlasts that wait. The worker allows 10 s.
+const INTERRUPT_TIME: Duration = Duration::from_secs(5);
 const BODY_LIMIT: usize = 256 * 1024;
 const EXTERNAL_LIMIT: usize = 128 * 1024;
 /// A command list is larger than any other reply.
@@ -1136,12 +1139,13 @@ impl Host {
                     && command["text"]
                         .as_str()
                         .is_some_and(|text| text.trim_start().starts_with('/'));
+                let time = command_time(&command, slash);
                 self.pending = Some(Pending {
                     id,
                     session_id: self.identity.session_id.clone(),
                     command: Some(command),
                     stream,
-                    deadline: Instant::now() + if slash { SLASH_TIME } else { COMMAND_TIME },
+                    deadline: Instant::now() + time,
                     dispatched: false,
                     queued,
                     submit,
@@ -1409,6 +1413,16 @@ fn wait_listeners(
     }
 }
 
+/// How long the Mod has to settle a command.
+fn command_time(command: &Value, slash: bool) -> Duration {
+    if slash {
+        SLASH_TIME
+    } else if command["op"] == "interrupt" {
+        INTERRUPT_TIME
+    } else {
+        COMMAND_TIME
+    }
+}
 fn wake_deadline(host: &Host, health: Instant) -> Instant {
     let mut deadline = health;
     if let Some(pending) = &host.pending {
