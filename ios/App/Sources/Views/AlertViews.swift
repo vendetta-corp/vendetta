@@ -22,17 +22,18 @@ extension Message {
 }
 
 extension View {
-    /// A top overlay below the status bar and the island. The overlays over
-    /// the navigation stack span the whole screen, as the stack does, so their
-    /// content starts under the status bar: this pads it by the safe area its
-    /// frame still overlaps, none once it is laid out inside it.
+    /// A top overlay over the navigation stack, below the status bar and the
+    /// island: the stack spans the whole screen, so the overlay starts at its
+    /// top edge, padded by the window's top safe area.
     func belowStatusBar() -> some View {
-        GeometryReader { proxy in
-            self
-                .padding(.top, proxy.safeAreaInsets.top)
-                .frame(maxWidth: .infinity, alignment: .top)
-                .ignoresSafeArea(edges: .top)
-        }
+        padding(.top, UIApplication.shared.windowTopInset).ignoresSafeArea(edges: .top)
+    }
+}
+
+extension UIApplication {
+    /// The key window's top safe area: the status bar and the island.
+    var windowTopInset: CGFloat {
+        connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
     }
 }
 
@@ -85,9 +86,11 @@ struct AlertBannerView: View {
     @Environment(AppModel.self) private var model
     /// Closes the screen it shows over before the chat opens, as a page full screen.
     var leave: (() -> Void)? = nil
+    /// Over the navigation stack, which spans the whole screen.
+    var overStack = false
 
     var body: some View {
-        if model.alertNotice != nil { banner.belowStatusBar() }
+        if overStack { banner.belowStatusBar() } else { banner }
     }
 
     @ViewBuilder private var banner: some View {
