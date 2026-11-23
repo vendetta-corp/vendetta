@@ -1297,6 +1297,8 @@ mod tests {
             "set_agent_choice",
             "answer_agent_approval",
             "read_agent_approval",
+            "answer_agent_dialog",
+            "read_agent_dialog",
             "create_schedule",
             "trust_project",
             "focus_machine_agent",

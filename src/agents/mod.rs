@@ -7,6 +7,7 @@ pub(crate) mod auto_delete;
 pub(crate) mod command_feed;
 pub(crate) mod declared;
 pub(crate) mod deletion;
+pub(crate) mod dialogs;
 pub(crate) mod discovery;
 pub(crate) mod harness;
 pub(crate) mod harness_link;

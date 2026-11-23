@@ -217,6 +217,25 @@ impl Request for AnswerAgentApproval {
     type Reply = Value;
 }
 
+/// The owner's answer to the dialog `dialog_id` an agent's terminal shows
+/// that its bridge did not raise: one of its options by index, or the text
+/// its field takes. Typed into the agent's tmux pane, then seen closed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerAgentDialog {
+    pub id: String,
+    pub dialog_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub option: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl Request for AnswerAgentDialog {
+    const METHOD: &'static str = "answer_agent_dialog";
+    type Reply = Value;
+}
+
 /// A final reply's text, by its reference.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
