@@ -471,6 +471,10 @@ pub struct ReplyDocument {
     pub caption: Option<String>,
 }
 
+/// The press an app sends for Send now on the owner's waiting message:
+/// the agent's turn stops, and what waits for it goes next.
+pub const SEND_NOW: &str = "n:now";
+
 /// Quoted prompt context only, held in memory: never persisted or a command.
 #[derive(Clone)]
 pub struct ReplyText {
