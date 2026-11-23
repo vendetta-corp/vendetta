@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { holdToRecord, test } from "./helpers";
 // The new chat screen: a big composer, its project and ephemeral at the top, chips for
 // what the agent runs on, Send to start it, and To Master.
 import { type Page, expect } from "@playwright/test";
@@ -144,6 +144,20 @@ test("opened from a project, it starts there; a manager takes the text as its re
   await expect.poll(launches, { timeout: 15_000 }).toEqual([expect.objectContaining({ project: "homelab", manager: true, task: "Upgrade the cluster\ntoday" })]);
 });
 
+test("a manager takes a voice note as its request, shown in its chat", async ({ page }) => {
+  await open(page, "#/project/homelab");
+  await page.getByRole("main", { name: "homelab" }).getByRole("button", { name: "New agent" }).first().click();
+  await screen(page).getByRole("button", { name: "Type: Agent" }).click();
+  await page.getByRole("menuitemradio", { name: /Manager/ }).click();
+  await holdToRecord(page);
+  await expect.poll(launches, { timeout: 15_000 }).toEqual([
+    expect.objectContaining({ manager: true, attachments: [expect.objectContaining({ kind: "voice" })] }),
+  ]);
+  expect((await launches())[0]).not.toHaveProperty("task");
+  await page.getByRole("link", { name: /^New manager/ }).first().click();
+  await expect(page.locator(".message--owner .audio")).toBeVisible({ timeout: 15_000 });
+});
+
 test("photos and files go with an agent's first message, an admin's project too; a manager's request is text alone", async ({ page }) => {
   // The admin's own projects open their agents in the project's Agents window.
   await open(page, "", ["/features?admin=true"]);
@@ -168,7 +182,7 @@ test("photos and files go with an agent's first message, an admin's project too;
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
   await expect(screen(page).getByRole("button", { name: "Start in vendetta" })).toBeDisabled();
-  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text alone: remove the attachments, or start an Agent.");
+  await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text or a voice note: remove the attachments, or start an Agent.");
   await shot(page, "new-chat-manager-attachments");
   // An agent takes them, in the one create request.
   await screen(page).getByRole("button", { name: "Type: Manager" }).click();
