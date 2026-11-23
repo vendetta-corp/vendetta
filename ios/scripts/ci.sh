@@ -74,6 +74,14 @@ else
 fi
 tail -5 "$OUT/kit.log"
 
+# The app is built before the app tests, so slow or failing tests never cost the build its time.
+step "unsigned ipa"
+if bounded 1800 scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
+  echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
+else
+  echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
+fi
+
 UDID=$([ $simulators = 1 ] && bounded 120 xcrun simctl list devices available -j | /usr/bin/python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]
@@ -130,10 +138,4 @@ fi
 rm -rf "$OUT/tests.xcresult"
 fi
 
-step "unsigned ipa"
-if bounded 1800 scripts/build-ipa.sh "$OUT/Vendetta.ipa" "${RUN:+$((RUN + ${BUILD_BASE:-0}))}"; then
-  echo "ipa: built $(stat -f %z "$OUT/Vendetta.ipa") bytes" | tee -a "$OUT/summary.txt"
-else
-  echo "ipa: FAILED" | tee -a "$OUT/summary.txt"; status=1
-fi
 exit $status
