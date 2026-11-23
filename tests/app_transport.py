@@ -551,11 +551,14 @@ def alerts(client, seen, env, root, binary, chat):
                              capture_output=True, text=True, timeout=20, check=True).stdout
     assert ' in the chat of ' in printed, printed
     message = arrived('Watcher saw it')
-    assert message['topic'] == chat, message
+    assert message['topic'] == chat and 'origin' not in message, message
     stray = subprocess.run([str(binary), 'alert', 'Stray watcher'], env={**env, 'VENDETTA_AGENT': 'gone'},
                            capture_output=True, text=True, timeout=20, check=True).stdout
     assert 'in the root chat;' in stray, stray
-    assert arrived('Stray watcher').get('topic') is None
+    stray = arrived('Stray watcher')
+    # Credited to no agent, it lands in the root chat naming the process that ran `vendetta`.
+    assert stray.get('topic') is None, stray
+    assert stray['origin']['kind'] == 'process' and stray['origin']['name'].strip(), stray
     print("PASS VENDETTA_AGENT from `vendetta agent key` credits a detached script's alert to its agent")
 
     started = time.monotonic()
@@ -565,6 +568,7 @@ def alerts(client, seen, env, root, binary, chat):
     message = arrived('Back to work')
     assert time.monotonic() - started >= 1.5, 'the alert fired early'
     assert message.get('topic') is None and message['alert'] == 'chime', message
+    assert message['origin']['kind'] == 'process', message
     for argv in (['alert', ''], ['alert', 'x', '--in', '2d'], ['alert', 'x', '--in', '25h'],
                  ['alert', 'x', '--in', '1m', '--at', '10:00'], ['alert', 'x', '--sound', 'siren'],
                  ['timer', '2d']):
@@ -597,6 +601,7 @@ def timers(client, seen, env, root, binary, chat):
     rest = agent('timer', '11s', 'Rest over', '--sound', 'bell')
     running = shown(rest, 'running', 'message')
     assert running['topic'] == chat and running['text'] == 'Rest over' and 'alert' not in running, running
+    assert 'origin' not in running, running
     assert abs(running['timer']['ends_ms'] - (time.time() + 11 - (time.monotonic() - started)) * 1000) < 5000
     print("PASS an agent's timer shows its countdown in its chat at once, without a sound")
 

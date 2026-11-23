@@ -154,7 +154,7 @@ pub(super) fn notify_alerting(state: &mut State, message: &wire::Message, alerti
         .and_then(|origin| origin.name.clone())
     {
         Some(name) if topic.is_none() && (message.alert.is_some() || message.timer.is_some()) => {
-            (name, None)
+            (format!("From {name}"), None)
         }
         _ => titled(state, topic.as_deref()),
     };

@@ -213,7 +213,7 @@ def main():
             _, _, opened = pushed(3)
             notice = json.loads(opened['plaintext'])
             assert (notice['title'], notice['body'], notice.get('topic'), notice['alert']) == (
-                'bambu-watch-p1p', 'Print done', None, 'chime'), notice
+                'From bambu-watch-p1p', 'Print done', None, 'chime'), notice
             assert not notice.get('subtitle'), notice
             print('PASS a root-chat alert is titled with its source')
             client.send({'type': 'web_push_unsubscribe'})

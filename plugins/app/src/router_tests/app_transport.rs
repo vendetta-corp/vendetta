@@ -2101,7 +2101,11 @@ fn app_root_chat_alerts_and_timers_name_their_source() {
     assert_eq!(pushed.len(), 3, "{pushed:?}");
     assert_eq!(
         pushed[0],
-        ("Print done".to_owned(), "bambu-watch-p1p".to_owned(), None)
+        (
+            "Print done".to_owned(),
+            "From bambu-watch-p1p".to_owned(),
+            None
+        )
     );
     assert_eq!(
         pushed[1].1,
@@ -2120,7 +2124,7 @@ fn app_root_chat_alerts_and_timers_name_their_source() {
     );
     assert_eq!(
         titles(&receiver),
-        [("Review done".to_owned(), "github".to_owned(), None)]
+        [("Review done".to_owned(), "From github".to_owned(), None)]
     );
 }
 
