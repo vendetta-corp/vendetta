@@ -21,6 +21,37 @@ pub fn label(pending: &Pending) -> &'static str {
 }
 
 impl Router {
+    /// An uncertain interrupt only ever ends a running turn. Once its exact
+    /// process is seen out of that turn, it can do nothing more: it settles
+    /// at once, never repeated, instead of holding the chat's replies and
+    /// turn end until the fence timeout.
+    pub(super) fn settle_interrupts(&mut self, agents: &[Agent]) -> Result<()> {
+        let mut settled = false;
+        for index in 0..self.state.topics.len() {
+            let topic = &self.state.topics[index];
+            if !matches!(topic.pending, Some(Pending::Interrupt { .. }))
+                || !recovery::supported(&self.state, topic)
+            {
+                continue;
+            }
+            // Only the exact process seen idle settles it; one gone or
+            // replaced keeps the fence until its timeout.
+            let ended = agents.iter().any(|agent| {
+                agent.process_key == topic.process_key
+                    && agent.conversation_key == topic.conversation_key
+                    && !matches!(agent.state, AgentState::Running | AgentState::Unknown)
+            });
+            if ended {
+                recovery::retire_fence(&mut self.state, index, recovery::Disposition::TurnEnded)?;
+                settled = true;
+            }
+        }
+        if settled {
+            self.save()?;
+        }
+        Ok(())
+    }
+
     /// Retire fences and notice intents that stayed uncertain past the timeout.
     /// First sightings are kept in memory, so a restart only delays expiry.
     pub(super) fn expire_fences(&mut self) -> Result<()> {

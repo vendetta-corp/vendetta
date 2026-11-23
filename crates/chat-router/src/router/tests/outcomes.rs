@@ -597,3 +597,34 @@ fn send_now_stops_nothing_while_the_agent_is_not_mid_turn() {
             .any(|(_, text)| text.contains("not mid-turn"))
     );
 }
+
+#[test]
+fn send_now_whose_interrupt_fails_releases_the_chat_when_the_turn_ends() {
+    let (_directory, harness, mut router) = platform_fixture("running", true);
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.clone().unwrap();
+    harness.lock().input_receipt =
+        Some(json!({"id":"live-a","submitted":true,"prompt":"p1","delivery":"waiting"}));
+    harness.lock().prompts = vec![json!({"prompt":"p1","delivery":"waiting"})];
+    update(&mut router, &harness, 42, "waiting prompt", false);
+    router.tick().unwrap();
+    // The worker's interrupt errors: whether it reached the agent is unknown.
+    harness.lock().fail_interrupt = true;
+    send_now(&harness, 43, destination, "owner-message-42");
+    router.tick().unwrap();
+    assert_eq!(interrupts(&harness), 1);
+    assert!(matches!(
+        router.state.topics[0].pending,
+        Some(Pending::Interrupt { sequence: 43 })
+    ));
+    // Still mid-turn: the fence holds.
+    assert!(router.tick().is_err());
+    assert!(router.state.topics[0].pending.is_some());
+    // The turn ends: the interrupt can do nothing more, so the chat is free
+    // at once, its turn end delivered, and nothing is sent again.
+    harness.lock().agents[0]["state"] = json!("idle");
+    router.tick().unwrap();
+    assert!(router.state.topics[0].pending.is_none());
+    assert!(router.state.topics[0].running.is_none());
+    assert_eq!(interrupts(&harness), 1);
+}

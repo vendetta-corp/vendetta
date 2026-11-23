@@ -2055,6 +2055,9 @@ impl Router {
             false
         };
         let discovery = self.discover_observed();
+        if let Ok(agents) = &discovery {
+            self.settle_interrupts(agents)?;
+        }
         let mut failed = media_failed
             || session_cleanup_failed
             || discovery.is_err()

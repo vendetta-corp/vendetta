@@ -146,6 +146,8 @@ pastes never meet provider paste dialogs; slash commands stay terminal input.
 Interrupts end only a running turn: Claude/OMP/OpenCode through their native
 abort (also outside tmux), others with one Ctrl+C in the pinned pane. Refuse
 them, sending nothing, while idle or with a question or approval open.
+An uncertain interrupt settles, never repeated, once its exact process is seen
+out of its turn; until then it holds the chat as any fence does.
 Track question-menu receipts and remove their buttons after accepted answers,
 cancellation, or local resolution. A question still open whose menu the app lost
 to a restart is shown again once. Preserve failed/uncertain answer controls;
