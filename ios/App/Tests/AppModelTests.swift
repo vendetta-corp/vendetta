@@ -431,6 +431,12 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(brief.origin?.topic, "t-lead")
         XCTAssertEqual(model.state.messages["t-coach"]?.first { $0.origin != nil }?.origin?.title, "Schedule morning-training")
         XCTAssertEqual(model.state.messages[ChatState.rootKey]?.first { $0.origin != nil && $0.from == .owner }?.origin?.title, "Dictation")
+        // A root-chat alert and timer say what sounded them, and draw no origin card.
+        let root = model.state.messages[ChatState.rootKey] ?? []
+        let alert = try XCTUnwrap(root.first { $0.alert != nil && $0.timer == nil })
+        XCTAssertEqual(alert.alertSource, "From bambu-watch-p1p")
+        XCTAssertEqual(MessageRow.card(alert), .other)
+        XCTAssertEqual(root.first { $0.timer != nil }?.alertSource, "From shortcuts")
         // The owner's own prompt right after is its own run.
         model.send(text: "Hold off until the tests are green", topic: "t-lead")
         let mine = try XCTUnwrap(model.state.messages["t-lead"]?.last { $0.isOwn })
