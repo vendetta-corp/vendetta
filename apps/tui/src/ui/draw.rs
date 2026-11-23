@@ -891,6 +891,10 @@ impl App {
                 ),
                 (Action::Trust, self.trust_hint().unwrap_or_default()),
                 (Action::Collapse, "projects"),
+                (
+                    Action::OtherPlace,
+                    self.other_place().map_or("", |(_, word)| word),
+                ),
                 (Action::NextProject, "project"),
                 (Action::PreviewEnter, "type"),
                 (Action::Jump, "jump"),
@@ -920,6 +924,7 @@ impl App {
                             .iter()
                             .any(|agent| agent.manager || !agent.managers.is_empty()))
                     && (*action != Action::Trust || self.trust_hint().is_some())
+                    && (*action != Action::OtherPlace || self.other_place().is_some())
                     // The team's model and effort only on a manager.
                     && (*action != Action::TeamChoice
                         || self.selected_team_agents().iter().any(|agent| agent.manager))

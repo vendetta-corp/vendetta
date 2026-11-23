@@ -660,6 +660,7 @@ impl App {
                         &hostless_projects,
                         &nested,
                         0,
+                        false,
                     ));
                 }
             }
@@ -765,6 +766,7 @@ impl App {
                                 &hostless_projects,
                                 &nested,
                                 0,
+                                false,
                             ));
                         }
                     }
@@ -811,6 +813,7 @@ impl App {
                             &hostless_projects,
                             &nested,
                             0,
+                            false,
                         ));
                     }
                 }
@@ -1012,6 +1015,103 @@ impl App {
         heads.then_some(manager)
     }
 
+    /// The selection's other place, for a member whose project is none of
+    /// its managers': from its own row, its oldest listed manager; from its
+    /// row beneath a manager, its own. The conversation, and the footer's
+    /// word for it.
+    pub(super) fn other_place(&self) -> Option<(String, &'static str)> {
+        let row = self.rows.get(self.selected)?;
+        let key = self.row_conversation(row)?;
+        if !self.elsewhere(&key, &self.conversation_project(&key)?) {
+            return None;
+        }
+        if row.key.contains(BENEATH) {
+            return Some((key, "its project"));
+        }
+        let manager = self
+            .teams
+            .managers_of(&key)
+            .iter()
+            .find(|manager| self.conversation_project(manager).is_some())?;
+        Some((manager.clone(), "manager"))
+    }
+
+    /// Selects the selection's other place, unfolding its project and tab.
+    pub(super) fn go_other_place(&mut self) {
+        let Some((target, _)) = self.other_place() else {
+            self.error =
+                "Only a member in another project than its managers is listed in two places."
+                    .into();
+            return;
+        };
+        let Some(project) = self.conversation_project(&target) else {
+            return;
+        };
+        self.focus = Focus::Tree;
+        self.unfilter_to(&project);
+        // Its most specific row, as `origin_row` picks one; its own before a copy.
+        let find = |app: &Self| {
+            app.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| app.row_conversation(row).as_ref() == Some(&target))
+                .max_by_key(|(index, row)| {
+                    (
+                        !row.key.contains(BENEATH),
+                        match row.kind {
+                            Kind::Session => 0,
+                            Kind::Window => 1,
+                            Kind::Pane => 2,
+                        },
+                        std::cmp::Reverse(*index),
+                    )
+                })
+                .map(|(index, _)| index)
+        };
+        let mut found = find(self);
+        // A folded tab of several agents names none: unfold it.
+        if found.is_none()
+            && let Some(pane) = self.panes.iter().find(|pane| {
+                pane.agents
+                    .iter()
+                    .any(|agent| self.teams.key(agent) == Some(target.as_str()))
+            })
+        {
+            let window = format!(
+                "{}\x1f{:?}/{}",
+                project_key(pane.project(), &self.panes),
+                pane.server,
+                pane.window
+            );
+            self.expanded.insert(window, true);
+            self.rebuild();
+            found = find(self);
+        }
+        // An exited manager with no row of its own: its history entry.
+        let history = || {
+            self.history_rows
+                .iter()
+                .position(|i| self.conversation(&self.history[*i]) == target)
+        };
+        match found {
+            Some(row) => {
+                self.selected = row;
+                self.keep_visible();
+            }
+            None if let Some(position) = history() => {
+                self.focus = Focus::History;
+                self.history_selected = position;
+                self.keep_visible();
+            }
+            None => {
+                self.error = format!(
+                    "{} is not in the list; Esc clears the search and filters.",
+                    self.teams.name(&target)
+                );
+            }
+        }
+    }
+
     /// Folds or unfolds a manager's team, remembered for the next chooser.
     pub(super) fn toggle_team(&mut self, manager: String) {
         if !self.folded_teams.remove(&manager) {
@@ -1088,7 +1188,8 @@ impl App {
     /// unfolded: its pane's row, or, folded, its tab's when every other
     /// agent there is its member; or its row outside tmux. Members show
     /// beneath it wherever they run, in the tree's order; the rest stay where
-    /// they are.
+    /// they are. A member whose project is none of its managers' stays in
+    /// its own place too, its rows beneath them copies.
     #[allow(clippy::type_complexity)]
     fn teams_shown(
         &self,
@@ -1230,11 +1331,22 @@ impl App {
                 if list.is_empty() {
                     continue;
                 }
-                moved.insert(i);
+                let elsewhere = pane.agents.iter().any(|agent| {
+                    self.teams
+                        .key(agent)
+                        .is_some_and(|key| self.elsewhere(key, pane.project()))
+                });
+                if !elsewhere {
+                    moved.insert(i);
+                }
                 // A linked tab shows its panes in each session; list them once.
                 if seen.insert((pane.server.clone(), pane.id.clone())) {
                     for (n, anchor) in list.into_iter().enumerate() {
-                        nested.entry(anchor).or_default().0.push((i, n > 0));
+                        nested
+                            .entry(anchor)
+                            .or_default()
+                            .0
+                            .push((i, n > 0 || elsewhere));
                     }
                 }
             }
@@ -1244,13 +1356,59 @@ impl App {
                 if list.is_empty() {
                     continue;
                 }
-                moved_hostless.insert(index);
+                let agent = &self.unplaced[index];
+                let elsewhere = self
+                    .teams
+                    .key(agent)
+                    .is_some_and(|key| self.elsewhere(key, &self.unplaced_project(agent)));
+                if !elsewhere {
+                    moved_hostless.insert(index);
+                }
                 for (n, anchor) in list.into_iter().enumerate() {
-                    nested.entry(anchor).or_default().1.push((index, n > 0));
+                    nested
+                        .entry(anchor)
+                        .or_default()
+                        .1
+                        .push((index, n > 0 || elsewhere));
                 }
             }
         }
         (nested, moved, moved_hostless)
+    }
+
+    /// Whether the member `key` of `project` has managers, none of them in
+    /// `project`: a manager no longer listed anywhere counts as elsewhere.
+    pub(super) fn elsewhere(&self, key: &str, project: &str) -> bool {
+        let managers = self.teams.managers_of(key);
+        !managers.is_empty()
+            && managers
+                .iter()
+                .all(|manager| self.conversation_project(manager).as_deref() != Some(project))
+    }
+
+    /// The project of a listed conversation: its live agent's, else its
+    /// latest history entry's.
+    pub(super) fn conversation_project(&self, key: &str) -> Option<String> {
+        for pane in &self.panes {
+            if pane
+                .agents
+                .iter()
+                .any(|agent| self.teams.key(agent) == Some(key))
+            {
+                return Some(pane.project().to_owned());
+            }
+        }
+        if let Some(agent) = self
+            .unplaced
+            .iter()
+            .find(|agent| self.teams.key(agent) == Some(key))
+        {
+            return Some(self.unplaced_project(agent));
+        }
+        self.history
+            .iter()
+            .find(|entry| self.conversation(entry) == key)
+            .map(|entry| entry.project.clone())
     }
 
     /// The rows of a manager's members beneath its row `parent`, each
@@ -1266,10 +1424,11 @@ impl App {
         hostless_projects: &[String],
         nested: &Nested,
         depth: usize,
+        copies: bool,
     ) -> Vec<Row> {
         // Deeper than any team the worker keeps loops; it stops here.
         const DEEPEST: usize = 32;
-        let beneath = |anchor: Anchor, key: &str, rows: &mut Vec<Row>| {
+        let beneath = |anchor: Anchor, key: &str, copy: bool, rows: &mut Vec<Row>| {
             if depth < DEEPEST
                 && let Some(team) = nested.get(&anchor)
             {
@@ -1281,6 +1440,7 @@ impl App {
                     hostless_projects,
                     nested,
                     depth + 1,
+                    copy,
                 ));
             }
         };
@@ -1292,15 +1452,17 @@ impl App {
             }
         };
         let mut rows = Vec::new();
-        // A copy beneath another manager has a key of its own.
+        // A copy beneath another manager has a key of its own, as has
+        // everyone beneath a copy.
         let copied = |key: String, copy: bool| {
             if copy {
-                format!("{key}\x1ebeneath\x1e{parent}")
+                format!("{key}{BENEATH}{parent}")
             } else {
                 key
             }
         };
         for &(i, copy) in panes {
+            let copy = copy || copies;
             let p = &self.panes[i];
             let mut title = titles(p.agents.iter());
             if title.is_empty() {
@@ -1330,9 +1492,10 @@ impl App {
                 agents: vec![],
                 label: named(p.project(), title),
             });
-            beneath(Anchor::Pane(i), &key, &mut rows);
+            beneath(Anchor::Pane(i), &key, copy, &mut rows);
         }
         for &(index, copy) in hostless {
+            let copy = copy || copies;
             let agent = &self.unplaced[index];
             let key = copied(format!("hostless:{}:{}", agent.provider, agent.pid), copy);
             rows.push(Row {
@@ -1352,7 +1515,7 @@ impl App {
                     },
                 ),
             });
-            beneath(Anchor::Hostless(index), &key, &mut rows);
+            beneath(Anchor::Hostless(index), &key, copy, &mut rows);
         }
         rows
     }
@@ -1366,6 +1529,9 @@ type Nested = HashMap<Anchor, Members>;
 /// One manager's members: panes, then agents outside tmux, each with
 /// whether it is a copy.
 type Members = (Vec<(usize, bool)>, Vec<(usize, bool)>);
+
+/// Between a copy's own key and the key of the row it is drawn beneath.
+pub(super) const BENEATH: &str = "\x1ebeneath\x1e";
 
 /// Where the chooser remembers the teams folded.
 pub(super) const FOLDED_TEAMS: &str = "folded_teams";

@@ -53,6 +53,7 @@ actions! {
     Search: "Search names, paths, commands, agent state" => ["/"],
     Jump: "Enter explicit jump mode" => ["f"],
     Switcher: "Jump to any agent or project by name" => ["Ctrl+k"],
+    OtherPlace: "On a member in another project than its manager: from its own project to its manager, from beneath its manager to its own project" => ["'"],
     Help: "Show shortcuts / return" => ["?"],
     Schedule: "Schedules; new for the selection" => ["s"],
     Tasks: "Personal tasks" => ["p"],
@@ -403,6 +404,7 @@ impl<'de> Deserialize<'de> for Keys {
             (Action::Release, "M"),
             (Action::TeamChoice, "E"),
             (Action::Trust, "A"),
+            (Action::OtherPlace, "'"),
         ] {
             if !overrides.bindings.contains_key(&action)
                 && overrides
@@ -588,6 +590,7 @@ impl Keys {
                     Search,
                     Jump,
                     Switcher,
+                    OtherPlace,
                     FocusHistory,
                     FocusMaster,
                 ],

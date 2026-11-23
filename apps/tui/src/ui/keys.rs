@@ -717,6 +717,7 @@ pub(super) fn event(
         Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
         Some(Action::Release) => app.release_mode(),
         Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
+        Some(Action::OtherPlace) => app.go_other_place(),
         Some(Action::Trust) if app.focus == Focus::Tree => app.project_file_mode(),
         Some(Action::Rename) => {
             if let Some(refusal) = app.named_in_file() {
