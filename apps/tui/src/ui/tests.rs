@@ -132,13 +132,14 @@ fn space_on_a_manager_folds_its_team_and_shows_what_it_hides() {
     app.selected = row_of(&app, "Lead");
     app.toggle_team("k-200".into());
     let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
-    // Folded, the members stay out of their own places too.
-    assert_eq!(labels, ["other", "project", "0: Lead *"]);
+    // Folded, the members stay out of their own places too; one in another
+    // project than its manager stays in its own.
+    assert_eq!(labels, ["other", "0: Fix B *", "project", "0: Lead *"]);
     assert_eq!(app.rows[app.selected].key, lead);
     let screen = rendered(&mut app, 120, 30);
     let row = screen
         .lines()
-        .find(|line| line.contains("Lead") && !line.contains("other"))
+        .find(|line| line.contains("Lead") && !line.contains("other") && !line.contains("Fix B"))
         .unwrap_or_else(|| panic!("{screen}"))
         .to_owned();
     // How many it hides, and the approval among them.
@@ -157,19 +158,28 @@ fn members_nest_beneath_their_manager_and_leave_their_own_place() {
     let labels: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
     // The folded tab shows only the manager besides a shell, so it is the
     // manager's row; members follow it in the tree's order, the other
-    // project's named. That project keeps its header.
+    // project's named. A member in another project than its manager stays
+    // in its own too.
     assert_eq!(
         labels,
-        ["other", "project", "0: Lead *", "other / Fix B", "Fix A"]
+        [
+            "other",
+            "0: Fix B *",
+            "project",
+            "0: Lead *",
+            "other / Fix B",
+            "Fix A"
+        ]
     );
-    let tab = app.rows[2].key.clone();
-    for member in [3, 4] {
+    let tab = app.rows[3].key.clone();
+    for member in [4, 5] {
         assert_eq!(app.rows[member].parent.as_ref(), Some(&tab));
         assert_eq!(app.rows[member].kind, Kind::Pane);
     }
-    // Each member's own tab is gone, and opening its row opens its pane.
+    // A member sharing its manager's project leaves its own tab, and
+    // opening a member's row opens its pane.
     assert!(!labels.iter().any(|label| label.starts_with("1:")));
-    for (row, pane) in [(4, 2), (3, 3)] {
+    for (row, pane) in [(5, 2), (4, 3)] {
         app.selected = row;
         assert_eq!(app.selected_target(), Some(app.panes[pane].location()));
         assert_eq!(
@@ -178,7 +188,7 @@ fn members_nest_beneath_their_manager_and_leave_their_own_place() {
         );
     }
     // Project headers still show each agent running in them.
-    assert_eq!(app.rows[1].members.len(), 3);
+    assert_eq!(app.rows[2].members.len(), 3);
     assert!(app.rows[0].members.contains(&3));
     // One level deeper than the manager's row, with its mark.
     let screen = rendered(&mut app, 120, 30);
@@ -225,6 +235,7 @@ fn members_nest_beneath_their_manager_and_leave_their_own_place() {
         labels,
         [
             "other",
+            "0: Fix B *",
             "project",
             "0: tab 0 *",
             "Lead *",
@@ -233,7 +244,7 @@ fn members_nest_beneath_their_manager_and_leave_their_own_place() {
             "1 %1  fish"
         ]
     );
-    assert_eq!(app.rows[5].parent, Some(app.rows[3].key.clone()));
+    assert_eq!(app.rows[6].parent, Some(app.rows[4].key.clone()));
     let screen = rendered(&mut app, 120, 30);
     let line = |text: &str| {
         screen
@@ -242,7 +253,7 @@ fn members_nest_beneath_their_manager_and_leave_their_own_place() {
             .unwrap()
             .to_owned()
     };
-    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
+    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead *")) + 2);
     // Released, members are back in their own tabs.
     app.teams.managed_by.clear();
     app.teams.managers.clear();
@@ -301,6 +312,8 @@ fn teams_nest_three_levels_beneath_their_managers() {
         shown,
         [
             "other",
+            "0: Fix B *",
+            "1: Deep",
             "project",
             "0: Lead *",
             "other / Fix B",
@@ -309,12 +322,12 @@ fn teams_nest_three_levels_beneath_their_managers() {
         ]
     );
     let fix_a = row_of(&app, "Fix A");
-    let deep = row_of(&app, "Deep");
+    let deep = row_of(&app, "other / Deep");
     assert_eq!(app.rows[deep].parent, Some(app.rows[fix_a].key.clone()));
     app.selected = deep;
     assert_eq!(app.selected_target(), Some(app.panes[4].location()));
     // The preview names the selected agent; select one no row matches.
-    app.selected = row_of(&app, "Fix B");
+    app.selected = row_of(&app, "other / Fix B");
     let screen = rendered(&mut app, 120, 30);
     let line = |text: &str| {
         screen
@@ -328,10 +341,19 @@ fn teams_nest_three_levels_beneath_their_managers() {
             .position(|c| matches!(c, '▸' | '└' | '▾' | '├'))
             .unwrap_or_else(|| panic!("no branch in {line}"))
     };
-    assert_eq!(indent(line("Fix A")), indent(line("[Manager] Lead")) + 2);
-    assert_eq!(indent(line("Deep")), indent(line("Fix A")) + 2);
-    assert!(line("Fix A").contains("[Manager]"), "{}", line("Fix A"));
-    assert!(!line("Deep").contains('↳'), "{}", line("Deep"));
+    assert_eq!(
+        indent(line("[Manager] Fix A")),
+        indent(line("[Manager] Lead *")) + 2
+    );
+    assert_eq!(
+        indent(line("other / Deep")),
+        indent(line("[Manager] Fix A")) + 2
+    );
+    assert!(
+        !line("other / Deep").contains('↳'),
+        "{}",
+        line("other / Deep")
+    );
     // The projects view lists the whole tree in the top manager's project.
     app.config.layout = crate::chooser_layout::Layout::default();
     app.rebuild();
@@ -362,6 +384,8 @@ fn teams_nest_three_levels_beneath_their_managers() {
         shown,
         [
             "other",
+            "0: Fix B *",
+            "1: Deep",
             "project",
             "0: Lead *",
             "other / Fix B",
@@ -370,7 +394,7 @@ fn teams_nest_three_levels_beneath_their_managers() {
         ]
     );
     assert_eq!(
-        app.rows[row_of(&app, "Deep")].parent,
+        app.rows[row_of(&app, "other / Deep")].parent,
         Some(app.rows[row_of(&app, "1: Fix A")].key.clone())
     );
 }
@@ -398,6 +422,8 @@ fn a_member_of_two_managers_shows_beneath_each_with_a_mark() {
         shown,
         [
             "other",
+            "0: Fix B *",
+            "1: Deep",
             "project",
             "0: Lead *",
             "other / Fix B",
@@ -407,9 +433,15 @@ fn a_member_of_two_managers_shows_beneath_each_with_a_mark() {
         ]
     );
     // Each copy is a row of its own beneath its manager, opening the same pane.
-    let (first, copy) = (3, 5);
+    let (own, first, copy) = (1, 5, 7);
     assert_ne!(app.rows[first].key, app.rows[copy].key);
-    assert_eq!(app.rows[copy].parent, Some(app.rows[4].key.clone()));
+    assert_ne!(app.rows[own].key, app.rows[first].key);
+    assert_eq!(app.rows[copy].parent, Some(app.rows[6].key.clone()));
+    // In its own project, it names both managers.
+    assert_eq!(
+        app.row_member_tag(&app.rows[own]).as_deref(),
+        Some("↳ Lead, Fix A")
+    );
     for row in [first, copy] {
         app.selected = row;
         assert_eq!(app.selected_target(), Some(app.panes[3].location()));
@@ -464,21 +496,161 @@ fn the_projects_view_lists_members_beneath_their_manager_in_its_project() {
     app.config.layout = crate::chooser_layout::Layout::default();
     app.rebuild();
     assert_eq!(labels(&app, app.project_rows()), ["other", "project"]);
-    app.selected = 1;
+    app.selected = row_of(&app, "project");
     assert_eq!(
         labels(&app, app.agent_rows()),
         ["0: Lead *", "other / Fix B", "Fix A"]
     );
     let screen = rendered(&mut app, 200, 50);
     assert!(screen.contains("other / Fix B"), "{screen}");
-    // Their own project says where they went.
+    // Its own project lists it too, naming its manager in the other.
     app.selected = 0;
-    assert!(app.agent_rows().is_empty());
+    assert_eq!(labels(&app, app.agent_rows()), ["0: Fix B *"]);
     let screen = rendered(&mut app, 200, 50);
-    assert!(
-        screen.contains("Its agents are listed beneath their manager's."),
-        "{screen}"
+    assert!(screen.contains("Fix B ↳ Lead"), "{screen}");
+}
+
+#[test]
+fn a_member_in_another_project_than_its_manager_shows_in_both_and_jumps_between() {
+    let mut app = team_fixture();
+    let own = row_of(&app, "0: Fix B");
+    let beneath = row_of(&app, "other / Fix B");
+    // Two rows, each with a key of its own, both opening its pane.
+    assert!(!app.rows[own].key.contains(rebuild::BENEATH));
+    assert!(app.rows[beneath].key.contains(rebuild::BENEATH));
+    assert_eq!(app.rows[own].parent, Some(app.rows[0].key.clone()));
+    app.selected = beneath;
+    assert_eq!(app.selected_target(), Some(app.panes[3].location()));
+    // Its own row names its manager; beneath it, the row names its project.
+    assert_eq!(
+        app.row_member_tag(&app.rows[own]).as_deref(),
+        Some("↳ Lead")
     );
+    assert_eq!(app.row_member_tag(&app.rows[beneath]), None);
+    // ' goes from its own row to its manager, and from beneath it back.
+    let key = crossterm::event::KeyEvent::new(KeyCode::Char('\''), KeyModifiers::empty());
+    assert_eq!(app.config.keys.action(key), Some(Action::OtherPlace));
+    app.selected = own;
+    assert_eq!(app.other_place(), Some(("k-200".to_owned(), "manager")));
+    let footer = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+    assert!(footer.contains("' manager"), "{footer}");
+    app.go_other_place();
+    assert_eq!(app.rows[app.selected].label, "0: Lead *");
+    app.selected = row_of(&app, "other / Fix B");
+    assert_eq!(app.other_place(), Some(("k-202".to_owned(), "its project")));
+    let footer = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+    assert!(footer.contains("' its project"), "{footer}");
+    app.go_other_place();
+    assert_eq!(app.selected, own);
+    // A member sharing its manager's project has one place: no jump, no hint.
+    app.selected = row_of(&app, "Fix A");
+    assert_eq!(app.other_place(), None);
+    let footer = rendered(&mut app, 200, 50).replace('\u{a0}', " ");
+    assert!(!footer.contains("' manager"), "{footer}");
+    // The projects view: from the member's project into its manager's agents.
+    app.config.layout = crate::chooser_layout::Layout::default();
+    app.rebuild();
+    app.selected = row_of(&app, "other");
+    assert_eq!(labels(&app, app.agent_rows()), ["0: Fix B *"]);
+    app.selected = row_of(&app, "0: Fix B");
+    app.go_other_place();
+    assert_eq!(app.rows[app.selected].label, "0: Lead *");
+    assert_eq!(app.list_panel(), Panel::Agents);
+    assert_eq!(
+        labels(&app, app.agent_rows()),
+        ["0: Lead *", "other / Fix B", "Fix A"]
+    );
+    // The manager's project folded, the jump unfolds it.
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    let project = app.rows[row_of(&app, "project")].key.clone();
+    app.expanded.insert(project, false);
+    app.rebuild();
+    app.selected = row_of(&app, "0: Fix B");
+    app.go_other_place();
+    assert_eq!(app.rows[app.selected].label, "0: Lead *");
+}
+
+#[test]
+fn a_member_sharing_a_project_with_any_manager_keeps_one_place() {
+    // Deep, in "other", is managed by Fix A ("project") and Fix B ("other").
+    let mut app = nested_fixture();
+    let listed = |pid: u32, title: &str, manager: bool, managers: &[&str]| {
+        serde_json::json!({"provider": "omp", "pid": pid, "title": title,
+                "conversation_key": format!("k-{pid}"), "manager": manager,
+                "managers": managers})
+    };
+    app.teams = Teams::listed(
+        &[
+            listed(200, "Lead", true, &[]),
+            listed(201, "Fix A", true, &["k-200"]),
+            listed(202, "Fix B", true, &["k-200"]),
+            listed(204, "Deep", false, &["k-201", "k-202"]),
+        ],
+        &[],
+    );
+    app.rebuild();
+    let shown: Vec<_> = app.rows.iter().map(|row| row.label.as_str()).collect();
+    // Fix B heads its own project with Deep beneath it; beneath Lead, the
+    // copy of Fix B has its copy of Deep, and Fix A its own.
+    assert_eq!(
+        shown,
+        [
+            "other",
+            "0: Fix B *",
+            "Deep",
+            "project",
+            "0: Lead *",
+            "other / Fix B",
+            "other / Deep",
+            "Fix A",
+            "other / Deep"
+        ]
+    );
+    assert!(!shown.contains(&"1: Deep"));
+    let keys: HashSet<_> = app.rows.iter().map(|row| row.key.as_str()).collect();
+    assert_eq!(keys.len(), app.rows.len(), "every row's key is its own");
+    for row in 0..app.rows.len() {
+        if app.rows[row].label.contains("Deep") {
+            app.selected = row;
+            assert_eq!(app.other_place(), None);
+        }
+    }
+    // A member whose only manager exited stays where it is and jumps to its
+    // manager's archive.
+    let mut app = team_fixture();
+    let mut lead = archived(&app.panes[0]);
+    lead.title = "Lead".into();
+    let manager = lead.conversation();
+    app.panes[0].agents.clear();
+    app.update_history(vec![lead]);
+    app.teams = Teams::listed(
+        &[
+            serde_json::json!({"provider": "omp", "pid": 202, "title": "Fix B",
+            "conversation_key": "k-202", "managers": [manager]}),
+        ],
+        &[
+            serde_json::json!({"conversation_key": manager, "manager": true,
+            "title": "Lead"}),
+        ],
+    );
+    app.rebuild();
+    let own = row_of(&app, "0: Fix B");
+    assert!(
+        !app.rows
+            .iter()
+            .any(|row| row.label.contains("other / Fix B"))
+    );
+    assert_eq!(
+        app.row_member_tag(&app.rows[own]).as_deref(),
+        Some("↳ Lead")
+    );
+    app.selected = own;
+    assert_eq!(app.other_place(), Some((manager.clone(), "manager")));
+    app.go_other_place();
+    let entry = app
+        .selected_entry()
+        .expect("the manager's entry is selected");
+    assert_eq!(app.conversation(entry), manager);
 }
 
 #[test]
@@ -573,7 +745,7 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
     app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
     assert_eq!(
         app.mute_targets(true),
-        Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+        Ok((vec!["k-202".to_owned(), "k-200".to_owned()], true))
     );
     // An overview card's key takes its agent alone.
     assert_eq!(
@@ -684,7 +856,7 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
     app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
     assert_eq!(
         app.keep_targets(true),
-        Ok((vec!["k-200".to_owned(), "k-202".to_owned()], true))
+        Ok((vec!["k-202".to_owned(), "k-200".to_owned()], true))
     );
     assert_eq!(
         app.keep_targets(false),
