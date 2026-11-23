@@ -125,6 +125,8 @@ export function App() {
 
   // A `settings` page goes back to Settings.
   const peopleBack = useApp((s) => (route.kind === "people" && route.owner ? s.overview?.people.find((p) => p.name === route.owner)?.display_name : undefined));
+  // The admin's Secrets page opens from Sharing, as on iOS.
+  const backToSharing = useApp((s) => !!s.state.admin && route.kind === "plugin" && route.plugin === "vendetta" && route.page === "secrets");
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
 
   // A person's or project's screen goes back to People, a person's project to its person.
@@ -132,7 +134,9 @@ export function App() {
     route.kind === "people" && route.owner
       ? { href: `#/people/${encodeURIComponent(route.owner)}`, label: peopleBack ?? "Back" }
       : route.kind === "people" && (route.person || route.project)
-        ? { href: "#/people", label: "People" }
+        ? { href: "#/people", label: "Sharing" }
+        : backToSharing
+          ? { href: "#/people", label: "Sharing" }
         : backToSettings
           ? { href: "#/settings", label: "Settings" }
           : { href: "#/", label: "Chats" };

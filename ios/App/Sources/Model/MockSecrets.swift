@@ -182,8 +182,8 @@ final class MockSecrets: @unchecked Sendable {
         row("cred:ref:telegram", "telegram · token", detail: "pass://Vendetta/Telegram bot", status: "config")
         row("cred:cmd:speech", "speech · narration.api_key", detail: "Read by a command in config", status: "config")
         row("cred:item:github", "GitHub PAT", detail: "Agents · login", status: "vault")
-        row("cred:item:npm", "npm token", detail: "Agents · custom", status: "vault")
-        section("credentials", "Credentials", ["cred:ref:telegram", "cred:cmd:speech", "cred:item:github", "cred:item:npm"], always: true)
+        row("cred:item:grafana", "Grafana API key", detail: "Agents · custom", status: "vault")
+        section("credentials", "Credentials", ["cred:ref:telegram", "cred:cmd:speech", "cred:item:github", "cred:item:grafana"], always: true)
 
         var see: [String] = []
         for vault in vaults {

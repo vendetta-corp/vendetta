@@ -410,7 +410,7 @@ test("vendetta:// links in a reply open this app's screens, as on iOS", async ({
   await expect(reply.getByRole("link", { name: "vendetta://voice/t4" })).toHaveAttribute("href", "#/voice/t4");
   await reply.getByRole("link", { name: "your people" }).click();
   await expect(page).toHaveURL(/#\/people$/);
-  await expect(page.getByRole("heading", { name: "People" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sharing" })).toBeVisible();
 });
 
 test("#/connections opens Settings at Connections", async ({ page }) => {

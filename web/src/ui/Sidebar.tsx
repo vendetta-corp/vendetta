@@ -699,7 +699,7 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
   // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
-  const people = usePeopleShown() && simple ? [{ label: "People", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
+  const people = usePeopleShown() && simple ? [{ label: "Sharing", icon: <UsersRound size={20} />, onClick: () => store.show({ kind: "people" }) }] : [];
   // Simple mode: the chats and Settings, and New agent in its circle.
   const items: { label: string; icon: React.ReactNode; current?: boolean; count?: number; onClick: () => void; jump?: JumpFixed }[] = simple ? [chats, ...nav, ...people, settings] : [
     chats,
@@ -948,7 +948,7 @@ export function Sidebar() {
                   ]),
               { label: "New project", icon: <Plus size={15} />, onSelect: () => setNewContainer(true) },
               separator,
-              ...(phone && !simple && people ? [{ label: "People", icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "people" }) }] : []),
+              ...(phone && !simple && people ? [{ label: "Sharing", icon: <UsersRound size={15} />, onSelect: () => store.show({ kind: "people" }) }] : []),
               { label: "Settings", icon: <Settings size={15} />, onSelect: () => store.show({ kind: "settings" }) },
             ]}
           />
@@ -959,7 +959,7 @@ export function Sidebar() {
         {nav.map((c) => (
           <NavItem key={`${c.plugin}/${c.id}`} label={c.label} jump={c === home ? "overview" : undefined} jumpKey={`nav:${c.plugin}/${c.id}`} icon={navIcon(c, 15)} count={c.badge} current={navCurrent(c, route, home, narrow)} onClick={() => runContribution(c)} />
         ))}
-        {people && <NavItem label="People" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
+        {people && <NavItem label="Sharing" icon={<UsersRound size={15} />} current={route.kind === "people"} onClick={() => store.show({ kind: "people" })} />}
         {!simple && personalHub && (
           <NavItem
             label="Tasks"

@@ -149,9 +149,17 @@ export function secretsPage(): J {
     nodes[`provider:${SCHEME}`] = { kind: "toggle_row", title: "Proton Pass", detail: [ready ? world.provider.account : undefined, `${SCHEME}://`].filter(Boolean).join(" · "), status: status.text, tone: status.tone };
   } else {
     nodes.providers.children.push("providers:empty");
-    nodes["providers:empty"] = { kind: "empty", title: "No password manager", text: "Turn on the proton-pass plugin in config.toml to use Proton Pass." };
+    nodes["providers:empty"] = { kind: "empty", title: "No password manager", text: "Proton Pass is off: its plugin has no table in config.toml." };
   }
   top.push("providers");
+
+  // Every credential by name, as the worker's Credentials section lists them.
+  nodes.credentials = { kind: "section", title: "Credentials", children: ["cred:ref:telegram", "cred:cmd:speech", "cred:item:github", "cred:item:grafana"] };
+  nodes["cred:ref:telegram"] = { kind: "toggle_row", title: "telegram · token", detail: "pass://Vendetta/Telegram bot", status: "config" };
+  nodes["cred:cmd:speech"] = { kind: "toggle_row", title: "speech · narration.api_key", detail: "Read by a command in config", status: "config" };
+  nodes["cred:item:github"] = { kind: "toggle_row", title: "GitHub PAT", detail: "Agents · login", status: "vault" };
+  nodes["cred:item:grafana"] = { kind: "toggle_row", title: "Grafana API key", detail: "Agents · custom", status: "vault" };
+  top.push("credentials");
 
   if (ready) {
     nodes.vaults = { kind: "section", title: "Vaults agents see", children: [] };

@@ -38,9 +38,9 @@ for (const phone of [false, true]) {
       // A phone's Advanced dock is full: People is in the home's ⋯ menu.
       if (phone) {
         await page.locator(".sidebar__head").getByRole("button", { name: "More" }).click();
-        await page.getByRole("menuitem", { name: "People" }).click();
+        await page.getByRole("menuitem", { name: "Sharing" }).click();
       }
-      else await page.locator(".sidebar__nav").getByRole("button", { name: "People" }).click();
+      else await page.locator(".sidebar__nav").getByRole("button", { name: "Sharing" }).click();
       await expect(page).toHaveURL(/#\/people$/);
       await expect(rowOf(page, "You")).toContainText("3 projects · 1 shared with Ana");
       await expect(rowOf(page, "Everyone")).toContainText("writing-plans");
