@@ -495,7 +495,7 @@ Bun.serve({
       const asked = askable[url.searchParams.get("question") ?? "release"];
       if (!topics[topic] || !asked) return new Response("no such topic or question", { status: 404 });
       setState(topic, "question");
-      ask(topic, `${topic}-${newId()}`, structuredClone(asked.items), { then: asked.then, notes: asked.notes });
+      ask(topic, `${topic}-${newId()}`, structuredClone(asked.items), { then: asked.then, notes: asked.notes, dialog: asked.dialog });
       return new Response("asked");
     }
     if (url.pathname === "/start") {
