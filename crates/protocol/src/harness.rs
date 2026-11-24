@@ -752,6 +752,9 @@ pub enum DialogAnswer {
     Choice { values: usize },
     /// An MCP server's form of one text field: Decline, or the text typed.
     Text,
+    /// An MCP server's form of one checkbox: Accept, which ticks it first
+    /// unless it shows `ticked`, then Decline.
+    Check { ticked: bool },
 }
 
 /// One key typed into a dialog's terminal.
@@ -762,6 +765,7 @@ pub enum DialogKey {
     Enter,
     Down,
     Right,
+    Space,
     /// Text typed into a field, one line.
     Text(String),
 }
@@ -813,7 +817,7 @@ impl Dialog {
             match self.answer {
                 None => true,
                 Some(DialogAnswer::Pick) => (1..=8).contains(&options),
-                Some(DialogAnswer::Confirm) => options == 2,
+                Some(DialogAnswer::Confirm | DialogAnswer::Check { .. }) => options == 2,
                 Some(DialogAnswer::Choice { values }) =>
                     (1..=7).contains(&values) && options == values + 1,
                 Some(DialogAnswer::Text) => options == 1,
@@ -850,6 +854,11 @@ impl Dialog {
                 decline
             }
             (DialogAnswer::Text, DialogChoice::Option(0)) => decline,
+            (DialogAnswer::Check { ticked }, DialogChoice::Option(0)) => {
+                let tick = if ticked { None } else { Some(Space) };
+                tick.into_iter().chain([Enter, Enter]).collect()
+            }
+            (DialogAnswer::Check { .. }, DialogChoice::Option(1)) => decline,
             (DialogAnswer::Text, DialogChoice::Text(text)) => {
                 ensure!(
                     !text.trim().is_empty()
@@ -1029,6 +1038,26 @@ mod dialog_tests {
                 .is_err()
         );
 
+        // A checkbox is ticked with Space unless it shows ticked; Enter moves to
+        // Accept, which a second Enter presses.
+        let check = form(DialogAnswer::Check { ticked: false }, &["Accept", "Decline"]);
+        check.validate().unwrap();
+        assert_eq!(
+            check.keys(&DialogChoice::Option(0)).unwrap(),
+            vec![Space, Enter, Enter]
+        );
+        assert_eq!(
+            check.keys(&DialogChoice::Option(1)).unwrap(),
+            vec![Down, Down, Enter]
+        );
+        assert!(check.keys(&DialogChoice::Option(2)).is_err());
+        assert!(check.keys(&DialogChoice::Text("yes".into())).is_err());
+        let ticked = form(DialogAnswer::Check { ticked: true }, &["Accept", "Decline"]);
+        assert_eq!(
+            ticked.keys(&DialogChoice::Option(0)).unwrap(),
+            vec![Enter, Enter]
+        );
+
         let unanswerable = Dialog {
             answer: None,
             ..pick.clone()
@@ -1040,6 +1069,7 @@ mod dialog_tests {
             form(DialogAnswer::Confirm, &["Accept"]),
             form(DialogAnswer::Choice { values: 3 }, &["red", "Decline"]),
             form(DialogAnswer::Text, &["Decline", "Other"]),
+            form(DialogAnswer::Check { ticked: false }, &["Accept"]),
         ] {
             assert!(bad.validate().is_err());
         }
@@ -1048,5 +1078,10 @@ mod dialog_tests {
             "answer": {"kind": "choice", "values": 2}}))
         .unwrap();
         assert_eq!(wire.answer, Some(DialogAnswer::Choice { values: 2 }));
+        let wire: Dialog = serde_json::from_value(serde_json::json!({
+            "id": "0".repeat(32), "options": [{"label": "Accept"}, {"label": "Decline"}],
+            "answer": {"kind": "check", "ticked": true}}))
+        .unwrap();
+        assert_eq!(wire.answer, Some(DialogAnswer::Check { ticked: true }));
     }
 }
