@@ -80,6 +80,16 @@ fn on_screen(dialog: &Dialog, choice: &DialogChoice, screen: &str) -> bool {
                 screen.contains(&format!("{}. {}", i + 1, head(&words(&option.label))))
             }) && *index < dialog.options.len()
         }
+        Some(DialogAnswer::Check { ticked }) => {
+            // The box as the answer's keys expect it: Space would untick one
+            // ticked in the terminal meanwhile.
+            screen.contains("requests your input")
+                && screen.contains(if ticked { "\u{2612}" } else { "\u{2610}" })
+                && dialog
+                    .header
+                    .as_deref()
+                    .is_none_or(|server| screen.contains(&head(&words(server))))
+        }
         Some(_) => {
             screen.contains("requests your input")
                 && dialog
@@ -153,6 +163,7 @@ pub(crate) fn answer(
                 DialogKey::Enter => input.key(press("enter"))?,
                 DialogKey::Down => input.key(press("down"))?,
                 DialogKey::Right => input.key(press("right"))?,
+                DialogKey::Space => input.key(press(" "))?,
                 DialogKey::Text(text) => input.paste(text)?,
             }
         }
@@ -233,6 +244,24 @@ mod tests {
             &shown.replace("elicit", "other")
         ));
         assert!(!on_screen(&form, &DialogChoice::Option(0), "❯ "));
+
+        // A checkbox only as the Mod read it: one ticked in the terminal
+        // meanwhile would be unticked by the keys.
+        let check = dialog(DialogAnswer::Check { ticked: false }, &["Accept", "Decline"]);
+        let unticked = "  MCP server “elicit” requests your input\n  Asks\n  ❯ ✔ I checked it: ☐\n    Accept    Decline";
+        assert!(on_screen(&check, &DialogChoice::Option(0), unticked));
+        assert!(!on_screen(
+            &check,
+            &DialogChoice::Option(0),
+            &unticked.replace('☐', "☒")
+        ));
+        let ticked = dialog(DialogAnswer::Check { ticked: true }, &["Accept", "Decline"]);
+        assert!(on_screen(
+            &ticked,
+            &DialogChoice::Option(0),
+            &unticked.replace('☐', "☒")
+        ));
+        assert!(!on_screen(&ticked, &DialogChoice::Option(0), unticked));
     }
 
     #[test]

@@ -85,8 +85,9 @@ export function describeConfirmation(questions) {
 
 /** An MCP server's request as Claude's form draws it, and how its terminal
  * takes an answer: a form of no fields (Accept, Decline), one field of plain
- * string choices (each, Decline), or one text field (Decline, or the text).
- * Any other form, or a link to open, is answered in the terminal alone. */
+ * string choices (each, Decline), one text field (Decline, or the text), or
+ * one checkbox (Accept ticks it, Decline). Any other form, or a link to open,
+ * is answered in the terminal alone. */
 export function describeElicitation(e) {
   const header = clip(e?.mcp_server_name, 128);
   const message = clip(e?.message, 2000);
@@ -98,11 +99,15 @@ export function describeElicitation(e) {
   const decline = { label: 'Decline' };
   if (properties.length === 0) return { ...base, options: [{ label: 'Accept' }, decline], answer: { kind: 'confirm' } };
   const [name, field] = properties[0];
-  if (properties.length !== 1 || !field || typeof field !== 'object' || field.type !== 'string' ||
-      field.enumNames !== undefined || field.oneOf !== undefined || field.anyOf !== undefined) return { ...base, options: [] };
+  if (properties.length !== 1 || !field || typeof field !== 'object') return { ...base, options: [] };
   const title = clip(field.title || name, 200);
   const question = clip([message, title].filter(Boolean).join(' · '), 2000);
   const asked = { ...base, ...(question ? { question } : {}) };
+  // Claude draws the box ticked only for a default of true.
+  if (field.type === 'boolean') return { ...asked, options: [{ label: 'Accept' }, decline],
+    answer: { kind: 'check', ticked: field.default === true } };
+  if (field.type !== 'string' || field.enumNames !== undefined || field.oneOf !== undefined ||
+      field.anyOf !== undefined) return { ...base, options: [] };
   if (field.enum === undefined) return field.format === undefined
     ? { ...asked, options: [decline], answer: { kind: 'text' } } : { ...base, options: [] };
   const values = Array.isArray(field.enum) ? field.enum : [];

@@ -3,7 +3,8 @@
 elicitation, never a real one.
 
 `elicit_mcp.py LOG`: each tool asks with its form (`ask_choice` one choice field,
-`ask_text` one text field, `ask_confirm` no fields) and returns what the person
+`ask_text` one text field, `ask_check` one required boolean field,
+`ask_check_on` and `ask_check_off` one boolean field ticked or not by default, `ask_confirm` no fields) and returns what the person
 answered as `ELICITED <result>`; LOG gets one JSON line per answer.
 """
 import json
@@ -15,6 +16,12 @@ FORMS = {
         'color': {'type': 'string', 'title': 'Color', 'enum': ['red', 'green', 'blue']}}},
     'ask_text': {'type': 'object', 'required': ['name'], 'properties': {
         'name': {'type': 'string', 'title': 'Name'}}},
+    'ask_check': {'type': 'object', 'required': ['checked'], 'properties': {
+        'checked': {'type': 'boolean', 'title': 'I checked it'}}},
+    'ask_check_on': {'type': 'object', 'properties': {
+        'checked': {'type': 'boolean', 'title': 'I checked it', 'default': True}}},
+    'ask_check_off': {'type': 'object', 'properties': {
+        'checked': {'type': 'boolean', 'title': 'I checked it', 'default': False}}},
 }
 
 

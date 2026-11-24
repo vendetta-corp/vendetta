@@ -1945,11 +1945,17 @@ test("each form Claude draws for an MCP server says how its terminal takes an an
     { header: 'srv', question: 'Asks · Name', options: [{ label: 'Decline' }], answer: { kind: 'text' } });
   assert.deepEqual(ask({ type: 'object', properties: { c: { type: 'string', enum: ['red', 'green'] } } }),
     { header: 'srv', question: 'Asks · c', options: [{ label: 'red' }, { label: 'green' }, { label: 'Decline' }], answer: { kind: 'choice', values: 2 } });
+  // A checkbox: Accept ticks it, unless it starts ticked.
+  const check = ticked => ({ header: 'srv', question: 'Asks · I checked it', options: [{ label: 'Accept' }, { label: 'Decline' }], answer: { kind: 'check', ticked } });
+  assert.deepEqual(ask({ type: 'object', required: ['ok'], properties: { ok: { type: 'boolean', title: 'I checked it' } } }), check(false));
+  assert.deepEqual(ask({ type: 'object', properties: { ok: { type: 'boolean', title: 'I checked it', default: false } } }), check(false));
+  assert.deepEqual(ask({ type: 'object', properties: { ok: { type: 'boolean', title: 'I checked it', default: true } } }), check(true));
+  assert.deepEqual(ask({ type: 'object', properties: { ok: { type: 'boolean', title: 'I checked it', default: 'true' } } }), check(false));
   const terminalOnly = { header: 'srv', question: 'Asks', options: [] };
   for (const schema of [
     undefined,
     { type: 'object', properties: { a: { type: 'string' }, b: { type: 'string' } } },
-    { type: 'object', properties: { ok: { type: 'boolean' } } },
+    { type: 'object', properties: { ok: { type: 'boolean' }, n: { type: 'boolean' } } },
     { type: 'object', properties: { n: { type: 'number' } } },
     { type: 'object', properties: { e: { type: 'string', format: 'email' } } },
     { type: 'object', properties: { c: { type: 'string', enum: ['a', 'b'], enumNames: ['A', 'B'] } } },
