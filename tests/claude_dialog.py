@@ -279,6 +279,8 @@ def main():
         write_mod('owned-second')
         wait(lambda: MODS in screen(), lambda: f'Claude did not ask again:\n{screen()}', timeout=60)
         card = device.card(chat, 'Mods', mark)
+        # The first dialog's answer line names it too: type only once this one is drawn.
+        wait(lambda: '3. Not now' in screen(), lambda: f'The second dialog was not drawn:\n{screen()}')
         tmux('send-keys', '-t', 'dialog', '3')
         device.wait(lambda f: f['type'] == 'buttons_cleared' and f['id'] == card['id'],
                     'answered in the terminal, the card kept its buttons', since=mark)
@@ -340,8 +342,14 @@ def main():
                            'a form only the terminal takes was not told in the chat', since=mark)
         assert 'Answer it there' in told['message']['text'], told
         assert not told['message'].get('question'), told
+        # The Mod tells the form at Claude's Elicitation hook, before it is drawn.
+        wait(lambda: 'ask_number' in screen() and 'requests your input' in screen(),
+             lambda: f'The number form was not drawn:\n{screen()}')
         tmux('send-keys', '-t', 'dialog', 'Down')
+        wait(lambda: 'Accept' in screen() and '❯ Accept' in screen(),
+             lambda: f'Down did not reach Accept:\n{screen()}')
         tmux('send-keys', '-t', 'dialog', 'Down')
+        wait(lambda: '❯ Decline' in screen(), lambda: f'Down did not reach Decline:\n{screen()}')
         tmux('send-keys', '-t', 'dialog', 'Enter')
         wait(lambda: len(elicited.read_text().splitlines()) == 4,
              lambda: f'The number form was not declined in the terminal:\n{screen()}')
