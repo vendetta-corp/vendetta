@@ -5,7 +5,7 @@ set -e
 : "${VENDETTA_MACHINE:?the machine name}"
 : "${VENDETTA_PROJECT_DIR:?the clone}"
 mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-mkdir -p "$CLAUDE_CONFIG_DIR" ~/.config/vendetta
+mkdir -p "$CLAUDE_CONFIG_DIR" ~/.config/vendetta ~/.local/share/projects
 socket="/tmp/tmux-$(id -u)/vendetta"
 cat > ~/.config/vendetta/config.toml <<CONFIG
 [plugins.host-tmux]

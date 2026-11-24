@@ -66,6 +66,7 @@ USER agent
 WORKDIR /home/agent
 # ~/.local/share is a volume: tools agents install for their own MCP servers
 # (uv, pipx, npm) and Playwright's browsers stay across recreate, as their Claude config does.
+# So do ~/.gitconfig and ~/projects, links into it (the entrypoint makes the folder).
 ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.local/share/npm/bin \
     LANG=C.UTF-8 \
     npm_config_prefix=/home/agent/.local/share/npm \
@@ -79,7 +80,9 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.
     XDG_STATE_HOME=/home/agent/.local/state \
     XDG_RUNTIME_DIR=/tmp/runtime-agent \
     DISABLE_AUTOUPDATER=1
-RUN /usr/local/bin/claude --version
+RUN /usr/local/bin/claude --version \
+ && ln -s .local/share/gitconfig /home/agent/.gitconfig \
+ && ln -s .local/share/projects /home/agent/projects
 # Claude's own API traffic goes through the proxy; it holds no login.
 ENV ANTHROPIC_UNIX_SOCKET=$CLAUDE_PROXY_SOCKET \
     ANTHROPIC_BASE_URL=$CLAUDE_PROXY_BASE \
