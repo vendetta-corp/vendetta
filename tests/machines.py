@@ -1095,6 +1095,8 @@ print(",".join(reached))
         run([*inside, 'claude', 'mcp', 'add', '--scope', 'user', 'own-server', '--', '/bin/true'])
         run([*inside, 'sh', '-c', 'mkdir -p ~/.local/share/bin && printf "#!/bin/sh\\necho own-tool\\n" '
              '> ~/.local/share/bin/own-tool && chmod +x ~/.local/share/bin/own-tool'])
+        run([*inside, 'git', 'config', '--global', 'user.name', 'Own Agent'])
+        run([*inside, 'sh', '-c', 'git init -q ~/projects/own-clone'])
         run([*cli, 'recreate', name, '--stop'], env=env, timeout=300)
         run([*cli, 'start', name], env=env, timeout=300)
         wait(lambda: run([*inside, 'true'], check=False).returncode == 0, 'the recreated machine')
@@ -1103,7 +1105,9 @@ print(",".join(reached))
         own = run([*inside, 'claude', 'mcp', 'get', 'own-server'], check=False)
         assert own.returncode == 0 and 'Command: /bin/true' in own.stdout, (own.stdout, own.stderr)
         assert run([*inside, 'own-tool']).stdout.strip() == 'own-tool'
-        print('PASS an agent\'s own skill, MCP server, and installed tool stay across recreate')
+        assert run([*inside, 'git', 'config', '--global', 'user.name']).stdout.strip() == 'Own Agent'
+        assert run([*inside, 'sh', '-c', 'git -C ~/projects/own-clone rev-parse --git-dir']).stdout.strip() == '.git'
+        print('PASS an agent\'s own skill, MCP server, installed tool, git identity, and clones stay across recreate')
 
         built = scratch / 'state/vendetta/machines/image.json'
         real = built.read_text()

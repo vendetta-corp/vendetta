@@ -175,7 +175,9 @@ is left out of that machine. A machine made before this gets it at `recreate`.
 What agents add themselves stays when the machine is recreated: `claude mcp add`
 (user and local scope), `~/.claude/skills`, and installed plugins live in the Claude
 volume, and `~/.local/share` is a volume of its own (`NAME-tools`), where uv, pipx, and
-npm put the tools their servers need. `remove --purge` deletes all three.
+npm put the tools their servers need. `~/.gitconfig` (git's global config, such as
+`user.name`) and `~/projects` (other repositories agents clone) link into that volume.
+`remove --purge` deletes all three.
 
 ## Branches
 
