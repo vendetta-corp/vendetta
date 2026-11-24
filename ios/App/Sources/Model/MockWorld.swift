@@ -493,9 +493,14 @@ extension MockSocket {
                 ProcessInfo.processInfo.environment["MUX_NO_TRANSCRIPTION"] == nil
                     && !ProcessInfo.processInfo.arguments.contains("-UITestNoTranscription")),
         ]
-        snapshot["queues"] = .array(MockSocket.queues.map { topic, items in
+        var queues: [JSON] = MockSocket.queues.map { topic, items in
             ["topic": .string(topic), "items": .array(items.map(JSON.object)), "paused": false]
-        })
+        }
+        // MUX_QUEUE_SENDING=<topic>: its queue is empty, its last message still with the agent.
+        if let topic = ProcessInfo.processInfo.environment["MUX_QUEUE_SENDING"] {
+            queues.append(["topic": .string(topic), "items": [], "sending": "9", "paused": false])
+        }
+        snapshot["queues"] = .array(queues)
         snapshot["seq"] = .number(Double(seq))
         if MockSharing.on, case .object(var features) = snapshot["features"] {
             features["admin"] = .bool(MockSharing.shared.admin)

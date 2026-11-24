@@ -1620,9 +1620,19 @@ struct WorkingBar<Accessory: View>: View {
                     Haptics.select()
                     queueOpen = true
                 } label: {
-                    QueueCount(topic: queued, short: progress != nil)
+                    if progress != nil {
+                        QueueCount(topic: queued, short: true)
+                    } else {
+                        // The words when they fit beside the lead, else the symbol and number:
+                        // a long summary must never widen the line past the screen.
+                        ViewThatFits(in: .horizontal) {
+                            QueueCount(topic: queued)
+                            QueueCount(topic: queued, short: true)
+                        }
+                    }
                 }
-                .fixedSize()
+                // Offered the line less the lead first, so the words show whenever they fit.
+                .layoutPriority(1)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { queueWidth = $0 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("queue-bar")

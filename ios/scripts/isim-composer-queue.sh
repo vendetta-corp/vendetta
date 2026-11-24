@@ -2,7 +2,8 @@
 # The composer's Queue in isim, on the app's own mock (-UITestScenario paired):
 # a running chat with text typed shows Queue beside Send; tapping it queues the
 # text, and Stop and the mic come back; holding Send opens no menu and sends;
-# Simple mode has no Queue. One isim process per case, all at once, each capped at 8 GB,
+# Simple mode has no Queue; the working line's "Sending the last queued message"
+# gives way to its symbol and number rather than widen the chat past the screen. One isim process per case, all at once, each capped at 8 GB,
 # driven from here and waiting on the screen.
 #
 # Usage: [S=<folder of an isim build, target/ios-linux>] ios/scripts/isim-composer-queue.sh [--build]
@@ -36,10 +37,15 @@ hold() {
   look held; to "shot $out/held.png"
 }
 simple() { open send; look simple; to "shot $out/simple.png"; }
+sending() {
+  until_says Master; to "openurl vendetta://topic/t-notes"; until_has queue-bar
+  look sending; to "shot $out/sending.png"
+}
 # Every case at once, each its own isim process with its own device data; then the checks.
 drive queue queue MUX_DRAFT="after this"
 drive hold hold MUX_DRAFT="held send"
 drive simple simple MUX_DRAFT="simple" MUX_SIMPLE=1
+drive sending sending MUX_QUEUE_SENDING=t-notes
 cases_done
 
 check has typed queue-turn
@@ -57,6 +63,10 @@ check sent "$out/held.txt"
 
 check has simple send
 check not has simple queue-turn
+
+# The short form shows: the words did not fit beside the working lead.
+check has sending queue-bar
+check not grep -q 'UILabel .* text=Sending the last queued message$' "$out/sending.txt"
 
 [ $failed = 0 ] && echo "isim composer queue passed" || echo "isim composer queue FAILED"
 exit $failed
