@@ -35,8 +35,16 @@ ARG CLAUDE_PROXY_SOCKET=/run/vendetta-claude/claude.sock
 ARG CLAUDE_PROXY_BASE=http://localhost
 ARG CLAUDE_PROXY_PLACEHOLDER=ssh-placeholder
 # No sudo, no setuid helpers: agents run with bypassPermissions and must not get root.
+# From xvfb on: what `playwright install-deps chromium` installs on Debian 13
+# (Playwright 1.64.1), so agents' own Chromium runs; browsers stay in ~/.local/share.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git tmux procps less python3 \
+      xz-utils unzip fonts-noto-core fonts-dejavu-core \
+      xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 xfonts-scalable \
+      fonts-liberation fonts-ipafont-gothic fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf \
+      libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
+      libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 \
+      libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 \
  && rm -rf /var/lib/apt/lists/* \
  && find / -xdev -perm /6000 -type f -exec chmod ug-s {} + \
  && groupadd -g $GID agent && useradd -m -u $UID -g $GID -s /bin/bash agent
@@ -57,7 +65,7 @@ COPY --chown=root:root --chmod=0755 integrations/machine/entrypoint.sh /usr/loca
 USER agent
 WORKDIR /home/agent
 # ~/.local/share is a volume: tools agents install for their own MCP servers
-# (uv, pipx, npm) stay across recreate, as their Claude config does.
+# (uv, pipx, npm) and Playwright's browsers stay across recreate, as their Claude config does.
 ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.local/share/npm/bin \
     LANG=C.UTF-8 \
     npm_config_prefix=/home/agent/.local/share/npm \
@@ -65,6 +73,7 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin:/home/agent/.local/share/bin:/home/agent/.
     UV_TOOL_BIN_DIR=/home/agent/.local/share/bin \
     PIPX_HOME=/home/agent/.local/share/pipx \
     PIPX_BIN_DIR=/home/agent/.local/share/bin \
+    PLAYWRIGHT_BROWSERS_PATH=/home/agent/.local/share/ms-playwright \
     CLAUDE_CODE_PLUGIN_DIRS=/run/vendetta-claude/shared/plugin \
     CLAUDE_CONFIG_DIR=/home/agent/.claude \
     XDG_STATE_HOME=/home/agent/.local/state \

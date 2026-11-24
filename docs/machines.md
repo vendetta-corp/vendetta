@@ -195,6 +195,11 @@ Debian, tmux, git, a pinned Claude Code with its autoupdater off, and Vendetta's
 and tmux host, all root's in `/usr/local/bin`. The worker runs inside with the Claude Mod.
 There is no sudo, so agents cannot become root inside.
 
+It also holds what Playwright's `install-deps chromium` installs on Debian 13 (Chromium's
+libraries, Xvfb, fonts), Noto and DejaVu fonts for Cyrillic text, `xz-utils`, and `unzip`.
+Node and browsers are not in it: agents install them under `~/.local/share`, which stays
+across recreate. `PLAYWRIGHT_BROWSERS_PATH` points Playwright's browsers there.
+
 **There is no boundary inside a machine.** Every agent there runs as the same user, in
 bypass mode: any one of them can act as any other, and as the machine's worker, and use
 your Claude limits through the proxy's socket. The boundary is the container's edge. The host treats everything a
