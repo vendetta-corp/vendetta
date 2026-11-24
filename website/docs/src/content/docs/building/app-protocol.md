@@ -283,7 +283,8 @@ The server prepares what clients show:
   on a card with no Other / custom it picks the option it names, by number or label.
   There is one live card per question: its pages turn in place.
   A dialog open in an agent's terminal that the owner can answer from here (Claude's
-  own confirmations, and MCP servers' forms of one field) comes as such a card of one
+  own confirmations, and MCP servers' forms of no fields or one choice, text, or checkbox
+  field) comes as such a card of one
   page, with no Cancel: picking answers it in the agent's terminal.
   Messages live in the plugin's memory, so after it restarts a question still open
   comes again as a new menu. A menu that takes no more answers (answered, cancelled,

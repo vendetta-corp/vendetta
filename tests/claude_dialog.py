@@ -19,7 +19,9 @@ CLAUDE_CONFIG_DIR, a synthetic loopback model, and a stand-in MCP server
 - Another such dialog answered in the terminal closes its card, nothing answered
   from the app. A caller the worker does not supervise is refused.
 - MCP elicitations: a form of one choice field is answered by pressing a value,
-  and one of one text field by a reply to its card; the MCP server gets each.
+  one of one text field by a reply to its card, and one of one unticked checkbox by
+  Accept, which ticks it; the MCP server gets each. A form of one number field,
+  which only the terminal takes, comes as a message saying to answer it there.
 """
 import json
 import os
@@ -46,6 +48,8 @@ HELD = 'SYNTHETIC HELD WHILE THE DIALOG IS OPEN'
 HELD_REPLY = 'SYNTHETIC HELD REPLY'
 CHOICE_PROMPT = 'SYNTHETIC ASK A CHOICE'
 TEXT_PROMPT = 'SYNTHETIC ASK A NAME'
+CHECK_PROMPT = 'SYNTHETIC ASK A CHECKBOX'
+NUMBER_PROMPT = 'SYNTHETIC ASK A NUMBER'
 ELICITED = 'SYNTHETIC ELICITED DONE'
 MODS = 'Turn on the mods Claude writes in this session?'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/elicit_mcp.py'
@@ -78,6 +82,10 @@ def reply(text, request):
         return anthropic_model.tool('toolu_owned_choice', 'mcp__elicit__ask_choice', {})
     if TEXT_PROMPT in said:
         return anthropic_model.tool('toolu_owned_text', 'mcp__elicit__ask_text', {})
+    if CHECK_PROMPT in said:
+        return anthropic_model.tool('toolu_owned_check', 'mcp__elicit__ask_check_off', {})
+    if NUMBER_PROMPT in said:
+        return anthropic_model.tool('toolu_owned_number', 'mcp__elicit__ask_number', {})
     if HELD in said:
         return HELD_REPLY
     return 'ok'
@@ -305,6 +313,40 @@ def main():
             'action': 'accept', 'content': {'name': 'Ada Lovelace'}}, elicited.read_text()
         assert not any('Ada Lovelace' in said for said in asked), 'The answer went to the model as a prompt'
         print('PASS an MCP form is answered from its card: a value pressed, a name replied')
+
+        agent = wait(lambda: claude('idle'), lambda: f'Claude did not settle idle: {claude()}\n{screen()}')
+        mark = len(device.frames)
+        assert rpc.call('send_message', {'id': agent['id'], 'text': CHECK_PROMPT}).get('submitted') is True
+        card = device.card(chat, 'elicit\nThe fixture asks through ask_check_off · I checked it', mark)
+        assert [o['label'] for o in card['question']['options']] == ['Accept', 'Decline'], card
+        assert rpc.call('read_agent_dialog', {'id': agent['id']})['dialog']['answer'] == {
+            'kind': 'check', 'ticked': False}
+        accept = next(o for o in card['question']['options'] if o['label'] == 'Accept')
+        device.send({'type': 'press', 'topic': chat, 'message': card['id'], 'data': accept['data']})
+        wait(lambda: len(elicited.read_text().splitlines()) == 3,
+             lambda: f'The MCP server got no checkbox:\n{screen()}')
+        assert json.loads(elicited.read_text().splitlines()[-1]) == {
+            'action': 'accept', 'content': {'checked': True}}, elicited.read_text()
+        wait(lambda: ELICITED in screen().split(CHECK_PROMPT)[-1],
+             lambda: f'The checkbox turn did not end:\n{screen()}', timeout=60)
+        print('PASS an unticked checkbox is ticked and accepted from its card')
+
+        agent = wait(lambda: claude('idle'), lambda: f'Claude did not settle idle: {claude()}\n{screen()}')
+        mark = len(device.frames)
+        assert rpc.call('send_message', {'id': agent['id'], 'text': NUMBER_PROMPT}).get('submitted') is True
+        told = device.wait(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                           and 'is asking in its terminal: The fixture asks through ask_number'
+                           in f['message'].get('text', ''),
+                           'a form only the terminal takes was not told in the chat', since=mark)
+        assert 'Answer it there' in told['message']['text'], told
+        assert not told['message'].get('question'), told
+        tmux('send-keys', '-t', 'dialog', 'Down')
+        tmux('send-keys', '-t', 'dialog', 'Down')
+        tmux('send-keys', '-t', 'dialog', 'Enter')
+        wait(lambda: len(elicited.read_text().splitlines()) == 4,
+             lambda: f'The number form was not declined in the terminal:\n{screen()}')
+        assert json.loads(elicited.read_text().splitlines()[-1]) == {'action': 'decline'}
+        print('PASS a form only the terminal takes is told in the chat as a message to answer there')
     finally:
         if device is not None:
             device.client.close()

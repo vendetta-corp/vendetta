@@ -77,8 +77,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   elicitations; one covering the prompt of a running turn gone quiet) is published
   as `dialog`, its question and options when it can tell, read `input`. No Mod API
   answers one: where its terminal takes keys (`answer`: a digit for a one-question
-  single-choice confirmation; an MCP form of no fields, one plain choice field, or
-  one text field) the owner, alone, may answer it from an app device the app plugin
+  single-choice confirmation; an MCP form of no fields, one plain choice field,
+  one text field, or one checkbox, which Accept ticks unless Claude drew it ticked,
+  and only while the screen shows it as the Mod read it) the owner, alone, may answer it from an app device the app plugin
   serves (`answer_agent_dialog`, supervised plugins and the chooser only). The
   worker types the keys into the agent's tmux pane through its pinned-pane guard,
   only once its screen shows that dialog, never in another host or outside tmux;
@@ -142,7 +143,8 @@ Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks 
 session's agent_info shows its cost mid-turn and the limits its synthetic
 subscription's responses reported.
 Claude Mod dialog or `answer_agent_dialog` changes also run `python3 tests/claude_dialog.py`:
-an app device answers Claude's mods confirmation and two MCP forms from their cards.
+an app device answers Claude's mods confirmation and three MCP forms (a choice, a text,
+a checkbox) from their cards, and a form only the terminal takes is told as a message.
 Claude Mod command or model-switch changes also run `python3 tests/claude_model_choice.py`,
 which checks an agent moves to another model and effort idle and mid-turn, passes Claude's
 switch check once a reply warmed its cache, and that a dialog the Mod cannot settle is told

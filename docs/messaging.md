@@ -164,9 +164,9 @@ Other slash commands go to the provider literally. Optional: register `queue` an
   flagged message, its usage-credit consent, or an MCP server's request, come to the
   iPhone and web apps as a question card when Claude runs in a tmux pane: pick an
   option, or reply to the card with one, or with the text an MCP form's field asks
-  for. Vendetta types your answer into Claude's terminal and checks the dialog closed;
+  for. A form's checkbox is ticked when you press Accept. Vendetta types your answer into Claude's terminal and checks the dialog closed;
   if it stayed open, the chat says so and you answer it there. Messages you send
-  meanwhile wait. MCP forms of more than one field, Claude outside tmux, and Telegram
+  meanwhile wait. Other MCP forms, such as one of several fields or a number, Claude outside tmux, and Telegram
   and Discord get a message instead, "Claude is asking in its terminal:", with the
   question and its choices; answer it there.
 - **Photos**: JPEG, PNG, and WebP images up to 8 MiB each:
