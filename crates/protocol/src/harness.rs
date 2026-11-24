@@ -1040,7 +1040,10 @@ mod dialog_tests {
 
         // A checkbox is ticked with Space unless it shows ticked; Enter moves to
         // Accept, which a second Enter presses.
-        let check = form(DialogAnswer::Check { ticked: false }, &["Accept", "Decline"]);
+        let check = form(
+            DialogAnswer::Check { ticked: false },
+            &["Accept", "Decline"],
+        );
         check.validate().unwrap();
         assert_eq!(
             check.keys(&DialogChoice::Option(0)).unwrap(),
