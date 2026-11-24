@@ -247,7 +247,10 @@ mod tests {
 
         // A checkbox only as the Mod read it: one ticked in the terminal
         // meanwhile would be unticked by the keys.
-        let check = dialog(DialogAnswer::Check { ticked: false }, &["Accept", "Decline"]);
+        let check = dialog(
+            DialogAnswer::Check { ticked: false },
+            &["Accept", "Decline"],
+        );
         let unticked = "  MCP server “elicit” requests your input\n  Asks\n  ❯ ✔ I checked it: ☐\n    Accept    Decline";
         assert!(on_screen(&check, &DialogChoice::Option(0), unticked));
         assert!(!on_screen(
