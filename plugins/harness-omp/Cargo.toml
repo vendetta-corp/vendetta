@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+chrono.workspace = true
 libc.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -19,6 +20,5 @@ vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-harness = { path = "../../crates/harness" }
 
 [dev-dependencies]
-chrono.workspace = true
 tempfile.workspace = true
 vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

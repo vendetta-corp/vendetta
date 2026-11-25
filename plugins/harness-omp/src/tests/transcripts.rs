@@ -82,6 +82,17 @@ fn omp_tool_result(id: &str, content: Value) -> String {
     )
 }
 
+/// A record written now, as omp stamps them.
+fn stamped(record: String) -> String {
+    stamped_at(record, chrono::Utc::now())
+}
+
+fn stamped_at(record: String, at: chrono::DateTime<chrono::Utc>) -> String {
+    let mut value: Value = serde_json::from_str(record.trim_end()).unwrap();
+    value["timestamp"] = json!(at.to_rfc3339());
+    format!("{value}\n")
+}
+
 fn progress_user() -> String {
     format!(
         "{}\n",
@@ -2070,6 +2081,32 @@ vendetta_harness::both_ways! {
     }
 
 
+    fn a_blob_still_missing_past_its_wait_is_said_and_passed() {
+        let (_dir, session, _blobs) = managed_image_session();
+        let base = read("omp", "images", "conversation", Some(&session), None).unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"deleted"));
+        let old = chrono::Utc::now() - chrono::Duration::minutes(10);
+        let mut file = OpenOptions::new().append(true).open(&session).unwrap();
+        write!(
+            file,
+            "{}",
+            stamped_at(
+                omp_message(
+                    Some("gone"),
+                    "stop",
+                    json!([{"type":"text","text":"Here:"}, image_block(&format!("blob:sha256:{hash}"))])
+                ),
+                old
+            )
+        )
+        .unwrap();
+        let read = read("omp", "images", "conversation", Some(&session), Some(&base.cursor)).unwrap();
+        assert_eq!(read.messages.len(), 1);
+        assert!(read.messages[0].images.is_empty());
+        assert_eq!(read.messages[0].text, "Here:\n\n_1 image not attached: could not be read._");
+    }
+
+
     fn tool_images_deliver_once_without_private_text_or_final_references() {
         for use_blob in [false, true] {
             let (_dir, session, blobs) = managed_image_session();
@@ -2090,7 +2127,7 @@ vendetta_harness::both_ways! {
             } else {
                 PNG.into()
             };
-            let record = omp_tool_result(
+            let record = stamped(omp_tool_result(
                 "preview",
                 json!([
                     {"type":"text","text":"PRIVATE ![secret](local://../secret.png)"},
@@ -2098,7 +2135,7 @@ vendetta_harness::both_ways! {
                     {"type":"result","content":[image_block("invalid")]},
                     image_block(&data)
                 ]),
-            );
+            ));
             let offset = file.metadata().unwrap().len();
             file.write_all(&record.as_bytes()[..record.len() - 1])
                 .unwrap();
@@ -2355,34 +2392,46 @@ vendetta_harness::both_ways! {
     }
 
 
-    fn invalid_images_fail_boundedly_and_leave_cursor_recoverable() {
+    // A reply's images that cannot be read, or past ten, are left out and said: the reply,
+    // and every one after it, still reaches the owner.
+    fn invalid_images_are_left_out_and_said_and_the_cursor_passes_them() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         let header = omp_header("images", dir.path());
         write!(file, "{header}").unwrap();
         let base = read("omp", "images", "conversation", Some(file.path()), None).unwrap();
-        for content in [
-            json!([{"type":"image","mimeType":"image/gif","data":PNG}]),
-            json!([image_block("not base64!")]),
-            json!([image_block("")]),
-            json!(vec![image_block(PNG); MAX_IMAGES + 1]),
-            json!([image_block(&STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]))]),
+        let unreadable = "_1 image not attached: could not be read._";
+        for (content, kept, said) in [
+            (json!([{"type":"image","mimeType":"image/gif","data":PNG}]), 0, unreadable),
+            (json!([image_block("not base64!")]), 0, unreadable),
+            (json!([image_block("")]), 0, unreadable),
+            (
+                json!(vec![image_block(PNG); MAX_IMAGES + 1]),
+                MAX_IMAGES,
+                "_1 image not attached: a reply attaches at most ten._",
+            ),
+            (
+                json!([image_block(&STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]))]),
+                0,
+                unreadable,
+            ),
         ] {
             for record in [
                 omp_message(None, "stop", content.clone()),
                 omp_tool_result("invalid-tool-image", content),
             ] {
                 fs::write(file.path(), format!("{header}{record}")).unwrap();
-                assert!(
-                    read(
-                        "omp",
-                        "images",
-                        "conversation",
-                        Some(file.path()),
-                        Some(&base.cursor)
-                    )
-                    .is_err()
-                );
+                let read = read(
+                    "omp",
+                    "images",
+                    "conversation",
+                    Some(file.path()),
+                    Some(&base.cursor),
+                )
+                .unwrap();
+                assert_eq!(read.messages.len(), 1);
+                assert_eq!(read.messages[0].images.len(), kept);
+                assert_eq!(read.messages[0].text, said);
             }
         }
         fs::write(
@@ -2837,7 +2886,7 @@ vendetta_harness::both_ways! {
     }
 
 
-    fn oversized_records_and_cursors_fail_explicitly_without_advancing() {
+    fn oversized_cursors_fail_and_an_unfinished_oversized_record_waits_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let mut file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         write!(file, "{}", omp_header("bounds", dir.path())).unwrap();
@@ -2862,16 +2911,21 @@ vendetta_harness::both_ways! {
             )
             .is_err()
         );
+        // Past the record bound and not yet ended, it waits where it starts; once
+        // ended it is skipped and said (the reader's own tests).
         file.write_all(&vec![b'x'; MAX_LINE_BYTES + 1]).unwrap();
-        assert!(
-            read(
-                "omp",
-                "bounds",
-                "conversation",
-                Some(file.path()),
-                Some(&base.cursor)
-            )
-            .is_err()
+        let waiting = read(
+            "omp",
+            "bounds",
+            "conversation",
+            Some(file.path()),
+            Some(&base.cursor),
+        )
+        .unwrap();
+        assert!(waiting.messages.is_empty());
+        assert_eq!(
+            decode_cursor(&waiting.cursor).unwrap().offset,
+            decode_cursor(&base.cursor).unwrap().offset
         );
         file.as_file_mut()
             .set_len(decode_cursor(&base.cursor).unwrap().offset)
