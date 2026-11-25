@@ -56,6 +56,11 @@ pub(crate) const MANAGER: Color = Color::Rgb(245, 194, 231);
 pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
+/// The key of the Master's own header, above Chats: its tabs and exited
+/// conversations, which the worker marks `master`, whatever session holds them.
+const MASTER_GROUP: &str = "master";
+/// What the Master's header shows.
+const MASTER_LABEL: &str = "Master";
 
 use crate::project_file_ui::FileShown as _;
 use vendetta_protocol::deletion::{Deletion, Kind, SelectionScope};
@@ -88,6 +93,8 @@ impl Row {
         Some(TerminalRef::new(
             p.server.clone(),
             match self.kind {
+                // The Master's header opens its tab, not the Chats session holding it.
+                Kind::Session if self.key == MASTER_GROUP => return Some(p.location()),
                 Kind::Session => {
                     return panes
                         .iter()
@@ -102,6 +109,9 @@ impl Row {
     }
     fn rename_target(&self, panes: &[Pane]) -> Option<TerminalRef> {
         let selected = panes.get(self.pane?)?;
+        if self.key == MASTER_GROUP {
+            return None;
+        }
         if self.kind == Kind::Window
             && panes.iter().any(|pane| {
                 pane.server == selected.server
@@ -138,6 +148,8 @@ struct Teams {
     kept: HashSet<String>,
     /// Conversations deleted once idle.
     ephemeral: HashSet<String>,
+    /// The Master's conversations, as the worker marks them.
+    masters: HashSet<String>,
     /// Idle managers whose tree works, as `list_agents` marks them.
     team_working: HashSet<String>,
     /// When auto-delete deletes each exited conversation it will, by conversation.
@@ -177,6 +189,9 @@ impl Teams {
             }
             if value["ephemeral"] == true {
                 teams.ephemeral.insert(key.to_owned());
+            }
+            if value["master"] == true {
+                teams.masters.insert(key.to_owned());
             }
             if value["team_working"] == true {
                 teams.team_working.insert(key.to_owned());
@@ -2238,8 +2253,42 @@ impl App {
             .map(|(index, _)| index)
     }
 
-    fn is_master(&self, project: &str) -> bool {
-        !self.config.master.project.is_empty() && project == self.config.master.project
+    /// Whether a live agent is the Master, as the worker marks it.
+    fn is_master(&self, agent: &vendetta_protocol::agent::Agent) -> bool {
+        self.teams
+            .key(agent)
+            .is_some_and(|key| self.teams.masters.contains(key))
+    }
+
+    /// Whether a pane shows the Master.
+    fn master_pane(&self, pane: &Pane) -> bool {
+        pane.agents.iter().any(|agent| self.is_master(agent))
+    }
+
+    /// Whether a recorded conversation is the Master's.
+    fn master_entry(&self, entry: &vendetta_protocol::history::Entry) -> bool {
+        self.teams.masters.contains(&self.conversation(entry))
+    }
+
+    /// The header a pane is listed under: the Master's, else its project's.
+    fn pane_group(&self, pane: &Pane) -> String {
+        if self.master_pane(pane) {
+            MASTER_GROUP.to_owned()
+        } else {
+            project_key(pane.project(), &self.panes)
+        }
+    }
+
+    /// Where an exited conversation's archive is listed: as
+    /// [`archive_location`] places it, under the Master's header when it is the
+    /// Master's.
+    fn archive_place(&self, entry: &vendetta_protocol::history::Entry) -> Option<(String, u32)> {
+        let (session, index) = archive_location(entry, &self.panes, &self.server)?;
+        Some(if self.master_entry(entry) {
+            (MASTER_GROUP.to_owned(), index)
+        } else {
+            (session, index)
+        })
     }
 
     /// A live agent as team actions name it, once the worker has listed it.
@@ -2259,7 +2308,7 @@ impl App {
             project: project.to_owned(),
             cwd: cwd.to_owned(),
             provider: agent.provider.to_string(),
-            master: self.is_master(project),
+            master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
             key,
@@ -2279,7 +2328,7 @@ impl App {
             project: entry.project.clone(),
             cwd: entry.cwd.clone(),
             provider: entry.provider.clone(),
-            master: self.is_master(&entry.project),
+            master: self.teams.masters.contains(&key),
             manager: self.teams.managers.contains(&key),
             managers: self.teams.managers_of(&key).to_vec(),
             key,

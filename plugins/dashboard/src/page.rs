@@ -353,7 +353,8 @@ pub fn build(overview: &Value, managers: &HashMap<String, Vec<String>>) -> Built
     );
 
     // The filters.
-    projects.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    // Chats first, then those needing the owner, then by name.
+    projects.sort_by_key(|(needs, name)| (name != vendetta_protocol::CHATS, !needs, name.clone()));
     leaders.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
     let project_options: Vec<Value> = projects
         .iter()
@@ -649,6 +650,26 @@ mod tests {
         assert_eq!(values(1), ["web", "api"]);
         assert_eq!(values(2), ["claude", "codex", "omp"]);
         assert_eq!(values(3), ["lead", "sub"]);
+    }
+
+    #[test]
+    fn chats_is_the_first_project() {
+        let mut overview = overview();
+        let mut master = agent("master", vendetta_protocol::CHATS, "claude", "idle");
+        master["master"] = json!(true);
+        overview["ready"].as_array_mut().unwrap().push(master);
+        let built = build(&overview, &HashMap::new());
+        let facets = nodes(&built)["filters"]["facets"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let projects: Vec<&str> = facets[1]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["value"].as_str().unwrap())
+            .collect();
+        assert_eq!(projects, [vendetta_protocol::CHATS, "web", "api"]);
     }
 
     #[test]

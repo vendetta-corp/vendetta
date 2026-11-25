@@ -82,7 +82,29 @@ fn invalid_input_cannot_reach_launch_confirmation() {
         hosts,
     );
     assert!(!dialog.confirming && !dialog.dispatched && dialog.receiver.is_none());
-    assert_eq!(dialog.error, "Enter a project name");
+    assert_eq!(
+        dialog.error,
+        "Enter a project name, or clear the folder to start a chat"
+    );
+}
+
+#[test]
+fn no_project_and_no_folder_starts_a_chat() {
+    let mut dialog = Dialog::new(String::new(), String::new(), vec![]);
+    dialog.seed_provider("claude");
+    let args = dialog.arguments().unwrap();
+    assert!(
+        args.get("project").is_none() && args.get("cwd").is_none(),
+        "{args}"
+    );
+    let screen = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(screen.contains("a new folder in Chats"), "{screen}");
+    // A folder alone is a project's: it needs its name.
+    dialog.cwd = "/tmp".into();
+    assert!(dialog.arguments().is_err());
+    // A new terminal window always takes a folder.
+    let terminal = Dialog::new(String::new(), String::new(), vec![]).in_terminal();
+    assert!(terminal.arguments().is_err());
 }
 
 #[test]
