@@ -161,7 +161,7 @@ master = false
              'state': {'status': 'not_connected'}, 'actions': []}]
     servers = [stand_in_peer(links / 'ana' / f'{ADMIN}.sock',
                              peer_answers('ana', 'Ana', '0000000000000000', [('pinebox', 'running'),
-                                                                             ('master', 'running')],
+                                                                             ('chats', 'running')],
                                           acme, 'K7Q-2MX')),
                stand_in_peer(links / 'boris' / f'{ADMIN}.sock',
                              peer_answers('boris', 'Boris', build_of(BINARY), [('shop', 'stopped')], [],
@@ -209,14 +209,14 @@ master = false
         assert ana['address'] == {'state': 'live', 'url': 'https://vendetta-ana.example.ts.net/'}, ana['address']
         assert ana['fix'] is None and ana['setup'] is None, ana
         assert ana['outdated'] is True and ana['master'] is True, ana
-        assert 'not deleted' in ana['master_off_confirm'], ana
+        assert 'can be resumed' in ana['master_off_confirm'], ana
         assert ana['account'] == 'Acme Code ana-acme', ana['account']
         assert ana['projects'] == [{'name': 'pinebox', 'owner': 'ana', 'shared_with_me': False,
                                     'state': 'running'}], ana['projects']
         assert ana['line'] == 'Claude · Voice · 1 project', ana['line']
         assert [i['what'] for i in ana['project_sharing']['pinebox']] == ['claude'], ana['project_sharing']
         print('PASS a live person: online, their one address, older build outdated, account, line, and '
-              'their projects without their Master')
+              'their projects without their Chats')
 
         boris = people['boris']
         assert boris['address'] == {'state': 'fix', 'url': 'https://vendetta-boris.example.ts.net/'}, boris

@@ -264,7 +264,7 @@ def scenario(fixture):
         text = (units / name).read_text()
         check(f'{fixture.binary} person %i' in text and 'KillMode=process' in text, text)
     # Without [people] master, no one has a Master, whatever their switch says.
-    check('[master]\nkept = "master"\nproject = ""' in config, config)
+    check('[master]\n' in config and '[master.start]' not in config, config)
     # What a new person gets: Claude, Git, and Voice, in the sharing store; no
     # file of what they take in their folder, no flags in the registry.
     defaults = [{'to': 'person:ana', 'what': what} for what in ('claude', 'git', 'voice')]
@@ -283,6 +283,9 @@ def scenario(fixture):
     ana = fixture.person_env('ana')
     refused = fixture.vendetta('agent', 'create', '--cwd', str(root / 'home'), '--provider',
                                'claude', env=ana, ok=False)
+    check('contained' in refused.stderr, refused.stderr)
+    # Without a Master she has no Chats yet: an agent with no project is refused too.
+    refused = fixture.vendetta('agent', 'create', '--provider', 'claude', env=ana, ok=False)
     check('contained' in refused.stderr, refused.stderr)
     refused = fixture.vendetta('person', 'ana', 'machine', 'image', 'build', ok=False)
     check('image_unavailable' in refused.stderr, refused.stderr)
@@ -479,7 +482,7 @@ def worker_scenario(fixture):
         ended, steps = wait_job(admin, job)
         check(ended['state'] == 'done' and ended['target'] == 'ana' and ended['kind'] == 'people_update', ended)
         # Their Master off and on, as titled jobs; off asks first in the apps.
-        check('not deleted' in row['master_off_confirm'], row)
+        check('can be resumed' in row['master_off_confirm'], row)
         job = admin.call('people_master', {'name': 'ana', 'on': False})['job']
         check(job['title'] == 'Turning Ana B\'s Master off', job)
         ended, _ = wait_job(admin, job)

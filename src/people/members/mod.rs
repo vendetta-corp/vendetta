@@ -286,9 +286,9 @@ struct Seen {
     tailnet: Option<serde_json::Value>,
     /// Their container projects.
     machines: Vec<String>,
-    /// Their Master's container project exists.
-    master: bool,
-    /// Their worker lists a conversation in that project: the Master.
+    /// Their Chats container project exists.
+    chats: bool,
+    /// Their worker lists the Master's conversation.
     master_agent: bool,
     /// Their worker lists the Master running.
     master_live: bool,
@@ -463,7 +463,9 @@ fn observe(
         enabled: units.iter().all(|unit| system.enabled(unit)),
         endpoint: port.is_some_and(system::endpoint_up),
         tailnet,
-        master: projects.iter().any(|project| project == setup::MASTER),
+        chats: projects
+            .iter()
+            .any(|project| project == crate::people::machines::CHATS_MACHINE),
         master_agent: master_listed(name),
         master_live: master_live(name),
         image: crate::people::machines::cli::Machines::for_people(admin.config.clone())
@@ -534,9 +536,12 @@ impl Plan<'_> {
         .internal(Internal::Image)
     }
 
-    /// Their Master: made, its project first, until their worker lists it.
+    /// Their Master: made, their Chats first, until their worker lists it.
     fn master(&self, seen: &Seen) -> Step {
         let name = self.name;
+        let chats = crate::people::machines::CHATS_MACHINE;
+        let folder = master_folder(name);
+        let folder = folder.to_str().unwrap_or_default();
         Step::new(
             "master",
             // Done only once their worker lists the Master, not when its project exists;
@@ -550,16 +555,17 @@ impl Plan<'_> {
                     },
             ),
             [
-                (!seen.master).then(|| {
-                    Cmd::person(name, ["machine", "project", "add", setup::MASTER, "--new"])
-                }),
+                (!seen.chats)
+                    .then(|| Cmd::person(name, ["machine", "project", "add", chats, "--new"])),
                 Some(Cmd::person(
                     name,
                     [
                         "agent",
                         "create",
                         "--project",
-                        setup::MASTER,
+                        chats,
+                        "--cwd",
+                        folder,
                         "--provider",
                         "claude",
                         "--name",
@@ -574,9 +580,10 @@ impl Plan<'_> {
         )
     }
 
-    /// Without a Master, theirs stopped: its machine stays, as their state.
+    /// Without a Master, theirs stopped with their Chats machine, which stays theirs.
     fn master_stopped(&self, seen: &Seen, ran: &HashSet<&str>) -> Step {
-        let kept = seen.machines.iter().any(|machine| machine == setup::MASTER);
+        let chats = crate::people::machines::CHATS_MACHINE;
+        let kept = seen.machines.iter().any(|machine| machine == chats);
         Step::new(
             "master",
             if kept {
@@ -584,7 +591,7 @@ impl Plan<'_> {
             } else {
                 Status::Done
             },
-            vec![Cmd::person(self.name, ["machine", "stop", setup::MASTER])],
+            vec![Cmd::person(self.name, ["machine", "stop", chats])],
         )
     }
 
@@ -779,8 +786,16 @@ impl Plan<'_> {
     }
 }
 
-/// Whether `name`'s worker lists a conversation in their Master's project,
-/// live or exited: their Master. False while their worker cannot be asked.
+/// The Master's folder in `name`'s Chats machine, as their worker sees it.
+fn master_folder(name: &str) -> PathBuf {
+    crate::people::machines::master_folder(&crate::people::machines::clone_of(
+        &crate::people::person::state_directory(&root_of(name)),
+        crate::people::machines::CHATS_MACHINE,
+    ))
+}
+
+/// Whether `name`'s worker lists their Master's conversation, live or
+/// exited. False while their worker cannot be asked.
 pub(super) fn master_listed(name: &str) -> bool {
     master_in(name, true)
 }
@@ -802,11 +817,9 @@ fn master_in(name: &str, history: bool) -> bool {
         return false;
     };
     let in_master = |listing: &serde_json::Value, field: &str| {
-        listing[field].as_array().is_some_and(|entries| {
-            entries
-                .iter()
-                .any(|entry| entry["project"] == setup::MASTER)
-        })
+        listing[field]
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|entry| entry["master"] == true))
     };
     client
         .call("list_agents", serde_json::json!({}))
@@ -1584,7 +1597,7 @@ mod tests {
                 .map(|step| &step.status),
             Some(&Status::Done)
         );
-        assert!(shown.contains(&"vendetta person ana machine project add master --new".to_owned()));
+        assert!(shown.contains(&"vendetta person ana machine project add chats --new".to_owned()));
     }
 
     #[test]
@@ -1595,9 +1608,9 @@ mod tests {
             let shown: Vec<String> = step.cmds.iter().map(ToString::to_string).collect();
             (step.status, shown)
         };
-        // Its project made, its Master not: only the Master is made, then waited for.
+        // Their Chats made, its Master not: only the Master is made, then waited for.
         let (status, shown) = master(&Seen {
-            master: true,
+            chats: true,
             ..Default::default()
         });
         assert_eq!(status, Status::Todo);
@@ -1608,14 +1621,15 @@ mod tests {
         assert!(
             shown
                 .iter()
-                .any(|line| line.contains("agent create --project master"))
+                .any(|line| line.contains("agent create --project chats --cwd ")
+                    && line.contains("/machines/chats/chats/master "))
         );
         assert!(
             shown.last().unwrap().contains("to list their Master"),
             "{shown:?}"
         );
         let (status, _) = master(&Seen {
-            master: true,
+            chats: true,
             master_agent: true,
             ..Default::default()
         });
@@ -1639,8 +1653,8 @@ mod tests {
     fn an_update_makes_their_master_or_stops_it_and_keeps_its_machine() {
         let seen = Seen {
             entry: Some(entry(State::Ready)),
-            machines: vec!["master".into()],
-            master: true,
+            machines: vec!["chats".into()],
+            chats: true,
             ..Default::default()
         };
         let master = |plan: Plan, seen: &Seen| {
@@ -1661,7 +1675,8 @@ mod tests {
         assert!(
             shown
                 .iter()
-                .any(|line| line.contains("agent create --project master"))
+                .any(|line| line.contains("agent create --project chats --cwd ")
+                    && line.contains("/machines/chats/chats/master "))
         );
         // Off: stopped, never removed.
         let off = || Plan {
@@ -1670,11 +1685,11 @@ mod tests {
         };
         let (status, shown) = master(off(), &seen);
         assert_eq!(status, Status::Todo);
-        assert_eq!(shown, ["vendetta person ana machine stop master"]);
-        // Off with no machine of the Master's: nothing to stop.
+        assert_eq!(shown, ["vendetta person ana machine stop chats"]);
+        // Off with no Chats machine: nothing to stop.
         let none = Seen {
             machines: Vec::new(),
-            master: false,
+            chats: false,
             ..seen
         };
         assert_eq!(master(off(), &none).0, Status::Done);
@@ -1684,7 +1699,7 @@ mod tests {
     fn removing_takes_each_machine_then_the_workers_then_the_folder() {
         let seen = Seen {
             entry: Some(entry(State::Ready)),
-            machines: vec!["master".into(), "pinebox".into()],
+            machines: vec!["chats".into(), "pinebox".into()],
             active: true,
             enabled: true,
             targets: true,
@@ -1705,7 +1720,7 @@ mod tests {
         let machines: Vec<String> = steps[2].cmds.iter().map(ToString::to_string).collect();
         assert_eq!(
             machines[1],
-            "podman volume export --output /s/people/.removed/ana-20261111.volumes/vendetta.ana.master-claude.tar vendetta.ana.master-claude"
+            "podman volume export --output /s/people/.removed/ana-20261111.volumes/vendetta.ana.chats-claude.tar vendetta.ana.chats-claude"
         );
         assert!(
             machines
