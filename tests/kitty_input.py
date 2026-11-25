@@ -226,6 +226,11 @@ min_width = 60
         if not args.socket:
             with config.open('a') as settings:
                 settings.write(owned_worker.master_start())
+            # The worker finds the Master once its reload has the new [master.start].
+            control = owned_worker.Control(env)
+            wait_for(lambda: control.call('launch_options').get('master_start') is True,
+                     'the worker did not reload [master.start]')
+            control.close()
             tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')
