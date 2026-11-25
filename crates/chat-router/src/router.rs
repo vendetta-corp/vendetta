@@ -64,6 +64,14 @@ pub use live::{Listed as LiveListed, ProjectCount, StatusAgent, StatusSource};
 pub mod commands;
 #[path = "delivery_diagnostics.rs"]
 mod delivery_diagnostics;
+
+/// A control failure's safe category and caller, when the error holds one.
+pub(crate) fn control_described(error: &anyhow::Error) -> Option<String> {
+    error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<delivery_diagnostics::ControlFailure>())
+        .map(delivery_diagnostics::ControlFailure::described)
+}
 #[path = "notes.rs"]
 mod notes;
 #[path = "person_notes.rs"]
@@ -956,6 +964,7 @@ impl State {
             transport.account(),
             transport.owner(),
             transport.groups_projects(),
+            transport.opens_chats(),
             transport.status_root().as_ref(),
         )
     }
@@ -966,6 +975,7 @@ impl State {
         account: &str,
         owner: &str,
         groups_projects: bool,
+        opens_chats: bool,
         status_root: Option<&Destination>,
     ) -> Result<()> {
         self.validate_sessions()?;
@@ -1058,10 +1068,12 @@ impl State {
         let valid_destination = |destination: &Destination| {
             valid_destination(destination)
                 && if groups_projects && destination.thread.is_some() {
+                    // A chat the platform opened is in the platform's own group, which the
+                    // project list may lack (a peer started under another project's name).
                     destination
                         .group
                         .as_deref()
-                        .is_some_and(|id| groups.contains(id))
+                        .is_some_and(|id| groups.contains(id) || opens_chats)
                 } else {
                     destination.group.is_none()
                 }
@@ -1381,6 +1393,13 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) next_topic: usize,
     next_agent: usize,
+    /// Conversations that could not reconcile, by key, with why: each is said once when
+    /// its reason changes and once when it reconciles again. One conversation never marks
+    /// all messaging unavailable; each keeps its own guards.
+    #[cfg(feature = "testing")]
+    pub troubled: HashMap<String, String>,
+    #[cfg(not(feature = "testing"))]
+    troubled: HashMap<String, String>,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
     /// here as its question (the app's devices alone), by conversation key.
@@ -1558,6 +1577,7 @@ impl Router {
             harnesses_read: false,
             next_topic: 0,
             next_agent: 0,
+            troubled: HashMap::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),
             answered: HashSet::new(),
@@ -2040,40 +2060,62 @@ impl Router {
         self.deliver_receipts();
         self.expire_pending_deliveries(chrono::Utc::now().timestamp_millis())?;
         self.expire_fences()?;
-        let session_cleanup_failed = match self.expire_session_menu() {
-            Ok(Some(destination)) if !self.notice_pending(&destination) => self
-                .notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.")
-                .is_err(),
-            Ok(_) => false,
-            Err(_) => true,
-        };
+        // What keeps messaging blocked this tick, each source with its first error: the
+        // tick's error names them, never a message's content.
+        let mut blocked: Vec<String> = Vec::new();
+        let say =
+            |source: &str, error: &anyhow::Error| format!("{source}: {}", crate::diagnostic(error));
+        match self.expire_session_menu() {
+            Ok(Some(destination)) if !self.notice_pending(&destination) => {
+                if let Err(error) = self.notice(&destination, "Session selection timed out and was cancelled. Nothing was launched or submitted. Send a new message to start again.") {
+                    blocked.push(say("session cleanup", &error));
+                }
+            }
+            Ok(_) => {}
+            Err(error) => blocked.push(say("session cleanup", &error)),
+        }
         self.consume_local_deletions()?;
         self.end_shares()?;
-        let media_failed = if Instant::now() >= self.next_media_cleanup {
+        if Instant::now() >= self.next_media_cleanup {
             self.next_media_cleanup = Instant::now() + Duration::from_secs(60);
-            self.media.cleanup().is_err()
-        } else {
-            false
-        };
+            if let Err(error) = self.media.cleanup() {
+                blocked.push(say("media cleanup", &error));
+            }
+        }
         let discovery = self.discover_observed();
         if let Ok(agents) = &discovery {
             self.settle_interrupts(agents)?;
         }
-        let mut failed = media_failed
-            || session_cleanup_failed
-            || discovery.is_err()
-            || !self.state.notices.is_empty()
-            || self
-                .state
-                .topics
-                .iter()
-                .any(|topic| topic.pending.is_some());
+        if let Err(error) = &discovery {
+            blocked.push(say("discovery", error));
+        }
+        if !self.state.notices.is_empty() {
+            blocked.push(format!("{} notices waiting", self.state.notices.len()));
+        }
+        let pending_before = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| topic.pending.is_some())
+            .count();
         if let Ok(agents) = &discovery {
-            if self.reconcile(agents).is_err() {
-                failed = true;
+            if let Err(error) = self.reconcile(agents) {
+                blocked.push(say("reconcile", &error));
             }
             self.sync_chats(agents);
             self.show_exited_history(agents);
+        }
+        // An uncertain operation a chat held when the tick began, or holds after its
+        // reconcile, is settled before messaging says it is available.
+        let pending = pending_before.max(
+            self.state
+                .topics
+                .iter()
+                .filter(|topic| topic.pending.is_some())
+                .count(),
+        );
+        if pending > 0 {
+            blocked.push(format!("{pending} topics with a pending operation"));
         }
         self.active()?;
         // Claim metadata has no prompt. After interruption, explain instead of replaying it.
@@ -2082,7 +2124,7 @@ impl Router {
             if !self.notice_pending(&destination) {
                 let _ = self.notice(&destination, "A previous owner update was interrupted. It will not be replayed. Inspect this conversation and the agent terminal before retrying; a marked mutation may already have happened.");
             }
-            failed = true;
+            blocked.push("an interrupted owner update".into());
             self.state.update = None;
             self.save()?;
         }
@@ -2090,8 +2132,8 @@ impl Router {
         self.recover_held_inputs()?;
         self.active()?;
         // A send that failed once heard was settled and told; the tick reports it.
-        if self.poll_spoken().is_err() {
-            failed = true;
+        if let Err(error) = self.poll_spoken() {
+            blocked.push(say("spoken", &error));
         }
         self.active()?;
         let destinations: Vec<_> = self
@@ -2183,7 +2225,9 @@ impl Router {
                     self.save()?;
                     continue;
                 }
-                failed = true;
+                if !blocked.iter().any(|reason| reason.starts_with("an update")) {
+                    blocked.push(say("an update", &error));
+                }
                 // A separate notice intent never replaces an unresolved topic mutation.
                 if !self.notice_pending(&update.destination)
                     && !self.state.topics.iter().any(|topic| {
@@ -2220,8 +2264,9 @@ impl Router {
             self.active()?;
         }
         ensure!(
-            !failed,
-            "Messaging reconciliation or owner update failed; retained intents and cursors were not replayed"
+            blocked.is_empty(),
+            "Messaging reconciliation or owner update failed ({}); retained intents and cursors were not replayed",
+            blocked.join("; ")
         );
         Ok(())
     }
@@ -2318,12 +2363,13 @@ impl Router {
             if !unique(agents, agent) || self.local_deletions.contains(&agent.conversation_key) {
                 continue;
             }
-            if self
-                .adopt(agent, master.as_deref() == Some(&agent.id))
-                .is_err()
-            {
-                failed = true;
-                self.state.idle_observations.remove(&agent.conversation_key);
+            let key = agent.conversation_key.clone();
+            match self.adopt(agent, master.as_deref() == Some(&agent.id)) {
+                Ok(_) => self.trouble(&key, None),
+                Err(error) => {
+                    self.trouble(&key, Some(&error));
+                    self.state.idle_observations.remove(&key);
+                }
             }
         }
         if !agents.is_empty() {
@@ -2408,22 +2454,48 @@ impl Router {
             } else {
                 self.archive(index).map(|_| ())
             };
-            if let Err(error) = &result {
+            let key = self.state.topics[index].conversation_key.clone();
+            match &result {
                 // A machine that cannot answer now is waited for: nothing
                 // reached it, and the topic is reconciled once it can.
-                if machines::refused(error).is_some() {
-                    continue;
+                Err(error) if machines::refused(error).is_some() => {}
+                Err(error) => {
+                    self.trouble(&key, Some(error));
+                    self.state.idle_observations.remove(&key);
                 }
-                failed = true;
-                let key = self.state.topics[index].conversation_key.clone();
-                self.state.idle_observations.remove(&key);
+                Ok(_) => self.trouble(&key, None),
             }
         }
         if count > 0 {
             self.next_topic = (self.next_topic + TOPICS_PER_TICK) % count;
         }
-        ensure!(!failed, "Some agent topics could not reconcile safely");
+        // Each conversation's failure stays its own (`troubled`, said in the log); only a
+        // reset that could not finish, which holds the whole chat list, fails the tick.
+        ensure!(!failed, "A conversation reset could not finish");
         Ok(())
+    }
+
+    /// A conversation that could not reconcile, or reconciled again: said once per reason,
+    /// by the conversation's short hash and the error, never a message's content.
+    pub(crate) fn trouble(&mut self, key: &str, error: Option<&anyhow::Error>) {
+        let hash = vendetta_protocol::reference::conversation_hash(key);
+        let platform = self.transport.platform();
+        match error {
+            Some(error) => {
+                let said = crate::diagnostic(error);
+                if self.troubled.get(key) != Some(&said) {
+                    eprintln!(
+                        "{platform} messaging: conversation {hash} could not reconcile ({said}); the others go on"
+                    );
+                    self.troubled.insert(key.to_owned(), said);
+                }
+            }
+            None => {
+                if self.troubled.remove(key).is_some() {
+                    eprintln!("{platform} messaging: conversation {hash} reconciles again");
+                }
+            }
+        }
     }
 }
 
