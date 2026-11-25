@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title data-name="Sheet">Sheet</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1 id="title">Sheet</h1>
+<p class="lede" id="lede" hidden></p>
+<p class="lede" id="offline" hidden>Open this page in the Vendetta app to see the sheet, save, and send.</p>
+<p class="lede" id="empty" hidden>Nothing here yet: ask your agent to fill it in.</p>
+<p class="lede" id="newer" hidden>This was written for a newer version of this app; ask your agent to update it.</p>
+<div data-needs-doc hidden>
+<div class="scroll" id="scroll"><table id="table"></table></div>
+<div class="row-tools"><button class="s" id="add-row">+ Add a row</button><button class="s" id="edit-rows" aria-pressed="false">Remove rows</button></div>
+</div>
+<div class="bar" data-needs-doc hidden><span class="status" id="status"></span><button class="p" id="send" disabled>Send</button></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body></html>

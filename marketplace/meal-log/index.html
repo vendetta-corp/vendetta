@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title data-name="Meal log">Meal log</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1 id="title">Meal log</h1>
+<p class="lede" id="lede" hidden></p>
+<p class="lede" id="offline" hidden>Open this page in the Vendetta app to see the day's meals, save, and send.</p>
+<p class="lede" id="empty" hidden>Nothing here yet: ask your agent to fill it in.</p>
+<p class="lede" id="newer" hidden>This was written for a newer version of this app; ask your agent to update it.</p>
+<div data-needs-doc hidden>
+<section class="card totals" id="totals" aria-label="Totals against targets"></section>
+<div id="meals"></div>
+<section class="card add" id="add">
+  <h2>Add something</h2>
+  <form id="add-form" autocomplete="off">
+    <div class="row2">
+      <label>Meal<select name="meal" id="add-meal"></select></label>
+      <label>Grams<input name="grams" inputmode="decimal" placeholder="g"></label>
+    </div>
+    <label>What<input name="name" list="foods" placeholder="Food or dish"></label>
+    <datalist id="foods"></datalist>
+    <div class="row4">
+      <label>kcal<input name="kcal" inputmode="decimal"></label>
+      <label>Protein<input name="protein" inputmode="decimal"></label>
+      <label>Carbs<input name="carbs" inputmode="decimal"></label>
+      <label>Fat<input name="fat" inputmode="decimal"></label>
+    </div>
+    <p class="muted small" id="add-hint">Pick a known food and grams fill in the rest; or type the numbers.</p>
+    <button class="p" id="add-button">Add</button>
+  </form>
+</section>
+<label class="note">Note for the day<textarea id="note" rows="2" placeholder="Hunger, cravings, a change"></textarea></label>
+</div>
+<div class="bar" data-needs-doc hidden><span class="status" id="status"></span><button class="p" id="send" disabled>Send</button></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body></html>

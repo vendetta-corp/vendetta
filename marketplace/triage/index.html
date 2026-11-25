@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title data-name="Triage">Triage</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1 id="title">Triage</h1>
+<p class="lede" id="lede" hidden></p>
+<p class="lede" id="offline" hidden>Open this page in the Vendetta app to see what to sort, save, and send.</p>
+<p class="lede" id="empty" hidden>Nothing here yet: ask your agent to fill it in.</p>
+<p class="lede" id="newer" hidden>This was written for a newer version of this app; ask your agent to update it.</p>
+<div data-needs-doc hidden>
+<div class="progress"><div id="prog"></div></div>
+<section class="card item" id="item" aria-live="polite"></section>
+<div id="lists"></div>
+</div>
+<div class="actions" id="actions" data-needs-doc hidden>
+  <label class="note-box" id="note-box" hidden><span class="sr">Note</span><textarea id="note" rows="2" placeholder="Note on this one"></textarea></label>
+  <div class="small-row"><button class="s" id="undo" disabled>↶ Undo</button><button class="s" id="add-note">Note</button></div>
+  <div class="big-row">
+    <button class="act drop" data-to="drop"><span id="l-drop">Drop</span></button>
+    <button class="act later" data-to="later"><span id="l-later">Later</span></button>
+    <button class="act keep" data-to="keep"><span id="l-keep">Keep</span></button>
+  </div>
+</div>
+<div class="bar" data-needs-doc hidden><span class="status" id="status"></span><button class="p" id="send" disabled>Send</button></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body></html>

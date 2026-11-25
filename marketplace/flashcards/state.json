@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "session": "bulgarian-verbs-1",
+  "title": "Bulgarian: everyday verbs",
+  "note": "Say the English, then flip.",
+  "front_lang": "bg",
+  "back_lang": "en",
+  "shuffle": true,
+  "cards": [
+    {"id": "pisha", "front": "пиша", "back": "to write", "hint": "писмо: a letter"},
+    {"id": "cheta", "front": "чета", "back": "to read"},
+    {"id": "govorya", "front": "говоря", "back": "to speak"},
+    {"id": "razbiram", "front": "разбирам", "back": "to understand"},
+    {"id": "tragvam", "front": "тръгвам", "back": "to set off, to leave"},
+    {"id": "zhiveya", "front": "живея", "back": "to live"},
+    {"id": "obicham", "front": "обичам", "back": "to love, to like"},
+    {"id": "pomnya", "front": "помня", "back": "to remember"}
+  ],
+  "study": {}
+}

@@ -27,7 +27,7 @@ function render() {
     }).join('');
     const own = a.option === 'own';
     return `<section class="card${decided(a) ? ' decided' : ''}" data-id="${esc(id)}">
-      <div class="q"><span class="num">${i + 1}</span><h2>${esc(d.question)}</h2></div>
+      <h2 class="q">${esc(d.question)}</h2>
       ${d.context ? `<p class="context">${esc(d.context)}</p>` : ''}
       ${d.why ? `<p class="why"><b>Why the pick:</b> ${esc(d.why)}</p>` : ''}
       <div class="options" role="radiogroup" aria-label="${esc(d.question)}">${opts}

@@ -163,7 +163,16 @@ impl App {
             if let Some(url) = &file.url {
                 ensure!(url.starts_with("https://"), "{}'s url is https", file.path);
             }
-            total += file.size;
+            ensure!(
+                file.size <= MAX_FETCHED,
+                "{} is over {} KiB",
+                file.path,
+                MAX_FETCHED / 1024
+            );
+            total = total
+                .checked_add(file.size)
+                .filter(|total| *total <= MAX_FETCHED)
+                .with_context(|| format!("The files hold over {} KiB", MAX_FETCHED / 1024))?;
         }
         ensure!(
             total <= MAX_FETCHED,
@@ -228,30 +237,35 @@ pub struct Folder {
 
 impl Folder {
     pub fn read(dir: &Path) -> Result<Self> {
-        let manifest = dir.join("app.json");
-        let text = std::fs::read(&manifest)
-            .with_context(|| format!("Cannot read {}", manifest.display()))?;
-        let mut app: App = serde_json::from_slice(&text)
-            .with_context(|| format!("{} is not a valid app.json", manifest.display()))?;
+        let mut paths = Vec::new();
+        walk(dir, dir, &mut paths)?;
+        paths.sort();
+        Self::read_listed(dir, paths)
+    }
+
+    /// Reads `app.json` and the listed files, each through a handle opened
+    /// without following a link at any step below `dir`, at most what the
+    /// app may hold, so a file swapped for a link or grown after `walk`
+    /// listed it is refused rather than read.
+    fn read_listed(dir: &Path, paths: Vec<String>) -> Result<Self> {
+        let root =
+            std::fs::File::open(dir).with_context(|| format!("Cannot read {}", dir.display()))?;
+        let text = read_beneath(&root, "app.json", MAX_INDEX)
+            .with_context(|| format!("Cannot read {}", dir.join("app.json").display()))?;
+        let mut app: App = serde_json::from_slice(&text).with_context(|| {
+            format!("{} is not a valid app.json", dir.join("app.json").display())
+        })?;
         ensure!(
             app.files.is_empty(),
             "app.json lists no files: every file in its folder is the app's"
         );
         app.validate(false)?;
-        let mut paths = Vec::new();
-        walk(dir, dir, &mut paths)?;
-        paths.sort();
         let mut bytes = Vec::new();
         let mut total = 0u64;
         for path in paths {
-            let data =
-                std::fs::read(dir.join(&path)).with_context(|| format!("Cannot read {path}"))?;
+            let data = read_beneath(&root, &path, MAX_FETCHED - total)
+                .with_context(|| format!("Cannot read {path}"))?;
             total += data.len() as u64;
-            ensure!(
-                total <= MAX_FETCHED,
-                "The files hold over {} KiB",
-                MAX_FETCHED / 1024
-            );
             app.files.push(File {
                 sha256: sha256_hex(&data),
                 size: data.len() as u64,
@@ -263,6 +277,53 @@ impl Folder {
         app.validate(true)?;
         Ok(Self { app, bytes })
     }
+}
+
+/// Opens `path` (relative, `/`-separated) under the folder `root` without
+/// following a link at any step, and reads it whole if it holds at most
+/// `limit` bytes.
+pub fn read_beneath(root: &std::fs::File, path: &str, limit: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    ensure!(
+        valid_path(path) || path == "app.json",
+        "{path:?} is not a file's path"
+    );
+    let parts: Vec<&str> = path.split('/').collect();
+    let mut folder: Option<OwnedFd> = None;
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        let name = std::ffi::CString::new(*part)?;
+        let flags = libc::O_RDONLY
+            | libc::O_NOFOLLOW
+            | libc::O_CLOEXEC
+            | if last { 0 } else { libc::O_DIRECTORY };
+        let at = folder
+            .as_ref()
+            .map_or(root.as_raw_fd(), |fd| fd.as_raw_fd());
+        // SAFETY: `at` is an open folder and `name` a NUL-terminated name.
+        let raw = unsafe { libc::openat(at, name.as_ptr(), flags) };
+        ensure!(
+            raw >= 0,
+            "{path}: {} (apps hold plain files, never links)",
+            std::io::Error::last_os_error()
+        );
+        // SAFETY: `raw` was just opened and is owned here.
+        folder = Some(unsafe { OwnedFd::from_raw_fd(raw) });
+    }
+    let file = std::fs::File::from(folder.context("No path")?);
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file(), "{path} is not a plain file");
+    ensure!(
+        metadata.len() <= limit,
+        "{path} is {} KiB; the app's files may hold at most {} KiB",
+        metadata.len().div_ceil(1024),
+        MAX_FETCHED / 1024
+    );
+    let mut data = Vec::with_capacity(metadata.len() as usize);
+    file.take(limit + 1).read_to_end(&mut data)?;
+    ensure!(data.len() as u64 <= limit, "{path} grew while read");
+    Ok(data)
 }
 
 /// The app's files under `dir`, relative, skipping `app.json` and dotfiles.
@@ -299,13 +360,16 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
     Ok(())
 }
 
-/// The apps in a folder of app folders (`DIR/ID/app.json`), by id; a folder
-/// whose app does not read is an error naming it.
-pub fn read_folders(dir: &Path) -> Result<Vec<Folder>> {
+/// The apps in a folder of app folders (`DIR/ID/app.json`), by id, and a
+/// line for each folder whose app does not read.
+pub fn read_folders_each(dir: &Path) -> Result<(Vec<Folder>, Vec<String>)> {
     let mut folders = Vec::new();
+    let mut problems = Vec::new();
     let mut entries: Vec<PathBuf> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|e| e.ok().map(|e| e.path())).collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(folders),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((folders, problems));
+        }
         Err(error) => return Err(error).with_context(|| format!("Cannot read {}", dir.display())),
     };
     entries.sort();
@@ -316,18 +380,35 @@ pub fn read_folders(dir: &Path) -> Result<Vec<Folder>> {
         if hidden || !path.join("app.json").is_file() {
             continue;
         }
-        let folder = Folder::read(&path).with_context(|| format!("{}", path.display()))?;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
-        ensure!(
-            folder.app.id == name,
-            "{}: its id is {}, its folder {name}; name them the same",
-            path.display(),
-            folder.app.id
-        );
-        folders.push(folder);
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        match Folder::read(&path) {
+            Ok(folder) if folder.app.id != name => problems.push(format!(
+                "{}: its id is {}, its folder {name}; name them the same",
+                path.display(),
+                folder.app.id
+            )),
+            Ok(folder) if folders.len() >= MAX_APPS => {
+                problems.push(format!("{}: over {MAX_APPS} apps", path.display()));
+                drop(folder);
+            }
+            Ok(folder) => folders.push(folder),
+            Err(error) => problems.push(format!("{}: {error:#}", path.display())),
+        }
     }
-    ensure!(folders.len() <= MAX_APPS, "Over {MAX_APPS} apps");
-    Ok(folders)
+    Ok((folders, problems))
+}
+
+/// [`read_folders_each`], failing on any folder that does not read.
+pub fn read_folders(dir: &Path) -> Result<Vec<Folder>> {
+    let (folders, problems) = read_folders_each(dir)?;
+    match problems.first() {
+        Some(problem) => bail!("{problem}"),
+        None => Ok(folders),
+    }
 }
 
 /// The index of a folder of apps, keeping `DIR/index.json`'s name when it
@@ -439,6 +520,77 @@ mod tests {
         assert!(app.validate(true).is_err());
         // An id unlike its folder's name.
         std::fs::rename(dir.path().join("fixture"), dir.path().join("other")).unwrap();
+        assert!(read_folders(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_file_swapped_for_a_link_after_listing_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write_app(dir.path(), "fixture");
+        let app = dir.path().join("fixture");
+        std::fs::write(dir.path().join("secret"), "private").unwrap();
+        // Listed as a plain file, then swapped for a link, as a race would.
+        std::fs::remove_file(app.join("AGENT.md")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("secret"), app.join("AGENT.md")).unwrap();
+        let listed = vec![
+            "AGENT.md".to_owned(),
+            "index.html".to_owned(),
+            "state.json".to_owned(),
+        ];
+        let error = Folder::read_listed(&app, listed).err().unwrap();
+        assert!(format!("{error:#}").contains("never links"), "{error:#}");
+        // A folder on the way swapped for a link is refused too.
+        std::fs::remove_file(app.join("AGENT.md")).unwrap();
+        std::fs::write(app.join("AGENT.md"), "Notes").unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("x.js"), "x").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, app.join("js")).unwrap();
+        let listed = vec![
+            "AGENT.md".to_owned(),
+            "index.html".to_owned(),
+            "js/x.js".to_owned(),
+        ];
+        assert!(Folder::read_listed(&app, listed).is_err());
+    }
+
+    #[test]
+    fn a_huge_file_is_refused_by_its_size_unread() {
+        let dir = tempfile::tempdir().unwrap();
+        write_app(dir.path(), "fixture");
+        // Sparse: 60 GB on paper, nothing on disk.
+        let file = std::fs::File::create(dir.path().join("fixture/big.bin")).unwrap();
+        file.set_len(60 << 30).unwrap();
+        let error = Folder::read(&dir.path().join("fixture")).err().unwrap();
+        assert!(
+            format!("{error:#}").contains("at most 4096 KiB"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn sizes_never_wrap() {
+        let dir = tempfile::tempdir().unwrap();
+        write_app(dir.path(), "fixture");
+        let mut app = Folder::read(&dir.path().join("fixture")).unwrap().app;
+        app.files[0].size = 1 << 63;
+        app.files[1].size = 1 << 63;
+        assert!(app.validate(true).is_err());
+        app.files[0].size = MAX_FETCHED + 1;
+        app.files[1].size = 0;
+        assert!(app.validate(true).is_err());
+    }
+
+    #[test]
+    fn one_bad_folder_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        write_app(dir.path(), "good");
+        write_app(dir.path(), "bad");
+        std::fs::write(dir.path().join("bad/app.json"), "{").unwrap();
+        let (folders, problems) = read_folders_each(dir.path()).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].app.id, "good");
+        assert!(problems[0].contains("bad"), "{problems:?}");
         assert!(read_folders(dir.path()).is_err());
     }
 

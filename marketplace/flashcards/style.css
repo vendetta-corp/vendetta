@@ -1,0 +1,17 @@
+.count { margin:-6px 0 10px; font-size:14px; font-variant-numeric:tabular-nums; }
+.flash { display:flex; flex-direction:column; justify-content:center; align-items:center; gap:14px; width:100%; min-height:260px; padding:24px 18px; border-radius:18px; border:1px solid var(--line); background:var(--card); color:var(--fg); text-align:center; }
+.flash .front { font-size:30px; font-weight:700; line-height:1.25; overflow-wrap:anywhere; hyphens:auto; }
+.flash .back { font-size:22px; line-height:1.35; overflow-wrap:anywhere; hyphens:auto; padding-top:14px; border-top:1px solid var(--line); width:100%; }
+.flash .hint { font-size:15px; color:var(--muted); }
+.flash .tap { font-size:14px; color:var(--muted); }
+.judge { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:12px; }
+.judge button { min-height:60px; font-size:18px; font-weight:700; border-radius:14px; border:0; color:#fff; }
+.judge .missed { background:var(--bad); }
+.judge .knew { background:var(--ok); }
+@media (prefers-color-scheme: dark) { .judge button { color:#000; } }
+.show { width:100%; min-height:60px; margin-top:12px; font-size:18px; }
+.done h2 { font-size:24px; margin:0 0 4px; }
+.done ul { margin:8px 0 0; padding-left:20px; }
+.done li { padding:3px 0; }
+.done .again { display:grid; gap:8px; margin-top:14px; }
+.history { color:var(--muted); font-size:14px; margin:12px 0 0; }

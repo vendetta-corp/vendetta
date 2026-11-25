@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "session": "bathroom-quote",
+  "title": "Bathroom: materials",
+  "note": "Prices from Tuesday. Change quantities, add what's missing.",
+  "currency": "€",
+  "columns": [
+    {"key": "item", "label": "Item", "type": "text"},
+    {"key": "qty", "label": "Qty", "type": "number", "sum": false},
+    {"key": "price", "label": "Unit price", "type": "money", "sum": false},
+    {"key": "total", "label": "Total", "product": ["qty", "price"]}
+  ],
+  "rows": [
+    {"id": "tiles", "item": "Wall tiles, m²", "qty": 14, "price": 24.5},
+    {"id": "adhesive", "item": "Tile adhesive, 20 kg", "qty": 4, "price": 18.9},
+    {"id": "grout", "item": "Grout, 5 kg", "qty": 2, "price": 12.4},
+    {"id": "basin", "item": "Basin and tap", "qty": 1, "price": 189},
+    {"id": "silicone", "item": "Silicone", "qty": 3, "price": 6.2}
+  ],
+  "edits": {}
+}

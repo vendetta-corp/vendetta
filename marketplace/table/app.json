@@ -1,7 +1,7 @@
 {
   "id": "table",
   "name": "Table",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
   "icon": "grid",
   "tags": ["compare", "shortlist", "data"],

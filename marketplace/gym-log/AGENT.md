@@ -8,7 +8,8 @@ The page draws only what the state holds: each session is a new state, never a n
 ## The state
 
 `vendetta apps use` prints the state file. You write every key but `log`; the page
-writes only `log`. Write a temporary file and rename it over the state file.
+writes only `log`. Write a temporary file and rename it over the state file. The
+open page follows the state file: what you write shows without reopening.
 
 ```json
 {
