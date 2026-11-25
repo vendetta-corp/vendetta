@@ -92,6 +92,14 @@ pub struct Installed {
     pub installed_ms: i64,
 }
 
+/// An app in the owner's own: which chat added it, and when.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Local {
+    #[serde(default)]
+    pub chat: Option<String>,
+    pub added_ms: i64,
+}
+
 #[derive(Default, Deserialize, Serialize)]
 struct Cached {
     fetched_ms: i64,
@@ -131,6 +139,8 @@ pub struct Store {
     added: Vec<Added>,
     pub catalogs: BTreeMap<String, Catalog>,
     pub installed: BTreeMap<String, Installed>,
+    /// The owner's own apps' records, by id.
+    pub locals: BTreeMap<String, Local>,
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -194,7 +204,9 @@ impl Store {
         let added: Vec<Added> = load_json(&paths.state.join("sources.json"))?;
         let installed: BTreeMap<String, Installed> =
             load_json(&paths.state.join("installed/apps.json"))?;
+        let locals = load_json(&paths.state.join("local.json"))?;
         let mut store = Self {
+            locals,
             paths,
             fetch,
             configured,
@@ -206,17 +218,56 @@ impl Store {
         Ok(store)
     }
 
-    /// Every source in the order pages list them: official, local, added.
+    /// Every source in the order pages list them: the owner's own, official, added.
     pub fn sources(&self) -> Vec<&Catalog> {
         let mut list: Vec<&Catalog> = self.catalogs.values().collect();
         list.sort_by_key(|c| {
             (
-                c.trust != Trust::Official,
                 c.trust != Trust::Local,
+                c.trust != Trust::Official,
                 c.name.clone(),
             )
         });
         list
+    }
+
+    /// Puts a checked app into the owner's own, recording `chat` as who
+    /// added it; one there already is replaced only by a higher version.
+    /// Whether it replaced one.
+    pub fn add_local(&mut self, folder: &Folder, chat: Option<&str>) -> Result<bool> {
+        let id = folder.app.id.clone();
+        let target = self.paths.market.join(LOCAL).join(&id);
+        let old = Folder::read(&target).ok();
+        if let Some(old) = &old {
+            ensure!(
+                manifest::version_order(&folder.app.version, &old.app.version).is_gt(),
+                "local/{id} is version {} already; raise app.json's version above it to update it",
+                old.app.version
+            );
+        }
+        crate::scaffold::copy(folder, &target)?;
+        self.locals.insert(
+            id,
+            Local {
+                chat: chat.map(str::to_owned),
+                added_ms: now_ms(),
+            },
+        );
+        save_json(&self.paths.state.join("local.json"), &self.locals)?;
+        self.read_all();
+        Ok(old.is_some())
+    }
+
+    /// Removes one of the owner's own apps; pages in use keep their files.
+    pub fn remove_local(&mut self, id: &str) -> Result<()> {
+        ensure!(manifest::valid_id(id), "No app local/{id}");
+        let target = self.paths.market.join(LOCAL).join(id);
+        ensure!(target.join("app.json").is_file(), "No app local/{id}");
+        std::fs::remove_dir_all(&target)?;
+        self.locals.remove(id);
+        save_json(&self.paths.state.join("local.json"), &self.locals)?;
+        self.read_all();
+        Ok(())
     }
 
     fn added_list(&self) -> Vec<(Added, bool)> {
@@ -641,7 +692,7 @@ pub mod tests {
                 .iter()
                 .map(|c| c.name.as_str())
                 .collect::<Vec<_>>(),
-            ["vendetta", "local"]
+            ["local", "vendetta"]
         );
         let files = store.files("vendetta/gym").unwrap();
         assert_eq!(files.get("app.js"), Some(&b"window.x = 1;"[..]));
@@ -651,6 +702,35 @@ pub mod tests {
         assert!(format!("{error:#}").contains("hash differs"), "{error:#}");
         assert!(split("gym").is_err());
         assert!(store.files("vendetta/none").is_err());
+    }
+
+    #[test]
+    fn agents_add_to_the_owner_s_own_by_higher_versions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = sources(root.path(), &Fake::default());
+        let made = root.path().join("made");
+        with_assets(&made, "mine");
+        let folder = Folder::read(&made.join("mine")).unwrap();
+        assert!(!store.add_local(&folder, Some("chat-a")).unwrap());
+        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-a"));
+        assert!(store.listed("local/mine").is_ok());
+        let same = store.add_local(&folder, Some("chat-b")).err().unwrap();
+        assert!(
+            format!("{same:#}").contains("is version 1.0.0 already"),
+            "{same:#}"
+        );
+        let manifest = made.join("mine/app.json");
+        let text = std::fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("1.0.0", "1.1.0");
+        std::fs::write(&manifest, text).unwrap();
+        let newer = Folder::read(&made.join("mine")).unwrap();
+        assert!(store.add_local(&newer, Some("chat-b")).unwrap());
+        assert_eq!(store.listed("local/mine").unwrap().1.version, "1.1.0");
+        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-b"));
+        store.remove_local("mine").unwrap();
+        assert!(store.listed("local/mine").is_err() && store.locals.is_empty());
+        assert!(store.remove_local("mine").is_err());
     }
 
     #[test]

@@ -108,24 +108,34 @@ fn shown(shared: &Shared, page: &Page) -> Page {
     shown
 }
 
-/// A node naming its chat: its actions' `{navigate: {chat: {}}}` open that
-/// chat, and are left out while it has none here.
+/// A node naming its chat: its own and its actions' `{navigate: {chat: {}}}`
+/// open that chat, and are left out while it has none here.
 fn open_chat(node: &mut Value, topic: Option<&str>) {
-    let Some(actions) = node["actions"].as_array_mut() else {
-        return;
-    };
-    let mut kept = Vec::with_capacity(actions.len());
-    for mut action in actions.drain(..) {
-        let chat = &mut action["on"]["navigate"]["chat"];
-        if chat.is_object() && chat.get("topic").is_none() {
-            match topic {
-                Some(topic) => *chat = json!({"topic": topic}),
-                None => continue,
-            }
+    /// Whether `on` opens a chat it does not name, filling it in.
+    fn fill(on: &mut Value, topic: Option<&str>) -> bool {
+        let Some(chat) = on.pointer_mut("/navigate/chat") else {
+            return true;
+        };
+        if !chat.is_object() || chat.get("topic").is_some() {
+            return true;
         }
-        kept.push(action);
+        match topic {
+            Some(topic) => {
+                *chat = json!({"topic": topic});
+                true
+            }
+            None => false,
+        }
     }
-    *actions = kept;
+    if let Some(on) = node.get_mut("on")
+        && !fill(on, topic)
+        && let Some(node) = node.as_object_mut()
+    {
+        node.remove("on");
+    }
+    if let Some(actions) = node.get_mut("actions").and_then(Value::as_array_mut) {
+        actions.retain_mut(|action| action.get_mut("on").is_none_or(|on| fill(on, topic)));
+    }
 }
 
 /// What a device typed into an `ask`'s fields: up to 4 `{ID: text}`, each a
@@ -521,9 +531,21 @@ mod tests {
             {"label": "Close", "on": {"action": "close"}}]});
         let mut gone = node.clone();
         open_chat(&mut node, Some("t1"));
-        assert_eq!(node["actions"][0]["on"], json!({"navigate": {"chat": {"topic": "t1"}}}));
+        assert_eq!(
+            node["actions"][0]["on"],
+            json!({"navigate": {"chat": {"topic": "t1"}}})
+        );
         open_chat(&mut gone, None);
-        assert_eq!(gone["actions"], json!([{"label": "Close", "on": {"action": "close"}}]));
+        let mut row = json!({"kind": "row", "on": {"navigate": {"chat": {}}}});
+        let mut ended = row.clone();
+        open_chat(&mut row, Some("t2"));
+        assert_eq!(row["on"], json!({"navigate": {"chat": {"topic": "t2"}}}));
+        open_chat(&mut ended, None);
+        assert!(ended.get("on").is_none());
+        assert_eq!(
+            gone["actions"],
+            json!([{"label": "Close", "on": {"action": "close"}}])
+        );
     }
 
     #[test]
@@ -531,8 +553,14 @@ mod tests {
         assert_eq!(typed_fields(&Value::Null).unwrap(), None);
         let fields = json!({"name": "ana", "url": "https://ana.example/apps/index.json"});
         assert_eq!(typed_fields(&fields).unwrap(), Some(fields));
-        for bad in [json!("x"), json!({"Name": "x"}), json!({"a": "x\ny"}), json!({"a": 1}),
-            json!({"a": "", "b": "", "c": "", "d": "", "e": ""}), json!({"a": "x".repeat(2001)})] {
+        for bad in [
+            json!("x"),
+            json!({"Name": "x"}),
+            json!({"a": "x\ny"}),
+            json!({"a": 1}),
+            json!({"a": "", "b": "", "c": "", "d": "", "e": ""}),
+            json!({"a": "x".repeat(2001)}),
+        ] {
             assert!(typed_fields(&bad).is_err(), "{bad}");
         }
     }

@@ -44,7 +44,7 @@ fn icon(app: Option<&App>) -> Value {
 fn source_title(catalog: &Catalog) -> String {
     match catalog.trust {
         Trust::Official => "Vendetta".into(),
-        Trust::Local => "Your apps".into(),
+        Trust::Local => "Yours".into(),
         Trust::Added => catalog.name.clone(),
     }
 }
@@ -128,7 +128,8 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         json!({"kind": "section", "title": "In use", "children": ["used"]}),
     );
 
-    // The marketplace.
+    // The marketplace: the owner's own first, under Yours.
+    let mut yours = Vec::new();
     let mut cells = Vec::new();
     for catalog in store.sources() {
         let Some(index) = &catalog.index else {
@@ -151,14 +152,37 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
                 json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
                     "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
             );
-            cells.push(key);
+            if catalog.trust == Trust::Local {
+                yours.push(key);
+            } else {
+                cells.push(key);
+            }
+        }
+    }
+    let mut market = Vec::new();
+    if !yours.is_empty() {
+        nodes.insert(
+            "yours-title".into(),
+            json!({"kind": "text", "text": "Yours", "style": "kicker"}),
+        );
+        nodes.insert(
+            "yours".into(),
+            json!({"kind": "grid", "min_width": 36, "children": yours}),
+        );
+        market.extend(["yours-title".to_owned(), "yours".to_owned()]);
+        if !cells.is_empty() {
+            nodes.insert(
+                "grid-title".into(),
+                json!({"kind": "text", "text": "From your sources", "style": "kicker"}),
+            );
+            market.push("grid-title".into());
         }
     }
     nodes.insert(
         "grid".into(),
         json!({"kind": "grid", "min_width": 36, "children": cells}),
     );
-    let mut market = vec!["grid".to_owned()];
+    market.push("grid".into());
     if listed == 0 {
         nodes.insert(
             "market-empty".into(),
@@ -248,7 +272,12 @@ fn about(notes: &str) -> String {
 }
 
 /// An app's page.
-pub fn app(store: &Store, full: &str, notes: Option<&str>) -> Option<Value> {
+pub fn app(
+    store: &Store,
+    full: &str,
+    notes: Option<&str>,
+    who: &BTreeMap<String, Who>,
+) -> Option<Value> {
     let (catalog, app) = store.listed(full).ok()?;
     let page = app_page(full);
     let mut nodes = Map::new();
@@ -302,6 +331,26 @@ pub fn app(store: &Store, full: &str, notes: Option<&str>) -> Option<Value> {
         top.push("trust".into());
     }
 
+    if catalog.trust == Trust::Local
+        && let Some(local) = store.locals.get(&app.id)
+    {
+        let chat = local.chat.as_deref();
+        let title = chat
+            .and_then(|key| who.get(key))
+            .map(|w| w.title.clone())
+            .filter(|t| !t.is_empty());
+        let mut row = json!({"kind": "row", "kicker": "Added by",
+            "title": title.as_deref().unwrap_or(if chat.is_some() { "An ended chat" } else { "You" }),
+            "spans": [{"time": local.added_ms, "style": "age"}]});
+        if let Some(key) = chat {
+            // Messaging gives it the chat's topic while that chat exists.
+            row["chat_key"] = json!(key);
+            row["on"] = json!({"navigate": {"chat": {}}});
+        }
+        nodes.insert("added".into(), row);
+        top.push("added".into());
+    }
+
     let mut buttons = Vec::new();
     let text = draft(full, &app.name);
     nodes.insert(
@@ -345,6 +394,15 @@ pub fn app(store: &Store, full: &str, notes: Option<&str>) -> Option<Value> {
                 "on": {"action": "preview", "args": {"app": full}}}),
         );
         buttons.push("preview".into());
+    }
+    if catalog.trust == Trust::Local {
+        nodes.insert(
+            "remove".into(),
+            json!({"kind": "button", "label": "Remove", "style": "ghost",
+                "on": {"action": "local_remove", "args": {"id": app.id}},
+                "confirm": format!("Remove {} from your apps? Pages in use keep working; agents can no longer start it.", app.name)}),
+        );
+        buttons.push("remove".into());
     }
     nodes.insert(
         "buttons".into(),
@@ -457,12 +515,46 @@ mod tests {
         assert!(nodes["a:ana/timer"].to_string().contains("Not installed"));
         assert_eq!(
             nodes["source-list"]["children"],
-            json!(["s:vendetta", "s:local", "s:ana"])
+            json!(["s:local", "s:vendetta", "s:ana"])
         );
         assert!(
             nodes["s:ana"]["actions"]
                 .to_string()
                 .contains("source_remove")
+        );
+    }
+
+    #[test]
+    fn an_app_of_the_owner_s_own_says_who_added_it_and_can_be_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = sources(root.path(), &Fake::default());
+        let made = root.path().join("made");
+        crate::store::tests::with_assets(&made, "mine");
+        let folder = crate::manifest::Folder::read(&made.join("mine")).unwrap();
+        store.add_local(&folder, Some("chat-a")).unwrap();
+        let who = BTreeMap::from([(
+            "chat-a".to_owned(),
+            Who {
+                title: "Coach".into(),
+                project: String::new(),
+            },
+        )]);
+        let page = app(&store, "local/mine", None, &who).unwrap();
+        let added = &page["nodes"]["added"];
+        assert_eq!(
+            (added["title"].as_str(), added["chat_key"].as_str()),
+            (Some("Coach"), Some("chat-a"))
+        );
+        assert_eq!(added["on"], json!({"navigate": {"chat": {}}}));
+        assert_eq!(page["nodes"]["remove"]["on"]["action"], "local_remove");
+        let listing = apps(&store, &[], &who);
+        assert_eq!(
+            listing["nodes"]["yours"]["children"],
+            json!(["a:local/mine"])
+        );
+        assert_eq!(
+            listing["nodes"]["marketplace"]["children"][0],
+            "yours-title"
         );
     }
 
@@ -474,7 +566,13 @@ mod tests {
         store
             .add_source("ana", "https://ana.example/apps/index.json")
             .unwrap();
-        let official = app(&store, "vendetta/gym", Some("# Gym\n\nLogs a session.")).unwrap();
+        let official = app(
+            &store,
+            "vendetta/gym",
+            Some("# Gym\n\nLogs a session."),
+            &BTreeMap::new(),
+        )
+        .unwrap();
         assert_eq!(official["page"], "app-vendetta_gym");
         let nodes = &official["nodes"];
         assert_eq!(
@@ -487,7 +585,7 @@ mod tests {
         );
         assert_eq!(nodes["about-text"]["text"], "Logs a session.");
 
-        let added = app(&store, "ana/timer", None).unwrap();
+        let added = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
         let nodes = &added["nodes"];
         assert_eq!(nodes["buttons"]["children"], json!(["install"]));
         assert!(
@@ -501,12 +599,12 @@ mod tests {
             .unwrap()
             .to_owned();
         store.install("ana/timer", &seen).unwrap();
-        let installed = app(&store, "ana/timer", None).unwrap();
+        let installed = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
         assert_eq!(
             installed["nodes"]["buttons"]["children"],
             json!(["send", "new", "preview"])
         );
         assert_eq!(installed["nodes"]["trust"]["kicker"], "Installed");
-        assert!(app(&store, "ana/none", None).is_none());
+        assert!(app(&store, "ana/none", None, &BTreeMap::new()).is_none());
     }
 }
