@@ -133,6 +133,7 @@ extension MockSocket {
         }
         guard on["action"].string != nil else { return answer(.failure(.init(message: "Nothing to run there."))) }
         if let result = (MockSecrets.on ? MockSecrets.shared.call(plugin: plugin, page: page, on: on) : nil)
+            ?? (MockApps.on ? MockAppsPlugin.shared.call(plugin: plugin, on: on, context: frame["context"]) : nil)
             ?? MockProviders.shared.call(plugin: plugin, page: page, on: on, context: frame["context"])
         {
             return answer(result)

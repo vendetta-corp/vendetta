@@ -20,6 +20,16 @@ enum UiSymbol {
         case "forward": return "arrowshape.turn.up.right"
         case "copy": return "doc.on.doc"
         case "link": return "link"
+        case "check": return "checkmark.square"
+        case "image": return "photo"
+        case "table": return "tablecells"
+        case "form": return "list.bullet.rectangle"
+        case "chart": return "chart.bar"
+        case "cards": return "rectangle.on.rectangle"
+        case "calendar": return "calendar"
+        case "columns": return "rectangle.split.3x1"
+        case "utensils": return "fork.knife"
+        case "calculator": return "plus.forwardslash.minus"
         default: return ProviderSymbol(symbol ?? "box").systemName
         }
     }
@@ -58,6 +68,31 @@ struct UiScope {
     }
 
     func node(_ key: String) -> JSON { page.nodes[key] ?? .null }
+
+    /// Whether a shown node draws anything: a grid or section only while one
+    /// of its children does, so a section of grids the filter emptied goes too.
+    func draws(_ key: String) -> Bool {
+        let node = node(key)
+        guard node["kind"] == "grid" || node["kind"] == "section" else { return true }
+        let children = page.keys(node)
+        return children.isEmpty || shown(node).contains { draws($0) }
+    }
+}
+
+private struct UiTileKey: EnvironmentKey { static let defaultValue = false }
+private struct UiSectionDepthKey: EnvironmentKey { static let defaultValue = 0 }
+
+extension EnvironmentValues {
+    /// Rows drawn as a grid's cells: tiles on a wide window, a ruled list on a phone.
+    var uiTile: Bool {
+        get { self[UiTileKey.self] }
+        set { self[UiTileKey.self] = newValue }
+    }
+    /// How deep in sections a node is: a section in a section is a quieter label.
+    var uiSectionDepth: Int {
+        get { self[UiSectionDepthKey.self] }
+        set { self[UiSectionDepthKey.self] = newValue }
+    }
 }
 
 /// A screen showing one plugin page, asked for while it shows.
@@ -688,30 +723,101 @@ struct UiList: View {
 struct UiGrid: View {
     var node: JSON
     var scope: UiScope
+    /// The room the grid has, measured: tiles once two columns fit, as the web lays them out.
+    @State private var width: CGFloat = 0
 
     var body: some View {
+        let keys = scope.shown(node)
         // `min_width` is in characters; about 8 points each.
         let minimum = CGFloat(node["min_width"].number ?? 30) * 8
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(minimum, scope.wide ? minimum : 280)), spacing: 12)], spacing: 12) {
-            ForEach(scope.shown(node), id: \.self) { UiNodeView(key: $0, scope: scope) }
+        let spacing: CGFloat = 12
+        let columns = max(1, Int((width + spacing) / (minimum + spacing)))
+        // A grid whose cells all fail the filter draws nothing, as an empty list does.
+        if !keys.isEmpty {
+            Group {
+                if columns > 1 {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columns), spacing: spacing) {
+                        ForEach(keys, id: \.self) { key in
+                            UiNodeView(key: key, scope: scope)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                        }
+                    }
+                    .environment(\.uiTile, true)
+                    .padding(.vertical, 4)
+                } else {
+                    // One column, as on a phone: the tiles join into a ruled list.
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+                            if index > 0 { Hairline() }
+                            UiNodeView(key: key, scope: scope)
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { width = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, now in width = now }
+                }
+            }
         }
-        .padding(.horizontal, Quiet.Metrics.gutter)
     }
 }
 
 struct UiSections: View {
+    @Environment(\.uiSectionDepth) private var depth
     var node: JSON
     var scope: UiScope
+    /// `collapsed`: closed until its title is pressed, on this device only.
+    @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if node["kind"] == "section", let title = node["title"].string {
-                Text(title).font(Quiet.Fonts.section).foregroundStyle(Quiet.muted).padding(.top, 16)
-                Hairline()
+        // A child layout with nothing left to draw counts as hidden.
+        let keys = scope.shown(node).filter { scope.draws($0) }
+        let title = node["kind"] == "section" ? node["title"].string : nil
+        let collapsible = node["collapsed"] == true && title != nil
+        if !keys.isEmpty || scope.page.keys(node).isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                if let title {
+                    if collapsible {
+                        Button {
+                            Haptics.select()
+                            withAnimation(.quietMotion) { open.toggle() }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .rotationEffect(.degrees(open ? 90 : 0))
+                                Text(title)
+                                Spacer(minLength: 0)
+                            }
+                            .font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section)
+                            .foregroundStyle(Quiet.muted)
+                            .frame(minHeight: 32)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, depth > 0 ? 4 : 16)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityValue(open ? "Open" : "Closed")
+                        .accessibilityIdentifier("ui-section-\(title)")
+                    } else {
+                        Text(title).font(depth > 0 ? Quiet.Fonts.meta : Quiet.Fonts.section).foregroundStyle(Quiet.muted)
+                            .padding(.top, depth > 0 ? 4 : 16)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    if depth == 0 { Hairline() }
+                }
+                if !collapsible || open {
+                    ForEach(keys, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                }
             }
-            ForEach(scope.shown(node), id: \.self) { UiNodeView(key: $0, scope: scope) }
+            .environment(\.uiSectionDepth, node["kind"] == "section" ? depth + 1 : depth)
+            .padding(.horizontal, node["kind"] == "sections" ? Quiet.Metrics.gutter : 0)
         }
-        .padding(.horizontal, node["kind"] == "sections" ? Quiet.Metrics.gutter : 0)
     }
 }
 
@@ -844,8 +950,8 @@ struct UiButton: View {
         .confirmationDialog(node["confirm"].string ?? "", isPresented: $confirming, titleVisibility: .visible) {
             Button(label) { run() }
         }
-        .uiAsk($asking) { choice, _ in
-            Task { await model.uiChoice(choice, plugin: plugin, node: key, page: page) }
+        .uiAsk($asking) { choice, _, context in
+            Task { await model.uiChoice(choice, plugin: plugin, node: key, page: page, context: context) }
         }
     }
 
@@ -945,15 +1051,18 @@ struct UiSpans: View {
 
 struct UiRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.uiTile) private var tile
     var key: String
     var node: JSON
     var scope: UiScope
     /// A kicker and its parts on one line, as a strip draws them.
     var inline: Bool
+    /// A row action's ask being shown.
+    @State private var asking: UiAsking?
 
     var body: some View {
         let actions = UiNodeAction.of(node)
-        HStack(spacing: 0) {
+        HStack(alignment: tile ? .top : .center, spacing: 0) {
             Button(action: open) { content }
                 .buttonStyle(.plain)
                 .disabled(UiOn(node["on"]) == nil)
@@ -982,8 +1091,20 @@ struct UiRow: View {
                     .accessibilityHidden(true)
             }
         }
+        .padding(.horizontal, tile ? Quiet.Metrics.insetPad : 0)
+        .padding(.vertical, tile ? 2 : 0)
+        .frame(maxHeight: tile ? .infinity : nil, alignment: .top)
+        .overlay {
+            if tile {
+                RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                    .strokeBorder(Quiet.rule, lineWidth: Quiet.Metrics.hairline)
+            }
+        }
         .contextMenu {
             if !inline { items(actions) }
+        }
+        .uiAsk($asking) { choice, item, context in
+            Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
         }
     }
 
@@ -999,7 +1120,17 @@ struct UiRow: View {
             .contentShape(Rectangle())
         } else {
             let project = node["project"]["name"].string
-            HStack(alignment: .center, spacing: 12) {
+            let icon = node["icon"]["symbol"].string
+            HStack(alignment: tile ? .top : .center, spacing: Quiet.Metrics.markGap) {
+                // An icon leads the row on a quiet tile; the project's name stays on its line.
+                if let icon {
+                    Image(systemName: UiSymbol.system(icon))
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(tone ?? Quiet.ink2)
+                        .frame(width: 36, height: 36)
+                        .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
                     if let kicker = node["kicker"].string {
                         Text(kicker).font(Quiet.Fonts.meta.monospaced()).foregroundStyle(Quiet.muted).lineLimit(1)
@@ -1012,12 +1143,22 @@ struct UiRow: View {
                     if !spans.isEmpty || project != nil {
                         UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
                     }
+                    if let text = node["text"].string, !text.isEmpty {
+                        // A line under the title, two at most.
+                        Text(text).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 Spacer(minLength: 0)
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
-            .frame(minHeight: spans.isEmpty && project == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
+            .frame(minHeight: spans.isEmpty && project == nil && node["text"].string == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
             .contentShape(Rectangle())
+            // Its words by an identifier of their own: isim gives a page's first control the
+            // page's identifier, and a row with actions shows it only its menu's.
+            .accessibilityIdentifier("ui-row-open-\(key)")
         }
     }
 
@@ -1048,15 +1189,21 @@ struct UiRow: View {
     private func open() {
         guard let on = UiOn(node["on"]) else { return }
         Haptics.select()
-        if case .action = on {
-            Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID) }
-        } else {
-            model.follow(on, plugin: scope.plugin)
+        switch on {
+        case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID) }
+        // A row that picks facets, as a source's row picks its source.
+        case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
+        default: model.follow(on, plugin: scope.plugin)
         }
     }
 
     private func run(_ action: UiNodeAction) {
         Haptics.select()
+        // An action that asks first: its choices run it.
+        if let ask = action.ask {
+            asking = UiAsking(ask: ask, item: action.item)
+            return
+        }
         switch action.on {
         case .action: Task { await model.uiAction(scope.plugin, node: key, page: scope.pageID, item: action.item) }
         case .filter(let picks): scope.setFilter(scope.filter.adding(picks))
@@ -1585,25 +1732,124 @@ struct UiAsking: Identifiable {
 
 extension View {
     /// Shows an `ask` as a dialog: its text and note, each choice, and Cancel;
-    /// `choose` runs a choice that has an `on`.
-    func uiAsk(_ asking: Binding<UiAsking?>, choose: @escaping (UiAsk.Choice, Int?) -> Void) -> some View {
-        let shown = asking.wrappedValue
-        return confirmationDialog(
-            shown?.ask.title ?? "", isPresented: Binding(get: { asking.wrappedValue != nil }, set: { if !$0 { asking.wrappedValue = nil } }),
-            titleVisibility: (shown?.ask.title ?? "").isEmpty ? .hidden : .visible
-        ) {
-            if let shown {
-                ForEach(shown.ask.choices) { choice in
-                    Button(choice.label, role: choice.destructive ? .destructive : nil) {
-                        if choice.on != nil { choose(choice, shown.item) }
+    /// `choose` runs a choice that has an `on`, with what was typed in its
+    /// fields as the call's `context`. An ask with fields is an alert with a
+    /// text field each; one without, a confirmation dialog.
+    func uiAsk(_ asking: Binding<UiAsking?>, choose: @escaping (UiAsk.Choice, Int?, [String: JSON]?) -> Void) -> some View {
+        modifier(UiAskDialog(asking: asking, choose: choose))
+    }
+}
+
+struct UiAskDialog: ViewModifier {
+    @Binding var asking: UiAsking?
+    var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
+
+    func body(content: Content) -> some View {
+        let shown = asking
+        let withFields = !(shown?.ask.fields.isEmpty ?? true)
+        let presented = Binding(get: { asking != nil }, set: { if !$0 { asking = nil } })
+        content
+            .confirmationDialog(
+                shown?.ask.title ?? "", isPresented: withFields ? .constant(false) : presented,
+                titleVisibility: (shown?.ask.title ?? "").isEmpty ? .hidden : .visible
+            ) {
+                if let shown, !withFields {
+                    ForEach(shown.ask.choices) { choice in
+                        Button(choice.label, role: choice.destructive ? .destructive : nil) {
+                            if choice.on != nil { choose(choice, shown.item, nil) }
+                        }
+                        .accessibilityIdentifier("ui-ask-\(choice.index)")
                     }
-                    .accessibilityIdentifier("ui-ask-\(choice.index)")
+                    Button(shown.ask.cancel, role: .cancel) {}
                 }
-                Button(shown.ask.cancel, role: .cancel) {}
+            } message: {
+                if let message = shown?.ask.message, !message.isEmpty { Text(message) }
             }
-        } message: {
-            if let message = shown?.ask.message, !message.isEmpty { Text(message) }
+            // An ask with fields is a sheet: its text fields and switches, then its choices.
+            .sheet(isPresented: withFields ? presented : .constant(false)) {
+                if let shown {
+                    UiAskSheet(shown: shown, close: { asking = nil }, choose: choose)
+                }
+            }
+    }
+}
+
+/// An ask with fields: its words, a text field or switch for each field, its choices, and
+/// Cancel; a choice sends what was typed and each switch's position as `context.fields`.
+struct UiAskSheet: View {
+    var shown: UiAsking
+    var close: () -> Void
+    var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
+    @State private var typed: [String: String] = [:]
+    @State private var switches: [String: Bool] = [:]
+    @FocusState private var focused: String?
+
+    var body: some View {
+        let ask = shown.ask
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !ask.message.isEmpty {
+                        Text(ask.message).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(ask.fields) { field in
+                        if field.toggle {
+                            Toggle(isOn: Binding(get: { switches[field.id] ?? field.value }, set: { switches[field.id] = $0 })) {
+                                Text(field.label).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink)
+                            }
+                            .tint(Color.app)
+                            .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(field.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                                TextField(field.placeholder ?? "", text: Binding(get: { typed[field.id] ?? "" }, set: { typed[field.id] = $0 }))
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($focused, equals: field.id)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                                    .accessibilityLabel(field.label)
+                                    .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                            }
+                        }
+                    }
+                    VStack(spacing: 8) {
+                        ForEach(ask.choices) { choice in
+                            Button {
+                                guard choice.on != nil else { return close() }
+                                let context = ask.context(typed, switches: switches)
+                                close()
+                                choose(choice, shown.item, context)
+                            } label: {
+                                Text(choice.label)
+                                    .font(Quiet.Fonts.rowTitle)
+                                    .foregroundStyle(choice.destructive ? Quiet.alarm : choice.style == "primary" ? Quiet.paper : Quiet.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(choice.style == "primary" ? Quiet.ink : Quiet.paper2,
+                                                in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("ui-ask-\(choice.index)")
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(Quiet.Metrics.gutter)
+            }
+            .background(Quiet.paper)
+            .navigationTitle(ask.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(ask.cancel, action: close).accessibilityIdentifier("ui-ask-cancel")
+                }
+            }
         }
+        // Full height: the keyboard takes the lower half, and the fields must stay above it.
+        .presentationDetents([.large])
+        .onAppear { focused = ask.fields.first { !$0.toggle }?.id }
     }
 }
 
@@ -1611,11 +1857,13 @@ extension AppModel {
     /// A choice of a node's `ask` (or of its action `item`'s): its action
     /// runs as a `ui_action` with `choice`; a page or app page opens here.
     @discardableResult
-    func uiChoice(_ choice: UiAsk.Choice, plugin: String, node: String, page: String?, item: Int? = nil) async -> Bool {
+    func uiChoice(
+        _ choice: UiAsk.Choice, plugin: String, node: String, page: String?, item: Int? = nil, context: [String: JSON]? = nil
+    ) async -> Bool {
         guard let on = choice.on else { return true }
         Haptics.select()
         if case .action = on {
-            return await uiAction(plugin, node: node, page: page, item: item, choice: choice.index)
+            return await uiAction(plugin, node: node, page: page, item: item, choice: choice.index, context: context)
         }
         return follow(on, plugin: plugin)
     }
@@ -1704,7 +1952,7 @@ struct UiToggleRowView: View {
         }
         .padding(.vertical, 10)
         .overlay(alignment: .bottom) { Hairline() }
-        .uiAsk($asking) { choice, item in
+        .uiAsk($asking) { choice, item, _ in
             Task { await call(item: item, choice: choice, value: item == nil ? !row.value : nil) }
         }
         .confirmationDialog("Turn off \(row.title)?", isPresented: $confirmingOff, titleVisibility: .visible) {
