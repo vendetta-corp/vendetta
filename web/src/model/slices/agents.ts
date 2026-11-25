@@ -168,8 +168,11 @@ export class AgentsSlice {
    * retried. A manager also takes `members`, chats to put in its team, `task`,
    * the owner's request, and `team`, its members' model and effort.
    */
-  async createAgent(this: AppStore, args: { project: string; cwd: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
-    const payload: Record<string, unknown> = { project: args.project, cwd: args.cwd };
+  async createAgent(this: AppStore, args: { project?: string; cwd?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
+    // Neither a project nor a folder: a chat, in a new folder in Chats.
+    const payload: Record<string, unknown> = {};
+    if (args.project) payload.project = args.project;
+    if (args.cwd) payload.cwd = args.cwd;
     if (args.manager) {
       payload.manager = true;
       if (args.members?.length) payload.members = args.members;

@@ -59,10 +59,12 @@ for (const size of [
       expect(Math.abs(m.y + m.height / 2 - (b.y + b.height / 2))).toBeLessThan(2);
       expect(b.x + b.width).toBeLessThanOrEqual(m.x);
       await shot(page, `new-chat-empty-${size.name}`);
-      // The project dropdown: the first project without conversations; another is picked from its list.
+      // The project dropdown: Chats, first in its list; another is picked from it.
       const projectButton = screen(page).getByRole("button", { name: /^Project: / });
-      await expect(projectButton).toHaveAccessibleName("Project: vendetta");
+      await expect(projectButton).toHaveAccessibleName("Project: Chats");
       await projectButton.click();
+      await expect(screen(page).getByRole("option").first()).toHaveAccessibleName(/^Chats/);
+      await expect(screen(page).getByRole("option").first()).toContainText("A new folder for each chat");
       await screen(page).getByRole("textbox", { name: "Find a project" }).fill("dot");
       await screen(page).getByRole("option", { name: /^dot/ }).click();
       await expect(projectButton).toHaveAccessibleName("Project: dot");
@@ -181,7 +183,7 @@ test("photos and files go with an agent's first message, an admin's project too;
   await screen(page).getByRole("button", { name: "Type: Agent" }).click();
   await page.getByRole("menuitemradio", { name: /^Manager/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toHaveCount(0);
-  await expect(screen(page).getByRole("button", { name: "Start in vendetta" })).toBeDisabled();
+  await expect(screen(page).getByRole("button", { name: "Start in Chats" })).toBeDisabled();
   await expect(screen(page).locator(".new-chat__refused")).toHaveText("A manager’s request is text or a voice note: remove the attachments, or start an Agent.");
   await shot(page, "new-chat-manager-attachments");
   // An agent takes them, in the one create request.
@@ -189,11 +191,13 @@ test("photos and files go with an agent's first message, an admin's project too;
   await page.getByRole("menuitemradio", { name: /^Agent/ }).click();
   await expect(screen(page).getByRole("button", { name: "Attach" })).toBeVisible();
   await expect(screen(page).locator(".new-chat__refused")).toHaveCount(0);
-  await screen(page).getByRole("button", { name: "Start in vendetta" }).click();
+  await screen(page).getByRole("button", { name: "Start in Chats" }).click();
   await expect(screen(page)).toHaveCount(0, { timeout: 10_000 });
   const [launch] = await launches();
+  // In Chats: no project and no folder, so the worker makes the chat's folder there.
+  expect(launch).not.toHaveProperty("project");
+  expect(launch).not.toHaveProperty("cwd");
   expect(launch).toMatchObject({
-    project: "vendetta",
     prompt: "Crop these",
     attachments: [expect.objectContaining({ kind: "photo", file_name: "shot.png" }), expect.objectContaining({ kind: "document", file_name: "notes.md" })],
   });

@@ -54,7 +54,7 @@ async function noSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 }
 
-test("on a fresh Vendetta, New agent offers to make a project, then starts an agent in it", async ({ page }) => {
+test("on a fresh Vendetta, New agent starts in Chats or offers to make a project, then starts an agent in it", async ({ page }) => {
   const creates = sent(page, "agents");
   await open(page, "empty");
   await expect(page.getByText("No agents yet")).toBeVisible();
@@ -65,11 +65,12 @@ test("on a fresh Vendetta, New agent offers to make a project, then starts an ag
   const box = (await screen.boundingBox())!;
   expect(box).toMatchObject({ x: 0, width: 390 });
   expect(Math.round(box.y + box.height)).toBe(844);
-  // Nothing to pick: its project menu says so and offers a project, never a dead end.
+  // Chats, the one project there is, and New project in its menu.
   const project = screen.getByRole("button", { name: /^Project: / });
-  await expect(project).toContainText("No projects yet");
+  await expect(project).toHaveAccessibleName("Project: Chats");
   await project.tap();
-  await expect(screen.getByText(/^No projects yet\. An agent starts in a project/)).toBeVisible();
+  await expect(screen.getByRole("option")).toHaveCount(1);
+  await expect(screen.getByRole("option")).toContainText("Chats");
   await noSidewaysScroll(page);
   await screen.getByRole("button", { name: "New project…" }).tap();
   const made = await expectSheet(page);

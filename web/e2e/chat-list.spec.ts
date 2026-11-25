@@ -1,5 +1,5 @@
 // The web client against the mock endpoint: the queue, search, history, new agents, pins, renames, and usage.
-import { expect } from "@playwright/test";
+import { type Page, expect } from "@playwright/test";
 import { MOCK, newChatScreen, open, row, selectionBar, sentFrames, startNewChat, online, test } from "./helpers";
 
 test("queues messages for after the turn, edits and reorders them", async ({ page }) => {
@@ -152,13 +152,19 @@ test("pins projects and chats, and reorders pins", async ({ page }) => {
   await project.hover();
   await project.getByRole("button", { name: "Actions for acme-art.shop" }).click();
   await page.getByRole("menuitem", { name: "Pin project" }).click();
-  await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
+  // Chats stays right below the Master, above the pinned project.
+  const names = page.locator(".project__name");
+  await expect(names.nth(0)).toHaveText("Chats");
+  await expect(names.nth(1)).toHaveText("acme-art.shop");
+  const top = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!.y;
+  expect(await top(row(page, "Master").first())).toBeLessThan(await top(names.nth(0)));
   await row(page, "Fix the HUD resize").click({ button: "right" });
   await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
   const mux = page.locator(".group", { hasText: "vendetta" });
   await expect(mux.locator(".row__title").first()).toHaveText("Fix the HUD resize");
   await page.reload();
-  await expect(page.locator(".project__name").first()).toHaveText("acme-art.shop");
+  await expect(names.nth(0)).toHaveText("Chats");
+  await expect(names.nth(1)).toHaveText("acme-art.shop");
   await page.getByRole("button", { name: "More", exact: true }).first().click();
   await page.getByRole("menuitem", { name: "Edit pins" }).click();
   await expect(page.getByRole("dialog").locator(".pins__item")).toHaveCount(2);
