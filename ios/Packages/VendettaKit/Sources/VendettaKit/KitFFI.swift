@@ -4028,6 +4028,88 @@ public func FfiConverterTypeKitPageReply_lower(_ value: KitPageReply) -> RustBuf
 }
 
 
+/**
+ * A `page_view` route's page (`ui::PageView`): its name, whether it is a
+ * preview, and the chat messaging named for it.
+ */
+public struct KitPageView {
+    public var page: String
+    public var preview: Bool
+    public var topic: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(page: String, preview: Bool, topic: String?) {
+        self.page = page
+        self.preview = preview
+        self.topic = topic
+    }
+}
+
+#if compiler(>=6)
+extension KitPageView: Sendable {}
+#endif
+
+
+extension KitPageView: Equatable, Hashable {
+    public static func ==(lhs: KitPageView, rhs: KitPageView) -> Bool {
+        if lhs.page != rhs.page {
+            return false
+        }
+        if lhs.preview != rhs.preview {
+            return false
+        }
+        if lhs.topic != rhs.topic {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(page)
+        hasher.combine(preview)
+        hasher.combine(topic)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPageView: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPageView {
+        return
+            try KitPageView(
+                page: FfiConverterString.read(from: &buf), 
+                preview: FfiConverterBool.read(from: &buf), 
+                topic: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPageView, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.page, into: &buf)
+        FfiConverterBool.write(value.preview, into: &buf)
+        FfiConverterOptionString.write(value.topic, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPageView_lift(_ buf: RustBuffer) throws -> KitPageView {
+    return try FfiConverterTypeKitPageView.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPageView_lower(_ value: KitPageView) -> RustBuffer {
+    return FfiConverterTypeKitPageView.lower(value)
+}
+
+
 public struct KitPendingWords {
     public var label: String
     public var run: String
@@ -7303,6 +7385,30 @@ fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitPageView: FfiConverterRustBuffer {
+    typealias SwiftType = KitPageView?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitPageView.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitPageView.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitRange: FfiConverterRustBuffer {
     typealias SwiftType = KitRange?
 
@@ -9243,6 +9349,17 @@ public func providerStatusLine(status: String, account: String?, detail: String?
     )
 })
 }
+/**
+ * What the page viewer's Save as app puts in the page's chat.
+ */
+public func saveAsAppDraft(title: String, page: String) -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_save_as_app_draft(
+        FfiConverterString.lower(title),
+        FfiConverterString.lower(page),$0
+    )
+})
+}
 public func scheduleRunLabel(status: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_schedule_run_label(
@@ -9770,6 +9887,17 @@ public func uiApply(page: String, patch: String) -> String  {
 })
 }
 /**
+ * The page a `navigate` route opens in the viewer, the route as JSON; none
+ * when it is no `page_view` of a page's name.
+ */
+public func uiPageView(route: String) -> KitPageView?  {
+    return try!  FfiConverterOptionTypeKitPageView.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_ui_page_view(
+        FfiConverterString.lower(route),$0
+    )
+})
+}
+/**
  * What a filter `{facets, query}` hides on a plugin page, and each counting
  * layout's visible children, as JSON (`ui::Visible`).
  */
@@ -10174,6 +10302,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_provider_status_line() != 4241) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 38346) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_schedule_run_label() != 22431) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -10334,6 +10465,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_apply() != 52112) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_ui_page_view() != 14496) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_visible() != 55566) {

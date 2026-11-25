@@ -68,6 +68,11 @@ public enum UiOn: Equatable, Hashable, Sendable {
             // A chat or terminal names its topic: one messaging left unnamed (a
             // chat not this person's, or not yet known) is no click.
             if name == "chat" || name == "terminal", fields["topic"]?.isEmpty ?? true { return nil }
+            // A page_view's page is read by the kit; its preview is no text.
+            if name == "page_view" {
+                guard let view = PageView(route: json["navigate"]) else { return nil }
+                fields = view.fields
+            }
             self = .navigate(name, fields)
         } else {
             return nil

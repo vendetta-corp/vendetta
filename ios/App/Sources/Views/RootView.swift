@@ -23,6 +23,7 @@ struct RootView: View {
             .sheet(item: inspection) { InspectionSheet(request: $0) }
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
+            .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
             .fullScreenCover(isPresented: commandOn) {
                 if let command = model.command { CommandScreen(command: command).environment(model) }
             }
@@ -73,6 +74,13 @@ struct RootView: View {
                     } else {
                         model.startVoiceMode(topic: model.state.tree(filter: "").master?.id)
                     }
+                } else if url.scheme == "vendetta", ["view", "preview"].contains(url.host() ?? ""),
+                          let page = url.pathComponents.dropFirst().first {
+                    // vendetta://view/PAGE[/TOPIC] opens a pages-folder page with its chat, as a
+                    // page_view does; vendetta://preview/PAGE runs it as a preview.
+                    model.openPageView(PageView(
+                        page: page, preview: url.host() == "preview",
+                        topic: url.host() == "view" ? url.pathComponents.dropFirst(2).first : nil))
                 } else if let reference = Reference(url) {
                     // A reference link names a chat, or one reply in it, by
                     // its conversation's hash, as notification taps do.
@@ -92,6 +100,11 @@ struct RootView: View {
     /// `vendetta://mock-hold`: they begin speaking and go on.
     private func mockSay(_ url: URL) -> Bool {
         #if DEBUG
+            // vendetta://mock-app-session: the agent writes a new session into the gym log in use.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-app-session" {
+                MockApps.rewrite(MockApps.instance, MockApps.newSession())
+                return true
+            }
             guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" || url.host() == "mock-hold" else { return false }
             if url.host() == "mock-hold" {
                 MockVoiceInput.shared.hold()
@@ -225,6 +238,10 @@ extension RootView {
 
     var forwardAsk: Binding<ForwardAsk?> {
         Binding(get: { model.forwardAsk }, set: { model.forwardAsk = $0 })
+    }
+
+    var pageViewAsk: Binding<PageView?> {
+        Binding(get: { model.pageViewAsk }, set: { model.pageViewAsk = $0 })
     }
 }
 
