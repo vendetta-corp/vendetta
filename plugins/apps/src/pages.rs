@@ -334,13 +334,19 @@ pub fn app(
     if catalog.trust == Trust::Local
         && let Some(local) = store.locals.get(&app.id)
     {
-        let chat = local.chat.as_deref();
-        let title = chat
-            .and_then(|key| who.get(key))
-            .map(|w| w.title.clone())
-            .filter(|t| !t.is_empty());
-        let mut row = json!({"kind": "row", "kicker": "Added by",
-            "title": title.as_deref().unwrap_or(if chat.is_some() { "An ended chat" } else { "You" }),
+        let chat = match &local.by {
+            crate::store::Adder::Chat(key) => Some(key.as_str()),
+            crate::store::Adder::Owner => None,
+        };
+        let title = match chat {
+            Some(key) => who
+                .get(key)
+                .map(|w| w.title.clone())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "An agent whose chat ended".into()),
+            None => "You".into(),
+        };
+        let mut row = json!({"kind": "row", "kicker": "Added by", "title": title,
             "spans": [{"time": local.added_ms, "style": "age"}]});
         if let Some(key) = chat {
             // Messaging gives it the chat's topic while that chat exists.
@@ -531,7 +537,9 @@ mod tests {
         let made = root.path().join("made");
         crate::store::tests::with_assets(&made, "mine");
         let folder = crate::manifest::Folder::read(&made.join("mine")).unwrap();
-        store.add_local(&folder, Some("chat-a")).unwrap();
+        store
+            .add_local(&folder, crate::store::Adder::Chat("chat-a".into()))
+            .unwrap();
         let who = BTreeMap::from([(
             "chat-a".to_owned(),
             Who {

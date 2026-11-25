@@ -27,12 +27,29 @@ pub fn assemble<'a>(entry: &str, file: impl Fn(&str) -> Option<&'a [u8]>) -> Res
             .chars()
             .take_while(|ch| ch.is_ascii_alphanumeric())
             .collect();
-        if !matches!(name.as_str(), "script" | "link" | "img" | "style") {
+        let tag_like =
+            lower[open + 1..].starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '/');
+        if !tag_like {
+            // A `<` that opens no tag is text.
             out.push_str(&html[at..open + 1]);
             at = open + 1;
             continue;
         }
         let close = tag_end(html, open).context("A tag is never closed")?;
+        if !matches!(name.as_str(), "script" | "link" | "img" | "style") {
+            // Any other tag whole, so nothing inside its attribute values is
+            // read as a tag; a raw text element's text as it is, too.
+            let end = if RAW_TEXT.contains(&name.as_str()) {
+                lower[close..]
+                    .find(&format!("</{name}"))
+                    .map_or(html.len(), |end| close + end)
+            } else {
+                close
+            };
+            out.push_str(&html[at..end]);
+            at = end;
+            continue;
+        }
         let tag = &html[open..close];
         let attributes = attributes(&tag[1 + name.len()..tag.len() - 1]);
         out.push_str(&html[at..open]);
@@ -51,7 +68,30 @@ pub fn assemble<'a>(entry: &str, file: impl Fn(&str) -> Option<&'a [u8]>) -> Res
                     .context("A <script> is never closed")?;
                 match get("src").filter(|src| relative(src)) {
                     Some(src) => {
+                        // Inlined, defer and async would do nothing, and a
+                        // module could import no file: such a script would run
+                        // other than written.
+                        for (attribute, why) in [
+                            ("defer", "an inlined script runs where it stands"),
+                            ("async", "an inlined script runs where it stands"),
+                        ] {
+                            ensure!(
+                                get(attribute).is_none()
+                                    && !attributes.iter().any(|(k, _)| k == attribute),
+                                "<script src=\"{src}\"> is {attribute}, but {why}: drop {attribute} and put the script at the end of <body>"
+                            );
+                        }
+                        ensure!(
+                            !get("type")
+                                .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("module")),
+                            "<script src=\"{src}\"> is a module, but an inlined script can import no file: make it a classic script at the end of <body>"
+                        );
                         let text = text_file(&file, base, src)?;
+                        let lowered = text.to_ascii_lowercase();
+                        ensure!(
+                            !lowered.contains("<!--") && !lowered.contains("<script"),
+                            "{src} holds \"<!--\" or \"<script\", which inlined would end the page's parsing early: write them split, as '<' + '!--'"
+                        );
                         ensure!(
                             html[close..end].trim().is_empty(),
                             "<script src=\"{src}\"> has text of its own"
@@ -107,6 +147,18 @@ pub fn assemble<'a>(entry: &str, file: impl Fn(&str) -> Option<&'a [u8]>) -> Res
     out.push_str(&html[at..]);
     Ok(out)
 }
+
+/// Elements whose content is text, never tags (raw and escapable raw text).
+const RAW_TEXT: [&str; 8] = [
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+];
 
 /// Where the tag opening at `open` ends, past its `>`, quotes respected.
 fn tag_end(html: &str, open: usize) -> Option<usize> {
@@ -269,7 +321,7 @@ mod tests {
             (
                 "index.html",
                 "<head><link rel=\"stylesheet\" href=\"style.css\"><link rel=icon href=\"https://x/i.png\">\
-                 <script type=\"module\" src='./js/app.js'></script>\
+                 <script src='./js/app.js'></script>\
                  <script>const t = '<img src=\"x.png\">';</script></head>\
                  <body><!-- <script src=\"gone.js\"></script> -->\
                  <img alt=\"Logo\" src=\"img/logo.svg\"><img src=\"https://x/y.png\"></body>",
@@ -288,7 +340,7 @@ mod tests {
             "{page}"
         );
         assert!(
-            page.contains("<script type=\"module\">document.title = '<\\/script>';</script>"),
+            page.contains("<script>document.title = '<\\/script>';</script>"),
             "{page}"
         );
         assert!(page.contains("const t = '<img src=\"x.png\">';"), "{page}");
@@ -345,12 +397,66 @@ mod tests {
                 .into_values()
             {
                 let text = std::str::from_utf8(bytes(reference).unwrap()).unwrap();
-                let found = page[at..]
-                    .find(text)
-                    .unwrap_or_else(|| panic!("{}: {reference} is not inlined whole, in order", app.id));
+                let found = page[at..].find(text).unwrap_or_else(|| {
+                    panic!("{}: {reference} is not inlined whole, in order", app.id)
+                });
                 at += found + text.len();
             }
         }
+    }
+
+    #[test]
+    fn tags_inside_attribute_values_and_raw_text_stay_as_written() {
+        let page = run(&[
+            (
+                "index.html",
+                "<button onclick=\"show('<img src=a.png>')\">x</button>\
+                 <textarea><img src=a.png></textarea><title>a <img src=a.png></title>\
+                 <template><img src=a.png></template>",
+            ),
+            ("a.png", "png"),
+        ])
+        .unwrap();
+        assert!(
+            page.contains("onclick=\"show('<img src=a.png>')\""),
+            "{page}"
+        );
+        assert!(
+            page.contains("<textarea><img src=a.png></textarea>"),
+            "{page}"
+        );
+        assert!(page.contains("<title>a <img src=a.png></title>"), "{page}");
+        // A template's content is markup: its image is inlined like any other.
+        assert!(
+            page.contains("<template><img src=\"data:image/png;base64,"),
+            "{page}"
+        );
+        assert!(run(&[("index.html", "a < b and 1<2")]).unwrap() == "a < b and 1<2");
+    }
+
+    #[test]
+    fn scripts_that_would_run_otherwise_inlined_are_refused() {
+        for (tag, says) in [
+            ("<script defer src=\"app.js\"></script>", "is defer"),
+            ("<script async src=\"app.js\"></script>", "is async"),
+            (
+                "<script type=\"module\" src=\"app.js\"></script>",
+                "is a module",
+            ),
+        ] {
+            let error = run(&[("index.html", tag), ("app.js", "x()")]).unwrap_err();
+            assert!(format!("{error:#}").contains(says), "{tag}: {error:#}");
+        }
+        let error = run(&[
+            ("index.html", "<script src=\"app.js\"></script><p>after</p>"),
+            ("app.js", "const s = '<!--<script>';"),
+        ])
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("ending")
+                || format!("{error:#}").contains("end the page"),
+            "{error:#}"
+        );
     }
 
     #[test]
