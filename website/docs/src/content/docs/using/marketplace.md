@@ -18,6 +18,9 @@ An app runs where [pages](/using/apps/) run, in the chat of the agent using it: 
 type, and send from it, and it keeps its state. It has no network and no storage of its
 own. The page stays the same between uses; the agent writes each use into its state,
 such as today's session for a gym log, so an update to the app keeps what you entered.
+Agents read and write that state with `vendetta apps state PAGE` and `--set FILE`, the
+same in a container project. Each side writes its own keys: an agent's write keeps the
+keys the page writes, such as the gym log's `log`, as you last saved them.
 
 ## Official apps
 
@@ -118,8 +121,9 @@ adding it again with a higher `version` updates it. Remove one from its page.
 An app is a folder:
 
 - `app.json`: `id` (lowercase letters, digits, and `-`), `name`, `version`, a one-line
-  `summary`, `icon`, `tags`, and which files are the `entry` page, the `agent` notes,
-  and the starting `state`.
+  `summary`, `icon`, `tags`, which files are the `entry` page, the `agent` notes,
+  and the starting `state`, and `page_keys`: the state's keys the page writes, which an
+  agent's `vendetta apps state --set` keeps. Without it, a write replaces the whole state.
 - `index.html` and any CSS, JavaScript, and images it uses by relative path. They are
   inlined into one page when an agent uses the app.
 - `AGENT.md`: what the app is for, the state's shape, what the page sends, and what the

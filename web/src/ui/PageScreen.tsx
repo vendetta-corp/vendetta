@@ -32,11 +32,12 @@ function useOpened(name: string): Opening {
   return opening;
 }
 
-export function PageScreen({ name, preview = false, narrow }: { name: string; preview?: boolean; narrow: boolean }) {
+/** `chatHint`: the chat messaging named for the page (an app in use), for when `open` knows none. */
+export function PageScreen({ name, preview = false, chatHint, narrow }: { name: string; preview?: boolean; chatHint?: string; narrow: boolean }) {
   const opening = useOpened(name);
   const opened = opening.kind === "open" ? opening.page : undefined;
   // A preview has no chat; a page with none cannot send.
-  const topic = preview ? null : (opened?.topic ?? null);
+  const topic = preview ? null : (opened?.topic ?? chatHint ?? null);
   const known = useApp((s) => (topic ? !!s.state.topics[topic] : false));
   const chat = topic !== null && known ? topic : undefined;
   const [sheet, setSheet] = useState(false);

@@ -261,6 +261,10 @@ pub struct PageView {
     pub page: String,
     #[serde(default)]
     pub preview: bool,
+    /// The page's chat as messaging names it from the node's `chat_key`, for a
+    /// page never sent in one (an app in use); `open`'s chat comes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
 }
 
 /// Whether a name can be a pages-folder page's: 1 to 200 bytes, no leading
@@ -280,6 +284,11 @@ pub fn page_view(route: &Value) -> Option<PageView> {
     page_name(page).then(|| PageView {
         page: page.to_owned(),
         preview: args.get("preview").and_then(Value::as_bool) == Some(true),
+        topic: args
+            .get("topic")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty() && t.len() <= 64)
+            .map(str::to_owned),
     })
 }
 
@@ -489,7 +498,8 @@ mod tests {
             page_view(&json!({"page_view": {"page": "gym-log-a1b2c3"}})),
             Some(PageView {
                 page: "gym-log-a1b2c3".into(),
-                preview: false
+                preview: false,
+                topic: None
             })
         );
         assert_eq!(
@@ -508,6 +518,11 @@ mod tests {
             assert_eq!(page_view(&bad), None, "{bad}");
         }
         assert_eq!(page_view_json("nonsense"), "null");
+        assert_eq!(
+            page_view(&json!({"page_view": {"page": "gym-log", "topic": "t3"}}))
+                .and_then(|view| view.topic),
+            Some("t3".into())
+        );
         assert_eq!(
             save_as_app_draft("Training log", "2026-10-31-training-log"),
             "Save the page \"Training log\" (2026-10-31-training-log) as an app in my marketplace: run \"vendetta apps add --from-page 2026-10-31-training-log\", fill its agent notes, and check it."

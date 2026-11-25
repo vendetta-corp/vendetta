@@ -10,8 +10,9 @@ A contribution's or node's `on` ([Plugin UI](plugin-ui.md)) is one of:
   preview?}}`. An unknown route skips the node. On a node naming a conversation as
   `chat_key`, `{chat: {}}` (its own `on` or its actions') opens that conversation's chat:
   messaging fills in its topic, and leaves the click out while the chat is not this
-  person's. `page_view` opens a pages-folder page by name (the kit's `ui::page_view`
-  reads it) in the app's page viewer with the chat messaging's page `open` names: beside
+  person's; a `page_view` on such a node gets the chat as `topic` (a plugin's own is
+  dropped), the page's chat when it was never sent in one, as an app in use. `page_view` opens a pages-folder page by name (the kit's `ui::page_view`
+  reads it) in the app's page viewer with the chat messaging's page `open` names, else its `topic`: beside
   the page on a wide window, a sheet under it on a narrow one, with Open chat;
   `preview: true` runs it with sending and saving off and no chat. The viewer of a page
   with a chat offers Save as app (the kit's `ui::save_as_app_draft` in that chat's
