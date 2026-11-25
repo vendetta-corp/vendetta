@@ -916,7 +916,7 @@ pub mod tests {
     fn a_state_file_cut_short_is_kept_aside_and_the_store_opens() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
-        std::fs::create_dir_all(state.join("installed")).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
         std::fs::write(state.join("sources.json"), "[{\"name\": \"an").unwrap();
         std::fs::write(state.join("local.json"), "{\"x\": {\"chat\": null}}").unwrap();
         let store = store(root.path(), Fake::default());
@@ -945,7 +945,7 @@ pub mod tests {
     }
 
     #[test]
-    fn the_install_pin_covers_the_whole_manifest() {
+    fn the_allow_pin_covers_the_whole_manifest() {
         let root = tempfile::tempdir().unwrap();
         let store = sources(root.path(), &Fake::default());
         let app = store.listed("vendetta/gym").unwrap().1.clone();

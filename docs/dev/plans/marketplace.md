@@ -24,10 +24,11 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
   other. An app's agent notes name the page's keys.
 - **Files are assembled into one page.** An app lists its files; the entry HTML's
   relative `<script src>`, `<link rel="stylesheet" href>`, and `<img src>` (SVG, PNG,
-  JPEG, WebP) are inlined at install, so authors write ordinary files and the page stays
-  self-contained. The assembled page passes `vendetta page check` or the install fails.
+  JPEG, WebP) are inlined when an agent uses the app, so authors write ordinary files and
+  the page stays self-contained. The assembled page passes `vendetta page check` or `use`
+  fails.
 - **A source is one public JSON.** The official one ships with Vendetta
-  (`marketplace/index.json`, installed beside the web client), so it works with no
+  (`marketplace/index.json`, shipped beside the web client), so it works with no
   network. Others are `https` URLs the owner adds.
 - **An instance is an app in use by one chat**: its assembled page in the pages folder,
   its state beside it, and a record. Pins, links, the viewer, and state work as for
@@ -50,8 +51,9 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
   page, small and inert, with its starting state: a generic `page_preview` node naming a
   pages-folder page, drawn scaled by the client's page view in preview mode (no sending,
   no saving, no input). No screenshots to make or keep, so the owner's own apps and
-  added sources' get one too. An added source's app that is not installed is drawn only
-  on its own page, from files fetched and hash-checked then; its tile keeps the icon.
+  added sources' get one too. An added source's tile draws its app once its files are fetched
+  and hash-checked (a little each publish). A reviewed source's app waiting for the owner
+  is drawn only on its own page, from files fetched then; its tile keeps the icon.
 - **The Apps screen is a plugin page**: a `nav` contribution, so turning the plugin off
   removes it.
 
@@ -101,8 +103,9 @@ A source's index, at any `https` URL (or the shipped file):
 
 ## The plugin
 
-State under `<state>/plugins/apps/`: `sources.json` (added sources), `installed/`
-(apps the owner installed, by hash), `cache/` (fetched indexes), `instances.json`. The
+State under `<state>/plugins/apps/`: `sources.json` (added sources and their review),
+`blobs/` (added sources' files, by hash), `allowed.json` (what the owner allowed from
+reviewed sources), `cache/` (fetched indexes), `instances.json`. The
 owner's own apps live in `~/.local/share/vendetta/marketplace/local/ID/`, the same
 layout as the repository's.
 
@@ -126,12 +129,13 @@ Config:
 | `check DIR` | Manifest, files, and the assembled page's `page check` problems, one a line |
 | `add DIR` | Copies a checked app into the owner's own (`local/ID`) |
 | `index DIR` | Writes `DIR/index.json` for publishing a folder of apps |
-| `source list` / `add NAME URL` / `remove NAME` | Sources; `add` and `remove` refuse a caller without `owner` |
+| `source list` / `add NAME URL [--review]` / `review NAME on\|off` / `remove NAME` | Sources, `list` with each one's review; `add`, `review`, and `remove` refuse a caller without `owner` |
 
 - `use` finds the caller's chat as `set_agent_plan` does. An instance's page is
   `ID-CHATHASH6` (or `ID-NAME-CHATHASH6`), stable across updates, so links and pins hold.
-- `use` on an app from an added source that the owner has not installed fails with
-  what to tell the owner.
+- `use` takes an added source's app at its current version, fetching and checking files
+  not cached. On an app of a reviewed source the owner has not allowed, it fails with
+  what to ask the owner.
 - The same methods are the plugin's service (`vendetta service call apps …`).
 
 ### Pages it publishes
@@ -144,11 +148,12 @@ Config:
   - **Marketplace**: a searchable grid of app rows with a source filter; a click opens
     the app's page.
   - **Sources**: each with its app count and state (fetched age, or the error);
-    Add source (an `ask` for name and URL), Refresh, Remove. Owner only.
+    Add source (an `ask` for name, URL, and a review switch, saying agents will follow
+    its apps' notes), Refresh, Review each app or Stop reviewing, Remove. Owner only.
 - `app/SOURCE/ID` (on demand): name, summary, version, source, tags, what the agent
   notes say it does, files and sizes. Buttons: **Send to an agent** (`forward` with a
-  draft), **New agent with it** (`new_agent` with the same draft), **Install** or
-  **Review update** for an added source's app (confirm naming the source and hashes),
+  draft), **New agent with it** (`new_agent` with the same draft), **Allow** or
+  **Review update** for a reviewed source's app (confirm naming the source and hashes),
   **Preview** (opens the assembled page with its starting state, sending off).
 - The draft: `Use the Vendetta app SOURCE/ID ("NAME") for this: run "vendetta apps use
   SOURCE/ID" and follow its notes.` The owner adds why.
@@ -262,7 +267,7 @@ the machine agent's chat.
 
 Each person's worker runs its own apps plugin, which the admin's `vendetta people` turns on
 (`[plugins.apps]` in the tables `setup.rs` writes). Each person has their own sources,
-installs, instances, and Apps screen in their own state. The official apps come from the
+reviews, instances, and Apps screen in their own state. The official apps come from the
 admin's data folder, which `install.sh` fills once, so every person gets the same shipped
 apps with no copy. Their own apps move to their state (`<state>/plugins/apps/local`): a
 worker with `[person]` never reads or writes the admin's `marketplace/local`. A person's
