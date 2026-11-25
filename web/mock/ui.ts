@@ -27,11 +27,14 @@ const LANES = [
 export const uiWorld = { dashboard: true, extra: undefined as undefined | { required: boolean } };
 /** Every `ui_action` the mock took, in order. */
 export const uiActions: J[] = [];
+/** Every page a device asked for (`ui_open`), as `plugin/page`, in order. */
+export const uiOpened: string[] = [];
 
 export function resetUi() {
   uiWorld.dashboard = true;
   uiWorld.extra = undefined;
   uiActions.length = 0;
+  uiOpened.length = 0;
   held.clear();
   resetDiff();
   resetForges();
@@ -314,6 +317,7 @@ export function handleUi(ws: any, frame: J): boolean {
   switch (frame.type) {
     case "ui_open": {
       const key = `${frame.plugin}/${frame.page}`;
+      uiOpened.push(key);
       openOn(ws).add(key);
       const page = refresh(key, ws);
       out(ws, JSON.stringify(page ? { type: "ui_page", request: frame.request, plugin: frame.plugin, page: frame.page, ...page } : { type: "ui_page", request: frame.request, plugin: frame.plugin, page: frame.page, gone: true }));
@@ -372,6 +376,7 @@ export function handleUi(ws: any, frame: J): boolean {
 /** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
+  if (url.pathname === "/ui-opened") return Response.json(uiOpened);
   const secrets = secretsRoute(url);
   if (secrets) return secrets;
   const diff = diffRoute(url);

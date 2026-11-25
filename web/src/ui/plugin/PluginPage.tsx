@@ -2,7 +2,7 @@
 // server sends (docs/dev/plugin-ui.md): layouts, elements, and agent cards,
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
-import { ArrowLeft, Check, ChevronDown, ListFilter, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
@@ -698,11 +698,32 @@ function drawsSomething(c: PageContext, key: string): boolean {
 
 function SectionNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
+  // `collapsed`: closed until its title is pressed, on this device only.
+  const [open, setOpen] = useState(false);
   // A child layout with nothing left to draw counts as hidden, so a section of emptied grids goes too.
   const keys = shownChildren(c, node).filter((key) => drawsSomething(c, key));
   if (!keys.length && childrenOf(c.page, node).length) return null;
   const title = text(node.title);
   const rows = keys.length > 0 && keys.every((key) => c.page.nodes[key].kind === "toggle_row");
+  if (node.collapsed === true && title) {
+    return (
+      <section className={cx("ui-section", "is-collapsible", open && "is-open")} aria-label={title}>
+        <h2 className="ui-section__title">
+          <button type="button" className="ui-section__toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            <ChevronRight size={14} aria-hidden className="ui-section__chevron" />
+            {title}
+          </button>
+        </h2>
+        {open && (rows ? (
+          <div className="ui-toggles" role="list" aria-label={title}>
+            <Children node={node} />
+          </div>
+        ) : (
+          <Children node={node} />
+        ))}
+      </section>
+    );
+  }
   return (
     <section className="ui-section" aria-label={title || undefined}>
       {title && (

@@ -83,13 +83,19 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         let key = format!("u:{}", instance.page);
         let listed = store.listed(&instance.app).ok().map(|(_, app)| app);
         let chat = who.get(&instance.chat).cloned().unwrap_or_default();
-        let mut spans = vec![
-            json!({"text": listed.map_or(instance.app.as_str(), |a| a.name.as_str()), "faint": true}),
-        ];
-        if !chat.title.is_empty() {
-            spans.push(json!({"text": chat.title}));
+        // The app's name, and under it the page's title (when it says more), the agent,
+        // and its project; the age alone at the end of the line.
+        let name = listed.map_or(instance.app.as_str(), |a| a.name.as_str());
+        let mut under = Vec::new();
+        if instance.title != name {
+            under.push(instance.title.as_str());
         }
-        spans.push(json!({"time": last, "style": "age"}));
+        for part in [chat.title.as_str(), chat.project.as_str()] {
+            if !part.is_empty() {
+                under.push(part);
+            }
+        }
+        let spans = vec![json!({"time": last, "style": "age"})];
         let mut actions = vec![json!({"label": "Open chat",
             "on": {"navigate": {"chat": {}}}, "aria": format!("Open {}'s chat", instance.title)})];
         let newer = store
@@ -104,13 +110,13 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         actions.push(json!({"label": "Close",
             "on": {"action": "close", "args": {"page": instance.page}},
             "aria": format!("Close {}", instance.title)}));
-        let mut row = json!({"kind": "row", "title": instance.title, "icon": icon(listed),
+        let mut row = json!({"kind": "row", "title": name, "icon": icon(listed),
             "spans": spans, "chat_key": instance.chat,
             "on": {"navigate": {"page_view": {"page": instance.page}}},
             "actions": actions,
             "search": [instance.title, instance.app, chat.title, listed.map_or("", |a| a.name.as_str())]});
-        if !chat.project.is_empty() {
-            row["project"] = json!({"name": chat.project});
+        if !under.is_empty() {
+            row["text"] = json!(under.join(" · "));
         }
         if newer {
             row["kicker"] = json!("Update available");
@@ -128,20 +134,28 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         json!({"kind": "section", "title": "In use", "children": ["used"]}),
     );
 
-    // The marketplace: the owner's own first, under Yours.
-    let mut yours = Vec::new();
-    let mut cells = Vec::new();
-    for catalog in store.sources() {
-        let Some(index) = &catalog.index else {
+    // The marketplace by source: Yours, then Vendetta, then each added source by name,
+    // each heading going with its grid when the source filter leaves it nothing.
+    let mut catalogs = store.sources().to_vec();
+    catalogs.sort_by_key(|c| {
+        let rank = match c.trust {
+            Trust::Local => 0,
+            Trust::Official => 1,
+            Trust::Added => 2,
+        };
+        (rank, c.name.clone())
+    });
+    let mut market = Vec::new();
+    for catalog in catalogs {
+        let Some(index) = catalog.index.as_ref().filter(|i| !i.apps.is_empty()) else {
             continue;
         };
+        let mut cells = Vec::new();
         for app in &index.apps {
             let full = format!("{}/{}", catalog.name, app.id);
             let key = format!("a:{full}");
-            // The version and source on the name's line; the summary under it (`text`).
-            let mut spans = vec![
-                json!({"text": format!("{} · {}", source_title(catalog), app.version), "faint": true}),
-            ];
+            // The version on the name's line; the summary under it (`text`).
+            let mut spans = vec![json!({"text": app.version, "faint": true})];
             if catalog.trust == Trust::Added && !store.installed.contains_key(&full) {
                 spans.push(json!({"text": "Not installed", "tone": "muted"}));
             }
@@ -152,40 +166,22 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
                 json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
                     "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
             );
-            if catalog.trust == Trust::Local {
-                yours.push(key);
-            } else {
-                cells.push(key);
-            }
+            cells.push(key);
         }
-    }
-    let mut market = Vec::new();
-    if !yours.is_empty() {
-        nodes.insert(
-            "yours-title".into(),
-            json!({"kind": "text", "text": "Yours", "style": "kicker", "facets": {"source": ["local"]}}),
+        let (title, grid) = (
+            format!("title:{}", catalog.name),
+            format!("grid:{}", catalog.name),
         );
         nodes.insert(
-            "yours".into(),
-            json!({"kind": "grid", "min_width": 36, "children": yours}),
+            title.clone(),
+            json!({"kind": "text", "text": source_title(catalog), "style": "kicker", "facets": {"source": [catalog.name]}}),
         );
-        market.extend(["yours-title".to_owned(), "yours".to_owned()]);
-        if !cells.is_empty() {
-            nodes.insert(
-                "grid-title".into(),
-                // Each heading goes with its grid when the source filter leaves it nothing.
-                json!({"kind": "text", "text": "From your sources", "style": "kicker",
-                    "facets": {"source": store.sources().iter().filter(|c| c.trust != Trust::Local)
-                        .map(|c| c.name.clone()).collect::<Vec<_>>()}}),
-            );
-            market.push("grid-title".into());
-        }
+        nodes.insert(
+            grid.clone(),
+            json!({"kind": "grid", "min_width": 36, "children": cells}),
+        );
+        market.extend([title, grid]);
     }
-    nodes.insert(
-        "grid".into(),
-        json!({"kind": "grid", "min_width": 36, "children": cells}),
-    );
-    market.push("grid".into());
     if listed == 0 {
         nodes.insert(
             "market-empty".into(),
@@ -262,15 +258,50 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
     json!({"page": APPS, "title": "Apps", "root": "top", "nodes": nodes})
 }
 
-/// The first paragraph of the agent notes that is prose, for "what it does".
-fn about(notes: &str) -> String {
-    notes
-        .split("\n\n")
-        .map(str::trim)
-        .find(|p| !p.is_empty() && !p.starts_with('#'))
-        .unwrap_or_default()
-        .chars()
-        .take(1200)
+/// The agent notes as plain text nodes `n:I`, one a paragraph or list item: a heading
+/// as a kicker, a code block's lines mono; at most 80, the rest left out.
+fn note_lines(notes: &str, nodes: &mut Map<String, Value>) -> Vec<String> {
+    let mut parts: Vec<(&str, String)> = Vec::new();
+    let mut fenced = false;
+    let mut open = false;
+    for line in notes.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            open = false;
+            continue;
+        }
+        if fenced {
+            parts.push(("mono", line.to_owned()));
+            continue;
+        }
+        if trimmed.is_empty() {
+            open = false;
+        } else if let Some(heading) = trimmed.strip_prefix('#') {
+            parts.push(("kicker", heading.trim_start_matches('#').trim().to_owned()));
+            open = false;
+        } else if open && !trimmed.starts_with("- ") {
+            if let Some((_, text)) = parts.last_mut() {
+                text.push(' ');
+                text.push_str(trimmed);
+            }
+        } else {
+            parts.push(("body", trimmed.to_owned()));
+            open = true;
+        }
+    }
+    parts
+        .into_iter()
+        .take(80)
+        .enumerate()
+        .map(|(i, (style, text))| {
+            let key = format!("n:{i}");
+            nodes.insert(
+                key.clone(),
+                json!({"kind": "text", "style": style, "text": text}),
+            );
+            key
+        })
         .collect()
 }
 
@@ -284,10 +315,7 @@ pub fn app(
     let (catalog, app) = store.listed(full).ok()?;
     let page = app_page(full);
     let mut nodes = Map::new();
-    nodes.insert(
-        "head".into(),
-        json!({"kind": "header", "title": app.name, "subtitle": app.summary}),
-    );
+    nodes.insert("head".into(), json!({"kind": "header", "title": app.name}));
     let mut facts = vec![
         json!({"text": format!("Version {}", app.version)}),
         json!({"text": source_title(catalog), "faint": true}),
@@ -419,16 +447,23 @@ pub fn app(
     );
     top.push("buttons".into());
 
-    if let Some(notes) = notes.map(about).filter(|n| !n.is_empty()) {
+    // The owner reads the summary; the notes speak to the agent, so they wait, closed.
+    nodes.insert(
+        "about-text".into(),
+        json!({"kind": "text", "text": app.summary, "style": "body"}),
+    );
+    nodes.insert(
+        "about".into(),
+        json!({"kind": "section", "title": "What it does", "children": ["about-text"]}),
+    );
+    top.push("about".into());
+    let lines = notes.map(|n| note_lines(n, &mut nodes)).unwrap_or_default();
+    if !lines.is_empty() {
         nodes.insert(
-            "about-text".into(),
-            json!({"kind": "text", "text": notes, "style": "body"}),
+            "notes".into(),
+            json!({"kind": "section", "title": "Notes for the agent", "collapsed": true, "children": lines}),
         );
-        nodes.insert(
-            "about".into(),
-            json!({"kind": "section", "title": "What it does", "children": ["about-text"]}),
-        );
-        top.push("about".into());
+        top.push("notes".into());
     }
     let mut files = Vec::new();
     for (i, file) in app.files.iter().enumerate() {
@@ -447,7 +482,7 @@ pub fn app(
     );
     nodes.insert(
         "files".into(),
-        json!({"kind": "section", "title": "Files", "children": ["file-list"]}),
+        json!({"kind": "section", "title": "Files", "collapsed": true, "children": ["file-list"]}),
     );
     top.push("files".into());
     nodes.insert(
@@ -508,7 +543,8 @@ mod tests {
             json!({"navigate": {"page_view": {"page": used.instance.page}}})
         );
         assert_eq!(row["chat_key"], "chat-a");
-        assert_eq!(row["project"]["name"], "gym");
+        assert_eq!(row["text"], "Fixture · Coach · gym");
+        assert_eq!(row["spans"].as_array().unwrap().len(), 1);
         let labels: Vec<&str> = row["actions"]
             .as_array()
             .unwrap()
@@ -560,13 +596,20 @@ mod tests {
         assert_eq!(page["nodes"]["remove"]["on"]["action"], "local_remove");
         let listing = apps(&store, &[], &who);
         assert_eq!(
-            listing["nodes"]["yours"]["children"],
+            listing["nodes"]["grid:local"]["children"],
             json!(["a:local/mine"])
         );
+        // Yours, then Vendetta.
         assert_eq!(
-            listing["nodes"]["marketplace"]["children"][0],
-            "yours-title"
+            listing["nodes"]["marketplace"]["children"],
+            json!([
+                "title:local",
+                "grid:local",
+                "title:vendetta",
+                "grid:vendetta"
+            ])
         );
+        assert_eq!(listing["nodes"]["title:vendetta"]["text"], "Vendetta");
     }
 
     #[test]
@@ -594,7 +637,15 @@ mod tests {
             nodes["send"]["on"]["navigate"]["forward"]["draft"],
             "Use the Vendetta app vendetta/gym (\"Fixture gym\") for this: run \"vendetta apps use vendetta/gym\" and follow its notes."
         );
-        assert_eq!(nodes["about-text"]["text"], "Logs a session.");
+        // The owner reads the summary; the agent's notes wait, closed, as do the files.
+        assert_eq!(nodes["about-text"]["text"], "A fixture app.");
+        assert_eq!(nodes["notes"]["collapsed"], true);
+        assert_eq!(
+            nodes["n:0"],
+            json!({"kind": "text", "style": "kicker", "text": "Gym"})
+        );
+        assert_eq!(nodes["n:1"]["text"], "Logs a session.");
+        assert_eq!(nodes["files"]["collapsed"], true);
 
         let added = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
         let nodes = &added["nodes"];

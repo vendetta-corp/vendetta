@@ -59,17 +59,19 @@ for (const size of [
       const inUse = apps(page).getByRole("region", { name: "In use" });
       const market = apps(page).getByRole("region", { name: "Marketplace" });
       await expect(inUse.locator(".ui-row--actions")).toHaveCount(2);
-      // Newest use first: the instance's title, its app, agent, and project.
-      await expect(inUse.locator(".ui-row--actions").first()).toContainText("Gym log");
-      await expect(inUse.locator(".ui-row--actions").first()).toContainText("Training coach");
-      await expect(inUse.locator(".ui-row--actions").nth(1)).toContainText("Release 0.9");
+      // Newest use first: the app's name, under it the page's title, its agent and project; the age at the end.
+      const first = inUse.locator(".ui-row--actions").first();
+      await expect(first.locator(".ui-row__title")).toHaveText("Gym log");
+      await expect(first.locator(".ui-row__text")).toHaveText("Training coach · peak-coach");
+      await expect(inUse.locator(".ui-row--actions").nth(1).locator(".ui-row__text")).toHaveText("Release 0.9 · Release notes · vendetta");
       await expect(inUse.locator(".ui-row--actions").nth(1)).toContainText("Update available");
-      await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(10);
-      // The owner's own apps lead, under Yours.
+      await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(18);
+      // By source: Yours, then Vendetta, then ana.
+      await expect(market.locator(".ui-text.is-kicker")).toHaveText(["Yours", "Vendetta", "ana"]);
       const yours = market.locator(".ui-grid").first();
-      await expect(market.getByText("Yours", { exact: true })).toBeVisible();
       await expect(yours.locator(".ui-row")).toHaveCount(2);
       await expect(yours.locator(".ui-row").first()).toContainText("Cool-down stretches");
+      await expect(market.locator(".ui-grid").nth(1).locator(".ui-row")).toHaveCount(14);
       // A tile draws its icon and its summary under its name.
       const tile = market.locator(".ui-row", { hasText: "Gym log" });
       await expect(tile.locator(".ui-row__icon svg")).toBeVisible();
@@ -85,10 +87,10 @@ for (const size of [
         await apps(page).getByRole("toolbar", { name: "Filters" }).getByRole("button", { name: "ana", exact: true }).click();
       }
       await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(2);
-      await expect(market.getByText("Yours", { exact: true })).toHaveCount(0);
+      await expect(market.locator(".ui-text.is-kicker")).toHaveText(["ana"]);
       await apps(page).getByRole("searchbox", { name: "Search apps" }).fill("cards");
       await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(1);
-      await expect(market).toContainText("Flashcards");
+      await expect(market).toContainText("Language cards");
     });
 
     test(`an app's page sends its draft to a picked agent (${size.name})`, async ({ page }) => {
@@ -96,10 +98,18 @@ for (const size of [
       await apps(page).getByRole("region", { name: "Marketplace" }).locator(".ui-row", { hasText: "Gym log" }).click();
       await expect(gymLog(page).getByRole("heading", { name: "Gym log", level: 1 })).toBeVisible();
       await expect(gymLog(page)).toContainText("vendetta/gym-log");
-      await expect(gymLog(page)).toContainText("Version 1.0.0");
-      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("app.js");
-      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText(/app\.js\d+\.\d KiB/);
+      await expect(gymLog(page)).toContainText(/Version \d+\.\d+\.\d+/);
+      // What it does is the summary; the agent's notes and the files wait, closed.
+      await expect(gymLog(page).getByRole("region", { name: "What it does" })).toContainText("Log a session set by set");
+      const notes = gymLog(page).getByRole("region", { name: "Notes for the agent" });
+      const files = gymLog(page).getByRole("region", { name: "Files" });
+      await expect(notes.getByRole("button", { name: "Notes for the agent" })).toHaveAttribute("aria-expanded", "false");
+      await expect(files).not.toContainText("app.js");
       await shot(page, `app-${size.name}`);
+      await files.getByRole("button", { name: "Files" }).click();
+      await expect(files).toContainText(/app\.js\d+\.\d KiB/);
+      await notes.getByRole("button", { name: "Notes for the agent" }).click();
+      await expect(notes).toContainText("The state");
       await gymLog(page).getByRole("button", { name: "Send to an agent" }).click();
       const dialog = page.getByRole("dialog", { name: "Send to agent" });
       await dialog.getByRole("textbox", { name: "Find a chat" }).fill("parity");
@@ -131,7 +141,7 @@ for (const size of [
       await shot(page, `instance-${size.name}`);
       await frame.getByRole("button", { name: "Set 3 done" }).first().click();
       await frame.getByRole("button", { name: "Send 2 sets to trainer" }).click();
-      await expect(frame.locator("#toast")).toHaveText("Sent to your trainer");
+      await expect(frame.locator("#toast")).toHaveText("Sent");
       if (narrow) {
         const peek = inUse(page).getByRole("button", { name: "Chat with Training coach" });
         await expect(peek).toContainText("Full body");
@@ -175,6 +185,10 @@ for (const size of [
       await open(page, "#/view/gym-log-3f9a1c");
       const frame = inUse(page).frameLocator(".page-view__frame iframe");
       await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
+      // Opened from a link, the viewer reads the Apps page: an instance gets no Save as app.
+      await expect.poll(async () => (await (await fetch(`${MOCK}/ui-opened`)).json()) as string[]).toContain("apps/apps");
+      await expect(inUse(page).getByRole("button", { name: "Download page" })).toBeVisible();
+      await expect(inUse(page).getByRole("button", { name: "Save as app" })).toHaveCount(0);
       // The newest says it is followed (a reload or a remount may have come before).
       await expect.poll(async () => (await watchesOf()).at(-1)).toBe("watch");
       // The trainer writes tomorrow's session into the state file.
@@ -191,7 +205,7 @@ for (const size of [
       await expect(frame.getByRole("heading", { name: "Upper body", level: 1 })).toBeVisible();
       await expect(frame.getByRole("heading", { name: "Overhead press" })).toBeVisible();
       await expect(frame.locator("#count")).toHaveText("0/3 sets");
-      await expect(frame.locator("#toast")).toHaveText("New session from your trainer");
+      await expect(frame.locator("#toast")).toHaveText("A new one arrived from your agent");
       if (!narrow) await shot(page, `live-${size.name}`);
       await page.goto("/#/p/apps/apps");
       await expect.poll(async () => (await watchesOf()).at(-1)).toBe("unwatch");
@@ -236,14 +250,15 @@ test("a page_view of a page the folder no longer has says so", async ({ page }) 
 
 test.describe("phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-  test("the screens a phone's dock has no room for, Apps among them, are in the list's ⋯ menu", async ({ page }) => {
+  test("a phone's dock keeps what fits beside New agent, and the list's ⋯ menu holds the plugins' screens past it", async ({ page }) => {
     await open(page, "#/");
     const dock = page.getByRole("navigation", { name: "Screens" });
-    for (const name of ["Chats", "Overview", "Tasks", "Schedules", "Settings"]) await expect(dock.getByRole("button", { name })).toBeVisible();
-    await expect(dock.getByRole("button", { name: "Apps" })).toHaveCount(0);
+    await expect.poll(() => dock.getByRole("button").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Chats", "Overview", "Apps", "Tasks", "Schedules", "Settings"]);
     await expect(page.getByRole("button", { name: "New agent" }).last()).toBeInViewport({ ratio: 1 });
+    if (process.env.APPS_SHOTS) await page.screenshot({ path: `${process.env.APPS_SHOTS}/dock-now-390.png` });
     await page.getByRole("button", { name: "More", exact: true }).tap();
-    await page.getByRole("menuitem", { name: "Apps" }).tap();
-    await expect(apps(page).getByRole("heading", { name: "Apps", level: 1 })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Changes" })).toBeVisible();
+    await page.getByRole("menuitem", { name: "Issues" }).tap();
+    await expect(page).toHaveURL(/#\/p\/forges\/forges$/);
   });
 });

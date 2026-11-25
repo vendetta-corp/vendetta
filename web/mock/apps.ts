@@ -87,10 +87,10 @@ const ADDED: App[] = [
   },
   {
     source: "ana",
-    id: "flashcards",
-    name: "Flashcards",
+    id: "language-cards",
+    name: "Language cards",
     version: "1.4.1",
-    summary: "Cards to learn with spaced repetition; the agent writes new decks.",
+    summary: "Words to learn with spaced repetition, said aloud; the agent writes new decks.",
     icon: "cards",
     tags: ["learning"],
     files: [{ path: "index.html", sha256: sha(0xf1a5), size: 12880 }, { path: "AGENT.md", sha256: sha(0xdec), size: 1205 }],
@@ -209,16 +209,19 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     const actions: J[] = [{ label: "Open chat", on: { navigate: { chat: {} } }, aria: `Open ${i.title}'s chat` }];
     if (i.newer) actions.push({ label: "Update", on: { action: "update", args: { page: i.page } }, aria: `Update ${i.title}` });
     actions.push({ label: "Close", on: { action: "close", args: { page: i.page } }, aria: `Close ${i.title}` });
+    const name = app?.name ?? i.app;
+    // The app's name, and under it the page's title (when it says more), the agent, and its project.
+    const under = [...(i.title !== name ? [i.title] : []), ...(chat ? [chat.title, chat.project] : [])].filter(Boolean);
     nodes[key] = withChat({
       kind: "row",
-      title: i.title,
+      title: name,
       icon: iconOf(app),
-      spans: [{ text: app?.name ?? i.app, faint: true }, ...(chat ? [{ text: chat.title }] : []), { time: now - i.used, style: "age" }],
+      spans: [{ time: now - i.used, style: "age" }],
+      ...(under.length ? { text: under.join(" · ") } : {}),
       chat_key: i.chat,
       on: { navigate: { page_view: { page: i.page } } },
       actions,
       search: [i.title, i.app, chat?.title ?? "", app?.name ?? ""],
-      ...(chat ? { project: { name: chat.project } } : {}),
       ...(i.newer ? { kicker: "Update available", tone: "accent" } : {}),
     });
     used.push(key);
@@ -226,37 +229,30 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
   nodes.used = { kind: "list", children: used, empty: "No app in use yet: send one to an agent" };
   nodes["in-use"] = { kind: "section", title: "In use", children: ["used"] };
 
-  const yours: string[] = [];
-  const cells: string[] = [];
-  for (const s of sources) {
-    for (const a of s.apps) {
+  // By source: Yours, then Vendetta, then each added source by name, each heading going with its grid.
+  const rank = { local: 0, official: 1, added: 2 } as const;
+  const market: string[] = [];
+  for (const s of [...sources].sort((a, b) => rank[a.trust] - rank[b.trust] || (a.name < b.name ? -1 : 1))) {
+    if (!s.apps.length) continue;
+    const cells = s.apps.map((a) => {
       const name = full(s, a);
       const key = `a:${name}`;
       nodes[key] = {
         kind: "row",
         title: a.name,
         icon: iconOf(a),
-        spans: [{ text: `${sourceTitle(s)} · ${a.version}`, faint: true }, ...(s.trust === "added" && !installed.has(name) ? [{ text: "Not installed", tone: "muted" }] : [])],
+        spans: [{ text: a.version, faint: true }, ...(s.trust === "added" && !installed.has(name) ? [{ text: "Not installed", tone: "muted" }] : [])],
         text: a.summary,
         on: { page: appPage(name) },
         facets: { source: [s.name] },
         search: [a.name, a.summary, name, ...a.tags],
       };
-      (s.trust === "local" ? yours : cells).push(key);
-    }
+      return key;
+    });
+    nodes[`title:${s.name}`] = { kind: "text", text: sourceTitle(s), style: "kicker", facets: { source: [s.name] } };
+    nodes[`grid:${s.name}`] = { kind: "grid", min_width: 36, children: cells };
+    market.push(`title:${s.name}`, `grid:${s.name}`);
   }
-  const market: string[] = [];
-  if (yours.length) {
-    nodes["yours-title"] = { kind: "text", text: "Yours", style: "kicker", facets: { source: ["local"] } };
-    nodes.yours = { kind: "grid", min_width: 36, children: yours };
-    market.push("yours-title", "yours");
-    if (cells.length) {
-      nodes["grid-title"] = { kind: "text", text: "From your sources", style: "kicker", facets: { source: sources.filter((x) => x.trust !== "local").map((x) => x.name) } };
-      market.push("grid-title");
-    }
-  }
-  nodes.grid = { kind: "grid", min_width: 36, children: cells };
-  market.push("grid");
   nodes.marketplace = { kind: "section", title: "Marketplace", children: market };
 
   const rows: string[] = [];
@@ -304,8 +300,32 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
   return { title: "Apps", root: "top", nodes };
 }
 
-/** The first paragraph of the agent notes that is prose. */
-const about = (notes: string) => notes.split("\n\n").map((p) => p.trim()).find((p) => p && !p.startsWith("#")) ?? "";
+/** The agent notes as text nodes `n:I`, as pages.rs's `note_lines`: a paragraph or list item each, a heading a kicker, code mono; at most 80. */
+function noteLines(notes: string, nodes: Record<string, J>): string[] {
+  const parts: [string, string][] = [];
+  let fenced = false;
+  let open = false;
+  for (const line of notes.split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("```")) {
+      fenced = !fenced;
+      open = false;
+    } else if (fenced) parts.push(["mono", line]);
+    else if (!t) open = false;
+    else if (t.startsWith("#")) {
+      parts.push(["kicker", t.replace(/^#+/, "").trim()]);
+      open = false;
+    } else if (open && !t.startsWith("- ")) parts[parts.length - 1][1] += ` ${t}`;
+    else {
+      parts.push(["body", t]);
+      open = true;
+    }
+  }
+  return parts.slice(0, 80).map(([style, text], i) => {
+    nodes[`n:${i}`] = { kind: "text", style, text };
+    return `n:${i}`;
+  });
+}
 
 function appPageOf(name: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   const found = listed(name);
@@ -313,7 +333,7 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
   const [s, a] = found;
   const nodes: Record<string, J> = {};
   const top = ["head", "facts"];
-  nodes.head = { kind: "header", title: a.name, subtitle: a.summary };
+  nodes.head = { kind: "header", title: a.name };
   nodes.facts = { kind: "row", title: name, icon: iconOf(a), spans: [{ text: `Version ${a.version}` }, { text: sourceTitle(s), faint: true }, ...a.tags.map((t) => ({ text: t, tone: "muted" }))] };
   if (s.trust === "added") {
     nodes.trust = installed.has(name)
@@ -351,18 +371,21 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
   }
   nodes.buttons = { kind: "stack", axis: "row", children: buttons };
   top.push("buttons");
-  const what = about(a.notes);
-  if (what) {
-    nodes["about-text"] = { kind: "text", text: what, style: "body" };
-    nodes.about = { kind: "section", title: "What it does", children: ["about-text"] };
-    top.push("about");
+  // The owner reads the summary; the notes speak to the agent, so they wait, closed.
+  nodes["about-text"] = { kind: "text", text: a.summary, style: "body" };
+  nodes.about = { kind: "section", title: "What it does", children: ["about-text"] };
+  top.push("about");
+  const lines = noteLines(a.notes, nodes);
+  if (lines.length) {
+    nodes.notes = { kind: "section", title: "Notes for the agent", collapsed: true, children: lines };
+    top.push("notes");
   }
   const files = a.files.map((f, i) => {
     nodes[`f:${i}`] = { kind: "row", title: f.path, spans: [{ text: size(f.size), faint: true }, { text: f.sha256.slice(0, 12), mono: true, faint: true }] };
     return `f:${i}`;
   });
   nodes["file-list"] = { kind: "list", children: files };
-  nodes.files = { kind: "section", title: "Files", children: ["file-list"] };
+  nodes.files = { kind: "section", title: "Files", collapsed: true, children: ["file-list"] };
   top.push("files");
   nodes.top = { kind: "stack", axis: "column", children: top };
   return { title: a.name, root: "top", nodes };

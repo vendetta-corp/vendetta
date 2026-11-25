@@ -1070,3 +1070,29 @@ button.ui-line__nums:focus-visible {
 .ui-section > .btn {
   align-self: flex-start;
 }
+/* A collapsed section: its title opens it, the chevron turning down. */
+.ui-section__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ui-section__toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.ui-section__chevron {
+  transition: transform var(--q-dur) var(--q-ease);
+}
+.ui-section.is-open .ui-section__chevron {
+  transform: rotate(90deg);
+}
+.ui-section.is-collapsible:not(.is-open) > .ui-section__title {
+  padding-bottom: 0;
+}
