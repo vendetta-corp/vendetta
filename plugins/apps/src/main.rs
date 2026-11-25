@@ -69,6 +69,8 @@ struct Settings {
 #[serde(default)]
 struct Config {
     plugins: Plugins,
+    /// A person's worker under the admin's account (`[person]`).
+    person: Option<serde::de::IgnoredAny>,
 }
 
 #[derive(Default, Deserialize)]
@@ -584,7 +586,7 @@ impl Plugin {
                 let updated = self.store.add_local(&folder, caller.adder()?)?;
                 Ok(json!({"app": format!("{}/{}", store::LOCAL, folder.app.id),
                     "version": folder.app.version, "updated": updated,
-                    "folder": self.store.paths.market.join(store::LOCAL).join(&folder.app.id)}))
+                    "folder": self.store.paths.local.join(&folder.app.id)}))
             }
             "local_remove" => {
                 ensure!(caller.owner, "Only the owner removes one of their apps");
@@ -730,7 +732,8 @@ fn name_of(instance: &instances::Instance) -> Option<&str> {
 fn services() -> Value {
     let any = |name: &str| json!({"name": name, "callers": ["plugin", "owner", "any"], "deadline_ms": 30_000});
     json!([{"name": PLUGIN, "methods": [
-        any("list"), any("show"), any("use"), any("active"), any("close"), any("add"), any("source_list"),
+        any("list"), any("show"), any("use"), any("active"), any("close"), any("state"), any("add"),
+        any("source_list"),
         {"name": "source_add", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
         {"name": "source_remove", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
     ]}])
@@ -750,7 +753,7 @@ fn run() -> Result<()> {
         Topic::ServiceCalls,
         Topic::Resync,
     ])?;
-    let paths = Paths::from_env();
+    let paths = Paths::from_env(config.person.is_some());
     let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
     let instances = Instances::load(&store.paths.state.join("instances.json"))?;
     let mut plugin = Plugin {
@@ -854,6 +857,18 @@ mod tests {
         assert!(!agent.owner && agent.conversation_key.is_none());
         let owner = Caller::of_service(&json!({"kind": "owner"}), &args);
         assert!(owner.owner && owner.conversation_key.as_deref() == Some("k"));
+    }
+
+    #[test]
+    fn a_person_s_config_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[person]\nname = \"ana\"\n[plugins.apps]\n").unwrap();
+        let config: Config = load_config(Some(&path)).unwrap();
+        assert!(config.person.is_some() && config.plugins.apps.is_some());
+        std::fs::write(&path, "[plugins.apps]\n").unwrap();
+        let config: Config = load_config(Some(&path)).unwrap();
+        assert!(config.person.is_none());
     }
 
     #[test]
