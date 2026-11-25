@@ -275,6 +275,9 @@ final class PluginUITests: XCTestCase {
         XCTAssertNil(actions[0].ask)
         XCTAssertEqual(actions[1].ask?.title, "Remove ana?")
         XCTAssertNil(UiOn(["navigate": ["terminal": ["topic": ""]]]))
+        // A page_view is a route this app knows: the Apps page's In use rows draw.
+        XCTAssertEqual(UiOn(["navigate": ["page_view": ["page": "gym-log-3f9a1c", "topic": "t7"]]]),
+                       .navigate("page_view", ["page": "gym-log-3f9a1c", "topic": "t7"]))
     }
 
     func testAToggleRowReadsItsSwitchActionsAndAsks() {

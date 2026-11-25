@@ -39,6 +39,7 @@ public enum UiOn: Equatable, Hashable, Sendable {
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
         "chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home",
+        "page_view",
     ]
 
     /// A click this app can follow; nil for an unknown kind or route.

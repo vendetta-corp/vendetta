@@ -370,6 +370,12 @@ struct UiDocumentView: View {
                 out.append(.file(key))
             case "stack" where node["axis"] != "row" && node["style"] != "strip":
                 for child in scope.shown(node) { walk(child) }
+            case "section" where !scope.draws(key):
+                // Nothing left to draw once filtered: not even its title.
+                break
+            case "section" where node["collapsed"] == true && node["title"].string != nil:
+                // Closed until opened: one block, which keeps its own open state.
+                out.append(.node(key))
             case "section":
                 if let title = node["title"].string { out.append(.title(key, title)) }
                 for child in scope.shown(node) { walk(child) }
@@ -401,6 +407,7 @@ private struct DocNode: View {
             case "notice": DocNotice(node: node, scope: scope, gutter: gutter).padding(.top, 12)
             case "thread": UiThread(key: key, node: node).padding(.top, 8)
             case "list", "sections", "grid": UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" ? gutter : 0)
+            case "section": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter)
             case "row": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
             case "button": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
             default: UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
