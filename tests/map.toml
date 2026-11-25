@@ -762,7 +762,7 @@ needs = "Podman"
 
 [[test]]
 run = "python3 tests/machines.py"
-paths = ["plugins/apps/**", "src/agents/harnesses.rs", "src/people/machines/**", "src/projects/file.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
+paths = ["plugins/apps/**", "plugins/harness-claude/src/install.rs", "integrations/skills/**", "src/agents/harnesses.rs", "src/people/machines/**", "src/projects/file.rs", "src/projects/reconcile.rs", "src/scheduling/dispatch.rs", "integrations/machine/**", "plugins/claude-proxy/**", "src/claude_proxy.rs", "src/claude_proxy/shared_tools.rs", "plugins/git-proxy/**", "src/git_proxy.rs", "plugins/github/**", "crates/git-proxy/**", "src/people/remote.rs"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 
