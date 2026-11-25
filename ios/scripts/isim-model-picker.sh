@@ -13,8 +13,28 @@ scenario model-picker "${1:-}"
 says() { grep -q "text=.*$2" "$out/$1.txt"; }
 offers() { grep -qF "id=menu-$2" "$out/$1.txt"; }
 
-# The Usage sheet reads the launch options before it offers a switch; isim takes its time.
-run switch "wait 8; openurl vendetta://topic/t-running; wait 6; tapid chat-actions; wait 3; tapid menu-Usage & Context; wait 60; tapid usage-model; wait 4; dump views $out/switch.txt; shot $out/switch.png; tapid menu-Fable 5.2 (1M context); wait 30; dump views $out/picked.txt; shot $out/picked.png; quit"
+# The Usage sheet reads the launch options before it offers a switch, and the switch's answer
+# comes back as a toast: each step waits for the screen, as isim and its mock take their time
+# (the answer once took 24 s), and the toast is read while it shows.
+switch() {
+  until_says Master
+  to "openurl vendetta://topic/t-running"
+  # A tap on the menu while it still opens can be lost: asked again until the sheet shows.
+  for _ in 1 2 3; do
+    until_has chat-actions
+    to "tapid chat-actions"
+    until_has "menu-Usage & Context"
+    to "tapid menu-Usage & Context"
+    VENDETTA_TEST_ISIM_WAIT_MS=40000 until_has usage-model 2>/dev/null && break
+  done
+  until_has usage-model
+  to "tapid usage-model"
+  wait_for grep -qF "id=menu-Fable 5.2 (1M context)"
+  look switch; to "shot $out/switch.png; tapid menu-Fable 5.2 (1M context)"
+  until_says "Switches to Fable 5.2 (1M context)"
+  look picked; to "shot $out/picked.png"
+}
+drive switch switch
 cases_done
 
 for model in "Opus 5.5" "Fable 5.2" "Sonnet 5.5" "Haiku 5.5" "Fable 5.2 (1M context)"; do
