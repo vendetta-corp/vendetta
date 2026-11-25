@@ -146,7 +146,9 @@ Below 100 columns it drops to a compact layout that works over SSH from a phone,
 
 The Master is an agent you trust to list the others, read their replies, give them work,
 and answer their questions, through `vendetta agent`. It has no shell and never answers
-an approval. A manager does the same for one project, with its team beneath it. A
+an approval. It lives in Chats, the project Vendetta keeps for itself, where every agent
+you start without a project goes too, each in a folder of its own. A manager does the
+same for one project, with its team beneath it. A
 `vendetta.toml` in a project declares always-running agents, teams, and schedules, and
 nothing in it runs until you trust it.
 

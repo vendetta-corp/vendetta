@@ -3,7 +3,7 @@
 
 Usage: claude-master [--prompt-file PATH] [CLAUDE ARGS...]
 
-The working directory is the Master workspace (Vendetta's master.start.cwd).
+The working directory is the Master workspace (Vendetta's ~/.local/share/vendetta/master, in Chats).
 Unrecognized arguments, such as --dangerously-skip-permissions or --model,
 are passed to claude literally. --resume PATH_OR_ID selects an exact
 conversation; otherwise the newest allowed conversation in the workspace resumes.
