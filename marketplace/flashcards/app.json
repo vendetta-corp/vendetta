@@ -1,0 +1,11 @@
+{
+  "id": "flashcards",
+  "name": "Flashcards",
+  "version": "1.0.0",
+  "summary": "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.",
+  "icon": "list",
+  "tags": ["learning", "languages", "study"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
