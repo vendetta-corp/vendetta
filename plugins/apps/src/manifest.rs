@@ -633,10 +633,6 @@ mod tests {
     fn the_shipped_index_is_current() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../marketplace");
         let built = to_text(&index_of(&dir, Some("Vendetta")).unwrap()).unwrap();
-        // VENDETTA_WRITE_INDEX=1 writes it, as the command does, without a worker.
-        if std::env::var_os("VENDETTA_WRITE_INDEX").is_some() {
-            std::fs::write(dir.join("index.json"), &built).unwrap();
-        }
         let committed = std::fs::read_to_string(dir.join("index.json")).unwrap();
         assert!(
             built == committed,

@@ -20,11 +20,22 @@ enum MockApps {
     static let instanceChat = "t-coach"
     static let preview = "preview-vendetta-gym-log"
 
-    /// Pages in the pages folder by name: their blob and title.
-    static let pages: [String: (blob: String, title: String)] = [
-        instance: ("app-gym-log-3f9a1c", "Gym log"),
-        preview: ("app-preview-gym-log", "Gym log"),
-    ]
+    /// Pages in the pages folder by name: their blob and title. Every official app
+    /// has its preview, `preview-vendetta-ID`, as the plugin keeps them.
+    static let pages: [String: (blob: String, title: String)] = {
+        var pages: [String: (blob: String, title: String)] = [instance: ("app-gym-log-3f9a1c", "Gym log")]
+        for (id, app) in MockAppPages.apps {
+            pages[previewPage(id)] = ("app-preview-\(id)", app.name)
+        }
+        return pages
+    }()
+
+    static func previewPage(_ id: String) -> String { "preview-vendetta-\(id)" }
+
+    /// The official app a page of these is: the instance's gym log, or a preview's app.
+    static func app(ofPage name: String) -> String? {
+        name == instance ? "gym-log" : name.hasPrefix("preview-vendetta-") ? String(name.dropFirst("preview-vendetta-".count)) : nil
+    }
 
     /// Pages followed on the live connection, by name.
     nonisolated(unsafe) static var watched: Set<String> = []
@@ -38,7 +49,9 @@ enum MockApps {
         watches = []
         fetches = [:]
         MockSocket.pageState[instance] = startingState(logged: true)
-        MockSocket.pageState[preview] = startingState(logged: false)
+        for (id, app) in MockAppPages.apps {
+            MockSocket.pageState[previewPage(id)] = (try? JSON.parse(app.preview)) ?? .null
+        }
     }
 
     /// The gym log's shipped session; `logged` ticks the squat's first two sets.
@@ -78,10 +91,9 @@ enum MockApps {
 
     /// A `fetch` of one of these pages: its HTML.
     static func fetch(_ blob: String) -> JSON? {
-        guard name(ofBlob: blob) != nil else { return nil }
+        guard let name = name(ofBlob: blob), let app = app(ofPage: name), let html = MockAppPages.apps[app]?.html else { return nil }
         fetches[blob, default: 0] += 1
-        NSLog("mock apps: fetch %@ (%d)", blob, fetches[blob] ?? 0)
-        return ["type": "blob", "blob": .string(blob), "mime": "text/html", "data": .string(Data(MockAppPages.gymLog.utf8).base64EncodedString())]
+        return ["type": "blob", "blob": .string(blob), "mime": "text/html", "data": .string(Data(html.utf8).base64EncodedString())]
     }
 
     /// `page` `open`, `watch`, and `unwatch` as messaging answers them; nil for the other actions.
@@ -166,9 +178,15 @@ enum MockApps {
         ]
         nodes["grid:vendetta"] = ["kind": "grid", "min_width": 36, "children": .array(apps.map { .string("a:vendetta/\($0.id)") })]
         for app in apps {
+            // Each tile shows its app, as the plugin draws it (`media`).
+            nodes["p:vendetta/\(app.id)"] = [
+                "kind": "page_preview", "page": .string(previewPage(app.id)), "aspect": .number(4.0 / 3.0),
+                "label": .string("\(app.name) preview"),
+            ]
             nodes["a:vendetta/\(app.id)"] = [
                 "kind": "row", "title": .string(app.name), "icon": ["symbol": .string(app.icon)], "text": .string(app.summary),
                 "spans": [["text": "1.1.0", "faint": true]], "on": ["page": .string("app-vendetta_\(app.id)")],
+                "media": .string("p:vendetta/\(app.id)"),
             ]
         }
         return MockSocket.MockPage(title: "Apps", root: "top", nodes: nodes)
