@@ -110,7 +110,7 @@ impl Router {
                 topic.process_key.clone(),
             )));
         }
-        if destination.thread.is_none() && !self.master_project.is_empty() {
+        if destination.thread.is_none() && self.has_master {
             let agents = self.discover()?;
             return Ok(self
                 .master(&agents)

@@ -462,7 +462,7 @@ fn voice_prompts_target_topics_or_unique_master_without_command_parsing() {
         let (_directory, harness, mut router) = voice_fixture("idle", "/stop");
         queue_voice(&router, &harness, 1);
         if root {
-            router.master_project = "project".into();
+            configure_master(&harness, &mut router);
             harness.lock().rich_updates[0].destination = destination(None);
         }
         router.tick().unwrap();

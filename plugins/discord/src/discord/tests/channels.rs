@@ -1035,3 +1035,124 @@ fn unsafe_overwrites() -> Vec<Value> {
     cases.push(missing_bits);
     cases
 }
+
+#[test]
+fn chats_category_moves_to_the_top_and_a_renamed_project_category_takes_its_name_once() {
+    for (name, position, rename, first, expected) in [
+        ("Project / 日本語", 0, false, false, None),
+        ("Project / 日本語", 3, false, false, None),
+        (
+            "Project / 日本語",
+            3,
+            false,
+            true,
+            Some(json!({"position": 0})),
+        ),
+        ("Chats", 0, true, true, None),
+        (
+            "vendetta-master",
+            2,
+            true,
+            true,
+            Some(json!({"name": "Chats", "position": 0})),
+        ),
+        (
+            "vendetta-master",
+            0,
+            true,
+            false,
+            Some(json!({"name": "Chats"})),
+        ),
+    ] {
+        let server = Server::new(move |request| {
+            let mut metadata = project_category();
+            metadata["name"] = json!(name);
+            metadata["position"] = json!(position);
+            if request.path == "/channels/250" && request.method == "GET" {
+                Reply::json(metadata)
+            } else if request.path == "/channels/250" && request.method == "PATCH" {
+                for (key, value) in request.json().as_object().unwrap() {
+                    metadata[key] = value.clone();
+                }
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        let project = if rename {
+            "Chats"
+        } else {
+            "Project / 日本語"
+        };
+        client.arrange_group("250", project, rename, first).unwrap();
+        let mutations: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.method != "GET")
+            .collect();
+        match &expected {
+            None => assert!(mutations.is_empty(), "{name} {position}"),
+            Some(body) => {
+                assert_eq!(mutations.len(), 1);
+                assert_eq!(mutations[0].path, "/channels/250");
+                assert_eq!(&mutations[0].json(), body);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_category_rename_whose_receipt_leaves_its_scope_is_refused_without_replay() {
+    let server = Server::new(|request| {
+        let mut metadata = project_category();
+        metadata["name"] = json!("vendetta-master");
+        if request.method == "PATCH" {
+            metadata["guild_id"] = json!("101");
+        }
+        if request.path == "/channels/250" {
+            Reply::json(metadata)
+        } else {
+            ordinary_reply(request)
+        }
+    });
+    let mut client = server.connect();
+    assert!(client.arrange_group("250", "Chats", true, true).is_err());
+    let mutations = server
+        .requests()
+        .into_iter()
+        .filter(|request| request.method != "GET")
+        .count();
+    assert_eq!(mutations, 1);
+}
+
+#[test]
+fn the_masters_channel_moves_first_in_its_category_only_when_elsewhere() {
+    for (position, moved) in [(0, false), (4, true)] {
+        let server = Server::new(move |request| {
+            if request.path == "/channels/300" {
+                let mut metadata = conversation_metadata();
+                metadata["position"] = json!(if request.method == "PATCH" {
+                    0
+                } else {
+                    position
+                });
+                Reply::json(metadata)
+            } else {
+                ordinary_reply(request)
+            }
+        });
+        let mut client = server.connect();
+        client.place_first(&destination()).unwrap();
+        let mutations: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.method != "GET")
+            .collect();
+        assert_eq!(mutations.len(), usize::from(moved));
+        if moved {
+            assert_eq!(mutations[0].path, "/channels/300");
+            assert_eq!(mutations[0].json(), json!({"position": 0}));
+        }
+    }
+}

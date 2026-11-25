@@ -22,7 +22,7 @@ pub trait RouterTesting: Sized {
         path: PathBuf,
         control: Backend,
         transport: Box<dyn Transport>,
-        master_project: String,
+        has_master: bool,
         stop: Arc<AtomicBool>,
         transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) -> Result<Self>;
@@ -53,11 +53,11 @@ impl RouterTesting for Router {
         path: PathBuf,
         control: Backend,
         transport: Box<dyn Transport>,
-        master_project: String,
+        has_master: bool,
         stop: Arc<AtomicBool>,
         transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) -> Result<Self> {
-        Router::open(path, control, transport, master_project, stop, transcriber)
+        Router::open(path, control, transport, has_master, stop, transcriber)
     }
     fn tick(&mut self) -> Result<()> {
         Router::tick(self)

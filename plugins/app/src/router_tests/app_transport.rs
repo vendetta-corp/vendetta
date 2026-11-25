@@ -730,7 +730,7 @@ fn app_root_commands_reply_in_the_root_chat() {
     let mut router = open_with(
         directory.path().join("state.json"),
         harness.clone(),
-        "vendetta-master",
+        true,
         stop,
         transport,
     );
@@ -3213,7 +3213,7 @@ fn an_exited_chat_shows_its_history_after_a_restart() {
     let mut router = open_with(
         directory.path().join("state.json"),
         harness.clone(),
-        "",
+        false,
         stop,
         transport,
     );

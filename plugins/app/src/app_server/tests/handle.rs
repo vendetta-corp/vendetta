@@ -47,8 +47,7 @@ fn a_voice_note_is_as_long_as_the_server_measures_it() {
         .unwrap();
     let (mut socket, _, snapshot) = pair(&fixture);
     assert_eq!(snapshot["features"]["voice_max_seconds"], 900);
-    // The Master's project, which the apps list as no project.
-    assert_eq!(snapshot["features"]["master_project"], "master");
+    assert!(snapshot["features"].get("master_project").is_none());
     // Three seconds of 8 kHz WAV, declared as far longer.
     let samples = 8_000 * 3;
     let mut wav = Vec::new();

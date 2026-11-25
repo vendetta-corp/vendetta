@@ -38,7 +38,7 @@ pub(super) fn owned_backend() -> Backend {
     ))
 }
 
-fn owned_router(master_project: &str) -> (PathBuf, Router) {
+fn owned_router(has_master: bool) -> (PathBuf, Router) {
     let get = |name| std::env::var(name).expect(name);
     let socket = PathBuf::from(get("VENDETTA_LIFECYCLE_SOCKET"));
     let owned = socket.parent().unwrap().canonicalize().unwrap();
@@ -96,7 +96,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
         state_path,
         backend,
         Box::new(transport),
-        master_project.to_owned(),
+        has_master,
         stop,
         transcription.map(|worker| Box::new(worker) as _),
     )
@@ -115,7 +115,7 @@ fn owned_router(master_project: &str) -> (PathBuf, Router) {
 #[test]
 #[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
 fn telegram_owned_lifecycle_smoke() {
-    let (owned, mut router) = owned_router("");
+    let (owned, mut router) = owned_router(false);
     let ids: Vec<String> =
         serde_json::from_str(&std::env::var("VENDETTA_LIFECYCLE_IDS").unwrap()).unwrap();
     assert_eq!(ids.len(), 2);
@@ -246,7 +246,7 @@ fn tick_status(router: &mut Router, owned: &Path, rejected_offsets: &mut Vec<i64
 #[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
 fn telegram_owned_master_reset_smoke() {
     let worker = std::env::var("VENDETTA_WORKER_RESET_SMOKE").as_deref() == Ok("1");
-    let (owned, mut router) = owned_router(if worker { "" } else { "owned-master" });
+    let (owned, mut router) = owned_router(!worker);
     let finish = if worker {
         "worker-reset-finish"
     } else {
@@ -254,7 +254,9 @@ fn telegram_owned_master_reset_smoke() {
     };
     let before = router.discover().unwrap();
     assert_eq!(before.len(), 1);
-    assert_eq!(before[0].project, "owned-master");
+    // The worker marks it the Master; the worker smoke's router has none.
+    assert!(before[0].master);
+    assert_eq!(before[0].project, vendetta_protocol::CHATS);
     assert_eq!(before[0].provider, "omp");
     let deadline = Instant::now() + Duration::from_secs(150);
     let mut rejected_offsets = Vec::new();
@@ -286,7 +288,7 @@ fn telegram_owned_master_reset_smoke() {
 #[test]
 #[ignore = "requires parent-owned real OMP and loopback Telegram fixtures"]
 fn telegram_owned_session_wizard_smoke() {
-    let (owned, mut router) = owned_router("owned-master");
+    let (owned, mut router) = owned_router(true);
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut rejected_offsets = Vec::new();
     while !owned.join("wizard-finish").exists() {
@@ -313,7 +315,7 @@ fn telegram_owned_session_wizard_smoke() {
 #[test]
 #[ignore = "requires tests/tmux_idle_timeout.py owned OMP and loopback Telegram"]
 fn telegram_owned_idle_timeout_smoke() {
-    let (owned, mut router) = owned_router("owned-master");
+    let (owned, mut router) = owned_router(true);
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut rejected_offsets = Vec::new();
     let timeout_secs = std::env::var("VENDETTA_IDLE_SMOKE_TIMEOUT_SECS")

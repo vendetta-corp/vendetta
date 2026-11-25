@@ -206,7 +206,7 @@ fn omp_tool_images_reach_telegram_topic_without_text_or_replay() {
         directory.path().join("telegram.json"),
         backend,
         Box::new(transport),
-        String::new(),
+        false,
         stop,
         None,
     )
