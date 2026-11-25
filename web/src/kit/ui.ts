@@ -392,7 +392,7 @@ export interface UiAsk {
   note?: string;
   cancel: string;
   choices: UiChoice[];
-  /** One-line text fields above the choices; a choice sends what was typed as `context.fields`. */
+  /** Fields above the choices; a choice sends what was typed, or a switch's "true" or "false", as `context.fields`. */
   fields?: UiField[];
 }
 
@@ -400,6 +400,9 @@ export interface UiField {
   id: string;
   label: string;
   placeholder?: string;
+  /** `toggle`: a switch, off unless `value`, sent as "true" or "false"; else one line of text. */
+  kind?: "toggle";
+  value?: boolean;
 }
 
 /** The most an `ask` has, and the longest text a field sends. */
@@ -421,6 +424,7 @@ export function askOf(value: unknown): UiAsk | undefined {
   const fields = (Array.isArray(ask.fields) ? ask.fields : []).flatMap((f): UiField[] => {
     const field = obj(f);
     if (typeof field.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(field.id) || typeof field.label !== "string" || !field.label) return [];
+    if (field.kind === "toggle") return [{ id: field.id, label: field.label, kind: "toggle", value: field.value === true }];
     return [{ id: field.id, label: field.label, ...(typeof field.placeholder === "string" && field.placeholder ? { placeholder: field.placeholder } : {}) }];
   }).slice(0, ASK_FIELDS);
   return {
