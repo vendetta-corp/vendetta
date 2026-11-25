@@ -161,7 +161,11 @@ impl App {
                 file.path
             );
             if let Some(url) = &file.url {
-                ensure!(url.starts_with("https://"), "{}'s url is https", file.path);
+                ensure!(
+                    crate::fetch::host(url).is_some(),
+                    "{}'s url is https",
+                    file.path
+                );
             }
             ensure!(
                 file.size <= MAX_FETCHED,

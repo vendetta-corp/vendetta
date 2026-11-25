@@ -84,7 +84,8 @@ A source's index, at any `https` URL (or the shipped file):
   state an instance starts with. `icon`: a plugin-UI symbol.
 - A file's bytes come from `url` when given, else `ID/PATH` beside the index. Every
   file is checked against `sha256`. At most 32 files, 1 MiB assembled, 4 MiB fetched,
-  256 apps a source, `https` only, no redirects off the index's host.
+  256 apps a source, `https` only (`http` to loopback alone, for tests, as the Claude
+  proxy's upstream), no redirects off the index's host.
 - In the repository: `marketplace/ID/{app.json, index.html, AGENT.md, …}`, `app.json`
   the app's entry without `files`; `vendetta apps index DIR` writes `index.json` with
   the hashes. A check keeps the committed `marketplace/index.json` current.
