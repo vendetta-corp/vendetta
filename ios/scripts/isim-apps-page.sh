@@ -163,7 +163,9 @@ check says ask-typed '"bo"'
 check says ask-typed "https://bo.example/apps/index.json"
 check has added-row ui-row-s:bo
 # The switch went with the fields: the new source reviews each app.
-bo_reviews() { grep -A12 'id=ui-row-s:bo\b' "$out/added-row.txt" | grep -q 'Reviews each app'; }
+# Counted, not grep -q: under pipefail an early exit fails the pipe it ends.
+# A row's spans keep their words together with no-break spaces: matched by one word.
+bo_reviews() { [ "$(grep -A30 'id=ui-row-s:bo\b' "$out/added-row.txt" | grep -c 'Reviews')" -gt 0 ]; }
 check bo_reviews
 
 # A row action asks first; its choice runs it.

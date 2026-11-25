@@ -630,7 +630,8 @@ final class MockAppsPlugin: @unchecked Sendable {
             }
             guard url.hasPrefix("https://") else { return .failure(.init(message: "A source's index is an https URL")) }
             guard !sources.contains(where: { $0.name == name }) else { return .failure(.init(message: "There is already a source named \(name)")) }
-            sources.append(Source(name: name, trust: .added, url: url, fetchedAgo: 0, review: context["fields"]["review"].string == "true", apps: []))
+            // Fetched now: its age counts from this moment, not from when the mock started.
+            sources.append(Source(name: name, trust: .added, url: url, fetchedAgo: started.timeIntervalSinceNow, review: context["fields"]["review"].string == "true", apps: []))
             return .success(["notice": .string("Added \(name)")])
         case "source_refresh":
             return .success(["notice": "Refreshing"])
