@@ -19,19 +19,31 @@ pub const LOCAL: &str = "local";
 pub struct Paths {
     /// `<state>/plugins/apps`.
     pub state: PathBuf,
-    /// `<data>/vendetta/marketplace`: `vendetta/` shipped, `local/` the owner's.
+    /// `<data>/vendetta/marketplace`: `vendetta/` the shipped apps.
     pub market: PathBuf,
+    /// The owner's own apps: `<data>/vendetta/marketplace/local`, or, for a
+    /// person's worker, `<state>/plugins/apps/local`, never the admin's.
+    pub local: PathBuf,
     /// The pages folder.
     pub pages: PathBuf,
 }
 
 impl Paths {
-    pub fn from_env() -> Self {
+    /// `person`: this worker is a person's under the admin's account, whose
+    /// data folder is the admin's.
+    pub fn from_env(person: bool) -> Self {
         let state = vendetta_protocol::state_directory();
+        let apps = state.join("plugins/apps");
+        let market = data_directory().join("marketplace");
         Self {
-            market: data_directory().join("marketplace"),
+            local: if person {
+                apps.join(LOCAL)
+            } else {
+                market.join(LOCAL)
+            },
+            market,
             pages: state.join("pages"),
-            state: state.join("plugins/apps"),
+            state: apps,
         }
     }
 }
@@ -292,7 +304,7 @@ impl Store {
     /// it replaced one.
     pub fn add_local(&mut self, folder: &Folder, by: Adder) -> Result<bool> {
         let id = folder.app.id.clone();
-        let target = self.paths.market.join(LOCAL).join(&id);
+        let target = self.paths.local.join(&id);
         let old = Folder::read(&target).ok();
         if let Some(old) = &old {
             ensure!(
@@ -317,7 +329,7 @@ impl Store {
     /// Removes one of the owner's own apps; pages in use keep their files.
     pub fn remove_local(&mut self, id: &str) -> Result<()> {
         ensure!(manifest::valid_id(id), "No app local/{id}");
-        let target = self.paths.market.join(LOCAL).join(id);
+        let target = self.paths.local.join(id);
         ensure!(target.join("app.json").is_file(), "No app local/{id}");
         std::fs::remove_dir_all(&target)?;
         self.locals.remove(id);
@@ -360,7 +372,7 @@ impl Store {
                 error,
             },
         );
-        let local = self.paths.market.join(LOCAL);
+        let local = self.paths.local.clone();
         // A folder that does not read is named, and hides no other app.
         let (index, error) = match manifest::read_folders_each(&local) {
             Ok((folders, problems)) => (
@@ -562,7 +574,7 @@ impl Store {
         let mut bytes = HashMap::new();
         match self.catalogs[source].trust {
             Trust::Local => {
-                let folder = Folder::read(&self.paths.market.join(LOCAL).join(id))?;
+                let folder = Folder::read(&self.paths.local.join(id))?;
                 for (file, data) in folder.app.files.iter().zip(folder.bytes) {
                     bytes.insert(file.path.clone(), data);
                 }
@@ -707,6 +719,7 @@ pub mod tests {
         let paths = Paths {
             state: root.join("state"),
             market: root.join("market"),
+            local: root.join("market/local"),
             pages: root.join("pages"),
         };
         std::fs::create_dir_all(&paths.pages).unwrap();
@@ -815,6 +828,19 @@ pub mod tests {
             change(&mut changed);
             assert_ne!(digest(&changed), digest(&app), "{changed:?}");
         }
+    }
+
+    #[test]
+    fn a_person_s_own_apps_are_in_their_state_never_the_admin_s() {
+        let admin = Paths::from_env(false);
+        let person = Paths::from_env(true);
+        assert_eq!(
+            person.market, admin.market,
+            "the shipped apps are the admin's, shared"
+        );
+        assert_eq!(admin.local, admin.market.join(LOCAL));
+        assert_eq!(person.local, person.state.join(LOCAL));
+        assert!(!person.local.starts_with(&admin.market));
     }
 
     #[test]
