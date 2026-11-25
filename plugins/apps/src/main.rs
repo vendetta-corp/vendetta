@@ -460,6 +460,7 @@ impl Plugin {
             "show" => {
                 self.store.read_all();
                 let full = args["app"].as_str().context("Name the app")?;
+                may_show(&self.store, full, caller)?;
                 let (catalog, listed) = self.store.listed(full)?;
                 let trust = catalog.trust;
                 let mut shown = self.listing(full, listed);
@@ -575,6 +576,15 @@ impl Plugin {
             other => bail!("Unknown command {other}"),
         }
     }
+}
+
+/// Whether `caller` may read an app's manifest and notes: the owner any
+/// listed app, others only one that may run, as `list` lists them.
+fn may_show(store: &Store, full: &str, caller: &Caller) -> Result<()> {
+    if !caller.owner {
+        store.runnable(full)?;
+    }
+    Ok(())
 }
 
 /// The `--name` part of an instance's page, if it has one.
@@ -712,6 +722,28 @@ mod tests {
         assert!(!agent.owner && agent.conversation_key.is_none());
         let owner = Caller::of_service(&json!({"kind": "owner"}), &args);
         assert!(owner.owner && owner.conversation_key.as_deref() == Some("k"));
+    }
+
+    #[test]
+    fn agents_see_no_uninstalled_app_s_notes() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = store::tests::Fake::default();
+        let mut store = store::tests::sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json")
+            .unwrap();
+        let agent = Caller {
+            conversation_key: Some("k".into()),
+            ..Caller::default()
+        };
+        let owner = Caller {
+            owner: true,
+            ..Caller::default()
+        };
+        let refused = may_show(&store, "ana/timer", &agent).unwrap_err();
+        assert!(format!("{refused:#}").contains("Install"), "{refused:#}");
+        assert!(may_show(&store, "ana/timer", &owner).is_ok());
+        assert!(may_show(&store, "vendetta/gym", &agent).is_ok());
     }
 
     #[test]
