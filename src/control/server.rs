@@ -1513,7 +1513,7 @@ fn service_caller(
     }
     if allowed.contains(&CallerKind::Master) {
         let project = control.master_project().unwrap_or_default();
-        match control.caller_is_master(&project) {
+        match control.caller_is_master(project) {
             Ok(true) => return Ok(caller(CallerKind::Master, None)),
             Ok(false) => {
                 why = ": only the configured Master or a process it runs; same-user processes are not a security boundary".into();
