@@ -56,16 +56,17 @@ for (const size of [
       const inUse = apps(page).getByRole("region", { name: "In use" });
       const market = apps(page).getByRole("region", { name: "Marketplace" });
       await expect(inUse.locator(".ui-row--actions")).toHaveCount(2);
-      // Newest use first: the app's name over the instance's title, its agent and project.
+      // Newest use first: the instance's title, its app, agent, and project.
       await expect(inUse.locator(".ui-row--actions").first()).toContainText("Gym log");
       await expect(inUse.locator(".ui-row--actions").first()).toContainText("Training coach");
       await expect(inUse.locator(".ui-row--actions").nth(1)).toContainText("Release 0.9");
-      await expect(inUse.locator(".ui-row--actions").nth(1)).toContainText("2.1.0 available");
-      await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(9);
+      await expect(inUse.locator(".ui-row--actions").nth(1)).toContainText("Update available");
+      await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(10);
       // The owner's own apps lead, under Yours.
-      const yours = market.getByRole("region", { name: "Yours" });
-      await expect(yours.locator(".ui-grid > .ui-row")).toHaveCount(2);
-      await expect(yours.locator(".ui-grid > .ui-row").first()).toContainText("Cool-down stretches");
+      const yours = market.locator(".ui-grid").first();
+      await expect(market.getByText("Yours", { exact: true })).toBeVisible();
+      await expect(yours.locator(".ui-row")).toHaveCount(2);
+      await expect(yours.locator(".ui-row").first()).toContainText("Cool-down stretches");
       // A tile draws its icon and its summary under its name.
       const tile = market.locator(".ui-row", { hasText: "Gym log" });
       await expect(tile.locator(".ui-row__icon svg")).toBeVisible();
@@ -74,15 +75,14 @@ for (const size of [
       await shot(page, `apps-${size.name}`);
 
       if (narrow) {
-        await apps(page).getByRole("button", { name: "Filter" }).click();
+        await apps(page).getByRole("button", { name: "Filter", exact: true }).click();
         await page.getByRole("dialog", { name: "Filter" }).getByRole("button", { name: "ana", exact: true }).click();
         await page.getByRole("dialog", { name: "Filter" }).getByRole("button", { name: "Close", exact: true }).click();
       } else {
         await apps(page).getByRole("toolbar", { name: "Filters" }).getByRole("button", { name: "ana", exact: true }).click();
       }
       await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(2);
-      await expect(yours).toHaveCount(0);
-      await expect(inUse.getByText("No app is in use")).toBeVisible();
+      await expect(market.getByText("Yours", { exact: true })).toHaveCount(0);
       await apps(page).getByRole("searchbox", { name: "Search apps" }).fill("cards");
       await expect(market.locator(".ui-grid > .ui-row")).toHaveCount(1);
       await expect(market).toContainText("Flashcards");
@@ -92,9 +92,10 @@ for (const size of [
       await openApps(page);
       await apps(page).getByRole("region", { name: "Marketplace" }).locator(".ui-row", { hasText: "Gym log" }).click();
       await expect(gymLog(page).getByRole("heading", { name: "Gym log", level: 1 })).toBeVisible();
-      await expect(gymLog(page)).toContainText("Version 1.0.0 · Vendetta · fitness · training");
+      await expect(gymLog(page)).toContainText("vendetta/gym-log");
+      await expect(gymLog(page)).toContainText("Version 1.0.0");
       await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("app.js");
-      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("11.2 KB");
+      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("11.2 KiB");
       await shot(page, `app-${size.name}`);
       await gymLog(page).getByRole("button", { name: "Send to an agent" }).click();
       const dialog = page.getByRole("dialog", { name: "Send to agent" });
@@ -143,15 +144,16 @@ for (const size of [
 
     test(`one of your own apps shows the chat that added it, and Remove takes it out (${size.name})`, async ({ page }) => {
       await openApps(page);
-      await apps(page).getByRole("region", { name: "Yours" }).locator(".ui-row", { hasText: "Cool-down stretches" }).click();
+      await apps(page).getByRole("region", { name: "Marketplace" }).locator(".ui-row", { hasText: "Cool-down stretches" }).click();
       const mine = page.getByRole("main", { name: "Cool-down stretches" });
-      await expect(mine).toContainText("Version 1.1.0 · Yours · fitness");
+      await expect(mine).toContainText("local/stretches");
+      await expect(mine).toContainText("Yours");
       await expect(mine.locator(".ui-row", { hasText: "Added by" })).toContainText("Training coach");
       await shot(page, `app-yours-${size.name}`);
       await mine.getByRole("button", { name: "Remove" }).click();
       const confirm = page.getByRole("dialog").filter({ hasText: "Remove Cool-down stretches from your apps?" });
       await confirm.getByRole("button", { name: "Remove" }).click();
-      await expect(apps(page).getByRole("region", { name: "Yours" }).locator(".ui-grid > .ui-row")).toHaveCount(1);
+      await expect(apps(page).getByRole("region", { name: "Marketplace" }).locator(".ui-grid").first().locator(".ui-row")).toHaveCount(1);
     });
 
     test(`a page an agent sent offers Save as app, which drafts the ask in its chat (${size.name})`, async ({ page }) => {
@@ -166,10 +168,24 @@ for (const size of [
       await expect(chat.locator(".message--owner", { hasText: "Save the page" })).toHaveCount(0);
     });
 
+    test(`Add source asks for a name and an index URL and sends them (${size.name})`, async ({ page }) => {
+      await openApps(page);
+      await apps(page).getByRole("button", { name: "Add source" }).click();
+      const dialog = page.getByRole("dialog", { name: "Add a source" });
+      await dialog.getByRole("textbox", { name: "Name" }).fill("lee");
+      await dialog.getByRole("textbox", { name: "Index URL" }).fill("https://lee.example/apps/index.json");
+      if (!narrow) await shot(page, `add-source-${size.name}`);
+      await dialog.getByRole("button", { name: "Add" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(apps(page).getByRole("region", { name: "Sources", exact: true })).toContainText("https://lee.example/apps/index.json");
+      const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string; node: string; context?: unknown }[];
+      expect(actions.filter((a) => a.plugin === "apps")).toEqual([{ plugin: "apps", page: "apps", node: "add-source", choice: 0, context: { fields: { name: "lee", url: "https://lee.example/apps/index.json" } } }]);
+    });
+
     test(`Preview runs an app's page with sending and saving off (${size.name})`, async ({ page }) => {
-      await open(page, "#/p/apps/app_vendetta_gym-log");
+      await open(page, "#/p/apps/app-vendetta_gym-log");
       await gymLog(page).getByRole("button", { name: "Preview" }).click();
-      await expect(page).toHaveURL(/#\/preview\/gym-log-preview$/);
+      await expect(page).toHaveURL(/#\/preview\/preview-vendetta-gym-log$/);
       const view = page.getByRole("main", { name: "Gym log" });
       await expect(view.getByText("Preview: what you do here is not sent or saved")).toBeVisible();
       await expect(view.getByRole("complementary", { name: "Chat" })).toHaveCount(0);

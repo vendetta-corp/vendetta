@@ -163,7 +163,7 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
     if !yours.is_empty() {
         nodes.insert(
             "yours-title".into(),
-            json!({"kind": "text", "text": "Yours", "style": "kicker"}),
+            json!({"kind": "text", "text": "Yours", "style": "kicker", "facets": {"source": ["local"]}}),
         );
         nodes.insert(
             "yours".into(),
@@ -173,7 +173,10 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         if !cells.is_empty() {
             nodes.insert(
                 "grid-title".into(),
-                json!({"kind": "text", "text": "From your sources", "style": "kicker"}),
+                // Each heading goes with its grid when the source filter leaves it nothing.
+                json!({"kind": "text", "text": "From your sources", "style": "kicker",
+                    "facets": {"source": store.sources().iter().filter(|c| c.trust != Trust::Local)
+                        .map(|c| c.name.clone()).collect::<Vec<_>>()}}),
             );
             market.push("grid-title".into());
         }
