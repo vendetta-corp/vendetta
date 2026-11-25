@@ -37,7 +37,9 @@ Pages (`WKWebView`) draw in isim only with its web engine, `isim-webkit`, which 
 do not ship: build it from isim's `isim/runtime/isim-webkit.c` at the installed release's tag
 against the host's WebKitGTK 6.0 and `gtk4-broadwayd` (`cc -O2 -std=gnu11 $(pkg-config --cflags
 webkitgtk-6.0 gtk4) isim-webkit.c -o isim-webkit $(pkg-config --libs webkitgtk-6.0 gtk4)`) and
-name it in `ISIM_WEBKIT_HELPER`; without it a page is a placeholder. `isim-apps.sh` and
+put it at `~/.local/lib/isim/helpers/isim-webkit-VERSION` (the isim release's), which
+`isim-tests.py` and the scenarios use, or name another in `ISIM_WEBKIT_HELPER`. Without it a page
+is a placeholder, and a test that needs the engine skips with its reason (`VENDETTA_ISIM_NO_WEB_ENGINE`). `isim-apps.sh` and
 `isim-previews.sh` then wait on the engine's log (`ISIM_WEBKIT_DEBUG`) for a page to finish, and
 count isim's synthetic taps in a page as gestures (`MUX_SYNTHETIC_TAPS`, DEBUG only). isim's
 engine draws pages light whatever the app's mode, lays a web view out at its scaled size, and is
