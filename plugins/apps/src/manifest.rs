@@ -45,6 +45,10 @@ pub struct App {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// The state's top-level keys the page writes; the agent's `state --set`
+    /// keeps them as the page last saved them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<File>,
 }
@@ -130,6 +134,17 @@ impl App {
                 ensure!(valid_path(path), "{what} {path:?} is not a file's path");
             }
         }
+        ensure!(self.page_keys.len() <= 16, "At most 16 page_keys");
+        for key in &self.page_keys {
+            ensure!(
+                (1..=64).contains(&key.len()) && !key.chars().any(char::is_control),
+                "A page key is 1 to 64 characters: {key:?}"
+            );
+        }
+        ensure!(
+            self.page_keys.is_empty() || self.state.is_some(),
+            "page_keys name keys of the state: name the state file too"
+        );
         if !files {
             return Ok(());
         }

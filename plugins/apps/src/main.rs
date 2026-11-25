@@ -162,6 +162,28 @@ struct Plugin {
     /// App pages built on request, the least recently wanted first.
     held: VecDeque<String>,
     badge: Option<usize>,
+    /// `state --set` values arriving in pieces, by caller, page, and upload.
+    uploads: BTreeMap<(String, String, String), Upload>,
+}
+
+/// A value `plugin_call` carries in pieces: its args hold at most 64 KiB.
+struct Upload {
+    pieces: Vec<Option<Vec<u8>>>,
+    started: Instant,
+}
+
+/// The most pieces of one state: 256 KiB in pieces of at most 45 KiB.
+const MAX_PIECES: usize = 8;
+/// An upload not finished in this long is dropped.
+const UPLOAD_TIME: Duration = Duration::from_secs(60);
+
+/// A page as a command names it: its name, or its file.
+fn page_named(page: &str) -> String {
+    let name = Path::new(page)
+        .file_name()
+        .map_or(page.to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = name.strip_suffix(".html").unwrap_or(&name);
+    name.strip_suffix(".state.json").unwrap_or(name).to_owned()
 }
 
 impl Plugin {
@@ -405,19 +427,44 @@ impl Plugin {
     }
 
     fn use_app(&mut self, full: &str, name: Option<&str>, chat: &str) -> Result<Value> {
+        self.use_app_as(full, name, chat, false)
+    }
+
+    /// `machine`: the caller is a machine's agent, which cannot open the
+    /// host's files and uses `vendetta apps state` alone.
+    fn use_app_as(
+        &mut self,
+        full: &str,
+        name: Option<&str>,
+        chat: &str,
+        machine: bool,
+    ) -> Result<Value> {
         let used = self.instances.start(&self.store, full, name, chat)?;
         self.save_instances()?;
         let pages = &self.store.paths.pages;
         let page = &used.instance.page;
-        Ok(json!({
+        let page_keys = self
+            .store
+            .runnable(full)
+            .map(|app| app.page_keys)
+            .unwrap_or_default();
+        let mut answer = json!({
             "app": full, "page": page, "title": used.instance.title, "version": used.instance.version,
-            "file": instances::page_file(pages, page),
-            "state_file": instances::state_file(pages, page),
             "link": self.link(page),
             "started": used.started, "updated": used.updated,
             "update_waits": self.store.update_waits(full),
             "notes": used.notes,
-        }))
+            "machine": machine,
+            "state_read": format!("vendetta apps state {page}"),
+            "state_write": format!("vendetta apps state {page} --set FILE"),
+            "page_keys": page_keys,
+        });
+        // The host's files mean nothing inside a machine.
+        if !machine {
+            answer["file"] = json!(instances::page_file(pages, page));
+            answer["state_file"] = json!(instances::state_file(pages, page));
+        }
+        Ok(answer)
     }
 
     fn listing(&self, full: &str, app: &manifest::App) -> Value {
@@ -489,7 +536,8 @@ impl Plugin {
                     .clone()
                     .context("Run it from the agent's own shell: an app is used by one chat")?;
                 let name = args["name"].as_str();
-                self.use_app(&full, name, &chat)
+                let machine = caller.machine.is_some();
+                self.use_app_as(&full, name, &chat, machine)
             }
             "active" => {
                 let list: Vec<Value> = self
@@ -507,12 +555,9 @@ impl Plugin {
                     .collect();
                 Ok(json!({"instances": list}))
             }
+            "state" => self.state(args, caller),
             "close" => {
-                let page = args["page"].as_str().context("Name the page")?;
-                let page = page.strip_suffix(".html").unwrap_or(page);
-                let page = Path::new(page)
-                    .file_name()
-                    .map_or(page.to_owned(), |n| n.to_string_lossy().into_owned());
+                let page = page_named(args["page"].as_str().context("Name the page")?);
                 let instance = self
                     .instances
                     .find(&page)
@@ -578,6 +623,92 @@ impl Plugin {
     }
 }
 
+impl Plugin {
+    /// `vendetta apps state PAGE [--set FILE]`: an instance's state, for its
+    /// chat or the owner. A set comes in pieces (`set {upload, index, count,
+    /// data}`, base64) and applies once whole, keeping the page's own keys.
+    fn state(&mut self, args: &Value, caller: &Caller) -> Result<Value> {
+        let page = page_named(args["page"].as_str().context("Name the page")?);
+        let instance = self
+            .instances
+            .find(&page)
+            .with_context(|| format!("No app in use as {page}"))?
+            .clone();
+        ensure!(
+            caller.owner || caller.conversation_key.as_deref() == Some(&instance.chat),
+            "Only its chat or the owner reads or writes its state"
+        );
+        let pages = self.store.paths.pages.clone();
+        let page_keys = self
+            .store
+            .runnable(&instance.app)
+            .map(|app| app.page_keys)
+            .unwrap_or_default();
+        let Some(set) = args.get("set") else {
+            let state = instances::read_state(&pages, &page)?;
+            return Ok(json!({"page": page, "state": state, "page_keys": page_keys}));
+        };
+        let Some(value) = self.piece(caller, &page, set)? else {
+            return Ok(json!({"page": page, "received": set["index"]}));
+        };
+        let current = instances::read_state(&pages, &page).unwrap_or(Value::Null);
+        let (merged, kept) = instances::merge(value, &current, &page_keys);
+        instances::write_state(&pages, &page, &merged)?;
+        Ok(json!({"page": page, "set": true, "kept": kept}))
+    }
+
+    /// Takes one piece of a set; the whole value once every piece is in.
+    fn piece(&mut self, caller: &Caller, page: &str, set: &Value) -> Result<Option<Value>> {
+        use base64::Engine;
+        self.uploads
+            .retain(|_, upload| upload.started.elapsed() < UPLOAD_TIME);
+        let upload = set["upload"]
+            .as_str()
+            .filter(|u| !u.is_empty() && u.len() <= 64)
+            .context("A set names its upload")?;
+        let count = set["count"].as_u64().context("A set has a count")? as usize;
+        let index = set["index"].as_u64().context("A set has an index")? as usize;
+        ensure!(
+            (1..=MAX_PIECES).contains(&count) && index < count,
+            "A state is at most {MAX_PIECES} pieces"
+        );
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(set["data"].as_str().context("A piece has data")?)
+            .context("A piece is base64")?;
+        let who = caller
+            .conversation_key
+            .clone()
+            .unwrap_or_else(|| "owner".into());
+        let key = (who, page.to_owned(), upload.to_owned());
+        let entry = self.uploads.entry(key.clone()).or_insert_with(|| Upload {
+            pieces: vec![None; count],
+            started: Instant::now(),
+        });
+        ensure!(entry.pieces.len() == count, "The upload's count changed");
+        entry.pieces[index] = Some(data);
+        let size: usize = entry.pieces.iter().flatten().map(Vec::len).sum();
+        if size > manifest::MAX_STATE {
+            self.uploads.remove(&key);
+            bail!("A page's state is at most 256 KiB");
+        }
+        if entry.pieces.iter().any(Option::is_none) {
+            return Ok(None);
+        }
+        let whole: Vec<u8> = self
+            .uploads
+            .remove(&key)
+            .expect("just held")
+            .pieces
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        Ok(Some(
+            serde_json::from_slice(&whole).context("The state is not valid JSON")?,
+        ))
+    }
+}
+
 /// Whether `caller` may read an app's manifest and notes: the owner any
 /// listed app, others only one that may run, as `list` lists them.
 fn may_show(store: &Store, full: &str, caller: &Caller) -> Result<()> {
@@ -629,6 +760,7 @@ fn run() -> Result<()> {
         who: BTreeMap::new(),
         held: VecDeque::new(),
         badge: None,
+        uploads: BTreeMap::new(),
     };
     plugin.read_who()?;
     plugin.publish()?;

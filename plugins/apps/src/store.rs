@@ -151,6 +151,10 @@ pub struct Store {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_mode(path, bytes, 0o644)
+}
+
+fn write_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
     let dir = path.parent().context("No folder")?;
     std::fs::create_dir_all(dir)?;
     let temporary = dir.join(format!(
@@ -160,7 +164,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     ));
     let written = (|| -> Result<()> {
         use std::io::Write;
-        let mut file = std::fs::File::create(&temporary)?;
+        use std::os::unix::fs::OpenOptionsExt;
+        // A leftover from a crash is replaced, never written through.
+        let _ = std::fs::remove_file(&temporary);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&temporary)?;
         file.write_all(bytes)?;
         // On disk before it replaces the old: a crash leaves one or the other whole.
         file.sync_all()?;
@@ -172,6 +183,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         let _ = std::fs::remove_file(&temporary);
     }
     written
+}
+
+/// [`write_file`], readable by this user alone.
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic_mode(path, bytes, 0o600)
 }
 
 pub fn save_json(path: &Path, value: &impl Serialize) -> Result<()> {

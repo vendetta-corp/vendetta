@@ -16,6 +16,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "board"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -69,6 +72,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "marks"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -122,6 +128,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "ask"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -173,6 +182,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "answers"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -225,6 +237,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "study"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -277,6 +292,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "answers"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -328,6 +346,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "log"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -375,6 +396,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "log"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -428,6 +452,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "verdicts"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -480,6 +507,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "edits"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -532,6 +562,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "picks"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -584,6 +617,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "marks"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -637,6 +673,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "entries"
+      ],
       "files": [
         {
           "path": "AGENT.md",
@@ -690,6 +729,9 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "page_keys": [
+        "sorted"
+      ],
       "files": [
         {
           "path": "AGENT.md",
