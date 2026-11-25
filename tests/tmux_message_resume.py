@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 
+import owned_worker
 import plugin_smoke
 import tmux_control
 from fixtures import openai_model, waiting, omp_extension  # noqa: E402
@@ -71,7 +72,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix='vendetta-message-resume-', dir='/tmp') as temporary:
         root = Path(temporary)
-        for name in ('agent', 'project', 'master-project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
+        for name in ('agent', 'project', 'state', 'data', 'cache', 'config', 'sessions', 'bin'):
             (root / name).mkdir()
         (root / 'project/fixture.txt').write_text('Owned synthetic commentary fixture.\n')
         server = openai_model.serve(reply)
@@ -239,13 +240,12 @@ def main():
                          'VENDETTA_MASTER_START_SMOKE': '1',
                          # Progress edits a running turn at most every 2 s in the product.
                          'VENDETTA_TEST_PROGRESS_EDIT_MS': '200'}
-            # The worker starts the Master from its own [master.start].
+            # The worker starts the Master from its own [master.start], in Chats, in its folder.
             owned = root.resolve()
+            master_folder = owned_worker.master_directory(env)
             (root / 'config/vendetta').mkdir(parents=True, exist_ok=True)
             (root / 'config/vendetta/config.toml').write_text(
-                '[master]\nproject = "vendetta-owned-master"\n[master.start]\n'
-                f'cwd = {json.dumps(str(owned / "master-project"))}\n'
-                f'command = [{json.dumps(str(owned / "bin/omp"))}]\n')
+                owned_worker.master_start([owned / 'bin/omp']))
             # The test is the messaging plugin of an owned worker on this tmux socket. It
             # has no tmux access, so the driver restarts the owned server when asked.
             with (root / 'smoke.log').open('w+') as smoke_log:
@@ -288,11 +288,12 @@ def main():
                        for text in steer_text), 'Running steer was lost or duplicated'
             all_live = call('list_agents')['agents']
             live = [agent for agent in all_live if agent['project'] == project]
-            masters = [agent for agent in all_live if agent['project'] == 'vendetta-owned-master']
+            masters = [agent for agent in all_live if agent.get('master')]
             assert len(masters) == 1, masters
             assert len(live) == 1 and live[0]['session_id'] == identities[0], live
             native_socket = assert_managed(live[0], project)
-            assert assert_managed(masters[0], 'vendetta-owned-master') == native_socket
+            assert masters[0]['project'] == owned_worker.CHATS, masters
+            assert assert_managed(masters[0], owned_worker.CHATS) == native_socket
             assert masters[0]['tmux_session_id'] != live[0]['tmux_session_id']
             for index, expected in ((11, 'Owned General Master startup prompt.'),
                                     (13, 'Owned General Master reused prompt.')):
@@ -305,9 +306,9 @@ def main():
             master_cwd = subprocess.check_output(tmux_control.physical_tmux(masters[0]) + [
                 'display-message', '-p', '-t', masters[0]['pane'], '#{pane_current_path}'],
                 env=env, text=True).strip()
-            assert master_cwd == str(root / 'master-project'), 'Master started in wrong directory'
+            assert master_cwd == str(master_folder), 'Master started in wrong directory'
             master_env = Path(f'/proc/{masters[0]["pid"]}/environ').read_bytes().split(b'\0')
-            assert b'VENDETTA_MASTER_CWD=' + str(root / 'master-project').encode() in master_env
+            assert b'VENDETTA_MASTER_CWD=' + str(master_folder).encode() in master_env
             wait_for(lambda: 'OWNED_RESUME_CONFIRMED_14' in subprocess.check_output(
                 tmux_control.physical_tmux(masters[0]) + ['capture-pane', '-p', '-t', masters[0]['pane']], env=env, text=True),
                 'Master did not render its General-chat reply')
@@ -324,7 +325,7 @@ def main():
             assert subprocess.run(tmux + ['has-session', '-t', '=' + project],
                                   env=env, capture_output=True).returncode == 0, \
                 'Topic restore did not recreate its native project session'
-            assert subprocess.run(tmux + ['has-session', '-t', '=vendetta-owned-master'],
+            assert subprocess.run(tmux + ['has-session', '-t', '=' + owned_worker.CHATS],
                                   env=env, capture_output=True).returncode == 0, \
                 'Master startup did not create its native project session'
             print('PASS real topic prompt after server restart: only selected conversation resumed, '
@@ -332,7 +333,7 @@ def main():
             print('PASS real messaging router /queue: native OMP follow-up after completion, exact text once, final reply delivered')
             print('PASS real OMP commentary: no running placeholder, first update creates, second edits, final separate')
             print('PASS real running OMP steer: new reply bubble, subsequent edits target it, final separate')
-            print('PASS General-chat Master: starts in configured directory, submits once, reuses live process')
+            print('PASS General-chat Master: starts in Chats in its folder, submits once, reuses live process')
             rpc.close()
             rpc = None
         finally:

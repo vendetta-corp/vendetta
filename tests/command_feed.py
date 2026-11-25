@@ -99,14 +99,13 @@ def main():
         (temp / 'commander.py').write_text(COMMANDER)
         config = temp / 'config.toml'
         config.write_text(owned_worker.tmux_table(socket) + f'''
-[master]
-project = "cmd-master"
+[master.start]
 
 [plugins.commander]
 command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{request}"]
 ''')
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
-        env.update({'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+        env.update({'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state), 'XDG_DATA_HOME': str(temp / 'data'),
                     'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                     'PI_CODING_AGENT_DIR': str(temp / 'omp'), 'VENDETTA_CONFIG': str(config),
                     'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
@@ -117,7 +116,8 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                     'VENDETTA_TEST_ALERT_REPEAT_MS': str(REPEAT * 1000),
                     'VENDETTA_TEST_AGENT_SCAN_MS': str(int(SCAN * 1000))})
         tmux = ['tmux', '-S', socket]
-        places = {'master': 'cmd-master', 'top': 'work', 'lead': 'work', 'member': 'work', 'loose': 'work'}
+        # The Master: in Chats, in its folder.
+        places = {'master': owned_worker.CHATS, 'top': 'work', 'lead': 'work', 'member': 'work', 'loose': 'work'}
         sessions_made = set()
         fixtures = {}
 
@@ -129,7 +129,9 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                        if session not in sessions_made else ['new-window', '-d', '-t', f'{session}:'])
             sessions_made.add(session)
             pane = subprocess.check_output([*tmux, *command, '-n', name, '-P', '-F', '#{pane_id}',
-                                            '-c', str(workdir), str(fake)], env=env, text=True).strip()
+                                            '-c', str(owned_worker.master_directory(env, make=True)
+                                                      if name == 'master' else workdir),
+                                            str(fake)], env=env, text=True).strip()
             pid = int(wait_for(lambda: (temp / f'pid-{pane}').exists() and (temp / f'pid-{pane}').read_text(),
                                f'Fixture {name} did not start'))
             return pane, pid
@@ -186,7 +188,9 @@ command = ["{sys.executable}", "{temp / 'commander.py'}", "{commander_log}", "{r
                     {pid: agent for pid, agent in agents().items() if pid in pids and agent['session_id']}),
                     'The fixture agents were not listed')
                 key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
-                assert listed[fixtures['master'][1]]['project'] == 'cmd-master', listed
+                master = listed[fixtures['master'][1]]
+                assert master['project'] == owned_worker.CHATS and master.get('master'), listed
+                assert not any(agent.get('master') for agent in listed.values() if agent is not master), listed
                 assigned = rpc.call('assign_agents', {'manager': key['lead'], 'members': [key['member'], key['loose']]})
                 assert assigned['notified'] is True, assigned
                 rpc.call('mute_agents', {'agents': [key['member']], 'muted': True})
