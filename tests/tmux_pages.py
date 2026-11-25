@@ -7,12 +7,17 @@ its button's action reaches the plugin through `ui_call`, its notice shown;
 narrow, the lanes are tabs that Left and Right switch. The apps plugin's Apps
 page: the app in use and the tiles as a list with their text, its page's link on
 Enter and its agent on o, search, an app's page with folded notes, Preview, Send
-to an agent, and Add source's typed fields and a source's Remove asking first.
+to an agent, and Add source's typed fields and a source's Remove asking first; a
+source served on loopback added with Add source's review switch flipped by Space, its
+app Waiting for you until Allow, a change waiting as Review update, and Stop
+reviewing and Review each app from its row's actions.
 
 Usage, after cargo build --profile itest --locked: tests/tmux_pages.py
 """
 import contextlib
 import fcntl
+import functools
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -24,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+import threading
 import time
 
 import owned_worker
@@ -374,7 +380,8 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         text('lee')
         key('Tab')
         text('https://localhost:9/apps/index.json')
-        key('Enter')
+        key('Enter')  # on to the review switch, left off
+        key('Enter')  # on to the choices
         key('Enter')
         wait_for(lambda: 'Added lee' in screen(), 'the source was not added from the typed fields', timeout=30)
         wait_for(lambda: 'apps lee https://localhost:9/apps/index.json' in screen(), 'the source\'s row did not come')
@@ -395,6 +402,125 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         wait_for(lambda: 'Removed' in screen() and 'localhost:9' not in screen(),
                  'the source was not removed')
         print('PASS Add source sends its typed fields; a source\'s Remove asks first')
+
+        # A source on loopback, added with its review switch on: its app waits for Allow.
+        served = Path(temp) / 'served'
+        served.mkdir()
+        apps_cli = BINARY.with_name('vendetta-apps')
+        subprocess.run([str(apps_cli), 'cli', 'new', str(served / 'tracker')], check=True, capture_output=True)
+        script = served / 'tracker/app.js'
+        first_script = script.read_text()
+
+        def publish():
+            subprocess.run([str(apps_cli), 'cli', 'index', str(served), '--name', 'Ana'], check=True,
+                           capture_output=True)
+        publish()
+
+        class Quiet(SimpleHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+        http = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(Quiet, directory=str(served)))
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        stack.callback(http.shutdown)
+        source_url = f'http://127.0.0.1:{http.server_address[1]}/index.json'
+
+        def pick(words, move='Down', tries=40):
+            for _ in range(tries):
+                if any('▌' in line and words in line for line in screen().splitlines()):
+                    return
+                key(move)
+            raise AssertionError(f'{words} was never selected\n{screen()}')
+
+        def row_action(row, label):
+            key('End')
+            pick(row, 'Up')
+            key('a')
+            wait_for(lambda: label in screen(), f'a did not list {label}')
+            pick(label)
+            key('Enter')
+
+        key('End')
+        key('Enter')
+        wait_for(lambda: 'Review each app before agents use it' in screen(), 'Add source did not show its switch')
+        assert '○ Off Review each app before agents use it' in screen(), screen()
+        text('ana')
+        key('Tab')
+        text(source_url)
+        key('Tab')
+        key('Space')
+        wait_for(lambda: '● On  Review each app before agents use it' in screen(), 'Space did not flip the switch')
+        shot('tui-add-source-review')
+        key('Enter')
+        key('Enter')
+        wait_for(lambda: f'ana {source_url} Reviews each app' in screen(),
+                 'the reviewed source was not added, its row saying it reviews each app', timeout=30)
+        wait_for(lambda: any('Tracker 0.1.0' in line and 'Waiting for you' in line for line in screen().splitlines()),
+                 'the app\'s tile did not say it waits')
+        print('PASS Add source\'s review switch flips with Space; the source reviews each app, its app waiting for you')
+
+        key('Home')
+        pick('Tracker 0.1.0')
+        key('Enter')
+        wait_for(lambda: 'ana/tracker' in screen() and 'Waiting for you' in screen(), 'the app\'s page did not open')
+        # The buttons' row, focused from the top on its first: Allow.
+        for _ in range(8):
+            if 'Enter press' in screen():
+                break
+            key('Up')
+        key('Enter')
+        wait_for(lambda: 'Let agents use Tracker 0.1.0 from ana' in screen(), 'Allow did not ask first')
+        key('Enter')
+        wait_for(lambda: 'Allowed Tracker 0.1.0' in screen(), 'Allow was not done', timeout=30)
+        wait_for(lambda: 'Version 0.1.0 from ana.' in screen() and 'Waiting for you' not in screen()
+                 and 'Send to an agent' in screen(), 'the page did not show the app allowed')
+        shot('tui-app-allowed')
+        print('PASS Allow on the app\'s page asks, then allows it; the page offers Send to an agent')
+
+        # The publisher changes it: after Refresh, it waits as Review update.
+        script.write_text(first_script + '\n// second version\n')
+        publish()
+        key('Escape')
+        wait_for(lambda: '14 in the marketplace' not in screen() and 'Sources' in screen(),
+                 'Esc did not go back to the Apps page')
+        row_action(f'ana {source_url}', 'Refresh')
+        wait_for(lambda: 'ana read again' in screen(), 'Refresh did not read the source again', timeout=30)
+        key('Home')
+        pick('Tracker 0.1.0')
+        key('Enter')
+        wait_for(lambda: 'Update to review' in screen() and 'Review update' in screen(),
+                 'the changed app did not wait as Review update')
+        # Send to an agent, New agent with it, then Review update.
+        for _ in range(8):
+            if 'Enter press' in screen():
+                break
+            key('Up')
+        key('Right')
+        key('Right')
+        key('Enter')
+        wait_for(lambda: 'Let agents use Tracker 0.1.0 from ana' in screen(), 'Review update did not ask first')
+        key('Enter')
+        wait_for(lambda: 'Allowed Tracker 0.1.0' in screen() and 'Update to review' not in screen(),
+                 'Review update was not done', timeout=30)
+        print('PASS a changed app waits as Review update, which allows the new version')
+
+        # The row's actions: Stop reviewing, then Review each app, each asking first.
+        key('Escape')
+        wait_for(lambda: 'Sources' in screen(), 'Esc did not go back to the Apps page')
+        row_action(f'ana {source_url}', 'Stop reviewing')
+        wait_for(lambda: 'Stop reviewing ana?' in screen(), 'Stop reviewing did not ask first')
+        key('1')
+        wait_for(lambda: 'Agents can use every app of it' in screen() and 'Reviews each app' not in screen(),
+                 'review was not turned off')
+        row_action(f'ana {source_url}', 'Review each app')
+        wait_for(lambda: 'Review ana\'s apps?' in screen(), 'Review each app did not ask first')
+        key('1')
+        wait_for(lambda: 'Each app now waits for your Allow' in screen() and 'Reviews each app' in screen(),
+                 'review was not turned on')
+        print('PASS Stop reviewing and Review each app work from the source\'s actions, each asking first')
+        row_action(f'ana {source_url}', 'Remove')
+        wait_for(lambda: 'Remove ana?' in screen(), 'Remove did not ask first')
+        key('1')
+        wait_for(lambda: 'Removed' in screen() and source_url not in screen(), 'the source was not removed')
 
         # Phone-sized, each tile's text wraps beneath its name.
         tmux('resize-window', '-t', chooser, '-x', '60', '-y', '40')
