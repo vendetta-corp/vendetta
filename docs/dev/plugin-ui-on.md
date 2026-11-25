@@ -21,7 +21,7 @@ A contribution's or node's `on` ([Plugin UI](plugin-ui.md)) is one of:
   shows, and draws no button until that page has come. `draft` is text put in the composer, never sent by itself: New agent's
   first message (`new_agent`), or, for `forward`, the chat the owner picks from the
   app's own list of live agents, after any draft already there.
-- `{action: NAME}` calls the plugin with the arguments it published ([data flow](plugin-ui.md#data-flow)). The
+- `{action: NAME}` calls the plugin with the arguments it published ([data flow](plugin-ui-flow.md#data-flow)). The
   reply may carry a `notice` text to show and an `on` (navigate or page) to follow.
 - `{filter: {FACET: [VALUES]}}` (pages only) sets those facets of the page's filter.
 - `{url: "https://…"}` opens an https page outside the app ([links](plugin-ui-diffs.md#links)).
