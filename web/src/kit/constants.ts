@@ -9,4 +9,8 @@ export const KIT = JSON.parse(kit.kitConstants()) as {
   noReply: string;
   updateNote: string;
   voiceSeconds: number;
+  chats: string;
 };
+
+/** The built-in project: the Master and every chat started without a project. Lists show it right below the Master. */
+export const CHATS = KIT.chats;

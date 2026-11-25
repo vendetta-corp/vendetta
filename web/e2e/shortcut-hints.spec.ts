@@ -57,8 +57,8 @@ test.describe("on a computer", () => {
     await expect(hint(sidebar.locator(".nav-item", { hasText: "Schedules" }))).toHaveText("R");
     await expect(hint(row(page, "Master").first())).toHaveText("M");
     await expect(sidebar.locator(".sidebar__head .hinted", { has: page.getByRole("button", { name: "New agent" }) }).locator(".key-hint")).toHaveText("N");
-    // The chats take the rest, home row first; the search keeps its own keys.
-    await expect(hint(row(page, "Release notes").first())).toHaveText("F");
+    // The list takes the rest, home row first: F is Chats' header, right below the Master; the search keeps its own keys.
+    await expect(hint(row(page, "Release notes").first())).toHaveText("J");
     await expect(hint(sidebar.locator(".sidebar__search .search"))).toHaveText("Ctrl+Shift+K");
     // No keys that jump mode replaced show anywhere.
     for (const gone of ["Alt+O", "Alt+N", "Alt+J", "Alt+Shift+M", "Alt+Shift+2", "Alt+\\", "/"]) await expect(page.locator(".key-hint", { hasText: gone })).toHaveCount(0);
@@ -90,7 +90,7 @@ test.describe("on a computer", () => {
 
   test("letters stay put while nothing in the list changes, and move with it when it does", async ({ page }) => {
     await open(page, "#/topic/t4");
-    await expect(hint(row(page, "Release notes").first())).toHaveText("F");
+    await expect(hint(row(page, "Release notes").first())).toHaveText("J");
     const before = await page.locator(".sidebar .row .key-hint--jump").allTextContents();
     expect(before.length).toBeGreaterThan(5);
     // Another chat opens, Tasks shows: the list is the same, and so are its letters.

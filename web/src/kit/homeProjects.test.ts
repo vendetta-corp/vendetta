@@ -8,31 +8,32 @@ const container = (name: string, state: Wire.ContainerState = "running"): Wire.C
 const job = (id: string, state: Wire.JobState, target = "soup", kind: Wire.JobKind = "project_create"): Wire.Job => ({ id, kind, target, steps: ["config", "ready"], state, started_ms: 1 }) as Wire.Job;
 
 describe("home's projects without agents", () => {
-  it("lists every container project with how its machine is, after the projects with agents", () => {
+  it("lists every container project with how its machine is, after Chats and the projects with agents", () => {
     const state = { ...emptyState(), jobs: [job("j1", "running", "soup"), job("j2", "failed", "stew")] };
     const home = withProjects(tree(state), state, [container("garden", "stopped"), container("soup", "absent"), container("stew", "absent"), container("shop")]);
     expect(home.sections.map((s) => [s.title, s.status, s.topics.length])).toEqual([
+      ["Chats", undefined, 0],
       ["garden", "stopped", 0],
       ["soup", "building", 0],
       ["stew", "failed", 0],
       ["shop", "running", 0],
     ]);
-    expect(home.sections[0].group?.machine).toEqual({ name: "garden", state: "stopped" });
+    expect(home.sections[1].group?.machine).toEqual({ name: "garden", state: "stopped" });
     // A create job that is done is ready, though the list a moment behind still says absent.
     const done = { ...emptyState(), jobs: [job("j3", "done", "soup")] };
-    expect(withProjects(tree(done), done, [container("soup", "absent")]).sections.map((s) => s.status)).toEqual(["running"]);
+    expect(withProjects(tree(done), done, [container("soup", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "running"]);
     // With no create running, as after a restart cut one off, it was never finished: never building for good.
     const none = emptyState();
-    expect(withProjects(tree(none), none, [container("half", "absent")]).sections.map((s) => s.status)).toEqual(["failed"]);
+    expect(withProjects(tree(none), none, [container("half", "absent")]).sections.map((s) => s.status)).toEqual([undefined, "failed"]);
   });
 
   it("lists a project shared with this person that has no chats yet, and a search filters them", () => {
     const groups = { "g-ana-recipes": { id: "g-ana-recipes", name: "recipes", sharedBy: "Ana" } };
     const state = { ...emptyState(), groups, shares: { given: [], received: [{ id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", person: "ana", state: "linked" as const }] } };
-    expect(withProjects(tree(state), state, []).sections.map((s) => s.group?.sharedBy)).toEqual(["Ana"]);
+    expect(withProjects(tree(state), state, []).sections.map((s) => s.group?.sharedBy)).toEqual([undefined, "Ana"]);
     // Once the share ends, its group left behind is not listed.
     const ended = { ...state, shares: { given: [], received: [] } };
-    expect(withProjects(tree(ended), ended, []).sections).toEqual([]);
+    expect(withProjects(tree(ended), ended, []).sections.map((s) => s.title)).toEqual(["Chats"]);
     expect(withProjects(tree(state), state, [container("garden")], "gar").sections.map((s) => s.title)).toEqual(["garden"]);
   });
 
@@ -50,24 +51,34 @@ describe("a project whose chats are all gone", () => {
   // Auto-delete removed shkolo-calendar's only agent; its group stays.
   const groups = {
     "g-cal": { id: "g-cal", name: "shkolo-calendar" },
-    "g-master": { id: "g-master", name: "master" },
+    "g-chats": { id: "g-chats", name: "Chats" },
     "g-shared": { id: "g-shared", name: "recipes", sharedBy: "Ana" },
   };
-  const state = { ...emptyState(), groups, masterProject: "master" };
+  const state = { ...emptyState(), groups };
 
-  it("is still listed, empty, after the projects with agents; the Master's and an ended share's are not", () => {
+  it("is still listed, empty, after Chats and the projects with agents; an ended share's is not", () => {
     const home = withProjects(tree(state), state, []);
-    expect(home.sections.map((s) => [s.id, s.title, s.topics.length])).toEqual([["g-cal", "shkolo-calendar", 0]]);
-    expect(home.sections[0].group).toEqual(groups["g-cal"]);
-    // The Master's group holds its chat even where the Master's project is not known.
-    const unnamed = { ...state, masterProject: undefined, topics: { tm: { id: "tm", title: "Master", state: "idle", group: "g-master", master: true } as unknown as ChatState["topics"][string] } };
-    expect(withProjects(tree(unnamed), unnamed, []).sections.map((s) => s.id)).toEqual(["g-cal"]);
+    expect(home.sections.map((s) => [s.id, s.title, s.topics.length])).toEqual([
+      ["g-chats", "Chats", 0],
+      ["g-cal", "shkolo-calendar", 0],
+    ]);
+    expect(home.sections[1].group).toEqual(groups["g-cal"]);
+    // With the Master in it, Chats is still listed, once, and the Master is no row of it.
+    const master = { ...state, topics: { tm: { id: "tm", title: "Master", state: "idle", group: "g-chats", master: true } as unknown as ChatState["topics"][string] } };
+    const withMaster = withProjects(tree(master), master, []);
+    expect(withMaster.sections.map((s) => [s.id, s.topics.length])).toEqual([
+      ["g-chats", 0],
+      ["g-cal", 0],
+    ]);
   });
 
   it("opens to its history and starts agents there", () => {
     const history: HistoryEntry[] = [{ id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: "exited", exited: true, updatedMs: 5, conversationKey: "c1", kept: false, ephemeral: false }];
     const summaries = projectSummaries(state, withProjects(tree(state, "", true), state, []), history);
-    expect(summaries.map((p) => [p.name, p.section?.group?.id, p.exited])).toEqual([["shkolo-calendar", "g-cal", 1]]);
+    expect(summaries.map((p) => [p.name, p.section?.group?.id, p.exited])).toEqual([
+      ["Chats", "g-chats", 0],
+      ["shkolo-calendar", "g-cal", 1],
+    ]);
   });
 
   it("is searched by name with the rest", () => {

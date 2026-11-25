@@ -3,6 +3,7 @@
 import { type ChatState, type Tree, type TreeRow, type TreeSection, matchingRows as kitMatchingRows, unread } from "./chatState";
 import type { AgentState } from "./models";
 import * as kit from "./rust";
+import { CHATS } from "./constants";
 import { type ProjectFile, fileView } from "./projectFiles";
 import { type HistoryEntry, entryProject } from "./support";
 
@@ -64,14 +65,13 @@ export function summarize(state: ChatState, name: string, section: TreeSection |
 }
 
 /**
- * Every project, in the tree's order (pinned first, then most recent activity),
+ * Every project, in the tree's order (Chats, then pinned, then most recent activity),
  * then projects only history knows, with exited conversations, most recently
  * active first. `tree` should list exited chats, so their projects count them.
  */
 export function projectSummaries(state: ChatState, tree: Tree, history: readonly HistoryEntry[] = [], files: readonly ProjectFile[] = []): ProjectSummary[] {
-  const known = new Set(tree.sections.map((section) => section.title));
-  // The Master's past conversations are the Master's, not a project's.
-  if (state.masterProject) known.add(state.masterProject);
+  // Chats is always one, listed first: the Master's past conversations and every chat's are there.
+  const known = new Set([CHATS, ...tree.sections.map((section) => section.title)]);
   const listed = tree.sections.map((section) => summarize(state, section.title, section, history));
   const latest = new Map<string, number>();
   for (const entry of history) {

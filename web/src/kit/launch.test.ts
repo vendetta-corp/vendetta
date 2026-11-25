@@ -1,5 +1,5 @@
 import { describe, expect, it, test } from "vitest";
-import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
+import { choiceOffered, choiceSummary, defaultProject, parseChoiceChange, idleWords, choiceArgs, defaultLabel, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_PROJECT, resumeNote, modelProblem, parseHarnesses, parseLaunchOptions, parseTeamChoices, providerChoices, rankProjects, sameChoice, shortPath, modelName, suggests, teamArg, teamChoice, teamChoiceArgs, withHarnesses } from "./launch";
 
 const harness = (id: string, efforts: string[], capabilities: string[] = []) => ({ id, name: id, capabilities: ["launch", ...capabilities], efforts, launchable: true, running: true });
 const harnesses = [
@@ -173,14 +173,20 @@ describe("finding a project", () => {
 
 describe("launchProjects", () => {
   const container = (name: string, state = "running", repo = `/home/nora/projects/${name}`) => ({ name, state, repo, origin: "new", image_current: true, memory: "4g", agents: 0 }) as Parameters<typeof launchProjects>[1][number];
-  it("offers no new agent the Master's project, where it runs alone", () => {
-    const listed = [{ name: "master", cwd: "/home/nora/master" }];
-    expect(launchProjects(listed, [container("master"), container("pinebox")], [], [], "master").map((p) => p.name)).toEqual(["pinebox"]);
+  it("offers Chats first and once, starting there with no project and no folder", () => {
+    // The server lists Chats too, at the folder its newest agent ran in.
+    const listed = [{ name: "pinebox", cwd: "/home/nora/projects/pinebox" }, { name: "Chats", cwd: "/home/nora/.local/share/vendetta/master" }];
+    const offered = launchProjects(listed, [container("Chats"), container("pinebox")]);
+    expect(offered.map((p) => p.name)).toEqual(["Chats", "pinebox"]);
+    expect(offered[0]).toBe(CHATS_PROJECT);
+    expect(launchWhere(offered[0])).toEqual({});
+    expect(launchWhere(offered[1])).toEqual({ project: "pinebox", cwd: "/home/nora/projects/pinebox" });
+    expect(launchWhere({ name: "qa-hello", cwd: "", group: "g7", by: "Test" })).toEqual({ project: "qa-hello", cwd: "", group: "g7" });
   });
   it("adds the person's container projects the server does not list yet, after its own", () => {
     const listed = [{ name: "shop", cwd: "/home/nora/projects/shop" }];
-    expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["shop", "groceries", "garden"]);
-    expect(launchProjects([], [container("groceries")])).toEqual([{ name: "groceries", cwd: "/home/nora/projects/groceries" }]);
+    expect(launchProjects(listed, [container("shop"), container("groceries"), container("garden", "stopped")]).map((p) => p.name)).toEqual(["Chats", "shop", "groceries", "garden"]);
+    expect(launchProjects([], [container("groceries")])).toEqual([CHATS_PROJECT, { name: "groceries", cwd: "/home/nora/projects/groceries" }]);
   });
   it("offers a project another person shares, named by its group, while their Vendetta is linked", () => {
     const received = [
@@ -190,19 +196,20 @@ describe("launchProjects", () => {
     ];
     const offered = launchProjects([{ name: "qa-hello", cwd: "/home/qa1/projects/qa-hello" }], [], received);
     expect(offered).toEqual([
+      CHATS_PROJECT,
       { name: "qa-hello", cwd: "/home/qa1/projects/qa-hello" },
       { name: "qa-hello", cwd: "", group: "g7", by: "Test" },
     ]);
-    expect(offered.map(launchKey)).toEqual(["qa-hello", "g7"]);
+    expect(offered.map(launchKey)).toEqual(["Chats", "qa-hello", "g7"]);
   });
   it("leaves out one still being made", () => {
-    expect(launchProjects([], [container("soup", "absent")])).toEqual([]);
+    expect(launchProjects([], [container("soup", "absent")])).toEqual([CHATS_PROJECT]);
     // Unless its create job is done: the list is a moment behind.
     const done = { id: "j", kind: "project_create", target: "soup", steps: [], state: "done", started_ms: 1 } as unknown as NonNullable<Parameters<typeof launchProjects>[3]>[number];
-    expect(launchProjects([], [container("soup", "absent")], [], [done]).map((p) => p.name)).toEqual(["soup"]);
+    expect(launchProjects([], [container("soup", "absent")], [], [done]).map((p) => p.name)).toEqual(["Chats", "soup"]);
     // Beside a project another person shares: both are offered, each by its own key.
     const share = { id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", state: "linked" } as NonNullable<Parameters<typeof launchProjects>[2]>[number];
-    expect(launchProjects([], [container("soup", "absent")], [share], [done]).map(launchKey)).toEqual(["soup", "g-ana-recipes"]);
+    expect(launchProjects([], [container("soup", "absent")], [share], [done]).map(launchKey)).toEqual(["Chats", "soup", "g-ana-recipes"]);
   });
 });
 
@@ -223,12 +230,12 @@ describe("where an agent starts, as said", () => {
 
 describe("the new chat screen", () => {
   const p = (name: string, cwd = `/home/me/projects/${name}`, by?: string) => ({ name, cwd, ...(by ? { by } : {}) });
-  it("starts where it was opened, else in conversations, else the first own project", () => {
-    const list = [p("shared", "/x", "Ana"), p("vendetta"), p("conversations")];
-    expect(defaultProject(list)?.name).toBe("conversations");
+  it("starts where it was opened, else in Chats", () => {
+    const list = [CHATS_PROJECT, p("shared", "/x", "Ana"), p("vendetta"), p("conversations")];
+    expect(defaultProject(list)).toBe(CHATS_PROJECT);
     expect(defaultProject(list, "vendetta")?.name).toBe("vendetta");
+    expect(defaultProject(list, "Chats")).toBe(CHATS_PROJECT);
     expect(defaultProject([p("shared", "/x", "Ana"), p("dot")])?.name).toBe("dot");
-    expect(defaultProject([p("talk", "/home/me/projects/conversations")])?.name).toBe("talk");
     expect(defaultProject([])).toBeUndefined();
     // Opened from a project it cannot start in, it picks none rather than another.
     expect(defaultProject(list, "shkolo-calendar")).toBeUndefined();
