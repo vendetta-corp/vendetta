@@ -257,3 +257,46 @@ fn a_starting_chat_stays_listed_whatever_its_state_so_retry_is_reachable() {
     listed.sort();
     assert_eq!(listed, ["failed", "launching"]);
 }
+
+#[test]
+fn chats_is_the_first_section_below_the_master_ahead_of_pins() {
+    let topic = |id: &'static str, group: &'static str, activity: i64, master: bool| TreeTopic {
+        id,
+        title: id,
+        state: AgentState::Idle,
+        group: Some(group),
+        master,
+        managers: Vec::new(),
+        activity,
+        declared: false,
+        start: false,
+    };
+    // The Master and a chat in Chats, quieter than the other projects.
+    let topics = vec![
+        topic("master", "c", 1, true),
+        topic("weather", "c", 2, false),
+        topic("release", "w", 50, false),
+        topic("tests", "s", 40, false),
+    ];
+    let groups = [("c", tree::CHATS), ("w", "web"), ("s", "site")];
+    let query = Query {
+        filter: "",
+        exited: true,
+        starting: &[],
+        project: None,
+    };
+    let built = tree::tree(&topics, &groups, &query);
+    assert_eq!(built.master, Some(0));
+    let titles = |tree: &tree::Tree| -> Vec<String> {
+        tree.sections.iter().map(|s| s.title.clone()).collect()
+    };
+    assert_eq!(titles(&built), ["Chats", "web", "site"]);
+    // The Master is above every section, never a row of Chats.
+    assert_eq!(
+        rows(&built.sections[0].rows, &topics),
+        json!([{"id": "weather", "depth": 0}])
+    );
+    // Pinned projects come next, never above Chats, even when Chats is pinned too.
+    let pinned = tree::arrange(&built, &topics, &["site", "Chats"], &[]);
+    assert_eq!(titles(&pinned), ["Chats", "site", "web"]);
+}

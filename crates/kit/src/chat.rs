@@ -34,8 +34,6 @@ pub struct Features {
     pub voice_max_seconds: Option<u32>,
     pub web_push_key: Option<String>,
     pub admin: bool,
-    /// The project the Master runs in, which the lists show as no project.
-    pub master_project: Option<String>,
 }
 
 impl Features {
@@ -49,7 +47,6 @@ impl Features {
         }
         self.web_push_key = features.web_push_key;
         self.admin = features.admin;
-        self.master_project = features.master_project;
     }
 }
 
