@@ -41,70 +41,69 @@ menu() {
   look menu-apps
 }
 phone() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
-  until_has "ui-row-a:local/stretches"
+  open $apps ui-row-open-u:gym-log-3f9a1c
+  until_has "ui-row-open-a:local/stretches"
   look phone; to "shot $out/phone-top.png; $up"
   look phone-market; to "shot $out/phone-market.png; $up; $up"
   look phone-sources; to "shot $out/phone-sources.png"
 }
 dark() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
+  open $apps ui-row-open-u:gym-log-3f9a1c
   to "shot $out/dark-top.png; $up"
   look dark-market; to "shot $out/dark-market.png"
 }
 wide() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
-  until_has "ui-row-a:local/stretches"
+  open $apps ui-row-open-u:gym-log-3f9a1c
+  until_has "ui-row-open-a:local/stretches"
   look wide; to "shot $out/wide-top.png; $up"
   look wide-market; to "shot $out/wide-market.png"
 }
 filter() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
+  open $apps ui-row-open-u:gym-log-3f9a1c
   to "$up; $up; $up"
   until_has "ui-row-s:ana"
-  to "tapid ui-row-s:ana"
-  until_has chip-source:ana
-  wait_for not grep -q 'id=ui-row-a:local/stretches\b'
+  to "tapid ui-row-open-s:ana"
+  wait_for not grep -q 'id=ui-row-open-a:local/stretches\b'
   look filtered; to "$up; wait 1"
   to "shot $out/filtered.png"
 }
 page() {
   open vendetta://page/apps/app-vendetta_gym-log "ui-section-Notes for the agent"
   look page; to "shot $out/page.png; tapid ui-section-Notes for the agent"
-  until_has n:0
+  until_says "A session log for the owner"
   look page-notes; to "shot $out/page-notes.png"
 }
 fields() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
+  open $apps ui-row-open-u:gym-log-3f9a1c
   to "$up; $up; $up; $up"
   until_has ui-button-add-source
   to "tapid ui-button-add-source"
-  until_has ui-ask-field-name
-  look ask; to "shot $out/ask.png; tapid ui-ask-field-name; type bo; tapid ui-ask-field-url; type https://bo.example/apps/index.json"
+  # isim draws an alert's fields as alert-field-N and its buttons as alert-LABEL.
+  until_has alert-field-1
+  look ask; to "shot $out/ask.png; tapid alert-field-0; type bo; tapid alert-field-1; type https://bo.example/apps/index.json"
   until_says "https://bo.example"
-  look ask-typed; to "shot $out/ask-typed.png; tapid ui-ask-0"
-  until_says "Added bo"
-  look added; to "shot $out/added.png"
+  look ask-typed; to "shot $out/ask-typed.png; tapid alert-Add"
   until_has ui-row-s:bo
-  look added-row
+  look added-row; to "shot $out/added.png"
 }
 asks() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
+  open $apps ui-row-open-u:gym-log-3f9a1c
   to "$up; $up; $up"
   until_has ui-row-actions-s:ana
   to "tapid ui-row-actions-s:ana"
-  until_has ui-row-action-s:ana-1
-  to "tapid ui-row-action-s:ana-1"
-  until_has ui-ask-0
-  look asking; to "shot $out/asking.png; tapid ui-ask-0"
-  until_says "Removed ana"
-  look removed
+  # isim draws an open menu's rows as menu-LABEL.
+  until_has menu-Remove
+  to "tapid menu-Remove"
+  until_says "Remove ana?"
+  look asking; to "shot $out/asking.png; tapid alert-Remove"
+  wait_for not grep -q 'id=ui-row-s:ana\b'
+  look removed; to "shot $out/removed.png"
 }
 chat() {
-  open $apps ui-row-actions-u:gym-log-3f9a1c
+  open $apps ui-row-open-u:gym-log-3f9a1c
   to "tapid ui-row-actions-u:gym-log-3f9a1c"
-  until_has ui-row-action-u:gym-log-3f9a1c-0
-  look chat-menu; to "shot $out/chat-menu.png; tapid ui-row-action-u:gym-log-3f9a1c-0"
+  until_has "menu-Open chat"
+  look chat-menu; to "shot $out/chat-menu.png; tapid menu-Open chat"
   until_says "Training coach"
   look chat; to "shot $out/chat.png"
 }
@@ -129,35 +128,37 @@ check has menu-apps plugin-page-apps-apps
 
 # The Apps page: In use rows with the app's icon, its name, and a line under it; the
 # marketplace by source, Yours first, each app with its summary.
-check has phone ui-row-actions-u:gym-log-3f9a1c
+check has phone ui-row-open-u:gym-log-3f9a1c
 check says phone "Gym log"
 check says phone "Training coach"
-check has phone-market "ui-row-a:vendetta/gym-log"
+check has phone-market "ui-row-open-a:vendetta/gym-log"
 check says phone-market "Log a session set by set"
-check has wide "ui-row-a:local/stretches"
+check has wide "ui-row-open-a:local/stretches"
 
 # A source picked: the other sources' grids and their titles draw nothing.
-check has filtered "ui-row-a:ana/climbing-log"
-check not has filtered "ui-row-a:local/stretches"
-check not has filtered "ui-row-a:vendetta/gym-log"
+check has filtered "ui-row-open-a:ana/climbing-log"
+check not has filtered "ui-row-open-a:local/stretches"
+check not has filtered "ui-row-open-a:vendetta/gym-log"
 
 # An app's page: the notes for the agent closed until opened.
 check has page "ui-section-Notes for the agent"
-check not has page n:0
-check has page-notes n:0
+check not says page "A session log for the owner"
+check says page-notes "A session log for the owner"
 
 # Add source's fields, typed and sent: the plugin added the source it read from them.
-check has ask ui-ask-field-name
-check has ask ui-ask-field-url
-check says added "Added bo"
+check has ask alert-field-0
+check has ask alert-field-1
+check says ask-typed '"bo"'
+check says ask-typed "https://bo.example/apps/index.json"
 check has added-row ui-row-s:bo
 
 # A row action asks first; its choice runs it.
-check has asking ui-ask-0
-check says removed "Removed ana"
+check says asking "Remove ana?"
+check not has removed ui-row-s:ana
+check has removed ui-row-s:kim
 
 # Open chat: the chat messaging named for the row.
-check has chat-menu ui-row-action-u:gym-log-3f9a1c-0
+check has chat-menu "menu-Open chat"
 check says chat "Training coach"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
