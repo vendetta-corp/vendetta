@@ -106,6 +106,8 @@ interface Source {
   url?: string;
   fetched?: number;
   error?: string;
+  /** Each app waits for the owner's Allow before agents use it. */
+  review?: boolean;
   apps: App[];
 }
 
@@ -119,12 +121,13 @@ const MANY_APPS: App[] = Array.from({ length: MANY }, (_, i) => {
 const INITIAL_SOURCES: Source[] = [
   { name: "vendetta", trust: "official", apps: OFFICIAL },
   { name: "local", trust: "local", apps: LOCAL },
-  { name: "ana", trust: "added", url: "https://ana.example/apps/index.json", fetched: 3 * hour, apps: ADDED },
+  { name: "ana", trust: "added", url: "https://ana.example/apps/index.json", fetched: 3 * hour, review: true, apps: ADDED },
   { name: "kim", trust: "added", url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found", apps: [] },
   ...(MANY ? [{ name: "many", trust: "official" as const, apps: MANY_APPS }] : []),
 ];
 let sources: Source[] = [];
-let installed = new Set<string>();
+/** What the owner allowed from sources they review. */
+let allowed = new Set<string>();
 
 /** A chat as the pages name it, by its conversation; the mock's conversations are `k-TOPIC`. */
 const CHATS: Record<string, { topic: string; title: string; project: string }> = {
@@ -158,10 +161,10 @@ const PAGES: Record<string, { html: () => string; state: () => unknown }> = {
   "checklist-b81d07": { html: () => assemble("checklist"), state: () => ({ ...CHECKLIST_STATE, title: "Release 0.9" }) },
 };
 
-/** As it started: sources, installs, instances, and their pages and state. */
+/** As it started: sources, what was allowed, instances, and their pages and state. */
 export function resetApps() {
   sources = INITIAL_SOURCES.map((s) => ({ ...s, apps: [...s.apps] }));
-  installed = new Set();
+  allowed = new Set();
   instances = INITIAL_INSTANCES.map((i) => ({ ...i }));
   for (const [page, p] of Object.entries(PAGES)) {
     if (!pageBlobId(page)) pageBlob(p.html(), `${page}.html`);
@@ -200,7 +203,7 @@ const listed = (name: string): [Source, App] | undefined => {
   for (const s of sources) for (const a of s.apps) if (full(s, a) === name) return [s, a];
   return undefined;
 };
-const runs = (s: Source, a: App) => s.trust !== "added" || installed.has(full(s, a));
+const runs = (s: Source, a: App) => !s.review || allowed.has(full(s, a));
 const iconOf = (a?: App) => ({ symbol: a?.icon ?? "grid" });
 const size = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
 const draft = (name: string, title: string) => `Use the Vendetta app ${name} ("${title}") for this: run "vendetta apps use ${name}" and follow its notes.`;
@@ -273,13 +276,13 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
         kind: "row",
         title: a.name,
         icon: iconOf(a),
-        spans: [{ text: a.version, faint: true }, ...(s.trust === "added" && !installed.has(name) ? [{ text: "Not installed", tone: "muted" }] : [])],
+        spans: [{ text: a.version, faint: true }, ...(s.review && !allowed.has(name) ? [{ text: "Waiting for you", tone: "muted" }] : [])],
         text: a.summary,
         on: { page: appPage(name) },
         facets: { source: [s.name] },
         search: [a.name, a.summary, name, ...a.tags],
       };
-      // An app that may run shows itself above its name; an added source's app not installed keeps its icon.
+      // An app that may run shows itself above its name; a reviewed source's app waiting for the owner keeps its icon.
       if (runs(s, a) && previews.has(name)) {
         nodes[`p:${name}`] = { kind: "page_preview", page: `preview-${s.name}-${a.id}`, aspect: 4 / 3, label: `${a.name} preview` };
         nodes[key].media = `p:${name}`;
@@ -297,17 +300,31 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     const key = `s:${s.name}`;
     const spans: J[] = [{ text: `${s.apps.length} ${s.apps.length === 1 ? "app" : "apps"}` }];
     if (s.url) spans.push({ text: s.url, faint: true });
+    if (s.review) spans.push({ text: "Reviews each app", tone: "accent" });
     if (s.error) spans.push({ text: s.error, tone: "alarm" });
     else if (s.fetched) spans.push({ time: now - s.fetched, style: "age" });
     const row: J = { kind: "row", title: sourceTitle(s), spans, on: { filter: { source: [s.name] } } };
     if (s.trust === "added") {
       row.actions = [
         { label: "Refresh", on: { action: "source_refresh", args: { name: s.name } }, aria: `Refresh ${s.name}` },
+        s.review
+          ? {
+              label: "Stop reviewing",
+              on: { action: "source_review", args: { name: s.name, review: false } },
+              aria: `Stop reviewing ${s.name}'s apps`,
+              ask: { title: `Stop reviewing ${s.name}?`, text: "Agents can use every app of this source at its current version, and its updates at once.", choices: [{ label: "Stop reviewing", style: "primary", on: { action: "source_review", args: { name: s.name, review: false } } }] },
+            }
+          : {
+              label: "Review each app",
+              on: { action: "source_review", args: { name: s.name, review: true } },
+              aria: `Review each of ${s.name}'s apps`,
+              ask: { title: `Review ${s.name}'s apps?`, text: "Each app waits for your Allow before agents use it, and so does each update. Apps in use stay allowed at their current version.", choices: [{ label: "Review each app", style: "primary", on: { action: "source_review", args: { name: s.name, review: true } } }] },
+            },
         {
           label: "Remove",
           on: { action: "source_remove", args: { name: s.name } },
           aria: `Remove ${s.name}`,
-          ask: { title: `Remove ${s.name}?`, text: "Its apps leave the marketplace, and what you installed from it stops running for agents. Pages in use keep their files.", choices: [{ label: "Remove", style: "destructive", on: { action: "source_remove", args: { name: s.name } } }] },
+          ask: { title: `Remove ${s.name}?`, text: "Its apps leave the marketplace and stop running for agents. Pages in use keep their files.", choices: [{ label: "Remove", style: "destructive", on: { action: "source_remove", args: { name: s.name } } }] },
         },
       ];
     }
@@ -323,10 +340,11 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     on: { action: "source_add" },
     ask: {
       title: "Add a source",
-      text: "A source is a public index of apps. Its apps run only once you install each one.",
+      text: "Agents will follow the notes of this source's apps.",
       fields: [
         { id: "name", label: "Name", placeholder: "ana" },
         { id: "url", label: "Index URL", placeholder: "https://example.com/apps/index.json" },
+        { id: "review", label: "Review each app before agents use it", kind: "toggle" },
       ],
       choices: [{ label: "Add", style: "primary", on: { action: "source_add" } }],
     },
@@ -372,10 +390,10 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
   const top = ["head", "facts"];
   nodes.head = { kind: "header", title: a.name };
   nodes.facts = { kind: "row", title: name, icon: iconOf(a), spans: [{ text: `Version ${a.version}` }, { text: sourceTitle(s), faint: true }, ...a.tags.map((t) => ({ text: t, tone: "muted" }))] };
-  if (s.trust === "added") {
-    nodes.trust = installed.has(name)
-      ? { kind: "notice", kicker: "Installed", text: `Version ${a.version} from ${s.name}.`, tone: "ok" }
-      : { kind: "notice", kicker: "Not installed", text: `From ${s.name}, a source you added. Agents can use it once you install it.`, tone: "ask" };
+  if (s.review) {
+    nodes.trust = allowed.has(name)
+      ? { kind: "notice", kicker: "Allowed", text: `Version ${a.version} from ${s.name}.`, tone: "ok" }
+      : { kind: "notice", kicker: "Waiting for you", text: `From ${s.name}, a source whose apps you review. Agents can use it once you allow it.`, tone: "ask" };
     top.push("trust");
   }
   const local = LOCAL.find((l) => `local/${l.id}` === name);
@@ -388,17 +406,17 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
   nodes.send = { kind: "button", label: "Send to an agent", style: "primary", on: { navigate: { forward: { draft: text } } } };
   nodes.new = { kind: "button", label: "New agent with it", icon: { symbol: "plus" }, style: "secondary", on: { navigate: { new_agent: { draft: text } } } };
   if (runs(s, a)) buttons.push("send", "new");
-  if (s.trust === "added" && !installed.has(name)) {
-    nodes.install = {
+  if (s.review && !allowed.has(name)) {
+    nodes.allow = {
       kind: "button",
-      label: "Install",
+      label: "Allow",
       style: "primary",
-      on: { action: "install", args: { app: name } },
-      confirm: `Install ${a.name} ${a.version} from ${s.name} (${s.url})? Its files: ${a.files.map((f) => `${f.path} ${f.sha256.slice(0, 12)}`).join(", ")}.`,
+      on: { action: "allow", args: { app: name } },
+      confirm: `Let agents use ${a.name} ${a.version} from ${s.name} (${s.url}) and follow its notes? Its files: ${a.files.map((f) => `${f.path} ${f.sha256.slice(0, 12)}`).join(", ")}.`,
     };
-    buttons.push("install");
+    buttons.push("allow");
   }
-  // Opening an added source's app not installed fetches its files and writes its preview.
+  // Opening a reviewed source's app waiting for the owner fetches its files and writes its preview.
   const shot = previews.has(name) || s.trust === "added" ? writePreview(s, a) : undefined;
   if (shot) {
     nodes.preview = { kind: "button", label: "Preview", style: "ghost", on: { action: "preview", args: { app: name } } };
@@ -468,11 +486,22 @@ export function appsAction(on: J, context: J = {}): J {
       delete i.newer;
       return { ok: true, notice: `Updated ${i.title}; its state is kept` };
     }
-    case "install": {
-      installed.add(args.app);
+    case "allow": {
+      allowed.add(args.app);
       const found = listed(args.app);
       if (found) writePreview(...found);
-      return { ok: true, notice: "Installed" };
+      return { ok: true, notice: "Allowed" };
+    }
+    case "source_review": {
+      const source = sources.find((s) => s.name === args.name && s.trust === "added");
+      if (!source) return { ok: false, message: `No source ${args.name}` };
+      source.review = args.review === true;
+      // Off forgets what was allowed; on keeps what is in use allowed.
+      const own = (app: string) => app.startsWith(`${source.name}/`);
+      allowed = new Set([...allowed].filter((app) => !own(app)));
+      if (source.review) for (const i of instances) if (own(i.app)) allowed.add(i.app);
+      for (const a of source.apps) if (runs(source, a)) writePreview(source, a);
+      return { ok: true, notice: source.review ? "Each app now waits for your Allow" : "Agents can use every app of it" };
     }
     case "local_remove": {
       const local = sources.find((s) => s.trust === "local")!;
@@ -487,7 +516,7 @@ export function appsAction(on: J, context: J = {}): J {
       if (!/^[a-z0-9-]{1,19}$/.test(name)) return { ok: false, message: "A source's name is a lowercase word" };
       if (!url.startsWith("https://")) return { ok: false, message: "A source's index is an https URL" };
       if (sources.some((s) => s.name === name)) return { ok: false, message: `There is already a source named ${name}` };
-      sources.push({ name, trust: "added", url, fetched: now, apps: [] });
+      sources.push({ name, trust: "added", url, fetched: now, review: context.fields?.review === "true", apps: [] });
       return { ok: true, notice: `Added ${name}` };
     }
     case "source_refresh":

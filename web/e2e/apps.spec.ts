@@ -235,18 +235,24 @@ for (const size of [
       await expect(frame.getByRole("heading", { name: "Walking lunge" })).toBeVisible();
     });
 
-    test(`Add source asks for a name and an index URL and sends them (${size.name})`, async ({ page }) => {
+    test(`Add source asks for a name, an index URL, and whether to review each app, and sends them (${size.name})`, async ({ page }) => {
       await openApps(page);
       await apps(page).getByRole("button", { name: "Add source" }).click();
       const dialog = page.getByRole("dialog", { name: "Add a source" });
+      await expect(dialog).toContainText("Agents will follow the notes of this source's apps.");
       await dialog.getByRole("textbox", { name: "Name" }).fill("lee");
       await dialog.getByRole("textbox", { name: "Index URL" }).fill("https://lee.example/apps/index.json");
+      const review = dialog.getByRole("switch", { name: "Review each app before agents use it" });
+      await expect(review).toHaveAttribute("aria-checked", "false");
+      await review.click();
+      await expect(review).toHaveAttribute("aria-checked", "true");
       if (!narrow) await shot(page, `add-source-${size.name}`);
       await dialog.getByRole("button", { name: "Add" }).click();
       await expect(dialog).toHaveCount(0);
       await expect(apps(page).getByRole("region", { name: "Sources", exact: true })).toContainText("https://lee.example/apps/index.json");
       const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string; node: string; context?: unknown }[];
-      expect(actions.filter((a) => a.plugin === "apps")).toEqual([{ plugin: "apps", page: "apps", node: "add-source", choice: 0, context: { fields: { name: "lee", url: "https://lee.example/apps/index.json" } } }]);
+      expect(actions.filter((a) => a.plugin === "apps")).toEqual([{ plugin: "apps", page: "apps", node: "add-source", choice: 0, context: { fields: { name: "lee", url: "https://lee.example/apps/index.json", review: "true" } } }]);
+      await expect(apps(page).getByRole("region", { name: "Sources", exact: true }).locator(".ui-row", { hasText: "lee" })).toContainText("Reviews each app");
     });
 
     test(`every app that runs shows itself on its card, a gallery two across on a phone (${size.name})`, async ({ page }) => {
@@ -270,10 +276,11 @@ for (const size of [
       const meals = vendetta.locator(".ui-row--card", { hasText: "Meal log" });
       await meals.scrollIntoViewIfNeeded();
       await expect(meals.frameLocator("iframe.page-preview__frame").getByText("1190", { exact: true }).first()).toBeVisible();
-      // An added source's app not installed keeps its icon alone.
+      // A reviewed source's app waiting for the owner keeps its icon alone, and says so.
       const added = market.locator(".ui-grid").nth(2);
       await expect(added.locator(".page-preview")).toHaveCount(0);
       await expect(added.locator(".ui-row__icon")).toHaveCount(2);
+      await expect(added.getByText("Waiting for you")).toHaveCount(2);
       // Two across on a phone, more on a wide window.
       const boxes = await vendetta.locator(".ui-row--card").evaluateAll((cards) => cards.slice(0, 5).map((c) => c.getBoundingClientRect().top));
       const across = boxes.filter((top) => Math.abs(top - boxes[0]) < 2).length;
@@ -294,10 +301,13 @@ for (const size of [
       else expect(s!.x + s!.width).toBeLessThanOrEqual(a!.x);
       // Phone-shaped: taller than wide.
       expect(s!.height / s!.width).toBeGreaterThan(2);
-      // An added source's app not installed is drawn once its page opens, from its fetched files.
+      // A reviewed source's app waiting for the owner is drawn once its page opens, from its fetched files,
+      // with Allow.
       await open(page, "#/p/apps/app-ana_climbing-log");
       await expect(page.getByRole("img", { name: "Climbing log preview" })).toBeVisible();
       await expect(page.getByRole("img", { name: "Climbing log preview" }).frameLocator("iframe").getByRole("heading", { name: "Climbing log" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+      await expect(page.getByText("Waiting for you").first()).toBeVisible();
     });
 
     test(`Preview runs an app's page with sending and saving off (${size.name})`, async ({ page }) => {
