@@ -366,7 +366,7 @@
       "name": "Meal log",
       "version": "1.1.0",
       "summary": "The day's planned meals to tick, your own added with amounts, totals against kcal and macro targets; the day sent.",
-      "icon": "list",
+      "icon": "utensils",
       "tags": [
         "nutrition",
         "fitness",
@@ -471,7 +471,7 @@
       "name": "Sheet",
       "version": "1.1.0",
       "summary": "A small grid of text, numbers, and money with sums and a quantity × price column; edit, add rows, and send.",
-      "icon": "table",
+      "icon": "calculator",
       "tags": [
         "budget",
         "quote",
