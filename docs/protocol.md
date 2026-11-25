@@ -1273,7 +1273,7 @@ names) so it knows the calling agent's chat:
 | `add {dir}` | `plugin`, `owner`, `any` | Copies the checked app in the absolute `dir` into the owner's own, recording the calling chat; one there already is replaced only by a higher version. `{app, version, updated, folder}`. |
 | `local_remove {id}` | through `plugin_call` and the Apps page, the owner only | Removes one of the owner's own apps; instances keep their files. |
 | `source_list {}` | `plugin`, `owner`, `any` | `{sources: [{name, kind, url, apps, fetched_ms, error, configured}]}`. |
-| `source_add {name, url}`, `source_remove {name}` | `plugin`, `owner` | Adds an `https` index (fetched at once) or removes one added this way. |
+| `source_add {name, url}`, `source_remove {name}` | `plugin`, `owner` | Adds an `https` index (`http` only to loopback, for tests; fetched at once) or removes one added this way. |
 
 State is under `<state>/plugins/apps/` (`sources.json`, `cache/`, `installed/`,
 `instances.json`, `local.json`); the official apps under
