@@ -896,6 +896,13 @@ pub fn ui_visible(page: &str, filter: &str) -> String {
     crate::ui::visible_json(page, filter)
 }
 
+/// The page a `navigate` route opens in the viewer, as JSON (`ui::PageView`),
+/// or `null` when it is no `page_view` of a page's name.
+#[wasm_bindgen(js_name = uiPageView)]
+pub fn ui_page_view(route: &str) -> String {
+    crate::ui::page_view_json(route)
+}
+
 #[wasm_bindgen(js_name = scheduleRunLabel)]
 pub fn schedule_run_label(status: &str) -> String {
     crate::schedules::run_label(status)
