@@ -27,4 +27,6 @@ decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pa
 ## Validation
 
 `cargo nextest run -p vendetta-apps`, `python3 tests/apps.py`, and
-`python3 tests/apps_sources.py`; page changes also the web's `e2e/apps.spec.ts`.
+`python3 tests/apps_sources.py`; page changes also the web's `e2e/apps.spec.ts`, and
+`python3 tests/apps_device.py` (real OMP): the pages and an app in use through messaging,
+as a paired device sees them.

@@ -122,7 +122,8 @@ for (const size of [
     test(`an app in use opens beside its chat, and what its page sends reaches that chat (${size.name})`, async ({ page }) => {
       await openApps(page);
       await apps(page).getByRole("region", { name: "In use" }).locator(".ui-row__main", { hasText: "Training coach" }).click();
-      await expect(page).toHaveURL(/#\/view\/gym-log-3f9a1c$/);
+      // Never sent in its chat, the page opens with the chat messaging names from the row.
+      await expect(page).toHaveURL(/#\/view\/gym-log-3f9a1c\/t7$/);
       await expect(inUse(page).getByRole("heading", { name: "Gym log", level: 1 })).toBeVisible();
       const frame = inUse(page).frameLocator(".page-view__frame iframe");
       // The page draws the session its state holds, with the sets already ticked.
@@ -182,10 +183,11 @@ for (const size of [
     });
 
     test(`an open gym log switches to the new session the agent writes, and stops hearing once closed (${size.name})`, async ({ page }) => {
-      await open(page, "#/view/gym-log-3f9a1c");
+      // As a reload of the viewer opened from In use leaves it: the page and its chat.
+      await open(page, "#/view/gym-log-3f9a1c/t7");
       const frame = inUse(page).frameLocator(".page-view__frame iframe");
       await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
-      // Opened from a link, the viewer reads the Apps page: an instance gets no Save as app.
+      // Opened from its address, the viewer reads the Apps page: an instance gets no Save as app.
       await expect.poll(async () => (await (await fetch(`${MOCK}/ui-opened`)).json()) as string[]).toContain("apps/apps");
       await expect(inUse(page).getByRole("button", { name: "Download page" })).toBeVisible();
       await expect(inUse(page).getByRole("button", { name: "Save as app" })).toHaveCount(0);

@@ -159,12 +159,6 @@ export function resetApps() {
   }
 }
 
-/** The chat an instance belongs to, as messaging remembers the chat its page was delivered in. */
-export function instanceTopic(page: string): string | undefined {
-  const i = instances.find((x) => x.page === page);
-  return i ? CHATS[i.chat]?.topic : undefined;
-}
-
 const full = (s: Source, a: App) => `${s.name}/${a.id}`;
 const appPage = (name: string) => `app-${name.replace("/", "_")}`;
 const sourceTitle = (s: Source) => (s.trust === "official" ? "Vendetta" : s.trust === "local" ? "Yours" : s.name);
@@ -180,7 +174,11 @@ const draft = (name: string, title: string) => `Use the Vendetta app ${name} ("$
 /** As messaging shows it: a `{chat: {}}` on a node naming its chat opens that chat, or is left out. */
 function withChat(node: J): J {
   const chat = CHATS[node.chat_key]?.topic;
-  const fill = (on: J | undefined) => (on?.navigate?.chat && !on.navigate.chat.topic ? (chat ? { navigate: { chat: { topic: chat } } } : undefined) : on);
+  const fill = (on: J | undefined) => {
+    // A page_view gets the chat as its topic, the page's chat for a page never sent in one.
+    if (on?.navigate?.page_view) return { navigate: { page_view: { ...on.navigate.page_view, ...(chat ? { topic: chat } : {}) } } };
+    return on?.navigate?.chat && !on.navigate.chat.topic ? (chat ? { navigate: { chat: { topic: chat } } } : undefined) : on;
+  };
   const out: J = { ...node, chat: chat ?? null };
   if (node.on) {
     const on = fill(node.on);

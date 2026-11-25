@@ -175,7 +175,7 @@ export function App() {
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
       break;
     case "page_view":
-      screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} narrow={narrow} />;
+      screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} chatHint={route.topic} narrow={narrow} />;
       break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={backToSettings} />;
