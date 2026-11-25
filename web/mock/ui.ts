@@ -13,6 +13,7 @@ import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
+import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -35,6 +36,7 @@ export function resetUi() {
   resetDiff();
   resetForges();
   resetSecrets();
+  resetApps();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -218,6 +220,7 @@ export function contributions(): J[] {
     { plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } },
     ...diffContributions(),
     ...forgesContributions(),
+    ...appsContributions(),
     ...connections.contributions(),
     ...settingsContributions(),
   ];
@@ -233,6 +236,7 @@ function build(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   if (plugin === "diff") return diffPage(page);
   if (plugin === "forges") return forgesPage(page);
+  if (plugin === "apps") return appsPageOf(page);
   // The worker's own Settings page (mock/secrets.ts).
   if (plugin === "vendetta" && page === "secrets") return secretsPage();
   if (connections.owns(plugin)) return connections.page(plugin, page);
@@ -326,6 +330,15 @@ export function handleUi(ws: any, frame: J): boolean {
       }
       if (frame.plugin === "forges") {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...forgesAction(frame) }));
+        return true;
+      }
+      if (frame.plugin === "apps") {
+        const on = publishedOn(frame);
+        const body = typeof on?.action === "string" ? appsAction(on) : { ok: false, message: "No such action" };
+        setTimeout(() => {
+          out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
+          worldChanged();
+        }, 100);
         return true;
       }
       if (frame.plugin === "vendetta" && frame.page === "secrets") {
