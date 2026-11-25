@@ -34,16 +34,15 @@ extension Tree {
     /// Home with every project of this person's that has no agents: their own
     /// container projects, with how each machine is, projects shared with them,
     /// and every other project the app knows whose chats are all gone. They
-    /// follow the projects with agents, which keep their place.
+    /// follow the projects with agents, which keep their place. Chats is always
+    /// listed, first: with only the Master in it, as an empty project.
     /// `chatGroups` are the groups any chat is in, the Master's included: those
     /// are no project whose chats are all gone.
     /// `received` names the groups of shares this person still receives: a
-    /// share that ended leaves its group behind. `masterProject`, the
-    /// project the Master runs in, is not added: the Master's own row stands
-    /// for it.
+    /// share that ended leaves its group behind.
     public func withProjects(
         _ containers: [WireContainerProject], jobs: Jobs, groups: [String: ProjectGroup], received: Set<String> = [],
-        filter: String = "", masterProject: String? = nil, chatGroups: Set<String> = []
+        filter: String = "", chatGroups: Set<String> = []
     ) -> Tree {
         let query = filter.trimmingCharacters(in: .whitespaces)
         var shown = Set(sections.map(\.title))
@@ -58,13 +57,20 @@ extension Tree {
         for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy != nil && received.contains(group.id) {
             add(TreeSection(id: group.id, title: group.name, rows: []))
         }
-        for project in containers where project.name != masterProject {
+        let chats = Kit.constants.chats
+        var first: [TreeSection] = []
+        if !shown.contains(chats), query.isEmpty || chats.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil {
+            let id = groups.values.first { $0.sharedBy == nil && $0.name == chats }?.id ?? "chats"
+            shown.insert(chats)
+            first.append(TreeSection(id: id, title: chats, rows: []))
+        }
+        for project in containers where project.name != chats {
             let id = groups.values.first { $0.sharedBy == nil && $0.name == project.name }?.id ?? "container:\(project.name)"
             add(TreeSection(id: id, title: project.name, rows: [], status: ProjectStatus(project: project, jobs: jobs)))
         }
         // A project of one's own whose chats are all gone, as auto-delete leaves
         // it: still there to open, see its history, and start in.
-        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy == nil && group.name != masterProject && !chatGroups.contains(group.id) {
+        for group in groups.values.sorted(by: { $0.name < $1.name }) where group.sharedBy == nil && !chatGroups.contains(group.id) {
             add(TreeSection(id: group.id, title: group.name, rows: []))
         }
         // One with agents keeps its machine's label too: its group's state, live,
@@ -79,7 +85,14 @@ extension Tree {
             }
             return section
         }
-        return Tree(master: master, sections: marked + extra)
+        return Tree(master: master, sections: first + marked + extra)
+    }
+}
+
+extension Tree {
+    /// Home lists no project but Chats, empty, which is always there.
+    public var listsNothing: Bool {
+        sections.allSatisfy { $0.title == Kit.constants.chats && $0.rows.isEmpty }
     }
 }
 

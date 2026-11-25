@@ -2212,14 +2212,11 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 	public let web_push_key: String?
 	/// This device's person is the admin: it manages people (People).
 	public let admin: Bool?
-	/// The project the Master runs in: the apps list it as no project, as the
-	/// Master's own row stands for it. Absent without a Master.
-	public let master_project: String?
 	/// The server takes the `live` frame and shows Live Activities through
 	/// APNs (`[plugins.app.apns]` set).
 	public let live_activities: Bool?
 
-	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, master_project: String?, live_activities: Bool?) {
+	public init(personal_hub: Bool, narration: Bool, narration_rewrite: Bool, transcription: Bool?, voice_max_seconds: UInt32, web_push_key: String?, admin: Bool?, live_activities: Bool?) {
 		self.personal_hub = personal_hub
 		self.narration = narration
 		self.narration_rewrite = narration_rewrite
@@ -2227,7 +2224,6 @@ public struct WireFeatures: Codable, Equatable, Sendable {
 		self.voice_max_seconds = voice_max_seconds
 		self.web_push_key = web_push_key
 		self.admin = admin
-		self.master_project = master_project
 		self.live_activities = live_activities
 	}
 }

@@ -55,7 +55,7 @@ extension MockSocket {
     ]
     static let machineStopped = "groceries is stopped. Start it, or resume the conversation, which starts it."
     static let projects = [
-        "g-mux": "vendetta", "g-shop": "shop", "g-master": "vendetta-master", "g-coach": "peak-coach", "g-groceries": "groceries",
+        "g-mux": "vendetta", "g-shop": "shop", "g-master": "Chats", "g-coach": "peak-coach", "g-groceries": "groceries",
     ]
     /// What each chat last asked and was told, oldest first.
     static func peek(_ topic: String, now: Double) -> [JSON] {

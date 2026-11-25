@@ -205,9 +205,6 @@ public struct ChatState: Codable, Equatable, Sendable {
     public var projectFiles = ProjectFiles()
     /// This device's person is the admin, whose devices manage people.
     public var admin = false
-    /// The project the Master runs in: the lists show it as no project, as
-    /// the Master's own row stands for it. Nil without a Master.
-    public var masterProject: String?
     /// How many messages' copies asked for with `get_message` are still on their way.
     public internal(set) var awaitingCopies = 0
 
@@ -223,7 +220,6 @@ public struct ChatState: Codable, Equatable, Sendable {
             && a.voiceMaxSeconds == b.voiceMaxSeconds && a.device == b.device && a.queues == b.queues
             && a.progress == b.progress
             && a.droppedQueues == b.droppedQueues && a.projectFiles == b.projectFiles && a.admin == b.admin
-            && a.masterProject == b.masterProject
             && a.awaitingCopies == b.awaitingCopies
     }
 

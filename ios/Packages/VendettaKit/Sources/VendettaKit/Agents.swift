@@ -142,27 +142,32 @@ public struct ProjectSession: Equatable, Sendable, Identifiable, Hashable {
         self.sharedBy = sharedBy
     }
 
+    /// Chats, Vendetta's own project: a new agent there gets a folder of its own.
+    public static let chats = ProjectSession(name: Kit.constants.chats, cwd: "")
+
+    /// Whether this is one's own Chats, which an agent starts in by naming no project.
+    public var isChats: Bool { group == nil && name == Kit.constants.chats }
+
     /// Projects as the server lists them: once each, most recently used first.
     public static func list(_ value: JSON) -> [ProjectSession] {
         ((try? value["sessions"].decode([WireProject].self)) ?? []).map { ProjectSession(name: $0.name, cwd: $0.cwd) }
     }
 
-    /// The projects a new agent can start in: the server's, then the person's
-    /// own container projects it does not list yet, as a fresh Vendetta has
-    /// none of the first until an agent starts in one. One still being made
-    /// is not ready to.
+    /// The projects a new agent can start in: Chats first, then the server's,
+    /// then the person's own container projects it does not list yet, as a
+    /// fresh Vendetta has none of the first until an agent starts in one. One
+    /// still being made is not ready to.
     /// One the list still reads absent is ready once its create job is done:
     /// the list was read before the machine linked.
-    /// `masterProject`, where the Master runs alone, is not one.
     public static func launchable(
         _ projects: [ProjectSession], containers: [WireContainerProject], received: [WireReceivedShare] = [],
-        jobs: Jobs = Jobs(), masterProject: String? = nil
+        jobs: Jobs = Jobs()
     ) -> [ProjectSession] {
-        let projects = projects.filter { $0.name != masterProject }
+        let projects = [chats] + projects.filter { !$0.isChats }
         let listed = Set(projects.map(\.name))
         let ready = containers.filter {
             ($0.state != .absent || ProjectStatus(project: $0, jobs: jobs) == .running)
-                && !$0.repo.isEmpty && !listed.contains($0.name) && $0.name != masterProject
+                && !$0.repo.isEmpty && !listed.contains($0.name)
         }
         // Projects others share with this person, agents or not, while their Vendetta is linked.
         let shared = received.compactMap { share in

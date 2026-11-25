@@ -35,19 +35,15 @@ struct NewChatScreen: View {
 
     /// Projects past this many open in a searchable list instead of a menu.
     static let menuProjects = 10
-    /// The folder new chats go to unless another is chosen.
-    static let conversations = "conversations"
-
     private var managing: Bool { kind == .manager }
 
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
             model.projects, containers: model.containerProjects[""] ?? [],
-            received: managing ? [] : (model.shares?.received ?? []), jobs: model.jobs,
-            masterProject: model.listing.masterProject)
+            received: managing ? [] : (model.shares?.received ?? []), jobs: model.jobs)
     }
 
-    /// The chosen project, else the one it opened from, else conversations, else the first.
+    /// The chosen project, else the one it opened from, else Chats.
     private var session: ProjectSession? {
         let all = launchProjects
         return all.first { $0.name == chosen } ?? Self.defaultProject(all, opened: project)
@@ -57,7 +53,7 @@ struct NewChatScreen: View {
     /// than starting elsewhere.
     static func defaultProject(_ projects: [ProjectSession], opened: String?) -> ProjectSession? {
         if let opened { return projects.first { $0.name == opened } }
-        return projects.first { $0.name == conversations || $0.cwd.hasSuffix("/" + conversations) } ?? projects.first
+        return projects.first(where: \.isChats) ?? projects.first
     }
 
     /// The Master the chat list heads with: the most recently active, as an
