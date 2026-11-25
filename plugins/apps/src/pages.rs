@@ -138,8 +138,8 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         for app in &index.apps {
             let full = format!("{}/{}", catalog.name, app.id);
             let key = format!("a:{full}");
+            // The version and source on the name's line; the summary under it (`text`).
             let mut spans = vec![
-                json!({"text": app.summary}),
                 json!({"text": format!("{} · {}", source_title(catalog), app.version), "faint": true}),
             ];
             if catalog.trust == Trust::Added && !store.installed.contains_key(&full) {
@@ -150,7 +150,7 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
             nodes.insert(
                 key.clone(),
                 json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
-                    "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
+                    "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
             );
             if catalog.trust == Trust::Local {
                 yours.push(key);
