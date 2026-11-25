@@ -188,3 +188,17 @@ test("a page_view of a page the folder no longer has says so", async ({ page }) 
   await open(page, "#/view/gone-page");
   await expect(page.getByRole("alert").filter({ hasText: "No page has that name" })).toBeVisible();
 });
+
+test.describe("phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test("the screens a phone's dock has no room for, Apps among them, are in the list's ⋯ menu", async ({ page }) => {
+    await open(page, "#/");
+    const dock = page.getByRole("navigation", { name: "Screens" });
+    for (const name of ["Chats", "Overview", "Tasks", "Schedules", "Settings"]) await expect(dock.getByRole("button", { name })).toBeVisible();
+    await expect(dock.getByRole("button", { name: "Apps" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New agent" }).last()).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "More", exact: true }).tap();
+    await page.getByRole("menuitem", { name: "Apps" }).tap();
+    await expect(apps(page).getByRole("heading", { name: "Apps", level: 1 })).toBeVisible();
+  });
+});
