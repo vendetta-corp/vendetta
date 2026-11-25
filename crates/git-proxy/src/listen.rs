@@ -36,10 +36,38 @@ pub struct Spot {
 /// One socket of a target, with its connections.
 pub struct Listener {
     pub stop: Arc<AtomicBool>,
-    pub connections: Arc<Mutex<Vec<UnixStream>>>,
+    /// The connections being served, each removed once it ends, so stopping
+    /// can end them all.
+    pub connections: Connections,
     pub open: Arc<AtomicUsize>,
     pub refused_ms: Arc<AtomicU64>,
     pub thread: Option<thread::JoinHandle<()>>,
+}
+
+/// The connections a listener serves now, by a number of their own.
+pub type Connections = Arc<Mutex<std::collections::HashMap<u64, UnixStream>>>;
+
+/// The open-files limit raised to its hard limit, so a burst of connections
+/// is not refused at a low soft limit.
+pub fn raise_open_files() {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: getrlimit writes one rlimit into `limit`; setrlimit reads it.
+    unsafe {
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 && limit.rlim_cur < limit.rlim_max
+        {
+            limit.rlim_cur = limit.rlim_max;
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                eprintln!(
+                    "{}: could not raise the open-files limit: {}",
+                    crate::program(),
+                    std::io::Error::last_os_error()
+                );
+            }
+        }
+    }
 }
 
 /// The connections open, in all and per person.
@@ -219,7 +247,7 @@ pub fn listen(
     let listener = bind(spot, socket)?;
     let state = Listener {
         stop: Arc::new(AtomicBool::new(false)),
-        connections: Arc::new(Mutex::new(Vec::new())),
+        connections: Arc::default(),
         open: Arc::new(AtomicUsize::new(0)),
         refused_ms: Arc::new(AtomicU64::new(0)),
         thread: None,
@@ -263,7 +291,7 @@ pub struct Accepting {
     pub path: PathBuf,
     pub slots: Arc<Slots>,
     pub stop: Arc<AtomicBool>,
-    pub connections: Arc<Mutex<Vec<UnixStream>>>,
+    pub connections: Connections,
     pub open: Arc<AtomicUsize>,
     pub refused: Arc<AtomicU64>,
     /// The JSON body of a 503 when full; with none, the connection is closed.
@@ -285,6 +313,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
         busy,
         handler,
     } = accepting;
+    let mut next = 0u64;
     while !stop.load(Ordering::Acquire) {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
@@ -321,24 +350,26 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
             }
             continue;
         };
+        next += 1;
+        let number = next;
         if let Ok(clone) = stream.try_clone() {
-            let mut list = connections.lock().unwrap();
-            list.retain(|stream| peer_uid(stream).is_some() && stream.peer_addr().is_ok());
-            list.push(clone);
+            connections.lock().unwrap().insert(number, clone);
         }
         let handler = handler.clone();
+        let served = connections.clone();
         let spawned = thread::Builder::new()
             .name("proxy conn".into())
             .spawn(move || {
-                // Ended here once served: the list above holds a clone.
-                let end = stream.try_clone();
                 handler(stream);
-                if let Ok(end) = end {
+                // The list's clone is the connection's last descriptor: ended
+                // and closed here, or the client never sees it end.
+                if let Some(end) = served.lock().unwrap().remove(&number) {
                     let _ = end.shutdown(std::net::Shutdown::Both);
                 }
                 drop(slot);
             });
         if spawned.is_err() {
+            connections.lock().unwrap().remove(&number);
             eprintln!(
                 "{}: {id}: could not start a connection thread",
                 crate::program()
@@ -350,7 +381,7 @@ pub fn accept(listener: UnixListener, accepting: Accepting) {
 
 pub fn stop_listener(listener: Listener) {
     listener.stop.store(true, Ordering::Release);
-    for stream in listener.connections.lock().unwrap().drain(..) {
+    for (_, stream) in listener.connections.lock().unwrap().drain() {
         let _ = stream.shutdown(std::net::Shutdown::Both);
     }
     if let Some(thread) = listener.thread {
@@ -369,3 +400,67 @@ pub struct Limits {
 }
 
 pub const REFUSED_FOR: u64 = 3600 * 1000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read};
+
+    fn open_files() -> usize {
+        std::fs::read_dir("/proc/self/fd").unwrap().count()
+    }
+
+    /// Served connections leave no descriptor behind, whether the handler or
+    /// the client ends them.
+    #[test]
+    fn connections_close_once_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let spot = Spot {
+            id: "test".into(),
+            dir: dir.path().join("target"),
+            inside: dir.path().join("target"),
+            // SAFETY: getuid has no preconditions.
+            uid: unsafe { libc::getuid() },
+            owner: String::new(),
+        };
+        let slots = Slots::new(Limits {
+            per_target: 8,
+            per_person: 8,
+            in_all: 8,
+        });
+        let handler: Handler = Arc::new(|stream: UnixStream| {
+            let mut line = String::new();
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut line).is_ok() && line == "echo\n" {
+                let _ = (&stream).write_all(b"ok\n");
+            }
+        });
+        let listener = listen(&spot, "test.sock", &slots, None, handler).unwrap();
+        let path = spot.dir.join("test.sock");
+        let settle = |wanted: usize| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while (open_files() > wanted || listener.open.load(Ordering::Acquire) > 0)
+                && std::time::Instant::now() < deadline
+            {
+                thread::sleep(Duration::from_millis(10));
+            }
+            open_files()
+        };
+        let baseline = settle(usize::MAX);
+        for round in 0..200 {
+            let mut client = UnixStream::connect(&path).unwrap();
+            if round % 2 == 0 {
+                // Served: the handler answers and the proxy ends it.
+                client.write_all(b"echo\n").unwrap();
+                let mut answer = String::new();
+                client.read_to_string(&mut answer).unwrap();
+                assert_eq!(answer, "ok\n");
+            }
+            // Otherwise the client goes away before asking.
+        }
+        assert_eq!(settle(baseline), baseline);
+        assert!(listener.connections.lock().unwrap().is_empty());
+        assert_eq!(slots.held(), (0, 0));
+        stop_listener(listener);
+    }
+}

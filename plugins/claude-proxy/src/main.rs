@@ -8,8 +8,8 @@
 use vendetta_claude_proxy::{
     forward,
     listen::{
-        Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
-        stop_listener,
+        Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, raise_open_files,
+        remove_stale, stop_listener,
     },
     share::{self, Picked, Sharing},
     token,
@@ -362,6 +362,7 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::exit_on_panic();
     watch_termination()?;
+    raise_open_files();
     let config: Config = load_config(cli.config.as_deref())?;
     let person = config.person.is_some();
     let settings = config.plugins.proxy;

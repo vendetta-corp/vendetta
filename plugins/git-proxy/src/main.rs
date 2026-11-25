@@ -18,8 +18,8 @@ use std::{
 use vendetta_git_proxy::{
     git,
     listen::{
-        Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, remove_stale,
-        stop_listener, write_gitconfig,
+        Handler, Limits, Listener, REFUSED_FOR, Slots, Spot, listen, quiet_error, raise_open_files,
+        remove_stale, stop_listener, write_gitconfig,
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
@@ -211,6 +211,7 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::exit_on_panic();
     watch_termination()?;
+    raise_open_files();
     let config: Config = load_config(cli.config.as_deref())?;
     let client = Client::from_env("git-proxy")?;
     let heartbeat = Heartbeat::new("Git proxy", Duration::from_secs(120));
