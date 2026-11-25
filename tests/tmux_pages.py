@@ -4,7 +4,10 @@ plugin's page drawn by the chooser's plugin page renderer, with fixture
 agents in its lanes; search and the filter narrow them; Enter on a card
 opens its pane; a scripted plugin's `nav` page sits beside it as a tab, and
 its button's action reaches the plugin through `ui_call`, its notice shown;
-narrow, the lanes are tabs that Left and Right switch.
+narrow, the lanes are tabs that Left and Right switch. The apps plugin's Apps
+page: the app in use and the tiles as a list with their text, its page's link on
+Enter and its agent on o, search, an app's page with folded notes, Preview, Send
+to an agent, and Add source's typed fields and a source's Remove asking first.
 
 Usage, after cargo build --profile itest --locked: tests/tmux_pages.py
 """
@@ -15,6 +18,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -67,7 +71,7 @@ call("report_health", {"state": "running"})
 while True:
     while events:
         event = events.pop(0)
-        if event.get("kind") != "ui_call":
+        if event.get("kind") != "ui_call" or event.get("plugin", "notes") != "notes":
             continue
         taken = call("ui_take", {"call": event["call"]})["result"]
         call("ui_reply", {"call": event["call"], "result": {"notice": "Pinged with " + json.dumps(taken["args"])}})
@@ -82,6 +86,9 @@ SERVER = f'codex-tui-vendetta-pages-{os.getpid()}'
 ENV = {**os.environ, 'TERM': 'xterm-256color'}
 ENV.pop('TMUX', None)
 ENV.pop('NO_COLOR', None)
+# No desktop: a page the chooser opens is said with its link, never opened in a browser.
+for variable in ('DISPLAY', 'WAYLAND_DISPLAY'):
+    ENV.pop(variable, None)
 
 
 def tmux(*args):
@@ -126,7 +133,7 @@ def stat_start(pid):
     return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
 
 
-for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard'):
+for name in ('vendetta', 'vendetta-tui', 'vendetta-dashboard', 'vendetta-apps'):
     assert BINARY.with_name(name).is_file(), f'Build {name} first: cargo build --profile itest --locked'
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 200, 0, 0))
@@ -165,8 +172,22 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
         notes = Path(temp) / 'notes.py'
         notes.write_text(NOTES)
         worker_config = Path(temp) / 'worker.toml'
-        worker_config.write_text(owned_worker.tmux_table(socket) + '[plugins.dashboard]\n'
+        # The apps plugin over the repository's marketplace, its data in the test's own folder.
+        data = Path(temp) / 'data'
+        shutil.copytree(ROOT / 'marketplace', data / 'vendetta/marketplace/vendetta')
+        ENV['XDG_DATA_HOME'] = str(data)
+        worker_config.write_text(owned_worker.tmux_table(socket) + '[plugins.dashboard]\n[plugins.apps]\n'
                                  f'[plugins.notes]\ncommand = {json.dumps([sys.executable, str(notes)])}\n')
+        # The gym log in use by the first agent's chat, as `vendetta apps use` leaves it.
+        conversation = f'vendetta:conversation:v1/5:codex/{len("pages-" + first.lstrip("%"))}:pages-{first.lstrip("%")}'
+        apps_state = vendetta_state / 'plugins/apps'
+        apps_state.mkdir(parents=True)
+        (apps_state / 'instances.json').write_text(json.dumps({'list': [{
+            'page': 'gym-log-3f9a1c', 'app': 'vendetta/gym-log', 'version': '1.1.0', 'digest': '',
+            'title': 'Push day', 'chat': conversation, 'created_ms': int(time.time() * 1000),
+            'used_ms': int(time.time() * 1000), 'closed': False}]}))
+        (vendetta_state / 'pages').mkdir()
+        (vendetta_state / 'pages/gym-log-3f9a1c.html').write_text('<!doctype html><title>Push day</title>')
         worker_log = Path(temp) / 'worker.log'
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, worker_log))
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
@@ -250,14 +271,152 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
                  'the chooser did not start')
         key('w')
         wait_for(lambda: 'Needs you 1' in screen(), 'w did not open the overview')
+        # The Apps page comes first among the nav pages; Notes after it.
+        key('Tab')
+        wait_for(lambda: 'in the marketplace' in screen(), 'Tab did not open the Apps page')
         key('Tab')
         wait_for(lambda: 'Notes page' in screen() and 'Ping the plugin' in screen(), 'Tab did not open the Notes page')
         key('Down')
         key('Enter')
         wait_for(lambda: 'Pinged with {"n": 1}' in screen(), 'the button\'s action did not reach the plugin')
         key('BTab')
+        key('BTab')
         wait_for(lambda: 'Needs you 1' in screen(), 'Shift+Tab did not go back to the overview')
         print('PASS another plugin\'s nav page sits beside the overview, and its action reaches the plugin')
+
+        shots = os.environ.get('VENDETTA_TEST_SHOTS')
+
+        def shot(name):
+            if shots:
+                Path(shots).mkdir(parents=True, exist_ok=True)
+                (Path(shots) / f'{name}.txt').write_text(screen() + '\n')
+                (Path(shots) / f'{name}.ansi').write_text(tmux('capture-pane', '-p', '-e', '-t', chooser) + '\n')
+
+        # The Apps page, a tab after the overview: the app in use, the tiles a list.
+        key('Tab')
+        wait_for(lambda: '1 in use · 14 in the marketplace' in screen(), 'Tab did not open the Apps page')
+        apps = screen()
+        lines = apps.splitlines()
+
+        def line_of(words, shown=None):
+            return next(i for i, line in enumerate((shown or screen()).splitlines()) if words in line)
+
+        assert 'Push day · Pages first · alpha' in apps, apps
+        assert line_of('Push day', apps) == line_of('Update available Gym log', apps) + 1, apps
+        assert line_of('Log a session set by set', apps) == line_of('Gym log 1.1.0', apps) + 1, apps
+        # One tile after another, each name with its text, no gap where a preview was.
+        assert line_of('Checklist 1.1.0', apps) == line_of('Board 1.1.0', apps) + 2, apps
+        assert 'preview' not in apps.lower(), apps
+        shot('tui-apps')
+        print('PASS the Apps page lists the app in use and every tile with its text beneath')
+
+        # Enter on the app in use: the page's link, said, with the key to its chat.
+        key('Home')
+        wait_for(lambda: any('▌' in line and 'Gym log' in line for line in screen().splitlines()),
+                 'Home did not select the app in use')
+        key('Enter')
+        wait_for(lambda: 'Open Gym log in a browser: file://' in screen()
+                 and 'gym-log-3f9a1c.html; o opens its chat' in screen(),
+                 'Enter on the app in use did not give its page\'s link')
+        print('PASS Enter on an app in use gives its page\'s link, and o for its chat')
+
+        # Search narrows the tiles; an app's page: its text, folded notes, and buttons.
+        key('/')
+        text('meal')
+        key('Enter')
+        wait_for(lambda: 'Meal log 1.1.1' in screen() and 'Board 1.1.0' not in screen(),
+                 'search did not narrow the tiles')
+        for _ in range(4):
+            if any('▌' in line and 'Meal log' in line for line in screen().splitlines()):
+                break
+            key('Down')
+        key('Enter')
+        wait_for(lambda: 'vendetta/meal-log' in screen() and '▸ Notes for the agent' in screen(),
+                 'Enter did not open the app\'s page')
+        for _ in range(8):
+            if '▌▸ Notes for the agent' in screen():
+                break
+            key('Down')
+        key('Space')
+        wait_for(lambda: '▾ Notes for the agent' in screen() and '## The state' not in screen()
+                 and 'vendetta apps use' in screen(), 'Space did not open the notes')
+        shot('tui-app-page')
+        print('PASS search narrows the tiles; an app\'s page opens, its folded notes open with Space')
+
+        # Preview: its link; Send to an agent: the picker, then the draft to finish.
+        for _ in range(8):
+            if 'Enter press' in screen():
+                break
+            key('Up')
+        key('Right')
+        key('Right')
+        key('Enter')
+        wait_for(lambda: 'Open the preview in a browser: file://' in screen()
+                 and 'preview-vendetta-meal-log.html' in screen(), 'Preview did not give the preview\'s link')
+        key('Left')
+        key('Left')
+        key('Enter')
+        wait_for(lambda: 'Send to agent' in screen() and 'Pages first' in screen(), 'Send did not list the agents')
+        key('Enter')
+        wait_for(lambda: 'vendetta apps use vendetta/meal-log' in screen(), 'the draft did not reach the message')
+        key('Escape')
+        key('Escape')
+        wait_for(lambda: '14 in the marketplace' in screen(), 'Esc did not go back to the Apps page')
+        # The search kept on the way back; Esc clears it.
+        key('Escape')
+        wait_for(lambda: 'Board 1.1.0' in screen(), 'Esc did not clear the search')
+        print('PASS Preview gives its link; Send to an agent puts the draft in the chosen agent\'s message')
+
+        # Add source: its fields typed, sent with the choice; Remove asks first.
+        key('End')
+        key('Enter')
+        wait_for(lambda: 'Index URL' in screen(), 'Add source did not ask for its fields')
+        text('lee')
+        key('Tab')
+        text('https://localhost:9/apps/index.json')
+        key('Enter')
+        key('Enter')
+        wait_for(lambda: 'Added lee' in screen(), 'the source was not added from the typed fields', timeout=30)
+        wait_for(lambda: 'apps lee https://localhost:9/apps/index.json' in screen(), 'the source\'s row did not come')
+        key('End')
+        for _ in range(4):
+            if any('▌' in line and ' lee ' in line for line in screen().splitlines()):
+                break
+            key('Up')
+        key('a')
+        wait_for(lambda: 'Remove' in screen() and 'Refresh' in screen(), 'a did not open the source\'s actions')
+        for _ in range(3):
+            if any('▌' in line and 'Remove' in line for line in screen().splitlines()):
+                break
+            key('Down')
+        key('Enter')
+        wait_for(lambda: 'Remove lee?' in screen(), 'Remove did not ask first')
+        key('1')
+        wait_for(lambda: 'Removed' in screen() and 'localhost:9' not in screen(),
+                 'the source was not removed')
+        print('PASS Add source sends its typed fields; a source\'s Remove asks first')
+
+        # Phone-sized, each tile's text wraps beneath its name.
+        tmux('resize-window', '-t', chooser, '-x', '60', '-y', '40')
+        wait_for(lambda: all(len(line.rstrip()) <= 60 for line in screen().splitlines())
+                 and 'Log a session set by set; rest timers and the session' in screen()
+                 and 'sent to your trainer.' in screen(), 'narrow, the tiles\' text did not wrap')
+        narrow = screen()
+        assert line_of('sent to your trainer.', narrow) == line_of('Log a session', narrow) + 1, narrow
+        shot('tui-apps-narrow')
+        tmux('resize-window', '-t', chooser, '-x', '200', '-y', '50')
+        print('PASS phone-sized, the tiles\' text wraps beneath their names')
+
+        # o on the app in use opens its agent's pane.
+        key('Home')
+        key('o')
+        wait_for(lambda: tmux('display-message', '-p', '-c', client_name, '#{pane_id}') == first,
+                 'o did not show the app\'s agent\'s pane')
+        print('PASS o on an app in use shows its agent\'s pane')
+        open_chooser()
+        wait_for(lambda: 'alpha' in screen(), 'the chooser did not start again')
+        key('w')
+        wait_for(lambda: 'Needs you 1' in screen(), 'w did not open the overview again')
 
         # Narrow, one lane shows at a time under tabs; Right switches it.
         tmux('resize-window', '-t', chooser, '-x', '80', '-y', '40')
@@ -292,14 +451,6 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
                          if title in line and f'↳ {title}' not in line), '')
 
         assert '⚑ [Manager] Pages beta' in card('Pages beta'), screen()
-        shots = os.environ.get('VENDETTA_TEST_SHOTS')
-
-        def shot(name):
-            if shots:
-                Path(shots).mkdir(parents=True, exist_ok=True)
-                (Path(shots) / f'{name}.txt').write_text(screen() + '\n')
-                (Path(shots) / f'{name}.ansi').write_text(tmux('capture-pane', '-p', '-e', '-t', chooser) + '\n')
-
         shot('tui-overview-all')
         print('PASS an idle manager whose member works shows Team working in Working')
         key('t')

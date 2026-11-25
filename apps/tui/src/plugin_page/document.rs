@@ -307,14 +307,18 @@ impl View {
             "row" => {
                 let line = self.row_line(key, node, look, true);
                 // Its `text` under the title, two lines at most, part of the row.
-                let under: Vec<String> = wrap(
-                    &dialog::one_line(text(&node["text"])),
-                    usize::from(width).saturating_sub(4),
-                )
-                .into_iter()
-                .filter(|line| !line.is_empty())
-                .take(2)
-                .collect();
+                let room = usize::from(width).saturating_sub(4);
+                let mut under: Vec<String> = wrap(&dialog::one_line(text(&node["text"])), room)
+                    .into_iter()
+                    .filter(|line| !line.is_empty())
+                    .collect();
+                // Two lines at most, the second ending in … when there is more.
+                if under.len() > 2 {
+                    under.truncate(2);
+                    let last = &mut under[1];
+                    while dialog::width(last) + 1 > room && last.pop().is_some() {}
+                    last.push('…');
+                }
                 let takes = node.get("on").is_some_and(|on| !on.is_null())
                     || node["actions"].as_array().is_some_and(|a| !a.is_empty());
                 let mut first = match takes {
