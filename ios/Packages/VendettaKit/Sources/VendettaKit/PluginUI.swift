@@ -64,6 +64,9 @@ public enum UiOn: Equatable, Hashable, Sendable {
             }
             // A forward carries the words it puts in the chat the owner picks.
             if name == "forward", fields["draft"]?.isEmpty ?? true { return nil }
+            // A chat or terminal names its topic: one messaging left unnamed (a
+            // chat not this person's, or not yet known) is no click.
+            if name == "chat" || name == "terminal", fields["topic"]?.isEmpty ?? true { return nil }
             self = .navigate(name, fields)
         } else {
             return nil
@@ -443,11 +446,24 @@ public struct UiAsk: Equatable, Sendable {
         public var destructive: Bool { style == "destructive" || style == "danger" }
     }
 
+    /// A one-line text field above the choices; what was typed goes back as
+    /// `context.fields {id: text}`.
+    public struct Field: Equatable, Sendable, Identifiable {
+        public var id: String
+        public var label: String
+        public var placeholder: String?
+    }
+
+    /// The most fields an ask has, and the most a field takes, as messaging bounds them.
+    public static let maxFields = 4
+    public static let fieldMax = 2000
+
     public var title: String
     public var text: String
     public var note: String?
     public var cancel: String
     public var choices: [Choice]
+    public var fields: [Field]
 
     /// What the dialog says beneath its title: the text, then the note.
     public var message: String { [text, note ?? ""].filter { !$0.isEmpty }.joined(separator: "\n\n") }
@@ -460,12 +476,34 @@ public struct UiAsk: Equatable, Sendable {
         text = json["text"].string ?? ""
         note = json["note"].string.flatMap { $0.isEmpty ? nil : $0 }
         cancel = json["cancel"].string.flatMap { $0.isEmpty ? nil : $0 } ?? "Cancel"
+        fields = (json["fields"].array ?? []).compactMap { field -> Field? in
+            guard let id = field["id"].string, !id.isEmpty, id.count <= 32,
+                id.allSatisfy({ $0.isASCII && ($0.isLowercase || $0 == "_") }),
+                let label = field["label"].string, !label.isEmpty
+            else { return nil }
+            return Field(id: id, label: label, placeholder: field["placeholder"].string.flatMap { $0.isEmpty ? nil : $0 })
+        }.prefix(Self.maxFields).map { $0 }
         choices = (json["choices"].array ?? []).enumerated().compactMap { index, choice in
             guard let label = choice["label"].string else { return nil }
             let on = UiOn(choice["on"])
             if on == nil, !choice["on"].isNull { return nil }
             return Choice(index: index, label: label, style: choice["style"].string, on: on)
         }
+    }
+}
+
+extension UiAsk {
+    /// What a choice sends of the fields: each one's text, trimmed, cut to the
+    /// bound, one line; nil for an ask without fields.
+    public func context(_ typed: [String: String]) -> [String: JSON]? {
+        guard !fields.isEmpty else { return nil }
+        var sent: [String: JSON] = [:]
+        for field in fields {
+            let text = (typed[field.id] ?? "").components(separatedBy: .newlines).joined(separator: " ")
+                .trimmingCharacters(in: .whitespaces)
+            sent[field.id] = .string(String(text.prefix(Self.fieldMax)))
+        }
+        return ["fields": .object(sent)]
     }
 }
 
