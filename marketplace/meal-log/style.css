@@ -1,0 +1,27 @@
+.totals { display:grid; gap:10px; position:sticky; top:8px; z-index:5; box-shadow:0 2px 10px rgba(0,0,0,.08); }
+.total { display:grid; grid-template-columns:72px minmax(0,1fr) auto; gap:10px; align-items:center; font-size:15px; }
+.total .name { font-weight:600; }
+.total .nums { font-variant-numeric:tabular-nums; color:var(--muted); white-space:nowrap; }
+.total .nums b { color:var(--fg); }
+.meter { height:10px; background:var(--line); border-radius:5px; overflow:hidden; }
+.meter > div { height:100%; background:var(--ok); border-radius:5px; }
+.meter.over > div { background:var(--warn); }
+.meal-head { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
+.meal-head h2 { flex:1; }
+.meal-head .muted { font-size:14px; }
+.meal-head button { min-height:36px; padding:0 12px; font-size:14px; }
+.food { display:flex; align-items:center; gap:12px; min-height:52px; border-top:1px solid var(--line); padding:4px 0; }
+.tick { flex:none; width:44px; height:44px; padding:0; border-radius:12px; border:2px solid var(--line); background:transparent; color:transparent; font-size:22px; }
+.food.eaten .tick { background:var(--ok); border-color:var(--ok); color:#fff; }
+.food .text { flex:1; min-width:0; }
+.food .amount { color:var(--muted); }
+.food .macros { display:block; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.food .mine { font-size:12px; color:var(--accent); margin-left:6px; }
+.remove { flex:none; width:44px; padding:0; border:0; background:transparent; color:var(--muted); font-size:22px; }
+.add form { display:grid; gap:8px; margin-top:8px; }
+.add label, .note { display:grid; gap:4px; font-size:13px; color:var(--muted); }
+.row2 { display:grid; grid-template-columns:minmax(0,1fr) 96px; gap:8px; }
+.row4 { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.row4 input { padding:0 6px; text-align:center; }
+.small { font-size:13px; margin:0; }
+.note { margin:4px 0 0; font-size:15px; }
