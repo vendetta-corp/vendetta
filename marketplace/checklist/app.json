@@ -1,0 +1,11 @@
+{
+  "id": "checklist",
+  "name": "Checklist",
+  "version": "1.0.0",
+  "summary": "Groups of items to tick, with your own added; sends what is done and what is missing.",
+  "icon": "list",
+  "tags": ["lists", "groceries", "packing", "release"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
