@@ -1,6 +1,7 @@
 // Pages and timers: the `page` and `timer` requests.
 
 import type { J } from "./base";
+import { instanceTopic } from "./apps";
 import { emit, later, out } from "./engine";
 import { messages, pageBlobId, pageNameOf, pageStates, pageTitleOf, topics } from "./world";
 
@@ -34,7 +35,7 @@ export function handlePage(ws: any, frame: J) {
       const blobId = typeof args.page === "string" ? pageBlobId(args.page) : undefined;
       if (!blobId) return result({ ok: false, message: "No page has that name" });
       const carrier = messages.findLast((m) => m.topic && topics[m.topic] && m.blobs?.some((b: J) => pageNameOf(b.id) === args.page));
-      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? null } });
+      return result({ ok: true, data: { blob: blobId, title: pageTitleOf(blobId), topic: carrier?.topic ?? instanceTopic(args.page) ?? null } });
     }
     case "load": {
       const name = pageNameOf(args.blob);
