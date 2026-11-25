@@ -11,6 +11,27 @@ type, and send from it, and it keeps its state. It has no network and no storage
 own. The page stays the same between uses; the agent writes each use into its state,
 such as today's session for a gym log, so an update to the app keeps what you entered.
 
+## Official apps
+
+These ship with Vendetta as the source `vendetta`.
+
+| App | For |
+| --- | --- |
+| `gym-log` | A training session set by set: tick sets, edit kg and reps, rest countdown; the session goes to your trainer |
+| `checklist` | Groups of items to tick, with your own added: groceries, packing, release steps |
+| `decisions` | A plan's open decisions with options, pros and cons, and the agent's pick; choose them all and send |
+| `review` | Pictures or text variants judged one by one: approve, reject, a note on each |
+| `table` | Rows to sort, filter, and search; tick the ones you want |
+| `form` | Fields to fill in, required ones marked; the draft is kept as you type |
+| `tracker` | A few numbers or habits a day against targets, with a chart each: weight, sleep, steps |
+| `meal-log` | The day's planned meals to tick and your own added, totals against kcal and macro targets |
+| `dashboard` | Numbers with their change, small charts, and lists from your agent; ask about anything shown |
+| `triage` | One item at a time: keep, drop, or later, one-handed, with undo |
+| `board` | Columns of cards to move and reorder by tap or keyboard |
+| `timeline` | Dated milestones with today marked; mark each done or slipped with a new date |
+| `flashcards` | Flip a card, say whether you knew it; the missed ones go back to your agent |
+| `sheet` | A small grid of text, numbers, and money with sums and a quantity × price column |
+
 ## The Apps screen
 
 Apps in the menu of the web client. Turning the plugin off removes it.
