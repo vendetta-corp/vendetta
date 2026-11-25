@@ -6,7 +6,7 @@
 use crate::store::{Change, CommentState, State};
 use crate::views::View;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The page of every change, and the nav contribution's id.
 pub const CHANGES: &str = "changes";
@@ -157,37 +157,108 @@ pub fn changes(all: &BTreeMap<String, Change>, context: &Context) -> Value {
         json!({"kind": "header", "title": "Changes", "subtitle": subtitle, "search": true,
             "search_label": "Search changes"}),
     );
-    let mut projects: Vec<&str> = list.iter().map(|c| c.project.as_str()).collect();
-    projects.sort_unstable();
-    projects.dedup();
-    let mut agents: Vec<(&str, &str)> = list
+    // The projects and agents of the most recently active changes first, as many as
+    // the worker's node bound holds; the rest are found by searching their names.
+    let mut seen = HashSet::new();
+    let projects: Vec<Value> = list
         .iter()
-        .map(|c| (c.owner.as_str(), context.title(c)))
+        .filter(|c| seen.insert(c.project.as_str()))
+        .map(|c| json!({"value": c.project, "label": c.project, "project": {"name": c.project}}))
         .collect();
-    agents.sort_by(|a, b| a.1.cmp(b.1));
-    agents.dedup_by(|a, b| a.0 == b.0);
+    let mut seen = HashSet::new();
+    let agents: Vec<Value> = list
+        .iter()
+        .filter(|c| seen.insert(c.owner.as_str()))
+        .map(|c| json!({"value": c.owner, "label": context.title(c)}))
+        .collect();
+    let projects = within(projects, FILTER_BYTES / 3);
+    let used = json_len(&Value::Array(projects.clone()));
+    let agents = within(agents, FILTER_BYTES.saturating_sub(used));
     nodes.insert(
         "filters".into(),
         json!({"kind": "filter_bar", "facets": [
             {"id": "state", "label": "State", "style": "chips", "options": [
                 {"value": "open", "label": "Open"}, {"value": "merged", "label": "Merged"},
                 {"value": "closed", "label": "Closed"}]},
-            {"id": "project", "label": "Project", "style": "menu", "options":
-                projects.iter().map(|p| json!({"value": p, "label": p, "project": {"name": p}})).collect::<Vec<_>>()},
-            {"id": "agent", "label": "Agent", "style": "menu", "options":
-                agents.iter().map(|(key, title)| json!({"value": key, "label": title})).collect::<Vec<_>>()},
+            {"id": "project", "label": "Project", "style": "menu", "options": by_label(projects)},
+            {"id": "agent", "label": "Agent", "style": "menu", "options": by_label(agents)},
         ]}),
     );
-    let keys = rows(&mut nodes, &list, context);
-    nodes.insert(
-        "list".into(),
-        json!({"kind": "list", "children": keys, "empty": "No changes yet"}),
-    );
+    // The most recent changes, in lists each within the node bound, as many as the
+    // page's bound on nodes holds; older ones are in `vendetta diff list`.
+    let shown = list.len().min(MOST_ROWS);
+    let keys = rows(&mut nodes, &list[..shown], context);
+    let mut top = vec![json!("head"), json!("filters")];
+    for (index, chunk) in keys.chunks(ROWS_PER_LIST).enumerate() {
+        let key = if index == 0 {
+            "list".to_owned()
+        } else {
+            format!("list:{index}")
+        };
+        let mut node = json!({"kind": "list", "children": chunk});
+        if index == 0 {
+            node["empty"] = json!("No changes yet");
+        }
+        nodes.insert(key.clone(), node);
+        top.push(json!(key));
+    }
+    if keys.is_empty() {
+        nodes.insert(
+            "list".into(),
+            json!({"kind": "list", "children": [], "empty": "No changes yet"}),
+        );
+        top.push(json!("list"));
+    }
+    if list.len() > shown {
+        nodes.insert(
+            "older".into(),
+            json!({"kind": "text", "style": "caption", "text": format!(
+                "{} older changes are not listed here: `vendetta diff list` shows them all.",
+                list.len() - shown)}),
+        );
+        top.push(json!("older"));
+    }
     nodes.insert(
         "top".into(),
-        json!({"kind": "stack", "axis": "column", "children": ["head", "filters", "list"]}),
+        json!({"kind": "stack", "axis": "column", "children": top}),
     );
     json!({"page": CHANGES, "title": "Changes", "root": "top", "nodes": nodes})
+}
+
+/// The worker's bound on one node's JSON (`src/plugins/ui.rs`), less room for the
+/// filter bar's own fields.
+const FILTER_BYTES: usize = 16 * 1024 - 1024;
+/// Rows in one list node: each key is at most about 20 bytes, well within the bound.
+const ROWS_PER_LIST: usize = 500;
+/// Changes listed on the page, within the worker's bound of 4000 nodes a page.
+const MOST_ROWS: usize = 3000;
+
+fn json_len(value: &Value) -> usize {
+    serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len())
+}
+
+/// The options, in their order, as many as fit in `budget` bytes of JSON.
+fn within(options: Vec<Value>, budget: usize) -> Vec<Value> {
+    let mut used = 2;
+    options
+        .into_iter()
+        .take_while(|option| {
+            used += json_len(option) + 1;
+            used <= budget
+        })
+        .collect()
+}
+
+/// Options in a menu, by their labels.
+fn by_label(mut options: Vec<Value>) -> Vec<Value> {
+    options.sort_by(|a, b| {
+        a["label"]
+            .as_str()
+            .unwrap_or_default()
+            .to_lowercase()
+            .cmp(&b["label"].as_str().unwrap_or_default().to_lowercase())
+    });
+    options
 }
 
 fn rows(nodes: &mut Map<String, Value>, list: &[&Change], context: &Context) -> Vec<String> {
@@ -427,6 +498,95 @@ pub fn counts(change: &Change) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `count` changes, each by its own agent in one of a hundred projects, with long
+    /// conversation keys and titles as the owner's agents have.
+    fn many(count: usize) -> (BTreeMap<String, Change>, Context) {
+        let mut changes = BTreeMap::new();
+        let mut context = Context::default();
+        for n in 0..count {
+            let owner =
+                format!("vendetta:conversation:v1/6:claude/36:{n:08}-aaaa-bbbb-cccc-dddddddddddd");
+            context.people.insert(
+                owner.clone(),
+                Who {
+                    title: format!("Agent number {n} working on the long-named feature"),
+                    project: format!("project-{}", n % 100),
+                },
+            );
+            let change: Change = serde_json::from_value(json!({
+                "id": format!("{n:08x}"), "title": format!("Change {n}"),
+                "repo": {"common": "/r/.git", "top": "/r"}, "branch": format!("branch-{n}"),
+                "base": "main", "owner": owner, "project": format!("project-{}", n % 100),
+                "created_ms": n as i64, "state": if n % 3 == 0 { "open" } else { "merged" },
+                "revisions": [], "comments": []}))
+            .unwrap();
+            changes.insert(change.id.clone(), change);
+        }
+        (changes, context)
+    }
+
+    #[test]
+    fn the_changes_page_stays_within_the_worker_s_bounds_however_many_changes() {
+        // Enough agents to put the filter bar well past 16 KiB before it was bounded.
+        let (changes, context) = many(400);
+        let page = super::changes(&changes, &context);
+        let nodes = page["nodes"].as_object().unwrap();
+        for (key, node) in nodes {
+            let size = serde_json::to_vec(node).unwrap().len();
+            assert!(size <= 16 * 1024, "node {key} is {size} bytes");
+        }
+        assert!(nodes.len() <= 4000);
+        // The most recently active agents' options are kept, sorted by label.
+        let agents = page["nodes"]["filters"]["facets"][2]["options"]
+            .as_array()
+            .unwrap();
+        assert!(agents.len() > 20 && agents.len() < 400, "{}", agents.len());
+        assert!(
+            agents
+                .iter()
+                .any(|o| o["label"] == "Agent number 399 working on the long-named feature")
+        );
+        let labels: Vec<String> = agents
+            .iter()
+            .map(|o| o["label"].as_str().unwrap().to_lowercase())
+            .collect();
+        let mut sorted = labels.clone();
+        sorted.sort();
+        assert_eq!(labels, sorted);
+        // Every change is listed, its agent found by search.
+        let listed: usize = nodes
+            .iter()
+            .filter(|(key, node)| key.starts_with("list") && node["kind"] == "list")
+            .map(|(_, node)| node["children"].as_array().unwrap().len())
+            .sum();
+        assert_eq!(listed, 400);
+        assert!(
+            nodes["c:00000000"]["search"]
+                .to_string()
+                .contains("Agent number 0 working")
+        );
+    }
+
+    #[test]
+    fn a_page_of_thousands_of_changes_lists_the_newest_and_says_where_the_rest_are() {
+        let (changes, context) = many(3500);
+        let page = super::changes(&changes, &context);
+        let nodes = page["nodes"].as_object().unwrap();
+        assert!(nodes.len() <= 4000, "{} nodes", nodes.len());
+        for (key, node) in nodes {
+            assert!(
+                serde_json::to_vec(node).unwrap().len() <= 16 * 1024,
+                "{key}"
+            );
+        }
+        assert!(
+            nodes["older"]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("500 older changes")
+        );
+    }
 
     #[test]
     fn list_page_ids_read_back() {
