@@ -199,12 +199,12 @@ final class VendettaUITests: XCTestCase {
         return text
     }
 
-    func testANewChatGoesToConversationsAndCanGoToTheMaster() {
+    func testANewChatGoesToChatsAndCanGoToTheMaster() {
         let app = launch()
         choose(app, "new-agent")
         let project = app.buttons["new-chat-project"]
         XCTAssertTrue(project.waitForExistence(timeout: 5))
-        XCTAssertEqual(project.value as? String, "conversations")
+        XCTAssertEqual(project.value as? String, "Chats")
         // Ephemeral: off until pressed, then the chat says when it goes.
         let ephemeral = app.buttons["new-chat-ephemeral"]
         XCTAssertEqual(ephemeral.value as? String, "Off")

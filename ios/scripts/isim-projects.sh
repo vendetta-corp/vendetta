@@ -52,9 +52,9 @@ check says view "aquarium"
 check says entered "No Agents"
 check says entered "New Agent"
 check says new "aquarium"
-# Without the group, nothing lists it; the Master's group, which holds its chat, is no project.
+# Without the group, nothing lists it; Chats, the Master's project, is listed.
 check not has none project-row-aquarium
-check not has view project-row-vendetta-master
+check has view project-row-Chats
 # A project Vendetta knows no folder for starts nowhere else: its new chat picks none.
 check says unknown "No project"
 

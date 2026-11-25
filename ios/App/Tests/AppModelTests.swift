@@ -1258,6 +1258,26 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(gone)
     }
 
+    /// A chat in Chats names no project and no folder: the worker gives it a
+    /// folder of its own there, and it is listed under Chats.
+    func testANewChatInChatsSendsNoProjectOrFolder() async throws {
+        defer {
+            MockSocket.created = []
+            MockSocket.newGroups = [:]
+            MockSocket.lastCreate = nil
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        _ = await model.startAgent(in: .chats, provider: nil, prompt: "Plan a weekend trip")
+        let sent = try XCTUnwrap(MockSocket.lastCreate)
+        XCTAssertNil(sent["project"].string)
+        XCTAssertNil(sent["cwd"].string)
+        guard case .topic(let id?) = model.path.last else { return XCTFail("the chat did not open") }
+        let topic = try XCTUnwrap(model.state.topics[id])
+        XCTAssertEqual(model.listing.projectName(topic), Kit.constants.chats)
+    }
+
     func testNewAgentsGetOptionsAndProjectsInTheServersOrderAndRunOnTheChoices() async throws {
         defer {
             MockSocket.created = []
@@ -1952,17 +1972,18 @@ extension PageReply {
 }
 
 /// The project a new chat starts in: the one it was opened from, else
-/// conversations, else the first; opened from one it cannot start in, none.
+/// Chats; opened from one it cannot start in, none.
 final class NewChatProjectTests: XCTestCase {
-    let list = [
-        ProjectSession(name: "vendetta", cwd: "/p/vendetta"),
-        ProjectSession(name: "conversations", cwd: "/p/conversations"),
-        ProjectSession(name: "shkolo-calendar", cwd: "/p/shkolo-calendar"),
-    ]
+    let list = ProjectSession.launchable(
+        [
+            ProjectSession(name: "vendetta", cwd: "/p/vendetta"),
+            ProjectSession(name: "shkolo-calendar", cwd: "/p/shkolo-calendar"),
+        ], containers: [])
 
-    func testItStartsInTheProjectItWasOpenedFrom() {
+    func testItStartsInTheProjectItWasOpenedFromElseInChats() {
         XCTAssertEqual(NewChatScreen.defaultProject(list, opened: "shkolo-calendar")?.name, "shkolo-calendar")
-        XCTAssertEqual(NewChatScreen.defaultProject(list, opened: nil)?.name, "conversations")
+        XCTAssertEqual(NewChatScreen.defaultProject(list, opened: nil), .chats)
+        XCTAssertEqual(NewChatScreen.defaultProject(list, opened: Kit.constants.chats), .chats)
     }
 
     func testOpenedFromAProjectItCannotStartInItPicksNone() {
