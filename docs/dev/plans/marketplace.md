@@ -32,11 +32,14 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
 - **An instance is an app in use by one chat**: its assembled page in the pages folder,
   its state beside it, and a record. Pins, links, the viewer, and state work as for
   any page.
-- **Trust is the owner's.** Agents use official apps and the owner's own freely. An app
-  from an added source runs only after the owner installs it from the Apps screen,
-  pinned to the hashes they saw; a changed app asks again. Only the owner adds or
-  removes a source. An app's agent notes reach the agent as data from the app, named
-  as such.
+- **Trust is the source's.** Adding a source is the owner's decision to trust it: its
+  apps, and their updates, are usable by agents at once, like official ones. Add source
+  says that agents will follow the notes of its apps. A source may be set to "Review
+  each app before agents use it" (off by default): then each app waits for the owner's
+  Allow on its page, pinned to the whole entry they saw, and a changed app waits again
+  while `use` keeps the allowed version. Only the owner adds, removes, or changes a
+  source. An app's agent notes reach the agent as data from the app, named as such.
+  There is no Install anywhere.
 - **Agents add to the owner's own marketplace.** A page worth reusing becomes an app in
   the `local` source (`new`, `check`, `add`), listed under Yours for every agent of the
   owner's from then on, with which chat added it and when. `add` again with a higher
