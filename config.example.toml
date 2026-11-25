@@ -137,6 +137,11 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # Changes: agents' committed work on their branches, read and marked in the apps.
 # See docs/changes.md.
 # nudge = true # Tell an agent ending its turn with commits in no change, once per tip.
+[plugins.apps]
+# Apps: ready-made pages agents use and you reach from the Apps screen. The official
+# apps ship with Vendetta; your own live in ~/.local/share/vendetta/marketplace/local.
+# See docs/marketplace.md.
+# sources = [{ name = "ana", url = "https://ana.example/apps/index.json" }]
 
 # Optional agent messaging: the vendetta-telegram, vendetta-discord, and vendetta-app
 # plugins, each supervised on its own by the existing `vendetta notify start` worker.

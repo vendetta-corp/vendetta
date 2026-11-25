@@ -117,7 +117,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 28] = [
+const SHIPPED: [(&str, Manifest); 29] = [
     (
         APP,
         Manifest {
@@ -197,6 +197,17 @@ const SHIPPED: [(&str, Manifest); 28] = [
                 &["cli"],
             )],
             host_commands: true,
+            ..NONE
+        },
+    ),
+    (
+        "apps",
+        Manifest {
+            commands: &[(
+                "apps",
+                "Apps: ready-made pages from the marketplace, used by your chat",
+                &["cli"],
+            )],
             ..NONE
         },
     ),

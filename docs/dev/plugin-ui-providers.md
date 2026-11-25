@@ -22,7 +22,10 @@ What a person connects, and what the admin shares with people, as [plugin UI](pl
 `ask` (`button`, `toggle_row`, a row's action): `{title?, text, note?, cancel?,
 choices: [{label, style?, on?}]}`, a dialog asked before acting: `text`, `note` in small
 type, Cancel (`cancel`, default "Cancel"), and each choice, which runs its own `on`
-(`ui_call` with `choice`, and `item` for an action's); one without `on` closes it. A
+(`ui_call` with `choice`, and `item` for an action's); one without `on` closes it. `fields:
+[{id, label, placeholder?}]` (up to 4, ids lowercase words) are one-line text fields above
+the choices; a choice sends what was typed as `context.fields {ID: text}`, each at most 2,000
+characters, which messaging checks (the Apps page's Add source). A
 `toggle_row`'s call shows busy, and the page's next patch shows what changed.
 
 ## Who publishes what

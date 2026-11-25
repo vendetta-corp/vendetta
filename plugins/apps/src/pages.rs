@@ -1,0 +1,610 @@
+//! The pages (docs/dev/plans/marketplace.md, "Pages it publishes"): Apps,
+//! with what is in use, the marketplace, and the sources; and an app's own
+//! page, built on request.
+
+use crate::instances::Instance;
+use crate::manifest::App;
+use crate::store::{Catalog, Store, Trust, digest};
+use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
+
+/// The Apps page, and the nav contribution's id.
+pub const APPS: &str = "apps";
+/// An app's page: `app-SOURCE_ID` (page ids are lowercase words).
+pub const APP_PREFIX: &str = "app-";
+
+pub fn app_page(full: &str) -> String {
+    format!("{APP_PREFIX}{}", full.replacen('/', "_", 1))
+}
+
+/// The app an app page names.
+pub fn app_of(page: &str) -> Option<String> {
+    let rest = page.strip_prefix(APP_PREFIX)?;
+    let (source, id) = rest.split_once('_')?;
+    Some(format!("{source}/{id}"))
+}
+
+/// A chat as the pages name it.
+#[derive(Clone, Debug, Default)]
+pub struct Who {
+    pub title: String,
+    pub project: String,
+}
+
+pub fn draft(full: &str, name: &str) -> String {
+    format!(
+        "Use the Vendetta app {full} (\"{name}\") for this: run \"vendetta apps use {full}\" and follow its notes."
+    )
+}
+
+fn icon(app: Option<&App>) -> Value {
+    json!({"symbol": app.and_then(|a| a.icon.clone()).unwrap_or_else(|| "grid".into())})
+}
+
+fn source_title(catalog: &Catalog) -> String {
+    match catalog.trust {
+        Trust::Official => "Vendetta".into(),
+        Trust::Local => "Yours".into(),
+        Trust::Added => catalog.name.clone(),
+    }
+}
+
+/// The nav entry.
+pub fn contributions(in_use: usize) -> Value {
+    json!([{"id": APPS, "slot": "nav", "label": "Apps", "icon": {"symbol": "grid"},
+        "order": 5, "badge": in_use, "on": {"page": APPS}}])
+}
+
+/// The Apps page.
+pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Who>) -> Value {
+    let mut nodes = Map::new();
+    let listed: usize = store
+        .sources()
+        .iter()
+        .filter_map(|c| c.index.as_ref())
+        .map(|i| i.apps.len())
+        .sum();
+    nodes.insert(
+        "head".into(),
+        json!({"kind": "header", "title": "Apps",
+            "subtitle": format!("{} in use · {listed} in the marketplace", active.len()),
+            "search": true, "search_label": "Search apps"}),
+    );
+    nodes.insert(
+        "filters".into(),
+        json!({"kind": "filter_bar", "facets": [{"id": "source", "label": "Source", "style": "chips",
+            "options": store.sources().iter().filter(|c| c.index.as_ref().is_some_and(|i| !i.apps.is_empty()))
+                .map(|c| json!({"value": c.name, "label": source_title(c)})).collect::<Vec<_>>()}]}),
+    );
+
+    // In use.
+    let mut used = Vec::new();
+    for (instance, last) in active {
+        let key = format!("u:{}", instance.page);
+        let listed = store.listed(&instance.app).ok().map(|(_, app)| app);
+        let chat = who.get(&instance.chat).cloned().unwrap_or_default();
+        let mut spans = vec![
+            json!({"text": listed.map_or(instance.app.as_str(), |a| a.name.as_str()), "faint": true}),
+        ];
+        if !chat.title.is_empty() {
+            spans.push(json!({"text": chat.title}));
+        }
+        spans.push(json!({"time": last, "style": "age"}));
+        let mut actions = vec![json!({"label": "Open chat",
+            "on": {"navigate": {"chat": {}}}, "aria": format!("Open {}'s chat", instance.title)})];
+        let newer = store
+            .runnable(&instance.app)
+            .is_ok_and(|app| digest(&app) != instance.digest)
+            || store.update_waits(&instance.app);
+        if newer {
+            actions.push(json!({"label": "Update",
+                "on": {"action": "update", "args": {"page": instance.page}},
+                "aria": format!("Update {}", instance.title)}));
+        }
+        actions.push(json!({"label": "Close",
+            "on": {"action": "close", "args": {"page": instance.page}},
+            "aria": format!("Close {}", instance.title)}));
+        let mut row = json!({"kind": "row", "title": instance.title, "icon": icon(listed),
+            "spans": spans, "chat_key": instance.chat,
+            "on": {"navigate": {"page_view": {"page": instance.page}}},
+            "actions": actions,
+            "search": [instance.title, instance.app, chat.title, listed.map_or("", |a| a.name.as_str())]});
+        if !chat.project.is_empty() {
+            row["project"] = json!({"name": chat.project});
+        }
+        if newer {
+            row["kicker"] = json!("Update available");
+            row["tone"] = json!("accent");
+        }
+        nodes.insert(key.clone(), row);
+        used.push(key);
+    }
+    nodes.insert(
+        "used".into(),
+        json!({"kind": "list", "children": used, "empty": "No app in use yet: send one to an agent"}),
+    );
+    nodes.insert(
+        "in-use".into(),
+        json!({"kind": "section", "title": "In use", "children": ["used"]}),
+    );
+
+    // The marketplace: the owner's own first, under Yours.
+    let mut yours = Vec::new();
+    let mut cells = Vec::new();
+    for catalog in store.sources() {
+        let Some(index) = &catalog.index else {
+            continue;
+        };
+        for app in &index.apps {
+            let full = format!("{}/{}", catalog.name, app.id);
+            let key = format!("a:{full}");
+            let mut spans = vec![
+                json!({"text": app.summary}),
+                json!({"text": format!("{} · {}", source_title(catalog), app.version), "faint": true}),
+            ];
+            if catalog.trust == Trust::Added && !store.installed.contains_key(&full) {
+                spans.push(json!({"text": "Not installed", "tone": "muted"}));
+            }
+            let mut search = vec![app.name.clone(), app.summary.clone(), full.clone()];
+            search.extend(app.tags.iter().cloned());
+            nodes.insert(
+                key.clone(),
+                json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
+                    "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
+            );
+            if catalog.trust == Trust::Local {
+                yours.push(key);
+            } else {
+                cells.push(key);
+            }
+        }
+    }
+    let mut market = Vec::new();
+    if !yours.is_empty() {
+        nodes.insert(
+            "yours-title".into(),
+            json!({"kind": "text", "text": "Yours", "style": "kicker"}),
+        );
+        nodes.insert(
+            "yours".into(),
+            json!({"kind": "grid", "min_width": 36, "children": yours}),
+        );
+        market.extend(["yours-title".to_owned(), "yours".to_owned()]);
+        if !cells.is_empty() {
+            nodes.insert(
+                "grid-title".into(),
+                json!({"kind": "text", "text": "From your sources", "style": "kicker"}),
+            );
+            market.push("grid-title".into());
+        }
+    }
+    nodes.insert(
+        "grid".into(),
+        json!({"kind": "grid", "min_width": 36, "children": cells}),
+    );
+    market.push("grid".into());
+    if listed == 0 {
+        nodes.insert(
+            "market-empty".into(),
+            json!({"kind": "empty", "title": "No apps listed", "text": "Your sources list no apps yet."}),
+        );
+        market = vec!["market-empty".into()];
+    }
+    nodes.insert(
+        "marketplace".into(),
+        json!({"kind": "section", "title": "Marketplace", "children": market}),
+    );
+
+    // Sources.
+    let mut rows = Vec::new();
+    for catalog in store.sources() {
+        let key = format!("s:{}", catalog.name);
+        let count = catalog.index.as_ref().map_or(0, |i| i.apps.len());
+        let mut spans =
+            vec![json!({"text": format!("{count} {}", if count == 1 { "app" } else { "apps" })})];
+        if let Some(url) = &catalog.url {
+            spans.push(json!({"text": url, "faint": true}));
+        }
+        match (&catalog.error, catalog.fetched_ms) {
+            (Some(error), _) => spans.push(json!({"text": error, "tone": "alarm"})),
+            (None, Some(at)) => spans.push(json!({"time": at, "style": "age"})),
+            _ => {}
+        }
+        let mut row = json!({"kind": "row", "title": source_title(catalog), "spans": spans,
+            "on": {"filter": {"source": [catalog.name]}}});
+        if catalog.trust == Trust::Added {
+            let mut actions = vec![json!({"label": "Refresh",
+                "on": {"action": "source_refresh", "args": {"name": catalog.name}},
+                "aria": format!("Refresh {}", catalog.name)})];
+            if !catalog.configured {
+                actions.push(json!({"label": "Remove",
+                    "on": {"action": "source_remove", "args": {"name": catalog.name}},
+                    "aria": format!("Remove {}", catalog.name),
+                    "ask": {"title": format!("Remove {}?", catalog.name),
+                        "text": "Its apps leave the marketplace, and what you installed from it stops running for agents. Pages in use keep their files.",
+                        "choices": [{"label": "Remove", "style": "destructive",
+                            "on": {"action": "source_remove", "args": {"name": catalog.name}}}]}}));
+            }
+            row["actions"] = json!(actions);
+        }
+        nodes.insert(key.clone(), row);
+        rows.push(key);
+    }
+    nodes.insert(
+        "source-list".into(),
+        json!({"kind": "list", "children": rows}),
+    );
+    nodes.insert(
+        "add-source".into(),
+        json!({"kind": "button", "label": "Add source", "icon": {"symbol": "plus"}, "style": "secondary",
+            "on": {"action": "source_add"},
+            "ask": {"title": "Add a source",
+                "text": "A source is a public index of apps. Its apps run only once you install each one.",
+                "fields": [{"id": "name", "label": "Name", "placeholder": "ana"},
+                    {"id": "url", "label": "Index URL", "placeholder": "https://example.com/apps/index.json"}],
+                "choices": [{"label": "Add", "style": "primary", "on": {"action": "source_add"}}]}}),
+    );
+    nodes.insert(
+        "sources".into(),
+        json!({"kind": "section", "title": "Sources", "children": ["source-list", "add-source"]}),
+    );
+    nodes.insert(
+        "body".into(),
+        json!({"kind": "sections", "children": ["in-use", "marketplace", "sources"]}),
+    );
+    nodes.insert(
+        "top".into(),
+        json!({"kind": "stack", "axis": "column", "children": ["head", "filters", "body"]}),
+    );
+    json!({"page": APPS, "title": "Apps", "root": "top", "nodes": nodes})
+}
+
+/// The first paragraph of the agent notes that is prose, for "what it does".
+fn about(notes: &str) -> String {
+    notes
+        .split("\n\n")
+        .map(str::trim)
+        .find(|p| !p.is_empty() && !p.starts_with('#'))
+        .unwrap_or_default()
+        .chars()
+        .take(1200)
+        .collect()
+}
+
+/// An app's page.
+pub fn app(
+    store: &Store,
+    full: &str,
+    notes: Option<&str>,
+    who: &BTreeMap<String, Who>,
+) -> Option<Value> {
+    let (catalog, app) = store.listed(full).ok()?;
+    let page = app_page(full);
+    let mut nodes = Map::new();
+    nodes.insert(
+        "head".into(),
+        json!({"kind": "header", "title": app.name, "subtitle": app.summary}),
+    );
+    let mut facts = vec![
+        json!({"text": format!("Version {}", app.version)}),
+        json!({"text": source_title(catalog), "faint": true}),
+    ];
+    for tag in &app.tags {
+        facts.push(json!({"text": tag, "tone": "muted"}));
+    }
+    nodes.insert(
+        "facts".into(),
+        json!({"kind": "row", "title": full, "icon": icon(Some(app)), "spans": facts}),
+    );
+    let mut top = vec!["head".to_owned(), "facts".to_owned()];
+
+    let runs = store.runnable(full).is_ok();
+    let installed = store.installed.get(full);
+    if catalog.trust == Trust::Added {
+        let (kicker, text, tone) = match installed {
+            None => (
+                "Not installed",
+                format!(
+                    "From {}, a source you added. Agents can use it once you install it.",
+                    catalog.name
+                ),
+                "ask",
+            ),
+            Some(_) if store.update_waits(full) => (
+                "Update to review",
+                format!(
+                    "{} lists a version other than the one you installed; agents keep using yours until you review it.",
+                    catalog.name
+                ),
+                "accent",
+            ),
+            Some(installed) => (
+                "Installed",
+                format!("Version {} from {}.", installed.app.version, catalog.name),
+                "ok",
+            ),
+        };
+        nodes.insert(
+            "trust".into(),
+            json!({"kind": "notice", "kicker": kicker, "text": text, "tone": tone}),
+        );
+        top.push("trust".into());
+    }
+
+    if catalog.trust == Trust::Local
+        && let Some(local) = store.locals.get(&app.id)
+    {
+        let chat = local.chat.as_deref();
+        let title = chat
+            .and_then(|key| who.get(key))
+            .map(|w| w.title.clone())
+            .filter(|t| !t.is_empty());
+        let mut row = json!({"kind": "row", "kicker": "Added by",
+            "title": title.as_deref().unwrap_or(if chat.is_some() { "An ended chat" } else { "You" }),
+            "spans": [{"time": local.added_ms, "style": "age"}]});
+        if let Some(key) = chat {
+            // Messaging gives it the chat's topic while that chat exists.
+            row["chat_key"] = json!(key);
+            row["on"] = json!({"navigate": {"chat": {}}});
+        }
+        nodes.insert("added".into(), row);
+        top.push("added".into());
+    }
+
+    let mut buttons = Vec::new();
+    let text = draft(full, &app.name);
+    nodes.insert(
+        "send".into(),
+        json!({"kind": "button", "label": "Send to an agent", "style": "primary",
+            "on": {"navigate": {"forward": {"draft": text}}}}),
+    );
+    nodes.insert(
+        "new".into(),
+        json!({"kind": "button", "label": "New agent with it", "icon": {"symbol": "plus"}, "style": "secondary",
+            "on": {"navigate": {"new_agent": {"draft": text}}}}),
+    );
+    if runs {
+        buttons.extend(["send".to_owned(), "new".to_owned()]);
+    }
+    if catalog.trust == Trust::Added && (installed.is_none() || store.update_waits(full)) {
+        let hashes: Vec<String> = app
+            .files
+            .iter()
+            .map(|f| format!("{} {}", f.path, &f.sha256[..12]))
+            .collect();
+        let label = if installed.is_none() {
+            "Install"
+        } else {
+            "Review update"
+        };
+        nodes.insert(
+            "install".into(),
+            json!({"kind": "button", "label": label,
+                "style": if runs { "secondary" } else { "primary" },
+                "on": {"action": "install", "args": {"app": full, "digest": digest(app)}},
+                "confirm": format!("Install {} {} from {} ({})? Its files: {}.",
+                    app.name, app.version, catalog.name, catalog.url.as_deref().unwrap_or_default(), hashes.join(", "))}),
+        );
+        buttons.push("install".into());
+    }
+    if runs {
+        nodes.insert(
+            "preview".into(),
+            json!({"kind": "button", "label": "Preview", "style": "ghost",
+                "on": {"action": "preview", "args": {"app": full}}}),
+        );
+        buttons.push("preview".into());
+    }
+    if catalog.trust == Trust::Local {
+        nodes.insert(
+            "remove".into(),
+            json!({"kind": "button", "label": "Remove", "style": "ghost",
+                "on": {"action": "local_remove", "args": {"id": app.id}},
+                "confirm": format!("Remove {} from your apps? Pages in use keep working; agents can no longer start it.", app.name)}),
+        );
+        buttons.push("remove".into());
+    }
+    nodes.insert(
+        "buttons".into(),
+        json!({"kind": "stack", "axis": "row", "children": buttons}),
+    );
+    top.push("buttons".into());
+
+    if let Some(notes) = notes.map(about).filter(|n| !n.is_empty()) {
+        nodes.insert(
+            "about-text".into(),
+            json!({"kind": "text", "text": notes, "style": "body"}),
+        );
+        nodes.insert(
+            "about".into(),
+            json!({"kind": "section", "title": "What it does", "children": ["about-text"]}),
+        );
+        top.push("about".into());
+    }
+    let mut files = Vec::new();
+    for (i, file) in app.files.iter().enumerate() {
+        let key = format!("f:{i}");
+        nodes.insert(
+            key.clone(),
+            json!({"kind": "row", "title": file.path, "spans": [
+                {"text": size(file.size), "faint": true},
+                {"text": &file.sha256[..12], "mono": true, "faint": true}]}),
+        );
+        files.push(key);
+    }
+    nodes.insert(
+        "file-list".into(),
+        json!({"kind": "list", "children": files}),
+    );
+    nodes.insert(
+        "files".into(),
+        json!({"kind": "section", "title": "Files", "children": ["file-list"]}),
+    );
+    top.push("files".into());
+    nodes.insert(
+        "top".into(),
+        json!({"kind": "stack", "axis": "column", "children": top}),
+    );
+    Some(json!({"page": page, "title": app.name, "root": "top", "nodes": nodes}))
+}
+
+fn size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instances::Instances;
+    use crate::store::tests::{Fake, sources};
+
+    #[test]
+    fn page_ids_read_back() {
+        assert_eq!(app_page("vendetta/gym-log"), "app-vendetta_gym-log");
+        assert_eq!(
+            app_of("app-vendetta_gym-log").as_deref(),
+            Some("vendetta/gym-log")
+        );
+        assert_eq!(app_of("apps"), None);
+    }
+
+    #[test]
+    fn the_apps_page_lists_what_is_in_use_the_marketplace_and_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json")
+            .unwrap();
+        let mut instances = Instances::default();
+        let used = instances
+            .start(&store, "vendetta/gym", None, "chat-a")
+            .unwrap();
+        let who = BTreeMap::from([(
+            "chat-a".to_owned(),
+            Who {
+                title: "Coach".into(),
+                project: "gym".into(),
+            },
+        )]);
+        let page = apps(&store, &instances.active(&store.paths.pages), &who);
+        let nodes = &page["nodes"];
+        let row = &nodes[format!("u:{}", used.instance.page)];
+        assert_eq!(
+            row["on"],
+            json!({"navigate": {"page_view": {"page": used.instance.page}}})
+        );
+        assert_eq!(row["chat_key"], "chat-a");
+        assert_eq!(row["project"]["name"], "gym");
+        let labels: Vec<&str> = row["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["label"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["Open chat", "Close"]);
+        assert_eq!(
+            nodes["a:vendetta/gym"]["on"],
+            json!({"page": "app-vendetta_gym"})
+        );
+        assert_eq!(nodes["a:ana/timer"]["facets"]["source"], json!(["ana"]));
+        assert!(nodes["a:ana/timer"].to_string().contains("Not installed"));
+        assert_eq!(
+            nodes["source-list"]["children"],
+            json!(["s:local", "s:vendetta", "s:ana"])
+        );
+        assert!(
+            nodes["s:ana"]["actions"]
+                .to_string()
+                .contains("source_remove")
+        );
+    }
+
+    #[test]
+    fn an_app_of_the_owner_s_own_says_who_added_it_and_can_be_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = sources(root.path(), &Fake::default());
+        let made = root.path().join("made");
+        crate::store::tests::with_assets(&made, "mine");
+        let folder = crate::manifest::Folder::read(&made.join("mine")).unwrap();
+        store.add_local(&folder, Some("chat-a")).unwrap();
+        let who = BTreeMap::from([(
+            "chat-a".to_owned(),
+            Who {
+                title: "Coach".into(),
+                project: String::new(),
+            },
+        )]);
+        let page = app(&store, "local/mine", None, &who).unwrap();
+        let added = &page["nodes"]["added"];
+        assert_eq!(
+            (added["title"].as_str(), added["chat_key"].as_str()),
+            (Some("Coach"), Some("chat-a"))
+        );
+        assert_eq!(added["on"], json!({"navigate": {"chat": {}}}));
+        assert_eq!(page["nodes"]["remove"]["on"]["action"], "local_remove");
+        let listing = apps(&store, &[], &who);
+        assert_eq!(
+            listing["nodes"]["yours"]["children"],
+            json!(["a:local/mine"])
+        );
+        assert_eq!(
+            listing["nodes"]["marketplace"]["children"][0],
+            "yours-title"
+        );
+    }
+
+    #[test]
+    fn an_app_page_offers_what_its_trust_allows() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json")
+            .unwrap();
+        let official = app(
+            &store,
+            "vendetta/gym",
+            Some("# Gym\n\nLogs a session."),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(official["page"], "app-vendetta_gym");
+        let nodes = &official["nodes"];
+        assert_eq!(
+            nodes["buttons"]["children"],
+            json!(["send", "new", "preview"])
+        );
+        assert_eq!(
+            nodes["send"]["on"]["navigate"]["forward"]["draft"],
+            "Use the Vendetta app vendetta/gym (\"Fixture gym\") for this: run \"vendetta apps use vendetta/gym\" and follow its notes."
+        );
+        assert_eq!(nodes["about-text"]["text"], "Logs a session.");
+
+        let added = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        let nodes = &added["nodes"];
+        assert_eq!(nodes["buttons"]["children"], json!(["install"]));
+        assert!(
+            nodes["install"]["confirm"]
+                .as_str()
+                .unwrap()
+                .contains("from ana (https://ana.example/apps/index.json)")
+        );
+        let seen = nodes["install"]["on"]["args"]["digest"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        store.install("ana/timer", &seen).unwrap();
+        let installed = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            installed["nodes"]["buttons"]["children"],
+            json!(["send", "new", "preview"])
+        );
+        assert_eq!(installed["nodes"]["trust"]["kicker"], "Installed");
+        assert!(app(&store, "ana/none", None, &BTreeMap::new()).is_none());
+    }
+}

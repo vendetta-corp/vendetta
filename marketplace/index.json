@@ -1,0 +1,47 @@
+{
+  "vendetta_apps": 1,
+  "name": "Vendetta",
+  "apps": [
+    {
+      "id": "gym-log",
+      "name": "Gym log",
+      "version": "1.0.0",
+      "summary": "Log a session set by set; rest timers and the session sent to your trainer.",
+      "icon": "list",
+      "tags": [
+        "fitness",
+        "training"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "e36df09131db19b862eb66057c767b6d32bf99c48cf7af0778b00333b04f0946",
+          "size": 3304
+        },
+        {
+          "path": "app.js",
+          "sha256": "8e49b64a47436f562bd1b18c8f2a695cf4edb2f228cd8467674f6e77ec1acc0d",
+          "size": 11432
+        },
+        {
+          "path": "index.html",
+          "sha256": "2b9873b2b67487fa891c17ebec99661c80c9b2164e19001b89599f94e5283215",
+          "size": 1704
+        },
+        {
+          "path": "state.json",
+          "sha256": "31307fc4b0952c3f179c36b7e1d879fe4896a617f28ab3e67b9bf9185c5a0935",
+          "size": 1390
+        },
+        {
+          "path": "style.css",
+          "sha256": "e5f6471416b8456ffb611420ead491f43b5206d0693e328378634a71b0c1fa50",
+          "size": 4518
+        }
+      ]
+    }
+  ]
+}

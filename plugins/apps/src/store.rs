@@ -1,0 +1,800 @@
+//! Sources and what they hold: the shipped official index, the owner's own
+//! apps, and added sources' indexes (fetched, cached); the apps the owner
+//! installed from added sources, pinned to their hashes; and each app's
+//! files, read and checked against its hashes.
+
+use crate::fetch::{self, Fetch};
+use crate::manifest::{self, App, Folder, Index, sha256_hex};
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub const OFFICIAL: &str = "vendetta";
+pub const LOCAL: &str = "local";
+
+/// Where everything is.
+#[derive(Clone)]
+pub struct Paths {
+    /// `<state>/plugins/apps`.
+    pub state: PathBuf,
+    /// `<data>/vendetta/marketplace`: `vendetta/` shipped, `local/` the owner's.
+    pub market: PathBuf,
+    /// The pages folder.
+    pub pages: PathBuf,
+}
+
+impl Paths {
+    pub fn from_env() -> Self {
+        let state = vendetta_protocol::state_directory();
+        Self {
+            market: data_directory().join("marketplace"),
+            pages: state.join("pages"),
+            state: state.join("plugins/apps"),
+        }
+    }
+}
+
+/// `$XDG_DATA_HOME/vendetta`, else `~/.local/share/vendetta`.
+pub fn data_directory() -> PathBuf {
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(data).join("vendetta");
+    }
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/vendetta")
+}
+
+/// A source the owner added, or the config names.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Added {
+    pub name: String,
+    pub url: String,
+}
+
+/// A source's name: a lowercase letter, then `[a-z0-9-]`, at most 19, so
+/// `app-SOURCE_ID` stays a page id; never `vendetta` or `local`.
+pub fn valid_source(name: &str) -> bool {
+    (1..=19).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && manifest::valid_id(name)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Official,
+    Local,
+    Added,
+}
+
+/// One source as last read.
+pub struct Catalog {
+    pub name: String,
+    pub trust: Trust,
+    pub url: Option<String>,
+    /// From the config: removed there, not with `source remove`.
+    pub configured: bool,
+    pub index: Option<Index>,
+    pub fetched_ms: Option<i64>,
+    pub error: Option<String>,
+}
+
+impl Catalog {
+    pub fn app(&self, id: &str) -> Option<&App> {
+        self.index.as_ref()?.apps.iter().find(|app| app.id == id)
+    }
+}
+
+/// An app installed from an added source: its entry as the owner saw it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Installed {
+    pub app: App,
+    pub installed_ms: i64,
+}
+
+/// An app in the owner's own: which chat added it, and when.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Local {
+    #[serde(default)]
+    pub chat: Option<String>,
+    pub added_ms: i64,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct Cached {
+    fetched_ms: i64,
+    index: Option<Index>,
+}
+
+/// An app's files, checked: what assembling and `use` read.
+pub struct Files {
+    pub app: App,
+    pub bytes: HashMap<String, Vec<u8>>,
+}
+
+impl Files {
+    pub fn get(&self, path: &str) -> Option<&[u8]> {
+        self.bytes.get(path).map(Vec::as_slice)
+    }
+
+    pub fn text(&self, path: Option<&str>) -> Option<String> {
+        path.and_then(|p| self.get(p))
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+}
+
+/// What a set of files is, for telling versions apart: their paths and hashes.
+pub fn digest(app: &App) -> String {
+    let mut text = String::new();
+    for file in &app.files {
+        text.push_str(&format!("{}\n{}\n", file.path, file.sha256));
+    }
+    sha256_hex(text.as_bytes())[..16].to_owned()
+}
+
+pub struct Store {
+    pub paths: Paths,
+    fetch: Box<dyn Fetch>,
+    configured: Vec<Added>,
+    added: Vec<Added>,
+    pub catalogs: BTreeMap<String, Catalog>,
+    pub installed: BTreeMap<String, Installed>,
+    /// The owner's own apps' records, by id.
+    pub locals: BTreeMap<String, Local>,
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    let dir = path.parent().context("No folder")?;
+    std::fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        std::process::id()
+    ));
+    std::fs::write(&temporary, bytes)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+pub fn save_json(path: &Path, value: &impl Serialize) -> Result<()> {
+    write_atomic(path, &serde_json::to_vec_pretty(value)?)
+}
+
+pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(path, bytes)
+}
+
+fn load_json<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("{} is not valid", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(error).with_context(|| format!("Cannot read {}", path.display())),
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// `SOURCE/ID` read.
+pub fn split(full: &str) -> Result<(&str, &str)> {
+    let (source, id) = full
+        .split_once('/')
+        .with_context(|| format!("Name the app as SOURCE/ID, such as vendetta/{full}"))?;
+    ensure!(
+        manifest::valid_id(id) && (source == OFFICIAL || source == LOCAL || valid_source(source)),
+        "No app {full}"
+    );
+    Ok((source, id))
+}
+
+impl Store {
+    pub fn open(paths: Paths, configured: Vec<Added>, fetch: Box<dyn Fetch>) -> Result<Self> {
+        for added in &configured {
+            ensure!(
+                valid_source(&added.name) && added.name != OFFICIAL && added.name != LOCAL,
+                "[plugins.apps] sources: {:?} is 1 to 19 of a-z, 0-9, and -, not vendetta or local",
+                added.name
+            );
+            fetch::check_url(&added.url)?;
+        }
+        let added: Vec<Added> = load_json(&paths.state.join("sources.json"))?;
+        let installed: BTreeMap<String, Installed> =
+            load_json(&paths.state.join("installed/apps.json"))?;
+        let locals = load_json(&paths.state.join("local.json"))?;
+        let mut store = Self {
+            locals,
+            paths,
+            fetch,
+            configured,
+            added,
+            catalogs: BTreeMap::new(),
+            installed,
+        };
+        store.read_all();
+        Ok(store)
+    }
+
+    /// Every source in the order pages list them: the owner's own, official, added.
+    pub fn sources(&self) -> Vec<&Catalog> {
+        let mut list: Vec<&Catalog> = self.catalogs.values().collect();
+        list.sort_by_key(|c| {
+            (
+                c.trust != Trust::Local,
+                c.trust != Trust::Official,
+                c.name.clone(),
+            )
+        });
+        list
+    }
+
+    /// Puts a checked app into the owner's own, recording `chat` as who
+    /// added it; one there already is replaced only by a higher version.
+    /// Whether it replaced one.
+    pub fn add_local(&mut self, folder: &Folder, chat: Option<&str>) -> Result<bool> {
+        let id = folder.app.id.clone();
+        let target = self.paths.market.join(LOCAL).join(&id);
+        let old = Folder::read(&target).ok();
+        if let Some(old) = &old {
+            ensure!(
+                manifest::version_order(&folder.app.version, &old.app.version).is_gt(),
+                "local/{id} is version {} already; raise app.json's version above it to update it",
+                old.app.version
+            );
+        }
+        crate::scaffold::copy(folder, &target)?;
+        self.locals.insert(
+            id,
+            Local {
+                chat: chat.map(str::to_owned),
+                added_ms: now_ms(),
+            },
+        );
+        save_json(&self.paths.state.join("local.json"), &self.locals)?;
+        self.read_all();
+        Ok(old.is_some())
+    }
+
+    /// Removes one of the owner's own apps; pages in use keep their files.
+    pub fn remove_local(&mut self, id: &str) -> Result<()> {
+        ensure!(manifest::valid_id(id), "No app local/{id}");
+        let target = self.paths.market.join(LOCAL).join(id);
+        ensure!(target.join("app.json").is_file(), "No app local/{id}");
+        std::fs::remove_dir_all(&target)?;
+        self.locals.remove(id);
+        save_json(&self.paths.state.join("local.json"), &self.locals)?;
+        self.read_all();
+        Ok(())
+    }
+
+    fn added_list(&self) -> Vec<(Added, bool)> {
+        let mut list: Vec<(Added, bool)> =
+            self.configured.iter().cloned().map(|a| (a, true)).collect();
+        for added in &self.added {
+            if !list.iter().any(|(a, _)| a.name == added.name) {
+                list.push((added.clone(), false));
+            }
+        }
+        list
+    }
+
+    /// Reads the shipped and local sources again, and added ones from their cache.
+    pub fn read_all(&mut self) {
+        let mut catalogs = BTreeMap::new();
+        let official = self.paths.market.join(OFFICIAL).join("index.json");
+        let (index, error) = match std::fs::read(&official) {
+            Ok(bytes) => match Index::parse(&bytes) {
+                Ok(index) => (Some(index), None),
+                Err(error) => (None, Some(format!("{error:#}"))),
+            },
+            Err(_) => (None, Some("Not installed: run install.sh".into())),
+        };
+        catalogs.insert(
+            OFFICIAL.to_owned(),
+            Catalog {
+                name: OFFICIAL.into(),
+                trust: Trust::Official,
+                url: None,
+                configured: true,
+                index,
+                fetched_ms: None,
+                error,
+            },
+        );
+        let local = self.paths.market.join(LOCAL);
+        let (index, error) = match manifest::read_folders(&local) {
+            Ok(folders) => (
+                Some(Index {
+                    vendetta_apps: manifest::FORMAT,
+                    name: "Your apps".into(),
+                    apps: folders.into_iter().map(|f| f.app).collect(),
+                }),
+                None,
+            ),
+            Err(error) => (None, Some(format!("{error:#}"))),
+        };
+        catalogs.insert(
+            LOCAL.to_owned(),
+            Catalog {
+                name: LOCAL.into(),
+                trust: Trust::Local,
+                url: None,
+                configured: true,
+                index,
+                fetched_ms: None,
+                error,
+            },
+        );
+        for (added, configured) in self.added_list() {
+            let cached: Cached = load_json(&self.cache_path(&added.name)).unwrap_or_default();
+            let old = self.catalogs.remove(&added.name);
+            catalogs.insert(
+                added.name.clone(),
+                Catalog {
+                    error: old.as_ref().and_then(|c| c.error.clone()),
+                    name: added.name,
+                    trust: Trust::Added,
+                    url: Some(added.url),
+                    configured,
+                    index: cached.index,
+                    fetched_ms: (cached.fetched_ms > 0).then_some(cached.fetched_ms),
+                },
+            );
+        }
+        self.catalogs = catalogs;
+    }
+
+    fn cache_path(&self, name: &str) -> PathBuf {
+        self.paths.state.join("cache").join(format!("{name}.json"))
+    }
+
+    /// Fetches an added source's index again.
+    pub fn refresh(&mut self, name: &str) -> Result<()> {
+        let cache = self.cache_path(name);
+        let catalog = self.catalogs.get_mut(name).context("No such source")?;
+        let Some(url) = catalog.url.clone() else {
+            return Ok(());
+        };
+        let host = fetch::host(&url).context("A source is an https URL")?;
+        let got = self
+            .fetch
+            .get(
+                &url,
+                &host,
+                manifest::MAX_INDEX,
+                Instant::now() + fetch::DEADLINE,
+            )
+            .and_then(|bytes| Index::parse(&bytes));
+        match got {
+            Ok(index) => {
+                let cached = Cached {
+                    fetched_ms: now_ms(),
+                    index: Some(index),
+                };
+                save_json(&cache, &cached)?;
+                catalog.index = cached.index;
+                catalog.fetched_ms = Some(cached.fetched_ms);
+                catalog.error = None;
+                Ok(())
+            }
+            Err(error) => {
+                catalog.error = Some(format!("{error:#}"));
+                Err(error)
+            }
+        }
+    }
+
+    /// Fetches every added source not read within `age_ms`; errors stay on
+    /// their sources.
+    pub fn refresh_stale(&mut self, age_ms: i64) {
+        let now = now_ms();
+        let stale: Vec<String> = self
+            .catalogs
+            .values()
+            .filter(|c| c.trust == Trust::Added && c.fetched_ms.is_none_or(|t| now - t >= age_ms))
+            .map(|c| c.name.clone())
+            .collect();
+        for name in stale {
+            if let Err(error) = self.refresh(&name) {
+                eprintln!("vendetta-apps: source {name}: {error:#}");
+            }
+        }
+    }
+
+    pub fn add_source(&mut self, name: &str, url: &str) -> Result<()> {
+        ensure!(
+            valid_source(name) && name != OFFICIAL && name != LOCAL,
+            "A source's name is 1 to 19 of a-z, 0-9, and -, starting with a letter; not vendetta or local"
+        );
+        fetch::check_url(url)?;
+        ensure!(
+            !self.catalogs.contains_key(name),
+            "There is a source {name} already"
+        );
+        self.added.push(Added {
+            name: name.into(),
+            url: url.into(),
+        });
+        save_json(&self.paths.state.join("sources.json"), &self.added)?;
+        self.read_all();
+        self.refresh(name)
+            .with_context(|| format!("Added {name}, but its index did not read"))
+    }
+
+    pub fn remove_source(&mut self, name: &str) -> Result<()> {
+        let catalog = self
+            .catalogs
+            .get(name)
+            .with_context(|| format!("No source {name}"))?;
+        ensure!(catalog.trust == Trust::Added, "{name} ships with Vendetta");
+        ensure!(
+            !catalog.configured,
+            "{name} is in the config's [plugins.apps] sources: remove it there"
+        );
+        self.added.retain(|a| a.name != name);
+        save_json(&self.paths.state.join("sources.json"), &self.added)?;
+        let _ = std::fs::remove_file(self.cache_path(name));
+        let prefix = format!("{name}/");
+        self.installed.retain(|key, _| !key.starts_with(&prefix));
+        self.save_installed()?;
+        self.read_all();
+        Ok(())
+    }
+
+    fn save_installed(&self) -> Result<()> {
+        save_json(
+            &self.paths.state.join("installed/apps.json"),
+            &self.installed,
+        )
+    }
+
+    fn blob(&self, sha: &str) -> PathBuf {
+        self.paths.state.join("installed/blobs").join(sha)
+    }
+
+    /// The app as its source lists it now.
+    pub fn listed(&self, full: &str) -> Result<(&Catalog, &App)> {
+        let (source, id) = split(full)?;
+        let catalog = self
+            .catalogs
+            .get(source)
+            .with_context(|| format!("No source {source}"))?;
+        let app = catalog.app(id).with_context(|| format!("No app {full}"))?;
+        Ok((catalog, app))
+    }
+
+    /// Whether the app runs: official and local ones do, an added source's
+    /// once the owner installed it. `Err` says what to tell the owner.
+    pub fn runnable(&self, full: &str) -> Result<App> {
+        let (source, id) = split(full)?;
+        let catalog = self
+            .catalogs
+            .get(source)
+            .with_context(|| format!("No source {source}"))?;
+        if catalog.trust != Trust::Added {
+            return catalog
+                .app(id)
+                .cloned()
+                .with_context(|| format!("No app {full}"));
+        }
+        match self.installed.get(full) {
+            Some(installed) => Ok(installed.app.clone()),
+            None => bail!(
+                "{full} is from the source {source}, which the owner added: it runs only once \
+                 the owner installs it. Ask the owner to open Apps, find {full} in the \
+                 Marketplace, and press Install."
+            ),
+        }
+    }
+
+    /// Whether the source lists a version other than the one installed.
+    pub fn update_waits(&self, full: &str) -> bool {
+        match (self.installed.get(full), self.listed(full)) {
+            (Some(installed), Ok((_, listed))) => digest(&installed.app) != digest(listed),
+            _ => false,
+        }
+    }
+
+    /// The runnable version's files, each checked against its hash.
+    pub fn files(&self, full: &str) -> Result<Files> {
+        let (source, id) = split(full)?;
+        let app = self.runnable(full)?;
+        let mut bytes = HashMap::new();
+        match self.catalogs[source].trust {
+            Trust::Local => {
+                let folder = Folder::read(&self.paths.market.join(LOCAL).join(id))?;
+                for (file, data) in folder.app.files.iter().zip(folder.bytes) {
+                    bytes.insert(file.path.clone(), data);
+                }
+                return Ok(Files {
+                    app: folder.app,
+                    bytes,
+                });
+            }
+            Trust::Official => {
+                for file in &app.files {
+                    let path = self.paths.market.join(OFFICIAL).join(id).join(&file.path);
+                    let data = std::fs::read(&path)
+                        .with_context(|| format!("Cannot read {}", path.display()))?;
+                    check(&file.path, &data, &file.sha256)?;
+                    bytes.insert(file.path.clone(), data);
+                }
+            }
+            Trust::Added => {
+                for file in &app.files {
+                    let data = std::fs::read(self.blob(&file.sha256)).with_context(|| {
+                        format!("{full}'s {} is missing: install it again", file.path)
+                    })?;
+                    check(&file.path, &data, &file.sha256)?;
+                    bytes.insert(file.path.clone(), data);
+                }
+            }
+        }
+        Ok(Files { app, bytes })
+    }
+
+    /// The owner installs an added source's app, as listed now, which must be
+    /// what they saw: `seen` is its digest when they pressed Install.
+    pub fn install(&mut self, full: &str, seen: &str) -> Result<App> {
+        let (catalog, app) = self.listed(full)?;
+        ensure!(catalog.trust == Trust::Added, "{full} needs no install");
+        ensure!(
+            digest(app) == seen,
+            "{full} changed since this page showed it: look at it again"
+        );
+        let app = app.clone();
+        let url = catalog.url.clone().context("No URL")?;
+        let deadline = Instant::now() + fetch::DEADLINE;
+        let mut fetched = Vec::new();
+        for file in &app.files {
+            if self.blob(&file.sha256).is_file() {
+                continue;
+            }
+            let at = match &file.url {
+                Some(at) => at.clone(),
+                None => fetch::beside(&url, &format!("{}/{}", app.id, file.path)),
+            };
+            let file_host = fetch::host(&at).context("A file's url is https")?;
+            let data = self.fetch.get(&at, &file_host, file.size, deadline)?;
+            ensure!(
+                data.len() as u64 == file.size,
+                "{}'s size is not as listed",
+                file.path
+            );
+            check(&file.path, &data, &file.sha256)?;
+            fetched.push((file.sha256.clone(), data));
+        }
+        for (sha, data) in fetched {
+            write_atomic(&self.blob(&sha), &data)?;
+        }
+        self.installed.insert(
+            full.to_owned(),
+            Installed {
+                app: app.clone(),
+                installed_ms: now_ms(),
+            },
+        );
+        self.save_installed()?;
+        Ok(app)
+    }
+}
+
+fn check(path: &str, data: &[u8], sha: &str) -> Result<()> {
+    ensure!(
+        sha256_hex(data) == sha,
+        "{path} is not the file its source lists: its hash differs"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// Answers from a map of URLs, counting what it was asked.
+    #[derive(Clone, Default)]
+    pub struct Fake(
+        pub Rc<RefCell<HashMap<String, Vec<u8>>>>,
+        pub Rc<RefCell<Vec<String>>>,
+    );
+
+    impl Fetch for Fake {
+        fn get(&self, url: &str, _: &str, limit: u64, _: Instant) -> Result<Vec<u8>> {
+            self.1.borrow_mut().push(url.into());
+            let data = self.0.borrow().get(url).cloned().context("404")?;
+            ensure!(data.len() as u64 <= limit, "too large");
+            Ok(data)
+        }
+    }
+
+    pub fn fixture_app(dir: &Path, id: &str, html: &str) {
+        let app = dir.join(id);
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::write(
+            app.join("app.json"),
+            format!(
+                r#"{{"id":"{id}","name":"Fixture {id}","version":"1.0.0","summary":"A fixture app.","icon":"list","tags":["test"],"entry":"index.html","agent":"AGENT.md","state":"state.json"}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(app.join("index.html"), html).unwrap();
+        std::fs::write(app.join("AGENT.md"), format!("Notes for {id}.")).unwrap();
+        std::fs::write(app.join("state.json"), "{\"version\":1}").unwrap();
+    }
+
+    pub const PAGE: &str = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width\">\
+        <title>Fixture</title><link rel=\"stylesheet\" href=\"style.css\"></head><body><p>Hi</p>\
+        <script src=\"app.js\"></script></body></html>";
+
+    pub fn with_assets(dir: &Path, id: &str) {
+        fixture_app(dir, id, PAGE);
+        std::fs::write(
+            dir.join(id).join("style.css"),
+            ":root{--bg:#fff}@media (prefers-color-scheme: dark){:root{--bg:#000}}",
+        )
+        .unwrap();
+        std::fs::write(dir.join(id).join("app.js"), "window.x = 1;").unwrap();
+    }
+
+    pub fn store(root: &Path, fake: Fake) -> Store {
+        let paths = Paths {
+            state: root.join("state"),
+            market: root.join("market"),
+            pages: root.join("pages"),
+        };
+        std::fs::create_dir_all(&paths.pages).unwrap();
+        Store::open(paths, Vec::new(), Box::new(fake)).unwrap()
+    }
+
+    /// An official source of one app, and an added one served by `fake`.
+    pub fn sources(root: &Path, fake: &Fake) -> Store {
+        let official = root.join("market/vendetta");
+        with_assets(&official, "gym");
+        let index = manifest::index_of(&official, Some("Vendetta")).unwrap();
+        std::fs::write(
+            official.join("index.json"),
+            manifest::to_text(&index).unwrap(),
+        )
+        .unwrap();
+        let remote = root.join("remote");
+        with_assets(&remote, "timer");
+        let index = manifest::index_of(&remote, Some("Ana")).unwrap();
+        let mut served = fake.0.borrow_mut();
+        served.insert(
+            "https://ana.example/apps/index.json".into(),
+            manifest::to_text(&index).unwrap().into_bytes(),
+        );
+        for file in &index.apps[0].files {
+            served.insert(
+                format!("https://ana.example/apps/timer/{}", file.path),
+                std::fs::read(remote.join("timer").join(&file.path)).unwrap(),
+            );
+        }
+        drop(served);
+        store(root, fake.clone())
+    }
+
+    #[test]
+    fn official_and_local_apps_run_and_their_files_are_checked() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        with_assets(&root.path().join("market/local"), "mine");
+        store.read_all();
+        assert_eq!(
+            store
+                .sources()
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["local", "vendetta"]
+        );
+        let files = store.files("vendetta/gym").unwrap();
+        assert_eq!(files.get("app.js"), Some(&b"window.x = 1;"[..]));
+        assert!(store.files("local/mine").is_ok());
+        std::fs::write(root.path().join("market/vendetta/gym/app.js"), "evil()").unwrap();
+        let error = store.files("vendetta/gym").err().unwrap();
+        assert!(format!("{error:#}").contains("hash differs"), "{error:#}");
+        assert!(split("gym").is_err());
+        assert!(store.files("vendetta/none").is_err());
+    }
+
+    #[test]
+    fn agents_add_to_the_owner_s_own_by_higher_versions() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = sources(root.path(), &Fake::default());
+        let made = root.path().join("made");
+        with_assets(&made, "mine");
+        let folder = Folder::read(&made.join("mine")).unwrap();
+        assert!(!store.add_local(&folder, Some("chat-a")).unwrap());
+        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-a"));
+        assert!(store.listed("local/mine").is_ok());
+        let same = store.add_local(&folder, Some("chat-b")).err().unwrap();
+        assert!(
+            format!("{same:#}").contains("is version 1.0.0 already"),
+            "{same:#}"
+        );
+        let manifest = made.join("mine/app.json");
+        let text = std::fs::read_to_string(&manifest)
+            .unwrap()
+            .replace("1.0.0", "1.1.0");
+        std::fs::write(&manifest, text).unwrap();
+        let newer = Folder::read(&made.join("mine")).unwrap();
+        assert!(store.add_local(&newer, Some("chat-b")).unwrap());
+        assert_eq!(store.listed("local/mine").unwrap().1.version, "1.1.0");
+        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-b"));
+        store.remove_local("mine").unwrap();
+        assert!(store.listed("local/mine").is_err() && store.locals.is_empty());
+        assert!(store.remove_local("mine").is_err());
+    }
+
+    #[test]
+    fn an_added_source_s_app_runs_once_installed_at_the_hashes_seen() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        assert!(
+            store
+                .add_source("vendetta", "https://x.example/i.json")
+                .is_err()
+        );
+        assert!(
+            store
+                .add_source("ana", "http://ana.example/apps/index.json")
+                .is_err()
+        );
+        store
+            .add_source("ana", "https://ana.example/apps/index.json")
+            .unwrap();
+        assert!(store.catalogs["ana"].fetched_ms.is_some());
+        let refused = store.runnable("ana/timer").unwrap_err();
+        assert!(format!("{refused:#}").contains("Install"), "{refused:#}");
+        let seen = digest(store.listed("ana/timer").unwrap().1);
+        assert!(store.install("ana/timer", "stale").is_err());
+        store.install("ana/timer", &seen).unwrap();
+        assert!(store.files("ana/timer").is_ok());
+        assert!(!store.update_waits("ana/timer"));
+
+        // The source changes a file: the installed version still runs, and
+        // an update waits for the owner.
+        let changed = root.path().join("remote/timer/app.js");
+        std::fs::write(&changed, "window.x = 2;").unwrap();
+        let index = manifest::index_of(&root.path().join("remote"), Some("Ana")).unwrap();
+        fake.0.borrow_mut().insert(
+            "https://ana.example/apps/index.json".into(),
+            manifest::to_text(&index).unwrap().into_bytes(),
+        );
+        fake.0.borrow_mut().insert(
+            "https://ana.example/apps/timer/app.js".into(),
+            b"window.x = 2;".to_vec(),
+        );
+        store.refresh("ana").unwrap();
+        assert!(store.update_waits("ana/timer"));
+        assert_eq!(
+            store.files("ana/timer").unwrap().get("app.js"),
+            Some(&b"window.x = 1;"[..])
+        );
+
+        // A file served unlike its hash fails the install.
+        fake.0.borrow_mut().insert(
+            "https://ana.example/apps/timer/app.js".into(),
+            b"window.x = 3;".to_vec(),
+        );
+        let seen = digest(store.listed("ana/timer").unwrap().1);
+        assert!(store.install("ana/timer", &seen).is_err());
+
+        // A reopened store keeps sources and installs.
+        let paths = store.paths.clone();
+        let again = Store::open(paths, Vec::new(), Box::new(fake.clone())).unwrap();
+        assert!(again.installed.contains_key("ana/timer"));
+        assert!(again.catalogs["ana"].index.is_some());
+        let mut again = again;
+        again.remove_source("ana").unwrap();
+        assert!(again.runnable("ana/timer").is_err() && again.installed.is_empty());
+    }
+}
