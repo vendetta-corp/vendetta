@@ -24,6 +24,10 @@ The app transport (`plugins/app/src/app*.rs`), app media, the web client, and th
 - `crates/media` and the router's `photo_cache.rs`: validated image bytes and private bounded input files;
   `crates/media/src/video.rs`, video and audio links and the MP4/QuickTime probe;
   `audio.rs`, the M4A, MP3, WAV, and FLAC probe.
+- `plugins/app/src/app_server/page_state.rs`: live page state (docs/app-protocol.md, Pages): the
+  pages each connection follows (16 at most), one thread that watches the pages folder with
+  inotify only while some page is followed (elsewhere, the followed files' times each second),
+  and `page_state` frames to followers, never to the connection whose save it was.
 - `plugins/app/src/media_store.rs`, `app_media.rs`, and the router's `marks.rs`: the app's kept photos, videos, and audio by
   content hash, their byte-range URLs, and the owner's marks: checks, the prompt block, and reading it back.
 
