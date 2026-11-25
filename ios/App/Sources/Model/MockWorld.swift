@@ -218,7 +218,7 @@ extension MockSocket {
         }
         let groups: [JSON] = [
             ["id": "g-mux", "name": "vendetta"], ["id": "g-shop", "name": "shop"],
-            ["id": "g-master", "name": "vendetta-master"], ["id": "g-coach", "name": "peak-coach"],
+            ["id": "g-master", "name": "Chats"], ["id": "g-coach", "name": "peak-coach"],
             ["id": "g-groceries", "name": "groceries"], ["id": "g-legacy", "name": "legacy"],
         ] + Self.newGroups.sorted { $0.key < $1.key }.map { ["id": .string($0.value), "name": .string($0.key)] }
             // Projects whose chats are all gone (MUX_GROUPS, comma-separated), as auto-delete leaves them.
