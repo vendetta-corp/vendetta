@@ -107,4 +107,41 @@ extension AppModelTests {
         XCTAssertTrue(model.draft("t-coach").hasSuffix(draft), model.draft("t-coach"))
         XCTAssertEqual(model.draftForward?.topic, ChatState.key("t-coach"), "the composer takes it, unsent")
     }
+
+    func testEveryOfficialAppHasAPreviewItsTileNamesOpenedAndFetchedWithItsPreviewState() async throws {
+        let model = await appsModel()
+        model.openUiPage("apps", "apps")
+        let key = AppModel.uiKey("apps", "apps")
+        _ = await wait { model.uiPages[key]?.data != nil }
+        let nodes = try XCTUnwrap(model.uiPages[key]?.data?.nodes)
+        let tile = try XCTUnwrap(nodes["a:vendetta/gym-log"])
+        let preview = try XCTUnwrap(UiPagePreview.media(of: tile, in: nodes))
+        XCTAssertEqual(preview.page, "preview-vendetta-gym-log")
+        XCTAssertEqual(preview.aspect, 4.0 / 3.0, accuracy: 0.001)
+        XCTAssertEqual(preview.label, "Gym log preview")
+        XCTAssertEqual(MockAppPages.ids.count, 14)
+        for id in MockAppPages.ids {
+            let opened = try await model.openPage(named: MockApps.previewPage(id)).get()
+            let fetched = try XCTUnwrap(MockApps.fetch(opened.blob))
+            let html = String(decoding: Data(base64Encoded: fetched["data"].string ?? "") ?? Data(), as: UTF8.self)
+            XCTAssertTrue(html.contains("<title"), id)
+            XCTAssertFalse(html.contains("<script src="), "\(id) is assembled")
+        }
+        // A preview shows its app in use where the app names a preview state.
+        let meals = MockSocket.pageState[MockApps.previewPage("meal-log")]
+        XCTAssertNotNil(meals?["log"]["eaten"]["oats"].bool, "\(String(describing: meals?["log"]))")
+    }
+
+    @MainActor
+    func testAPreviewsPictureIsKeptByItsBlobLightAndDarkApart() {
+        let pictures = PreviewPictures()
+        let image = UIImage()
+        XCTAssertNil(pictures.image(page: "preview-vendetta-table", dark: false))
+        pictures.keep(image, page: "preview-vendetta-table", blob: "b1", dark: false)
+        XCTAssertTrue(pictures.image(page: "preview-vendetta-table", dark: false) === image)
+        XCTAssertNil(pictures.image(page: "preview-vendetta-table", dark: true), "dark is drawn on its own")
+        XCTAssertTrue(pictures.image(blob: "b1", dark: false) === image)
+        // The page published again: its new blob has no picture yet.
+        XCTAssertNil(pictures.image(blob: "b2", dark: false))
+    }
 }
