@@ -192,7 +192,7 @@ function withChat(node: J): J {
 }
 
 export function appsContributions(): J[] {
-  return [{ plugin: "apps", id: "apps", slot: "nav", label: "Apps", icon: { symbol: "grid" }, order: 5, badge: instances.length, on: { page: "apps" } }];
+  return [{ plugin: "apps", id: "apps", slot: "nav", label: "Apps", icon: { symbol: "box" }, order: 5, badge: instances.length, on: { page: "apps" } }];
 }
 
 function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
