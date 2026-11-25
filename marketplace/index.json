@@ -7,7 +7,7 @@
       "name": "Board",
       "version": "1.1.0",
       "summary": "Columns of cards to move and reorder by tap or keyboard; the moves and the new order sent.",
-      "icon": "grid",
+      "icon": "columns",
       "tags": [
         "planning",
         "tasks",
@@ -59,7 +59,7 @@
       "name": "Checklist",
       "version": "1.1.0",
       "summary": "Groups of items to tick, with your own added; sends what is done and what is missing.",
-      "icon": "list",
+      "icon": "check",
       "tags": [
         "lists",
         "groceries",
@@ -216,7 +216,7 @@
       "name": "Flashcards",
       "version": "1.1.0",
       "summary": "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.",
-      "icon": "list",
+      "icon": "cards",
       "tags": [
         "learning",
         "languages",
@@ -268,7 +268,7 @@
       "name": "Form",
       "version": "1.1.0",
       "summary": "Fields to fill in, required ones marked; the draft is kept as you type and the answers sent.",
-      "icon": "list",
+      "icon": "form",
       "tags": [
         "questions",
         "intake",
@@ -418,7 +418,7 @@
       "name": "Review",
       "version": "1.1.0",
       "summary": "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.",
-      "icon": "sparkles",
+      "icon": "image",
       "tags": [
         "design",
         "copy",
@@ -471,7 +471,7 @@
       "name": "Sheet",
       "version": "1.1.0",
       "summary": "A small grid of text, numbers, and money with sums and a quantity × price column; edit, add rows, and send.",
-      "icon": "grid",
+      "icon": "table",
       "tags": [
         "budget",
         "quote",
@@ -523,7 +523,7 @@
       "name": "Table",
       "version": "1.1.0",
       "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
-      "icon": "grid",
+      "icon": "table",
       "tags": [
         "compare",
         "shortlist",
@@ -575,7 +575,7 @@
       "name": "Timeline",
       "version": "1.1.0",
       "summary": "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.",
-      "icon": "list",
+      "icon": "calendar",
       "tags": [
         "planning",
         "projects",
@@ -627,7 +627,7 @@
       "name": "Tracker",
       "version": "1.1.0",
       "summary": "A few numbers or habits a day against their targets, with a chart each; new entries sent.",
-      "icon": "list",
+      "icon": "chart",
       "tags": [
         "health",
         "habits",
@@ -680,7 +680,7 @@
       "name": "Triage",
       "version": "1.1.0",
       "summary": "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.",
-      "icon": "list",
+      "icon": "box",
       "tags": [
         "inbox",
         "issues",

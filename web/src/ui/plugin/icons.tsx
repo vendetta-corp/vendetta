@@ -1,6 +1,6 @@
 // The symbols a plugin names for its buttons and contributions: the providers'
 // list and the plugin UI's own, any other drawn as a box.
-import { Bell, Box, ChartColumn, ClipboardList, Cloud, Code, Crown, GalleryHorizontalEnd, GitBranch, Image, KeyRound, LayoutGrid, List, Mic, Plus, Server, Sparkles, SquareCheck, Table, UserRound, UsersRound } from "lucide-react";
+import { Bell, Box, CalendarDays, ChartColumn, Columns3, ClipboardList, Cloud, Code, Crown, GalleryHorizontalEnd, GitBranch, Image, KeyRound, LayoutGrid, List, Mic, Plus, Server, Sparkles, SquareCheck, Table, UserRound, UsersRound } from "lucide-react";
 import { type ComponentType } from "react";
 import { type UiSymbol, uiSymbol } from "../../kit/ui";
 
@@ -26,6 +26,8 @@ const SYMBOLS: Record<UiSymbol, ComponentType<{ size?: number; "aria-hidden"?: b
   form: ClipboardList,
   chart: ChartColumn,
   cards: GalleryHorizontalEnd,
+  calendar: CalendarDays,
+  columns: Columns3,
 };
 
 export function UiIcon({ icon, size = 15 }: { icon?: { symbol?: string } | string; size?: number }) {

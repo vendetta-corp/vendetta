@@ -3,7 +3,7 @@
   "name": "Sheet",
   "version": "1.1.0",
   "summary": "A small grid of text, numbers, and money with sums and a quantity × price column; edit, add rows, and send.",
-  "icon": "grid",
+  "icon": "table",
   "tags": ["budget", "quote", "money"],
   "entry": "index.html",
   "agent": "AGENT.md",
