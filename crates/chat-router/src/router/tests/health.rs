@@ -70,3 +70,25 @@ fn a_person_s_state_validates_as_the_app_loads_it() {
         }
     }
 }
+
+#[test]
+fn a_conversation_whose_replies_cannot_be_read_stays_troubled_until_a_read_succeeds() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    router.tick().unwrap();
+    let key = router.state.topics[0].conversation_key.clone();
+    harness.lock().refuse_reads = Some("An assistant reply may attach at most ten images".into());
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(router.troubled.contains_key(&key), "{:?}", router.troubled);
+    // A tick that syncs it without reading its replies does not clear it.
+    router.trouble(&key, None);
+    assert!(router.troubled.contains_key(&key));
+    // A read that succeeds does.
+    harness.lock().refuse_reads = None;
+    for _ in 0..3 {
+        router.tick().unwrap();
+    }
+    assert!(!router.troubled.contains_key(&key), "{:?}", router.troubled);
+}

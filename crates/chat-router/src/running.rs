@@ -455,7 +455,19 @@ impl Router {
             if let Some(cursor) = &self.state.topics[index].cursor {
                 args["cursor"] = json!(cursor);
             }
-            let value = self.call("read_agent_messages", args)?;
+            // A failed read keeps its conversation troubled until a read really succeeds,
+            // whatever the ticks between that do not read it.
+            let key = self.state.topics[index].conversation_key.clone();
+            let value = match self.call("read_agent_messages", args) {
+                Ok(value) => {
+                    self.unread.remove(&key);
+                    value
+                }
+                Err(error) => {
+                    self.unread.insert(key);
+                    return Err(error);
+                }
+            };
             let batch: Batch = serde_json::from_value(value)
                 .map_err(|_| anyhow::anyhow!("Invalid agent final reply batch"))?;
             let mut ids = HashSet::new();

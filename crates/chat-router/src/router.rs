@@ -1400,6 +1400,8 @@ pub struct Router {
     pub troubled: HashMap<String, String>,
     #[cfg(not(feature = "testing"))]
     troubled: HashMap<String, String>,
+    /// Conversations whose last read of their replies failed: troubled until one succeeds.
+    unread: HashSet<String>,
     questions: HashMap<String, Draft>,
     /// The dialog each conversation's terminal shows that the owner answers
     /// here as its question (the app's devices alone), by conversation key.
@@ -1578,6 +1580,7 @@ impl Router {
             next_topic: 0,
             next_agent: 0,
             troubled: HashMap::new(),
+            unread: HashSet::new(),
             questions: HashMap::new(),
             dialogs: HashMap::new(),
             answered: HashSet::new(),
@@ -2490,6 +2493,8 @@ impl Router {
                     self.troubled.insert(key.to_owned(), said);
                 }
             }
+            // A tick that did not read its replies proves nothing while a read is failing.
+            None if self.unread.contains(key) => {}
             None => {
                 if self.troubled.remove(key).is_some() {
                     eprintln!("{platform} messaging: conversation {hash} reconciles again");
