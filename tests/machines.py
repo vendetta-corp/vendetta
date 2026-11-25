@@ -650,7 +650,8 @@ listen = "{relay_socket}"
             assert json.loads(run([*inside, 'cat', f'{clone}/read.json']).stdout) == logged
             # The agent writes the next plan; the page's log stays.
             plan = {**shipped, 'log': [], 'next': 'the machine agent\'s plan'}
-            run([*inside, 'sh', '-c', f"cat > {clone}/plan.json"], input=json.dumps(plan))
+            run([runtime, 'exec', '-i', container, 'sh', '-c', f'cat > {clone}/plan.json'], input=json.dumps(plan))
+            assert json.loads(run([*inside, 'cat', f'{clone}/plan.json']).stdout) == plan
             ran(f'run: vendetta apps state {used["page"]} --set {clone}/plan.json')
             saved = wait(lambda: (lambda s: s.get('next') and s)(json.loads(host_state.read_text())),
                          'the agent\'s plan in the host\'s state')

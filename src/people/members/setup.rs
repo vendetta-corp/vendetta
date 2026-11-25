@@ -78,6 +78,7 @@ impl Person<'_> {
             "[master]\nproject = \"{}\"\n{}\n\
              [plugins.{}]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.dashboard]\n\n\
+             [plugins.apps]\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
             if self.master { MASTER } else { "" },
             // Off, their Master's project is kept for it, out of their lists.
@@ -269,6 +270,8 @@ mod tests {
         assert_eq!(config.master.project, MASTER);
         assert!(!config.plugins["host-tmux"].enabled);
         assert!(config.plugins["dashboard"].enabled);
+        // Their own apps plugin: their sources, installs, and own apps.
+        assert!(config.plugins["apps"].enabled);
         let app = config.plugins["chats"].settings::<toml::Table>().unwrap();
         assert_eq!(app["listen"].as_str(), Some("127.0.0.1:8744"));
         assert_eq!(

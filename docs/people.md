@@ -58,6 +58,8 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
   containers' names (`vendetta.ana.PROJECT`), limits, image, and your `[machines]
   instructions`. `update` writes these tables again; any other table you add (their
   `[plugins.ntfy]`, say) stays.
+- Their own [apps](marketplace.md): the official apps you installed, their own sources
+  and installs, and apps their agents add, kept in their state, apart from yours.
 - Their Master: an agent in a container of its own. Their apps show it as the Master's
   row only, never as a project, and it is never shared.
 - Claude, Git, and Voice on their Sharing list. Skills, MCP servers, and passwords are off
