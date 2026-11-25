@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "session": "2026-01-05-full-body",
+  "title": "Full body",
+  "date": "2026-01-05",
+  "note": "~45 min · last set of each exercise to 1 rep short",
+  "minutes": 45,
+  "trainer": "trainer",
+  "send_each_set": false,
+  "warmup": ["Arm circles", "Hip openers", "Empty bar × 10"],
+  "exercises": [
+    {
+      "id": "squat", "label": "1", "name": "Back squat", "short": "Squat",
+      "sets": 3, "reps": "5–8", "kg": 60, "target": 8, "rest": 150,
+      "last": "57.5 × 8, all 3 sets", "today": "60 kg × 8",
+      "cues": ["Brace before each rep", "Knees track over the toes"]
+    },
+    {
+      "id": "press", "label": "2a", "name": "Dumbbell bench press", "short": "DB bench",
+      "group": "Superset 2 · go straight to 2b", "next": "Cable row",
+      "sets": 3, "reps": "8–10", "kg": 24, "target": 10, "rest": 0,
+      "cues": ["Shoulder blades back and down"]
+    },
+    {
+      "id": "row", "label": "2b", "name": "Seated cable row", "short": "Cable row",
+      "group": "Superset 2 · rest 90 s, then back to 2a",
+      "sets": 3, "reps": "10–12", "kg": 45, "target": 12, "rest": 90,
+      "cues": ["Chest up, pull to the belly", "Pause one second at the back"]
+    },
+    {
+      "id": "plank", "label": "3", "name": "Plank", "short": "Plank",
+      "sets": 2, "reps": "30–45 s", "kg": null, "target": 40, "unit": "s", "rest": 45
+    }
+  ],
+  "log": {}
+}

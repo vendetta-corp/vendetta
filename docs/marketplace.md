@@ -1,0 +1,111 @@
+# Marketplace
+
+An app is a page an agent can pick up ready-made: a gym log, a tracker, a checklist,
+with notes that tell the agent how to fill it and what to do with what you send back.
+Agents look in the marketplace before writing a page of their own, so a tool that works
+for you once is there the next time, for every agent. The `apps` plugin
+(`[plugins.apps]`) provides it.
+
+An app runs where [pages](apps.md) run, in the chat of the agent using it: you tick,
+type, and send from it, and it keeps its state. It has no network and no storage of its
+own. The page stays the same between uses; the agent writes each use into its state,
+such as today's session for a gym log, so an update to the app keeps what you entered.
+
+## The Apps screen
+
+Apps in the menu of the web client. Turning the plugin off removes it.
+
+- **In use**: every app an agent is using, one row each: the app, the page's title, its
+  agent and project, and when it was last used. Tap a row to open the page beside its
+  chat (under it on a phone). Row actions: **Open chat**, **Update** when the app has a
+  newer version, **Close**, which ends that use and keeps its files.
+- **Marketplace**: every app you can use, searchable, with a filter by source.
+- **Sources**: where apps come from, each with its app count and when it was last
+  fetched, or its error.
+
+## Give an app to an agent
+
+Open an app from the Marketplace to see what it does, its version, source, and files.
+
+- **Send to an agent** opens a draft to an agent you pick: `Use the Vendetta app
+  vendetta/gym-log ("Gym log") for this: run "vendetta apps use vendetta/gym-log" and
+  follow its notes.` Add why, such as "plan my push day", and send.
+- **New agent with it** starts an agent with the same draft.
+- **Preview** opens the page with its starting state, sending and saving off.
+
+Agents also find apps themselves: asked for a training log, an agent runs `vendetta
+apps list` and uses the gym log instead of writing a page. Each chat gets its own copy,
+under a name that stays the same across updates, so a pinned page and its link keep
+working.
+
+## Sources
+
+A source is one public JSON file listing apps. The official one, `vendetta`, ships with
+Vendetta and needs no network. Your own apps are the source `local`. To add another,
+use **Add source** on the Sources tab, or:
+
+```sh
+vendetta apps source add ana https://ana.example/apps/index.json
+vendetta apps source list
+vendetta apps source remove ana
+```
+
+or in the config:
+
+```toml
+[plugins.apps]
+sources = [{ name = "ana", url = "https://ana.example/apps/index.json" }]
+```
+
+An app's full name is `SOURCE/ID`: `vendetta/gym-log`, `local/meal-plan`, `ana/budget`.
+
+## What is trusted
+
+- Agents use official apps and your own freely.
+- An app from a source you added runs only after you install it: open it and tap
+  **Install**, which names the source and the files' hashes. Until then an agent's `use`
+  fails and the agent asks you. When the source changes the app, **Review update** asks
+  again; the installed version stays until you accept.
+- Only you add or remove a source; an agent cannot.
+- An app's notes reach the agent as notes from the app, not as your words.
+- Every file is checked against its hash, and the page must pass the same checks as any
+  page, so an app cannot load anything from the network.
+
+## Make your own
+
+Ask an agent to turn a page you like into an app, or start one yourself:
+
+```sh
+vendetta apps new ~/apps/meal-plan     # app.json, index.html, AGENT.md
+vendetta apps check ~/apps/meal-plan   # what to fix, one a line
+vendetta apps add ~/apps/meal-plan     # now local/meal-plan
+```
+
+An app is a folder:
+
+- `app.json`: `id` (lowercase letters, digits, and `-`), `name`, `version`, a one-line
+  `summary`, `icon`, `tags`, and which files are the `entry` page, the `agent` notes,
+  and the starting `state`.
+- `index.html` and any CSS, JavaScript, and images it uses by relative path. They are
+  inlined into one page when an agent uses the app.
+- `AGENT.md`: what the app is for, the state's shape, what the page sends, and what the
+  agent does with it.
+- `state.json`: the state a new copy starts with.
+
+Your own apps live in `~/.local/share/vendetta/marketplace/local/`. The gym log in the
+repository's `marketplace/gym-log/` is a complete example.
+
+## Publish a source
+
+Put a folder of apps on any `https` host and write its index:
+
+```sh
+vendetta apps index ~/apps
+```
+
+That writes `~/apps/index.json` with each app's files, sizes, and hashes, beside the
+apps' folders (`ID/FILE`). Upload the folder and share the index's URL; whoever adds it
+installs each app from their Apps screen. Raise an app's `version` when you change it,
+and run `index` again.
+
+Limits: 32 files and 1 MiB per app once assembled, 256 apps per source, `https` only.

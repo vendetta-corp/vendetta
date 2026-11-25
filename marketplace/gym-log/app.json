@@ -1,0 +1,11 @@
+{
+  "id": "gym-log",
+  "name": "Gym log",
+  "version": "1.0.0",
+  "summary": "Log a session set by set; rest timers and the session sent to your trainer.",
+  "icon": "list",
+  "tags": ["fitness", "training"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
