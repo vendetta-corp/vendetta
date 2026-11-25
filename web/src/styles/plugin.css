@@ -1096,3 +1096,127 @@ button.ui-line__nums:focus-visible {
 .ui-section.is-collapsible:not(.is-open) > .ui-section__title {
   padding-bottom: 0;
 }
+
+/* MARK: Previews: a page as it looks (`page_preview`), small and inert. */
+.page-preview {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  background: var(--q-paper-2);
+  contain: strict;
+}
+.page-preview__frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+  background: var(--q-paper);
+}
+.page-preview__skeleton {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--q-paper) 60%, transparent) 50%, transparent 70%) var(--q-paper-2);
+  background-size: 220% 100%;
+  animation: page-preview-shine 1.6s ease-in-out infinite;
+}
+@keyframes page-preview-shine {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-preview__skeleton {
+    animation: none;
+  }
+}
+.page-preview__fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--q-muted);
+}
+.ui-row__media-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper);
+}
+
+/* Tiles that show themselves are a gallery of cards: three or four across, two on a phone. */
+.ui-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-md);
+}
+.dash.is-phone .ui-gallery {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+.ui-grid > .ui-row.ui-row--card,
+.dash.is-phone .ui-grid > .ui-row.ui-row--card {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-xs) var(--q-mark-gap);
+  padding: 0 0 var(--q-inset-pad);
+  overflow: hidden;
+  border: var(--rule-hair) solid var(--q-rule);
+  border-radius: var(--q-inset-radius);
+}
+.ui-row--card > .ui-row__media {
+  flex: 0 0 100%;
+  border-bottom: var(--rule-hair) solid var(--q-rule);
+}
+.ui-row--card > .ui-row__icon {
+  margin: 0 0 0 var(--space-sm);
+}
+.ui-row--card > .ui-row__body {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-right: var(--space-sm);
+}
+.dash.is-phone .ui-row--card > .ui-row__icon {
+  display: none;
+}
+.dash.is-phone .ui-row--card > .ui-row__body {
+  padding-left: var(--space-sm);
+}
+button.ui-row--card:hover .page-preview__frame {
+  filter: brightness(0.97);
+}
+
+/* An app's page: the app itself, phone-shaped, beside what it does; above it on a phone. */
+.ui-stack.is-media {
+  display: grid;
+  grid-template-columns: minmax(0, 260px) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-lg);
+}
+.dash.is-phone .ui-stack.is-media {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}
+.ui-shot {
+  border: var(--rule-hair) solid var(--q-rule);
+  border-radius: 22px;
+}
+.dash.is-phone .ui-shot {
+  width: min(64%, 240px);
+  margin-inline: auto;
+}
+.dash.is-phone .ui-row--card .ui-row__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.dash.is-phone .ui-row--card .ui-row__line {
+  row-gap: 0;
+}
+.dash.is-phone .ui-row--card .ui-row__text {
+  font-size: var(--q-meta);
+}
