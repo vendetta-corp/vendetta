@@ -39,8 +39,8 @@ def swift() -> str:
         preview = (folder / app['preview_state']).read_text() if app.get('preview_state') else state
         entries.append(
             f'        "{app["id"]}": Page(\n'
-            f'            name: {json.dumps(app["name"])}, icon: {json.dumps(app.get("icon", "list"))},\n'
-            f'            summary: {json.dumps(app["summary"])}, version: {json.dumps(app["version"])},\n'
+            f'            name: {json.dumps(app["name"], ensure_ascii=False)}, icon: {json.dumps(app.get("icon", "list"), ensure_ascii=False)},\n'
+            f'            summary: {json.dumps(app["summary"], ensure_ascii=False)}, version: {json.dumps(app["version"], ensure_ascii=False)},\n'
             f'            html: {literal(assemble(folder))},\n'
             f'            state: {literal(state)},\n'
             f'            preview: {literal(preview)}),\n')
