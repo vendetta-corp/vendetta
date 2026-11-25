@@ -54,6 +54,8 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
   const [choosing, setChoosing] = useState(false);
   const [making, setMaking] = useState(false);
+  /** The projects offered when New project opened: the first new one after is where it starts. */
+  const madeFrom = useRef<ReadonlySet<string>>(undefined);
   const [busy, setBusy] = useState<"start" | "master" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -86,6 +88,13 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   }, [online]);
   useEffect(() => writeLocal(DRAFT, text), [text]);
 
+  useEffect(() => {
+    const before = madeFrom.current;
+    const made = before && projects?.find((p) => !before.has(launchKey(p)));
+    if (!made) return;
+    madeFrom.current = undefined;
+    setPicked(launchKey(made));
+  }, [projects]);
   const project = (picked !== undefined ? projects?.find((p) => launchKey(p) === picked) : undefined) ?? (projects ? defaultProject(projects, from) : undefined);
   const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
   const inMachine = !!project && machineOnly(project);
@@ -204,7 +213,13 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
           >
             <Flame size={18} aria-hidden />
           </button>
-          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider)} onPick={(p) => setPicked(launchKey(p))} onMake={() => setMaking(true)} simple={simple} />
+          <ProjectPicker projects={projects} chosen={project} runs={(p) => !machineOnly(p) || !provider || machineProviders(harnesses).includes(provider)} onPick={(p) => {
+            madeFrom.current = undefined;
+            setPicked(launchKey(p));
+          }} onMake={() => {
+            madeFrom.current = new Set((projects ?? []).map(launchKey));
+            setMaking(true);
+          }} simple={simple} />
         </header>
         {ephemeral && (
           <p className="new-chat__note" role="status">
