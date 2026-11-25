@@ -301,6 +301,45 @@ pub fn save_as_app_draft(title: &str, page: &str) -> String {
     )
 }
 
+/// A `page_preview` node: a pages-folder page drawn small and inert in a box of
+/// `aspect` (width over height), by the client's page view in preview mode.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PagePreview {
+    pub page: String,
+    pub aspect: f64,
+}
+
+/// A phone's screen, the box a preview takes when its node names none.
+pub const PREVIEW_ASPECT: f64 = 390.0 / 844.0;
+/// The width a preview's page is laid out at before it is scaled to its box.
+pub const PREVIEW_WIDTH: u32 = 390;
+
+/// The page a `page_preview` node draws and its box's shape; nothing for another
+/// kind or a name no page has. An aspect out of 0.25 to 4 takes the phone's.
+pub fn page_preview(node: &Value) -> Option<PagePreview> {
+    if node.get("kind")?.as_str()? != "page_preview" {
+        return None;
+    }
+    let page = node.get("page")?.as_str()?;
+    let aspect = node
+        .get("aspect")
+        .and_then(Value::as_f64)
+        .filter(|a| (0.25..=4.0).contains(a))
+        .unwrap_or(PREVIEW_ASPECT);
+    page_name(page).then(|| PagePreview {
+        page: page.to_owned(),
+        aspect,
+    })
+}
+
+/// [`page_preview`] over JSON: the `PagePreview`, or `null`.
+pub fn page_preview_json(node: &str) -> String {
+    let preview = serde_json::from_str::<Value>(node)
+        .ok()
+        .and_then(|node| page_preview(&node));
+    serde_json::to_string(&preview).unwrap_or_else(|_| "null".to_owned())
+}
+
 /// [`page_view`] over JSON, as the apps call it: the `PageView`, or `null`.
 pub fn page_view_json(route: &str) -> String {
     let view = serde_json::from_str::<Value>(route)
@@ -531,5 +570,33 @@ mod tests {
             page_view_json(r#"{"page_view":{"page":"log","preview":"yes"}}"#),
             r#"{"page":"log","preview":false}"#
         );
+    }
+
+    #[test]
+    fn a_page_preview_names_a_page_and_a_box_a_phone_s_by_default() {
+        assert_eq!(
+            page_preview(&json!({"kind": "page_preview", "page": "preview-vendetta-gym-log", "aspect": 1.5})),
+            Some(PagePreview { page: "preview-vendetta-gym-log".into(), aspect: 1.5 })
+        );
+        assert_eq!(
+            page_preview(&json!({"kind": "page_preview", "page": "p"})).map(|p| p.aspect),
+            Some(PREVIEW_ASPECT)
+        );
+        for aspect in [json!(0.1), json!(9), json!("wide")] {
+            assert_eq!(
+                page_preview(&json!({"kind": "page_preview", "page": "p", "aspect": aspect})).map(|p| p.aspect),
+                Some(PREVIEW_ASPECT)
+            );
+        }
+        for node in [
+            json!({"kind": "page_preview", "page": "../secrets"}),
+            json!({"kind": "page_preview", "page": ""}),
+            json!({"kind": "page_preview"}),
+            json!({"kind": "row", "page": "p"}),
+        ] {
+            assert_eq!(page_preview(&node), None, "{node}");
+        }
+        assert_eq!(page_preview_json(r#"{"kind":"page_preview","page":"p","aspect":2}"#), r#"{"page":"p","aspect":2.0}"#);
+        assert_eq!(page_preview_json("nope"), "null");
     }
 }
