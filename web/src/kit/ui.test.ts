@@ -3,6 +3,7 @@ import {
   type UiPage,
   opensPageView,
   pageViewOf,
+  previewOf,
   saveAsAppDraft,
   keptTrees,
   pathNode,
@@ -357,6 +358,17 @@ describe("team trees", () => {
   it("hands the kit each node's only", () => {
     const narrowed = filtered({ ...page, nodes: { x: { kind: "agent", only: { level: ["top"] }, agent: {} } } });
     expect(narrowed.nodes.x).toEqual({ kind: "agent", only: { level: ["top"] }, agent: {} });
+  });
+});
+
+describe("page_preview", () => {
+  it("names a page and its box, a phone's by default, and is drawn", () => {
+    expect(previewOf({ kind: "page_preview", page: "preview-vendetta-gym-log", aspect: 4 / 3 })).toEqual({ page: "preview-vendetta-gym-log", aspect: 4 / 3 });
+    expect(previewOf({ kind: "page_preview", page: "p" })?.aspect).toBeCloseTo(390 / 844);
+    expect(previewOf({ kind: "page_preview", page: "../x" })).toBeUndefined();
+    expect(previewOf({ kind: "row", page: "p" })).toBeUndefined();
+    expect(previewOf(undefined)).toBeUndefined();
+    expect(drawable({ kind: "page_preview", page: "p" })).toBe(true);
   });
 });
 
