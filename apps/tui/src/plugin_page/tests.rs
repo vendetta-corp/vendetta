@@ -1232,3 +1232,18 @@ fn an_ask_s_fields_go_with_the_call_as_typed() {
     .unwrap();
     assert_eq!(plain.context(), None);
 }
+
+#[test]
+fn a_row_s_text_takes_two_lines_at_most_ending_in_an_ellipsis() {
+    let mut page = apps_page();
+    page.nodes.get_mut("a:vendetta/table").unwrap()["text"] =
+        json!("One two three four five six seven eight nine ten eleven twelve thirteen fourteen");
+    let shown = screen(&View::new(page, Filter::default()), 30, 40);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains("Table 1.1.1"))
+        .unwrap();
+    assert!(lines[at + 2].trim_end().ends_with('…'), "{shown}");
+    assert!(!lines[at + 3].contains("fourteen"), "{shown}");
+}

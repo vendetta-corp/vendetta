@@ -37,7 +37,9 @@ These ship with Vendetta as the source `vendetta`.
 
 ## The Apps screen
 
-Apps in the menu of the web client. Turning the plugin off removes it.
+Apps in the menu of the web client, and a tab of the overview in `vendetta tui` (`w`, then
+Tab). Turning the plugin off removes it. In the terminal, an app in use opens in your
+browser by its web link, and `o` opens its agent's chat.
 
 - **In use**: every app an agent is using, one row each: the app, the page's title, its
   agent and project, and when it was last used. Tap a row to open the page beside its
