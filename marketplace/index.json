@@ -226,13 +226,15 @@
     {
       "id": "flashcards",
       "name": "Flashcards",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "summary": "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.",
       "icon": "cards",
       "tags": [
         "learning",
         "languages",
-        "study"
+        "study",
+        "vocabulary",
+        "words"
       ],
       "entry": "index.html",
       "agent": "AGENT.md",
@@ -452,14 +454,17 @@
     {
       "id": "review",
       "name": "Review",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "summary": "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.",
       "icon": "image",
       "tags": [
         "design",
         "copy",
         "photos",
-        "feedback"
+        "feedback",
+        "headlines",
+        "variants",
+        "names"
       ],
       "entry": "index.html",
       "agent": "AGENT.md",
@@ -569,13 +574,16 @@
     {
       "id": "table",
       "name": "Table",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
       "icon": "table",
       "tags": [
         "compare",
         "shortlist",
-        "data"
+        "data",
+        "options",
+        "products",
+        "choose"
       ],
       "entry": "index.html",
       "agent": "AGENT.md",
@@ -630,13 +638,16 @@
     {
       "id": "timeline",
       "name": "Timeline",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.",
       "icon": "calendar",
       "tags": [
         "planning",
         "projects",
-        "deadlines"
+        "deadlines",
+        "schedule",
+        "renovation",
+        "dates"
       ],
       "entry": "index.html",
       "agent": "AGENT.md",

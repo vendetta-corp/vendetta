@@ -1,6 +1,6 @@
 ---
 name: vendetta-pages
-description: Ready apps for the owner's phone (gym log and more, `vendetta apps list`) and small HTML pages. Use an app when the owner will log, track, or fill something in, such as their sets at the gym, before writing a tool yourself; turn a page worth reusing into an app. Answer with a page when a picture or an interactive tool works better than text — comparisons, flows, architecture, plans with decisions, data, timelines, or forms, trackers, checklists, and training logs the owner fills in and sends back. The Vendetta app shows the page inside the chat, where it can send to you and keep its state; terminals get a link to the web client.
+description: Ready apps for the owner's phone (gym log and more, `vendetta apps list`) and small HTML pages. Use an app when the owner will log, track, fill in, compare, judge, or sort things, such as their sets at the gym, three laptops side by side, or headlines to rate, before writing a tool yourself or answering in text; turn a page worth reusing into an app. Answer with a page when a picture or an interactive tool works better than text — comparisons, flows, architecture, plans with decisions, data, timelines, or forms, trackers, checklists, and training logs the owner fills in and sends back. The Vendetta app shows the page inside the chat, where it can send to you and keep its state; terminals get a link to the web client.
 ---
 
 # Pages for Vendetta
@@ -26,8 +26,10 @@ answer: no page.
 ## Apps: look first
 
 Before writing a tool the owner will come back to (a log, a tracker, a
-checklist), look for an app: `vendetta apps list QUERY`, and `vendetta apps
-show APP` for one's notes. Use a match rather than write a page:
+checklist), and whenever they will go through several things themselves (compare
+options side by side, judge variants one by one, sort items into piles), look
+for an app: `vendetta apps list QUERY`, and `vendetta apps show APP` for one's
+notes. Use a match rather than write a page or answer in text:
 
 ```sh
 vendetta apps use vendetta/gym-log
