@@ -1,0 +1,63 @@
+# Claude: validation
+
+The live Claude checks each kind of change runs, beside `AGENTS.md`.
+
+
+Claude launch changes also run `python3 tests/claude_trust.py`, which launches real
+Claude Code into fresh folders with an isolated config and synthetic loopback model.
+Claude Mod turn-lifecycle changes also run `python3 tests/claude_continue.py`, which
+has real Claude Code with the installed Mod continue a turn its synthetic model cut off,
+and `python3 tests/claude_subagent.py`, which checks a turn that ran a background
+subagent reads idle and takes the next prompt once it ends.
+Claude Mod naming changes also run `python3 tests/claude_rename.py`, which checks a
+session started by hand is renamed before its first Vendetta prompt's turn ends.
+Claude Mod lifecycle changes also run `python3 tests/claude_reload.py`, which checks a
+session takes Vendetta input again, untouched, after its Mod is rewritten mid-turn.
+They also run `python3 tests/claude_idle_reload.py`, which checks an idle session reads idle
+again, untouched, after its Mod is rewritten (also while its terminal shows the transcript),
+its binary is replaced, its helper exits with requests unanswered, and its worker restarts.
+Bridge helper, native record, or `/proc` reading changes also run `python3 tests/claude_upgrade.py
+[NEW_DIR [OLD_DIR]]`, which checks a session takes input again after its binaries are replaced
+and the worker restarts (from an older build, given its release folder), after its helper is
+killed, and after its records could not be written for a while, as on a full disk, reading
+unknown meanwhile; idle, it keeps its activity time across the reinstall and the killed helper,
+and replaced helpers' records are removed.
+Bridge helper, Mod, install, or worker turn-end changes also run `python3 tests/claude_deploy.py
+[OLD_DIR]`, which deploys under sessions idle, waiting on the model, and running a tool, on a Mod
+from another release (or the release built in OLD_DIR): each reads its state throughout, a turn
+that ends while the worker restarts is told once it is back, a send meanwhile fails cleanly, and
+each takes prompts after.
+Native record staleness, Claude composer reading, or idle-stop changes also run
+`python3 tests/claude_stale_idle.py`, which checks a managed session whose Mod stops
+reporting reads unknown marked stale, is stopped for inactivity by its last known idle,
+and not while its prompt holds unsent text.
+Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
+which checks Claude lists the `vendetta` skill and its system prompt points at it once.
+In a project machine (`VENDETTA_MACHINE` set) install also writes `vendetta-pages` and
+`vendetta-alerts` from the binary into the config's `skills`, beside the Mod's, leaving a link
+or a same-named skill that is not ours; `tests/machines.py` checks a machine holds all three.
+Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
+prompt sent while the model answers or a tool runs shows above Claude's prompt within a
+second, and is read once.
+Claude Mod approval changes also run `python3 tests/claude_approval.py`, which has a
+supervised stand-in for the app decline and approve a real Claude permission dialog.
+Claude Mod permission or state changes also run `python3 tests/claude_permission.py`,
+which checks an open permission dialog, the session's or a background subagent's,
+reads as an approval that refuses Vendetta input, and idle once declined in the terminal,
+and `python3 tests/claude_background.py`, which checks a turn that ends while its background
+subagent works reads idle at once, with no working line, runs a prompt sent meanwhile, and
+reads idle again after the subagent's report wakes it into a new turn.
+Claude Mod usage changes also run `python3 tests/claude_usage.py`, which checks a live
+session's agent_info shows its cost mid-turn and the limits its synthetic
+subscription's responses reported.
+Claude Mod dialog or `answer_agent_dialog` changes also run `python3 tests/claude_dialog.py`:
+an app device answers Claude's mods confirmation and three MCP forms from their cards;
+one only the terminal takes is told.
+Claude Mod command or model-switch changes also run `python3 tests/claude_model_choice.py`,
+which checks an agent moves to another model and effort idle and mid-turn, passes Claude's
+switch check once a reply warmed its cache, and that a dialog the Mod cannot settle is told
+as `terminal_prompt` and holds input until answered in the terminal.
+Claude interrupt changes also run `python3 tests/claude_interrupt.py`, which checks a
+turn is interrupted while its model answers and while its tool runs (the command
+stops, as with Escape), and the session takes its next prompt; and after Escape in
+its terminal, a prompt is refused as Claude holds it, then runs once one is typed there.
