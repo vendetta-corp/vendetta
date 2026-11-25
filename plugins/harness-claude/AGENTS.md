@@ -127,6 +127,9 @@ reporting reads unknown marked stale, is stopped for inactivity by its last know
 and not while its prompt holds unsent text.
 Claude Mod prompt or install changes also run `python3 tests/claude_owner_note.py`,
 which checks Claude lists the `vendetta` skill and its system prompt points at it once.
+In a project machine (`VENDETTA_MACHINE` set) install also writes `vendetta-pages` and
+`vendetta-alerts` from the binary into the config's `skills`, beside the Mod's, leaving a link
+or a same-named skill that is not ours; `tests/machines.py` checks a machine holds all three.
 Claude Mod held-prompt changes also run `python3 tests/claude_held.py`, which checks a
 prompt sent while the model answers or a tool runs shows above Claude's prompt within a
 second, and is read once.
