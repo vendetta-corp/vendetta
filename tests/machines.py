@@ -424,7 +424,10 @@ def main():
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
+    # The official apps, as install.sh puts them beside the web client.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
                GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
@@ -470,6 +473,8 @@ memory = "1g"
 instructions = "Pull before you start."
 
 [plugins.diff]
+
+[plugins.apps]
 
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
@@ -628,6 +633,30 @@ listen = "{relay_socket}"
             branch_page = client.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
             assert any(n.get('kind') == 'diff_file' and n['path'] == 'fix.txt' for n in branch_page['nodes'].values())
             print('PASS vendetta diff inside a machine opens the agent\'s change on the host; its work tree stays unread')
+
+            # vendetta apps inside the machine: use runs on the host's plugin, and the state round-trips.
+            ran('run: vendetta apps use vendetta/gym-log')
+            used = wait(lambda: [i for i in client.call('plugin_call', {'plugin': 'apps', 'action': 'active',
+                                                                         'args': {}})['instances']
+                                 if i['chat'] == agent['conversation_key']], 'the machine agent\'s gym log')[0]
+            host_state = Path(used['state_file'])
+            assert host_state.parent == scratch / 'state/vendetta/pages' and Path(used['file']).is_file(), used
+            shipped = json.loads((ROOT / 'marketplace/gym-log/state.json').read_text())
+            assert json.loads(host_state.read_text()) == shipped
+            # The owner logs a set on the page: the app saves beside the host's page.
+            logged = {**shipped, 'log': ['the owner logged a set']}
+            host_state.write_text(json.dumps(logged))
+            ran(f'run: vendetta apps state {used["page"]} > {clone}/read.json')
+            assert json.loads(run([*inside, 'cat', f'{clone}/read.json']).stdout) == logged
+            # The agent writes the next plan; the page's log stays.
+            plan = {**shipped, 'log': [], 'next': 'the machine agent\'s plan'}
+            run([*inside, 'sh', '-c', f"cat > {clone}/plan.json"], input=json.dumps(plan))
+            ran(f'run: vendetta apps state {used["page"]} --set {clone}/plan.json')
+            saved = wait(lambda: (lambda s: s.get('next') and s)(json.loads(host_state.read_text())),
+                         'the agent\'s plan in the host\'s state')
+            assert saved['log'] == ['the owner logged a set'], saved
+            print('PASS vendetta apps inside a machine uses the gym log on the host; the owner\'s save reaches the agent and '
+                  'its plan the page, the page\'s log kept')
 
             # A turn ending on a branch whose commit is in no change: the agent is told, as Changes.
             run([*agent_git, 'checkout', '-q', '-b', 'machine-other'])
