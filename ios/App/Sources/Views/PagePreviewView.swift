@@ -42,11 +42,12 @@ struct PagePreviewView: View {
                     if width > 0 {
                         drawing(page, width: width)
                     }
-                    PreviewSkeleton()
+                    PreviewSkeleton(lit: true)
                 case .failed:
                     fallback
                 case .waiting:
-                    PreviewSkeleton()
+                    // Still while it waits its turn: only the pages being drawn shimmer.
+                    PreviewSkeleton(lit: turn)
                 }
             }
         }
@@ -160,7 +161,9 @@ struct PagePreviewView: View {
 /// A preview's place while it loads: the box, quietly shimmering.
 private struct PreviewSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var lit = false
+    /// Shimmering, while its page is being drawn.
+    var lit = true
+    @State private var moving = false
 
     var body: some View {
         Quiet.paper2
@@ -168,12 +171,12 @@ private struct PreviewSkeleton: View {
                 LinearGradient(
                     colors: [.clear, Quiet.paper.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing
                 )
-                .offset(x: lit ? 240 : -240)
-                .opacity(still ? 0 : 1)
+                .offset(x: moving ? 240 : -240)
+                .opacity(still || !lit ? 0 : 1)
             )
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { lit = true }
+            .task(id: lit) {
+                guard lit, !still else { return }
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { moving = true }
             }
     }
 }
