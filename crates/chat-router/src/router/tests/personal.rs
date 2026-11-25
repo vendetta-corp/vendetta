@@ -306,7 +306,8 @@ fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
     let destination = router.state.topics[0].destination.clone().unwrap();
     router.state.topics[0].project.clear();
     assert!(router.personal_destination(&destination));
-    harness.lock().agents[0]["project"] = json!("worker");
+    // A chat in Chats, its topic named "Master", is not the Master.
+    harness.lock().agents[0]["master"] = json!(false);
     router.state.topics[0].name = "Master".into();
     router.discover().unwrap();
     harness.lock().sent.clear();
@@ -318,8 +319,9 @@ fn personal_projection_requires_the_current_unique_master_not_a_topic_name() {
             .iter()
             .any(|part| part["text"].as_str().unwrap().contains("Private task"))
     );
-    harness.lock().agents[0]["project"] = json!("project");
+    harness.lock().agents[0]["master"] = json!(true);
     let mut duplicate = agent("idle");
+    make_master(&mut duplicate);
     duplicate["id"] = json!("second");
     duplicate["conversation_key"] = json!("other-conversation");
     duplicate["process_key"] = json!("other-process");

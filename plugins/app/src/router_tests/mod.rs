@@ -54,7 +54,7 @@ pub(crate) fn app_fixture(
     let router = open_with(
         directory.path().join("state.json"),
         harness.clone(),
-        "",
+        false,
         stop,
         transport,
     );

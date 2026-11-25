@@ -288,6 +288,9 @@ pub enum Pending {
     ConversationReset {
         sequence: i64,
         project: String,
+        /// The Master's reset: its new conversation is the Master's.
+        #[serde(default)]
+        master: bool,
         session: String,
         window: String,
         pane: String,
@@ -690,6 +693,10 @@ pub struct NoticeIntent {
 struct ProjectGroup {
     project: String,
     id: Option<String>,
+    /// Its group was checked to carry the project's name: created so, or
+    /// renamed once, as after the record's project was renamed.
+    #[serde(default)]
+    named: bool,
 }
 
 /// Versioned metadata, including immutable launch profiles; never prompts or opaque Control handles.
@@ -1231,6 +1238,7 @@ impl State {
                 Some(Pending::ConversationReset {
                     sequence,
                     project,
+                    master: _,
                     session,
                     window,
                     pane,
@@ -1364,10 +1372,12 @@ pub struct Router {
     spoken_flush_budget: Duration,
     /// The plugin's `voice.max_seconds`: a longer voice note is cut there.
     voice_max_seconds: u32,
+    /// The owner has a Master (`[master.start]` is set). Which agent it is
+    /// the worker says, by its `master` flag.
     #[cfg(feature = "testing")]
-    pub master_project: String,
+    pub has_master: bool,
     #[cfg(not(feature = "testing"))]
-    pub(crate) master_project: String,
+    pub(crate) has_master: bool,
     /// The worker can start the Master (`[master.start]` is set).
     master_start: bool,
     master_start_timeout: Duration,
@@ -1393,6 +1403,9 @@ pub struct Router {
     #[cfg(not(feature = "testing"))]
     pub(crate) next_topic: usize,
     next_agent: usize,
+    /// The groups and the Master's conversation put in place this run, by
+    /// id: each is arranged once, never retried until the next run.
+    arranged: HashSet<String>,
     /// Conversations that could not reconcile, by key, with why: each is said once when
     /// its reason changes and once when it reconciles again. One conversation never marks
     /// all messaging unavailable; each keeps its own guards.
@@ -1504,7 +1517,7 @@ impl Router {
         path: PathBuf,
         control: Backend,
         transport: Box<dyn Transport>,
-        master_project: String,
+        has_master: bool,
         stop: Arc<AtomicBool>,
         transcriber: Option<Box<dyn vendetta_transcription::Transcriber>>,
     ) -> Result<Self> {
@@ -1567,7 +1580,7 @@ impl Router {
             spoken_deadline: crate::spoken::DEADLINE,
             spoken_flush_budget: Duration::from_secs(2),
             voice_max_seconds: crate::VoiceSettings::default().max_seconds,
-            master_project,
+            has_master,
             master_start: false,
             master_start_timeout: Duration::from_secs(30),
             stop,
@@ -1578,6 +1591,7 @@ impl Router {
             harnesses: Default::default(),
             harnesses_read: false,
             next_topic: 0,
+            arranged: HashSet::new(),
             next_agent: 0,
             troubled: HashMap::new(),
             unread: HashSet::new(),
@@ -1716,7 +1730,7 @@ impl Router {
     /// The owner's chat with the configured Master, whose schedule runs a
     /// plugin may hold back or acknowledge.
     pub(crate) fn master_destination(&self, destination: &Destination) -> bool {
-        if !self.transport.owner_chat() || self.master_project.is_empty() {
+        if !self.transport.owner_chat() || !self.has_master {
             return false;
         }
         let Some((conversation, process)) = &self.personal_master else {
@@ -2378,6 +2392,7 @@ impl Router {
         if !agents.is_empty() {
             self.next_agent = (self.next_agent + TOPICS_PER_TICK) % agents.len();
         }
+        self.arrange_places(agents)?;
         self.offer_initial_sessions(agents)?;
         let count = self.state.topics.len();
         // Chats whose agents wrote to their transcripts come first, so a reply

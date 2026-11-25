@@ -55,6 +55,8 @@ pub(super) struct Flags {
     pub(crate) reload_pending: bool,
     /// When its native bridge last reported, while it reports no more.
     pub(crate) stale_ms: Option<i64>,
+    /// It is the Master's.
+    pub(crate) master: bool,
 }
 
 /// A chat flag the owner sets from a chat: `/mute` and `/unmute`, or
@@ -213,6 +215,7 @@ impl Router {
                         .collect(),
                     reload_pending: agent.reload_pending,
                     stale_ms: agent.bridge_stale_ms,
+                    master: self.is_master(agent),
                 },
             );
             let muted = standing(&self.chats.made, key, listed.muted, now, &mut settled_mutes);
@@ -233,6 +236,7 @@ impl Router {
                 shares: listed.shares,
                 reload_pending: listed.reload_pending,
                 stale_ms: listed.stale_ms,
+                master: listed.master,
             });
         }
         self.person_notes.set_shared(

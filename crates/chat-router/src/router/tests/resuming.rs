@@ -156,7 +156,7 @@ fn dead_control_root_and_question_buttons_never_restore() {
         update(&mut router, &harness, index as i64 + 1, command, false);
         let _ = router.tick();
     }
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     update(
         &mut router,
         &harness,
@@ -633,7 +633,7 @@ fn router_resume_owned_control_smoke() {
             state_path.clone(),
             backend.clone(),
             Box::new(FakeTransport(harness.clone())),
-            String::new(),
+            false,
             Arc::new(AtomicBool::new(false)),
             None,
         )
@@ -961,7 +961,7 @@ fn router_resume_owned_control_smoke() {
     println!("PROGRESS_SMOKE_LAZY_CREATE_EDIT_AND_SEPARATE_FINAL");
     println!("STEERING_SMOKE_NEW_RECEIPT_EDIT_AND_SEPARATE_FINAL");
     if std::env::var("VENDETTA_MASTER_START_SMOKE").as_deref() == Ok("1") {
-        router.master_project = "vendetta-owned-master".into();
+        router.has_master = true;
         router.configure_master_start(true);
         let prior = router.discover().unwrap();
         harness.lock().updates.push((
@@ -971,13 +971,7 @@ fn router_resume_owned_control_smoke() {
             true,
         ));
         router.tick().unwrap();
-        assert!(
-            router
-                .discover()
-                .unwrap()
-                .iter()
-                .all(|agent| agent.project != router.master_project)
-        );
+        assert!(router.discover().unwrap().iter().all(|agent| !agent.master));
         let mut master_process = None;
         for (sequence, prompt, answer) in [
             (

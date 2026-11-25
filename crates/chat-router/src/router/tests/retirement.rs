@@ -117,7 +117,7 @@ fn retired_resume_reopens_without_old_prompt_and_accepts_only_new_input() {
     let mut router = open(
         path.clone(),
         harness.clone(),
-        "",
+        false,
         Arc::new(AtomicBool::new(false)),
     );
     assert!(router.tick().is_err()); // The unrelated topic remains fenced.
@@ -263,7 +263,7 @@ fn retired_create_is_quarantined_across_restart_and_rediscovery() {
         let mut router = open(
             path.clone(),
             harness.clone(),
-            "",
+            false,
             Arc::new(AtomicBool::new(false)),
         );
         let agents = if absent {
@@ -316,7 +316,12 @@ fn create_quarantine_never_merges_a_discovered_session_identity() {
         discovered["session_id"] = json!("different-session");
         harness.lock().agents = vec![discovered];
         harness.lock().fail_create = false;
-        let mut router = open(path, harness.clone(), "", Arc::new(AtomicBool::new(false)));
+        let mut router = open(
+            path,
+            harness.clone(),
+            false,
+            Arc::new(AtomicBool::new(false)),
+        );
         router.tick().unwrap();
         assert_eq!(
             serde_json::to_value(&router.state.topics[0]).unwrap(),
