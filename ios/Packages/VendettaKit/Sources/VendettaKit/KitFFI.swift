@@ -3947,6 +3947,79 @@ public func FfiConverterTypeKitOriginLabel_lower(_ value: KitOriginLabel) -> Rus
 
 
 /**
+ * A `page_preview` node's page and its box's aspect, width over height (`ui::PagePreview`).
+ */
+public struct KitPagePreview {
+    public var page: String
+    public var aspect: Double
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(page: String, aspect: Double) {
+        self.page = page
+        self.aspect = aspect
+    }
+}
+
+#if compiler(>=6)
+extension KitPagePreview: Sendable {}
+#endif
+
+
+extension KitPagePreview: Equatable, Hashable {
+    public static func ==(lhs: KitPagePreview, rhs: KitPagePreview) -> Bool {
+        if lhs.page != rhs.page {
+            return false
+        }
+        if lhs.aspect != rhs.aspect {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(page)
+        hasher.combine(aspect)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeKitPagePreview: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> KitPagePreview {
+        return
+            try KitPagePreview(
+                page: FfiConverterString.read(from: &buf), 
+                aspect: FfiConverterDouble.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: KitPagePreview, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.page, into: &buf)
+        FfiConverterDouble.write(value.aspect, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPagePreview_lift(_ buf: RustBuffer) throws -> KitPagePreview {
+    return try FfiConverterTypeKitPagePreview.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeKitPagePreview_lower(_ value: KitPagePreview) -> RustBuffer {
+    return FfiConverterTypeKitPagePreview.lower(value)
+}
+
+
+/**
  * What the agent made of a page's send: `waiting`, `working` with its line,
  * or `question` and `reply` with the reply's index.
  */
@@ -7385,6 +7458,30 @@ fileprivate struct FfiConverterOptionTypeKitHint: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeKitPagePreview: FfiConverterRustBuffer {
+    typealias SwiftType = KitPagePreview?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeKitPagePreview.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeKitPagePreview.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeKitPageView: FfiConverterRustBuffer {
     typealias SwiftType = KitPageView?
 
@@ -9887,6 +9984,16 @@ public func uiApply(page: String, patch: String) -> String  {
 })
 }
 /**
+ * The page a `page_preview` node draws, the node as JSON; none for another kind.
+ */
+public func uiPagePreview(node: String) -> KitPagePreview?  {
+    return try!  FfiConverterOptionTypeKitPagePreview.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_ui_page_preview(
+        FfiConverterString.lower(node),$0
+    )
+})
+}
+/**
  * The page a `navigate` route opens in the viewer, the route as JSON; none
  * when it is no `page_view` of a page's name.
  */
@@ -9894,6 +10001,15 @@ public func uiPageView(route: String) -> KitPageView?  {
     return try!  FfiConverterOptionTypeKitPageView.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_ui_page_view(
         FfiConverterString.lower(route),$0
+    )
+})
+}
+/**
+ * The width a preview's page is laid out at before it is scaled to its box.
+ */
+public func uiPreviewWidth() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_func_ui_preview_width($0
     )
 })
 }
@@ -10467,7 +10583,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_ui_apply() != 52112) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_vendetta_kit_checksum_func_ui_page_preview() != 49938) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_vendetta_kit_checksum_func_ui_page_view() != 14496) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_func_ui_preview_width() != 24371) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_visible() != 55566) {

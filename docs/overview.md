@@ -27,12 +27,13 @@ in a diff, line by line. Esc goes back through the pages opened from others.
 | ↑/↓, j/k | The previous or next card in its lane, or what lies above or below |
 | ←/→, h/l | The card at the same place in the next lane that has cards; narrow, the next lane |
 | Home / End, PageUp / PageDown | The lane's first or last card / five cards on; on a page without lanes, its top or bottom / a screenful |
-| Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part; fold or open a diff's file |
+| Enter | Open the agent's pane; an ended agent's history entry, to restore it; a notice's schedule or project, a button, or a strip part; fold or open a diff's file or a folded section; an app in use or a preview opens in the browser by its web link (a terminal cannot draw it), the line saying so |
 | 1–9 | Answer the selected card's question by its option, or its approval: 1 approves, 2 denies; a request for a secret the same way: 1 this session, 2 denies, 3 once, 4 the project for 8 h, 5 always (asks first). A card that just changed takes no number for a second |
 | / | Search the page; Enter keeps the search, Esc clears it |
 | f | The filters: Enter or Space picks an option, Ctrl+u clears them all |
 | t | Switch between All agents and Top level: agents with no manager, and those needing you |
-| Space | Open or close the selected manager's team, a tree beneath its card in Top level; the arrows reach its cards. Open trees are kept |
+| Space | Open or close the selected manager's team, a tree beneath its card in Top level; the arrows reach its cards. Open trees are kept. On a folded section, such as an app's notes, open or close it |
+| o | Open the chat the selected row names, such as an app in use's agent, in its pane |
 | i | Message the agent, with the same guards as the apps |
 | S / x / s | Stop it / close its terminal (an agent outside tmux has none) / schedule it, confirmed as in the tree |
 | R | Rename the agent; every app shows the name |

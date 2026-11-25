@@ -1072,9 +1072,20 @@ int8_t uniffi_vendetta_kit_fn_func_tree_title_matches(RustBuffer title, RustBuff
 RustBuffer uniffi_vendetta_kit_fn_func_ui_apply(RustBuffer page, RustBuffer patch, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_PREVIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_PREVIEW
+RustBuffer uniffi_vendetta_kit_fn_func_ui_page_preview(RustBuffer node, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_VIEW
 RustBuffer uniffi_vendetta_kit_fn_func_ui_page_view(RustBuffer route, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PREVIEW_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PREVIEW_WIDTH
+uint32_t uniffi_vendetta_kit_fn_func_ui_preview_width(RustCallStatus *_Nonnull out_status
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
@@ -2259,9 +2270,21 @@ uint16_t uniffi_vendetta_kit_checksum_func_ui_apply(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_PREVIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_PREVIEW
+uint16_t uniffi_vendetta_kit_checksum_func_ui_page_preview(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_VIEW
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_VIEW
 uint16_t uniffi_vendetta_kit_checksum_func_ui_page_view(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PREVIEW_WIDTH
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PREVIEW_WIDTH
+uint16_t uniffi_vendetta_kit_checksum_func_ui_preview_width(void
     
 );
 #endif

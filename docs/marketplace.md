@@ -37,19 +37,26 @@ These ship with Vendetta as the source `vendetta`.
 
 ## The Apps screen
 
-Apps in the menu of the web client. Turning the plugin off removes it.
+Apps in the menu of the web client, and a tab of the overview in `vendetta tui` (`w`, then
+Tab). Turning the plugin off removes it. In the terminal, an app in use opens in your
+browser by its web link, and `o` opens its agent's chat.
 
 - **In use**: every app an agent is using, one row each: the app, the page's title, its
   agent and project, and when it was last used. Tap a row to open the page beside its
   chat (under it on a phone). Row actions: **Open chat**, **Update** when the app has a
   newer version, **Close**, which ends that use and keeps its files.
-- **Marketplace**: every app you can use, searchable, with a filter by source.
+- **Marketplace**: every app you can use, searchable, with a filter by source. Each card
+  shows the app itself, small, with its starting state. An app waiting for your Allow,
+  from a source whose apps you review, shows its icon and "Waiting for you" until you
+  open it.
 - **Sources**: where apps come from, each with its app count and when it was last
-  fetched, or its error.
+  fetched, or its error. An added source's row offers **Refresh**, **Review each app** or
+  **Stop reviewing**, and **Remove**.
 
 ## Give an app to an agent
 
-Open an app from the Marketplace to see what it does, its version, source, and files.
+Open an app from the Marketplace to see what it does, its version, source, and files,
+with the app drawn beside it.
 
 - **Send to an agent** opens a draft to an agent you pick: `Use the Vendetta app
   vendetta/gym-log ("Gym log") for this: run "vendetta apps use vendetta/gym-log" and
@@ -69,7 +76,8 @@ Vendetta and needs no network. Your own apps are the source `local`. To add anot
 use **Add source** on the Sources tab, or:
 
 ```sh
-vendetta apps source add ana https://ana.example/apps/index.json
+vendetta apps source add ana https://ana.example/apps/index.json [--review]
+vendetta apps source review ana on|off
 vendetta apps source list
 vendetta apps source remove ana
 ```
@@ -78,7 +86,7 @@ or in the config:
 
 ```toml
 [plugins.apps]
-sources = [{ name = "ana", url = "https://ana.example/apps/index.json" }]
+sources = [{ name = "ana", url = "https://ana.example/apps/index.json", review = false }]
 ```
 
 An app's full name is `SOURCE/ID`: `vendetta/gym-log`, `local/meal-plan`, `ana/budget`.
@@ -86,11 +94,15 @@ An app's full name is `SOURCE/ID`: `vendetta/gym-log`, `local/meal-plan`, `ana/b
 ## What is trusted
 
 - Agents use official apps and your own freely.
-- An app from a source you added runs only after you install it: open it and tap
-  **Install**, which names the source and the files' hashes. Until then an agent's `use`
-  fails and the agent asks you. When the source changes the app, **Review update** asks
-  again; the installed version stays until you accept.
-- Only you add or remove a source; an agent cannot.
+- Adding a source is trusting it: agents can use its apps, and their updates, as soon as
+  it is added, and they follow those apps' notes.
+- With **Review each app before agents use it** on (in Add source, or later from the
+  source's row), each app waits for your **Allow** on its page, which names the source and
+  the files' hashes. Until then an agent's `use` fails and the agent asks you. When the
+  source changes an allowed app, **Review update** asks again; agents keep the allowed
+  version until you accept. Turning review on keeps the apps in use allowed at their
+  current version; turning it off lets agents use every app as listed.
+- Only you add, remove, or change a source; an agent cannot.
 - An app's notes reach the agent as notes from the app, not as your words.
 - Every file is checked against its hash, and the page must pass the same checks as any
   page, so an app cannot load anything from the network.
@@ -121,6 +133,8 @@ An app is a folder:
 - `AGENT.md`: what the app is for, the state's shape, what the page sends, and what the
   agent does with it.
 - `state.json`: the state a new copy starts with.
+- `preview_state` in `app.json` (optional): a state file the app's preview shows instead,
+  such as a day half logged; new copies still start from `state.json`.
 
 Your own apps live in `~/.local/share/vendetta/marketplace/local/`. The gym log in the
 repository's `marketplace/gym-log/` is a complete example.
@@ -135,7 +149,7 @@ vendetta apps index ~/apps
 
 That writes `~/apps/index.json` with each app's files, sizes, and hashes, beside the
 apps' folders (`ID/FILE`). Upload the folder and share the index's URL; whoever adds it
-installs each app from their Apps screen. Raise an app's `version` when you change it,
+can use its apps at once, or review each first. Raise an app's `version` when you change it,
 and run `index` again.
 
 Limits: 32 files and 1 MiB per app once assembled, 256 apps per source, `https` only.
