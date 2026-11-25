@@ -34,7 +34,12 @@ impl Paths {
     pub fn from_env(person: bool) -> Self {
         let state = vendetta_protocol::state_directory();
         let apps = state.join("plugins/apps");
-        let market = data_directory().join("marketplace");
+        // An owned test's own marketplace: its data folder is also where
+        // rootless Podman keeps containers, so a test never moves it.
+        let market = std::env::var_os("VENDETTA_TEST_MARKETPLACE")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| data_directory().join("marketplace"));
         Self {
             local: if person {
                 apps.join(LOCAL)
