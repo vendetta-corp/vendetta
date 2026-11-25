@@ -17,6 +17,9 @@ struct PagePreviewView: View {
     @State private var phase: Phase = .waiting
     /// Holding one of the turns previews take to open and draw their pages.
     @State private var turn = false
+    /// Showing a picture taken before the page had its state: drawn again when it next appears.
+    @State private var blank = false
+    @State private var attempt = 0
 
     enum Phase: Equatable {
         case waiting
@@ -59,8 +62,11 @@ struct PagePreviewView: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityIdentifier("page-preview-\(preview.page)")
         // Opened when it first shows; a picture already taken here is used at once.
-        .task(id: TaskKey(page: preview.page, dark: scheme == .dark, online: model.link == .online)) {
+        .task(id: TaskKey(page: preview.page, dark: scheme == .dark, online: model.link == .online, attempt: attempt)) {
             await open()
+        }
+        .onAppear {
+            if blank { attempt += 1 }
         }
         .onDisappear { giveTurn() }
     }
@@ -75,6 +81,7 @@ struct PagePreviewView: View {
         var page: String
         var dark: Bool
         var online: Bool
+        var attempt: Int
     }
 
     /// The picture taken here shows at once; the page is opened to check it is still the
@@ -83,8 +90,16 @@ struct PagePreviewView: View {
         let dark = scheme == .dark
         if let image = PreviewPictures.shared.image(page: preview.page, dark: dark) {
             phase = .drawn(image)
+            blank = false
         }
         guard model.link == .online else { return }
+        // Drawn blank too often this session, as on a slow phone: its icon, not another blank card.
+        if PreviewPictures.shared.givenUp(page: preview.page, dark: dark) {
+            if case .drawn = phase, !blank { return }
+            blank = false
+            phase = .failed
+            return
+        }
         // A grid makes every cell at once: its previews open and draw a few at a time, from
         // the top, so many pages neither time out together nor load side by side.
         giveTurn()
@@ -97,6 +112,7 @@ struct PagePreviewView: View {
             let ref = PageRef(blob: opened.blob, title: opened.title, page: preview.page)
             if let image = PreviewPictures.shared.image(blob: ref.blob, dark: dark) {
                 phase = .drawn(image)
+                blank = false
                 giveTurn()
             } else {
                 // The turn is held until its picture is taken.
@@ -118,8 +134,9 @@ struct PagePreviewView: View {
             if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
                 PageWebView(
                     html: html, topic: nil, page: page, preview: true,
-                    snapshot: (box: CGSize(width: width, height: width / preview.aspect), taken: { image in
-                        PreviewPictures.shared.keep(image, page: preview.page, blob: page.blob, dark: dark)
+                    snapshot: (box: CGSize(width: width, height: width / preview.aspect), taken: { image, complete in
+                        PreviewPictures.shared.took(image, page: preview.page, blob: page.blob, dark: dark, complete: complete)
+                        blank = !complete
                         giveTurn()
                         withAnimation(.easeOut(duration: 0.2)) { phase = .drawn(image) }
                     }),
@@ -231,9 +248,28 @@ final class PreviewPictures {
         pictures.object(forKey: key(blob, dark))
     }
 
-    func keep(_ image: UIImage, page: String, blob: String, dark: Bool) {
+    /// Pictures taken before their pages had their state, by page and mode, this session.
+    private var blanks: [String: Int] = [:]
+    /// Blank pictures a page may have before its card keeps its icon.
+    static let tries = 3
+
+    /// A picture just taken: kept when its page had what it draws. One taken before (the page
+    /// asked for its state and had not had it) shows once and is not kept, so the card draws
+    /// again the next time it appears.
+    func took(_ image: UIImage, page: String, blob: String, dark: Bool, complete: Bool) {
+        let mode = "\(page)|\(dark)"
+        guard complete else {
+            blanks[mode, default: 0] += 1
+            return
+        }
+        blanks[mode] = nil
         blobs[page] = blob
         pictures.setObject(image, forKey: key(blob, dark))
+    }
+
+    /// The page was drawn blank `tries` times this session: its card keeps the icon.
+    func givenUp(page: String, dark: Bool) -> Bool {
+        (blanks["\(page)|\(dark)"] ?? 0) >= Self.tries
     }
 }
 
