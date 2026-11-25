@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "session": "2026-01-09-weekend-trip",
+  "title": "Weekend trip",
+  "note": "Leaving Friday 18:00 · two nights, rain likely",
+  "allow_add": true,
+  "groups": [
+    {"id": "clothes", "name": "Clothes", "items": [
+      {"id": "rain-jacket", "text": "Rain jacket"},
+      {"id": "shirts", "text": "Shirts", "detail": "3"},
+      {"id": "socks", "text": "Socks", "detail": "3 pairs"},
+      {"id": "boots", "text": "Walking boots"}
+    ]},
+    {"id": "bag", "name": "Bag", "items": [
+      {"id": "charger", "text": "Phone charger"},
+      {"id": "id-card", "text": "ID card"},
+      {"id": "toiletries", "text": "Toiletries"}
+    ]},
+    {"id": "before", "name": "Before leaving", "items": [
+      {"id": "plants", "text": "Water the plants"},
+      {"id": "fridge", "text": "Empty the fridge", "detail": "milk, salad"}
+    ]}
+  ],
+  "marks": {}
+}

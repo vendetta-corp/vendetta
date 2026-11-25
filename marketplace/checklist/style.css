@@ -1,0 +1,17 @@
+.tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
+.tools .muted { flex:1; }
+.group-head { display:flex; align-items:baseline; gap:8px; margin:0 0 4px; }
+.group-head h2 { flex:1; }
+.card.complete { outline:2px solid var(--ok); }
+.item { display:flex; align-items:center; gap:12px; min-height:52px; border-top:1px solid var(--line); padding:4px 0; }
+.item:first-of-type { border-top:0; }
+.tick { flex:none; width:44px; height:44px; padding:0; border-radius:12px; border:2px solid var(--line); background:transparent; color:transparent; font-size:22px; line-height:1; }
+.item.done .tick { background:var(--ok); border-color:var(--ok); color:#fff; }
+.item .text { flex:1; min-width:0; overflow-wrap:anywhere; }
+.item.done .text { color:var(--muted); text-decoration:line-through; }
+.item .detail { display:block; font-size:14px; color:var(--muted); }
+.item .mine { font-size:12px; color:var(--accent); margin-left:6px; }
+.remove { flex:none; width:44px; padding:0; border:0; background:transparent; color:var(--muted); font-size:22px; }
+.add { display:flex; gap:8px; margin-top:8px; }
+.add button { flex:none; }
+.hidden-note { font-size:14px; color:var(--muted); padding:6px 0 0; }
