@@ -331,8 +331,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "ef75dcfa8038e55d760acc72a941a16f55463d7bb0671b1f3cd4a2c664051de4",
-          "size": 3359
+          "sha256": "c02751f53d69b787db75891941a0eed3f71cb31aea8e8c2871001db5958e0780",
+          "size": 3382
         },
         {
           "path": "app.js",
