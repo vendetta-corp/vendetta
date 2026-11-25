@@ -145,6 +145,7 @@ impl Runtime {
                                 router.set_inbox(inbox.clone());
                                 // When ticks began failing, to say how long once they pass.
                                 let mut blocked: Option<Instant> = None;
+                                let mut said: Option<String> = None;
                                 // The worker's transcription is asked again now and then: a
                                 // person's comes with their link to the admin, and goes.
                                 let mut voice_checked = Instant::now();
@@ -171,12 +172,18 @@ impl Runtime {
                                     let ticked = router.tick();
                                     let next = if ticked.is_ok() { 1 } else { 2 };
                                     let previous = status.swap(next, Ordering::Release);
-                                    if previous != next
-                                        && let Err(error) = &ticked
-                                    {
-                                        blocked = Some(Instant::now());
-                                        eprintln!("{name} messaging unavailable or blocked ({}); preserving delivery checkpoints", diagnostic(error));
-                                    } else if previous == 2
+                                    // Said when it starts and whenever its reason changes, never each tick.
+                                    let reason = ticked.as_ref().err().map(diagnostic);
+                                    if let Some(reason) = reason.filter(|reason| said.as_ref() != Some(reason)) {
+                                        if previous != next {
+                                            blocked = Some(Instant::now());
+                                        }
+                                        eprintln!("{name} messaging unavailable or blocked ({reason}); preserving delivery checkpoints");
+                                        said = Some(reason);
+                                    } else if ticked.is_ok() {
+                                        said = None;
+                                    }
+                                    if previous == 2
                                         && next == 1
                                         && let Some(since) = blocked.take()
                                     {

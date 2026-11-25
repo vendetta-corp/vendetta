@@ -183,7 +183,9 @@ fn terminal_snapshot_races_and_unknown_states_do_not_authorize_input() {
     let mut changed = harness.lock().agents.clone();
     changed[0]["state"] = json!("approval");
     harness.lock().after_read = Some(changed);
-    assert!(router.tick().is_err());
+    // That conversation is troubled; messaging stays available.
+    router.tick().unwrap();
+    assert!(!router.troubled.is_empty());
     assert!(!harness.lock().sent.iter().any(|message| {
         message["text"]
             .as_str()

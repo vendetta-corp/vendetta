@@ -574,6 +574,10 @@ impl Transport for App {
         self.create_group(project)
     }
 
+    fn opens_chats(&self) -> bool {
+        true
+    }
+
     fn opened_for(&mut self, agent: &crate::router::Agent) -> crate::Opened {
         self.hub.lock().opened_for(agent)
     }
