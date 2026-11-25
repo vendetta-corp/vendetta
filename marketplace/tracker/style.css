@@ -1,0 +1,31 @@
+.day { display:flex; align-items:center; gap:8px; margin:0 0 6px; }
+.day h2 { flex:1; text-align:center; }
+.day button { width:44px; padding:0; font-size:22px; }
+.measure { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; align-items:center; padding:10px 0; border-top:1px solid var(--line); }
+.measure:first-child { border-top:0; }
+.measure .name { font-weight:600; }
+.measure .hint { grid-column:1 / -1; font-size:13px; color:var(--muted); }
+.stepper { display:flex; align-items:center; gap:6px; }
+.stepper input { width:96px; text-align:center; font-size:18px; }
+.stepper button { width:44px; padding:0; font-size:22px; }
+.unit { color:var(--muted); font-size:14px; min-width:24px; }
+.check { min-width:104px; border:2px solid var(--line); background:var(--bg); color:var(--fg); font-weight:600; }
+.check[aria-pressed="true"] { background:var(--ok); border-color:var(--ok); color:#fff; }
+.chart-card h2 { font-size:17px; }
+.chart-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 6px; }
+.chart-head h2 { flex:1; }
+.latest { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.delta { font-size:14px; color:var(--muted); }
+.delta.good { color:var(--ok); } .delta.bad { color:var(--bad); }
+svg.chart { display:block; width:100%; height:auto; overflow:visible; }
+svg.chart .grid { stroke:var(--line); stroke-width:1; }
+svg.chart .target { stroke:var(--warn); stroke-width:1.5; stroke-dasharray:5 4; }
+svg.chart .line { fill:none; stroke:var(--accent); stroke-width:2.5; stroke-linejoin:round; stroke-linecap:round; }
+svg.chart .dot { fill:var(--accent); }
+svg.chart .dot.sel, svg.chart .cell.sel { stroke:var(--fg); stroke-width:2; }
+svg.chart text { fill:var(--muted); font-size:11px; font-family:inherit; }
+svg.chart text.tlabel { fill:var(--warn); paint-order:stroke; stroke:var(--card); stroke-width:4px; stroke-linejoin:round; }
+svg.chart .hit { fill:transparent; cursor:pointer; }
+svg.chart .cell { fill:var(--line); }
+svg.chart .cell.on { fill:var(--ok); }
+.streak { font-size:14px; color:var(--muted); margin:4px 0 0; }
