@@ -283,7 +283,7 @@ describe("stable jump letters", () => {
     expect(seen.get("letter:g")).toBe("g");
   });
 
-  test("a plugin's nav entry takes the first free letter of its title, and keeps it as more arrive", () => {
+  test("a plugin's nav entry takes the first free letter of its title, else the last free one, and keeps it as more arrive", () => {
     const first = navLetters([{ id: "nav:diff/changes", title: "Changes" }]);
     // C, H, and A are kept by Calendar, History, and Mark all as read.
     expect(first).toEqual({ "nav:diff/changes": "g" });
@@ -295,7 +295,12 @@ describe("stable jump letters", () => {
     const both = navLetters([{ id: "nav:z/b", title: "Gb" }, { id: "nav:a/a", title: "Ga" }]);
     expect(both).toEqual({ "nav:a/a": "g", "nav:z/b": "b" });
     expect(navLetters([{ id: "nav:a/a", title: "Ga" }, { id: "nav:z/b", title: "Gb" }])).toEqual(both);
-    // A title with no free letter takes the first free one on the home row.
-    expect(navLetters([{ id: "nav:x/y", title: "Ochstr" }])["nav:x/y"]).toBe([...JUMP_LETTERS].find((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l)));
+    // A title with no free letter takes the alphabet's last free one, the last a chat would get, so no chat's letter moves.
+    expect(navLetters([{ id: "nav:x/y", title: "Ochstr" }])["nav:x/y"]).toBe([...JUMP_LETTERS].reverse().find((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l)));
+    // As Apps beside Changes and Issues: A, P, and S are kept, so it takes B and the chats' D, F, J… stay.
+    const apps = navLetters([{ id: "nav:diff/changes", title: "Changes" }, { id: "nav:forges/forges", title: "Issues" }, { id: "nav:apps/apps", title: "Apps" }]);
+    expect(apps).toEqual({ "nav:diff/changes": "g", "nav:forges/forges": "i", "nav:apps/apps": "b" });
+    const free = [...JUMP_LETTERS].filter((l) => !(Object.values(JUMP_FIXED) as string[]).includes(l) && !Object.values(apps).includes(l));
+    expect(free.slice(0, 4)).toEqual(["d", "f", "j", "q"]);
   });
 });

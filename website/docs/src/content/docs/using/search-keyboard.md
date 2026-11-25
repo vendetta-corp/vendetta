@@ -81,7 +81,7 @@ These letters never change:
 
 - Projects and chats in the sidebar take the letters left, in list order, home row first, and two letters each once those run out.
 - The open screen's buttons take digits.
-- A plugin's screen takes the first free letter of its name and keeps it.
+- A plugin's screen takes the first free letter of its name, or else the last free letter, and keeps it.
 - <kbd>Esc</kbd>, or any key without a label, cancels and leaves the caret where it was.
 
 With **Show shortcut hints** on in Settings → Shortcuts, the sidebar shows the letters all the time, on a computer with a keyboard and a mouse.
