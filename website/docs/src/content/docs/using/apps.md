@@ -374,7 +374,7 @@ where it was. Everything that is not a list's item keeps one letter, whatever th
 tab: Overview (O), Calendar (C), Tasks (T), Schedules (R), Chats (L), History (H), Settings
 (S), Master (M), New agent (N), Mark all as read (A), Talk to Master (V), Command (K), Select agents (X),
 and the Tree (U) and Projects (P) layouts. A plugin's screen takes the first free letter of
-its name and keeps it as more plugins arrive. The list takes the letters left, in order,
+its name, or else the last free letter, and keeps it as more plugins arrive. The list takes the letters left, in order,
 home row first, with two keys each once they run out. With shortcut hints
 on, the sidebar shows those letters all the time. Ctrl+K (Cmd+K on a Mac) jumps to any
 chat or project by a few letters of its name or project's, names holding what you typed first
