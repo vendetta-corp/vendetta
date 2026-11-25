@@ -42,7 +42,7 @@ not edited by hand here. New pages are written in this repo.
 | --- | --- |
 | start/what-it-is, start/install (synced install.md), start/first-agent, start/connect, start/glossary | new, except install |
 | guides/several-agents, guides/leads-and-teams, guides/share-with-a-friend, guides/family-list, guides/invited, guides/review-video, guides/telegram-discord, guides/nightly-job, guides/checklist-page | new |
-| using/chooser, using/overview, using/apps, using/messaging, using/hud, using/hud-sections, using/scheduling, using/webhooks, using/tasks, using/changes, using/master, using/agents, using/notifications | synced (chooser.md, overview.md, apps.md, messaging.md, hud.md, hud-sections.md, scheduling.md, webhooks.md, tasks.md, changes.md, master.md, agents.md, notifications.md) |
+| using/chooser, using/overview, using/apps, using/marketplace, using/messaging, using/hud, using/hud-sections, using/scheduling, using/webhooks, using/tasks, using/changes, using/master, using/agents, using/notifications | synced (chooser.md, overview.md, apps.md, marketplace.md, messaging.md, hud.md, hud-sections.md, scheduling.md, webhooks.md, tasks.md, changes.md, master.md, agents.md, notifications.md) |
 | using/voice | synced voice.md |
 | using/voice-mode, using/marks, using/progress, using/simple-advanced, using/search-keyboard | new |
 | running/people, running/machines, running/project-file, running/configuration, running/terminals, running/hosts, running/plugins | synced (instances.md, machines.md, project-file.md, configuration.md, terminals.md, hosts.md, plugins.md) |
