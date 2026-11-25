@@ -1257,6 +1257,29 @@ Reminders and captures are its `master` schedules with this `guard`; it reads ea
 finished run back from `schedule_snapshot`, tells the hub, and removes a schedule once
 settled. A run whose outcome is uncertain stays blocked, never replayed.
 
+### Apps
+
+The `apps` plugin serves the [marketplace](marketplace.md) as the `apps` service, the same
+methods as `vendetta apps`, which reaches it through `plugin_call` (actions of the same
+names) so it knows the calling agent's chat:
+
+| Method | Callers | Result |
+|---|---|---|
+| `list {query?}` | `plugin`, `owner`, `any` | `{apps: [{app, id, name, summary, version, source, tags, icon}]}`: the apps that may run (official, the owner's own, and an added source's once installed) whose text holds every word of `query`. |
+| `show {app}` | `plugin`, `owner`, `any` | The app's listing with `entry`, `files`, `notes` (its agent notes), `runs` (or `why` not), `installed`, `update_waits`. |
+| `use {app, name?, chat?}` | `plugin`, `owner`, `any` | Starts or updates a chat's instance: `{app, page, title, version, file, state_file, link, started, updated, update_waits, notes}`. The chat is the calling agent's; `chat`, a conversation key, is read only from the worker, plugins, and the owner. |
+| `active {}` | `plugin`, `owner`, `any` | `{instances: [{page, app, title, version, chat, agent, project, last_use_ms, file, state_file}]}`, newest use first: the owner's all, an agent's its chat's. |
+| `close {page}` | `plugin`, `owner`, `any` | Ends the instance (its chat's or the owner's); its files stay. |
+| `add {dir}` | `plugin`, `owner`, `any` | Copies the checked app in the absolute `dir` into the owner's own, recording the calling chat; one there already is replaced only by a higher version. `{app, version, updated, folder}`. |
+| `local_remove {id}` | through `plugin_call` and the Apps page, the owner only | Removes one of the owner's own apps; instances keep their files. |
+| `source_list {}` | `plugin`, `owner`, `any` | `{sources: [{name, kind, url, apps, fetched_ms, error, configured}]}`. |
+| `source_add {name, url}`, `source_remove {name}` | `plugin`, `owner` | Adds an `https` index (fetched at once) or removes one added this way. |
+
+State is under `<state>/plugins/apps/` (`sources.json`, `cache/`, `installed/`,
+`instances.json`, `local.json`); the official apps under
+`$XDG_DATA_HOME/vendetta/marketplace/vendetta/`, the owner's own beside them in `local/`.
+
+
 ## Secrets
 
 A password manager plugin serves the worker the items it reaches; the worker decides who
