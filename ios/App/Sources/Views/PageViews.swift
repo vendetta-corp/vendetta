@@ -362,6 +362,9 @@ struct PageWebView: UIViewRepresentable {
     var preview = false
     /// A message the page sent, by client ID, as it shows in the chat.
     var onSent: ((String) -> Void)? = nil
+    /// A picture of the page once drawn, `width` points wide: the page then takes no
+    /// input and follows no state, a preview's thumbnail (`PagePreviewView`).
+    var snapshot: (width: CGFloat, taken: (UIImage) -> Void)? = nil
 
     static let world = WKContentWorld.world(name: "vendetta")
     static let gestureHandler = "vendettaGesture"
@@ -391,7 +394,14 @@ struct PageWebView: UIViewRepresentable {
         coordinator.bridge.deliver = { [weak view] value in
             view?.evaluateJavaScript("window.__vendettaState && window.__vendettaState(\(value.serialized()))", completionHandler: nil)
         }
-        coordinator.bridge.startWatching()
+        if let snapshot {
+            view.isUserInteractionEnabled = false
+            view.scrollView.isScrollEnabled = false
+            view.scrollView.showsVerticalScrollIndicator = false
+            coordinator.snapshot = snapshot
+        } else {
+            coordinator.bridge.startWatching()
+        }
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "vendetta-offline", encodedContentRuleList: Self.offline
         ) { list, _ in
@@ -499,6 +509,23 @@ struct PageWebView: UIViewRepresentable {
         let bridge: PageBridge
         weak var webView: WKWebView?
         var loaded: String?
+        var snapshot: (width: CGFloat, taken: (UIImage) -> Void)?
+        /// How long a page has to read its state and draw before its picture is taken.
+        static let settle: Duration = .milliseconds(600)
+
+        /// Loaded: its picture once it has drawn, for a preview's thumbnail.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard let snapshot else { return }
+            Task { @MainActor [weak webView] in
+                try? await Task.sleep(for: Self.settle)
+                guard let webView else { return }
+                let configuration = WKSnapshotConfiguration()
+                configuration.snapshotWidth = NSNumber(value: Double(snapshot.width))
+                webView.takeSnapshot(with: configuration) { image, _ in
+                    if let image { snapshot.taken(image) }
+                }
+            }
+        }
 
         init(bridge: PageBridge) {
             self.bridge = bridge

@@ -983,3 +983,7 @@ run = "cd website/docs && bun run check:sync && bun run build && bun run check:l
 paths = ["website/docs/**", "website/shared/**", "website/media/manifest/**", "docs/*.md", "docs/images/**"]
 before = ["website-docs"]
 note = "check:sync fails when the docs/ pages the docs site copies changed: run `cd website/docs && bun run sync` and commit what it writes."
+
+[[test]]
+run = "python3 ios/scripts/mock-app-pages.py --check"
+paths = ["marketplace/**", "ios/scripts/mock-app-pages.py", "ios/App/Sources/Model/MockAppPages.swift"]
