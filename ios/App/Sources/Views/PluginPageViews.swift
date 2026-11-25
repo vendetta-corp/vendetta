@@ -723,31 +723,45 @@ struct UiList: View {
 struct UiGrid: View {
     var node: JSON
     var scope: UiScope
+    /// The room the grid has, measured: tiles once two columns fit, as the web lays them out.
+    @State private var width: CGFloat = 0
 
     var body: some View {
         let keys = scope.shown(node)
+        // `min_width` is in characters; about 8 points each.
+        let minimum = CGFloat(node["min_width"].number ?? 30) * 8
+        let spacing: CGFloat = 12
+        let columns = max(1, Int((width + spacing) / (minimum + spacing)))
         // A grid whose cells all fail the filter draws nothing, as an empty list does.
         if !keys.isEmpty {
-            if scope.wide {
-                // `min_width` is in characters; about 8 points each. Rows are tiles.
-                let minimum = CGFloat(node["min_width"].number ?? 30) * 8
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 12, alignment: .top)], spacing: 12) {
-                    ForEach(keys, id: \.self) { key in
-                        UiNodeView(key: key, scope: scope)
-                            .frame(maxHeight: .infinity, alignment: .top)
+            Group {
+                if columns > 1 {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columns), spacing: spacing) {
+                        ForEach(keys, id: \.self) { key in
+                            UiNodeView(key: key, scope: scope)
+                                .frame(maxHeight: .infinity, alignment: .top)
+                        }
                     }
-                }
-                .environment(\.uiTile, true)
-                .padding(.vertical, 4)
-            } else {
-                // One column on a phone: the tiles join into a ruled list.
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(keys.enumerated()), id: \.element) { index, key in
-                        if index > 0 { Hairline() }
-                        UiNodeView(key: key, scope: scope)
+                    .environment(\.uiTile, true)
+                    .padding(.vertical, 4)
+                } else {
+                    // One column, as on a phone: the tiles join into a ruled list.
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(keys.enumerated()), id: \.element) { index, key in
+                            if index > 0 { Hairline() }
+                            UiNodeView(key: key, scope: scope)
+                        }
                     }
+                    .accessibilityElement(children: .contain)
                 }
-                .accessibilityElement(children: .contain)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                GeometryReader { proxy in
+                    Color.clear
+                        .onAppear { width = proxy.size.width }
+                        .onChange(of: proxy.size.width) { _, now in width = now }
+                }
             }
         }
     }

@@ -113,17 +113,24 @@ chat() {
 }
 
 # One case at a time: each is its own isim process, and only one runs on this machine.
-drive menu-main menu_main; cases_done
-drive menu menu MUX_APPS=1; cases_done
-drive phone phone MUX_APPS=1; cases_done
-ISIM_DARK=1 drive dark dark MUX_APPS=1; cases_done
-ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1; cases_done
-drive filter filter MUX_APPS=1; cases_done
-drive page page MUX_APPS=1; cases_done
-drive review review MUX_APPS=1; cases_done
-drive fields fields MUX_APPS=1; cases_done
-drive asks asks MUX_APPS=1; cases_done
-drive chat chat MUX_APPS=1; cases_done
+# CASES picks some (by name, such as "wide phone"); the checks run only when every case did.
+want() { [ -z "${CASES:-}" ] || [[ " $CASES " == *" $1 "* ]]; }
+want menu-main && { drive menu-main menu_main; cases_done; }
+want menu && { drive menu menu MUX_APPS=1; cases_done; }
+want phone && { drive phone phone MUX_APPS=1; cases_done; }
+want dark && { ISIM_DARK=1 drive dark dark MUX_APPS=1; cases_done; }
+want wide && { ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1; cases_done; }
+want filter && { drive filter filter MUX_APPS=1; cases_done; }
+want page && { drive page page MUX_APPS=1; cases_done; }
+want review && { drive review review MUX_APPS=1; cases_done; }
+want fields && { drive fields fields MUX_APPS=1; cases_done; }
+want asks && { drive asks asks MUX_APPS=1; cases_done; }
+want chat && { drive chat chat MUX_APPS=1; cases_done; }
+
+if [ -n "${CASES:-}" ]; then
+  if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
+  exit 0
+fi
 
 # The menu: Apps is one more place, in its order, with the others where they were.
 check has menu-main dock-settings
