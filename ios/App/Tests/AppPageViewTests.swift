@@ -138,12 +138,34 @@ extension AppModelTests {
         let pictures = PreviewPictures()
         let image = UIImage()
         XCTAssertNil(pictures.image(page: "preview-vendetta-table", dark: false))
-        pictures.keep(image, page: "preview-vendetta-table", blob: "b1", dark: false)
+        pictures.took(image, page: "preview-vendetta-table", blob: "b1", dark: false, complete: true)
         XCTAssertTrue(pictures.image(page: "preview-vendetta-table", dark: false) === image)
         XCTAssertNil(pictures.image(page: "preview-vendetta-table", dark: true), "dark is drawn on its own")
         XCTAssertTrue(pictures.image(blob: "b1", dark: false) === image)
         // The page published again: its new blob has no picture yet.
         XCTAssertNil(pictures.image(blob: "b2", dark: false))
+    }
+
+    /// A picture taken before its page had the state it asked for (a slow phone, the cut-off)
+    /// shows once and is not kept, so the card draws again when it next appears; after
+    /// `tries` blank pictures this session the card keeps its icon. One with its state is kept.
+    func testABlankPreviewPictureIsNotKeptAndGivesUpAfterAFewTries() {
+        let pictures = PreviewPictures()
+        let image = UIImage()
+        let page = "preview-vendetta-checklist"
+        for n in 1...PreviewPictures.tries {
+            XCTAssertFalse(pictures.givenUp(page: page, dark: false), "try \(n) still draws")
+            pictures.took(image, page: page, blob: "b1", dark: false, complete: false)
+            XCTAssertNil(pictures.image(page: page, dark: false), "a blank picture is not kept")
+            XCTAssertNil(pictures.image(blob: "b1", dark: false))
+        }
+        XCTAssertTrue(pictures.givenUp(page: page, dark: false), "then the icon")
+        XCTAssertFalse(pictures.givenUp(page: page, dark: true), "dark draws on its own")
+        XCTAssertFalse(pictures.givenUp(page: "preview-vendetta-board", dark: false))
+        // A whole picture after all: kept, and the blank tries forgotten.
+        pictures.took(image, page: page, blob: "b1", dark: false, complete: true)
+        XCTAssertTrue(pictures.image(page: page, dark: false) === image)
+        XCTAssertFalse(pictures.givenUp(page: page, dark: false))
     }
 
     /// The rules keeping a page offline compile: WebKit's rule expressions have no
