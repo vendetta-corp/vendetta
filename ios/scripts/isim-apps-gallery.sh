@@ -50,10 +50,11 @@ phone() {
   to "wait 1"
   look phone; to "shot $out/phone-gallery.png"
   local n=2
-  for _ in 1 2 3 4 5 6; do
+  for step in 1 2 3 4 5 6; do
     to "$up"
     n=$((n + 2))
     VENDETTA_TEST_ISIM_WAIT_MS=${STEP_WAIT_MS:-120000} until_count $n "$taken" || true
+    if [ $step = 3 ]; then to "wait 1"; look phone-mid; to "shot $out/phone-gallery-mid.png"; fi
   done
   # isim draws a pair of the Apps page's previews a minute or more apart.
   VENDETTA_TEST_ISIM_WAIT_MS=${ALL_WAIT_MS:-1200000} until_count 14 "$taken"
