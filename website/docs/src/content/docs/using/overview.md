@@ -2,7 +2,7 @@
 title: "Overview"
 description: "The overview shows your agents as a dashboard of four lanes: Needs you (a question or an approval, the longest waiting first), Working, Ready, and Ended today."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/overview.md"
-lastUpdated: 2026-11-22
+lastUpdated: 2026-11-25
 lead: false
 ---
 
