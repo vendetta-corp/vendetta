@@ -9,7 +9,8 @@ questions in a row about a plan. A new set of decisions is new state, never a ne
 
 `vendetta apps use` prints the state file. You write every key but `answers`; the page
 writes only `answers`, onto the state it just loaded. Write a temporary file and rename
-it over the state file.
+it over the state file. The open page follows the state file: what you write shows
+without reopening.
 
 ```json
 {

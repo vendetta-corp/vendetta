@@ -85,6 +85,10 @@ In the Vendetta app and web client, the page has `window.vendetta`:
 - `await vendetta.state.load()` gives the page's saved JSON value, or `null`
   before the first save. `await vendetta.state.save(value)` replaces it, up to
   256 KiB. Save on every change; every device sees the same state.
+- `vendetta.state.onchange(callback)` calls `callback(value)` when the state
+  changes while the page is open (you rewrote the file, or another device
+  saved; never for its own save) and returns a function that stops it. Some
+  clients lack it: check that it exists.
 - Opened from a file outside the app, `window.vendetta` is undefined. Keep the
   page readable and say that sending and saving need the app.
 
@@ -98,8 +102,8 @@ and rings.
 The state lives beside the page as `<page>.state.json` (same name, `.state.json`
 instead of `.html`). Read it to see what the owner entered, such as last
 session's sets. Write it to prefill the next one, keeping the shape the page
-expects: write a temporary file and rename it over the old one. The page reads
-it with `vendetta.state.load()` when it next opens.
+expects: write a temporary file and rename it over the old one. An open page
+that uses `onchange` shows it at once; otherwise it reads it when it next opens.
 
 For a page the owner will reuse (a tracker, a checklist, a log), tell them they
 can pin it in the chat: pinned pages stay above the chat's messages, and
@@ -124,11 +128,17 @@ a `file://` URL, link that. Do not open a browser yourself.
 When a page of yours is worth reusing (the owner keeps asking for it, or asks
 for an app), make it one:
 
-- `vendetta apps new DIR` scaffolds `app.json`, `index.html` (the starter
-  below), and `AGENT.md`.
+- `vendetta apps add --from-page PAGE` scaffolds an app from a page you wrote
+  and its state, with a stub `AGENT.md` to fill in; `vendetta apps new DIR`
+  starts one from the starter below.
 - Make the page generic: whatever changes between uses lives in the state; the
   page only draws it. Split it into files if you like: the entry's relative
   `<script src>`, `<link rel="stylesheet" href>`, and `<img src>` are inlined.
+  - A script from the app's files runs where it stands: put it at the end of
+    `<body>`, without `defer`, `async`, or `type="module"`.
+  - A script file must not contain `<!--` or `<script`; split them
+    (`'<' + '!--'`).
+  - Tags inside attribute values, `<textarea>`, or `<title>` stay as written.
 - `app.json`: `id` (`[a-z0-9-]`, at most 40), `name`, `version` (raise it on
   every change), a one-line `summary`, `icon`, `tags`, and the files for
   `entry`, `agent`, and `state`.
@@ -138,8 +148,10 @@ for an app), make it one:
 - The state has a `version`; a newer page reads every older one, since an
   update keeps the state. The page saves only its own keys, onto the state it
   just loaded, so the agent's writes stay.
-- `vendetta apps check DIR` and fix every line, then `vendetta apps add DIR`
-  copies it into the owner's own apps; `vendetta apps use local/ID`.
+- `vendetta apps check DIR` and fix every line, then `vendetta apps add DIR`:
+  it is the owner's own app `local/ID`, listed under Yours for every agent of
+  theirs from then on. `add` again with a higher `version` updates it; the same
+  or a lower version is refused. Then `vendetta apps use local/ID`.
 
 ## Starter: a tracker
 

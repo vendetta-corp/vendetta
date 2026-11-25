@@ -9,7 +9,8 @@ state, never a new page.
 
 `vendetta apps use` prints the state file. You write every key but `marks`; the page
 writes only `marks`, onto the state it just loaded, so your edits stay while it is open.
-Write a temporary file and rename it over the state file.
+Write a temporary file and rename it over the state file. The open page follows the
+state file: what you write shows without reopening.
 
 ```json
 {

@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "session": "2026-01-15",
+  "title": "Search, daily",
+  "note": "Clicks are up on the guides; the shop pages still slip.",
+  "as_of": "Thu 15 Jan, 08:00",
+  "period": "vs the 7 days before",
+  "tiles": [
+    {"id": "clicks", "label": "Clicks", "value": 1240, "previous": 1105, "better": "up"},
+    {"id": "impressions", "label": "Impressions", "value": 48300, "previous": 51020, "better": "up"},
+    {"id": "ctr", "label": "CTR", "value": 2.57, "previous": 2.17, "unit": "%", "decimals": 1, "change": "diff", "better": "up"},
+    {"id": "position", "label": "Avg position", "value": 11.4, "previous": 12.9, "decimals": 1, "change": "diff", "better": "down"}
+  ],
+  "charts": [
+    {"id": "daily", "title": "Clicks a day", "kind": "line", "zero": true,
+     "labels": ["2 Jan", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15 Jan"],
+     "series": [
+       {"name": "Clicks", "values": [150, 162, 141, 120, 171, 182, 176, 168, 190, 186, 151, 133, 197, 215]},
+       {"name": "A year ago", "values": [98, 110, 104, 90, 121, 130, 128, 117, 126, 133, 108, 99, 140, 138]}
+     ]},
+    {"id": "sections", "title": "Clicks by section", "kind": "bar",
+     "labels": ["Guides", "Shop", "Blog", "Home"],
+     "series": [{"name": "Clicks", "values": [612, 301, 208, 119]}]}
+  ],
+  "lists": [
+    {"id": "queries", "title": "Top queries", "items": [
+      {"text": "how to fix a leaking tap", "value": "212", "change": "+34", "better": "up"},
+      {"text": "tap washer sizes", "value": "141", "change": "+12", "better": "up"},
+      {"text": "kitchen mixer tap", "value": "88", "change": "-19", "better": "up"}
+    ]},
+    {"id": "watch", "title": "Worth a look", "items": [
+      {"text": "/shop/mixer-taps", "value": "pos 18", "note": "Dropped from 9 since the price change on the 10th"},
+      {"text": "/guides/descaling", "value": "CTR 0.8%", "note": "Shown a lot, rarely clicked: the title may not match"}
+    ]}
+  ],
+  "ask": {}
+}
