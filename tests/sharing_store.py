@@ -122,7 +122,7 @@ master = false
 
         for to, what, code in (
                 ('project:ana/pinebox', 'voice', 'sharing_not_here'),
-                ('project:ana/master', 'skill:notes', 'sharing_master'),
+                ('project:ana/chats', 'skill:notes', 'sharing_chats'),
                 ('project:ana/elsewhere', 'skill:notes', 'sharing_unknown'),
                 ('project:mine', 'skill:notes', 'not_container'),
                 ('person:bo', 'skill:notes', 'sharing_unknown'),
