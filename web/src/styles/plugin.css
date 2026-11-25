@@ -1066,3 +1066,7 @@ button.ui-line__nums:focus-visible {
 .dialog--confirm .field {
   margin-top: var(--space-sm);
 }
+/* A button closing a section (Add source) is as wide as its words. */
+.ui-section > .btn {
+  align-self: flex-start;
+}
