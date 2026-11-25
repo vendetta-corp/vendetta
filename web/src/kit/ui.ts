@@ -64,6 +64,7 @@ export const NO_UI_FILTER: UiFilter = { facets: {}, query: "" };
 
 /** Every kind this client draws; any other is skipped with its subtree. */
 export const UI_KINDS: ReadonlySet<string> = new Set([
+  "page_preview",
   "stack",
   "lanes",
   "lane",
@@ -112,6 +113,19 @@ export const saveAsAppDraft = (title: string, page: string): string => kit.saveA
 export function pageViewOf(route: UiRoute): { page: string; preview: boolean; topic?: string } | undefined {
   const view = JSON.parse(kit.uiPageView(JSON.stringify(route))) as { page: string; preview: boolean; topic?: string } | null;
   return view ?? undefined;
+}
+
+/** A `page_preview` node's page and its box's width over height. */
+export interface PreviewNode {
+  page: string;
+  aspect: number;
+}
+
+/** A `page_preview` node's page and box, through the shared kit; nothing for any other node. */
+export function previewOf(node: unknown): PreviewNode | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const parsed = JSON.parse(kit.uiPagePreview(JSON.stringify(node))) as PreviewNode | null;
+  return parsed ?? undefined;
 }
 
 /** The icons a contribution or button names, besides the providers' symbols; any other is drawn as `box`. */
