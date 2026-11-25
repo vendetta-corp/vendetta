@@ -201,7 +201,9 @@ function Frame({ html, blob, mode, scale, height, onShown }: { html: string; blo
       loading="lazy"
       srcDoc={srcDoc}
       onLoad={onShown}
-      style={{ width: WIDTH, height, transform: `scale(${scale})`, colorScheme: mode }}
+      // Zoomed, not transformed: the page lays itself out at the smaller size and draws its
+      // text at the screen's own resolution, where a transform would scale a drawn picture.
+      style={{ width: WIDTH, height, zoom: scale, colorScheme: mode }}
     />
   );
 }
