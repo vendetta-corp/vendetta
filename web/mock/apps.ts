@@ -206,7 +206,8 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     nodes[k] = {
       kind: "row",
       icon: { symbol: app.icon },
-      kicker: app.name,
+      // The app's name, over the instance's title when that says something else.
+      ...(i.title !== app.name ? { kicker: app.name } : {}),
       title: i.title,
       spans: [{ text: i.agent }, ...(i.update ? [{ text: `${i.update} available`, tone: "accent" }] : []), { time: now - i.used, style: "age" }],
       project: { name: i.project },

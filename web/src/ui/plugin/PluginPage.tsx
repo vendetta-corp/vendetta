@@ -1077,7 +1077,8 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
   const icon = node.icon && typeof node.icon === "object" ? (node.icon as { symbol?: string }) : typeof node.icon === "string" ? node.icon : undefined;
   const inner = (
     <>
-      {project && <ProjectBar project={project} small />}
+      {/* An icon leads the row in the project bar's place; the project's name stays on its line. */}
+      {project && !icon && <ProjectBar project={project} small />}
       {icon && (
         <span className={cx("ui-row__icon", toneClass(node.tone))}>
           <UiIcon icon={icon} size={18} />
