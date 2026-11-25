@@ -4,6 +4,7 @@ import { navCurrent, navIcon, runContribution, useHome, useSlot } from "./plugin
 import { AudioLines, Headset, MailOpen, CalendarClock, ChevronLeft, Folders, ListTree, Eye, EyeOff, Layers, CalendarDays, ChevronDown, ChevronUp, Clock, Container, Folder, ListChecks, MessagesSquare, MoreHorizontal, Pin, PinOff, Plus, Search, Settings, SquareCheck, SquarePen, Trash2, UserRoundMinus, UserRoundPlus, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
+import { CHATS } from "../kit/constants";
 import { type AgentState, needsAttention, stateLabel } from "../kit/models";
 import type { JumpFixed } from "../kit/keymap";
 import { type MessageResults, type SearchScope, INITIAL_SCOPE, NO_MESSAGES, SCOPES, findsMessages, findsTitles, searchMessages, searchPrompt, searchable } from "../kit/search";
@@ -313,7 +314,7 @@ function SimpleList({ query, onNewAgent, onConfirm }: { query: string; onNewAgen
       })}
       {query && empty && <Empty title="No matches">Nothing matches "{query}".</Empty>}
       {!query &&
-        empty &&
+        chat.noAgents(tree) &&
         (!state.epoch && s.link.kind !== "online" ? (
           <SkeletonRows count={5} />
         ) : (
@@ -358,7 +359,7 @@ function ChatsList({ query, scope, onNewAgent, onResume, onConfirm }: { query: s
     // Searching also finds exited conversations, such as a paused coach.
     if (searching && !s.history && s.isOnline) store.refreshHistory();
   }, [searching, s]);
-  const empty = !tree.master && !tree.sections.length && !query;
+  const empty = chat.noAgents(tree) && !query;
   const folded = (section: chat.TreeSection) => !query && s.collapsedProjects.includes(section.title);
   // Folded teams show only their managers, but a search shows every match.
   const filtering = !!query.trim();
@@ -505,7 +506,7 @@ function ProjectsList({ query, entered, onEnter, onNewAgent, onResume, onConfirm
         {shown.map((p) => (
           <ProjectRow key={p.name} summary={p} pinned={s.pins.projects.includes(p.name)} onEnter={onEnter} onNewAgent={onNewAgent} />
         ))}
-        {!shown.length &&
+        {(query.trim() ? !shown.length : !master && shown.every((p) => !p.section?.topics.length && !p.exited && p.name === CHATS)) &&
           (query.trim() ? (
             <Empty title="No matches">No project matches "{query}".</Empty>
           ) : (

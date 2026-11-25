@@ -814,6 +814,11 @@ export interface Tree {
   sections: TreeSection[];
 }
 
+/** Whether a list has no agents to show: no Master, and no section but an empty Chats. */
+export function noAgents(tree: Tree): boolean {
+  return !tree.master && tree.sections.every((s) => s.title === CHATS && !s.topics.length);
+}
+
 /** A section listing these rows. */
 export function withRows<S extends TreeSection>(section: S, rows: TreeRow[]): S {
   return { ...section, rows, topics: rows.map((row) => row.topic) };

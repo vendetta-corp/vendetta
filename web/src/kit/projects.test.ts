@@ -201,6 +201,9 @@ describe("Chats", () => {
   it("is listed before anything ran in it, and searched by name with the rest", () => {
     const fresh = chat.emptyState();
     expect(titles(chat.withProjects(chat.tree(fresh), fresh, []))).toEqual(["Chats"]);
+    // An empty Chats alone is still no agents; the Master is one.
+    expect(chat.noAgents(chat.withProjects(chat.tree(fresh), fresh, []))).toBe(true);
+    expect(chat.noAgents(chat.withProjects(chat.tree(state), state, []))).toBe(false);
     expect(titles(chat.withProjects(chat.tree(state, "cha"), state, [], "cha"))).toEqual(["Chats"]);
     expect(titles(chat.withProjects(chat.tree(state, "shop"), state, [], "shop"))).toEqual(["shop"]);
   });

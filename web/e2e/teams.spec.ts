@@ -588,9 +588,9 @@ test("finds a project by name or folder from the keyboard, most recently used fi
   await expect(find).toBeFocused();
   const names = screen.locator(".project-option__name");
   const highlighted = screen.locator(".project-option.is-active .project-option__name");
-  // The server's order, never alphabetical.
-  await expect(names.first()).toHaveText("vendetta");
-  expect((await names.allTextContents()).slice(0, 4)).toEqual(["vendetta", "peak-coach", "homelab", "dot"]);
+  // Chats, then the server's order, never alphabetical.
+  await expect(names.first()).toHaveText("Chats");
+  expect((await names.allTextContents()).slice(0, 5)).toEqual(["Chats", "vendetta", "peak-coach", "homelab", "dot"]);
   await expect(screen.getByRole("option", { name: /^peak-coach/ })).toContainText("~/projects/peak-coach");
   // Names starting with it, then names with it, then folders.
   await find.fill("PE");
