@@ -23,11 +23,13 @@ mod fetch;
 mod instances;
 mod manifest;
 mod pages;
+mod previews;
 mod scaffold;
 mod store;
 
 use instances::Instances;
 use pages::Who;
+use previews::Previews;
 use store::{Added, Paths, Store, Trust};
 
 const PLUGIN: &str = "apps";
@@ -157,6 +159,7 @@ impl Caller {
 }
 
 struct Plugin {
+    previews: Previews,
     client: Client,
     store: Store,
     instances: Instances,
@@ -247,7 +250,7 @@ impl Plugin {
     fn build(&self, page: &str) -> Result<Value> {
         if page == pages::APPS {
             let active = self.instances.active(&self.store.paths.pages);
-            return Ok(pages::apps(&self.store, &active, &self.who));
+            return Ok(pages::apps(&self.store, &active, &self.who, &self.previews));
         }
         let full = pages::app_of(page).context("No such page")?;
         let notes = self
@@ -256,10 +259,25 @@ impl Plugin {
             .ok()
             .and_then(|_| self.store.files(&full).ok())
             .and_then(|files| files.text(files.app.agent.as_deref()));
-        pages::app(&self.store, &full, notes.as_deref(), &self.who).context("No such app")
+        let preview = self.previews.current(&self.store, &full);
+        pages::app(
+            &self.store,
+            &full,
+            notes.as_deref(),
+            &self.who,
+            preview.as_deref(),
+        )
+        .context("No such app")
     }
 
     fn publish_wanted(&mut self, page: &str) -> Result<()> {
+        // An added source's app not installed is drawn on its own page only, from its
+        // files fetched now; a failure leaves the page without it.
+        if let Some(full) = pages::app_of(page)
+            && let Err(error) = self.previews.ensure(&self.store, &full)
+        {
+            eprintln!("vendetta-apps: preview of {full}: {error:#}");
+        }
         let built = self.build(page)?;
         self.held.retain(|held| held != page);
         while self.held.len() >= HELD {
@@ -276,6 +294,7 @@ impl Plugin {
 
     /// The Apps page, each app page held, and the nav's badge.
     fn publish(&mut self) -> Result<()> {
+        self.previews.sync(&self.store)?;
         let apps = self.build(pages::APPS)?;
         self.client.call_timeout("ui_set_page", apps, CALL_TIME)?;
         for page in self.held.clone() {
@@ -410,22 +429,8 @@ impl Plugin {
     }
 
     /// The app assembled with its starting state, as a page of its own.
-    fn preview(&self, full: &str) -> Result<String> {
-        let (source, id) = store::split(full)?;
-        let files = self.store.files(full)?;
-        let html = instances::assembled(&files)?;
-        let page = format!("preview-{source}-{id}");
-        let pages = &self.store.paths.pages;
-        std::fs::create_dir_all(pages)?;
-        store::write_file(&instances::page_file(pages, &page), html.as_bytes())?;
-        let state = instances::state_file(pages, &page);
-        match instances::starting_state(&files)? {
-            Some(bytes) => store::write_file(&state, &bytes)?,
-            None => {
-                let _ = std::fs::remove_file(state);
-            }
-        }
-        Ok(page)
+    fn preview(&mut self, full: &str) -> Result<String> {
+        self.previews.ensure(&self.store, full)
     }
 
     fn use_app(&mut self, full: &str, name: Option<&str>, chat: &str) -> Result<Value> {
@@ -756,10 +761,12 @@ fn run() -> Result<()> {
     let paths = Paths::from_env(config.person.is_some());
     let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
     let instances = Instances::load(&store.paths.state.join("instances.json"))?;
+    let previews = Previews::load(&store)?;
     let mut plugin = Plugin {
         client,
         store,
         instances,
+        previews,
         who: BTreeMap::new(),
         held: VecDeque::new(),
         badge: None,

@@ -575,8 +575,13 @@ mod tests {
     #[test]
     fn a_page_preview_names_a_page_and_a_box_a_phone_s_by_default() {
         assert_eq!(
-            page_preview(&json!({"kind": "page_preview", "page": "preview-vendetta-gym-log", "aspect": 1.5})),
-            Some(PagePreview { page: "preview-vendetta-gym-log".into(), aspect: 1.5 })
+            page_preview(
+                &json!({"kind": "page_preview", "page": "preview-vendetta-gym-log", "aspect": 1.5})
+            ),
+            Some(PagePreview {
+                page: "preview-vendetta-gym-log".into(),
+                aspect: 1.5
+            })
         );
         assert_eq!(
             page_preview(&json!({"kind": "page_preview", "page": "p"})).map(|p| p.aspect),
@@ -584,7 +589,8 @@ mod tests {
         );
         for aspect in [json!(0.1), json!(9), json!("wide")] {
             assert_eq!(
-                page_preview(&json!({"kind": "page_preview", "page": "p", "aspect": aspect})).map(|p| p.aspect),
+                page_preview(&json!({"kind": "page_preview", "page": "p", "aspect": aspect}))
+                    .map(|p| p.aspect),
                 Some(PREVIEW_ASPECT)
             );
         }
@@ -596,7 +602,10 @@ mod tests {
         ] {
             assert_eq!(page_preview(&node), None, "{node}");
         }
-        assert_eq!(page_preview_json(r#"{"kind":"page_preview","page":"p","aspect":2}"#), r#"{"page":"p","aspect":2.0}"#);
+        assert_eq!(
+            page_preview_json(r#"{"kind":"page_preview","page":"p","aspect":2}"#),
+            r#"{"page":"p","aspect":2.0}"#
+        );
         assert_eq!(page_preview_json("nope"), "null");
     }
 }

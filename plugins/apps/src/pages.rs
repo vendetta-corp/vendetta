@@ -4,6 +4,7 @@
 
 use crate::instances::Instance;
 use crate::manifest::App;
+use crate::previews::Previews;
 use crate::store::{Catalog, Store, Trust, digest};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -56,7 +57,15 @@ pub fn contributions(in_use: usize) -> Value {
 }
 
 /// The Apps page.
-pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Who>) -> Value {
+/// A tile's preview: the app's page, the top of it in a box wider than tall.
+pub const TILE_ASPECT: f64 = 4.0 / 3.0;
+
+pub fn apps(
+    store: &Store,
+    active: &[(Instance, i64)],
+    who: &BTreeMap<String, Who>,
+    previews: &Previews,
+) -> Value {
     let mut nodes = Map::new();
     let listed: usize = store
         .sources()
@@ -161,11 +170,22 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
             }
             let mut search = vec![app.name.clone(), app.summary.clone(), full.clone()];
             search.extend(app.tags.iter().cloned());
-            nodes.insert(
-                key.clone(),
-                json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
-                    "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
-            );
+            let mut tile = json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
+                    "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search});
+            // An app that may run shows itself above its name; an added source's app
+            // not installed keeps its icon alone.
+            if store.runnable(&full).is_ok()
+                && let Some(page) = previews.current(store, &full)
+            {
+                let media = format!("p:{full}");
+                nodes.insert(
+                    media.clone(),
+                    json!({"kind": "page_preview", "page": page, "aspect": TILE_ASPECT,
+                        "label": format!("{} preview", app.name)}),
+                );
+                tile["media"] = json!(media);
+            }
+            nodes.insert(key.clone(), tile);
             cells.push(key);
         }
         let (title, grid) = (
@@ -311,6 +331,7 @@ pub fn app(
     full: &str,
     notes: Option<&str>,
     who: &BTreeMap<String, Who>,
+    preview: Option<&str>,
 ) -> Option<Value> {
     let (catalog, app) = store.listed(full).ok()?;
     let page = app_page(full);
@@ -424,7 +445,7 @@ pub fn app(
         );
         buttons.push("install".into());
     }
-    if runs {
+    if runs || preview.is_some() {
         nodes.insert(
             "preview".into(),
             json!({"kind": "button", "label": "Preview", "style": "ghost",
@@ -456,7 +477,21 @@ pub fn app(
         "about".into(),
         json!({"kind": "section", "title": "What it does", "children": ["about-text"]}),
     );
-    top.push("about".into());
+    // The app itself, phone-shaped: beside the summary on wide, above it on a phone.
+    match preview {
+        Some(page) => {
+            nodes.insert(
+                "shot".into(),
+                json!({"kind": "page_preview", "page": page, "label": format!("{} preview", app.name)}),
+            );
+            nodes.insert(
+                "overview".into(),
+                json!({"kind": "stack", "axis": "row", "style": "media", "children": ["shot", "about"]}),
+            );
+            top.push("overview".into());
+        }
+        None => top.push("about".into()),
+    }
     let lines = notes.map(|n| note_lines(n, &mut nodes)).unwrap_or_default();
     if !lines.is_empty() {
         nodes.insert(
@@ -535,7 +570,14 @@ mod tests {
                 project: "gym".into(),
             },
         )]);
-        let page = apps(&store, &instances.active(&store.paths.pages), &who);
+        let mut previews = Previews::load(&store).unwrap();
+        previews.sync(&store).unwrap();
+        let page = apps(
+            &store,
+            &instances.active(&store.paths.pages),
+            &who,
+            &previews,
+        );
         let nodes = &page["nodes"];
         let row = &nodes[format!("u:{}", used.instance.page)];
         assert_eq!(
@@ -555,6 +597,19 @@ mod tests {
         assert_eq!(
             nodes["a:vendetta/gym"]["on"],
             json!({"page": "app-vendetta_gym"})
+        );
+        // An app that runs shows itself on its tile; an added source's app not installed
+        // keeps its icon, and no preview is ever in use.
+        assert_eq!(nodes["a:vendetta/gym"]["media"], "p:vendetta/gym");
+        assert_eq!(
+            nodes["p:vendetta/gym"],
+            json!({"kind": "page_preview", "page": "preview-vendetta-gym", "aspect": TILE_ASPECT,
+                "label": "Fixture gym preview"})
+        );
+        assert!(nodes["a:ana/timer"].get("media").is_none());
+        assert_eq!(
+            nodes["used"]["children"],
+            json!([format!("u:{}", used.instance.page)])
         );
         assert_eq!(nodes["a:ana/timer"]["facets"]["source"], json!(["ana"]));
         assert!(nodes["a:ana/timer"].to_string().contains("Not installed"));
@@ -586,7 +641,7 @@ mod tests {
                 project: String::new(),
             },
         )]);
-        let page = app(&store, "local/mine", None, &who).unwrap();
+        let page = app(&store, "local/mine", None, &who, None).unwrap();
         let added = &page["nodes"]["added"];
         assert_eq!(
             (added["title"].as_str(), added["chat_key"].as_str()),
@@ -594,7 +649,7 @@ mod tests {
         );
         assert_eq!(added["on"], json!({"navigate": {"chat": {}}}));
         assert_eq!(page["nodes"]["remove"]["on"]["action"], "local_remove");
-        let listing = apps(&store, &[], &who);
+        let listing = apps(&store, &[], &who, &Previews::load(&store).unwrap());
         assert_eq!(
             listing["nodes"]["grid:local"]["children"],
             json!(["a:local/mine"])
@@ -625,6 +680,7 @@ mod tests {
             "vendetta/gym",
             Some("# Gym\n\nLogs a session."),
             &BTreeMap::new(),
+            Some("preview-vendetta-gym"),
         )
         .unwrap();
         assert_eq!(official["page"], "app-vendetta_gym");
@@ -639,6 +695,15 @@ mod tests {
         );
         // The owner reads the summary; the agent's notes wait, closed, as do the files.
         assert_eq!(nodes["about-text"]["text"], "A fixture app.");
+        // The app itself, phone-shaped, beside the summary.
+        assert_eq!(nodes["shot"]["page"], "preview-vendetta-gym");
+        assert_eq!(nodes["overview"]["children"], json!(["shot", "about"]));
+        assert!(
+            nodes["top"]["children"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("overview"))
+        );
         assert_eq!(nodes["notes"]["collapsed"], true);
         assert_eq!(
             nodes["n:0"],
@@ -647,9 +712,25 @@ mod tests {
         assert_eq!(nodes["n:1"]["text"], "Logs a session.");
         assert_eq!(nodes["files"]["collapsed"], true);
 
-        let added = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        let added = app(&store, "ana/timer", None, &BTreeMap::new(), None).unwrap();
         let nodes = &added["nodes"];
         assert_eq!(nodes["buttons"]["children"], json!(["install"]));
+        assert!(
+            nodes.get("shot").is_none(),
+            "no preview until it was fetched"
+        );
+        let shown = app(
+            &store,
+            "ana/timer",
+            None,
+            &BTreeMap::new(),
+            Some("preview-ana-timer"),
+        )
+        .unwrap();
+        assert_eq!(
+            shown["nodes"]["buttons"]["children"],
+            json!(["install", "preview"])
+        );
         assert!(
             nodes["install"]["confirm"]
                 .as_str()
@@ -661,12 +742,12 @@ mod tests {
             .unwrap()
             .to_owned();
         store.install("ana/timer", &seen).unwrap();
-        let installed = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        let installed = app(&store, "ana/timer", None, &BTreeMap::new(), None).unwrap();
         assert_eq!(
             installed["nodes"]["buttons"]["children"],
             json!(["send", "new", "preview"])
         );
         assert_eq!(installed["nodes"]["trust"]["kicker"], "Installed");
-        assert!(app(&store, "ana/none", None, &BTreeMap::new()).is_none());
+        assert!(app(&store, "ana/none", None, &BTreeMap::new(), None).is_none());
     }
 }
