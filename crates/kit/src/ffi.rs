@@ -17,6 +17,7 @@ pub struct KitConstants {
     pub no_reply: String,
     pub update_note: String,
     pub voice_seconds: i64,
+    pub chats: String,
 }
 
 #[uniffi::export]
@@ -30,6 +31,7 @@ pub fn kit_constants() -> KitConstants {
         no_reply: NO_REPLY.into(),
         update_note: UPDATE_NOTE.into(),
         voice_seconds: VOICE_SECONDS,
+        chats: CHATS.into(),
     }
 }
 

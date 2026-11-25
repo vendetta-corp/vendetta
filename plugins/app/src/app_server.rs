@@ -126,8 +126,6 @@ struct Shared {
     live_activities: bool,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
-    /// `[master] project`, empty without a Master.
-    master_project: String,
     /// Plugin UI: contributions, and the pages devices have open.
     ui: Mutex<ui::Ui>,
     /// Pages devices follow, for live state.
@@ -161,7 +159,6 @@ impl Shared {
             web_push_key: self.web_push_key.clone(),
             live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
-            master_project: Some(self.master_project.clone()).filter(|project| !project.is_empty()),
         }
     }
 }
@@ -255,7 +252,6 @@ pub(crate) fn start(
         web_push_key,
         live_activities: settings.apns.is_some(),
         admin: AtomicBool::new(false),
-        master_project: options.master_project.clone(),
         ui: Mutex::new(ui::Ui::default()),
         page_state: page_state::Live::default(),
         bindings: Mutex::new(None),

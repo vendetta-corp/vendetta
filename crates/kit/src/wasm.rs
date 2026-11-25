@@ -17,7 +17,7 @@ pub fn kit_constants() -> String {
     serde_json::json!({
         "changedMessage": CHANGED_MESSAGE, "trustNote": TRUST_NOTE, "shareSummary": SHARE_SUMMARY,
         "onlyContainers": ONLY_CONTAINERS, "noReply": NO_REPLY, "updateNote": UPDATE_NOTE,
-        "voiceSeconds": VOICE_SECONDS,
+        "voiceSeconds": VOICE_SECONDS, "chats": CHATS,
     })
     .to_string()
 }
