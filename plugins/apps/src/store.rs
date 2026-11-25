@@ -1,7 +1,8 @@
 //! Sources and what they hold: the shipped official index, the owner's own
-//! apps, and added sources' indexes (fetched, cached); the apps the owner
-//! installed from added sources, pinned to their hashes; and each app's
-//! files, read and checked against its hashes.
+//! apps, and added sources' indexes (fetched, cached); an added source's
+//! apps run at its current version, or, for a source the owner reviews, at the
+//! version the owner allowed, pinned to its hashes; and each app's files,
+//! fetched by hash, read and checked against its hashes.
 
 use crate::fetch::{self, Fetch};
 use crate::manifest::{self, App, Folder, Index, sha256_hex};
@@ -67,6 +68,9 @@ pub fn data_directory() -> PathBuf {
 pub struct Added {
     pub name: String,
     pub url: String,
+    /// Each app waits for the owner's Allow before agents use it.
+    #[serde(default)]
+    pub review: bool,
 }
 
 /// A source's name: a lowercase letter, then `[a-z0-9-]`, at most 19, so
@@ -89,8 +93,10 @@ pub struct Catalog {
     pub name: String,
     pub trust: Trust,
     pub url: Option<String>,
-    /// From the config: removed there, not with `source remove`.
+    /// From the config: removed and changed there, not with `source`.
     pub configured: bool,
+    /// An added source whose apps each wait for the owner's Allow.
+    pub review: bool,
     pub index: Option<Index>,
     pub fetched_ms: Option<i64>,
     pub error: Option<String>,
@@ -102,11 +108,11 @@ impl Catalog {
     }
 }
 
-/// An app installed from an added source: its entry as the owner saw it.
+/// An app the owner allowed from a source they review: its entry as they saw it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Installed {
+pub struct Allowed {
     pub app: App,
-    pub installed_ms: i64,
+    pub allowed_ms: i64,
 }
 
 /// Who added one of the owner's own apps.
@@ -149,7 +155,7 @@ impl Files {
     }
 }
 
-/// What an app is, for telling versions apart and pinning an install: the
+/// What an app is, for telling versions apart and pinning an Allow: the
 /// whole entry, manifest and files with their hashes and URLs, as canonical
 /// JSON (the entry's fields in their fixed order).
 pub fn digest(app: &App) -> String {
@@ -162,7 +168,8 @@ pub struct Store {
     configured: Vec<Added>,
     added: Vec<Added>,
     pub catalogs: BTreeMap<String, Catalog>,
-    pub installed: BTreeMap<String, Installed>,
+    /// What the owner allowed from sources they review, by `SOURCE/ID`.
+    pub allowed: BTreeMap<String, Allowed>,
     /// The owner's own apps' records, by id.
     pub locals: BTreeMap<String, Local>,
 }
@@ -275,8 +282,7 @@ impl Store {
             fetch::check_url(&added.url)?;
         }
         let added: Vec<Added> = load_json(&paths.state.join("sources.json"))?;
-        let installed: BTreeMap<String, Installed> =
-            load_json(&paths.state.join("installed/apps.json"))?;
+        let allowed: BTreeMap<String, Allowed> = load_json(&paths.state.join("allowed.json"))?;
         let locals = load_json(&paths.state.join("local.json"))?;
         let mut store = Self {
             locals,
@@ -285,7 +291,7 @@ impl Store {
             configured,
             added,
             catalogs: BTreeMap::new(),
-            installed,
+            allowed,
         };
         store.read_all();
         Ok(store)
@@ -372,6 +378,7 @@ impl Store {
                 trust: Trust::Official,
                 url: None,
                 configured: true,
+                review: false,
                 index,
                 fetched_ms: None,
                 error,
@@ -397,6 +404,7 @@ impl Store {
                 trust: Trust::Local,
                 url: None,
                 configured: true,
+                review: false,
                 index,
                 fetched_ms: None,
                 error,
@@ -413,6 +421,7 @@ impl Store {
                     trust: Trust::Added,
                     url: Some(added.url),
                     configured,
+                    review: added.review,
                     index: cached.index,
                     fetched_ms: (cached.fetched_ms > 0).then_some(cached.fetched_ms),
                 },
@@ -478,7 +487,7 @@ impl Store {
         }
     }
 
-    pub fn add_source(&mut self, name: &str, url: &str) -> Result<()> {
+    pub fn add_source(&mut self, name: &str, url: &str, review: bool) -> Result<()> {
         ensure!(
             valid_source(name) && name != OFFICIAL && name != LOCAL,
             "A source's name is 1 to 19 of a-z, 0-9, and -, starting with a letter; not vendetta or local"
@@ -491,6 +500,7 @@ impl Store {
         self.added.push(Added {
             name: name.into(),
             url: url.into(),
+            review,
         });
         save_json(&self.paths.state.join("sources.json"), &self.added)?;
         self.read_all();
@@ -511,22 +521,76 @@ impl Store {
         self.added.retain(|a| a.name != name);
         save_json(&self.paths.state.join("sources.json"), &self.added)?;
         let _ = std::fs::remove_file(self.cache_path(name));
-        let prefix = format!("{name}/");
-        self.installed.retain(|key, _| !key.starts_with(&prefix));
-        self.save_installed()?;
+        self.forget_allowed(name)?;
         self.read_all();
         Ok(())
     }
 
-    fn save_installed(&self) -> Result<()> {
-        save_json(
-            &self.paths.state.join("installed/apps.json"),
-            &self.installed,
-        )
+    /// Turns a source's review on or off. Off, its apps run at their current
+    /// version and what was allowed is forgotten; on, each app in use
+    /// (`in_use`, as `SOURCE/ID`) stays allowed at the version listed now, and
+    /// the rest wait for the owner's Allow.
+    pub fn set_review(&mut self, name: &str, review: bool, in_use: &[String]) -> Result<()> {
+        let catalog = self
+            .catalogs
+            .get(name)
+            .with_context(|| format!("No source {name}"))?;
+        ensure!(
+            catalog.trust == Trust::Added,
+            "{name} ships with Vendetta: it is never reviewed"
+        );
+        ensure!(
+            !catalog.configured,
+            "{name} is in the config's [plugins.apps] sources: set its review there"
+        );
+        let added = self
+            .added
+            .iter_mut()
+            .find(|a| a.name == name)
+            .with_context(|| format!("No source {name}"))?;
+        if added.review == review {
+            return Ok(());
+        }
+        added.review = review;
+        save_json(&self.paths.state.join("sources.json"), &self.added)?;
+        self.forget_allowed(name)?;
+        self.read_all();
+        if review {
+            let prefix = format!("{name}/");
+            for full in in_use.iter().filter(|f| f.starts_with(&prefix)) {
+                let Ok((_, app)) = self.listed(full) else {
+                    continue;
+                };
+                let app = app.clone();
+                // Fetched now while the source serves it; `use` fetches again what is missing.
+                if let Err(error) = self.fetch_app(full, &app) {
+                    eprintln!("vendetta-apps: {full}: {error:#}");
+                }
+                self.allowed.insert(
+                    full.clone(),
+                    Allowed {
+                        app,
+                        allowed_ms: now_ms(),
+                    },
+                );
+            }
+            self.save_allowed()?;
+        }
+        Ok(())
+    }
+
+    fn forget_allowed(&mut self, name: &str) -> Result<()> {
+        let prefix = format!("{name}/");
+        self.allowed.retain(|key, _| !key.starts_with(&prefix));
+        self.save_allowed()
+    }
+
+    fn save_allowed(&self) -> Result<()> {
+        save_json(&self.paths.state.join("allowed.json"), &self.allowed)
     }
 
     fn blob(&self, sha: &str) -> PathBuf {
-        self.paths.state.join("installed/blobs").join(sha)
+        self.paths.state.join("blobs").join(sha)
     }
 
     /// The app as its source lists it now.
@@ -540,34 +604,43 @@ impl Store {
         Ok((catalog, app))
     }
 
-    /// Whether the app runs: official and local ones do, an added source's
-    /// once the owner installed it. `Err` says what to tell the owner.
+    /// The version of the app that runs: official, local, and an added
+    /// source's apps as listed now; a reviewed source's as the owner allowed
+    /// it. `Err` says what to tell the owner.
     pub fn runnable(&self, full: &str) -> Result<App> {
         let (source, id) = split(full)?;
         let catalog = self
             .catalogs
             .get(source)
             .with_context(|| format!("No source {source}"))?;
-        if catalog.trust != Trust::Added {
+        if !catalog.review {
             return catalog
                 .app(id)
                 .cloned()
                 .with_context(|| format!("No app {full}"));
         }
-        match self.installed.get(full) {
-            Some(installed) => Ok(installed.app.clone()),
+        ensure!(catalog.app(id).is_some(), "No app {full}");
+        match self.allowed.get(full) {
+            Some(allowed) => Ok(allowed.app.clone()),
             None => bail!(
-                "{full} is from the source {source}, which the owner added: it runs only once \
-                 the owner installs it. Ask the owner to open Apps, find {full} in the \
-                 Marketplace, and press Install."
+                "{full} is from the source {source}, whose apps the owner reviews one by one: \
+                 agents use it once the owner allows it. Ask the owner to open Apps, find {full} \
+                 in the Marketplace, and press Allow."
             ),
         }
     }
 
-    /// Whether the source lists a version other than the one installed.
+    /// Whether a reviewed source's app waits for the owner's first Allow.
+    pub fn waits(&self, full: &str) -> bool {
+        self.listed(full).is_ok_and(|(c, _)| c.review) && !self.allowed.contains_key(full)
+    }
+
+    /// Whether a reviewed source lists a version other than the one allowed.
     pub fn update_waits(&self, full: &str) -> bool {
-        match (self.installed.get(full), self.listed(full)) {
-            (Some(installed), Ok((_, listed))) => digest(&installed.app) != digest(listed),
+        match (self.allowed.get(full), self.listed(full)) {
+            (Some(allowed), Ok((catalog, listed))) => {
+                catalog.review && digest(&allowed.app) != digest(listed)
+            }
             _ => false,
         }
     }
@@ -599,9 +672,8 @@ impl Store {
             }
             Trust::Added => {
                 for file in &app.files {
-                    let data = std::fs::read(self.blob(&file.sha256)).with_context(|| {
-                        format!("{full}'s {} is missing: install it again", file.path)
-                    })?;
+                    let data = std::fs::read(self.blob(&file.sha256))
+                        .with_context(|| format!("{full}'s {} is not fetched", file.path))?;
                     check(&file.path, &data, &file.sha256)?;
                     bytes.insert(file.path.clone(), data);
                 }
@@ -610,34 +682,62 @@ impl Store {
         Ok(Files { app, bytes })
     }
 
-    /// The owner installs an added source's app, as listed now, which must be
-    /// what they saw: `seen` is its digest when they pressed Install.
-    pub fn install(&mut self, full: &str, seen: &str) -> Result<App> {
+    /// The owner allows a reviewed source's app, as listed now, which must be
+    /// what they saw: `seen` is its digest when they pressed Allow.
+    pub fn allow(&mut self, full: &str, seen: &str) -> Result<App> {
         let (catalog, app) = self.listed(full)?;
-        ensure!(catalog.trust == Trust::Added, "{full} needs no install");
+        ensure!(
+            catalog.review,
+            "{full} needs no Allow: its source is not reviewed"
+        );
         ensure!(
             digest(app) == seen,
             "{full} changed since this page showed it: look at it again"
         );
         let app = app.clone();
         self.fetch_files(full)?;
-        self.installed.insert(
+        self.allowed.insert(
             full.to_owned(),
-            Installed {
+            Allowed {
                 app: app.clone(),
-                installed_ms: now_ms(),
+                allowed_ms: now_ms(),
             },
         );
-        self.save_installed()?;
+        self.save_allowed()?;
         Ok(app)
     }
 }
 
 impl Store {
     /// An added source's app's files as listed now, fetched into the blob store by hash
-    /// (each checked; within the fetch limits and deadline), without installing it.
+    /// (each checked; within the fetch limits and deadline), allowing nothing.
     pub fn fetch_files(&self, full: &str) -> Result<()> {
-        let (catalog, app) = self.listed(full)?;
+        let (_, app) = self.listed(full)?;
+        self.fetch_app(full, &app.clone())
+    }
+
+    /// The files of the version that runs, fetched when missing: what `use`
+    /// reads. Nothing to fetch for an official or local app.
+    pub fn fetch_runnable(&self, full: &str) -> Result<()> {
+        let (source, _) = split(full)?;
+        if self.catalogs.get(source).map(|c| c.trust) != Some(Trust::Added) {
+            return Ok(());
+        }
+        self.fetch_app(full, &self.runnable(full)?)
+    }
+
+    /// Whether every file of the version that runs is in the blob store.
+    pub fn fetched(&self, full: &str) -> bool {
+        self.runnable(full)
+            .is_ok_and(|app| app.files.iter().all(|f| self.blob(&f.sha256).is_file()))
+    }
+
+    fn fetch_app(&self, full: &str, app: &App) -> Result<()> {
+        let (source, _) = split(full)?;
+        let catalog = self
+            .catalogs
+            .get(source)
+            .with_context(|| format!("No source {source}"))?;
         ensure!(catalog.trust == Trust::Added, "{full} needs no fetching");
         let url = catalog.url.clone().context("No URL")?;
         let deadline = Instant::now() + fetch::DEADLINE;
@@ -671,8 +771,8 @@ impl Store {
         Ok(())
     }
 
-    /// The listed version's files of an app that does not run yet (an added source's,
-    /// not installed), from the blob store, each checked: what its preview draws.
+    /// The listed version's files of an app that does not run yet (a reviewed source's,
+    /// waiting for the owner), from the blob store, each checked: what its preview draws.
     pub fn listed_files(&self, full: &str) -> Result<Files> {
         let (_, app) = self.listed(full)?;
         let mut bytes = HashMap::new();
@@ -930,46 +1030,102 @@ pub mod tests {
         assert!(store.remove_local("mine").is_err());
     }
 
-    #[test]
-    fn an_added_source_s_app_runs_once_installed_at_the_hashes_seen() {
-        let root = tempfile::tempdir().unwrap();
-        let fake = Fake::default();
-        let mut store = sources(root.path(), &fake);
-        assert!(
-            store
-                .add_source("vendetta", "https://x.example/i.json")
-                .is_err()
-        );
-        assert!(
-            store
-                .add_source("ana", "http://ana.example/apps/index.json")
-                .is_err()
-        );
-        store
-            .add_source("ana", "https://ana.example/apps/index.json")
-            .unwrap();
-        assert!(store.catalogs["ana"].fetched_ms.is_some());
-        let refused = store.runnable("ana/timer").unwrap_err();
-        assert!(format!("{refused:#}").contains("Install"), "{refused:#}");
-        let seen = digest(store.listed("ana/timer").unwrap().1);
-        assert!(store.install("ana/timer", "stale").is_err());
-        store.install("ana/timer", &seen).unwrap();
-        assert!(store.files("ana/timer").is_ok());
-        assert!(!store.update_waits("ana/timer"));
-
-        // The source changes a file: the installed version still runs, and
-        // an update waits for the owner.
-        let changed = root.path().join("remote/timer/app.js");
-        std::fs::write(&changed, "window.x = 2;").unwrap();
-        let index = manifest::index_of(&root.path().join("remote"), Some("Ana")).unwrap();
+    /// The publisher changes the timer's script.
+    fn republish(root: &Path, fake: &Fake, script: &str) {
+        std::fs::write(root.join("remote/timer/app.js"), script).unwrap();
+        let index = manifest::index_of(&root.join("remote"), Some("Ana")).unwrap();
         fake.0.borrow_mut().insert(
             "https://ana.example/apps/index.json".into(),
             manifest::to_text(&index).unwrap().into_bytes(),
         );
         fake.0.borrow_mut().insert(
             "https://ana.example/apps/timer/app.js".into(),
-            b"window.x = 2;".to_vec(),
+            script.as_bytes().to_vec(),
         );
+    }
+
+    #[test]
+    fn an_added_source_s_apps_run_at_once_at_its_current_version() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        assert!(
+            store
+                .add_source("vendetta", "https://x.example/i.json", false)
+                .is_err()
+        );
+        assert!(
+            store
+                .add_source("ana", "http://ana.example/apps/index.json", false)
+                .is_err()
+        );
+        store
+            .add_source("ana", "https://ana.example/apps/index.json", false)
+            .unwrap();
+        assert!(store.catalogs["ana"].fetched_ms.is_some() && !store.catalogs["ana"].review);
+        assert!(store.runnable("ana/timer").is_ok() && !store.waits("ana/timer"));
+        assert!(!store.fetched("ana/timer"), "nothing fetched before use");
+        assert!(allow_refused(&mut store));
+        store.fetch_runnable("ana/timer").unwrap();
+        assert!(store.fetched("ana/timer"));
+        let asked = fake.1.borrow().len();
+        store.fetch_runnable("ana/timer").unwrap();
+        assert_eq!(fake.1.borrow().len(), asked, "cached by hash");
+        assert!(store.files("ana/timer").is_ok());
+
+        // A change runs at once: nothing waits.
+        republish(root.path(), &fake, "window.x = 2;");
+        store.refresh("ana").unwrap();
+        assert!(!store.update_waits("ana/timer"));
+        store.fetch_runnable("ana/timer").unwrap();
+        assert_eq!(
+            store.files("ana/timer").unwrap().get("app.js"),
+            Some(&b"window.x = 2;"[..])
+        );
+        // A file served unlike its hash is refused.
+        republish(root.path(), &fake, "window.x = 3;");
+        store.refresh("ana").unwrap();
+        fake.0.borrow_mut().insert(
+            "https://ana.example/apps/timer/app.js".into(),
+            b"window.x = 4;".to_vec(),
+        );
+        let refused = store.fetch_runnable("ana/timer").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("hash differs"),
+            "{refused:#}"
+        );
+        assert!(store.files("ana/timer").is_err());
+    }
+
+    fn allow_refused(store: &mut Store) -> bool {
+        let seen = digest(store.listed("ana/timer").unwrap().1);
+        store.allow("ana/timer", &seen).is_err()
+    }
+
+    #[test]
+    fn a_reviewed_source_s_app_runs_once_allowed_at_the_hashes_seen() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json", true)
+            .unwrap();
+        assert!(store.catalogs["ana"].review && store.waits("ana/timer"));
+        let refused = store.runnable("ana/timer").unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("press Allow"),
+            "{refused:#}"
+        );
+        assert!(store.fetch_runnable("ana/timer").is_err());
+        let seen = digest(store.listed("ana/timer").unwrap().1);
+        assert!(store.allow("ana/timer", "stale").is_err());
+        store.allow("ana/timer", &seen).unwrap();
+        assert!(store.files("ana/timer").is_ok() && !store.waits("ana/timer"));
+        assert!(!store.update_waits("ana/timer"));
+
+        // The source changes a file: the allowed version still runs, and the
+        // update waits for the owner.
+        republish(root.path(), &fake, "window.x = 2;");
         store.refresh("ana").unwrap();
         assert!(store.update_waits("ana/timer"));
         assert_eq!(
@@ -977,21 +1133,68 @@ pub mod tests {
             Some(&b"window.x = 1;"[..])
         );
 
-        // A file served unlike its hash fails the install.
+        // A file served unlike its hash fails the Allow.
         fake.0.borrow_mut().insert(
             "https://ana.example/apps/timer/app.js".into(),
             b"window.x = 3;".to_vec(),
         );
         let seen = digest(store.listed("ana/timer").unwrap().1);
-        assert!(store.install("ana/timer", &seen).is_err());
+        assert!(store.allow("ana/timer", &seen).is_err());
 
-        // A reopened store keeps sources and installs.
+        // A reopened store keeps sources, their review, and what was allowed.
         let paths = store.paths.clone();
         let again = Store::open(paths, Vec::new(), Box::new(fake.clone())).unwrap();
-        assert!(again.installed.contains_key("ana/timer"));
+        assert!(again.allowed.contains_key("ana/timer") && again.catalogs["ana"].review);
         assert!(again.catalogs["ana"].index.is_some());
         let mut again = again;
         again.remove_source("ana").unwrap();
-        assert!(again.runnable("ana/timer").is_err() && again.installed.is_empty());
+        assert!(again.runnable("ana/timer").is_err() && again.allowed.is_empty());
+    }
+
+    #[test]
+    fn review_off_runs_everything_current_and_on_keeps_what_is_in_use() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        let remote = root.path().join("remote");
+        with_assets(&remote, "clock");
+        let index = manifest::index_of(&remote, Some("Ana")).unwrap();
+        for file in &index.apps.iter().find(|a| a.id == "clock").unwrap().files {
+            fake.0.borrow_mut().insert(
+                format!("https://ana.example/apps/clock/{}", file.path),
+                std::fs::read(remote.join("clock").join(&file.path)).unwrap(),
+            );
+        }
+        republish(root.path(), &fake, "window.x = 1;");
+        store
+            .add_source("ana", "https://ana.example/apps/index.json", true)
+            .unwrap();
+        assert!(store.waits("ana/timer") && store.waits("ana/clock"));
+
+        store.set_review("ana", false, &[]).unwrap();
+        assert!(store.runnable("ana/timer").is_ok() && store.runnable("ana/clock").is_ok());
+        assert!(!store.waits("ana/timer"));
+
+        // On again: the app in use stays allowed at the version listed now; the other waits.
+        store
+            .set_review("ana", true, &["ana/timer".into(), "vendetta/gym".into()])
+            .unwrap();
+        assert!(store.runnable("ana/timer").is_ok() && !store.update_waits("ana/timer"));
+        assert!(store.waits("ana/clock") && store.runnable("ana/clock").is_err());
+        assert!(store.fetched("ana/timer"));
+        republish(root.path(), &fake, "window.x = 2;");
+        store.refresh("ana").unwrap();
+        assert!(store.update_waits("ana/timer"));
+
+        // Off: everything current runs, and nothing waits.
+        store.set_review("ana", false, &[]).unwrap();
+        assert!(!store.update_waits("ana/timer") && store.allowed.is_empty());
+        store.fetch_runnable("ana/timer").unwrap();
+        assert_eq!(
+            store.files("ana/timer").unwrap().get("app.js"),
+            Some(&b"window.x = 2;"[..])
+        );
+        assert!(store.set_review("vendetta", true, &[]).is_err());
+        assert!(store.set_review("none", true, &[]).is_err());
     }
 }
