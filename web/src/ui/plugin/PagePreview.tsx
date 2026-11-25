@@ -15,8 +15,8 @@ import { usePage, useMode } from "../Pages";
 const WIDTH = 390;
 const HEIGHT = 844;
 /** How near the screen a preview opens, and how far it may go before it is let go. */
-const NEAR = "600px 0px";
-const FAR = "2400px 0px";
+const NEAR = "300px 0px";
+const FAR = "1000px 0px";
 
 /** Near the screen: true once within `NEAR`, false again once past `FAR`. */
 function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
@@ -27,8 +27,10 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
       setNear(true);
       return;
     }
-    const comes = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { rootMargin: NEAR });
-    const goes = new IntersectionObserver((entries) => entries.every((e) => !e.isIntersecting) && setNear(false), { rootMargin: FAR });
+    // Margins count against the box that scrolls the preview, not the window it sits in.
+    const root = scroller(element);
+    const comes = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setNear(true), { root, rootMargin: NEAR });
+    const goes = new IntersectionObserver((entries) => entries.every((e) => !e.isIntersecting) && setNear(false), { root, rootMargin: FAR });
     comes.observe(element);
     goes.observe(element);
     return () => {
@@ -37,6 +39,52 @@ function useNear(ref: React.RefObject<HTMLElement | null>): boolean {
     };
   }, [ref]);
   return near;
+}
+
+/** Frames waiting to be built: one at a time, when the page is idle, so a fast scroll never builds many at once. */
+const waiting: (() => void)[] = [];
+let building = false;
+function nextFrame() {
+  const run = waiting.shift();
+  if (!run) {
+    building = false;
+    return;
+  }
+  building = true;
+  run();
+  const idle = (globalThis as { requestIdleCallback?: (f: () => void, o: { timeout: number }) => number }).requestIdleCallback;
+  if (idle) idle(nextFrame, { timeout: 300 });
+  else setTimeout(nextFrame, 30);
+}
+function whenIdle(run: () => void): () => void {
+  waiting.push(run);
+  if (!building) nextFrame();
+  return () => {
+    const at = waiting.indexOf(run);
+    if (at >= 0) waiting.splice(at, 1);
+  };
+}
+
+/** True once its turn to be built came while it stayed wanted. */
+function useTurn(wanted: boolean): boolean {
+  const [turn, setTurn] = useState(false);
+  useEffect(() => {
+    if (!wanted) {
+      setTurn(false);
+      return;
+    }
+    return whenIdle(() => setTurn(true));
+  }, [wanted]);
+  return turn;
+}
+
+/** The nearest ancestor that scrolls, else the window (null). */
+function scroller(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const overflow = getComputedStyle(at).overflowY;
+    if (overflow === "auto" || overflow === "scroll") return at;
+  }
+  return null;
 }
 
 /** The box's width, for the scale. */
@@ -99,8 +147,9 @@ function Drawn({ blob, aspect, width, fallback }: { blob: string; aspect: number
   const { html, missing } = usePage(blob);
   const mode = useMode();
   const [shown, setShown] = useState(false);
+  const turn = useTurn(!!html && !!width);
   if (missing) return <div className="page-preview__fallback">{fallback}</div>;
-  if (!html || !width) return <div className="page-preview__skeleton" aria-hidden />;
+  if (!html || !width || !turn) return <div className="page-preview__skeleton" aria-hidden />;
   return (
     <>
       {!shown && <div className="page-preview__skeleton" aria-hidden />}
