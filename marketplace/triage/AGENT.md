@@ -36,6 +36,11 @@ without reopening.
   `notes` (notes being typed), `history` (decision order, for undo), `sent_at`. Start a
   pile with `"sorted": {}`.
 
+When the owner asks you to sort a pile for them ("sort these into do, later, skip"),
+still give it to them here: name the three buttons after their piles in `labels`, put
+your pick for each item first in its `meta` ("Do · due Monday"), and say the split and
+why in your reply. They confirm or change each one with a tap and send you the result.
+
 The buttons sit at the bottom for a thumb. On a keyboard: K or → keep, D or ← drop, L
 or ↓ later, U undo, N note.
 
