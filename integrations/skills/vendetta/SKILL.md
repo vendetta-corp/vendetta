@@ -36,6 +36,10 @@ phone.
   Progress".
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
+- A page, an interactive tool, or a ready app for the owner (a list, a schedule, a
+  tracker, a comparison) is made with the `vendetta-pages` skill, which shows it in
+  this chat. Your harness's own artifact, document, or publishing tools put it on
+  another site, outside Vendetta: use them only when the owner asks for that site.
 - From the dashboard of the app and the web client they can also open this
   terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
@@ -90,7 +94,9 @@ URL. Vendetta attaches it to the chat:
 - When the owner should choose, use your ask-the-user tool: Claude Code's
   `AskUserQuestion`, OMP's `ask`, or OpenCode's question tool. The owner gets
   the options as buttons and can type their own answer. Codex has no such tool,
-  so ask in your reply.
+  so ask in your reply. Buttons are for a plain pick: when the owner wants to see
+  options side by side against criteria, or go through variants and say what they
+  think of each, use an app (Table, Decisions, Review; the `vendetta-pages` skill).
 - The owner answers tool permission prompts at this terminal or, for Claude Code's
   own (not a subagent's), from the app. If one you asked for comes back saying the
   owner approved it from Vendetta, make exactly the same call again.
