@@ -1,7 +1,7 @@
 {
   "id": "sheet",
   "name": "Sheet",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "summary": "A small grid of text, numbers, and money with sums and a quantity × price column; edit, add rows, and send.",
   "icon": "grid",
   "tags": ["budget", "quote", "money"],

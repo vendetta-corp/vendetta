@@ -10,7 +10,8 @@ or lists and ask you a question about them. Refresh it by rewriting the state; k
 
 `vendetta apps use` prints the state file. You write every key but `ask`; the page
 writes only `ask`, onto the state it just loaded. Write a temporary file and rename it
-over the state file.
+over the state file. The open page follows the state file: what you write shows
+without reopening.
 
 ```json
 {

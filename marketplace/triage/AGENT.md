@@ -9,7 +9,8 @@ new state, never a new page.
 
 `vendetta apps use` prints the state file. You write every key but `sorted`; the page
 writes only `sorted`, onto the state it just loaded. Write a temporary file and rename
-it over the state file.
+it over the state file. The open page follows the state file: what you write shows
+without reopening.
 
 ```json
 {
