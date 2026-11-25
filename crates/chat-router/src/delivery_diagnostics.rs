@@ -207,7 +207,7 @@ pub(crate) fn cause_of(error: &anyhow::Error) -> String {
 // Keep the existing public error text, but retain a safe category and exact
 // source boundary. Never retain the control error's text or arguments.
 #[derive(Debug)]
-pub(super) struct ControlFailure {
+pub(crate) struct ControlFailure {
     cause: Cause,
     location: &'static Location<'static>,
 }
@@ -219,6 +219,18 @@ impl ControlFailure {
             cause: Cause::from_error(error),
             location: Location::caller(),
         }
+    }
+}
+
+impl ControlFailure {
+    /// Its safe category and the source line that called, for a log: never the error's text.
+    pub(crate) fn described(&self) -> String {
+        let cause = serde_json::to_value(self.cause)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "unclassified".into());
+        let file = self.location.file().rsplit('/').next().unwrap_or_default();
+        format!("{cause} at {file}:{}", self.location.line())
     }
 }
 

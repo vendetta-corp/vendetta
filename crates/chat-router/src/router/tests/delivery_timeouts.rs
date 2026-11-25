@@ -187,7 +187,14 @@ fn transcript_reset_still_preserves_incomplete_delivery_checkpoint() {
         .insert(Some("baseline".into()), reset);
     drop(router);
     let mut resumed = reopen(&directory, &harness);
-    assert!(resumed.tick().is_err());
+    // That conversation keeps its checkpoint and is troubled; messaging stays available.
+    resumed.tick().unwrap();
+    let key = resumed.state.topics[0].conversation_key.clone();
+    assert!(
+        resumed.troubled.contains_key(&key),
+        "{:?}",
+        resumed.troubled
+    );
     assert_eq!(replies(&harness), ["first"]);
     assert_eq!(resumed.state.topics[0].cursor.as_deref(), Some("baseline"));
     assert_eq!(resumed.state.topics[0].progress[0].chunks, 1);

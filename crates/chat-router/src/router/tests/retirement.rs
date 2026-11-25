@@ -290,7 +290,7 @@ fn retired_create_is_quarantined_across_restart_and_rediscovery() {
         let candidate: State = serde_json::from_value(invalid.clone()).unwrap();
         assert!(
             candidate
-                .validate_scope("telegram", "account", "owner", false, None)
+                .validate_scope("telegram", "account", "owner", false, false, None)
                 .is_err()
         );
         invalid["topics"][0][field] = old;

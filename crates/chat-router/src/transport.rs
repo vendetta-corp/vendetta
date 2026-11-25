@@ -591,7 +591,11 @@ impl std::error::Error for MessageGone {}
 
 /// A bounded single-line journal form of an internal error chain.
 pub(crate) fn diagnostic(error: &anyhow::Error) -> String {
-    format!("{error:#}")
+    // A control failure's text is withheld; its category and caller are not.
+    let control = crate::router::control_described(error)
+        .map(|described| format!(" [{described}]"))
+        .unwrap_or_default();
+    format!("{error:#}{control}")
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(300)
@@ -837,6 +841,12 @@ pub trait Transport: Send {
         false
     }
     fn create_group(&mut self, project: &str) -> Result<String>;
+    /// Whether the platform opens chats itself (`opened_for`), in groups of its own: a
+    /// chat bound there keeps its group though the router's project list lacks it.
+    fn opens_chats(&self) -> bool {
+        false
+    }
+
     /// A chat the platform opened for this agent before it started, as the
     /// app opens a new agent's chat on Create: matched exactly by the
     /// launch (its server, pane, provider, and process or conversation key),
