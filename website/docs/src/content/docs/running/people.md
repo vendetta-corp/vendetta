@@ -2,7 +2,7 @@
 title: "People"
 description: "A person is a Vendetta of their own on this computer: their own worker, Master, schedules, address, and paired devices, running under your account."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/people.md"
-lastUpdated: 2026-11-25
+lastUpdated: 2026-11-26
 lead: false
 ---
 
@@ -70,8 +70,9 @@ command that failed finishes it; `list` shows an unfinished one as setting up, w
   `[plugins.ntfy]`, say) stays.
 - Their own [apps](/using/marketplace/): the official apps you installed, their own sources
   and installs, and apps their agents add, kept in their state, apart from yours.
-- Their Master: an agent in a container of its own. Their apps show it as the Master's
-  row only, never as a project, and it is never shared.
+- Their Chats: a container project, `chats`, that holds their Master and every agent they
+  start without a project, each in a folder of its own. Their apps show it as Chats, with
+  the Master as its own row. It is never shared and does not count against their projects.
 - Claude, Git, and Voice on their Sharing list. Skills, MCP servers, and passwords are off
   until you turn them on.
 
@@ -153,10 +154,9 @@ you change them: from the apps or your own terminal.
 On unless you turn it off (`people update ana --master off`, or "Their own Master" in the
 person's settings). Without it, they have no Master row, no To Master, and their Telegram
 or Discord General chat and Master schedules say there is none; they still start agents in
-their projects. An existing Master's container is stopped and kept (`[master] kept` in
-their config): it is yours to manage, it does not count against their projects, nothing
-starts in it, and the old Master's chat shows only in their history. `--master on` starts
-a new Master there, as `add` does. `[people] master = false` gives no one a Master,
+their projects. Their Chats container stops; their other chats there can be resumed, and
+the old Master's chat shows only in their history. `--master on` starts a new Master in
+their Chats, as `add` does. `[people] master = false` gives no one a Master, or a Chats,
 whatever each person's setting says.
 
 ## Their address
