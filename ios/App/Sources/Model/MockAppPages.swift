@@ -1609,7 +1609,7 @@ Page.start({
 """#),
         "flashcards": Page(
             name: "Flashcards", icon: "cards",
-            summary: "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.", version: "1.1.1",
+            summary: "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.", version: "1.1.2",
             html: #"""
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -3462,7 +3462,7 @@ Page.start({
 """#),
         "review": Page(
             name: "Review", icon: "image",
-            summary: "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.", version: "1.1.1",
+            summary: "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.", version: "1.1.2",
             html: #"""
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4252,7 +4252,7 @@ Page.start({
 """#),
         "table": Page(
             name: "Table", icon: "table",
-            summary: "Rows to sort, filter, and search; tick the ones you want and send the picks.", version: "1.1.1",
+            summary: "Rows to sort, filter, and search; tick the ones you want and send the picks.", version: "1.1.2",
             html: #"""
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -4890,7 +4890,7 @@ Page.start({
 """#),
         "timeline": Page(
             name: "Timeline", icon: "calendar",
-            summary: "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.", version: "1.1.0",
+            summary: "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.", version: "1.1.1",
             html: #"""
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -5977,7 +5977,7 @@ Page.start({
 """#),
         "triage": Page(
             name: "Triage", icon: "box",
-            summary: "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.", version: "1.1.1",
+            summary: "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.", version: "1.1.2",
             html: #"""
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
