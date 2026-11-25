@@ -1073,3 +1073,162 @@ fn a_managers_tree_opens_beneath_its_card_and_arrows_reach_its_cards() {
     step(&mut view, Direction::Down);
     assert_ne!(view.focus.as_deref(), Some("team:lead:sub"));
 }
+
+/// The Apps page as the apps plugin publishes it: an app in use whose chat is a
+/// conversation, the marketplace's tiles with their previews, a folded section,
+/// and a button asking for fields.
+pub(crate) fn apps_page() -> Page {
+    let nodes = json!({
+        "top": {"kind": "stack", "axis": "column", "children": ["head", "filters", "body"]},
+        "head": {"kind": "header", "title": "Apps", "subtitle": "1 in use · 2 in the marketplace", "search": true},
+        "filters": {"kind": "filter_bar", "facets": [{"id": "source", "label": "Source", "style": "chips",
+            "options": [{"value": "vendetta", "label": "Vendetta"}]}]},
+        "body": {"kind": "sections", "children": ["in-use", "market", "notes", "sources"]},
+        "in-use": {"kind": "section", "title": "In use", "children": ["used"]},
+        "used": {"kind": "list", "children": ["u:gym-log-3f9a1c"]},
+        "u:gym-log-3f9a1c": {"kind": "row", "title": "Gym log", "icon": {"symbol": "list"},
+            "text": "Push day · Coach · gym", "chat_key": "c:coach",
+            "on": {"navigate": {"page_view": {"page": "gym-log-3f9a1c"}}},
+            "actions": [{"label": "Open chat", "on": {"navigate": {"chat": {}}}},
+                {"label": "Close", "on": {"action": "close"}}]},
+        "market": {"kind": "section", "title": "Marketplace", "children": ["grid"]},
+        "grid": {"kind": "grid", "min_width": 36, "children": ["a:vendetta/gym-log", "a:vendetta/table"]},
+        "a:vendetta/gym-log": {"kind": "row", "title": "Gym log", "icon": {"symbol": "list"},
+            "spans": [{"text": "1.1.0", "faint": true}], "media": "p:gym",
+            "text": "Log a session set by set.", "on": {"page": "app-vendetta_gym-log"},
+            "facets": {"source": ["vendetta"]}, "search": ["Gym log"]},
+        "p:gym": {"kind": "page_preview", "page": "preview-vendetta-gym-log", "aspect": 1.33},
+        "a:vendetta/table": {"kind": "row", "title": "Table", "icon": {"symbol": "table"},
+            "spans": [{"text": "1.1.1", "faint": true}], "text": "Rows to sort and tick.",
+            "on": {"page": "app-vendetta_table"}, "facets": {"source": ["vendetta"]}, "search": ["Table"]},
+        "notes": {"kind": "section", "title": "Notes for the agent", "collapsed": true, "children": ["n:0"]},
+        "n:0": {"kind": "text", "text": "Folded words"},
+        "sources": {"kind": "section", "title": "Sources", "children": ["overview", "add"]},
+        "overview": {"kind": "stack", "axis": "row", "style": "media", "children": ["shot", "about"]},
+        "shot": {"kind": "page_preview", "page": "preview-vendetta-gym-log"},
+        "about": {"kind": "text", "text": "What the app does", "style": "body"},
+        "add": {"kind": "button", "label": "Add source", "on": {"action": "source_add"},
+            "ask": {"title": "Add a source", "text": "A public index of apps.",
+                "fields": [{"id": "name", "label": "Name", "placeholder": "ana"},
+                    {"id": "url", "label": "Index URL"}],
+                "choices": [{"label": "Add", "on": {"action": "source_add"}}]}},
+    });
+    Page {
+        rev: 1,
+        title: "Apps".into(),
+        root: "top".into(),
+        nodes: serde_json::from_value(nodes).unwrap(),
+    }
+}
+
+#[test]
+fn the_apps_page_reads_as_a_list_its_rows_text_beneath_and_its_previews_left_out() {
+    let mut view = View::new(apps_page(), Filter::default());
+    let shown = screen(&view, 100, 40);
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = |text: &str| {
+        lines
+            .iter()
+            .position(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("{text}\n{shown}"))
+    };
+    // A row with an icon leads with its name; its text is the line beneath.
+    assert!(
+        lines[at("Gym log 1.1.0")].contains("Gym log 1.1.0"),
+        "{shown}"
+    );
+    assert_eq!(
+        at("Log a session set by set."),
+        at("Gym log 1.1.0") + 1,
+        "{shown}"
+    );
+    assert_eq!(
+        at("Table 1.1.1"),
+        at("Log a session set by set.") + 1,
+        "tiles are a list\n{shown}"
+    );
+    assert_eq!(at("Push day · Coach · gym"), at("Gym log  ") + 1, "{shown}");
+    // Previews draw nothing, and leave no gap: the text beside one stands alone.
+    assert_eq!(at("What the app does"), at("Sources") + 1, "{shown}");
+    assert!(!shown.contains("preview-vendetta"), "{shown}");
+    // A folded section shows only its title until opened.
+    assert!(
+        shown.contains("▸ Notes for the agent") && !shown.contains("Folded words"),
+        "{shown}"
+    );
+    view.focus = Some("notes".into());
+    assert_eq!(view.activate(), None);
+    assert!(screen(&view, 100, 40).contains("▾ Notes for the agent"));
+    assert!(screen(&view, 100, 40).contains("Folded words"));
+    assert!(view.toggle_section(), "Space closes it again");
+    assert!(!screen(&view, 100, 40).contains("Folded words"));
+    // The focus walks every tile, the app in use first.
+    view.focus = None;
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("u:gym-log-3f9a1c"), None));
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("a:vendetta/gym-log"), None));
+    step(&mut view, Direction::Down);
+    assert_eq!(spot(&view), (Some("a:vendetta/table"), None));
+}
+
+#[test]
+fn a_page_view_and_a_chat_named_by_the_node_read_as_routes() {
+    assert_eq!(
+        on(&json!({"navigate": {"page_view": {"page": "gym-log-3f9a1c", "topic": "t"}}})),
+        Some(On::Navigate(Route::PageView {
+            page: "gym-log-3f9a1c".into(),
+            preview: false
+        }))
+    );
+    assert_eq!(
+        on(
+            &json!({"navigate": {"page_view": {"page": "preview-vendetta-gym-log", "preview": true}}})
+        ),
+        Some(On::Navigate(Route::PageView {
+            page: "preview-vendetta-gym-log".into(),
+            preview: true
+        }))
+    );
+    assert_eq!(
+        on(&json!({"navigate": {"page_view": {"page": "../x"}}})),
+        None
+    );
+    assert_eq!(
+        on(&json!({"navigate": {"chat": {}}})),
+        Some(On::Navigate(Route::NodeChat))
+    );
+    let mut view = View::new(apps_page(), Filter::default());
+    screen(&view, 100, 40);
+    view.focus = Some("u:gym-log-3f9a1c".into());
+    assert!(matches!(
+        view.activate(),
+        Some(Act::Follow(On::Navigate(Route::PageView { .. }), key, None)) if key == "u:gym-log-3f9a1c"
+    ));
+}
+
+#[test]
+fn an_ask_s_fields_go_with_the_call_as_typed() {
+    let ask = Ask::of(&apps_page().nodes["add"]["ask"], "Add source").unwrap();
+    assert_eq!(
+        ask.fields
+            .iter()
+            .map(|f| f.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Name", "Index URL"]
+    );
+    let mut typed = ask.clone();
+    typed.fields[0].value = "lee".into();
+    typed.fields[1].value = "https://lee.example/apps/index.json".into();
+    assert_eq!(
+        call_params("apps", Some("apps"), "add", None, Some(0), typed.context()),
+        json!({"plugin": "apps", "page": "apps", "node": "add", "choice": 0,
+            "context": {"fields": {"name": "lee", "url": "https://lee.example/apps/index.json"}}})
+    );
+    let plain = Ask::of(
+        &json!({"text": "Sure?", "choices": [{"label": "Yes"}]}),
+        "x",
+    )
+    .unwrap();
+    assert_eq!(plain.context(), None);
+}

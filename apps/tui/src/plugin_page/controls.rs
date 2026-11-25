@@ -14,6 +14,17 @@ pub(crate) struct Ask {
     pub note: String,
     pub cancel: String,
     pub choices: Vec<Choice>,
+    /// Its text fields, typed into before a choice; sent as `context.fields`.
+    pub fields: Vec<Field>,
+}
+
+/// One of an ask's text fields, and what was typed into it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Field {
+    pub id: String,
+    pub label: String,
+    pub placeholder: String,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +62,30 @@ impl Ask {
                         .map(|_| Some(index)),
                 })
                 .collect(),
+            fields: value["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|field| !text(&field["id"]).is_empty())
+                .take(8)
+                .map(|field| Field {
+                    id: text(&field["id"]).to_owned(),
+                    label: text(&field["label"]).to_owned(),
+                    placeholder: text(&field["placeholder"]).to_owned(),
+                    value: text(&field["value"]).to_owned(),
+                })
+                .collect(),
+        })
+    }
+
+    /// `context` for the call: the fields as typed, by id; none without fields.
+    pub(crate) fn context(&self) -> Option<Value> {
+        (!self.fields.is_empty()).then(|| {
+            json!({"fields": self
+                .fields
+                .iter()
+                .map(|field| (field.id.clone(), Value::String(field.value.clone())))
+                .collect::<serde_json::Map<_, _>>()})
         })
     }
 
@@ -66,6 +101,7 @@ impl Ask {
                 destructive: true,
                 call: Some(None),
             }],
+            fields: Vec::new(),
         }
     }
 }
@@ -273,14 +309,19 @@ impl View {
 }
 
 /// The `ui_call` a choice makes on `node` of `page`, with its action item.
+/// A `ui_call`'s params, with the `context` an ask's fields give.
 pub(crate) fn call_params(
     plugin: &str,
     page: Option<&str>,
     node: &str,
     item: Option<usize>,
     choice: Option<usize>,
+    context: Option<Value>,
 ) -> Value {
     let mut params = json!({"plugin": plugin, "node": node});
+    if let Some(context) = context {
+        params["context"] = context;
+    }
     if let Some(page) = page {
         params["page"] = json!(page);
     }
@@ -299,6 +340,7 @@ pub(crate) fn draw_ask(
     keys: &crate::keys::Keys,
     ask: &Ask,
     selected: Option<usize>,
+    typing: Option<usize>,
 ) {
     use crate::keys::Action;
     let screen = frame.area();
@@ -319,8 +361,36 @@ pub(crate) fn draw_ask(
     if !lines.is_empty() {
         lines.push(Line::default());
     }
+    // Each field: its label, then its box with what was typed, the cursor in
+    // the one being typed into.
+    for (index, field) in ask.fields.iter().enumerate() {
+        let active = typing == Some(index);
+        lines.push(Line::styled(
+            field.label.clone(),
+            Style::default().fg(if active { FG } else { MUTED }).bold(),
+        ));
+        let shown = if field.value.is_empty() && !active {
+            Span::styled(field.placeholder.clone(), Style::default().fg(MUTED))
+        } else {
+            Span::styled(field.value.clone(), Style::default().fg(FG))
+        };
+        let mut spans = vec![
+            Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
+            shown,
+        ];
+        if active {
+            spans.push(Span::styled("█", Style::default().fg(BLUE)));
+        }
+        let line = Line::from(spans);
+        lines.push(if active {
+            line.style(Style::default().bg(dialog::SURFACE))
+        } else {
+            line
+        });
+        lines.push(Line::default());
+    }
     for (index, choice) in ask.choices.iter().enumerate() {
-        let active = selected == Some(index);
+        let active = typing.is_none() && selected == Some(index);
         let line = Line::from(vec![
             Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
             Span::styled(format!("{} ", index + 1), Style::default().fg(BLUE).bold()),
@@ -344,7 +414,10 @@ pub(crate) fn draw_ask(
         Paragraph::new(dialog::action_hints(
             keys,
             &[
-                (Action::Confirm, "choose"),
+                (
+                    Action::Confirm,
+                    if typing.is_some() { "next" } else { "choose" },
+                ),
                 (Action::Cancel, cancel.as_str()),
             ],
         )),
