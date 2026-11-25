@@ -92,11 +92,20 @@ pub struct Installed {
     pub installed_ms: i64,
 }
 
-/// An app in the owner's own: which chat added it, and when.
+/// Who added one of the owner's own apps.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Adder {
+    /// The owner, from their own shell or the apps.
+    Owner,
+    /// An agent, by its chat's conversation key.
+    Chat(String),
+}
+
+/// An app in the owner's own: who added it, and when.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Local {
-    #[serde(default)]
-    pub chat: Option<String>,
+    pub by: Adder,
     pub added_ms: i64,
 }
 
@@ -151,9 +160,20 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         path.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id()
     ));
-    std::fs::write(&temporary, bytes)?;
-    std::fs::rename(&temporary, path)?;
-    Ok(())
+    let written = (|| -> Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        // On disk before it replaces the old: a crash leaves one or the other whole.
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        std::fs::File::open(dir)?.sync_all()?;
+        Ok(())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }
 
 pub fn save_json(path: &Path, value: &impl Serialize) -> Result<()> {
@@ -164,13 +184,35 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
     write_atomic(path, bytes)
 }
 
-fn load_json<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T> {
-    match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} is not valid", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
-        Err(error) => Err(error).with_context(|| format!("Cannot read {}", path.display())),
-    }
+/// The plugin's own state file; one that does not read (cut short, or of
+/// another shape) is kept aside as `NAME.broken-MS` and the plugin starts
+/// without it, saying so, rather than failing at every start.
+pub fn load_json<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T> {
+    let failed = match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(value) => return Ok(value),
+            Err(error) => anyhow::Error::from(error),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(error) => anyhow::Error::from(error),
+    };
+    let aside = path.with_file_name(format!(
+        "{}.broken-{}",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        now_ms()
+    ));
+    std::fs::rename(path, &aside).with_context(|| {
+        format!(
+            "{} does not read ({failed:#}), nor moves aside",
+            path.display()
+        )
+    })?;
+    eprintln!(
+        "vendetta-apps: {} did not read ({failed:#}); kept as {} and started without it",
+        path.display(),
+        aside.display()
+    );
+    Ok(T::default())
 }
 
 pub fn now_ms() -> i64 {
@@ -231,10 +273,10 @@ impl Store {
         list
     }
 
-    /// Puts a checked app into the owner's own, recording `chat` as who
-    /// added it; one there already is replaced only by a higher version.
-    /// Whether it replaced one.
-    pub fn add_local(&mut self, folder: &Folder, chat: Option<&str>) -> Result<bool> {
+    /// Puts a checked app into the owner's own, recording `by` as who added
+    /// it; one there already is replaced only by a higher version. Whether
+    /// it replaced one.
+    pub fn add_local(&mut self, folder: &Folder, by: Adder) -> Result<bool> {
         let id = folder.app.id.clone();
         let target = self.paths.market.join(LOCAL).join(&id);
         let old = Folder::read(&target).ok();
@@ -249,7 +291,7 @@ impl Store {
         self.locals.insert(
             id,
             Local {
-                chat: chat.map(str::to_owned),
+                by,
                 added_ms: now_ms(),
             },
         );
@@ -711,6 +753,38 @@ pub mod tests {
     }
 
     #[test]
+    fn a_state_file_cut_short_is_kept_aside_and_the_store_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        std::fs::create_dir_all(state.join("installed")).unwrap();
+        std::fs::write(state.join("sources.json"), "[{\"name\": \"an").unwrap();
+        std::fs::write(state.join("local.json"), "{\"x\": {\"chat\": null}}").unwrap();
+        let store = store(root.path(), Fake::default());
+        assert!(store.locals.is_empty());
+        let names: Vec<String> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            names.iter().any(|n| n.starts_with("sources.json.broken-")),
+            "{names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n.starts_with("local.json.broken-")),
+            "{names:?}"
+        );
+        let instances = crate::instances::Instances::load(&state.join("instances.json"));
+        assert!(instances.is_ok());
+        std::fs::write(state.join("instances.json"), "{\"list\": [").unwrap();
+        assert!(
+            crate::instances::Instances::load(&state.join("instances.json"))
+                .unwrap()
+                .list
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn a_local_folder_that_does_not_read_hides_no_other() {
         let root = tempfile::tempdir().unwrap();
         let mut store = sources(root.path(), &Fake::default());
@@ -731,10 +805,17 @@ pub mod tests {
         let made = root.path().join("made");
         with_assets(&made, "mine");
         let folder = Folder::read(&made.join("mine")).unwrap();
-        assert!(!store.add_local(&folder, Some("chat-a")).unwrap());
-        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-a"));
+        assert!(
+            !store
+                .add_local(&folder, Adder::Chat("chat-a".into()))
+                .unwrap()
+        );
+        assert_eq!(store.locals["mine"].by, Adder::Chat("chat-a".into()));
         assert!(store.listed("local/mine").is_ok());
-        let same = store.add_local(&folder, Some("chat-b")).err().unwrap();
+        let same = store
+            .add_local(&folder, Adder::Chat("chat-b".into()))
+            .err()
+            .unwrap();
         assert!(
             format!("{same:#}").contains("is version 1.0.0 already"),
             "{same:#}"
@@ -745,9 +826,13 @@ pub mod tests {
             .replace("1.0.0", "1.1.0");
         std::fs::write(&manifest, text).unwrap();
         let newer = Folder::read(&made.join("mine")).unwrap();
-        assert!(store.add_local(&newer, Some("chat-b")).unwrap());
+        assert!(
+            store
+                .add_local(&newer, Adder::Chat("chat-b".into()))
+                .unwrap()
+        );
         assert_eq!(store.listed("local/mine").unwrap().1.version, "1.1.0");
-        assert_eq!(store.locals["mine"].chat.as_deref(), Some("chat-b"));
+        assert_eq!(store.locals["mine"].by, Adder::Chat("chat-b".into()));
         store.remove_local("mine").unwrap();
         assert!(store.listed("local/mine").is_err() && store.locals.is_empty());
         assert!(store.remove_local("mine").is_err());

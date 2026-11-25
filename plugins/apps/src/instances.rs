@@ -117,12 +117,7 @@ pub struct Used {
 
 impl Instances {
     pub fn load(path: &Path) -> Result<Self> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("{} is not valid", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error.into()),
-        }
+        store::load_json(path)
     }
 
     pub fn find(&self, page: &str) -> Option<&Instance> {
