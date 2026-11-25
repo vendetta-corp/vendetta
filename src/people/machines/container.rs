@@ -236,8 +236,10 @@ pub fn resolve(
         "{became} is Vendetta's own Chats project, which cannot be a container project"
     );
     if let Some(most) = config_loaded.machines.max_projects {
+        // Their Chats is Vendetta's own, not a slot of theirs.
         let have = super::projects::read(&vendetta_protocol::state_directory())?
             .keys()
+            .filter(|project| !super::is_chats(project))
             .count();
         ensure!(
             have < most,
@@ -874,16 +876,13 @@ fn delete_folder_at(folder: &Path) -> Result<()> {
     std::fs::remove_dir_all(&real).with_context(|| format!("Deleting {}", folder.display()))
 }
 
-/// The container projects with what the apps show of each; the one kept for
-/// a Master that is off only `with_kept`, as the admin asks.
-pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
+/// The container projects with what the apps show of each.
+pub fn listing(machines: &Value) -> Result<Value> {
     let state = vendetta_protocol::state_directory();
     let shares = crate::people::peers::shares::current();
     let settings =
         super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
             .unwrap_or_default();
-    // The one kept for a Master that is off is the admin's, listed for them only.
-    let _ = with_kept;
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
         .map(|(name, entry)| {

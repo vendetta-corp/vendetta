@@ -184,6 +184,37 @@ pub(super) const RESERVED: [&str; 7] = [
     "projects.lock",
 ];
 
+/// A person's Chats: their container project of this name, which every
+/// listing shows as [`vendetta_protocol::CHATS`]. The admin's Chats is on the host.
+pub(crate) const CHATS_MACHINE: &str = "chats";
+
+/// Whether `name` is a person's Chats machine, on a person's worker.
+pub(crate) fn is_chats(name: &str) -> bool {
+    name == CHATS_MACHINE && crate::people::person::is_person()
+}
+
+/// The Master's folder in a Chats machine: `master` in its clone, as the
+/// host's is `master` in its data folder.
+pub(crate) fn master_folder(clone: &Path) -> PathBuf {
+    clone.join("master")
+}
+
+/// Where a Chats machine's chats are made: `chats/YYYY-MM-DD-ID` in its clone.
+pub(crate) fn chats_folder(clone: &Path) -> PathBuf {
+    clone.join("chats")
+}
+
+/// Whether `cwd` is one of a Chats machine's chat folders, or in one.
+pub(crate) fn in_chat_folder(clone: &Path, cwd: &Path) -> bool {
+    cwd.strip_prefix(chats_folder(clone))
+        .is_ok_and(|rest| rest.components().next().is_some())
+}
+
+/// A machine's clone: named after it, so the project inside is named as on the host.
+pub(crate) fn clone_of(state: &Path, name: &str) -> PathBuf {
+    state.join("machines").join(name).join(name)
+}
+
 pub(crate) fn validate(settings: &Settings) -> Result<()> {
     ensure!(
         valid_prefix(&settings.prefix),
@@ -284,8 +315,7 @@ impl Machine {
             tools_volume: format!("{container}-tools"),
             container,
             repo: repo.clone(),
-            // Named after the machine, so the project inside is named as on the host.
-            clone: directory.join(name),
+            clone: clone_of(state, name),
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
             git_dir: crate::git_proxy::machine_target_dir(&directory, name),
@@ -308,13 +338,15 @@ impl Machine {
 
     /// Writes `[machines] instructions` where the machine reads it, only when
     /// it changed; empty removes it. Claude reads it at each session's start.
-    /// A person's Master's machine gets none: they are for project work.
+    /// A person's Chats machine gets none: they are for project work.
     pub(super) fn write_instructions(&self, text: &str) -> Result<()> {
         let dir = self.instructions_dir();
         let file = dir.join("CLAUDE.md");
-        let master = crate::people::person::is_person()
-            && self.name == crate::people::members::setup::MASTER;
-        let text = if master { "" } else { text.trim() };
+        let text = if is_chats(&self.name) {
+            ""
+        } else {
+            text.trim()
+        };
         if text.is_empty() {
             if file.exists() {
                 std::fs::remove_file(&file)

@@ -61,12 +61,6 @@ pub(crate) fn on() -> bool {
         .is_some_and(|config| config.start.is_some())
 }
 
-/// The Master's project whatever the server, when there is a Master: Chats.
-/// A person's is their Chats container project.
-pub(crate) fn project_name() -> Option<String> {
-    on().then(|| vendetta_protocol::CHATS.to_owned())
-}
-
 /// The project that holds the Master on this tmux server: Chats, when there
 /// is a Master.
 pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
@@ -86,17 +80,23 @@ pub(crate) fn is_master(master: Option<&str>, project: &str, cwd: &str) -> bool 
 
 pub(super) use vendetta_protocol::MasterStart as Settings;
 
-/// What `start_master` launches: `[master.start]`, in the Master's folder,
-/// which is made when missing.
-pub(crate) fn settings() -> Result<(String, PathBuf, Settings)> {
-    let config = CONFIGURATION
+/// `[master.start]` as configured and valid, where the Master starts: a
+/// person's starts in their Chats machine.
+pub(crate) fn start() -> Result<Settings> {
+    let start = CONFIGURATION
         .get()
-        .context("Master configuration is not loaded")?;
-    let start = config
+        .context("Master configuration is not loaded")?
         .start
         .clone()
         .context("Configure master.start before starting the Master")?;
     start.validate()?;
+    Ok(start)
+}
+
+/// What `start_master` launches: `[master.start]`, in the Master's folder,
+/// which is made when missing.
+pub(crate) fn settings() -> Result<(String, PathBuf, Settings)> {
+    let start = start()?;
     let cwd = vendetta_protocol::master_directory();
     std::fs::DirBuilder::new()
         .recursive(true)
