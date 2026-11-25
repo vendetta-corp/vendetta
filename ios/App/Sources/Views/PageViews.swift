@@ -362,9 +362,9 @@ struct PageWebView: UIViewRepresentable {
     var preview = false
     /// A message the page sent, by client ID, as it shows in the chat.
     var onSent: ((String) -> Void)? = nil
-    /// A picture of the page once drawn, `width` points wide: the page then takes no
-    /// input and follows no state, a preview's thumbnail (`PagePreviewView`).
-    var snapshot: (width: CGFloat, taken: (UIImage) -> Void)? = nil
+    /// A picture of the page once drawn, its top cut to `box` and scaled to it: the page
+    /// then takes no input and follows no state, a preview's thumbnail (`PagePreviewView`).
+    var snapshot: (box: CGSize, taken: (UIImage) -> Void)? = nil
 
     static let world = WKContentWorld.world(name: "vendetta")
     static let gestureHandler = "vendettaGesture"
@@ -420,13 +420,21 @@ struct PageWebView: UIViewRepresentable {
         view.loadHTMLString(html, baseURL: nil)
     }
 
+    /// A preview's page keeps its phone's size, whatever its box: only its picture is seen.
+    var fixedSize: CGSize? = nil
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: WKWebView, context: Context) -> CGSize? {
+        fixedSize
+    }
+
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.bridge.stopWatching()
         view.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
-    /// Blocks every load that leaves the page.
-    static let offline = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
+    /// Blocks every load that leaves the page. WebKit's content-blocker expressions have no
+    /// alternation (`a|b` fails to compile, and the page would load unblocked): one rule a scheme.
+    static let offline = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#
 
     /// The page's `vendetta` API, in the page's own world. Each call waits
     /// for the answer that names its ID.
@@ -489,11 +497,23 @@ struct PageWebView: UIViewRepresentable {
     /// cannot reach; the page's handlers run after these capturing listeners.
     /// A touch that scrolls ends in `pointercancel`, so scrolling past a page
     /// in the chat never lets it send.
-    static let gestures = """
+    /// The owner's taps and keys, in a world of Vendetta's own the page cannot reach. Only
+    /// trusted events count; a DEBUG build's scenarios (`MUX_SYNTHETIC_TAPS`) also count the
+    /// synthetic ones isim's web engine delivers for its taps.
+    static var gestures: String {
+        #if DEBUG
+        let synthetic = ProcessInfo.processInfo.environment["MUX_SYNTHETIC_TAPS"] != nil
+        #else
+        let synthetic = false
+        #endif
+        return gestureScript.replacingOccurrences(of: "TRUSTED_ONLY", with: synthetic ? "false" : "true")
+    }
+
+    private static let gestureScript = """
         (() => {
           let last = 0;
           const report = (event) => {
-            if (!event.isTrusted) return;
+            if (TRUSTED_ONLY && !event.isTrusted) return;
             const now = Date.now();
             if (now - last < 200) return;
             last = now;
@@ -509,21 +529,45 @@ struct PageWebView: UIViewRepresentable {
         let bridge: PageBridge
         weak var webView: WKWebView?
         var loaded: String?
-        var snapshot: (width: CGFloat, taken: (UIImage) -> Void)?
-        /// How long a page has to read its state and draw before its picture is taken.
-        static let settle: Duration = .milliseconds(600)
+        var snapshot: (box: CGSize, taken: (UIImage) -> Void)?
+        /// When the page read its saved state, which it draws from.
+        private var stateRead: ContinuousClock.Instant?
+        /// After the page read its state, how long it has to draw it before its picture
+        /// is taken; a page that never asks is taken `longest` after loading.
+        static let settle: Duration = .milliseconds(300)
+        static let longest: Duration = .seconds(10)
 
         /// Loaded: its picture once it has drawn, for a preview's thumbnail.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             guard let snapshot else { return }
-            Task { @MainActor [weak webView] in
-                try? await Task.sleep(for: Self.settle)
-                guard let webView else { return }
-                let configuration = WKSnapshotConfiguration()
-                configuration.snapshotWidth = NSNumber(value: Double(snapshot.width))
-                webView.takeSnapshot(with: configuration) { image, _ in
-                    if let image { snapshot.taken(image) }
+            let page = bridge.page.page ?? ""
+            let loaded = ContinuousClock.now
+            Task { @MainActor [weak self, weak webView] in
+                while let self, self.stateRead == nil, ContinuousClock.now - loaded < Self.longest {
+                    try? await Task.sleep(for: .milliseconds(50))
                 }
+                try? await Task.sleep(for: Self.settle)
+                guard let self, let webView else { return }
+                // Taken at the page's own size, then scaled to the box here: the page keeps
+                // its phone layout whatever the box.
+                webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
+                    let picture = image.map { Self.cut($0, to: snapshot.box) }
+                    #if DEBUG
+                    NSLog(
+                        "preview picture %@ %@ after load %@, its state read %@", page, picture == nil ? "failed" : "taken",
+                        "\(ContinuousClock.now - loaded)", self.stateRead.map { "\($0 - loaded)" } ?? "never")
+                    #endif
+                    if let picture { snapshot.taken(picture) }
+                }
+            }
+        }
+
+        /// The picture's top, the box's shape, drawn at the box's size and the screen's scale.
+        static func cut(_ image: UIImage, to box: CGSize) -> UIImage {
+            guard box.width > 0, box.height > 0, image.size.width > 0 else { return image }
+            let scale = box.width / image.size.width
+            return UIGraphicsImageRenderer(size: box).image { _ in
+                image.draw(in: CGRect(x: 0, y: 0, width: box.width, height: image.size.height * scale))
             }
         }
 
@@ -539,8 +583,10 @@ struct PageWebView: UIViewRepresentable {
                 return
             }
             let body = message.body
+            let reads = (body as? [String: Any])?["vendetta"] as? String == "load"
             Task { @MainActor [weak self] in
                 guard let self, let answer = await self.bridge.receive(body) else { return }
+                if reads, self.stateRead == nil { self.stateRead = .now }
                 self.webView?.evaluateJavaScript(
                     "window.__vendettaSettle && window.__vendettaSettle(\(answer.json.serialized()))", completionHandler: nil)
             }

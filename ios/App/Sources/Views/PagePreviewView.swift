@@ -4,7 +4,7 @@ import VendettaKit
 
 /// A `page_preview` (docs/dev/plugin-ui.md): a pages-folder page as it looks, small and
 /// inert. Opened by name only once it shows, drawn by the page view in preview mode laid
-/// out on a phone (390 pt wide) and scaled to its box, then kept as a picture, so a grid
+/// out on a phone (390 × 844 pt) and photographed, the picture scaled to its box, so a grid
 /// of many holds no live web views. A skeleton while it loads, the icon if it cannot.
 /// The web's `PagePreview` is the same element.
 struct PagePreviewView: View {
@@ -30,11 +30,10 @@ struct PagePreviewView: View {
                 Quiet.paper2
                 switch phase {
                 case .drawn(let image):
+                    // Already the box's shape: drawn as it is.
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
-                        .frame(width: width, height: box.size.height, alignment: .top)
-                        .clipped()
+                        .frame(width: width, height: box.size.height)
                         .transition(.opacity)
                 case .opened(let page):
                     // Drawn beneath the skeleton, seen only through its picture.
@@ -93,19 +92,21 @@ struct PagePreviewView: View {
     /// The page drawn once, laid out on a phone and scaled to the box, until its picture
     /// is taken.
     private func drawing(_ page: PageRef, width: CGFloat) -> some View {
-        let scale = width / UiPagePreview.width
         let dark = scheme == .dark
         return BlobLoader(blob: page.loadable) { url, finished in
             if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
                 PageWebView(
                     html: html, topic: nil, page: page, preview: true,
-                    snapshot: (width: width, taken: { image in
+                    snapshot: (box: CGSize(width: width, height: width / preview.aspect), taken: { image in
                         PreviewPictures.shared.keep(image, page: preview.page, blob: page.blob, dark: dark)
                         withAnimation(.easeOut(duration: 0.2)) { phase = .drawn(image) }
-                    })
+                    }),
+                    fixedSize: CGSize(width: UiPagePreview.width, height: preview.layoutHeight)
                 )
-                .frame(width: UiPagePreview.width, height: preview.layoutHeight)
-                .scaleEffect(scale, anchor: .topLeading)
+                // At the phone's own size, unscaled and hidden: only its picture, scaled to
+                // the box, is seen.
+                .fixedSize()
+                .frame(width: UiPagePreview.width, height: preview.layoutHeight, alignment: .topLeading)
             } else if finished {
                 Color.clear.onAppear { phase = .failed }
             }
@@ -171,5 +172,52 @@ final class PreviewPictures {
     func keep(_ image: UIImage, page: String, blob: String, dark: Bool) {
         blobs[page] = blob
         pictures.setObject(image, forKey: key(blob, dark))
+    }
+}
+
+/// Every official app's preview in a grid, two across, with one large: the mock's
+/// `vendetta://mock-previews`, to see the previews before a page draws them.
+struct PreviewGallery: View {
+    @Environment(AppModel.self) private var model
+    #if DEBUG
+    private let ids = MockAppPages.ids
+    private func name(_ id: String) -> String { MockAppPages.apps[id]?.name ?? id }
+    private func icon(_ id: String) -> String { MockAppPages.apps[id]?.icon ?? "list" }
+    #else
+    private let ids: [String] = []
+    private func name(_ id: String) -> String { id }
+    private func icon(_ id: String) -> String { "list" }
+    #endif
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if let first = ids.first(where: { $0 == "meal-log" }) {
+                    PagePreviewView(
+                        preview: UiPagePreview(page: "preview-vendetta-\(first)", aspect: 390.0 / 844.0, label: "\(name(first)) preview"))
+                        .frame(width: 200)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Quiet.rule2, lineWidth: 1))
+                        .padding(.vertical, 12)
+                }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                    ForEach(ids, id: \.self) { id in
+                        VStack(alignment: .leading, spacing: 6) {
+                            PagePreviewView(
+                                preview: UiPagePreview(page: "preview-vendetta-\(id)", aspect: 4.0 / 3.0, label: "\(name(id)) preview"),
+                                icon: UiIcon(symbol: icon(id)))
+                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Quiet.rule2, lineWidth: 1))
+                            Text(name(id)).font(Quiet.Fonts.label.weight(.semibold)).foregroundStyle(Quiet.ink)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .background(Quiet.paper)
+            .navigationTitle("Previews")
+            .navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("preview-gallery")
+        }
     }
 }
