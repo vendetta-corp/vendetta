@@ -28,12 +28,15 @@ enum MockApps {
 
     /// Pages followed on the live connection, by name.
     nonisolated(unsafe) static var watched: Set<String> = []
+    /// Each page's fetches, by blob: a page loads once however it is laid out.
+    nonisolated(unsafe) static var fetches: [String: Int] = [:]
     /// Every watch and unwatch, in order, for tests.
     nonisolated(unsafe) static var watches: [String] = []
 
     static func reset() {
         watched = []
         watches = []
+        fetches = [:]
         MockSocket.pageState[instance] = startingState(logged: true)
         MockSocket.pageState[preview] = startingState(logged: false)
     }
@@ -76,6 +79,8 @@ enum MockApps {
     /// A `fetch` of one of these pages: its HTML.
     static func fetch(_ blob: String) -> JSON? {
         guard name(ofBlob: blob) != nil else { return nil }
+        fetches[blob, default: 0] += 1
+        NSLog("mock apps: fetch %@ (%d)", blob, fetches[blob] ?? 0)
         return ["type": "blob", "blob": .string(blob), "mime": "text/html", "data": .string(Data(MockAppPages.gymLog.utf8).base64EncodedString())]
     }
 
