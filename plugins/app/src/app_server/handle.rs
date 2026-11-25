@@ -542,7 +542,7 @@ pub(super) fn handle(
                     .context("Missing request ID")?
                     .to_owned();
                 let mut reply = json!({"type":"page_result","request":request});
-                match page_request(shared, value["action"].as_str(), &value["args"]) {
+                match page_request(shared, connection, value["action"].as_str(), &value["args"]) {
                     Ok(data) => {
                         reply["ok"] = json!(true);
                         if let Some(data) = data {
@@ -773,9 +773,11 @@ pub(super) fn handle(
 /// chat's pins, and every device gets its `topic` event; `open {page}`
 /// answers with the page's current blob, title, and chat; `load {blob}` and
 /// `save {blob, data}` read and replace the page's saved JSON, `load`
-/// answering with the saved value or `null`.
+/// answering with the saved value or `null`; `watch {blob}` and `unwatch
+/// {page}` follow its changes (`page_state`).
 pub(super) fn page_request(
     shared: &Shared,
+    connection: u64,
     action: Option<&str>,
     args: &Value,
 ) -> Result<Option<Value>> {
@@ -803,6 +805,12 @@ pub(super) fn page_request(
             let pages = shared.hub.lock().pages.clone();
             ensure!(args.get("data").is_some(), "Missing data");
             crate::app::save_page_state(&pages, text("blob")?, &args["data"])?;
+            super::page_state::saved(shared, connection, text("blob")?, &args["data"]);
+            Ok(None)
+        }
+        Some("watch") => super::page_state::watch(shared, connection, text("blob")?).map(Some),
+        Some("unwatch") => {
+            super::page_state::unwatch(shared, connection, text("page")?);
             Ok(None)
         }
         _ => bail!("Unsupported page action"),

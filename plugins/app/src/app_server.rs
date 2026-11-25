@@ -130,6 +130,8 @@ struct Shared {
     master_project: String,
     /// Plugin UI: contributions, and the pages devices have open.
     ui: Mutex<ui::Ui>,
+    /// Pages devices follow, for live state.
+    page_state: page_state::Live,
     /// The router's bound chats as [`bindings`] last read them, with the
     /// [`state_stamp`] of the files they came from.
     bindings: Mutex<Option<(u64, std::collections::HashMap<String, Value>)>>,
@@ -255,6 +257,7 @@ pub(crate) fn start(
         admin: AtomicBool::new(false),
         master_project: options.master_project.clone(),
         ui: Mutex::new(ui::Ui::default()),
+        page_state: page_state::Live::default(),
         bindings: Mutex::new(None),
         stop,
     });
@@ -267,6 +270,7 @@ pub(crate) fn start(
     watch_harnesses(shared.clone())?;
     watch_voice(shared.clone())?;
     watch_tasks(shared.clone())?;
+    page_state::start(shared.clone())?;
     watch_command_mode(shared.clone())?;
     if options.teams {
         watch_teams(shared.clone())?;
@@ -288,6 +292,7 @@ mod agents;
 mod handle;
 mod harnesses;
 mod notes;
+mod page_state;
 mod projections;
 mod schedule;
 mod serve;
