@@ -1344,3 +1344,116 @@ fn t_flips_top_level_and_space_opens_a_managers_team() {
     press(&mut screen, KeyCode::Char('t'));
     assert!(draw(&screen, 140, 30).contains("Member A"));
 }
+
+/// The Apps page shown, its worker knowing the app endpoint's address and the
+/// coach's agent by its conversation.
+fn show_apps() -> (Screen, Log) {
+    let (sender, results) = mpsc::sync_channel(8);
+    let (refresh, _requests) = mpsc::sync_channel(8);
+    let log: Log = Arc::default();
+    let mut agents = agents();
+    agents["agents"][1]["conversation_key"] = json!("c:coach");
+    agents["agents"][1]["pane"] = json!("%coach");
+    agents["agents"][1]["provider"] = json!("claude");
+    agents["app_address"] = json!({"url": "wss://desk.example:8743/v1", "port": 8743});
+    let mut screen = Screen::with(results, refresh, Worker::Log(log.clone(), agents), false);
+    screen.open_page("apps", "apps");
+    sender
+        .send(Read {
+            page: Some((
+                Shown {
+                    plugin: "apps".into(),
+                    page: "apps".into(),
+                },
+                Ok(Some(crate::plugin_page::tests::apps_page())),
+            )),
+            ..Read::default()
+        })
+        .unwrap();
+    screen.poll();
+    (screen, log)
+}
+
+#[test]
+fn an_app_in_use_opens_its_page_s_web_link_and_o_its_chat() {
+    let (mut screen, log) = show_apps();
+    screen.view.as_mut().unwrap().focus = Some("u:gym-log-3f9a1c".into());
+    let drawn = draw(&screen, 200, 30).replace('\u{a0}', " ");
+    assert!(
+        drawn.contains("o chat"),
+        "the hint names the chat's key\n{drawn}"
+    );
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(
+        wait(&log, "open"),
+        json!("https://desk.example:8743/?page=gym-log-3f9a1c")
+    );
+    until(&mut screen, |screen| {
+        screen
+            .status
+            .as_ref()
+            .is_some_and(|(said, _)| said.starts_with("Opened"))
+    });
+    assert_eq!(
+        screen.status.as_ref().unwrap().0,
+        "Opened Gym log in the browser; o opens its chat"
+    );
+    // o: the conversation's agent, in its pane.
+    press(&mut screen, KeyCode::Char('o'));
+    let mut opened = None;
+    for _ in 0..200 {
+        if let Some(outcome) = screen.poll() {
+            opened = Some(outcome);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(matches!(
+        opened,
+        Some(Outcome::Open(Entry::Agent { pane, exited: false, .. })) if pane == "%coach"
+    ));
+    // Its menu's Open chat goes there too; a tile names no chat.
+    screen.view.as_mut().unwrap().focus = Some("a:vendetta/table".into());
+    press(&mut screen, KeyCode::Char('o'));
+    assert_eq!(screen.status.as_ref().unwrap().0, "This names no chat.");
+}
+
+#[test]
+fn an_ask_s_fields_are_typed_and_sent_with_the_choice() {
+    let (mut screen, log) = show_apps();
+    screen.view.as_mut().unwrap().focus = Some("add".into());
+    press(&mut screen, KeyCode::Enter);
+    assert!(
+        screen
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.typing == Some(0))
+    );
+    // Letters that are keys elsewhere type here.
+    for ch in "lee".chars() {
+        press(&mut screen, KeyCode::Char(ch));
+    }
+    press(&mut screen, KeyCode::Tab);
+    for ch in "https://lee.example/i.json".chars() {
+        press(&mut screen, KeyCode::Char(ch));
+    }
+    let drawn = draw(&screen, 120, 30);
+    assert!(
+        drawn.contains("Name") && drawn.contains("lee") && drawn.contains("Index URL"),
+        "{drawn}"
+    );
+    press(&mut screen, KeyCode::Enter);
+    assert!(
+        screen
+            .asking
+            .as_ref()
+            .is_some_and(|asking| asking.typing.is_none())
+    );
+    press(&mut screen, KeyCode::Enter);
+    let call = wait(&log, "ui_call");
+    assert_eq!(call["node"], "add");
+    assert_eq!(
+        call["context"],
+        json!({"fields": {"name": "lee", "url": "https://lee.example/i.json"}})
+    );
+}
