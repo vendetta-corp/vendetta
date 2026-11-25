@@ -2,6 +2,7 @@
 @media (prefers-color-scheme: dark) { :root { --bg:#000; --fg:#f2f2f7; --muted:#9ca3af; --card:#1c1c1e; --line:#2c2c2e; --accent:#0a84ff; --ok:#30d158; --okbg:#0f2e1a; --bad:#ff453a; --badbg:#3a1412; --warn:#ff9f0a; --input:#2c2c2e; } }
 * { box-sizing:border-box; }
 [hidden] { display:none !important; }
+:root { color-scheme:light dark; }
 body { margin:0; padding:16px 16px 110px; background:var(--bg); color:var(--fg); font:16px/1.45 -apple-system,system-ui,sans-serif; }
 h1 { font-size:22px; margin:0 0 2px; }
 h2 { font-size:18px; margin:0; }
