@@ -1,0 +1,673 @@
+//! Apps and the marketplace (docs/dev/plans/marketplace.md): pages with a
+//! manifest and agent notes, listed by sources (the shipped official index,
+//! the owner's own, and https indexes the owner adds), assembled into the
+//! pages folder as a chat's instance, and the Apps page that shows them.
+//! `vendetta apps` asks this plugin through `plugin_call`; the same methods
+//! are its `apps` service.
+
+use anyhow::{Context, Result, bail, ensure};
+use clap::Parser;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use vendetta_protocol::{Client, Event, Heartbeat, Topic};
+use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+
+mod assemble;
+mod cli;
+mod fetch;
+mod instances;
+mod manifest;
+mod pages;
+mod scaffold;
+mod store;
+
+use instances::Instances;
+use pages::Who;
+use store::{Added, Paths, Store, Trust, now_ms};
+
+const PLUGIN: &str = "apps";
+const CALL_TIME: Duration = Duration::from_secs(30);
+/// Pages built on request the plugin keeps: the worker's most.
+const HELD: usize = 32;
+/// How often the Apps page is built again, for last uses and the owner's own apps.
+const REBUILD: Duration = Duration::from_secs(10);
+/// How old an added source's index may get before it is fetched again.
+const STALE_MS: i64 = 6 * 60 * 60 * 1000;
+const SETTLE: Duration = Duration::from_millis(500);
+
+#[derive(Parser)]
+#[command(
+    name = "vendetta-apps",
+    version,
+    about = "Apps and the marketplace in the Vendetta apps; started by the notification worker"
+)]
+struct Cli {
+    /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
+    #[arg(long)]
+    config: Option<PathBuf>,
+}
+
+/// `[plugins.apps]`.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "enabled", default)]
+    _enabled: Option<bool>,
+    #[serde(rename = "command", default)]
+    _command: Option<Vec<String>>,
+    /// Sources besides the official one and the owner's own.
+    #[serde(default)]
+    sources: Vec<Added>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Config {
+    plugins: Plugins,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Plugins {
+    apps: Option<Settings>,
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `vendetta apps …` runs `vendetta-apps cli …`.
+    if args.first().map(String::as_str) == Some("cli") {
+        args.remove(0);
+        if let Err(error) = cli::run(args) {
+            eprintln!("vendetta apps: {error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if let Err(error) = run() {
+        eprintln!("vendetta-apps: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+/// Who asks, as the worker found them.
+#[derive(Debug, Default, Deserialize)]
+struct Caller {
+    #[serde(default)]
+    conversation_key: Option<String>,
+    #[serde(default)]
+    owner: bool,
+}
+
+impl Caller {
+    /// A service call's caller: the worker, plugins, and the owner may name
+    /// the chat (`chat`); anyone else has none.
+    fn of_service(caller: &Value, args: &Value) -> Self {
+        let owner = matches!(caller["kind"].as_str(), Some("worker" | "plugin" | "owner"));
+        Self {
+            conversation_key: args["chat"].as_str().filter(|_| owner).map(str::to_owned),
+            owner,
+        }
+    }
+}
+
+struct Plugin {
+    client: Client,
+    store: Store,
+    instances: Instances,
+    who: BTreeMap<String, Who>,
+    /// App pages built on request, the least recently wanted first.
+    held: VecDeque<String>,
+    badge: Option<usize>,
+}
+
+impl Plugin {
+    fn instances_path(&self) -> PathBuf {
+        self.store.paths.state.join("instances.json")
+    }
+
+    fn save_instances(&self) -> Result<()> {
+        store::save_json(&self.instances_path(), &self.instances)
+    }
+
+    /// Agents' titles and projects, live and ended.
+    fn read_who(&mut self) -> Result<()> {
+        let agents = self
+            .client
+            .call_timeout("list_agents", json!({}), CALL_TIME)?;
+        let history = self
+            .client
+            .call_timeout("list_history", json!({}), CALL_TIME)?;
+        let mut who = BTreeMap::new();
+        for entry in history["entries"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .chain(agents["agents"].as_array().into_iter().flatten())
+        {
+            let Some(key) = entry["conversation_key"].as_str().filter(|k| !k.is_empty()) else {
+                continue;
+            };
+            who.insert(
+                key.to_owned(),
+                Who {
+                    title: entry["title"].as_str().unwrap_or_default().to_owned(),
+                    project: entry["project"].as_str().unwrap_or_default().to_owned(),
+                },
+            );
+        }
+        self.who = who;
+        Ok(())
+    }
+
+    /// A page's web link, else its file's.
+    fn link(&self, page: &str) -> String {
+        let url = self
+            .client
+            .call_timeout("app_address", json!({}), Duration::from_secs(5))
+            .ok()
+            .and_then(|answer| answer["url"].as_str().map(str::to_owned));
+        url.and_then(|url| vendetta_protocol::page_link(&url, page))
+            .unwrap_or_else(|| {
+                format!(
+                    "file://{}",
+                    instances::page_file(&self.store.paths.pages, page).display()
+                )
+                .replace(' ', "%20")
+            })
+    }
+
+    fn build(&self, page: &str) -> Result<Value> {
+        if page == pages::APPS {
+            let active = self.instances.active(&self.store.paths.pages);
+            return Ok(pages::apps(&self.store, &active, &self.who));
+        }
+        let full = pages::app_of(page).context("No such page")?;
+        let notes = self
+            .store
+            .runnable(&full)
+            .ok()
+            .and_then(|_| self.store.files(&full).ok())
+            .and_then(|files| files.text(files.app.agent.as_deref()));
+        pages::app(&self.store, &full, notes.as_deref()).context("No such app")
+    }
+
+    fn publish_wanted(&mut self, page: &str) -> Result<()> {
+        let built = self.build(page)?;
+        self.held.retain(|held| held != page);
+        while self.held.len() >= HELD {
+            if let Some(old) = self.held.pop_front() {
+                let _ = self
+                    .client
+                    .call_timeout("ui_remove_page", json!({"page": old}), CALL_TIME);
+            }
+        }
+        self.client.call_timeout("ui_set_page", built, CALL_TIME)?;
+        self.held.push_back(page.to_owned());
+        Ok(())
+    }
+
+    /// The Apps page, each app page held, and the nav's badge.
+    fn publish(&mut self) -> Result<()> {
+        let apps = self.build(pages::APPS)?;
+        self.client.call_timeout("ui_set_page", apps, CALL_TIME)?;
+        for page in self.held.clone() {
+            match self.build(&page) {
+                Ok(built) => {
+                    self.client.call_timeout("ui_set_page", built, CALL_TIME)?;
+                }
+                Err(_) => {
+                    let _ = self.client.call_timeout(
+                        "ui_remove_page",
+                        json!({"page": page}),
+                        CALL_TIME,
+                    );
+                    self.held.retain(|held| *held != page);
+                }
+            }
+        }
+        let badge = self.instances.active(&self.store.paths.pages).len();
+        if self.badge != Some(badge) {
+            self.client.call_timeout(
+                "ui_set_contributions",
+                json!({"contributions": pages::contributions(badge),
+                    "on_demand": [pages::APP_PREFIX]}),
+                CALL_TIME,
+            )?;
+            self.badge = Some(badge);
+        }
+        Ok(())
+    }
+
+    /// A call waiting for this plugin: a page's action or a command.
+    fn answer(&mut self, call: u64) -> Result<bool> {
+        let taken = self
+            .client
+            .call_timeout("ui_take", json!({"call": call}), CALL_TIME)?;
+        let action = taken["action"].as_str().unwrap_or_default().to_owned();
+        let caller: Caller = serde_json::from_value(taken["caller"].clone()).unwrap_or_default();
+        let outcome = if taken["node"].is_null() {
+            self.command(&action, &taken["args"], &caller)
+        } else {
+            self.action(&action, &taken, &caller)
+        };
+        let changed = outcome.is_ok();
+        let reply = match outcome {
+            Ok(result) => json!({"call": call, "result": result}),
+            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+        };
+        self.client.call_timeout("ui_reply", reply, CALL_TIME)?;
+        Ok(changed)
+    }
+
+    fn serve(&mut self, call: u64) -> Result<bool> {
+        let taken = self
+            .client
+            .call_timeout("service_take", json!({"call": call}), CALL_TIME)?;
+        let method = taken["method"].as_str().unwrap_or_default().to_owned();
+        let caller = Caller::of_service(&taken["caller"], &taken["args"]);
+        let outcome = self.command(&method, &taken["args"], &caller);
+        let changed = outcome.is_ok();
+        let reply = match outcome {
+            Ok(result) => json!({"call": call, "result": result}),
+            Err(error) => json!({"call": call, "error": format!("{error:#}")}),
+        };
+        // Never resent: a lost answer is the caller's to retry.
+        let _ = self.client.call_timeout("service_reply", reply, CALL_TIME);
+        Ok(changed)
+    }
+
+    /// A click on one of this plugin's nodes.
+    fn action(&mut self, action: &str, taken: &Value, caller: &Caller) -> Result<Value> {
+        let args = &taken["args"];
+        match action {
+            "update" => {
+                let page = args["page"].as_str().context("No page")?;
+                let instance = self
+                    .instances
+                    .find(page)
+                    .context("No such instance")?
+                    .clone();
+                if self.store.runnable(&instance.app).is_err()
+                    || self.store.update_waits(&instance.app)
+                {
+                    return Ok(json!({"on": {"page": pages::app_page(&instance.app)}}));
+                }
+                let used = self.use_app(&instance.app, name_of(&instance), &instance.chat)?;
+                Ok(
+                    json!({"notice": format!("{} is now version {}", used["title"].as_str().unwrap_or_default(),
+                    used["version"].as_str().unwrap_or_default())}),
+                )
+            }
+            "close" => {
+                let page = args["page"].as_str().context("No page")?;
+                self.command("close", &json!({"page": page}), caller)?;
+                Ok(json!({"notice": "Closed; its page and state stay in the pages folder"}))
+            }
+            "source_refresh" => {
+                let name = args["name"].as_str().context("No source")?;
+                self.store.refresh(name)?;
+                Ok(json!({"notice": format!("{name} read again")}))
+            }
+            "source_remove" => {
+                self.command("source_remove", args, caller)?;
+                Ok(json!({"notice": "Removed"}))
+            }
+            "source_add" => {
+                let fields = &taken["context"]["fields"];
+                let added = json!({"name": fields["name"].as_str().map(str::trim),
+                    "url": fields["url"].as_str().map(str::trim)});
+                self.command("source_add", &added, caller)?;
+                Ok(json!({"notice": "Added"}))
+            }
+            "install" => {
+                ensure!(caller.owner, "Only the owner installs an app");
+                let full = args["app"].as_str().context("No app")?;
+                let seen = args["digest"].as_str().context("No digest")?;
+                let app = self.store.install(full, seen)?;
+                Ok(json!({"notice": format!("Installed {} {}", app.name, app.version)}))
+            }
+            "preview" => {
+                let full = args["app"].as_str().context("No app")?;
+                let page = self.preview(full)?;
+                Ok(json!({"on": {"navigate": {"page_view": {"page": page, "preview": true}}}}))
+            }
+            other => bail!("Unknown action {other}"),
+        }
+    }
+
+    /// The app assembled with its starting state, as a page of its own.
+    fn preview(&self, full: &str) -> Result<String> {
+        let (source, id) = store::split(full)?;
+        let files = self.store.files(full)?;
+        let html = instances::assembled(&files)?;
+        let page = format!("preview-{source}-{id}");
+        let pages = &self.store.paths.pages;
+        std::fs::create_dir_all(pages)?;
+        store::write_file(&instances::page_file(pages, &page), html.as_bytes())?;
+        let state = instances::state_file(pages, &page);
+        match instances::starting_state(&files)? {
+            Some(bytes) => store::write_file(&state, &bytes)?,
+            None => {
+                let _ = std::fs::remove_file(state);
+            }
+        }
+        Ok(page)
+    }
+
+    fn use_app(&mut self, full: &str, name: Option<&str>, chat: &str) -> Result<Value> {
+        let used = self.instances.start(&self.store, full, name, chat)?;
+        self.save_instances()?;
+        let pages = &self.store.paths.pages;
+        let page = &used.instance.page;
+        Ok(json!({
+            "app": full, "page": page, "title": used.instance.title, "version": used.instance.version,
+            "file": instances::page_file(pages, page),
+            "state_file": instances::state_file(pages, page),
+            "link": self.link(page),
+            "started": used.started, "updated": used.updated,
+            "update_waits": self.store.update_waits(full),
+            "notes": used.notes,
+        }))
+    }
+
+    fn listing(&self, full: &str, app: &manifest::App) -> Value {
+        json!({"app": full, "id": app.id, "name": app.name, "summary": app.summary,
+            "version": app.version, "source": full.split('/').next(), "tags": app.tags, "icon": app.icon})
+    }
+
+    /// `vendetta apps …` and the service's methods.
+    fn command(&mut self, action: &str, args: &Value, caller: &Caller) -> Result<Value> {
+        match action {
+            "list" => {
+                self.store.read_all();
+                let words: Vec<String> = args["query"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .map(str::to_lowercase)
+                    .collect();
+                let mut apps = Vec::new();
+                for catalog in self.store.sources() {
+                    for app in catalog.index.iter().flat_map(|i| i.apps.iter()) {
+                        let full = format!("{}/{}", catalog.name, app.id);
+                        let Ok(runs) = self.store.runnable(&full) else {
+                            continue;
+                        };
+                        let text = format!(
+                            "{full} {} {} {}",
+                            runs.name,
+                            runs.summary,
+                            runs.tags.join(" ")
+                        )
+                        .to_lowercase();
+                        if words.iter().all(|w| text.contains(w.as_str())) {
+                            apps.push(self.listing(&full, &runs));
+                        }
+                    }
+                }
+                Ok(json!({"apps": apps}))
+            }
+            "show" => {
+                self.store.read_all();
+                let full = args["app"].as_str().context("Name the app")?;
+                let (catalog, listed) = self.store.listed(full)?;
+                let trust = catalog.trust;
+                let mut shown = self.listing(full, listed);
+                shown["entry"] = json!(listed.entry);
+                shown["files"] = json!(listed.files);
+                match self.store.files(full) {
+                    Ok(files) => {
+                        shown["notes"] = json!(files.text(files.app.agent.as_deref()));
+                        shown["runs"] = json!(true);
+                    }
+                    Err(error) => {
+                        shown["runs"] = json!(false);
+                        shown["why"] = json!(format!("{error:#}"));
+                    }
+                }
+                shown["installed"] =
+                    json!(trust != Trust::Added || self.store.installed.contains_key(full));
+                shown["update_waits"] = json!(self.store.update_waits(full));
+                Ok(shown)
+            }
+            "use" => {
+                self.store.read_all();
+                let full = args["app"].as_str().context("Name the app")?.to_owned();
+                let chat = caller
+                    .conversation_key
+                    .clone()
+                    .context("Run it from the agent's own shell: an app is used by one chat")?;
+                let name = args["name"].as_str();
+                self.use_app(&full, name, &chat)
+            }
+            "active" => {
+                let list: Vec<Value> = self
+                    .instances
+                    .active(&self.store.paths.pages)
+                    .into_iter()
+                    .filter(|(i, _)| caller.owner || caller.conversation_key.as_deref() == Some(&i.chat))
+                    .map(|(i, last)| {
+                        let who = self.who.get(&i.chat).cloned().unwrap_or_default();
+                        json!({"page": i.page, "app": i.app, "title": i.title, "version": i.version,
+                            "chat": i.chat, "agent": who.title, "project": who.project, "last_use_ms": last,
+                            "file": instances::page_file(&self.store.paths.pages, &i.page),
+                            "state_file": instances::state_file(&self.store.paths.pages, &i.page)})
+                    })
+                    .collect();
+                Ok(json!({"instances": list}))
+            }
+            "close" => {
+                let page = args["page"].as_str().context("Name the page")?;
+                let page = page.strip_suffix(".html").unwrap_or(page);
+                let page = Path::new(page)
+                    .file_name()
+                    .map_or(page.to_owned(), |n| n.to_string_lossy().into_owned());
+                let instance = self
+                    .instances
+                    .find(&page)
+                    .with_context(|| format!("No app in use as {page}"))?;
+                ensure!(
+                    caller.owner || caller.conversation_key.as_deref() == Some(&instance.chat),
+                    "Only its chat or the owner closes it"
+                );
+                let closed = self.instances.close(&page)?;
+                self.save_instances()?;
+                Ok(json!({"page": closed.page, "app": closed.app, "closed": true}))
+            }
+            "add" => {
+                let dir = PathBuf::from(args["dir"].as_str().context("Name the folder")?);
+                ensure!(dir.is_absolute(), "The folder's path is absolute");
+                let checked = scaffold::check(&dir)?;
+                ensure!(
+                    checked.problems.is_empty(),
+                    "{} does not pass vendetta apps check:\n{}",
+                    dir.display(),
+                    checked.problems.join("\n")
+                );
+                let folder = checked.folder.context("No app")?;
+                let target = self
+                    .store
+                    .paths
+                    .market
+                    .join(store::LOCAL)
+                    .join(&folder.app.id);
+                scaffold::copy(&folder, &target)?;
+                self.store.read_all();
+                Ok(
+                    json!({"app": format!("{}/{}", store::LOCAL, folder.app.id), "version": folder.app.version,
+                    "folder": target}),
+                )
+            }
+            "source_list" => {
+                let list: Vec<Value> = self
+                    .store
+                    .sources()
+                    .iter()
+                    .map(|c| json!({"name": c.name, "url": c.url, "apps": c.index.as_ref().map_or(0, |i| i.apps.len()),
+                        "fetched_ms": c.fetched_ms, "error": c.error, "configured": c.configured,
+                        "kind": match c.trust { Trust::Official => "official", Trust::Local => "local", Trust::Added => "added" }}))
+                    .collect();
+                Ok(json!({"sources": list}))
+            }
+            "source_add" => {
+                ensure!(caller.owner, "Only the owner adds a source");
+                let name = args["name"].as_str().context("Name the source")?;
+                let url = args["url"].as_str().context("Give its index's https URL")?;
+                self.store.add_source(name, url)?;
+                Ok(
+                    json!({"name": name, "apps": self.store.catalogs[name].index.as_ref().map_or(0, |i| i.apps.len())}),
+                )
+            }
+            "source_remove" => {
+                ensure!(caller.owner, "Only the owner removes a source");
+                let name = args["name"].as_str().context("Name the source")?;
+                self.store.remove_source(name)?;
+                Ok(json!({"name": name, "removed": true}))
+            }
+            other => bail!("Unknown command {other}"),
+        }
+    }
+}
+
+/// The `--name` part of an instance's page, if it has one.
+fn name_of(instance: &instances::Instance) -> Option<&str> {
+    let (_, id) = instance.app.split_once('/')?;
+    let rest = instance.page.strip_prefix(id)?.strip_prefix('-')?;
+    let (name, _) = rest.rsplit_once('-')?;
+    Some(name)
+}
+
+/// The `apps` service: the same methods as `vendetta apps`.
+fn services() -> Value {
+    let any = |name: &str| json!({"name": name, "callers": ["plugin", "owner", "any"], "deadline_ms": 30_000});
+    json!([{"name": PLUGIN, "methods": [
+        any("list"), any("show"), any("use"), any("active"), any("close"), any("add"), any("source_list"),
+        {"name": "source_add", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
+        {"name": "source_remove", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
+    ]}])
+}
+
+fn run() -> Result<()> {
+    let cli = Cli::parse();
+    vendetta_protocol::exit_on_panic();
+    watch_termination()?;
+    let config: Config = load_config(cli.config.as_deref())?;
+    let settings = config.plugins.apps.context("Configure [plugins.apps]")?;
+    let client = Client::from_env(PLUGIN)?;
+    client.subscribe(&[
+        Topic::Agents,
+        Topic::History,
+        Topic::UiCalls,
+        Topic::ServiceCalls,
+        Topic::Resync,
+    ])?;
+    let paths = Paths::from_env();
+    let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
+    let instances = Instances::load(&store.paths.state.join("instances.json"))?;
+    let mut plugin = Plugin {
+        client,
+        store,
+        instances,
+        who: BTreeMap::new(),
+        held: VecDeque::new(),
+        badge: None,
+    };
+    plugin.read_who()?;
+    plugin.publish()?;
+    plugin
+        .client
+        .call_timeout("set_services", json!({"services": services()}), CALL_TIME)?;
+    plugin
+        .client
+        .call("report_health", json!({"state": "running"}))?;
+    let heartbeat = Heartbeat::new(PLUGIN, Duration::from_secs(120));
+    let mut built = Instant::now();
+    let mut read = Instant::now();
+    let mut fetched: Option<Instant> = None;
+    let mut who_dirty = false;
+    let mut dirty = false;
+    while !terminating() {
+        heartbeat.beat();
+        ensure!(!plugin.client.closed(), "Control connection closed");
+        if fetched.is_none_or(|at| at.elapsed() >= Duration::from_secs(600)) {
+            fetched = Some(Instant::now());
+            plugin.store.refresh_stale(STALE_MS);
+            dirty = true;
+        }
+        let mut events = Vec::new();
+        if let Some(event) = plugin.client.next_event(Duration::from_secs(1))? {
+            events.push(event);
+            events.extend(plugin.client.drain_events()?);
+        }
+        for event in events {
+            match event {
+                Event::UiWanted { plugin: name, page } if name == PLUGIN => {
+                    plugin.store.read_all();
+                    if let Err(error) = plugin.publish_wanted(&page) {
+                        eprintln!("vendetta-apps: page {page}: {error:#}");
+                    }
+                }
+                Event::UiCall { call, plugin: name } if name == PLUGIN => {
+                    dirty |= plugin.answer(call)?;
+                }
+                Event::ServiceCall { call, service } if service == PLUGIN => {
+                    dirty |= plugin.serve(call)?;
+                }
+                Event::Agents | Event::History | Event::Resync => who_dirty = true,
+                _ => {}
+            }
+        }
+        if who_dirty && read.elapsed() >= SETTLE {
+            read = Instant::now();
+            who_dirty = false;
+            plugin.read_who()?;
+            dirty = true;
+        }
+        if built.elapsed() >= REBUILD {
+            plugin.store.read_all();
+            dirty = true;
+        }
+        if dirty {
+            dirty = false;
+            built = Instant::now();
+            plugin.publish()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_named_instance_s_name_reads_back_and_service_callers_name_chats_only_as_owners() {
+        let instance = instances::Instance {
+            page: "gym-log-legs-ab12cd".into(),
+            app: "vendetta/gym-log".into(),
+            version: "1".into(),
+            digest: String::new(),
+            title: String::new(),
+            chat: String::new(),
+            created_ms: 0,
+            used_ms: now_ms(),
+            closed: false,
+        };
+        assert_eq!(name_of(&instance), Some("legs"));
+        let plain = instances::Instance {
+            page: "gym-log-ab12cd".into(),
+            ..instance
+        };
+        assert_eq!(name_of(&plain), None);
+        let args = json!({"chat": "k"});
+        let agent = Caller::of_service(&json!({"kind": "any"}), &args);
+        assert!(!agent.owner && agent.conversation_key.is_none());
+        let owner = Caller::of_service(&json!({"kind": "owner"}), &args);
+        assert!(owner.owner && owner.conversation_key.as_deref() == Some("k"));
+    }
+}
