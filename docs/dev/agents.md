@@ -7,7 +7,6 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/launch.rs`: the core's launch rules over any host: provider commands and profiles, the durable resume journal, and the Master's single-launch fence.
 - `src/agents/discovery.rs`: discovery from `/proc`, placement into panes, logical projects, live ranking; `live.rs` asks harnesses off the scan.
 - `src/agents/terminal.rs`: `[launch] terminal` launches outside tmux.
-- `src/agents/chats.rs`: where an agent started without a project goes (Chats), and the folder made for each chat.
 - `src/agents/harness/`: the registry and what the worker reads through it, by harness id: `info` and `sessions.rs` ask the harness for usage and transcripts, and `sessions.rs` finds its executable; `detect` tells harness processes apart by the rules each declares; `models` reads model pickers. Every harness is `plugins/harness-*`. The worker's tests use `fixture.rs`, a harness that launches, keeps transcripts, and has native reports and profiles, and `registry.rs`'s `bridged` and `strict`. Code asks `harness::capabilities(id)`, never naming a harness.
 - `src/agents/declared.rs` and `src/agents/logos.rs`: the harnesses as the worker serves them (`harnesses`, `harness_logo`, docs/protocol.md "Harnesses"), in registry order, then those plugins declared (`harness_plugins.rs`) in their plugins' order (`SHIPPED`, then the config's), with whether each is running; a logo taken only as a square, static SVG of at most 32 KiB and drawn once as a 96×96 PNG; a refused logo leaves the harness with none. Generic: neither names a harness.
 - `src/agents/harness_plugins.rs`: what plugins declare (`set_harness`), checked against every other harness, kept in `$STATE/harnesses/ID.json` for enabled harness plugins, starting or down with the plugin. The worker configures it, never the supervisor, so unit tests keep off real state. Tests: unit; `tests/plugin_supervision.py`.
@@ -48,13 +47,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   remain the owner's. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
-- Chats (owner, 2026-11-25): one built-in project, `vendetta_protocol::CHATS`, made and
-  kept by Vendetta, no config. The Master is the agent in Chats in the Master's folder
-  (`master_start::is_master`; `master: true` on listings); every other agent there is a
-  chat. Never find the Master by project alone. `create_agent` with neither project nor
-  cwd makes the chat's folder (`src/agents/chats.rs`). Every surface lists the Master
-  first and Chats right below it, above pinned projects. A test that creates a chat sets
-  `XDG_DATA_HOME` to its own directory, so no folder lands in the owner's data.
+- Chats and the Master: `chats.md`.
 - Launch approvals (owner, 2026-11-18): agents Vendetta starts on the host get no
   permission flags or environment by default (`src/agents/harnesses.rs`), so each
   provider asks as it normally does and Codex keeps its sandbox; YOLO is the owner's

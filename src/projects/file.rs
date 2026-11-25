@@ -1996,7 +1996,7 @@ prompt = "Deps"
             "{:#}",
             check(&folder, "", Some("shop"), None).err().unwrap()
         );
-        assert!(error.contains("Master's project"), "{error}");
+        assert!(error.contains("Vendetta's own project"), "{error}");
     }
 
     #[test]
