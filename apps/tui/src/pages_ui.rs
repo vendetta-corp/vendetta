@@ -1820,12 +1820,13 @@ impl Screen {
         };
         let count = asking.ask.choices.len();
         let fields = asking.ask.fields.len();
-        // In a field, keys type; the arrows, Tab, and Enter move between the
-        // fields and on to the choices.
+        // In a field, keys type (Space flips a switch); the arrows, Tab, and
+        // Enter move between the fields and on to the choices.
         if let Some(at) = asking.typing {
             let plain = !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let toggle = asking.ask.fields[at].toggle;
             match key.code {
                 KeyCode::Esc => self.asking = None,
                 KeyCode::Enter | KeyCode::Tab | KeyCode::Down => {
@@ -1835,6 +1836,8 @@ impl Screen {
                     }
                 }
                 KeyCode::BackTab | KeyCode::Up => asking.typing = Some(at.saturating_sub(1)),
+                KeyCode::Char(' ') if toggle && plain => asking.ask.fields[at].flip(),
+                _ if toggle => {}
                 KeyCode::Backspace => {
                     asking.ask.fields[at].value.pop();
                 }

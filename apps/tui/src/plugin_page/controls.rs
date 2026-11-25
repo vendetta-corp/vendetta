@@ -14,17 +14,33 @@ pub(crate) struct Ask {
     pub note: String,
     pub cancel: String,
     pub choices: Vec<Choice>,
-    /// Its text fields, typed into before a choice; sent as `context.fields`.
+    /// Its fields, typed into or switched before a choice; sent as `context.fields`.
     pub fields: Vec<Field>,
 }
 
-/// One of an ask's text fields, and what was typed into it.
+/// One of an ask's fields: a line of text and what was typed into it, or a
+/// switch (`kind: "toggle"`), its value "true" or "false".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Field {
     pub id: String,
     pub label: String,
     pub placeholder: String,
     pub value: String,
+    pub toggle: bool,
+}
+
+impl Field {
+    /// A switch's state.
+    pub(crate) fn on(&self) -> bool {
+        self.toggle && self.value == "true"
+    }
+
+    /// Flips a switch; a text field stays as it is.
+    pub(crate) fn flip(&mut self) {
+        if self.toggle {
+            self.value = (!self.on()).to_string();
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,11 +84,19 @@ impl Ask {
                 .flatten()
                 .filter(|field| !text(&field["id"]).is_empty())
                 .take(8)
-                .map(|field| Field {
-                    id: text(&field["id"]).to_owned(),
-                    label: text(&field["label"]).to_owned(),
-                    placeholder: text(&field["placeholder"]).to_owned(),
-                    value: text(&field["value"]).to_owned(),
+                .map(|field| {
+                    let toggle = field["kind"] == "toggle";
+                    Field {
+                        id: text(&field["id"]).to_owned(),
+                        label: text(&field["label"]).to_owned(),
+                        placeholder: text(&field["placeholder"]).to_owned(),
+                        value: if toggle {
+                            (field["value"] == true).to_string()
+                        } else {
+                            text(&field["value"]).to_owned()
+                        },
+                        toggle,
+                    }
                 })
                 .collect(),
         })
@@ -362,9 +386,32 @@ pub(crate) fn draw_ask(
         lines.push(Line::default());
     }
     // Each field: its label, then its box with what was typed, the cursor in
-    // the one being typed into.
+    // the one being typed into; a switch, its label after its state on one line.
     for (index, field) in ask.fields.iter().enumerate() {
         let active = typing == Some(index);
+        if field.toggle {
+            let state = if field.on() {
+                Span::styled("● On ", Style::default().fg(GREEN).bold())
+            } else {
+                Span::styled("○ Off", Style::default().fg(MUTED))
+            };
+            let line = Line::from(vec![
+                Span::styled(if active { "▌" } else { " " }, Style::default().fg(BLUE)),
+                state,
+                Span::raw(" "),
+                Span::styled(
+                    field.label.clone(),
+                    Style::default().fg(if active { FG } else { MUTED }).bold(),
+                ),
+            ]);
+            lines.push(if active {
+                line.style(Style::default().bg(dialog::SURFACE))
+            } else {
+                line
+            });
+            lines.push(Line::default());
+            continue;
+        }
         lines.push(Line::styled(
             field.label.clone(),
             Style::default().fg(if active { FG } else { MUTED }).bold(),
@@ -410,17 +457,15 @@ pub(crate) fn draw_ask(
     let areas = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(inner);
     frame.render_widget(Paragraph::new(lines), areas[0]);
     let cancel = ask.cancel.to_lowercase();
-    frame.render_widget(
-        Paragraph::new(dialog::action_hints(
-            keys,
-            &[
-                (
-                    Action::Confirm,
-                    if typing.is_some() { "next" } else { "choose" },
-                ),
-                (Action::Cancel, cancel.as_str()),
-            ],
-        )),
-        areas[1],
-    );
+    let mut hints = Vec::new();
+    // On a switch, Space flips it.
+    if typing.is_some_and(|at| ask.fields.get(at).is_some_and(|f| f.toggle)) {
+        hints.push(("Space".to_owned(), "flip"));
+    }
+    hints.push((
+        keys.label(Action::Confirm),
+        if typing.is_some() { "next" } else { "choose" },
+    ));
+    hints.push((keys.label(Action::Cancel), cancel.as_str()));
+    frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[1]);
 }
