@@ -11,7 +11,8 @@ test("the sidebar's nav is as before command mode, and Command is in its top row
   await open(page, "#/");
   const nav = page.locator(".sidebar__nav .nav-item");
   await expect(nav.first()).toHaveAccessibleName(/^Overview/);
-  expect(await labels(page, ".sidebar__nav .nav-item")).toEqual(["Overview", "Changes", "Issues", "Tasks", "Calendar", "Schedules"]);
+  // Apps, the apps plugin's screen, sits after Overview by its order.
+  expect(await labels(page, ".sidebar__nav .nav-item")).toEqual(["Overview", "Apps", "Changes", "Issues", "Tasks", "Calendar", "Schedules"]);
   await expect(page.locator(".sidebar__nav").getByRole("button", { name: "Command" })).toHaveCount(0);
   const actions = page.locator(".sidebar__actions");
   await expect(actions.getByRole("button", { name: "Command" })).toBeVisible();
@@ -24,7 +25,8 @@ test("the sidebar's nav is as before command mode, and Command is in its top row
 test("a phone's dock is as before command mode, and Command is in the chat list's corner", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, "#/");
-  expect(await labels(page, ".dock__item")).toEqual(["Chats", "Overview", "Changes", "Issues", "Tasks", "Schedules", "Settings"]);
+  // At 390 px six fit beside New agent: Changes and Issues, the plugins' screens past them, are in the ⋯ menu.
+  expect(await labels(page, ".dock__item")).toEqual(["Chats", "Overview", "Apps", "Tasks", "Schedules", "Settings"]);
   await expect(page.locator(".dock__action")).toHaveAccessibleName("New agent");
   const head = page.locator(".sidebar__head");
   await expect(head.getByRole("button", { name: "Command" })).toBeVisible();
