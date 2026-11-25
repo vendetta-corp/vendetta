@@ -15,8 +15,6 @@ public struct Listing: Equatable, Sendable {
     public private(set) var personalHub = false
     /// The server transcribes voice, so the lists offer voice notes.
     public private(set) var transcription = false
-    /// The project the Master runs in, which the lists show as no project.
-    public private(set) var masterProject: String?
 
     public init() {}
 
@@ -30,7 +28,6 @@ public struct Listing: Equatable, Sendable {
         activity = state.topics.mapValues(state.activity)
         personalHub = state.personalHub
         transcription = state.transcription
-        masterProject = state.masterProject
     }
 
     /// The chats by project, as `ChatState.tree` has them.
