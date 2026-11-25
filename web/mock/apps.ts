@@ -1,8 +1,10 @@
-// The mock's `apps` plugin: marketplace apps as plugins/apps publishes them
-// (docs/dev/plans/marketplace.md): the Apps page (In use, Marketplace, Sources),
-// each app's page (`app_SOURCE_ID`) on request, and two instances whose pages sit in the pages
-// folder with their state. An instance opens with `page_view`; Preview opens
-// the app's assembled page with sending and saving off.
+// The mock's `apps` plugin, publishing what plugins/apps/src/pages.rs publishes
+// (docs/dev/plans/marketplace.md): the Apps page (In use, Marketplace with Yours
+// first, Sources with Add source's fields), each app's page `app-SOURCE_ID` on
+// request, and its actions. The official apps are the repository's own
+// (marketplace/), assembled into pages as `use` does; their instances and
+// previews sit in the pages folder with their state. As messaging, it fills in
+// the topic of a `{chat: {}}` on a node naming its chat.
 
 import { readFileSync } from "node:fs";
 import { type J, minute, now } from "./base";
@@ -10,6 +12,14 @@ import { pageBlob, pageBlobId, pageStates } from "./world";
 
 const hour = 60 * minute;
 const day = 24 * hour;
+const MARKET = new URL("../../marketplace/", import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, MARKET), "utf8");
+
+interface File {
+  path: string;
+  sha256: string;
+  size: number;
+}
 
 interface App {
   source: string;
@@ -17,40 +27,37 @@ interface App {
   name: string;
   version: string;
   summary: string;
-  icon: string;
+  icon?: string;
   tags: string[];
-  /** What its agent notes say it does, a paragraph a line. */
-  does: string[];
-  files: [string, number][];
-  /** An added source's app the owner has not installed. */
-  installable?: boolean;
-  /** One of the owner's own (`local`): the chat that added it, and when. */
-  added?: { topic: string; agent: string; ago: number };
+  files: File[];
+  /** Its agent notes; "What it does" is their first paragraph of prose. */
+  notes: string;
 }
 
-// The official gym log, as the repository holds it (marketplace/gym-log), assembled as `use` does.
-const GYM_DIR = new URL("../../marketplace/gym-log/", import.meta.url);
-const read = (dir: URL, file: string) => readFileSync(new URL(file, dir), "utf8");
-const size = (dir: URL, file: string) => Buffer.byteLength(read(dir, file));
-const GYM = JSON.parse(read(GYM_DIR, "app.json")) as { name: string; version: string; summary: string; icon: string; tags: string[] };
-const GYM_FILES = ["index.html", "style.css", "app.js", "AGENT.md", "state.json"];
-const GYM_PAGE = read(GYM_DIR, "index.html")
-  .replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${read(GYM_DIR, "style.css")}</style>`)
-  .replace('<script src="app.js"></script>', () => `<script>\n${read(GYM_DIR, "app.js")}</script>`);
-const GYM_STATE = JSON.parse(read(GYM_DIR, "state.json"));
+/** An app's page, its files assembled into one: stylesheets and scripts inlined. */
+function assemble(id: string): string {
+  return read(`${id}/index.html`)
+    .replace(/<link rel="stylesheet" href="([^"]+)">/g, (_, href: string) => `<style>\n${read(`${id}/${href}`)}</style>`)
+    .replace(/<script src="([^"]+)"><\/script>/g, (_, src: string) => `<script>\n${read(`${id}/${src}`)}</script>`);
+}
 
-const APPS: App[] = [
+const index = JSON.parse(read("index.json")) as { apps: Omit<App, "source" | "notes">[] };
+const OFFICIAL: App[] = index.apps.map((a) => ({ ...a, source: "vendetta", notes: read(`${a.id}/AGENT.md`) }));
+
+const sha = (n: number) => n.toString(16).padStart(8, "0").repeat(8);
+const LOCAL: (App & { chat: string; added: number })[] = [
   {
     source: "local",
     id: "stretches",
     name: "Cool-down stretches",
     version: "1.1.0",
     summary: "The stretches after a session, each with its hold time, ticked as you go.",
-    icon: "list",
+    icon: "check",
     tags: ["fitness"],
-    does: ["Lists the stretches the trainer picked for today, each with how long to hold it.", "Ticking one saves it; Done tells the trainer the cool-down is finished."],
-    files: [["index.html", 4210], ["AGENT.md", 880], ["state.json", 240]],
-    added: { topic: "t7", agent: "Training coach", ago: 2 * day },
+    files: [{ path: "index.html", sha256: sha(0x51e7c4), size: 4210 }, { path: "AGENT.md", sha256: sha(0xa6e47), size: 880 }],
+    notes: "Lists the stretches the trainer picked for today, each with how long to hold it. Ticking one saves it; Done tells the trainer the cool-down is finished.",
+    chat: "k-t7",
+    added: 2 * day,
   },
   {
     source: "local",
@@ -58,78 +65,25 @@ const APPS: App[] = [
     name: "Copy review",
     version: "1.0.0",
     summary: "Each line of a page's copy with Keep, Change, and a note, sent back in one message.",
-    icon: "sparkles",
+    icon: "form",
     tags: ["writing"],
-    does: ["Shows the copy the agent wrote, a line a row.", "Your picks and notes go back to the agent together."],
-    files: [["index.html", 6120], ["AGENT.md", 1020], ["state.json", 310]],
-    added: { topic: "t4", agent: "Checkout copy", ago: 5 * hour },
+    files: [{ path: "index.html", sha256: sha(0xc0b7), size: 6120 }, { path: "AGENT.md", sha256: sha(0x7e57), size: 1020 }],
+    notes: "Shows the copy the agent wrote, a line a row. Your picks and notes go back to the agent together.",
+    chat: "k-t4",
+    added: 5 * hour,
   },
-  {
-    source: "vendetta",
-    id: "gym-log",
-    name: GYM.name,
-    version: GYM.version,
-    summary: GYM.summary,
-    icon: GYM.icon,
-    tags: GYM.tags,
-    does: ["Draws the session its state holds: each exercise with its sets, target reps, weight, rest, and form cues.", "Each ticked set is saved at once, starts the rest countdown, and carries the weight to the next set.", "Send puts the new sets, and your note, in one message to the trainer agent."],
-    files: GYM_FILES.map((f) => [f, size(GYM_DIR, f)]),
-  },
-  {
-    source: "vendetta",
-    id: "habits",
-    name: "Habits",
-    version: "1.0.3",
-    summary: "A week of daily habits to tick off; the agent sees streaks and misses.",
-    icon: "bell",
-    tags: ["health"],
-    does: ["Shows this week's habits as a row of days to tick.", "The agent reads streaks from the state and adjusts the list."],
-    files: [["index.html", 9804], ["AGENT.md", 1210], ["state.json", 198]],
-  },
-  {
-    source: "vendetta",
-    id: "reading-list",
-    name: "Reading list",
-    version: "1.1.0",
-    summary: "Articles and books to read, with notes the agent turns into a summary.",
-    icon: "box",
-    tags: ["notes"],
-    does: ["Keeps a list of things to read, newest first.", "Notes you add are sent to the agent for a summary."],
-    files: [["index.html", 11320], ["AGENT.md", 980], ["state.json", 120]],
-  },
-  {
-    source: "vendetta",
-    id: "release-checklist",
-    name: "Release checklist",
-    version: "2.0.0",
-    summary: "The steps of a release as a checklist the agent fills in as it works.",
-    icon: "code",
-    tags: ["work"],
-    does: ["The agent writes the steps and ticks them as it goes.", "You sign off the last step from the page."],
-    files: [["index.html", 14002], ["AGENT.md", 1530], ["state.json", 260]],
-  },
-  {
-    source: "vendetta",
-    id: "standup",
-    name: "Standup notes",
-    version: "1.0.0",
-    summary: "Yesterday, today, and blockers for a team; the manager agent collects them.",
-    icon: "team",
-    tags: ["work"],
-    does: ["One card per agent of a team with what it did and what it does next.", "Blockers you mark go to the manager."],
-    files: [["index.html", 8711], ["AGENT.md", 1102], ["state.json", 150]],
-  },
+];
+const ADDED: App[] = [
   {
     source: "ana",
     id: "climbing-log",
     name: "Climbing log",
     version: "0.3.0",
     summary: "Routes, grades, and attempts per session, with a weekly volume chart.",
-    icon: "sparkles",
+    icon: "chart",
     tags: ["fitness"],
-    does: ["Lists each session's routes with grade and attempts.", "The agent plans next week's volume from the chart."],
-    files: [["index.html", 16540], ["chart.js", 7210], ["AGENT.md", 1440], ["state.json", 300]],
-    installable: true,
+    files: [{ path: "index.html", sha256: sha(0xc1b), size: 16540 }, { path: "chart.js", sha256: sha(0xc4a7), size: 7210 }, { path: "AGENT.md", sha256: sha(0xa9e), size: 1440 }],
+    notes: "Lists each session's routes with grade and attempts; the agent plans next week's volume from the chart.",
   },
   {
     source: "ana",
@@ -137,198 +91,311 @@ const APPS: App[] = [
     name: "Flashcards",
     version: "1.4.1",
     summary: "Cards to learn with spaced repetition; the agent writes new decks.",
-    icon: "grid",
+    icon: "cards",
     tags: ["learning"],
-    does: ["Shows the cards due today, front then back.", "The agent writes decks into the state from your notes."],
-    files: [["index.html", 12880], ["AGENT.md", 1205], ["state.json", 2400]],
-    installable: true,
+    files: [{ path: "index.html", sha256: sha(0xf1a5), size: 12880 }, { path: "AGENT.md", sha256: sha(0xdec), size: 1205 }],
+    notes: "Shows the cards due today, front then back; the agent writes decks into the state from your notes.",
   },
 ];
-const INITIAL_APPS = [...APPS];
 
-const SOURCES = [
-  { name: "local", label: "Yours", note: "Added by your agents" },
-  { name: "vendetta", label: "Vendetta", note: "Shipped with Vendetta" },
-  { name: "ana", label: "ana", url: "https://ana.example/apps/index.json", fetched: 3 * hour },
-  { name: "kim", label: "kim", url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found" },
+interface Source {
+  name: string;
+  trust: "official" | "local" | "added";
+  url?: string;
+  fetched?: number;
+  error?: string;
+  apps: App[];
+}
+
+const INITIAL_SOURCES: Source[] = [
+  { name: "vendetta", trust: "official", apps: OFFICIAL },
+  { name: "local", trust: "local", apps: LOCAL },
+  { name: "ana", trust: "added", url: "https://ana.example/apps/index.json", fetched: 3 * hour, apps: ADDED },
+  { name: "kim", trust: "added", url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found", apps: [] },
 ];
+let sources: Source[] = [];
+let installed = new Set<string>();
+
+/** A chat as the pages name it, by its conversation; the mock's conversations are `k-TOPIC`. */
+const CHATS: Record<string, { topic: string; title: string; project: string }> = {
+  "k-t7": { topic: "t7", title: "Training coach", project: "peak-coach" },
+  "k-t3": { topic: "t3", title: "Release notes", project: "vendetta" },
+  "k-t4": { topic: "t4", title: "Checkout copy", project: "shop" },
+};
 
 interface Instance {
   app: string;
   page: string;
   title: string;
-  topic: string;
-  agent: string;
-  project: string;
+  chat: string;
   used: number;
-  /** Its source has a newer version. */
-  update?: string;
+  /** Its source lists a newer version. */
+  newer?: boolean;
 }
 
 const INITIAL_INSTANCES: Instance[] = [
-  { app: "vendetta/gym-log", page: "gym-log-3f9a1c", title: "Gym log", topic: "t7", agent: "Training coach", project: "peak-coach", used: 12 * minute },
-  { app: "vendetta/release-checklist", page: "release-checklist-b81d07", title: "Release 0.9", topic: "t3", agent: "Release notes", project: "vendetta", used: 2 * day, update: "2.1.0" },
+  { app: "vendetta/gym-log", page: "gym-log-3f9a1c", title: "Gym log", chat: "k-t7", used: 12 * minute },
+  { app: "vendetta/checklist", page: "checklist-b81d07", title: "Release 0.9", chat: "k-t3", used: 2 * day, newer: true },
 ];
-let instances: Instance[] = INITIAL_INSTANCES.map((i) => ({ ...i }));
+let instances: Instance[] = [];
 
-/** As it started: the instances, and their pages and state in the pages folder. */
+const GYM_STATE = JSON.parse(read("gym-log/state.json"));
+const CHECKLIST_STATE = JSON.parse(read("checklist/state.json"));
+/** The pages in the pages folder: the two instances; previews are assembled on Preview. */
+const PAGES: Record<string, { html: () => string; state: () => unknown }> = {
+  // Today's session, the squat's first two sets ticked.
+  "gym-log-3f9a1c": { html: () => assemble("gym-log"), state: () => ({ ...GYM_STATE, log: { sets: { "squat-0": { kg: "60", reps: "8", done: true, sent: true }, "squat-1": { kg: "60", reps: "8", done: true } }, warm: { w0: true, w1: true } } }) },
+  "checklist-b81d07": { html: () => assemble("checklist"), state: () => ({ ...CHECKLIST_STATE, title: "Release 0.9" }) },
+};
+
+/** As it started: sources, installs, instances, and their pages and state. */
 export function resetApps() {
-  APPS.splice(0, APPS.length, ...INITIAL_APPS);
+  sources = INITIAL_SOURCES.map((s) => ({ ...s, apps: [...s.apps] }));
+  installed = new Set();
   instances = INITIAL_INSTANCES.map((i) => ({ ...i }));
-  for (const [page, html] of Object.entries(PAGES)) if (!pageBlobId(page)) pageBlob(html, `${page}.html`);
-  for (const [page, state] of Object.entries(STATES)) pageStates[page] = structuredClone(state);
+  for (const [page, p] of Object.entries(PAGES)) {
+    if (!pageBlobId(page)) pageBlob(p.html(), `${page}.html`);
+    pageStates[page] = structuredClone(p.state());
+  }
 }
 
 /** The chat an instance belongs to, as messaging remembers the chat its page was delivered in. */
 export function instanceTopic(page: string): string | undefined {
-  return instances.find((i) => i.page === page)?.topic;
+  const i = instances.find((x) => x.page === page);
+  return i ? CHATS[i.chat]?.topic : undefined;
 }
 
-const full = (a: App) => `${a.source}/${a.id}`;
-/** An app's page id: the worker takes a lowercase word, so `app_SOURCE_ID`; ids hold no `_`. */
-const pageOf = (a: App) => `app_${a.source}_${a.id}`;
-const appOf = (name: string) => APPS.find((a) => full(a) === name);
-const draftOf = (a: App) => `Use the Vendetta app ${full(a)} ("${a.name}") for this: run "vendetta apps use ${full(a)}" and follow its notes.\n\n`;
-const bytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
-const sourceLabel = (name: string) => SOURCES.find((s) => s.name === name)?.label ?? name;
+const full = (s: Source, a: App) => `${s.name}/${a.id}`;
+const appPage = (name: string) => `app-${name.replace("/", "_")}`;
+const sourceTitle = (s: Source) => (s.trust === "official" ? "Vendetta" : s.trust === "local" ? "Yours" : s.name);
+const listed = (name: string): [Source, App] | undefined => {
+  for (const s of sources) for (const a of s.apps) if (full(s, a) === name) return [s, a];
+  return undefined;
+};
+const runs = (s: Source, a: App) => s.trust !== "added" || installed.has(full(s, a));
+const iconOf = (a?: App) => ({ symbol: a?.icon ?? "grid" });
+const size = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KiB`);
+const draft = (name: string, title: string) => `Use the Vendetta app ${name} ("${title}") for this: run "vendetta apps use ${name}" and follow its notes.`;
+
+/** As messaging shows it: a `{chat: {}}` on a node naming its chat opens that chat, or is left out. */
+function withChat(node: J): J {
+  const chat = CHATS[node.chat_key]?.topic;
+  const fill = (on: J | undefined) => (on?.navigate?.chat && !on.navigate.chat.topic ? (chat ? { navigate: { chat: { topic: chat } } } : undefined) : on);
+  const out: J = { ...node, chat: chat ?? null };
+  if (node.on) {
+    const on = fill(node.on);
+    if (on) out.on = on;
+    else delete out.on;
+  }
+  if (Array.isArray(node.actions)) out.actions = node.actions.flatMap((a: J) => (fill(a.on) ? [{ ...a, on: fill(a.on) }] : []));
+  return out;
+}
 
 export function appsContributions(): J[] {
-  return [{ plugin: "apps", id: "apps", slot: "nav", label: "Apps", icon: { symbol: "grid" }, order: 1, on: { page: "apps" } }];
+  return [{ plugin: "apps", id: "apps", slot: "nav", label: "Apps", icon: { symbol: "grid" }, order: 5, badge: instances.length, on: { page: "apps" } }];
 }
 
 function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
   const nodes: Record<string, J> = {};
-  const using = [...instances].sort((a, b) => a.used - b.used);
-  const inUse: string[] = [];
-  for (const i of using) {
-    const app = appOf(i.app)!;
-    const k = `use:${i.page}`;
-    nodes[k] = {
+  const count = sources.reduce((n, s) => n + s.apps.length, 0);
+  nodes.head = { kind: "header", title: "Apps", subtitle: `${instances.length} in use · ${count} in the marketplace`, search: true, search_label: "Search apps" };
+  nodes.filters = { kind: "filter_bar", facets: [{ id: "source", label: "Source", style: "chips", options: sources.filter((s) => s.apps.length).map((s) => ({ value: s.name, label: sourceTitle(s) })) }] };
+
+  const used: string[] = [];
+  for (const i of [...instances].sort((a, b) => a.used - b.used)) {
+    const app = listed(i.app)?.[1];
+    const chat = CHATS[i.chat];
+    const key = `u:${i.page}`;
+    const actions: J[] = [{ label: "Open chat", on: { navigate: { chat: {} } }, aria: `Open ${i.title}'s chat` }];
+    if (i.newer) actions.push({ label: "Update", on: { action: "update", args: { page: i.page } }, aria: `Update ${i.title}` });
+    actions.push({ label: "Close", on: { action: "close", args: { page: i.page } }, aria: `Close ${i.title}` });
+    nodes[key] = withChat({
       kind: "row",
-      icon: { symbol: app.icon },
-      // The app's name, over the instance's title when that says something else.
-      ...(i.title !== app.name ? { kicker: app.name } : {}),
       title: i.title,
-      spans: [{ text: i.agent }, ...(i.update ? [{ text: `${i.update} available`, tone: "accent" }] : []), { time: now - i.used, style: "age" }],
-      project: { name: i.project },
-      search: [app.name, i.title, i.agent, i.project],
-      facets: { source: [app.source] },
+      icon: iconOf(app),
+      spans: [{ text: app?.name ?? i.app, faint: true }, ...(chat ? [{ text: chat.title }] : []), { time: now - i.used, style: "age" }],
+      chat_key: i.chat,
       on: { navigate: { page_view: { page: i.page } } },
-      actions: [
-        { label: "Open chat", on: { navigate: { chat: { topic: i.topic } } }, aria: `Open the chat of ${i.title}` },
-        ...(i.update ? [{ label: `Update to ${i.update}`, on: { action: "update", args: { page: i.page } }, aria: `Update ${i.title} to ${i.update}` }] : []),
-        { label: "Close", on: { action: "close", args: { page: i.page } }, aria: `Close ${i.title}` },
-      ],
-    };
-    inUse.push(k);
+      actions,
+      search: [i.title, i.app, chat?.title ?? "", app?.name ?? ""],
+      ...(chat ? { project: { name: chat.project } } : {}),
+      ...(i.newer ? { kicker: "Update available", tone: "accent" } : {}),
+    });
+    used.push(key);
+  }
+  nodes.used = { kind: "list", children: used, empty: "No app in use yet: send one to an agent" };
+  nodes["in-use"] = { kind: "section", title: "In use", children: ["used"] };
+
+  const yours: string[] = [];
+  const cells: string[] = [];
+  for (const s of sources) {
+    for (const a of s.apps) {
+      const name = full(s, a);
+      const key = `a:${name}`;
+      nodes[key] = {
+        kind: "row",
+        title: a.name,
+        icon: iconOf(a),
+        spans: [{ text: `${sourceTitle(s)} · ${a.version}`, faint: true }, ...(s.trust === "added" && !installed.has(name) ? [{ text: "Not installed", tone: "muted" }] : [])],
+        text: a.summary,
+        on: { page: appPage(name) },
+        facets: { source: [s.name] },
+        search: [a.name, a.summary, name, ...a.tags],
+      };
+      (s.trust === "local" ? yours : cells).push(key);
+    }
   }
   const market: string[] = [];
-  const yours: string[] = [];
-  for (const a of APPS) {
-    const k = `app:${full(a)}`;
-    nodes[k] = {
-      kind: "row",
-      icon: { symbol: a.icon },
-      title: a.name,
-      text: a.summary,
-      spans: [{ text: a.version, mono: true }, ...(a.source !== "vendetta" && a.source !== "local" ? [{ text: sourceLabel(a.source), faint: true }] : [])],
-      search: [a.name, a.summary, ...a.tags],
-      facets: { source: [a.source] },
-      on: { page: pageOf(a) },
-    };
-    (a.source === "local" ? yours : market).push(k);
+  if (yours.length) {
+    nodes["yours-title"] = { kind: "text", text: "Yours", style: "kicker", facets: { source: ["local"] } };
+    nodes.yours = { kind: "grid", min_width: 36, children: yours };
+    market.push("yours-title", "yours");
+    if (cells.length) {
+      nodes["grid-title"] = { kind: "text", text: "From your sources", style: "kicker", facets: { source: sources.filter((x) => x.trust !== "local").map((x) => x.name) } };
+      market.push("grid-title");
+    }
   }
-  const sources: string[] = [];
-  for (const s of SOURCES) {
-    if (s.name === "local") continue;
-    const count = APPS.filter((a) => a.source === s.name).length;
-    const k = `source:${s.name}`;
-    nodes[k] = {
-      kind: "row",
-      title: s.label,
-      ...(s.error ? { text: s.error, tone: "alarm" } : s.url ? { text: s.url } : {}),
-      spans: s.error ? [{ text: "Not loaded", tone: "alarm" }] : [{ text: `${count} ${count === 1 ? "app" : "apps"}` }, ...(s.fetched ? [{ time: now - s.fetched, style: "age" }] : [{ text: s.note ?? "", faint: true }])],
-      ...(s.url
-        ? {
-            actions: [
-              { label: "Refresh", on: { action: "refresh", args: { source: s.name } }, aria: `Refresh ${s.label}` },
-              { label: "Remove", on: { action: "remove", args: { source: s.name } }, aria: `Remove ${s.label}` },
-            ],
-          }
-        : {}),
-    };
-    sources.push(k);
+  nodes.grid = { kind: "grid", min_width: 36, children: cells };
+  market.push("grid");
+  nodes.marketplace = { kind: "section", title: "Marketplace", children: market };
+
+  const rows: string[] = [];
+  for (const s of sources) {
+    const key = `s:${s.name}`;
+    const spans: J[] = [{ text: `${s.apps.length} ${s.apps.length === 1 ? "app" : "apps"}` }];
+    if (s.url) spans.push({ text: s.url, faint: true });
+    if (s.error) spans.push({ text: s.error, tone: "alarm" });
+    else if (s.fetched) spans.push({ time: now - s.fetched, style: "age" });
+    const row: J = { kind: "row", title: sourceTitle(s), spans, on: { filter: { source: [s.name] } } };
+    if (s.trust === "added") {
+      row.actions = [
+        { label: "Refresh", on: { action: "source_refresh", args: { name: s.name } }, aria: `Refresh ${s.name}` },
+        {
+          label: "Remove",
+          on: { action: "source_remove", args: { name: s.name } },
+          aria: `Remove ${s.name}`,
+          ask: { title: `Remove ${s.name}?`, text: "Its apps leave the marketplace, and what you installed from it stops running for agents. Pages in use keep their files.", choices: [{ label: "Remove", style: "destructive", on: { action: "source_remove", args: { name: s.name } } }] },
+        },
+      ];
+    }
+    nodes[key] = row;
+    rows.push(key);
   }
-  nodes.top = { kind: "stack", axis: "column", children: ["head", "filters", "in_use", "market", "sources"] };
-  nodes.head = { kind: "header", title: "Apps", subtitle: `${instances.length} in use · ${APPS.length} in the marketplace`, search: true, search_label: "Search apps" };
-  nodes.filters = {
-    kind: "filter_bar",
-    facets: [{ id: "source", label: "Source", style: "chips", options: SOURCES.filter((s) => !s.error).map((s) => ({ value: s.name, label: s.label })) }],
+  nodes["source-list"] = { kind: "list", children: rows };
+  nodes["add-source"] = {
+    kind: "button",
+    label: "Add source",
+    icon: { symbol: "plus" },
+    style: "secondary",
+    on: { action: "source_add" },
+    ask: {
+      title: "Add a source",
+      text: "A source is a public index of apps. Its apps run only once you install each one.",
+      fields: [
+        { id: "name", label: "Name", placeholder: "ana" },
+        { id: "url", label: "Index URL", placeholder: "https://example.com/apps/index.json" },
+      ],
+      choices: [{ label: "Add", style: "primary", on: { action: "source_add" } }],
+    },
   };
-  nodes.in_use = { kind: "list", title: "In use", empty: "No app is in use. Send one to an agent from the marketplace below.", children: inUse };
-  // The owner's own apps lead, under Yours; then the official and added sources'.
-  nodes.market = { kind: "section", title: "Marketplace", children: ["market:yours", "market:sources"] };
-  nodes["market:yours"] = { kind: "section", title: "Yours", children: ["market:yours:grid"] };
-  nodes["market:yours:grid"] = { kind: "grid", min_width: 34, children: yours };
-  nodes["market:sources"] = { kind: "section", title: "From Vendetta and your sources", children: ["market:grid"] };
-  nodes["market:grid"] = { kind: "grid", min_width: 34, children: market };
-  nodes.sources = { kind: "section", title: "Sources", children: [...sources, "sources:add"] };
-  nodes["sources:add"] = { kind: "button", label: "Add source", icon: { symbol: "plus" }, style: "ghost", on: { action: "add_source" } };
+  nodes.sources = { kind: "section", title: "Sources", children: ["source-list", "add-source"] };
+  nodes.body = { kind: "sections", children: ["in-use", "marketplace", "sources"] };
+  nodes.top = { kind: "stack", axis: "column", children: ["head", "filters", "body"] };
   return { title: "Apps", root: "top", nodes };
 }
 
-function appPage(a: App): { title: string; root: string; nodes: Record<string, J> } {
+/** The first paragraph of the agent notes that is prose. */
+const about = (notes: string) => notes.split("\n\n").map((p) => p.trim()).find((p) => p && !p.startsWith("#")) ?? "";
+
+function appPageOf(name: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
+  const found = listed(name);
+  if (!found) return undefined;
+  const [s, a] = found;
   const nodes: Record<string, J> = {};
-  const draft = draftOf(a);
-  const buttons = a.installable ? ["install", "preview"] : ["forward", "new", "preview", ...(a.added ? ["remove"] : [])];
-  nodes.top = { kind: "stack", axis: "column", children: ["head", "meta", ...(a.added ? ["added"] : []), "actions", "does", "files"] };
-  if (a.added) {
-    nodes.added = { kind: "row", kicker: "Added by", title: a.added.agent, spans: [{ time: now - a.added.ago, style: "age" }], on: { navigate: { chat: { topic: a.added.topic } } } };
-    nodes.remove = {
-      kind: "button",
-      label: "Remove",
-      style: "ghost",
-      confirm: `Remove ${a.name} from your apps? Pages already using it keep working; agents can no longer start it.`,
-      on: { action: "remove_app", args: { app: full(a) } },
-    };
-  }
+  const top = ["head", "facts"];
   nodes.head = { kind: "header", title: a.name, subtitle: a.summary };
-  nodes.meta = { kind: "text", style: "caption", text: [`Version ${a.version}`, a.source === "vendetta" ? "Vendetta" : a.source === "local" ? "Yours" : `From ${sourceLabel(a.source)}`, ...a.tags].join(" · ") };
-  nodes.actions = { kind: "stack", axis: "row", children: buttons };
-  nodes.forward = { kind: "button", label: "Send to an agent", style: "primary", on: { navigate: { forward: { draft } } } };
-  nodes.new = { kind: "button", label: "New agent with it", icon: { symbol: "plus" }, style: "secondary", on: { navigate: { new_agent: { draft } } } };
-  nodes.install = {
-    kind: "button",
-    label: "Install",
-    style: "primary",
-    confirm: `Install ${a.name} ${a.version} from ${sourceLabel(a.source)}? Agents may then use these ${a.files.length} files as they are now; a changed file asks you again.`,
-    on: { action: "install", args: { app: full(a) } },
-  };
-  nodes.preview = { kind: "button", label: "Preview", style: "ghost", on: { navigate: { page_view: { page: `${a.id}-preview`, preview: true } } } };
-  const does = a.does.map((line, n) => {
-    nodes[`does:${n}`] = { kind: "text", style: "body", text: line };
-    return `does:${n}`;
+  nodes.facts = { kind: "row", title: name, icon: iconOf(a), spans: [{ text: `Version ${a.version}` }, { text: sourceTitle(s), faint: true }, ...a.tags.map((t) => ({ text: t, tone: "muted" }))] };
+  if (s.trust === "added") {
+    nodes.trust = installed.has(name)
+      ? { kind: "notice", kicker: "Installed", text: `Version ${a.version} from ${s.name}.`, tone: "ok" }
+      : { kind: "notice", kicker: "Not installed", text: `From ${s.name}, a source you added. Agents can use it once you install it.`, tone: "ask" };
+    top.push("trust");
+  }
+  const local = LOCAL.find((l) => `local/${l.id}` === name);
+  if (local) {
+    nodes.added = withChat({ kind: "row", kicker: "Added by", title: CHATS[local.chat]?.title ?? "An ended chat", spans: [{ time: now - local.added, style: "age" }], chat_key: local.chat, on: { navigate: { chat: {} } } });
+    top.push("added");
+  }
+  const buttons: string[] = [];
+  const text = draft(name, a.name);
+  nodes.send = { kind: "button", label: "Send to an agent", style: "primary", on: { navigate: { forward: { draft: text } } } };
+  nodes.new = { kind: "button", label: "New agent with it", icon: { symbol: "plus" }, style: "secondary", on: { navigate: { new_agent: { draft: text } } } };
+  if (runs(s, a)) buttons.push("send", "new");
+  if (s.trust === "added" && !installed.has(name)) {
+    nodes.install = {
+      kind: "button",
+      label: "Install",
+      style: "primary",
+      on: { action: "install", args: { app: name } },
+      confirm: `Install ${a.name} ${a.version} from ${s.name} (${s.url})? Its files: ${a.files.map((f) => `${f.path} ${f.sha256.slice(0, 12)}`).join(", ")}.`,
+    };
+    buttons.push("install");
+  }
+  if (runs(s, a)) {
+    nodes.preview = { kind: "button", label: "Preview", style: "ghost", on: { action: "preview", args: { app: name } } };
+    buttons.push("preview");
+  }
+  if (local) {
+    nodes.remove = { kind: "button", label: "Remove", style: "ghost", on: { action: "local_remove", args: { id: a.id } }, confirm: `Remove ${a.name} from your apps? Pages in use keep working; agents can no longer start it.` };
+    buttons.push("remove");
+  }
+  nodes.buttons = { kind: "stack", axis: "row", children: buttons };
+  top.push("buttons");
+  const what = about(a.notes);
+  if (what) {
+    nodes["about-text"] = { kind: "text", text: what, style: "body" };
+    nodes.about = { kind: "section", title: "What it does", children: ["about-text"] };
+    top.push("about");
+  }
+  const files = a.files.map((f, i) => {
+    nodes[`f:${i}`] = { kind: "row", title: f.path, spans: [{ text: size(f.size), faint: true }, { text: f.sha256.slice(0, 12), mono: true, faint: true }] };
+    return `f:${i}`;
   });
-  nodes.does = { kind: "section", title: "What it does", children: does };
-  const files = a.files.map(([path, n]) => {
-    nodes[`file:${path}`] = { kind: "row", title: path, spans: [{ text: bytes(n), mono: true }] };
-    return `file:${path}`;
-  });
-  nodes.files = { kind: "section", title: "Files", children: files };
+  nodes["file-list"] = { kind: "list", children: files };
+  nodes.files = { kind: "section", title: "Files", children: ["file-list"] };
+  top.push("files");
+  nodes.top = { kind: "stack", axis: "column", children: top };
   return { title: a.name, root: "top", nodes };
 }
 
 /** A page of the plugin's: Apps, or an app's, built on request. */
 export function appsPageOf(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   if (page === "apps") return appsPage();
-  const app = APPS.find((a) => pageOf(a) === page);
-  return app ? appPage(app) : undefined;
+  const rest = page.startsWith("app-") ? page.slice(4) : undefined;
+  const at = rest?.indexOf("_") ?? -1;
+  return rest && at > 0 ? appPageOf(`${rest.slice(0, at)}/${rest.slice(at + 1)}`) : undefined;
 }
 
-/** `ui_action`: Update, Close, Install, Refresh, Remove, Add source. */
-export function appsAction(on: J): J {
+/** Preview: the app assembled into `preview-SOURCE-ID` with its starting state, opened with sending and saving off. */
+function preview(name: string): J {
+  const found = listed(name);
+  if (!found || !runs(...found)) return { ok: false, message: "That app does not run here" };
+  const [s, a] = found;
+  const page = `preview-${s.name}-${a.id}`;
+  if (!pageBlobId(page)) {
+    const html = s.trust === "official" ? assemble(a.id) : `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${a.name}</title></head><body><h1>${a.name}</h1><p>${a.summary}</p></body></html>`;
+    pageBlob(html, `${page}.html`);
+  }
+  pageStates[page] = s.trust === "official" ? JSON.parse(read(`${a.id}/state.json`)) : null;
+  return { ok: true, on: { navigate: { page_view: { page, preview: true } } } };
+}
+
+/** `ui_action`: the action the node published, with its args and, from an ask's fields, `context.fields`. */
+export function appsAction(on: J, context: J = {}): J {
   const args = on.args ?? {};
   switch (on.action) {
+    case "preview":
+      return preview(args.app);
     case "close": {
       const gone = instances.find((i) => i.page === args.page);
       instances = instances.filter((i) => i.page !== args.page);
@@ -336,49 +403,36 @@ export function appsAction(on: J): J {
     }
     case "update": {
       const i = instances.find((x) => x.page === args.page);
-      if (!i?.update) return { ok: false, message: "Nothing to update" };
-      const version = i.update;
-      delete i.update;
-      return { ok: true, notice: `${i.title} now runs ${version}; its state is kept` };
-    }
-    case "remove_app": {
-      const at = APPS.findIndex((a) => full(a) === args.app && a.source === "local");
-      if (at < 0) return { ok: false, message: "Only your own apps can be removed" };
-      const [gone] = APPS.splice(at, 1);
-      return { ok: true, notice: `Removed ${gone.name}`, on: { page: "apps" } };
+      if (!i?.newer) return { ok: false, message: "Nothing to update" };
+      delete i.newer;
+      return { ok: true, notice: `Updated ${i.title}; its state is kept` };
     }
     case "install":
+      installed.add(args.app);
       return { ok: true, notice: "Installed" };
-    case "refresh":
+    case "local_remove": {
+      const local = sources.find((s) => s.trust === "local")!;
+      const app = local.apps.find((a) => a.id === args.id);
+      if (!app) return { ok: false, message: "That app is not yours" };
+      local.apps = local.apps.filter((a) => a !== app);
+      return { ok: true, notice: `Removed ${app.name}`, on: { page: "apps" } };
+    }
+    case "source_add": {
+      const name = String(context.fields?.name ?? "").trim();
+      const url = String(context.fields?.url ?? "").trim();
+      if (!/^[a-z0-9-]{1,19}$/.test(name)) return { ok: false, message: "A source's name is a lowercase word" };
+      if (!url.startsWith("https://")) return { ok: false, message: "A source's index is an https URL" };
+      if (sources.some((s) => s.name === name)) return { ok: false, message: `There is already a source named ${name}` };
+      sources.push({ name, trust: "added", url, fetched: now, apps: [] });
+      return { ok: true, notice: `Added ${name}` };
+    }
+    case "source_refresh":
       return { ok: true, notice: "Refreshing" };
-    case "remove":
-      return { ok: false, message: "Only you can remove a source, from your own terminal" };
-    case "add_source":
-      return { ok: true, notice: "Run vendetta apps source add NAME URL in your terminal" };
+    case "source_remove":
+      sources = sources.filter((s) => s.name !== args.name);
+      return { ok: true, notice: `Removed ${args.name}` };
   }
   return { ok: false, message: "No such action" };
 }
 
-// MARK: The pages in the pages folder: two instances and a preview, as `use` assembles them.
-
-const checklist = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Release 0.9</title><style>
-:root{color-scheme:light dark}body{margin:0;padding:20px;font:15px/1.45 system-ui,sans-serif}h1{font-size:20px;margin:0 0 12px}
-label{display:flex;gap:8px;align-items:center;min-height:36px}
-</style></head><body><h1>Release 0.9</h1><div id="steps"></div>
-<script>
-vendetta.state.load().then((s) => { for (const step of (s && s.steps) || []) { const l = document.createElement("label"); const c = document.createElement("input"); c.type = "checkbox"; c.checked = step.done; l.append(c, step.text); document.getElementById("steps").append(l); } });
-</script></body></html>`;
-
-const STATES: Record<string, unknown> = {
-  // Today's session with the squat's first two sets ticked.
-  "gym-log-3f9a1c": { ...GYM_STATE, log: { sets: { "squat-0": { kg: "60", reps: "8", done: true, sent: true }, "squat-1": { kg: "60", reps: "8", done: true } }, warm: { w0: true, w1: true } } },
-  "release-checklist-b81d07": { version: 1, steps: [{ text: "Changelog written", done: true }, { text: "Tag pushed", done: false }] },
-  "gym-log-preview": GYM_STATE,
-};
-
-const PAGES: Record<string, string> = {
-  "gym-log-3f9a1c": GYM_PAGE,
-  "release-checklist-b81d07": checklist,
-  "gym-log-preview": GYM_PAGE,
-};
 resetApps();

@@ -334,7 +334,7 @@ export function handleUi(ws: any, frame: J): boolean {
       }
       if (frame.plugin === "apps") {
         const on = publishedOn(frame);
-        const body = typeof on?.action === "string" ? appsAction(on) : { ok: false, message: "No such action" };
+        const body = typeof on?.action === "string" ? appsAction(on, frame.context ?? {}) : { ok: false, message: "No such action" };
         setTimeout(() => {
           out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
           worldChanged();
