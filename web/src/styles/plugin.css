@@ -1062,3 +1062,7 @@ button.ui-line__nums:focus-visible {
 .ui-scroll > .ui-row--actions {
   width: auto;
 }
+/* An ask's text fields, under its words. */
+.dialog--confirm .field {
+  margin-top: var(--space-sm);
+}

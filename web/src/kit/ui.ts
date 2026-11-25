@@ -115,7 +115,7 @@ export function pageViewOf(route: UiRoute): { page: string; preview: boolean } |
 }
 
 /** The icons a contribution or button names, besides the providers' symbols; any other is drawn as `box`. */
-export const UI_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box", "grid", "plus", "team", "list", "bell"] as const;
+export const UI_SYMBOLS = ["code", "git", "cloud", "key", "mic", "sparkles", "server", "person", "crown", "box", "grid", "plus", "team", "list", "bell", "check", "image", "table", "form", "chart", "cards"] as const;
 export type UiSymbol = (typeof UI_SYMBOLS)[number];
 
 export function uiSymbol(symbol: unknown): UiSymbol {
@@ -378,7 +378,19 @@ export interface UiAsk {
   note?: string;
   cancel: string;
   choices: UiChoice[];
+  /** One-line text fields above the choices; a choice sends what was typed as `context.fields`. */
+  fields?: UiField[];
 }
+
+export interface UiField {
+  id: string;
+  label: string;
+  placeholder?: string;
+}
+
+/** The most an `ask` has, and the longest text a field sends. */
+export const ASK_FIELDS = 4;
+export const FIELD_MAX = 2000;
 
 /** An `ask` this client can show; nothing without text or a choice. A choice whose `on` this client cannot follow is left out. */
 export function askOf(value: unknown): UiAsk | undefined {
@@ -392,7 +404,13 @@ export function askOf(value: unknown): UiAsk | undefined {
     return [{ index, label: choice.label, ...(typeof choice.style === "string" ? { style: choice.style } : {}), ...(on ? { on } : {}) }];
   });
   if (!choices.length) return undefined;
+  const fields = (Array.isArray(ask.fields) ? ask.fields : []).flatMap((f): UiField[] => {
+    const field = obj(f);
+    if (typeof field.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(field.id) || typeof field.label !== "string" || !field.label) return [];
+    return [{ id: field.id, label: field.label, ...(typeof field.placeholder === "string" && field.placeholder ? { placeholder: field.placeholder } : {}) }];
+  }).slice(0, ASK_FIELDS);
   return {
+    ...(fields.length ? { fields } : {}),
     ...(typeof ask.title === "string" && ask.title ? { title: ask.title } : {}),
     text: ask.text,
     ...(typeof ask.note === "string" && ask.note ? { note: ask.note } : {}),
@@ -475,6 +493,7 @@ export interface NodeAction {
   label: string;
   on: UiOn;
   item: number;
+  ask?: UiAsk;
   icon?: { symbol?: string };
   /** Its accessible name, when its label alone does not say it. */
   aria?: string;
@@ -486,7 +505,8 @@ export function nodeActions(node: UiNode | undefined): NodeAction[] {
     const on = knownOn(action.on);
     if (typeof action.label !== "string" || !action.label || !on) return [];
     const icon = obj(action.icon);
-    return [{ label: action.label, on, item, ...(typeof icon.symbol === "string" ? { icon: { symbol: icon.symbol } } : {}), ...(typeof action.aria === "string" && action.aria ? { aria: action.aria } : {}) }];
+    const ask = askOf(action.ask);
+    return [{ label: action.label, on, item, ...(ask ? { ask } : {}), ...(typeof icon.symbol === "string" ? { icon: { symbol: icon.symbol } } : {}), ...(typeof action.aria === "string" && action.aria ? { aria: action.aria } : {}) }];
   });
 }
 
