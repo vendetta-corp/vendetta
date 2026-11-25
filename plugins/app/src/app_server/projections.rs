@@ -84,7 +84,7 @@ pub(super) fn link_chats_of(
         let chat = key(item)
             .as_str()
             .and_then(|key| chats.get(key))
-            .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
+            .filter(|thread| hub.topic(thread).is_some())
             .cloned();
         if let Some(chat) = chat {
             item["topic"] = json!(chat);

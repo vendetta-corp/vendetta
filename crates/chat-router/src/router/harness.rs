@@ -91,7 +91,7 @@ pub fn hub_snapshot(generation: &str, count: usize) -> Value {
 
 pub fn enable_hub(directory: &TempDir, harness: &Arc<Mutex<Harness>>, router: &mut Router) {
     harness.lock().hub_snapshot_path = Some(directory.path().join("snapshot.json"));
-    router.master_project = "project".into();
+    configure_master(harness, router);
     harness
         .lock()
         .services
@@ -185,6 +185,10 @@ pub struct Harness {
     pub opened: HashMap<String, crate::Opened>,
     pub groups_projects: bool,
     pub group_creates: Vec<String>,
+    /// `arrange_group` calls: group, project, rename, first.
+    pub arranged_groups: Vec<(String, String, bool, bool)>,
+    /// `place_first` calls.
+    pub placed_first: Vec<Destination>,
     pub fail_group: Option<String>,
     pub group_receipt: Option<String>,
     pub destination_group: Option<Option<String>>,
@@ -610,6 +614,23 @@ impl Transport for FakeTransport {
             .group_receipt
             .clone()
             .unwrap_or_else(|| format!("group-{}", harness.group_creates.len())))
+    }
+    fn arrange_group(
+        &mut self,
+        group: &str,
+        project: &str,
+        rename: bool,
+        first: bool,
+    ) -> Result<()> {
+        self.0
+            .lock()
+            .arranged_groups
+            .push((group.into(), project.into(), rename, first));
+        Ok(())
+    }
+    fn place_first(&mut self, destination: &Destination) -> Result<()> {
+        self.0.lock().placed_first.push(destination.clone());
+        Ok(())
     }
     fn opened_for(&mut self, agent: &Agent) -> crate::Opened {
         self.0
@@ -1069,17 +1090,17 @@ pub fn batch(cursor: &str, messages: &[(&str, &str)], more: bool) -> Value {
 pub fn open(
     path: PathBuf,
     harness: Arc<Mutex<Harness>>,
-    master: &str,
+    has_master: bool,
     stop: Arc<AtomicBool>,
 ) -> Router {
     let transport = Box::new(FakeTransport(harness.clone()));
-    open_with(path, harness, master, stop, transport)
+    open_with(path, harness, has_master, stop, transport)
 }
 
 pub fn open_with(
     path: PathBuf,
     harness: Arc<Mutex<Harness>>,
-    master: &str,
+    has_master: bool,
     stop: Arc<AtomicBool>,
     transport: Box<dyn Transport>,
 ) -> Router {
@@ -1136,7 +1157,7 @@ pub fn open_with(
                 ensure!(!harness.fail_master_start, "Uncertain startup");
                 Ok(
                     json!({"target":"$1:@1.%1","tmux_session_id":"$1","window":"@1",
-                        "pane":"%1","server_key":"server-exact","project":"project","created":true}),
+                        "pane":"%1","server_key":"server-exact","project":vendetta_protocol::CHATS,"created":true}),
                 )
             }
             "confirm_master_start" => Ok(json!({"confirmed":true})),
@@ -1578,7 +1599,7 @@ pub fn open_with(
             _ => bail!("Unexpected control operation"),
         }
     });
-    let mut router = Router::open(path, backend, transport, master.into(), stop, None).unwrap();
+    let mut router = Router::open(path, backend, transport, has_master, stop, None).unwrap();
     router.configure_harnesses(fixture_harnesses());
     router.configure_default_provider(ProviderId::new("claude").ok());
     router.configure_launch_providers(
@@ -1594,9 +1615,33 @@ pub fn reopen(directory: &TempDir, harness: &Arc<Mutex<Harness>>) -> Router {
     open(
         directory.path().join("state.json"),
         harness.clone(),
-        "",
+        false,
         Arc::new(AtomicBool::new(false)),
     )
+}
+
+/// Marks a listed agent the Master, as the worker does: in Chats, in the
+/// Master's folder.
+pub fn make_master(agent: &mut Value) {
+    agent["master"] = json!(true);
+    agent["project"] = json!(vendetta_protocol::CHATS);
+    agent["cwd"] = json!(vendetta_protocol::master_directory());
+}
+
+/// The owner has a Master, and the listed agent `live-a` is it.
+pub fn configure_master(harness: &Arc<Mutex<Harness>>, router: &mut Router) {
+    router.has_master = true;
+    let mut guard = harness.lock();
+    let harness = &mut *guard;
+    for agent in harness
+        .agents
+        .iter_mut()
+        .chain(harness.started_agents.iter_mut().flatten())
+    {
+        if agent["id"] == "live-a" {
+            make_master(agent);
+        }
+    }
 }
 
 pub fn fixture(state: &str) -> (TempDir, Arc<Mutex<Harness>>, Router) {
@@ -1827,13 +1872,14 @@ pub fn master_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     ready["tmux_session_id"] = json!("$1");
     ready["window"] = json!("@1");
     ready["pane"] = json!("%1");
+    make_master(&mut ready);
     {
         let mut h = harness.lock();
         h.agents.clear();
         h.started_agents = Some(vec![ready]);
         h.master_start_state = Some(directory.path().join("state.json"));
     }
-    router.master_project = "project".into();
+    router.has_master = true;
     router.configure_master_start(true);
     (directory, harness, router)
 }

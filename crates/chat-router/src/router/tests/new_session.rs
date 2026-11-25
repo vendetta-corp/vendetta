@@ -4,7 +4,7 @@ use super::*;
 
 fn reset_fixture() -> (TempDir, Arc<Mutex<Harness>>, Router) {
     let (directory, harness, mut router) = platform_fixture("idle", true);
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     {
         let mut h = harness.lock();
         h.agents[0]["process_key"] = json!(vendetta_protocol::process_key(
@@ -37,7 +37,7 @@ fn claude_reset_commands_are_local_only_without_mutation_or_pending_intent() {
             let (_directory, harness, mut router) = platform_fixture("idle", true);
             harness.lock().agents[0]["provider"] = json!("claude");
             if master {
-                router.master_project = "project".into();
+                configure_master(&harness, &mut router);
             }
             router.tick().unwrap();
             let destination = router.state.topics[0].destination.clone();
@@ -85,7 +85,7 @@ fn master_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
         let mut router = open(
             directory.path().join("state.json"),
             harness.clone(),
-            "project",
+            true,
             Arc::new(AtomicBool::new(false)),
         );
         let _ = router.tick();
@@ -114,7 +114,8 @@ fn master_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
 #[test]
 fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() {
     let (directory, harness, mut router) = reset_fixture();
-    router.master_project = "another-project".into();
+    // A chat in Chats beside the Master's place: reset as any agent is.
+    harness.lock().agents[0]["master"] = json!(false);
     let destination = router.state.topics[0].destination.clone();
     let process = router.state.topics[0].process_key.clone();
     let next = reset_agent(&harness);
@@ -125,7 +126,7 @@ fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
-        "another-project",
+        true,
         Arc::new(AtomicBool::new(false)),
     );
     // The tick reports the pending checkpoint observed before reconciliation.
@@ -147,7 +148,8 @@ fn worker_reset_keeps_destination_and_followup_uses_new_session_after_restart() 
 #[test]
 fn worker_reset_uncertainty_blocks_replay_not_other_workers_in_the_project() {
     let (directory, harness, mut router) = reset_fixture();
-    router.master_project.clear();
+    router.has_master = false;
+    harness.lock().agents[0]["master"] = json!(false);
     harness.lock().fail_input = true;
     update(&mut router, &harness, 1, "/new", false);
     assert!(router.tick().is_err());
@@ -181,7 +183,7 @@ fn master_reset_uncertain_submission_never_replays_or_restores_previous_session(
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
-        "project",
+        true,
         Arc::new(AtomicBool::new(false)),
     );
     for (sequence, text, root) in [
@@ -243,7 +245,8 @@ fn conversation_reset_rejects_unsafe_requests_and_unknown_process_identity() {
     {
         let (_directory, harness, mut router) = reset_fixture();
         if !master {
-            router.master_project.clear();
+            router.has_master = false;
+            harness.lock().agents[0]["master"] = json!(false);
         }
         let mut incoming = rich_update(1, router.state.topics[0].destination.clone().unwrap());
         incoming.text = Some("/new".into());
@@ -294,12 +297,13 @@ fn conversation_reset_identity_loss_replacement_and_conflicts_cannot_create_topi
     {
         let (_directory, harness, mut router) = reset_fixture();
         if !master {
-            router.master_project = "another-project".into();
+            harness.lock().agents[0]["master"] = json!(false);
         }
         let mut next = reset_agent(&harness);
         if guard == "bound" {
             let mut bound = next.clone();
             bound["project"] = json!("worker");
+            bound["master"] = json!(false);
             bound["process_key"] = json!("other-process");
             router
                 .adopt(&serde_json::from_value(bound).unwrap(), false)
@@ -379,7 +383,7 @@ fn master_reset_baseline_race_pins_candidate_and_keeps_old_binding() {
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
-        "project",
+        true,
         Arc::new(AtomicBool::new(false)),
     );
     let _ = router.tick();

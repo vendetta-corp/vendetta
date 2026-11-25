@@ -173,57 +173,83 @@ fn a_received_project_with_no_agents_is_a_group_named_for_its_sharer() {
     assert_eq!(again["value"]["received"][0]["group"], group["id"]);
 }
 
-/// With a person's Master off, the chats of the project kept for it reach no
-/// device: not in a snapshot, never as a topic event, and their history
-/// rows link no chat.
+/// The Master's chat is the one whose agent the worker marks the Master,
+/// never one named "Master"; Chats is listed as any project, with both.
 #[test]
-fn chats_of_the_project_kept_for_a_master_that_is_off_reach_no_device() {
+fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
     let fixture = fixture();
-    {
-        let mut state = fixture.hub.lock();
-        state.has_master = false;
-        state.kept_master = "master".into();
-    }
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let kept = app.create_group("master").unwrap();
-    let old = app.create("✓ Master", Some(&kept)).unwrap().thread.unwrap();
-    let group = app.create_group("pinebox").unwrap();
-    let shown = app
-        .create("✓ pinebox / plan", Some(&group))
-        .unwrap()
-        .thread
-        .unwrap();
+    let chats = app.create_group(vendetta_protocol::CHATS).unwrap();
+    let master = app.create("✓ Master", Some(&chats)).unwrap();
+    let chat = app.create("✓ Master", Some(&chats)).unwrap();
+    let bound = |destination: &crate::Destination, key: &str, master: bool| crate::Chat {
+        destination: destination.clone(),
+        conversation_key: key.into(),
+        muted: false,
+        kept: false,
+        ephemeral: false,
+        deletes_ms: None,
+        machine: None,
+        declared: None,
+        shared: None,
+        shared_key: None,
+        shares: Vec::new(),
+        reload_pending: false,
+        stale_ms: None,
+        master,
+    };
+    crate::Transport::set_chats(
+        &mut app,
+        &[
+            bound(&master, "conversation-master", true),
+            bound(&chat, "conversation-chat", false),
+        ],
+    );
     let (_socket, _, snapshot) = pair(&fixture);
-    let topics: Vec<&str> = snapshot["topics"]
+    let marked: Vec<(&str, bool)> = snapshot["topics"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|topic| topic["id"].as_str().unwrap())
+        .map(|topic| {
+            (
+                topic["id"].as_str().unwrap(),
+                topic["master"].as_bool().unwrap_or(false),
+            )
+        })
         .collect();
-    assert_eq!(topics, [shown.as_str()], "{snapshot}");
+    let (master, chat) = (master.thread.unwrap(), chat.thread.unwrap());
+    assert!(marked.contains(&(master.as_str(), true)), "{snapshot}");
+    assert!(marked.contains(&(chat.as_str(), false)), "{snapshot}");
+    assert_eq!(snapshot["groups"][0]["id"], chats.as_str(), "{snapshot}");
     let hub = fixture.hub.lock();
-    assert!(hub.hidden(hub.topic(&old).unwrap()));
-    assert!(!hub.hidden(hub.topic(&shown).unwrap()));
+    assert!(hub.master_chat(Some(&master)));
+    assert!(!hub.master_chat(Some(&chat)));
+    drop(hub);
+    // Without a Master, the chat that was its is an ordinary chat.
+    fixture.hub.lock().has_master = false;
+    let (_socket, _, snapshot) = pair(&fixture);
+    assert!(
+        snapshot["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|topic| topic["master"] != true),
+        "{snapshot}"
+    );
 }
 
 /// A project whose only chat was deleted, as auto-delete does, stays a group
 /// devices list, so the apps keep it on their projects view. A shared project
-/// whose share ended, and the project kept for a Master that is off, do not.
+/// whose share ended does not.
 #[test]
 fn a_project_with_no_chats_left_is_still_listed() {
     let fixture = fixture();
-    {
-        let mut state = fixture.hub.lock();
-        state.has_master = false;
-        state.kept_master = "master".into();
-    }
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
     let calendar = app.create_group("shkolo-calendar").unwrap();
     let only = app
         .create("✓ shkolo-calendar / calendar", Some(&calendar))
         .unwrap();
     app.delete_topic(&only).unwrap();
-    app.create_group("master").unwrap();
     let ended = crate::shared_project("ana", "groceries");
     app.create_group(&ended).unwrap();
     let (_socket, _, snapshot) = pair(&fixture);

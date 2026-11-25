@@ -73,8 +73,7 @@ fn fixture_idle(control: Option<&str>, idle: Duration) -> Fixture {
         teams: false,
         voice_max_seconds: 900,
         rewrite: None,
-        master_project: "master".into(),
-        kept_project: String::new(),
+        has_master: true,
         idle,
     };
     let address = start(&settings, &options, hub.clone(), stop.clone()).unwrap();

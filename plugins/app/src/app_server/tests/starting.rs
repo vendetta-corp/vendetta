@@ -607,3 +607,56 @@ fn a_managers_voice_note_is_transcribed_into_its_brief_and_read_once_briefed() {
             .is_none_or(|list| list.iter().all(|m| m.from != wire::Sender::Owner))
     );
 }
+
+/// Neither project nor folder: a new chat, opened in Chats; the worker gets
+/// neither and makes its folder. A folder without its project is refused.
+#[test]
+fn a_create_with_no_project_starts_a_chat_in_chats() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp",
+                "server_key":"server","pane":"%9","target":"Chats:@1.%9"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"f","action":"create","args":{"cwd":"/tmp",
+            "provider":"omp"}}),
+    );
+    let refused = next_of(&mut socket, "agents_result");
+    assert_eq!(refused["ok"], false, "{refused}");
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project":"","cwd":"",
+            "provider":"omp","prompt":"Plan the trip"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    let meta = fixture.hub.lock().topic(&created.topic).cloned().unwrap();
+    let group = meta.group.clone().unwrap();
+    assert_eq!(
+        fixture.hub.lock().group(&group),
+        Some(vendetta_protocol::CHATS)
+    );
+    wait_until("the start's end", || {
+        start(&fixture, &created.topic).is_none()
+    });
+    let calls = calls.lock().unwrap().clone();
+    let creates: Vec<&Value> = calls
+        .iter()
+        .filter(|(method, _)| method == "create_agent")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(creates.len(), 2, "{calls:?}");
+    for params in creates {
+        assert!(params.get("project").is_none(), "{params}");
+        assert!(params.get("cwd").is_none(), "{params}");
+    }
+}

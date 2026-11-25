@@ -94,7 +94,7 @@ fn crashed_private_view_never_replays_or_blocks_root_input_after_restart() {
     let (directory, harness, mut router) = fixture("idle");
     harness.lock().status_enabled = true;
     harness.lock().drawing = Some(discord_drawing());
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     router.tick().unwrap();
     let view = dashboard_click(&router, "d:refresh");
     {
@@ -113,7 +113,7 @@ fn crashed_private_view_never_replays_or_blocks_root_input_after_restart() {
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
-        "project",
+        true,
         Arc::new(AtomicBool::new(false)),
     );
     update(

@@ -174,7 +174,7 @@ impl Router {
         if !self.transport.owner_chat() {
             return Some("excluded: only Telegram- and app-bound conversations are in scope");
         }
-        if !self.master_project.is_empty() && agent.project == self.master_project {
+        if self.is_master(agent) {
             return Some("excluded: configured Master is protected");
         }
         let Some(topic) = self.state.topics.iter().find(|topic| {
@@ -184,9 +184,6 @@ impl Router {
         }) else {
             return Some("excluded: no exact Telegram conversation binding");
         };
-        if !self.master_project.is_empty() && topic.project == self.master_project {
-            return Some("excluded: configured Master is protected");
-        }
         if !topic.session_known
             || topic.destination.is_none()
             || topic.deleted

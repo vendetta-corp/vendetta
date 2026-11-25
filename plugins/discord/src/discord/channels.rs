@@ -264,6 +264,73 @@ impl Discord {
         Ok(id.to_owned())
     }
 
+    /// A project category under its project's name when `rename`, and at the
+    /// top of the categories when `first` (Chats): one read, then at most one
+    /// PATCH carrying both, whose receipt must keep the category's scope.
+    pub(super) fn arrange_category(
+        &mut self,
+        id: &str,
+        project: &str,
+        rename: bool,
+        first: bool,
+    ) -> Result<()> {
+        self.pin_scope()?;
+        let metadata = self.pin_group(id)?;
+        let mut change = serde_json::Map::new();
+        if rename {
+            let name = category_name(&crate::project_label(project))?;
+            if metadata["name"] != name.as_str() {
+                change.insert("name".into(), json!(name));
+            }
+        }
+        if first && metadata["position"] != 0 {
+            change.insert("position".into(), json!(0));
+        }
+        if change.is_empty() {
+            return Ok(());
+        }
+        check_stop(&self.stop)?;
+        let changed = self.request(
+            "PATCH",
+            &format!("/channels/{id}"),
+            Some(&Value::Object(change.clone())),
+            true,
+        )?;
+        self.check_group(&changed, id)?;
+        ensure!(
+            change
+                .get("name")
+                .is_none_or(|name| changed["name"] == *name),
+            "Discord project category rename unconfirmed; not retried"
+        );
+        Ok(())
+    }
+
+    /// A conversation channel first in its category: one read, then a
+    /// position PATCH only when it is elsewhere.
+    pub(super) fn place_channel_first(&mut self, destination: &Destination) -> Result<()> {
+        let metadata = self.pin_metadata(destination, true)?;
+        if metadata["position"] == 0 {
+            return Ok(());
+        }
+        check_stop(&self.stop)?;
+        let channel = destination
+            .thread
+            .as_deref()
+            .expect("conversation was pinned");
+        let moved = self.request(
+            "PATCH",
+            &format!("/channels/{channel}"),
+            Some(&json!({"position": 0})),
+            true,
+        )?;
+        self.check_conversation(
+            &moved,
+            channel,
+            destination.group.as_deref().expect("pinned group"),
+        )
+    }
+
     pub(super) fn create_channel(
         &mut self,
         name: &str,

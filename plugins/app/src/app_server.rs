@@ -84,10 +84,8 @@ pub(crate) struct Options {
     pub voice_max_seconds: u32,
     /// `[plugins.app.narration.rewrite]`.
     pub rewrite: Option<crate::narration::RewriteSettings>,
-    /// `[master] project`, empty without a Master.
-    pub master_project: String,
-    /// `[master] kept`, the project kept for a Master that is off.
-    pub kept_project: String,
+    /// The owner has a Master: `[master.start]` is set.
+    pub has_master: bool,
     /// How long a connection may send nothing, not even a pong: `IDLE`.
     pub idle: Duration,
 }
@@ -221,8 +219,7 @@ pub(crate) fn start(
     let web = crate::app_web::root(settings.web.as_deref())?;
     {
         let mut state = hub.lock();
-        state.has_master = !options.master_project.is_empty();
-        state.kept_master = options.kept_project.clone();
+        state.has_master = options.has_master;
     }
     hub.voice_max_seconds.store(
         options.voice_max_seconds,

@@ -356,7 +356,7 @@ fn native_queue_requires_an_authorized_live_omp_topic_without_questions() {
             }
             _ => {}
         }
-        router.master_project = "project".into();
+        configure_master(&harness, &mut router);
         router.tick().unwrap();
         if blocked == "replacement" {
             let mut replacement = agent("running");
@@ -477,9 +477,9 @@ fn commands_work_without_master_and_unknown_providers_are_ignored() {
 }
 
 #[test]
-fn root_master_requires_unique_project_on_both_sides_of_read() {
+fn root_master_requires_a_unique_master_on_both_sides_of_read() {
     let (_directory, harness, mut router) = fixture("idle");
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     router.tick().unwrap();
     update(&mut router, &harness, 1, "first root input", true);
     router.tick().unwrap();
@@ -488,7 +488,10 @@ fn root_master_requires_unique_project_on_both_sides_of_read() {
     another["id"] = json!("second");
     another["conversation_key"] = json!("conversation-b");
     another["process_key"] = json!("process-b");
-    harness.lock().after_read = Some(vec![agent("idle"), another]);
+    make_master(&mut another);
+    let mut master = agent("idle");
+    make_master(&mut master);
+    harness.lock().after_read = Some(vec![master, another]);
     update(&mut router, &harness, 2, "racing root input", true);
     assert!(router.tick().is_err());
     assert_eq!(mutations(&harness).len(), 1);
@@ -526,7 +529,7 @@ fn corrupt_mismatched_symlink_and_oversized_state_are_preserved() {
             path.clone(),
             Backend::script(|_, _| unreachable!()),
             Box::new(FakeTransport(harness.clone())),
-            "".into(),
+            false,
             Arc::new(AtomicBool::new(false)),
             None,
         );

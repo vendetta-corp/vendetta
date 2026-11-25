@@ -274,7 +274,7 @@ fn root_master_failed_start_consumes_prompt_across_restart_but_allows_new_live_i
         let mut router = open(
             directory.path().join("state.json"),
             harness.clone(),
-            "project",
+            true,
             Arc::new(AtomicBool::new(false)),
         );
         router.configure_master_start(config);
@@ -318,7 +318,7 @@ fn root_master_interrupted_wait_never_replays_claim_on_restart() {
     let mut router = open(
         directory.path().join("state.json"),
         harness.clone(),
-        "project",
+        true,
         Arc::new(AtomicBool::new(false)),
     );
     router.configure_master_start(config);
