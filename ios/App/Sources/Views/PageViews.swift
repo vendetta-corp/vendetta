@@ -178,7 +178,7 @@ struct PageViewer: View {
                     }
                 }
                 // Save as app: the ask goes to the chat's composer, which shows next.
-                if let topic, let name = page.page {
+                if let topic, let name = page.page, model.isAppInstance(name) == false {
                     ToolbarItem(placement: .topBarTrailing) {
                         SaveAsAppButton(page: name, title: pin?.title ?? page.title, topic: topic) {
                             dismiss()

@@ -112,7 +112,8 @@ struct AppPageScreen: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if let chat, case .success(let page)? = opened {
+        // No slot at all while it does not show: an empty one draws as a bare circle.
+        if let chat, case .success(let page)? = opened, model.isAppInstance(view.page) == false {
             ToolbarItem(placement: .topBarLeading) {
                 SaveAsAppButton(page: view.page, title: page.title, topic: chat) {
                     if !model.wide { chatOpen = true }
@@ -129,7 +130,8 @@ struct AppPageScreen: View {
             if let chat {
                 ChatView(topic: chat)
                     .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
+                        // Leading, as words: the chat's own buttons take the trailing side.
+                        ToolbarItem(placement: .topBarLeading) {
                             Button("Open Chat") {
                                 chatOpen = false
                                 model.pageViewAsk = nil
