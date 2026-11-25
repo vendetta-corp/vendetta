@@ -132,13 +132,11 @@ impl Files {
     }
 }
 
-/// What a set of files is, for telling versions apart: their paths and hashes.
+/// What an app is, for telling versions apart and pinning an install: the
+/// whole entry, manifest and files with their hashes and URLs, as canonical
+/// JSON (the entry's fields in their fixed order).
 pub fn digest(app: &App) -> String {
-    let mut text = String::new();
-    for file in &app.files {
-        text.push_str(&format!("{}\n{}\n", file.path, file.sha256));
-    }
-    sha256_hex(text.as_bytes())[..16].to_owned()
+    sha256_hex(&serde_json::to_vec(app).expect("an app serializes"))
 }
 
 pub struct Store {
@@ -782,6 +780,25 @@ pub mod tests {
                 .list
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_install_pin_covers_the_whole_manifest() {
+        let root = tempfile::tempdir().unwrap();
+        let store = sources(root.path(), &Fake::default());
+        let app = store.listed("vendetta/gym").unwrap().1.clone();
+        let changes: [fn(&mut App); 5] = [
+            |a| a.entry = "AGENT.md".into(),
+            |a| a.agent = None,
+            |a| a.version = "9".into(),
+            |a| a.name = "Other".into(),
+            |a| a.files[0].url = Some("https://x.example/a".into()),
+        ];
+        for change in changes {
+            let mut changed = app.clone();
+            change(&mut changed);
+            assert_ne!(digest(&changed), digest(&app), "{changed:?}");
+        }
     }
 
     #[test]
