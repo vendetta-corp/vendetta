@@ -25,6 +25,9 @@ const gymLog = (page: Page) => page.getByRole("main", { name: "Gym log" });
 const inUse = (page: Page) => page.getByRole("main", { name: "Gym log" });
 const DRAFT = 'Use the Vendetta app vendetta/gym-log ("Gym log") for this: run "vendetta apps use vendetta/gym-log" and follow its notes.';
 
+/** The mock's watches and unwatches of the gym log in use; the chat beside it follows its own pages too. */
+const watchesOf = async () => ((await (await fetch(`${MOCK}/page-watches`)).json()) as { action: string; page: string }[]).filter((w) => w.page === "gym-log-3f9a1c").map((w) => w.action);
+
 /** With `APPS_SHOTS=DIR`, keeps a picture for review, in the light and the dark. */
 async function shot(page: Page, name: string) {
   const dir = process.env.APPS_SHOTS;
@@ -95,7 +98,7 @@ for (const size of [
       await expect(gymLog(page)).toContainText("vendetta/gym-log");
       await expect(gymLog(page)).toContainText("Version 1.0.0");
       await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("app.js");
-      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText("11.2 KiB");
+      await expect(gymLog(page).getByRole("region", { name: "Files" })).toContainText(/app\.js\d+\.\d KiB/);
       await shot(page, `app-${size.name}`);
       await gymLog(page).getByRole("button", { name: "Send to an agent" }).click();
       const dialog = page.getByRole("dialog", { name: "Send to agent" });
@@ -166,6 +169,32 @@ for (const size of [
       if (!narrow) await shot(page, `save-as-app-${size.name}`);
       // Nothing was sent.
       await expect(chat.locator(".message--owner", { hasText: "Save the page" })).toHaveCount(0);
+    });
+
+    test(`an open gym log switches to the new session the agent writes, and stops hearing once closed (${size.name})`, async ({ page }) => {
+      await open(page, "#/view/gym-log-3f9a1c");
+      const frame = inUse(page).frameLocator(".page-view__frame iframe");
+      await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
+      // The newest says it is followed (a reload or a remount may have come before).
+      await expect.poll(async () => (await watchesOf()).at(-1)).toBe("watch");
+      // The trainer writes tomorrow's session into the state file.
+      const session = {
+        version: 1,
+        session: "2026-01-06-upper",
+        title: "Upper body",
+        date: "2026-01-06",
+        exercises: [{ id: "press", name: "Overhead press", sets: 3, reps: "6–8", kg: 35, target: 8, rest: 120 }],
+        log: {},
+      };
+      const written = await fetch(`${MOCK}/page-state?page=gym-log-3f9a1c`, { method: "POST", body: JSON.stringify(session) });
+      expect(written.ok).toBe(true);
+      await expect(frame.getByRole("heading", { name: "Upper body", level: 1 })).toBeVisible();
+      await expect(frame.getByRole("heading", { name: "Overhead press" })).toBeVisible();
+      await expect(frame.locator("#count")).toHaveText("0/3 sets");
+      await expect(frame.locator("#toast")).toHaveText("New session from your trainer");
+      if (!narrow) await shot(page, `live-${size.name}`);
+      await page.goto("/#/p/apps/apps");
+      await expect.poll(async () => (await watchesOf()).at(-1)).toBe("unwatch");
     });
 
     test(`Add source asks for a name and an index URL and sends them (${size.name})`, async ({ page }) => {

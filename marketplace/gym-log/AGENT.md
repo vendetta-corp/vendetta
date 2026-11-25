@@ -33,7 +33,7 @@ writes only `log`. Write a temporary file and rename it over the state file.
 ```
 
 - `version`: 1. `session`: a new unique id for each session; a page open on the old
-  one switches to the new one when it next saves or comes back to the screen.
+  one switches to the new one as soon as you write it.
 - `title`, `date`, `note` head the page; `minutes` is the planned length; `trainer`
   names you on the Send button ("Send 3 sets to coach").
 - `send_each_set`: true sends each set the moment it is ticked, so you can start rest

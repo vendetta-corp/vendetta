@@ -144,7 +144,8 @@ const PAGE_POLICY = "default-src 'none'; script-src 'unsafe-inline'; style-src '
 
 /**
  * The script every page runs first. It offers `vendetta.send(text)` and
- * `vendetta.state`, and keeps the `webkit.messageHandlers.vendetta` handler
+ * `vendetta.state` (`load`, `save`, and `onchange`, which the host calls with
+ * each new saved value it hears of), and keeps the `webkit.messageHandlers.vendetta` handler
  * the skill used. Requests travel on a private channel the page's own code
  * never sees: the script removes itself before the page runs, so the token
  * that opened the channel is gone too. A send counts only within five
@@ -157,7 +158,8 @@ var me=document.currentScript;if(me&&me.parentNode)me.parentNode.removeChild(me)
 parent.postMessage({vendettaPage:token,kind:"hello"},"*",[channel.port2]);
 function note(e){if(e.isTrusted)touched=Date.now()}
 addEventListener("click",note,true);addEventListener("keydown",note,true);
-port.onmessage=function(e){var d=e.data||{},w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
+var listeners=[];
+port.onmessage=function(e){var d=e.data||{};if(d.method==="state"){listeners.slice().forEach(function(f){try{f(d.value===undefined?null:d.value)}catch(err){console.error(err)}});return}var w=waiting[d.id];if(!w)return;delete waiting[d.id];if(d.ok)w.resolve(d.value===undefined?null:d.value);else w.reject(new Error(d.message||"Vendetta refused it"))};
 function call(method,fields){return new Promise(function(resolve,reject){var id=String(++seq);waiting[id]={resolve:resolve,reject:reject};var m={id:id,method:method};for(var k in fields)m[k]=fields[k];port.postMessage(m)})}
 function send(text){
 if(typeof text!=="string"||!text.trim())return Promise.reject(new Error("vendetta.send needs text"));
@@ -166,7 +168,8 @@ return call("send",{text:text});
 }
 function save(value){var json;try{json=JSON.stringify(value)}catch(e){return Promise.reject(new Error("vendetta.state.save takes plain JSON"))}if(json===undefined)return Promise.reject(new Error("vendetta.state.save takes plain JSON"));return call("save",{json:json})}
 function load(){return call("load",{})}
-var api={send:send,state:Object.freeze({load:load,save:save})};
+function onchange(f){if(typeof f!=="function")throw new TypeError("vendetta.state.onchange takes a function");listeners.push(f);return function(){var i=listeners.indexOf(f);if(i>=0)listeners.splice(i,1)}}
+var api={send:send,state:Object.freeze({load:load,save:save,onchange:onchange})};
 window.vendetta=Object.freeze(api);
 var handler={postMessage:function(m){if(m&&typeof m.reply==="string")send(m.reply).catch(function(e){console.warn(e.message)})}};
 window.webkit=window.webkit||{};window.webkit.messageHandlers=window.webkit.messageHandlers||{};

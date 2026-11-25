@@ -85,6 +85,8 @@ In the Vendetta app and web client, the page has `window.vendetta`:
 - `await vendetta.state.load()` gives the page's saved JSON value, or `null`
   before the first save. `await vendetta.state.save(value)` replaces it, up to
   256 KiB. Save on every change; every device sees the same state.
+- `const stop = vendetta.state.onchange((value) => …)` hears each new saved value while
+  the page is open (you rewrote the state file, or another device saved), never its own save.
 - Opened from a file outside the app, `window.vendetta` is undefined. Keep the
   page readable and say that sending and saving need the app.
 

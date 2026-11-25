@@ -1,6 +1,6 @@
 // Pages and timers: the `page` and `timer` requests.
 
-import type { J } from "./base";
+import { type J, sockets } from "./base";
 import { instanceTopic } from "./apps";
 import { emit, later, out } from "./engine";
 import { messages, pageBlobId, pageNameOf, pageStates, pageTitleOf, topics } from "./world";
@@ -47,6 +47,22 @@ export function handlePage(ws: any, frame: J) {
       if (!name) return result({ ok: false, message: "That page is no longer available" });
       if (Buffer.byteLength(JSON.stringify(args.data ?? null)) > 256 * 1024) return result({ ok: false, message: "A page's state is at most 256 KiB" });
       pageStates[name] = args.data ?? null;
+      // Every other connection following it hears the save; this one does not.
+      tellFollowers(name, ws);
+      return result({ ok: true });
+    }
+    case "watch": {
+      const name = pageNameOf(args.blob);
+      if (!name) return result({ ok: false, message: "That page is no longer available" });
+      const following = followed(ws);
+      if (!following.has(name) && following.size >= 16) return result({ ok: false, message: "A connection follows at most 16 pages" });
+      following.add(name);
+      watches.push({ action: "watch", page: name });
+      return result({ ok: true, data: { page: name, state: pageStates[name] ?? null } });
+    }
+    case "unwatch": {
+      followed(ws).delete(String(args.page));
+      watches.push({ action: "unwatch", page: String(args.page) });
       return result({ ok: true });
     }
   }
@@ -63,4 +79,25 @@ export function handleTimer(ws: any, frame: J) {
   out(ws, JSON.stringify({ type: "timer_result", request: frame.request, ok: true }));
   emit({ type: "edit", message });
   return;
+}
+
+/** The pages each connection follows (`watch`), by name. */
+const followed = (ws: any): Set<string> => (ws.data.pageWatch ??= new Set<string>());
+/** Every watch and unwatch the mock took, in order, for tests. */
+export const watches: { action: string; page: string }[] = [];
+
+/** `page_state` to each connection following `page` but `except`, with its saved value now. */
+function tellFollowers(page: string, except?: any) {
+  const frame = JSON.stringify({ type: "page_state", page, data: pageStates[page] ?? null });
+  for (const ws of sockets) if (ws !== except && ws.data.authed && followed(ws).has(page)) out(ws, frame);
+}
+
+/** `POST /page-state?page=NAME` with JSON writes the page's state as an agent rewrites its file; `GET /page-watches` lists the watches. */
+export async function pageStateRoute(request: Request, url: URL): Promise<Response | undefined> {
+  if (url.pathname === "/page-watches") return Response.json(watches);
+  if (url.pathname !== "/page-state" || request.method !== "POST") return undefined;
+  const page = url.searchParams.get("page") ?? "";
+  pageStates[page] = await request.json();
+  tellFollowers(page);
+  return new Response("ok");
 }
