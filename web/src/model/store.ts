@@ -51,6 +51,7 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import type { Overview } from "../kit/people";
 import { type UiHeld, UiSlice } from "./slices/ui";
+import { draftAfter } from "../kit/forward";
 import { type UiContribution, pageLink } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
@@ -1682,6 +1683,16 @@ export class AppStore {
     else delete drafts[k];
     this.drafts = drafts;
     writeLocal("drafts", drafts);
+    this.changed();
+  }
+
+  /** The newest draft put into a chat from outside its composer, which then shows it. */
+  draftPut?: { key: string; n: number };
+
+  /** Puts `text` after a chat's draft, and a composer showing that chat takes it at once. */
+  putDraft(text: string, topic?: string) {
+    this.setDraft(draftAfter(this.draft(topic), text), topic);
+    this.draftPut = { key: chat.key(topic), n: (this.draftPut?.n ?? 0) + 1 };
     this.changed();
   }
 

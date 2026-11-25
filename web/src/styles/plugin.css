@@ -1034,3 +1034,10 @@ button.ui-line__nums:focus-visible {
 .ui-grid > .ui-row--actions > .ui-row__main > .ui-row__icon {
   margin-top: 2px;
 }
+/* A section inside a section: a quieter label, without its own rule. */
+.ui-section .ui-section > .ui-section__title {
+  margin-top: var(--space-xs);
+  padding-bottom: 0;
+  border-bottom: 0;
+  font-size: var(--q-meta);
+}

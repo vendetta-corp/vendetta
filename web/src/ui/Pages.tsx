@@ -1,11 +1,12 @@
 // Agents' interactive pages: the card in the chat, the full-size viewer, the
 // host side of the page API, and what a page sent with the agent's answer.
 import { KIT } from "../kit/constants";
-import { ArrowUpRight, Download, Maximize2, MoreHorizontal, Pin as PinIcon, PinOff, X } from "lucide-react";
+import { ArrowUpRight, Download, Maximize2, MoreHorizontal, PackagePlus, Pin as PinIcon, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
-import { exchange, pageDocument, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
+import { exchange, pageDocument, pageName, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
+import { opensPageView, saveAsAppDraft } from "../kit/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Dots } from "./Bars";
 import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
@@ -227,6 +228,29 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
   );
 }
 
+/**
+ * Save as app, for a page with a chat that no plugin page opens as its own (an app's
+ * instance, as the Apps page lists them): puts a draft in that chat's composer asking
+ * its agent to make the page an app in the owner's marketplace. It never sends.
+ */
+export function SaveAsApp({ name, title, topic, onSaved }: { name: string; title: string; topic: string; onSaved: () => void }) {
+  const instance = useApp((s) => [...s.uiPages.values()].some((held) => !!held.data && opensPageView(held.data, name)));
+  if (instance) return null;
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={<PackagePlus size={14} />}
+      onClick={() => {
+        store.putDraft(saveAsAppDraft(title, name), topic);
+        onSaved();
+      }}
+    >
+      Save as app
+    </Button>
+  );
+}
+
 /** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none. */
 export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string | null; title?: string; onClose: () => void }) {
   const { url, html, missing } = usePage(page.id);
@@ -234,12 +258,24 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
   const pin = usePin(topic, page);
   const [sent, setSent] = useState<string>();
   const title = html ? pageTitle(html, page.fileName) : (known ?? pageTitle("", page.fileName));
+  const name = pageName(page);
   const actions = (
     <>
       {pin.canPin && (
         <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
       )}
       {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, page.fileName ?? "page.html")} />}
+      {typeof topic === "string" && name && (
+        <SaveAsApp
+          name={name}
+          title={title}
+          topic={topic}
+          onSaved={() => {
+            onClose();
+            store.show({ kind: "topic", topic });
+          }}
+        />
+      )}
     </>
   );
   return (

@@ -896,6 +896,12 @@ pub fn ui_visible(page: &str, filter: &str) -> String {
     crate::ui::visible_json(page, filter)
 }
 
+/// The draft the page viewer's Save as app puts in the page's chat.
+#[wasm_bindgen(js_name = saveAsAppDraft)]
+pub fn save_as_app_draft(title: &str, page: &str) -> String {
+    crate::ui::save_as_app_draft(title, page)
+}
+
 /// The page a `navigate` route opens in the viewer, as JSON (`ui::PageView`),
 /// or `null` when it is no `page_view` of a page's name.
 #[wasm_bindgen(js_name = uiPageView)]
