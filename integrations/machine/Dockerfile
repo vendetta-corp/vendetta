@@ -1,6 +1,7 @@
 # A Vendetta project machine. Two ways to get its programs:
 # - `vendetta machine image build --local` copies this install's vendetta and
-#   vendetta-host-tmux, vendetta-diff (whose `vendetta diff` asks the host), and
+#   vendetta-host-tmux, vendetta-diff and vendetta-apps (whose `vendetta diff` and
+#   `vendetta apps` ask the host), and
 #   vendetta-harness-claude (the Claude Mod's helper) into the build context (BINARIES=context).
 # - CI (.forgejo/workflows/machine-image.yml) builds them from the commit
 #   (BINARIES=source, REVISION=<commit>, SOURCES=<sources.sh's hash>) and
@@ -10,17 +11,17 @@
 ARG BINARIES=context
 
 FROM scratch AS binaries-context
-COPY vendetta vendetta-host-tmux vendetta-diff vendetta-harness-claude /
+COPY vendetta vendetta-host-tmux vendetta-diff vendetta-apps vendetta-harness-claude /
 
 FROM docker.io/library/rust:1.99.1-slim-trixie AS build
 ARG REVISION=
 WORKDIR /src
 COPY . .
 RUN test -n "$REVISION" \
- && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-host-tmux -p vendetta-diff -p vendetta-harness-claude
+ && VENDETTA_REVISION="$REVISION" cargo build --release --locked -p vendetta -p vendetta-host-tmux -p vendetta-diff -p vendetta-apps -p vendetta-harness-claude
 
 FROM scratch AS binaries-source
-COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-host-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-harness-claude /
+COPY --from=build /src/target/release/vendetta /src/target/release/vendetta-host-tmux /src/target/release/vendetta-diff /src/target/release/vendetta-apps /src/target/release/vendetta-harness-claude /
 
 FROM binaries-${BINARIES} AS binaries
 
@@ -60,7 +61,7 @@ RUN install -o root -g root -m 0755 /tmp/claude /usr/local/bin/claude && rm /tmp
 RUN git config --system include.path /run/vendetta-git/gitconfig \
  && git config --system --add include.path /run/vendetta-providers/gitconfig
 # Vendetta's own programs, root's: an agent cannot replace what the next start runs.
-COPY --from=binaries --chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-harness-claude /usr/local/bin/
+COPY --from=binaries --chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /usr/local/bin/
 COPY --chown=root:root --chmod=0755 integrations/machine/entrypoint.sh /usr/local/bin/vendetta-entrypoint
 USER agent
 WORKDIR /home/agent

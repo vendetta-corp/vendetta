@@ -208,6 +208,7 @@ const SHIPPED: [(&str, Manifest); 29] = [
                 "Apps: ready-made pages from the marketplace, used by your chat",
                 &["cli"],
             )],
+            host_commands: true,
             ..NONE
         },
     ),
