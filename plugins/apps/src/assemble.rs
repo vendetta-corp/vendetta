@@ -303,6 +303,56 @@ mod tests {
         assert!(page.contains("<img src=\"https://x/y.png\">"), "{page}");
     }
 
+    /// Every app the repository ships assembles to a page whose scripts and
+    /// styles are its files' text, in the entry's order, and nothing it
+    /// referred to is left to load.
+    #[test]
+    fn every_shipped_app_assembles_whole() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../marketplace");
+        let folders = crate::manifest::read_folders(&dir).unwrap();
+        assert!(!folders.is_empty());
+        for folder in folders {
+            let app = &folder.app;
+            let bytes = |path: &str| {
+                app.files
+                    .iter()
+                    .position(|f| f.path == path)
+                    .map(|i| folder.bytes[i].as_slice())
+            };
+            let page = assemble(&app.entry, bytes).unwrap();
+            let entry = std::str::from_utf8(bytes(&app.entry).unwrap()).unwrap();
+            let lower = page.to_ascii_lowercase();
+            for (tag, attribute) in [("<script", "src="), ("<link", "stylesheet")] {
+                assert!(
+                    !lower.match_indices(tag).any(|(at, _)| {
+                        let end = lower[at..].find('>').map_or(lower.len(), |e| at + e);
+                        lower[at..end].contains(attribute)
+                    }),
+                    "{}: a {tag} still loads a file",
+                    app.id
+                );
+            }
+            let mut at = 0;
+            for reference in entry
+                .match_indices("src=\"")
+                .chain(entry.match_indices("href=\""))
+                .map(|(i, m)| {
+                    let rest = &entry[i + m.len()..];
+                    (i, &rest[..rest.find('"').unwrap()])
+                })
+                .filter(|(_, r)| r.ends_with(".js") || r.ends_with(".css"))
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_values()
+            {
+                let text = std::str::from_utf8(bytes(reference).unwrap()).unwrap();
+                let found = page[at..]
+                    .find(text)
+                    .unwrap_or_else(|| panic!("{}: {reference} is not inlined whole, in order", app.id));
+                at += found + text.len();
+            }
+        }
+    }
+
     #[test]
     fn a_missing_or_outside_file_fails() {
         let missing = run(&[("index.html", "<script src=\"app.js\"></script>")]).unwrap_err();
