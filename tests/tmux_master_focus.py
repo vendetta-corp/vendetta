@@ -160,10 +160,11 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
             assert "Enter delete" not in screen(), "M-A did not cancel destructive confirmation"
             assert tmux("has-session", "-t", "=Chats") == ""
             # User navigation and periodic refresh must not snap back to Master.
+            # Tab goes to the next header: Chats, right below the Master.
             send(first_fd, b"\t")
-            wait_for(lambda: selected("alpha"), "navigation away from Master failed")
+            wait_for(lambda: selected("Chats"), "navigation away from Master failed")
             time.sleep(0.4)
-            assert selected("alpha"), "refresh reset user navigation"
+            assert selected("Chats"), "refresh reset user navigation"
         # Preview entry uses tmux's extended key encoding, then actual M-A must
         # leave interaction locally instead of sending the escape sequence onward.
         send(first_fd, b"\x1bA")

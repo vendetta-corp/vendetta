@@ -288,8 +288,11 @@ def main():
                        for text in steer_text), 'Running steer was lost or duplicated'
             all_live = call('list_agents')['agents']
             live = [agent for agent in all_live if agent['project'] == project]
-            masters = [agent for agent in all_live if agent.get('master')]
-            assert len(masters) == 1, masters
+            # The worker restored after the smoke has no [master.start], so it marks no
+            # Master: the one the smoke's worker started is the agent in Chats in its folder.
+            masters = [agent for agent in all_live
+                       if agent['project'] == owned_worker.CHATS and agent.get('cwd') == str(master_folder)]
+            assert len(masters) == 1, [(a['project'], a.get('cwd'), a.get('master')) for a in all_live]
             assert len(live) == 1 and live[0]['session_id'] == identities[0], live
             native_socket = assert_managed(live[0], project)
             assert masters[0]['project'] == owned_worker.CHATS, masters

@@ -188,6 +188,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
 
         worker_config = temp / 'worker.toml'
         worker_config.write_text(owned_worker.tmux_table(socket) + '[plugins.dashboard]\n[plugins.diff]\n')
+        # The agents in its panes read the same config: `vendetta diff` is the diff plugin's command.
+        (temp / 'config/vendetta').mkdir()
+        (temp / 'config/vendetta/config.toml').write_text(worker_config.read_text())
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / 'worker.log'))
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + stat_start(server.rsplit(',', 1)[1]) + ',' + BOOT
