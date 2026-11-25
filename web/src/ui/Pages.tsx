@@ -32,7 +32,7 @@ export function useMode(): "light" | "dark" {
 }
 
 /** A page's HTML, downloaded once and cached; `missing` once it cannot be had. */
-function usePage(id: string): { url?: string; html?: string; missing: boolean } {
+export function usePage(id: string): { url?: string; html?: string; missing: boolean } {
   const { url, done } = useBlobUrl(id);
   const [loaded, setLoaded] = useState<{ url: string; html?: string; failed?: boolean }>();
   useEffect(() => {
@@ -51,7 +51,7 @@ function usePage(id: string): { url?: string; html?: string; missing: boolean } 
 }
 
 /** The pin of this page in its chat, and pinning or unpinning it. */
-function usePin(topic: string | null | undefined, page: PageRef) {
+export function usePin(topic: string | null | undefined, page: PageRef) {
   const pins = useApp((s) => (topic ? s.state.topics[topic]?.pins : undefined));
   const pin = pinOf(pins, page);
   const [busy, setBusy] = useState(false);
@@ -65,7 +65,7 @@ function usePin(topic: string | null | undefined, page: PageRef) {
   return { pinned: !!pin, busy, toggle, canPin: typeof topic === "string" };
 }
 
-function download(url: string, name: string) {
+export function download(url: string, name: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -78,17 +78,18 @@ const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
 /**
  * A page running sandboxed, offline, and without storage of its own. Its
  * script asks for sends and saved state on a private channel; this answers.
- * It sends to `topic`, the root chat without one, and nowhere with `null`.
+ * It sends to `topic`, the root chat without one, and nowhere with `null`;
+ * a `preview` neither sends nor saves.
  */
-function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; onSent?: (clientId: string) => void }) {
+export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; preview?: boolean; onSent?: (clientId: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
   // Hidden until the page says how tall it is, so it never jumps once shown.
   const [height, setHeight] = useState<number>();
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
-  const latest = useRef({ page, topic, title, onSent });
-  latest.current = { page, topic, title, onSent };
+  const latest = useRef({ page, topic, title, preview, onSent });
+  latest.current = { page, topic, title, preview, onSent };
   useEffect(() => {
     const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
     return () => clearTimeout(fallback);
@@ -97,7 +98,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
   useLayoutEffect(() => {
     let port: MessagePort | undefined;
     const handle = async (from: MessagePort, data: Record<string, unknown>) => {
-      const { page, topic, title, onSent } = latest.current;
+      const { page, topic, title, preview, onSent } = latest.current;
       switch (data.method) {
         case "height": {
           const value = Number(data.height);
@@ -105,6 +106,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
           return;
         }
         case "send": {
+          if (preview) return answer(from, data.id, { kind: "failed", message: "This is a preview: sending is off" });
           if (topic === null) return answer(from, data.id, { kind: "failed", message: "This page was opened from a link without its chat, so it cannot send to an agent" });
           const sending = store.sendFromPage(topic, String(data.text ?? ""), { blob: page.id, title });
           if (sending.clientId) onSent?.(sending.clientId);
@@ -114,6 +116,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
         case "load":
           return answer(from, data.id, await store.loadPageState(page.id));
         case "save": {
+          if (preview) return answer(from, data.id, { kind: "failed", message: "This is a preview: saving is off" });
           let value: unknown;
           try {
             value = JSON.parse(String(data.json));

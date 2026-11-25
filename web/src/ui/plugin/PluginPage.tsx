@@ -1063,9 +1063,15 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
       </li>
     );
   }
+  const icon = node.icon && typeof node.icon === "object" ? (node.icon as { symbol?: string }) : typeof node.icon === "string" ? node.icon : undefined;
   const inner = (
     <>
       {project && <ProjectBar project={project} small />}
+      {icon && (
+        <span className={cx("ui-row__icon", toneClass(node.tone))}>
+          <UiIcon icon={icon} size={18} />
+        </span>
+      )}
       <span className="ui-row__body">
         {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
         <span className="ui-row__line">
@@ -1080,6 +1086,7 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
             </span>
           )}
         </span>
+        {text(node.text) && <span className="ui-row__text">{text(node.text)}</span>}
       </span>
     </>
   );

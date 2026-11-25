@@ -985,3 +985,52 @@ button.ui-line__nums:focus-visible {
   flex-wrap: wrap;
   gap: 0 0.35em;
 }
+
+/* A row's `icon`: the symbol on a quiet tile before its words. */
+.ui-row__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--q-mark);
+  height: var(--q-mark);
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper-2);
+  color: var(--q-ink-2);
+}
+.ui-row:has(> .ui-row__icon),
+.ui-row__main:has(> .ui-row__icon) {
+  align-items: center;
+  gap: var(--q-mark-gap);
+}
+/* A row's `text`: a line beneath its title, wrapping to two at most. */
+.ui-row__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+  line-height: 1.4;
+}
+/* Rows in a grid are tiles: each ruled on its own, the same height in a line. */
+.ui-grid {
+  padding: 0;
+}
+.ui-grid > .ui-row,
+.ui-grid > .ui-row--actions {
+  height: 100%;
+  border: var(--rule-hair) solid var(--q-rule);
+  border-radius: var(--q-inset-radius);
+}
+.ui-grid > .ui-row {
+  padding: var(--q-inset-pad) var(--space-sm);
+  align-items: flex-start;
+}
+.ui-grid > .ui-row--actions > .ui-row__main {
+  padding: var(--q-inset-pad) var(--space-sm);
+  align-items: flex-start;
+}
+.ui-grid > .ui-row > .ui-row__icon,
+.ui-grid > .ui-row--actions > .ui-row__main > .ui-row__icon {
+  margin-top: 2px;
+}

@@ -548,3 +548,144 @@
 .from-page svg {
   flex: none;
 }
+
+/* MARK: A page in the viewer with its chat (`page_view`) */
+
+.page-view {
+  flex-direction: row;
+  min-width: 0;
+}
+.page-view__main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-view__head {
+  padding-inline: var(--q-gutter) var(--space-sm);
+}
+.page-view__titles {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--q-line-gap);
+  padding-block: var(--space-xs);
+}
+/* A page's title is the agent's words: as written, on one line. */
+.page-view__titles h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 var(--q-heading) / 1.25 var(--font-body);
+  letter-spacing: 0;
+}
+.page-view__note {
+  margin: 0;
+  color: var(--q-muted);
+  font-size: var(--q-meta);
+}
+.page-view__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.page-view__frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.page-view__frame > .page-frame--full {
+  flex: 1;
+  height: auto;
+}
+.page-view__frame > .page-card__loading,
+.page-view__frame > .page-card__missing,
+.page-view__main > .page-card__loading,
+.page-view__main > .page-card__missing {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+/* Beside the page, as the inspector sits beside a chat. */
+.page-view__chat {
+  flex: none;
+  width: clamp(340px, 34vw, 440px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: var(--rule-hair) solid var(--q-rule);
+  background: var(--q-paper);
+}
+.page-view__chat > .chat,
+.page-view__sheet > .chat {
+  flex: 1;
+  min-height: 0;
+}
+/* A chat header hides its buttons behind More on a phone; beside a page it keeps its two. */
+.page-view .chat__head .chat__actions > .btn--ghost {
+  display: inline-flex;
+}
+.page-view.is-narrow {
+  flex-direction: column;
+}
+.page-view.is-narrow .page-view__head .page-view__actions > .btn--secondary {
+  display: none;
+}
+/* Under the page on a narrow window: the agent and its newest line, opening the chat as a sheet. */
+.page-view__peek {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--q-row-2);
+  padding: var(--space-xs) var(--q-gutter);
+  padding-bottom: calc(var(--space-xs) + env(safe-area-inset-bottom, 0px));
+  border: 0;
+  border-top: var(--rule-hair) solid var(--q-rule-2);
+  background: var(--q-paper-2);
+  color: var(--q-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.page-view__peek:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.page-view__peek > svg {
+  flex: none;
+  color: var(--q-muted);
+}
+.page-view__peek-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--q-line-gap);
+}
+.page-view__peek-name {
+  font-size: var(--q-label);
+  font-weight: 600;
+}
+.page-view__peek-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+}
+.page-view__sheet {
+  position: fixed;
+  inset: 14% 0 0 0;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
+  border-top: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--q-paper);
+  box-shadow: var(--shadow-card);
+  animation: rise var(--dur-short) var(--ease-out);
+}

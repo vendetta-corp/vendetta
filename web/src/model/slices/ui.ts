@@ -2,7 +2,7 @@
 // and their patches, and a contribution's or node's action
 // (docs/dev/plugin-ui.md, "Messaging and the app").
 
-import { type UiContribution, type UiOn, type UiPage, type UiPatch, applyPatch, follows, parseContributions, parsePage } from "../../kit/ui";
+import { type UiContribution, type UiOn, type UiPage, type UiPatch, applyPatch, follows, pageViewOf, parseContributions, parsePage } from "../../kit/ui";
 import type { AppStore, RequestOutcome, Route } from "../store";
 
 /** What names a plugin action beyond its node: the page it is on, one of its `actions`, one of its `ask`'s choices, and the caller's context. */
@@ -63,6 +63,10 @@ export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
       return { kind: "route", route: { kind: "settings" } };
     case "home":
       return { kind: "route", route: { kind: "home" } };
+    case "page_view": {
+      const view = pageViewOf(on.navigate);
+      return view ? { kind: "route", route: { kind: "page_view", page: view.page, ...(view.preview ? { preview: true } : {}) } } : undefined;
+    }
     default:
       return undefined;
   }
