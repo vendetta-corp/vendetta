@@ -18,6 +18,7 @@ results land in APP_DIR/../isim-results, one log a test, and each test's time an
 in APP_DIR/../isim-times.json.
 """
 import argparse
+import html
 import json
 import os
 import re
@@ -35,6 +36,11 @@ RUNTIME = os.path.join(BIN, "isim-runtime")
 SDK = os.environ.get("ISIM_SDK") or os.path.normpath(os.path.join(BIN, "..", "sdk"))
 SWIFT = os.path.expanduser("~/.local/share/swift-toolchains")
 CAP = os.environ.get("ISIM_MEMORY_MAX", "8G")
+# isim's web engine, which its releases do not ship (docs/dev/apps-ios-checks.md): ISIM_WEBKIT_HELPER,
+# else the one built for this isim release beside its installs; none, and tests needing it skip.
+WEBKIT = os.environ.get("ISIM_WEBKIT_HELPER") or os.path.join(
+    os.path.dirname(os.path.dirname(BIN)), "helpers", f"isim-webkit-{os.path.basename(os.path.dirname(BIN))}")
+WEBKIT = WEBKIT if os.access(WEBKIT, os.X_OK) else None
 JOBS = int(os.environ.get("ISIM_TEST_JOBS", "6"))
 
 
@@ -114,6 +120,10 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
         # What the test ran, from the app's profile counters, on a line of its log (isim-coverage.c).
         "VENDETTA_ISIM_COVERAGE": "1",
     })
+    if WEBKIT:
+        renv["ISIM_WEBKIT_HELPER"] = WEBKIT
+    else:
+        renv["VENDETTA_ISIM_NO_WEB_ENGINE"] = "1"
     exe = os.path.join(host, "Vendetta")
     peak_file = os.path.join(results, f"{name}.peak")
     # In the tests slice when tests/slot started this, so its CPU and memory limits hold here too.
@@ -138,10 +148,20 @@ def run_one(test, host, bundle, app_dir, results, env, timeout):
     method = test.split("/")[-1]
     passed = re.search(rf"Test Case .*{method}\]' passed", text)
     failed = re.search(rf"Test Case .*{method}\]' failed", text)
+    skipped = re.search(rf"Test Case .*{method}\]' skipped", text)
     if rc is None:
         state = "timed out"
     elif failed:
         state = "failed"
+    elif skipped and rc == 0:
+        # Said, never a pass: XCTSkip's reason stands beside it in the summary.
+        # isim writes XCTSkip's reason only to the JUnit file.
+        try:
+            junit = open(renv["ISIM_XCTEST_JUNIT"], errors="replace").read()
+        except OSError:
+            junit = ""
+        reason = re.search(r'<skipped message="([^"]*)"', junit)
+        state = "skipped: " + (html.unescape(reason.group(1)) if reason else "no reason given")
     elif passed and rc == 0:
         state = "passed"
     elif "Executed 0 tests" in text:
@@ -241,9 +261,13 @@ def main():
         json.dump(times, f, indent=1, sort_keys=True)
     os.replace(times_file + ".new", times_file)
 
-    bad = [(t, *outcome[t]) for t in chosen if outcome[t][0] != "passed"]
-    print(f"\nisim-tests: {len(outcome) - len(bad)} passed, {len(bad)} not, in {time.monotonic() - started:.1f}s"
-          + (f", {len(skipped)} skipped ({', '.join(a.skip)})" if skipped else ""))
+    said = [(t, outcome[t][0]) for t in chosen if outcome[t][0].startswith("skipped")]
+    bad = [(t, *outcome[t]) for t in chosen if outcome[t][0] != "passed" and not outcome[t][0].startswith("skipped")]
+    print(f"\nisim-tests: {len(outcome) - len(bad) - len(said)} passed, {len(bad)} not, in {time.monotonic() - started:.1f}s"
+          + (f", {len(skipped)} skipped ({', '.join(a.skip)})" if skipped else "")
+          + (f", {len(said)} skipped by the test" if said else ""))
+    for t, s in said:
+        print(f"  {BUNDLE}/{t}  {s}")
     for t, s, l in bad:
         print(f"  {s:<12} {BUNDLE}/{t}  ({l})")
     return 1 if bad else 0

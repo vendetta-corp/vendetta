@@ -150,6 +150,10 @@ extension AppModelTests {
     /// alternation, and a list that fails to compile leaves the page unblocked.
     @MainActor
     func testThePagesOfflineRulesCompile() async throws {
+        // isim compiles the rules in its web engine, which its releases do not ship.
+        if ProcessInfo.processInfo.environment["VENDETTA_ISIM_NO_WEB_ENGINE"] != nil {
+            throw XCTSkip("isim has no web engine to compile the rules: build isim-webkit (docs/dev/apps-ios-checks.md)")
+        }
         let compiled = await withCheckedContinuation { (done: CheckedContinuation<(WKContentRuleList?, Error?), Never>) in
             WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "vendetta-offline-test", encodedContentRuleList: PageWebView.offline
