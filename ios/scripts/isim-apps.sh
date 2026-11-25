@@ -19,10 +19,10 @@ theme=${theme:--light}
 open() { until_says Master; to "openurl $1"; until_has "$2"; }
 # From the Apps page's In use row, as a tap there opens it.
 row() {
-  # A row with actions shows isim its menu's identifier; the row itself is tapped by its title,
-  # In use's first.
+  # A row with actions shows isim only its menu's identifier, and taptext finds its title but
+  # not the button: the row is tapped where In use's first row sits on an iPhone 17 Pro.
   open vendetta://page/apps/apps "ui-row-actions-u:gym-log-3f9a1c"
-  look apps$theme; to "shot $out/apps$theme.png; taptext Gym log"
+  look apps$theme; to "shot $out/apps$theme.png; tap 60 310"
   until_has page-view-peek
   # The page draws in its web view; give its script the moment it needs.
   to "wait 2"
@@ -53,21 +53,22 @@ save() {
   until_has page-view-open-chat
   look saved$theme; to "shot $out/saved$theme.png"
 }
-for name in row live preview save; do
-  drive "$name" "$name" MUX_APPS=1
+# CASES picks some: row live preview save wide.
+cases=${CASES:-row live preview save wide}
+for name in $cases; do
+  if [ "$name" = wide ]; then ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1; else drive "$name" "$name" MUX_APPS=1; fi
   cases_done
 done
-ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1
-cases_done
 
-check has "apps$theme" "ui-row-actions-u:gym-log-3f9a1c"
-check has "instance$theme" page-view-peek
-check not has "instance$theme" page-save-as-app
-check has "sheet$theme" page-view-open-chat
-check has "wide$theme" page-view-chat
-check has "preview$theme" page-view-preview
-check not has "preview$theme" page-view-peek
-check has "save$theme" page-save-as-app
-check has "saved$theme" page-view-open-chat
+ran() { [[ " $cases " == *" $1 "* ]]; }
+ran row && check has "apps$theme" "ui-row-actions-u:gym-log-3f9a1c"
+ran row && check has "instance$theme" page-view-peek
+ran row && check not has "instance$theme" page-save-as-app
+ran row && check has "sheet$theme" page-view-open-chat
+ran wide && check has "wide$theme" page-view-chat
+ran preview && check has "preview$theme" page-view-preview
+ran preview && check not has "preview$theme" page-view-peek
+ran save && check has "save$theme" page-save-as-app
+ran save && check has "saved$theme" page-view-open-chat
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed
