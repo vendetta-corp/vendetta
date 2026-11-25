@@ -36,6 +36,7 @@ extension MockSocket {
         ]
         if MockProviders.on { list += MockProviders.shared.contributions }
         if MockSecrets.on { list.append(MockSecrets.shared.contribution) }
+        if MockApps.on { list += MockApps.contributions }
         return list + diffContributions + forgesContributions
     }
 
@@ -64,6 +65,7 @@ extension MockSocket {
             return found
         }
         if MockSecrets.on, let found = MockSecrets.shared.page(plugin, page) { return found }
+        if MockApps.on, let found = MockApps.page(plugin, page) { return found }
         return nil
     }
 
