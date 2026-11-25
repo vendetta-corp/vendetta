@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-24
+lastUpdated: 2026-11-26
 lead: false
 ---
 
@@ -24,7 +24,8 @@ agent below it; with no agent selected, history takes the whole column. **Enter*
 project's agents and **←** back to the projects, where **Enter** returns to the agent
 you last selected there. Enter on a project with nothing beneath it opens its
 session. The project you opened the chooser from is selected, and it stays listed
-even when it has no agents. The configured Master project is always first.
+even when it has no agents. The Master is always first, under its own header, then
+**Chats**, which holds every other chat.
 
 [Arrange the panels](#layout) as you like, or list every project's agents in one
 tree.
@@ -134,7 +135,7 @@ not be told; the footer says why.
 | ! | Only agents that need you |
 | e | Hide or show exited conversations in the tree and history; remembered |
 | g | Switch focus between the projects or tree and history |
-| n / N | New agent, or a manager for the tagged agents / new ordinary session |
+| n / N | New agent (a new chat from Chats, or with no project and folder), or a manager for the tagged agents / new ordinary session |
 | s | Schedules: a new one for the selection, or the selected schedule |
 | p / C | Personal tasks / their week calendar |
 | U | People, read-only |
