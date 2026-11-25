@@ -100,11 +100,23 @@ pub fn assembled(files: &Files) -> Result<String> {
 
 /// The starting state, which must be JSON within the page API's bound.
 pub fn starting_state(files: &Files) -> Result<Option<Vec<u8>>> {
-    let Some(path) = files.app.state.as_deref() else {
+    state_named(files, files.app.state.as_deref())
+}
+
+/// The preview's state: `preview_state`, else the starting state.
+pub fn preview_state(files: &Files) -> Result<Option<Vec<u8>>> {
+    match files.app.preview_state.as_deref() {
+        Some(path) => state_named(files, Some(path)),
+        None => starting_state(files),
+    }
+}
+
+fn state_named(files: &Files, path: Option<&str>) -> Result<Option<Vec<u8>>> {
+    let Some(path) = path else {
         return Ok(None);
     };
-    let bytes = files.get(path).context("No state file")?;
-    ensure!(bytes.len() <= MAX_STATE, "The state is over 256 KiB");
+    let bytes = files.get(path).with_context(|| format!("No file {path}"))?;
+    ensure!(bytes.len() <= MAX_STATE, "{path} is over 256 KiB");
     serde_json::from_slice::<serde_json::Value>(bytes)
         .with_context(|| format!("{path} is not JSON"))?;
     Ok(Some(bytes.to_vec()))

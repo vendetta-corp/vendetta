@@ -30,6 +30,8 @@ interface App {
   icon?: string;
   tags: string[];
   files: File[];
+  /** A state for its preview alone. */
+  preview_state?: string;
   /** Its agent notes; "What it does" is their first paragraph of prose. */
   notes: string;
 }
@@ -180,7 +182,8 @@ function writePreview(s: Source, a: App): string {
   const page = `preview-${s.name}-${a.id}`;
   const official = s.trust === "official" ? filesOf(a) : undefined;
   if (!pageBlobId(page)) pageBlob(official ? assemble(official.id) : standIn(a), `${page}.html`);
-  pageStates[page] = official ? JSON.parse(read(`${official.id}/state.json`)) : null;
+  // Its preview state when it names one, else its starting state.
+  pageStates[page] = official ? JSON.parse(read(`${official.id}/${official.preview_state ?? "state.json"}`)) : null;
   previews.add(full(s, a));
   return page;
 }

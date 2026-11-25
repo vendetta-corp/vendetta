@@ -45,6 +45,9 @@ pub struct App {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<String>,
+    /// A state for the app's preview alone, showing it in use; instances start from `state`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_state: Option<String>,
     /// The state's top-level keys the page writes; the agent's `state --set`
     /// keeps them as the page last saved them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,6 +132,7 @@ impl App {
             ("entry", Some(&self.entry)),
             ("agent", self.agent.as_ref()),
             ("state", self.state.as_ref()),
+            ("preview_state", self.preview_state.as_ref()),
         ] {
             if let Some(path) = path {
                 ensure!(valid_path(path), "{what} {path:?} is not a file's path");
@@ -203,6 +207,7 @@ impl App {
             ("entry", Some(&self.entry)),
             ("agent", self.agent.as_ref()),
             ("state", self.state.as_ref()),
+            ("preview_state", self.preview_state.as_ref()),
         ] {
             if let Some(path) = path {
                 ensure!(
@@ -628,6 +633,10 @@ mod tests {
     fn the_shipped_index_is_current() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../marketplace");
         let built = to_text(&index_of(&dir, Some("Vendetta")).unwrap()).unwrap();
+        // VENDETTA_WRITE_INDEX=1 writes it, as the command does, without a worker.
+        if std::env::var_os("VENDETTA_WRITE_INDEX").is_some() {
+            std::fs::write(dir.join("index.json"), &built).unwrap();
+        }
         let committed = std::fs::read_to_string(dir.join("index.json")).unwrap();
         assert!(
             built == committed,

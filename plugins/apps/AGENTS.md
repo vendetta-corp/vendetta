@@ -14,7 +14,8 @@ decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pa
 - `src/previews.rs`: each app's preview page (`preview-SOURCE-ID` in the pages folder),
   kept current by every publish; never an instance, so never in use or `active`.
 - `marketplace/ID/`: each official app; `marketplace/index.json` is written by
-  `vendetta apps index marketplace` and a test keeps it current.
+  `vendetta apps index marketplace` and a test keeps it current; without a worker,
+  `VENDETTA_WRITE_INDEX=1 cargo nextest run -p vendetta-apps the_shipped_index` writes it.
 
 ## Behavior to preserve
 
