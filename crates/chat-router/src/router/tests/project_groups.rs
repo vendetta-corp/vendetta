@@ -100,7 +100,9 @@ fn uncertain_category_never_replays_and_other_projects_keep_routing() {
         harness.fail_group = Some("project".into());
         harness.agents.push(project_agent("healthy", "b"));
     }
-    assert!(router.tick().is_err());
+    // The project's chats wait on its category; messaging stays available.
+    router.tick().unwrap();
+    assert!(!router.troubled.is_empty());
     assert_eq!(harness.lock().group_creates, ["project", "healthy"]);
     assert_eq!(harness.lock().creates, 1);
     assert!(router.state.projects[0].id.is_none());
@@ -112,8 +114,12 @@ fn uncertain_category_never_replays_and_other_projects_keep_routing() {
         .lock()
         .rich_updates
         .push(historical_update(1, healthy, 5, "healthy input"));
-    assert!(router.tick().is_err());
-    assert!(router.tick().is_err());
+    // The project's chats wait on its category; messaging stays available.
+    router.tick().unwrap();
+    assert!(!router.troubled.is_empty());
+    // The project's chats wait on its category; messaging stays available.
+    router.tick().unwrap();
+    assert!(!router.troubled.is_empty());
     assert_eq!(harness.lock().group_creates, ["project", "healthy"]);
     assert_eq!(harness.lock().creates, 1);
     assert_eq!(mutations(&harness).len(), 1);
@@ -129,7 +135,9 @@ fn interrupted_category_intent_blocks_its_project_after_restart() {
     router.save().unwrap();
     drop(router);
     let mut router = reopen(&directory, &harness);
-    assert!(router.tick().is_err());
+    // The project's chats wait on its category; messaging stays available.
+    router.tick().unwrap();
+    assert!(!router.troubled.is_empty());
     assert!(harness.lock().group_creates.is_empty());
     assert_eq!(harness.lock().creates, 0);
 }
@@ -149,12 +157,16 @@ fn invalid_category_receipts_remain_uncertain_without_creating_channels() {
             harness.group_receipt = Some(receipt);
             harness.agents.push(project_agent("other", "b"));
         }
-        assert!(router.tick().is_err());
+        // The project's chats wait on its category; messaging stays available.
+        router.tick().unwrap();
+        assert!(!router.troubled.is_empty());
         assert!(router.state.projects[1].id.is_none());
         drop(router);
         harness.lock().group_receipt = None;
         let mut router = reopen(&directory, &harness);
-        assert!(router.tick().is_err());
+        // The project's chats wait on its category; messaging stays available.
+        router.tick().unwrap();
+        assert!(!router.troubled.is_empty());
         assert_eq!(harness.lock().group_creates, ["project", "other"]);
         assert_eq!(harness.lock().creates, 1);
     }
@@ -268,4 +280,34 @@ fn external_state_change_prevents_category_creation() {
     assert_eq!(fs::read(&path).unwrap(), b"external repair in progress");
     assert!(router.tick().is_err());
     assert!(harness.lock().group_creates.is_empty());
+}
+
+/// A chat the platform opened in a group of its own, the project list lacking it (the app's
+/// peers started under another project's name), loads where the platform opens chats; a
+/// platform that never does still refuses a group it never created.
+#[test]
+fn a_chat_in_a_group_the_platform_opened_loads_only_where_the_platform_opens_chats() {
+    let (_directory, _harness, mut router) = grouped_fixture();
+    router.tick().unwrap();
+    let destination = router.state.topics[0].destination.as_mut().unwrap();
+    assert!(destination.thread.is_some());
+    destination.group = Some("g-opened-by-the-app".into());
+    let (platform, account, owner) = (
+        router.state.platform.clone(),
+        router.state.account.clone(),
+        router.state.owner.clone(),
+    );
+    assert!(
+        router
+            .state
+            .validate_scope(&platform, &account, &owner, true, true, None)
+            .is_ok()
+    );
+    let refused = router
+        .state
+        .validate_scope(&platform, &account, &owner, true, false, None);
+    assert_eq!(
+        format!("{:#}", refused.unwrap_err()),
+        "Invalid or duplicate messaging destination"
+    );
 }

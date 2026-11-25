@@ -273,7 +273,7 @@ fn load(directory: &Path, checkpoint: &str) -> Result<(StateFile, State, String)
         checkpoint == format!("messaging-telegram-{}-{}.json", state.account, state.owner),
         "Recovery checkpoint filename does not match its scope"
     );
-    state.validate_scope("telegram", &state.account, &state.owner, false, None)?;
+    state.validate_scope("telegram", &state.account, &state.owner, false, false, None)?;
     Ok((store, state, revision))
 }
 
@@ -336,7 +336,7 @@ pub fn retire(
         })
         .context("Recovery operation is missing")?;
     retire_fence(&mut state, index, Disposition::WithoutReplay)?;
-    state.validate_scope("telegram", &state.account, &state.owner, false, None)?;
+    state.validate_scope("telegram", &state.account, &state.owner, false, false, None)?;
     // Complete fallible presentation before the only persistent mutation.
     let result = inspection(
         checkpoint,
