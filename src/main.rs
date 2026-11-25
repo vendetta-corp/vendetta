@@ -9,6 +9,7 @@ mod control;
 mod git_proxy;
 mod hosts;
 mod listing;
+mod migrate_chats;
 mod people;
 mod plugins;
 mod projects;
@@ -77,6 +78,9 @@ enum GitProxyCommand {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Move the conversations project and the Master's past conversations into Chats, once.
+    #[command(hide = true)]
+    MigrateChats(migrate_chats::Args),
     #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
@@ -354,6 +358,9 @@ fn main() -> Result<()> {
             }
         }
         return plugins::commands::exec(registered, &globals, rest);
+    }
+    if let Some(Action::MigrateChats(args)) = cli.command {
+        return migrate_chats::command(cli.config, args);
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
