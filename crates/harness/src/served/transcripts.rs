@@ -1716,12 +1716,26 @@ fn parse_message(
     {
         // Preserve Markdown context across cursor fragments. Only an accepted final
         // message can provide references, and only its last fragment emits them.
-        message.image_refs = vendetta_media::image_references(&message.text)?;
+        message.image_refs = attach_images(&mut message.text);
     }
     Ok(message.map(|message| ParsedMessage {
         message,
         is_final: !is_tool_image,
     }))
+}
+
+/// A final reply's images: past the bound, or with a malformed reference, it still reaches
+/// the owner with the images it can attach, its text saying how many it left out. Refused,
+/// it would hold back every later reply of its agent, whose cursor could never pass it.
+fn attach_images(text: &mut String) -> Vec<String> {
+    let (references, left_out) = vendetta_media::image_references_within(text);
+    if left_out > 0 {
+        text.push_str(&format!(
+            "\n\n_{left_out} more {} not attached: a reply attaches at most ten._",
+            if left_out == 1 { "image" } else { "images" }
+        ));
+    }
+    references
 }
 
 fn complete_end(file: &mut File, len: u64) -> Result<u64> {
@@ -1894,6 +1908,22 @@ mod tests {
             &json!({"result": "c1"}),
             &notifications
         ));
+    }
+
+    #[test]
+    fn a_reply_with_more_images_than_it_may_attach_is_read_with_ten_and_says_so() {
+        let mut text: String = (0..12)
+            .map(|n| format!("![shot {n}](/tmp/shot{n}.png)\n"))
+            .collect();
+        let attached = attach_images(&mut text);
+        assert_eq!(attached.len(), 10);
+        assert!(
+            text.ends_with("_2 more images not attached: a reply attaches at most ten._"),
+            "{text}"
+        );
+        let mut plain = String::from("![one](/tmp/one.png)");
+        assert_eq!(attach_images(&mut plain), ["/tmp/one.png"]);
+        assert_eq!(plain, "![one](/tmp/one.png)");
     }
 
     #[test]

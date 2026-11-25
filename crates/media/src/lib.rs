@@ -43,6 +43,36 @@ pub fn image_references(text: &str) -> Result<Vec<String>> {
     Ok(references)
 }
 
+/// As [`image_references`], for a reply already written: the first ten valid references,
+/// and how many more (past ten, or malformed) were left out. A reply is never refused for
+/// its images: the ones left out are said, and the reply and those after it still reach
+/// the owner.
+pub fn image_references_within(text: &str) -> (Vec<String>, usize) {
+    let mut references = Vec::new();
+    let mut seen = HashSet::new();
+    let mut left_out = 0;
+    for event in Parser::new(text) {
+        let Event::Start(Tag::Image { dest_url, .. } | Tag::Link { dest_url, .. }) = event else {
+            continue;
+        };
+        match image_reference_path(dest_url.as_ref()) {
+            Ok(None) => {}
+            Ok(Some(reference)) => {
+                if !seen.insert(reference) {
+                    continue;
+                }
+                if references.len() < 10 {
+                    references.push(dest_url.into_string());
+                } else {
+                    left_out += 1;
+                }
+            }
+            Err(_) => left_out += 1,
+        }
+    }
+    (references, left_out)
+}
+
 /// Decode a bounded explicit local URL without resolving it against a working directory.
 /// The boolean identifies a local:// path confined to the exact session artifact root.
 pub fn image_reference_path(target: &str) -> Result<Option<(bool, PathBuf)>> {
@@ -378,6 +408,26 @@ mod tests {
                 "local://images/plot.png"
             ]
         );
+    }
+
+    #[test]
+    fn a_written_reply_keeps_its_first_ten_images_and_counts_the_rest() {
+        let many: String = (0..13)
+            .map(|n| format!("![s{n}](/tmp/shot{n}.png) "))
+            .collect();
+        let bad = format!("![bad](/{}.png)", "a".repeat(4096));
+        let (kept, left_out) =
+            image_references_within(&format!("{many} {bad} ![again](/tmp/shot0.png)"));
+        assert_eq!(kept.len(), 10);
+        assert_eq!(kept[0], "/tmp/shot0.png");
+        assert_eq!(kept[9], "/tmp/shot9.png");
+        // Three past ten, one malformed; a repeat is no new image.
+        assert_eq!(left_out, 4);
+        assert!(
+            image_references(&many).is_err(),
+            "the strict reading still refuses"
+        );
+        assert_eq!(image_references_within("no images"), (Vec::new(), 0));
     }
 
     #[test]
