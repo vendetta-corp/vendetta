@@ -781,8 +781,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             } else {
                 push(["type": "error", "id": frame["request"], "message": "No such blob"])
             }
-        case "fetch" where MockApps.fetch(frame["blob"].string ?? "") != nil:
-            push(MockApps.fetch(frame["blob"].string ?? "")!)
+        case "fetch" where MockApps.name(ofBlob: frame["blob"].string ?? "") != nil:
+            push(MockApps.fetch(frame["blob"].string ?? "") ?? .null)
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-training"):
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.trainingPage.utf8).base64EncodedString())])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-rest"):
