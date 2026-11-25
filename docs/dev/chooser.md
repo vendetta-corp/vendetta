@@ -94,7 +94,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - The Master is the agent the worker lists `master: true`, never a project's name.
   It has its own header, first in every sort (key `master`), then Chats, then the
   configured order. Its header's Enter, rename, and delete act on the Master's panes,
-  never the Chats session. The new-agent dialog started from Chats, or with nothing
+  never the Chats session, and deleting Chats spares the Master. The new-agent dialog started from Chats, or with nothing
   selected, sends neither project nor folder, so the worker starts a chat.
 - Tab and Shift+Tab select the next and previous project headers, wrapping among
   filtered sessions and skipping their tabs and panes. Enter opens the selection.
