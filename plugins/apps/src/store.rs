@@ -305,14 +305,15 @@ impl Store {
             },
         );
         let local = self.paths.market.join(LOCAL);
-        let (index, error) = match manifest::read_folders(&local) {
-            Ok(folders) => (
+        // A folder that does not read is named, and hides no other app.
+        let (index, error) = match manifest::read_folders_each(&local) {
+            Ok((folders, problems)) => (
                 Some(Index {
                     vendetta_apps: manifest::FORMAT,
                     name: "Your apps".into(),
                     apps: folders.into_iter().map(|f| f.app).collect(),
                 }),
-                None,
+                (!problems.is_empty()).then(|| problems.join("; ")),
             ),
             Err(error) => (None, Some(format!("{error:#}"))),
         };
@@ -549,6 +550,7 @@ impl Store {
         let url = catalog.url.clone().context("No URL")?;
         let deadline = Instant::now() + fetch::DEADLINE;
         let mut fetched = Vec::new();
+        let mut left = manifest::MAX_FETCHED;
         for file in &app.files {
             if self.blob(&file.sha256).is_file() {
                 continue;
@@ -558,7 +560,11 @@ impl Store {
                 None => fetch::beside(&url, &format!("{}/{}", app.id, file.path)),
             };
             let file_host = fetch::host(&at).context("A file's url is https")?;
-            let data = self.fetch.get(&at, &file_host, file.size, deadline)?;
+            // Never more than the file's size, nor than the app's total leaves.
+            let data = self
+                .fetch
+                .get(&at, &file_host, file.size.min(left), deadline)?;
+            left = left.saturating_sub(data.len() as u64);
             ensure!(
                 data.len() as u64 == file.size,
                 "{}'s size is not as listed",
@@ -702,6 +708,20 @@ pub mod tests {
         assert!(format!("{error:#}").contains("hash differs"), "{error:#}");
         assert!(split("gym").is_err());
         assert!(store.files("vendetta/none").is_err());
+    }
+
+    #[test]
+    fn a_local_folder_that_does_not_read_hides_no_other() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = sources(root.path(), &Fake::default());
+        let local = root.path().join("market/local");
+        with_assets(&local, "good");
+        with_assets(&local, "bad");
+        std::fs::write(local.join("bad/app.json"), "{").unwrap();
+        store.read_all();
+        assert!(store.listed("local/good").is_ok());
+        let error = store.catalogs["local"].error.clone().unwrap();
+        assert!(error.contains("bad"), "{error}");
     }
 
     #[test]
