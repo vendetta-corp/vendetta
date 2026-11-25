@@ -1,0 +1,11 @@
+{
+  "id": "board",
+  "name": "Board",
+  "version": "1.1.0",
+  "summary": "Columns of cards to move and reorder by tap or keyboard; the moves and the new order sent.",
+  "icon": "grid",
+  "tags": ["planning", "tasks", "priorities"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}

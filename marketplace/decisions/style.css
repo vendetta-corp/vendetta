@@ -1,8 +1,7 @@
 .tools { display:flex; align-items:center; gap:8px; margin:0 0 12px; }
 .tools .muted { flex:1; }
 .card.decided { outline:2px solid var(--ok); }
-.q { display:flex; gap:8px; align-items:baseline; margin:0 0 4px; }
-.q .num { color:var(--muted); font-weight:700; }
+.q { margin:0 0 4px; }
 .context { color:var(--muted); font-size:15px; margin:0 0 10px; white-space:pre-line; }
 .options { display:grid; gap:8px; margin:0 0 10px; }
 .opt { display:block; width:100%; text-align:left; padding:12px; border-radius:12px; border:2px solid var(--line); background:var(--bg); color:var(--fg); min-height:44px; }

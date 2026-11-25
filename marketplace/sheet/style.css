@@ -1,0 +1,19 @@
+.scroll { position:relative; overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:var(--card); -webkit-overflow-scrolling:touch; }
+table { border-collapse:separate; border-spacing:0; min-width:100%; font-size:15px; }
+th, td { border-bottom:1px solid var(--line); padding:4px; text-align:left; vertical-align:middle; }
+th { font-size:13px; font-weight:600; color:var(--muted); padding:8px 4px; white-space:nowrap; background:var(--card); }
+th.num, td.num { text-align:right; }
+td input { min-height:44px; border-color:transparent; background:transparent; padding:0 6px; border-radius:8px; }
+td input:focus { border-color:var(--accent); background:var(--input); outline:none; }
+td input.text { min-width:118px; }
+td input.number { width:48px; text-align:right; font-variant-numeric:tabular-nums; }
+td input.money { width:74px; text-align:right; font-variant-numeric:tabular-nums; }
+td.calc { padding:0 6px; white-space:nowrap; font-variant-numeric:tabular-nums; color:var(--fg); font-weight:600; }
+td.rm { width:48px; padding:2px; }
+.rm button { width:44px; padding:0; border:0; background:transparent; color:var(--muted); font-size:20px; }
+.rm button.armed { background:var(--bad); color:#fff; font-size:13px; font-weight:600; width:72px; }
+tr.mine td:first-child input { box-shadow:inset 3px 0 0 var(--accent); }
+tfoot td { font-weight:700; padding:10px 6px; white-space:nowrap; font-variant-numeric:tabular-nums; border-bottom:0; border-top:2px solid var(--line); }
+.row-tools { display:flex; gap:8px; margin-top:10px; }
+.row-tools button { flex:1; }
+.row-tools button[aria-pressed="true"] { border-color:var(--accent); color:var(--accent); }
