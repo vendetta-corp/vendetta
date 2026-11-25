@@ -1,0 +1,30 @@
+# Apps and the marketplace
+
+Rules for `plugins/apps` (`vendetta-apps`) and `marketplace/`. The design and its
+decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pages
+(`docs/dev/plugin-ui.md`). The owner's guide: `docs/marketplace.md`.
+
+## Files
+
+- `src/main.rs`: the plugin's loop, service, and page actions. `src/cli.rs`: `vendetta apps`.
+- `src/manifest.rs`: `app.json` and a source's index, their bounds, and `index`.
+- `src/store.rs`: sources, installs by hash, the owner's own apps. `src/fetch.rs`: https indexes.
+- `src/assemble.rs`: an app's files into one page. `src/instances.rs`: apps in use by chats.
+- `src/pages.rs`: the Apps page and each app's page (`app-SOURCE_ID`).
+- `marketplace/ID/`: each official app; `marketplace/index.json` is written by
+  `vendetta apps index marketplace` and a test keeps it current.
+
+## Behavior to preserve
+
+- Trust is the owner's: an added source's app runs only once installed, pinned to the
+  hashes shown; only the owner adds or removes a source.
+- An instance's page name is stable across updates; an update replaces the page and
+  keeps the state. The page writes only its own keys of the state, the agent the rest.
+- Pages use generic plugin-UI kinds only. A kind the Apps pages need is added to the
+  kit and every app's renderer, never an apps-only kind.
+- `web/mock/apps.ts` publishes what `src/pages.rs` publishes: change both together.
+
+## Validation
+
+`cargo nextest run -p vendetta-apps`, `python3 tests/apps.py`, and
+`python3 tests/apps_sources.py`; page changes also the web's `e2e/apps.spec.ts`.

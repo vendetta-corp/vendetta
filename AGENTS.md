@@ -10,16 +10,16 @@ messaging is explicitly configured.
 ## Map
 
 - `src/`: the `vendetta` binary: worker, scheduler, and CLI, a module per area (the table below). Each file starts with a `//!` line saying what it holds.
-- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, like the apps of the app transport.
+- `apps/tui`: the chooser, binary `vendetta-tui`, run as `vendetta tui`: a client of the worker's control socket and the hosts' sockets, as the apps are.
 - `crates/`: `protocol` (wire types, client; `docs/protocol.md` is its contract, updated with any method or event change), `harness` (what the worker calls on a harness, the socket a harness plugin serves it on, and `Plugin`, the SDK each harness implements), `host` and `tmux` (terminal hosts), `schedule` (schedules and their timing), `ui-common`, `hyprland-ui`, `dictation`, `transcription`, `voice`, `media`, `credentials`, `forge` (issues and pull requests across forges), `secret-exec` (what `vendetta secret exec` and `save --from` run: values in a command's environment, stdin, or private files, redacted from its output), `http` (the strict client for requests that change something), `chat-router` (the router the chat platforms share).
-- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`, `harness-omp`, `harness-claude` (the Claude Mod, its helper and installer; not yet run by the worker). `docs/plugins.md` says how to write one.
+- `plugins/`: one binary each, supervised by the worker: `app`, `telegram`, `discord`, `host-tmux`, `host-kitty`, `hud`, `hud-kitty`, `dictation`, `dictation-hyprland`, `dictation-macos` (Swift), `shortcuts`, `speech`, `claude-proxy`, `git-proxy`, `tailscale`, `github`, `ntfy`, `personal-hub`, `webhooks`, `dashboard`, `apps`, `proton-pass`, `forges`, `harness-gemini`, `harness-aider`, `harness-opencode`, `harness-codex`, `harness-omp`, `harness-claude` (the Claude Mod, helper, and installer; not yet run by the worker). `docs/plugins.md` says how to write one.
 - `integrations/`: the `vendetta` skills (`skills/`), the Master's launchers and prompts, and units. What runs inside a harness is in its plugin's `integrations/`: the Claude Mod, omp's extension, OpenCode's plugin.
 - `web/` and `ios/`: the apps, clients of the app plugin's transport. `website/`: vendetta.sh and docs.vendetta.sh.
 - `docs/`: user docs; `docs/dev/`: area rules for `src/`. `tests/`: integration tests, and `map.toml`, which checks each change needs.
 
 ## Read before you change an area
 
-Each area file holds that area's rules, file notes, and tests. Read it before editing there.
+Each area's file holds its rules, file notes, and tests: read it before editing there.
 
 | Touching | Read first |
 |---|---|
@@ -50,7 +50,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 | plugin UI: slots, plugin pages, `plugins/dashboard`, `src/plugins/ui.rs`, the apps' renderers | `docs/dev/plugin-ui.md`; the iOS and chooser renderers also `docs/dev/plugin-ui-clients.md`; `plugins/dashboard` also `docs/dev/plugin-ui-dashboard.md`; providers, `src/people/connections.rs`, the Claude proxy's picker also `docs/dev/plugin-ui-providers.md`; settings pages also `docs/dev/plugin-ui-settings.md`, and `src/secrets/page.rs` `docs/dev/plugin-ui-secrets.md` |
 | diff elements, page marks, `plugins/diff` | `docs/dev/plugin-ui-diffs.md` and `docs/dev/plugin-ui.md` |
 | forges: `crates/forge`, `plugins/forges` | `docs/dev/forges.md`, `docs/dev/forges-pages.md`, and `docs/dev/plugin-ui.md` |
-| `plugins/apps`, `marketplace/` | `docs/dev/plans/marketplace.md` and `docs/dev/plugin-ui.md` |
+| `plugins/apps`, `marketplace/` | `plugins/apps/AGENTS.md` |
 | `website/` | `website/AGENTS.md` |
 
 ## Behavior every change preserves
@@ -88,7 +88,7 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 ## Validation
 
 - **While working:** test only what you touch: `cargo check -p CRATE`,
-  `cargo nextest run -p CRATE NAME`, and the integration test you are changing, through
+  `cargo nextest run -p CRATE NAME`, and the integration test you change, through
   `tests/slot --integration python3 tests/X.py`.
 - **Before you report or merge:** `python3 tests/run.py --changed main --run`, once: every
   check the diff needs, from `tests/map.toml`. Rerun a failure alone; one that then passes
@@ -97,17 +97,17 @@ Each area file holds that area's rules, file notes, and tests. Read it before ed
 - **Never** run `--all` or the whole suite for one change; a manager runs it once per batch.
 
 Rust changes need `cargo fmt --all --check`, `tests/rust-tests`, and
-`cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes use
+`cargo clippy --workspace --all-targets --locked -- -D warnings`. Extension changes:
 `bun install --frozen-lockfile --ignore-scripts`, then `bun test tests/omp.test.ts tests/opencode.test.ts`.
 
-Run every build and test through `tests/slot` (shared slots, a low-priority capped slice). A new test gets a map entry, marked
+Run every build and test through `tests/slot` (shared, low-priority, capped slots). A new test gets a map entry, marked
 `exclusive` if it holds the desktop, a fixed port, the container runtime, or timing, and
 waits on events and `VENDETTA_TEST_<NAME>_MS` timers, never fixed sleeps.
 
 Live tests must use their own sessions and clients, preserve user sessions, and
-detach their client before removing the owned session. Raw terminal output can contain partial redraws;
+detach their client before removing their session. Raw terminal output can hold partial redraws;
 assert navigation results or rendered screen state. Keep captured transcripts and
-credentials out of the repository. Never repurpose `HOME` or `CODEX_HOME` in tests.
+credentials out of the repo. Never repurpose `HOME` or `CODEX_HOME` in tests.
 
 ## Changes and commits
 

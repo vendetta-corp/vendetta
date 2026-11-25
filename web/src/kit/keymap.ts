@@ -391,7 +391,8 @@ export const JUMP_FIXED_NAMES: readonly [JumpFixed, string][] = [
 ];
 
 /**
- * Plugin nav entries' letters, by id: the first free letter of the title, decided once and kept,
+ * Plugin nav entries' letters, by id: the first free letter of the title, else the alphabet's last
+ * free letter, decided once and kept,
  * as `kept` says, when more arrive. New ones go in id order, so which wins a letter never depends
  * on where an entry is listed. None once every letter is taken.
  */
@@ -411,7 +412,8 @@ export function navLetters(navs: readonly { id: string; title: string }[], kept:
   for (const [id, k] of Object.entries(kept)) if (!navs.some((n) => n.id === id)) taken.add(k);
   for (const n of sorted) {
     if (out[n.id]) continue;
-    const letter = [...n.title.toLowerCase()].find((l) => JUMP_LETTERS.includes(l) && !taken.has(l)) ?? [...JUMP_LETTERS].find((l) => !taken.has(l));
+    // A title with no free letter takes the alphabet's last free one: the list's letters go first to last, so the fewest move.
+    const letter = [...n.title.toLowerCase()].find((l) => JUMP_LETTERS.includes(l) && !taken.has(l)) ?? [...JUMP_LETTERS].reverse().find((l) => !taken.has(l));
     if (!letter) continue;
     out[n.id] = letter;
     taken.add(letter);
