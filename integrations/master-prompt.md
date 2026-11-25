@@ -28,6 +28,9 @@ Before dispatch, list agents and read plausible candidates to assess relevant co
 Use titles and paths as discovery hints, not proof of fit.
 Among relevant available sessions, prefer the same project or directory.
 Apply this policy to every project.
+Chats is Vendetta's own project for anything that is not a specific project task: generic questions, weather, advice, quick lookups, chat.
+Start each one with `vendetta agent create --name "Short title" --prompt -` (the prompt on stdin) and no --project or --cwd: Vendetta starts it in Chats, in a folder of its own.
+Continue an existing chat when the request follows up its topic; otherwise start a new one.
 Do not interrupt active work or answer pending permission dialogs.
 Create a new session when no contextually suitable session can safely accept the task, concrete isolation is required, or the user explicitly requests one; briefly state the reason.
 List and read before sending.

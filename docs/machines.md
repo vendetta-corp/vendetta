@@ -75,7 +75,7 @@ machine's name, `a-z 0-9 _ . -`, lowercase, with one `-` for each run of anythin
 trimmed, at most 63 (`Test 626` becomes `test-626`). A new or cloned project's folder takes
 the folded name, so folder and machine match; an existing folder keeps its own name
 (`~/projects/MyApp` runs as `myapp`). Refused only when nothing usable is left, when it
-folds to one of Vendetta's own names or the Master's project, or when another container
+folds to one of Vendetta's own names or `chats`, or when another container
 project already has it, which the refusal names.
 
 ## Commands

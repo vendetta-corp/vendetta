@@ -301,6 +301,7 @@ would from the app. `vendetta agent --help` lists every command.
 
 ```sh
 vendetta agent create --provider claude --project myproject --cwd /path --name "Fix the login test"
+vendetta agent create --name "Weekend weather" --prompt "Will it rain in Athens?"   # a chat
 vendetta agent list                       # keys, state, and whether a question is open
 vendetta agent send KEY "Run the tests and report"
 vendetta agent messages KEY               # its new final replies
@@ -308,6 +309,10 @@ vendetta agent question KEY               # a question it asks you
 vendetta agent answer KEY QUESTION_ID '[{"id": "0", "selected_options": ["Yes"]}]'
 ```
 
+- Without `--project` and `--cwd`, `create` starts a chat in Chats, the project
+  Vendetta keeps for work that belongs to no project, in a folder Vendetta makes;
+  the Master lives there too (`list` marks it `master: true`). Never make chat
+  folders yourself.
 - Name an agent by the `process_key` or `conversation_key` from `list`. If a
   team command refuses a process key, use the conversation key.
 - An agent you `create` joins your team only if you already manage one. Read

@@ -370,7 +370,7 @@ pub(super) fn check(
     };
     ensure!(
         master.is_none_or(|master| master != project),
-        "This is the Master's project ({project}); the Master runs alone there, so it declares no agents or schedules"
+        "{project} is Vendetta's own project; a file there declares no agents or schedules"
     );
     // The host never resolves a path in a machine's clone.
     let inside = |folder: &Path, cwd: Option<&str>, what: &str| match machine {

@@ -22,7 +22,7 @@ poll_seconds = 3
 
 Requirements:
 
-- Configure `[master]` and `[master.start]` first.
+- Configure `[master.start]` first: the reminders prompt the Master.
 - Set the vault's `Hub.yaml` timezone, and enable `reminders_enabled`.
 - Start the scheduler, which runs the reminders.
 
