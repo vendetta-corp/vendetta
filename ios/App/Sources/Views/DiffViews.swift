@@ -371,9 +371,8 @@ struct UiDocumentView: View {
             case "stack" where node["axis"] != "row" && node["style"] != "strip":
                 for child in scope.shown(node) { walk(child) }
             case "stack" where node["style"] == "media":
-                // A page's preview beside its words: this app draws no page_preview yet, so
-                // its words stand alone, opened out as a column's would be.
-                for child in scope.shown(node) { walk(child) }
+                // A page's preview beside its words (above them on a phone): one block.
+                out.append(.node(key))
             case "section" where !scope.draws(key):
                 // Nothing left to draw once filtered: not even its title.
                 break
@@ -412,6 +411,7 @@ private struct DocNode: View {
             case "thread": UiThread(key: key, node: node).padding(.top, 8)
             case "list", "sections", "grid": UiNodeView(key: key, scope: scope).padding(.horizontal, node["kind"] == "list" ? gutter : 0)
             case "section": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter)
+            case "stack" where node["style"] == "media": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
             case "row": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
             case "button": UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 12)
             default: UiNodeView(key: key, scope: scope).padding(.horizontal, gutter).padding(.top, 8)
