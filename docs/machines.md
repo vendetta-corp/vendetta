@@ -250,6 +250,10 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's
   [changes](changes.md) plugin, which follows the clone's branches by fetching from it. A
   change's Uncommitted view does not read a machine's work tree.
+- `vendetta apps` works inside a machine through the host's [apps](marketplace.md) plugin:
+  an app's page and state live in your pages folder, and the agent reads and writes the
+  state with `vendetta apps state`. `vendetta apps add` takes an app only from inside the
+  machine's clone.
 - Telegram, Discord, and the apps send a machine agent photos and text, not documents.
   A page its reply links is copied from the machine as `NAME--page`.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in

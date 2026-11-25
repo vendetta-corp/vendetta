@@ -497,7 +497,7 @@ fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Resul
 }
 
 /// The build context's files.
-fn context_files() -> Result<[(&'static str, Vec<u8>); 6]> {
+fn context_files() -> Result<[(&'static str, Vec<u8>); 7]> {
     let executable = std::env::current_exe()?;
     let bin = executable.parent().context("No install directory")?;
     Ok([
@@ -516,6 +516,11 @@ fn context_files() -> Result<[(&'static str, Vec<u8>); 6]> {
             "vendetta-diff",
             std::fs::read(bin.join("vendetta-diff"))
                 .context("vendetta-diff is not installed beside vendetta")?,
+        ),
+        (
+            "vendetta-apps",
+            std::fs::read(bin.join("vendetta-apps"))
+                .context("vendetta-apps is not installed beside vendetta")?,
         ),
         (
             "vendetta-harness-claude",
@@ -561,6 +566,7 @@ fn install_hash() -> Result<String> {
         executable.clone(),
         bin.join("vendetta-host-tmux"),
         bin.join("vendetta-diff"),
+        bin.join("vendetta-apps"),
         bin.join("vendetta-harness-claude"),
     ]
     .iter()
@@ -1712,7 +1718,7 @@ mod tests {
         // Vendetta's and Claude's programs are root's, and nothing the agent
         // owns is on PATH.
         assert!(DOCKERFILE.contains(
-            "--chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-harness-claude /usr/local/bin/"
+            "--chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /usr/local/bin/"
         ));
         assert!(
             DOCKERFILE

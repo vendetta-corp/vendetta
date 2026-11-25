@@ -208,6 +208,7 @@ const SHIPPED: [(&str, Manifest); 29] = [
                 "Apps: ready-made pages from the marketplace, used by your chat",
                 &["cli"],
             )],
+            host_commands: true,
             ..NONE
         },
     ),
@@ -1250,6 +1251,8 @@ mod tests {
         assert!(config.plugins["panel"].manifest("panel").host_only);
         // A person runs neither a shipped host plugin nor another declared one.
         load(&format!("{person}[plugins.app]\n[plugins.ntfy]\n")).unwrap();
+        // Their own apps plugin, which `vendetta people` turns on.
+        load(&format!("{person}[plugins.apps]\n")).unwrap();
         let Err(hud) = load(&format!("{person}[plugins.hud]\n")) else {
             panic!("a person ran the HUD");
         };

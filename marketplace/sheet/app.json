@@ -7,5 +7,6 @@
   "tags": ["budget", "quote", "money"],
   "entry": "index.html",
   "agent": "AGENT.md",
-  "state": "state.json"
+  "state": "state.json",
+  "page_keys": ["edits"]
 }

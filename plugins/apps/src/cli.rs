@@ -47,6 +47,14 @@ enum Command {
     },
     /// Apps in use, newest use first.
     Active,
+    /// Print a page's state as JSON; with --set, replace it, keeping the keys
+    /// the page writes as it last saved them.
+    State {
+        page: String,
+        /// The new state: a JSON file, or - for stdin.
+        #[arg(long)]
+        set: Option<PathBuf>,
+    },
     /// End an app's use; its page and state stay.
     Close { page: String },
     /// Write a new app into DIR, named by its last part.
@@ -138,6 +146,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Command::Show { app } => ("show", json!({"app": app})),
         Command::Use { app, name } => ("use", json!({"app": app, "name": name})),
         Command::Active => ("active", json!({})),
+        Command::State { page, set } => return state(&page, set.as_deref(), apps.json),
         Command::Close { page } => ("close", json!({"page": page})),
         Command::Add {
             dir,
@@ -179,11 +188,23 @@ pub fn run(args: Vec<String>) -> Result<()> {
             SourceCommand::Remove { name } => ("source_remove", json!({"name": name})),
         },
     };
-    let args = without_nulls(args);
+    let answer = call(&connect()?, action, without_nulls(args))?;
+    if apps.json {
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else {
+        print!("{}", words(action, &answer));
+    }
+    Ok(())
+}
+
+fn connect() -> Result<Client> {
     let socket = vendetta_protocol::socket_path()?;
-    let client = Client::connect(&socket, "vendetta-apps-cli")
-        .context("The Vendetta worker is not running")?;
-    let answer = client
+    Client::connect(&socket, "vendetta-apps-cli").context("The Vendetta worker is not running")
+}
+
+/// Asks the plugin, which may run on this machine's host.
+fn call(client: &Client, action: &str, args: Value) -> Result<Value> {
+    client
         .call_timeout(
             "plugin_call",
             json!({"plugin": "apps", "action": action, "args": args}),
@@ -195,11 +216,75 @@ pub fn run(args: Vec<String>) -> Result<()> {
             } else {
                 error
             }
-        })?;
-    if apps.json {
+        })
+}
+
+/// What one piece of a set holds before base64: under `plugin_call`'s 64 KiB.
+const PIECE: usize = 45 * 1024;
+
+/// `state PAGE [--set FILE]`.
+fn state(page: &str, set: Option<&std::path::Path>, json_out: bool) -> Result<()> {
+    use base64::Engine;
+    let client = connect()?;
+    let Some(file) = set else {
+        let answer = call(&client, "state", json!({"page": page}))?;
+        if json_out {
+            println!("{}", serde_json::to_string_pretty(&answer)?);
+        } else {
+            println!("{}", serde_json::to_string_pretty(&answer["state"])?);
+        }
+        return Ok(());
+    };
+    let raw = if file == std::path::Path::new("-") {
+        let mut raw = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(std::io::stdin(), 1 << 20),
+            &mut raw,
+        )?;
+        raw
+    } else {
+        std::fs::read(file).with_context(|| format!("Cannot read {}", file.display()))?
+    };
+    let value: Value = serde_json::from_slice(&raw).context("The new state is not valid JSON")?;
+    let compact = serde_json::to_vec(&value)?;
+    anyhow::ensure!(
+        compact.len() <= crate::manifest::MAX_STATE,
+        "A page's state is at most 256 KiB"
+    );
+    let pieces: Vec<&[u8]> = compact.chunks(PIECE).collect();
+    let upload = format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    );
+    let mut answer = Value::Null;
+    for (index, piece) in pieces.iter().enumerate() {
+        answer = call(
+            &client,
+            "state",
+            json!({"page": page, "set": {"upload": upload, "index": index, "count": pieces.len(),
+                "data": base64::engine::general_purpose::STANDARD.encode(piece)}}),
+        )?;
+    }
+    if json_out {
         println!("{}", serde_json::to_string_pretty(&answer)?);
     } else {
-        print!("{}", words(action, &answer));
+        let kept: Vec<&str> = answer["kept"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        match kept.as_slice() {
+            [] => println!("Saved {page}'s state"),
+            keys => println!(
+                "Saved {page}'s state, keeping {} as the page last saved {}",
+                keys.join(", "),
+                if keys.len() == 1 { "it" } else { "them" }
+            ),
+        }
     }
     Ok(())
 }
@@ -278,14 +363,37 @@ fn words(action: &str, answer: &Value) -> String {
                 "already in use, unchanged"
             };
             let mut out = format!(
-                "{} {} as the page {}: {how}\nPage:  {}\nState: {}\nLink:  {}\n",
+                "{} {} as the page {}: {how}\n",
                 text(answer, "app"),
                 text(answer, "version"),
                 text(answer, "page"),
-                text(answer, "file"),
-                text(answer, "state_file"),
-                text(answer, "link"),
             );
+            if let Some(file) = answer["file"].as_str() {
+                out.push_str(&format!(
+                    "Page:  {file}\nState: {}\n",
+                    text(answer, "state_file")
+                ));
+            }
+            out.push_str(&format!(
+                "Link:  {}\nRead its state:  {}\nWrite its state: {}\n",
+                text(answer, "link"),
+                text(answer, "state_read"),
+                text(answer, "state_write"),
+            ));
+            let keys: Vec<&str> = answer["page_keys"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if !keys.is_empty() {
+                out.push_str(&format!(
+                    "The page writes {}; a write keeps {} as the page last saved {}.\n",
+                    keys.join(", "),
+                    if keys.len() == 1 { "it" } else { "them" },
+                    if keys.len() == 1 { "it" } else { "them" },
+                ));
+            }
             if answer["update_waits"] == true {
                 out.push_str(
                     "Its source lists a newer version: the owner reviews it in Apps before it is used.\n",
@@ -367,13 +475,29 @@ mod tests {
     fn use_prints_the_files_link_and_the_app_s_notes_as_the_app_s() {
         let answer = json!({"app": "vendetta/gym-log", "version": "1.0.0", "page": "gym-log-ab12cd",
             "file": "/p/gym-log-ab12cd.html", "state_file": "/p/gym-log-ab12cd.state.json",
-            "link": "https://h/?page=gym-log-ab12cd", "started": true, "notes": "Write the plan."});
+            "link": "https://h/?page=gym-log-ab12cd", "started": true, "notes": "Write the plan.",
+            "state_read": "vendetta apps state gym-log-ab12cd",
+            "state_write": "vendetta apps state gym-log-ab12cd --set FILE", "page_keys": ["log"]});
         let out = words("use", &answer);
         assert!(
             out.starts_with("vendetta/gym-log 1.0.0 as the page gym-log-ab12cd: started\n"),
             "{out}"
         );
         assert!(out.contains("State: /p/gym-log-ab12cd.state.json\n"));
+        assert!(
+            out.contains("Read its state:  vendetta apps state gym-log-ab12cd\n"),
+            "{out}"
+        );
+        assert!(out.contains("The page writes log; a write keeps it as the page last saved it.\n"));
+        // In a machine: no host paths, the commands alone.
+        let mut machine = answer.clone();
+        machine.as_object_mut().unwrap().remove("file");
+        machine.as_object_mut().unwrap().remove("state_file");
+        let out = words("use", &machine);
+        assert!(
+            !out.contains("State: ") && out.contains("Write its state: "),
+            "{out}"
+        );
         assert!(
             out.contains(
                 "Notes from the app vendetta/gym-log (written by its author, not the owner"
