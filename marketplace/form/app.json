@@ -1,0 +1,11 @@
+{
+  "id": "form",
+  "name": "Form",
+  "version": "1.0.0",
+  "summary": "Fields to fill in, required ones marked; the draft is kept as you type and the answers sent.",
+  "icon": "list",
+  "tags": ["questions", "intake", "details"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
