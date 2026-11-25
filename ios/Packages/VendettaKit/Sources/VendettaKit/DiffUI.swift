@@ -70,6 +70,8 @@ public struct UiNodeAction: Equatable, Sendable, Identifiable {
     public var icon: UiIcon = UiIcon()
     /// Its accessible name, when its label alone does not say it.
     public var aria: String? = nil
+    /// A question asked before it acts.
+    public var ask: UiAsk? = nil
 
     public var id: Int { item }
 
@@ -78,7 +80,7 @@ public struct UiNodeAction: Equatable, Sendable, Identifiable {
             guard let label = action["label"].string, !label.isEmpty, let on = UiOn(action["on"]) else { return nil }
             return UiNodeAction(
                 item: item, label: label, on: on, icon: UiIcon(action["icon"]),
-                aria: action["aria"].string.flatMap { $0.isEmpty ? nil : $0 })
+                aria: action["aria"].string.flatMap { $0.isEmpty ? nil : $0 }, ask: UiAsk(action["ask"]))
         }
     }
 }

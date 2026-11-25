@@ -235,6 +235,68 @@ final class PluginUITests: XCTestCase {
         XCTAssertNil(UiAsk(.null))
     }
 
+    func testAnAsksFieldsAreReadAndWhatWasTypedGoesBackAsContextFields() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "title": "Add a source", "text": "A source is a public index of apps.",
+            "fields": [
+                ["id": "name", "label": "Name", "placeholder": "ana"],
+                ["id": "url", "label": "Index URL"],
+                ["id": "Bad", "label": "Not a word"],
+                ["id": "nolabel"],
+            ],
+            "choices": [["label": "Add", "style": "primary", "on": ["action": "source_add"]]],
+        ]))
+        XCTAssertEqual(ask.fields.map(\.id), ["name", "url"], "an id that is no lowercase word, or a field without a label, is left out")
+        XCTAssertEqual(ask.fields.first?.placeholder, "ana")
+        XCTAssertNil(ask.fields.last?.placeholder)
+        let sent = ask.context(["name": "  ana ", "url": "https://ana.example/apps/index.json\n"])
+        XCTAssertEqual(sent, ["fields": ["name": "ana", "url": "https://ana.example/apps/index.json"]])
+        XCTAssertEqual(ask.context([:]), ["fields": ["name": "", "url": ""]], "every field goes back, empty when nothing was typed")
+        XCTAssertNil(UiAsk(["title": "T", "text": "x", "choices": []])?.context(["name": "x"]), "an ask without fields sends none")
+        let long = try XCTUnwrap(UiAsk(["fields": [["id": "a", "label": "A"]], "choices": []]))
+        XCTAssertEqual(long.context(["a": String(repeating: "x", count: 3000)])?["fields"]?["a"].string?.count, UiAsk.fieldMax)
+        let many = try XCTUnwrap(UiAsk(["fields": .array(["a", "b", "c", "d", "e", "f"].map { ["id": .string($0), "label": "F"] }), "choices": []]))
+        XCTAssertEqual(many.fields.map(\.id), ["a", "b", "c", "d"], "at most four fields, as messaging takes")
+    }
+
+    func testAnAsksToggleFieldGoesBackAsTrueOrFalse() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "title": "Add a source",
+            "fields": [
+                ["id": "name", "label": "Name"],
+                ["id": "review", "label": "Review each app before agents use it", "kind": "toggle"],
+                ["id": "keep", "label": "Keep", "kind": "toggle", "value": true],
+            ],
+            "choices": [["label": "Add", "on": ["action": "source_add"]]],
+        ]))
+        XCTAssertEqual(ask.fields.map(\.toggle), [false, true, true])
+        XCTAssertEqual(ask.fields.map(\.value), [false, false, true], "a switch is off unless `value`")
+        XCTAssertEqual(ask.context(["name": "bo"]), ["fields": ["name": "bo", "review": "false", "keep": "true"]])
+        XCTAssertEqual(ask.context(["name": "bo"], switches: ["review": true, "keep": false]),
+                       ["fields": ["name": "bo", "review": "true", "keep": "false"]])
+    }
+
+        func testARowsActionsCarryTheirAskAndAChatWithoutATopicIsNoClick() {
+        let actions = UiNodeAction.of([
+            "kind": "row",
+            "actions": [
+                ["label": "Open chat", "on": ["navigate": ["chat": ["topic": "t7"]]]],
+                ["label": "Unfilled", "on": ["navigate": ["chat": [:]]]],
+                ["label": "Remove", "on": ["action": "source_remove"],
+                 "ask": ["title": "Remove ana?", "text": "Its apps leave.", "choices": [["label": "Remove", "style": "destructive", "on": ["action": "source_remove"]]]]],
+            ],
+        ])
+        XCTAssertEqual(actions.map(\.label), ["Open chat", "Remove"], "a chat messaging did not name is left out")
+        XCTAssertEqual(actions.map(\.item), [0, 2], "the others keep their places")
+        XCTAssertEqual(actions[0].on, .navigate("chat", ["topic": "t7"]))
+        XCTAssertNil(actions[0].ask)
+        XCTAssertEqual(actions[1].ask?.title, "Remove ana?")
+        XCTAssertNil(UiOn(["navigate": ["terminal": ["topic": ""]]]))
+        // A page_view is a route this app knows: the Apps page's In use rows draw.
+        XCTAssertEqual(UiOn(["navigate": ["page_view": ["page": "gym-log-3f9a1c", "topic": "t7"]]]),
+                       .navigate("page_view", ["page": "gym-log-3f9a1c", "topic": "t7"]))
+    }
+
     func testAToggleRowReadsItsSwitchActionsAndAsks() {
         let row = UiToggleRow([
             "kind": "toggle_row", "title": "ledger", "detail": "Runs as you", "status": "On", "tone": "ok", "value": true,
