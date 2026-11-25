@@ -37,6 +37,12 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
   pinned to the hashes they saw; a changed app asks again. Only the owner adds or
   removes a source. An app's agent notes reach the agent as data from the app, named
   as such.
+- **Agents add to the owner's own marketplace.** A page worth reusing becomes an app in
+  the `local` source (`new`, `check`, `add`), listed under Yours for every agent of the
+  owner's from then on, with which chat added it and when. `add` again with a higher
+  version updates it. The owner removes one from its page; the page viewer's Save as
+  app asks the page's agent to make one. `index` over the local folder publishes it as
+  a source others can add.
 - **The Apps screen is a plugin page**: a `nav` contribution, so turning the plugin off
   removes it.
 
