@@ -424,10 +424,11 @@ def main():
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
-    # The official apps, as install.sh puts them beside the web client.
-    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
+    # The official apps, as install.sh puts them; the data folder stays the user's, where
+    # rootless Podman keeps its containers.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'marketplace/vendetta')
+    env['VENDETTA_TEST_MARKETPLACE'] = str(scratch / 'marketplace')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
                GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
@@ -1246,16 +1247,15 @@ def people_main(options):
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
-    # The official apps as install.sh puts them, and one app of the admin's own.
-    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
-    shutil.copytree(ROOT / 'marketplace/gym-log', scratch / 'data/vendetta/marketplace/local/admins-own')
-    admins = scratch / 'data/vendetta/marketplace/local/admins-own/app.json'
+    # The official apps as install.sh puts them, and one app of the admin's own, in the
+    # test's marketplace: the data folder stays the user's, where rootless Podman keeps
+    # every person's containers.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'marketplace/vendetta')
+    shutil.copytree(ROOT / 'marketplace/gym-log', scratch / 'marketplace/local/admins-own')
+    admins = scratch / 'marketplace/local/admins-own/app.json'
     admins.write_text(admins.read_text().replace('"gym-log"', '"admins-own"'))
-    # The data folder is the web client's too: a person's app address answers once it serves one.
-    (scratch / 'data/vendetta/web').mkdir(parents=True)
-    (scratch / 'data/vendetta/web/index.html').write_text('<!doctype html><title>Vendetta</title>')
+    env['VENDETTA_TEST_MARKETPLACE'] = str(scratch / 'marketplace')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
-               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
