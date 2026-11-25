@@ -1041,3 +1041,24 @@ button.ui-line__nums:focus-visible {
   border-bottom: 0;
   font-size: var(--q-meta);
 }
+/* On a phone a grid has one column: its tiles join into a ruled list. */
+.dash.is-phone .ui-grid {
+  gap: 0;
+}
+.dash.is-phone .ui-grid > .ui-row,
+.dash.is-phone .ui-grid > .ui-row--actions {
+  border: 0;
+  border-radius: 0;
+}
+.dash.is-phone .ui-grid > * + .ui-row,
+.dash.is-phone .ui-grid > * + .ui-row--actions {
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.dash.is-phone .ui-grid > .ui-row {
+  padding-inline: var(--space-xs);
+}
+/* A row straight in a page's column fills it inside the page's gutter, never past it. */
+.ui-scroll > .ui-row,
+.ui-scroll > .ui-row--actions {
+  width: auto;
+}
