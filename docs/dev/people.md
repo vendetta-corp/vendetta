@@ -49,14 +49,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   host project file, and host plugin of theirs is refused (`contained`). Workers link over one
   socket per caller, `links/SERVER/CALLER.sock`: the socket names the caller, never a uid or
   what it says. A machine sees only its own clone, volumes, and target sockets: never a link or
-  control socket or another person's. Their Master is an agent in their `master` container
-  project, alone there: the worker refuses a second agent in it and sharing it, and the apps
-  list it as no project, from `features.master_project`, never a literal name. Each person
-  has a Master unless the admin turns theirs off (`--master off`, the People switch, which
-  asks first): their config's `[master] project` is then empty and `[master] kept` names
-  the project, whose machine is stopped and kept for the admin: not a slot of theirs, listed
-  only to the admin, nothing started in it, and its chats sent to no device (their
-  conversations stay in the history). Nothing anywhere treats a chat as the Master. Removal plans list each machine and goes only as planned; `--keep-state` exports
+  control socket or another person's. Their Chats is their `chats` container project
+  (`machines::CHATS_MACHINE`), listed everywhere as project Chats: their Master is the agent
+  in its Master's folder (`master` in its clone), marked `master`, the rest chats in
+  `chats/YYYY-MM-DD-ID` there. A launch with no project and no cwd, or naming Chats, starts a
+  chat there; the Master starts only in its folder, once, while on; `start_master` starts it
+  there. Chats is never shared and is not a slot of theirs. Each person has a Master unless
+  the admin turns theirs off (`--master off`, the People switch, which asks first): their
+  config then has no `[master.start]`, their Chats machine is stopped, its chats can be
+  resumed, the Master's cannot (it stays in the history). Nothing anywhere treats a chat as
+  the Master. Removal plans list each machine and goes only as planned; `--keep-state` exports
   volumes first.
 - A link reads again only what the linked worker's event names (agents: the agents, overview,
   teams, and machine targets; history: the history and overview; both with the shares; teams;
