@@ -1025,7 +1025,10 @@ fn router_resume_owned_control_smoke() {
             }
             let agents = router.discover().unwrap();
             let master = router.master(&agents).unwrap();
-            assert_eq!(master.cwd, owned.join("master-project"));
+            assert_eq!(
+                Path::new(&master.cwd),
+                vendetta_protocol::master_directory()
+            );
             if let Some(process) = &master_process {
                 assert_eq!(&master.process_key, process);
             } else {

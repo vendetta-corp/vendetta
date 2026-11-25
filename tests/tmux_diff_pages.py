@@ -144,6 +144,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
     temp = Path(temp)
     state = temp / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
+    # Its own config home: what runs in its panes never reads the owner's config.
+    ENV['XDG_CONFIG_HOME'] = str(temp / 'config')
+    (temp / 'config').mkdir()
     vendetta_state = state / 'vendetta'
     vendetta_state.mkdir(parents=True)
     vendetta_state.chmod(0o700)

@@ -929,7 +929,7 @@ The admin's devices only (`admin_only` elsewhere):
 - `sources {kind, to}` → `{plugin, items}`: a picker's skills, servers, or vaults.
 - `search {query, to, limit?}` → `{items}`: single password items by title.
 
-Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_master`,
+Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_chats`,
 `sharing_unknown`, `sharing_busy`, `not_container`. The rules are
 [People and sharing](dev/plans/sharing.md).
 

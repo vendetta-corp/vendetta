@@ -908,14 +908,16 @@ def main():
             reply = next((f for f in frames if f['type'] == 'message' and f['message']['from'] == 'agent'), None) \
                 or client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent', 'router reply')
             assert reply['message'].get('topic') is None
-            assert reply['message']['text'].startswith('Live agents'), reply
+            # No Master here: /agents in the root opens the new-session picker, New chat first.
+            assert reply['message']['text'].startswith('New agent session'), reply
+            assert reply['message']['buttons'][0][0]['text'] == 'New chat', reply
             sentinel = 'app smoke private sentinel'
             client.send({'type': 'send', 'client_id': 'smoke-2', 'topic': None, 'text': sentinel})
             # Refused, it says why on the message itself, not in the chat.
             refused = client.until(lambda f: f['type'] == 'outcome' and f.get('reason'),
                                    'master refusal reason')
             assert refused['outcome'] == 'rejected', refused
-            assert 'No unique Master' in refused['reason'], refused
+            assert 'There is no Master here' in refused['reason'], refused
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
 
@@ -932,7 +934,7 @@ def main():
             assert batch['type'] == 'events', batch
             assert batch['seq'] >= max(event['seq'] for event in batch['events'])
             texts = [event['message']['text'] for event in batch['events'] if event['type'] == 'message']
-            assert any(text.startswith('Live agents') for text in texts), texts
+            assert any(text.startswith('New agent session') for text in texts), texts
             assert sentinel in texts, texts
             behind.close()
 

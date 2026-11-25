@@ -97,7 +97,6 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         for session in ["alpha", "other-client", "Chats"]:
             tmux("-f", "/dev/null", "new-session", "-d", "-s", session,
                  *(["-c", str(folder)] if session == "Chats" else []), "sleep 300")
-        tmux("rename-window", "-t", "=Chats:", "Master choices")
         # The Master agent runs in a background window; the project's selected
         # terminal stays an ordinary shell, which the shortcut must not choose.
         agent = temp / "codex"
@@ -153,7 +152,11 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
                 print(screen())
                 raise
             assert current(first_client).endswith(chooser), "M-A closed full-screen chooser"
-            assert "Master choices" in screen(), "Master header did not expand for choosing a terminal"
+            # The Master has its own header, above Chats, which keeps its other terminals.
+            lines = screen().splitlines()
+            master_row = next((i for i, line in enumerate(lines) if "Master" in line and "Codex" not in line), None)
+            chats_row = next((i for i, line in enumerate(lines) if "Chats" in line), None)
+            assert master_row is not None and (chats_row is None or master_row < chats_row), screen()
             assert "Enter delete" not in screen(), "M-A did not cancel destructive confirmation"
             assert tmux("has-session", "-t", "=Chats") == ""
             # User navigation and periodic refresh must not snap back to Master.

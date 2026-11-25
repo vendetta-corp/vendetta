@@ -2793,8 +2793,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	/// What this target never takes: Claude or Git on the admin's project,
 	/// Voice on any project.
 	case sharingNotHere = "sharing_not_here"
-	/// A person's Master's project takes what the person has.
-	case sharingMaster = "sharing_master"
+	/// A person's Chats takes what the person has.
+	case sharingChats = "sharing_chats"
 	/// No such person, project, skill, server, vault, or item.
 	case sharingUnknown = "sharing_unknown"
 	/// Sharing is being changed elsewhere; nothing was changed.
