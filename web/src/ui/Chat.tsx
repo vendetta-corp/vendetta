@@ -1,5 +1,5 @@
 // One conversation: its messages, the bars beneath them, and the composer.
-import { ArrowDown, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUpRight, ArrowLeftRight, AudioLines, Bell, BellOff, Bookmark, BookmarkOff, Flame, Infinity as Lasting, ChevronDown, UnfoldVertical, Gauge, Hand, ImageIcon, Images, MessageSquareText, MoreHorizontal, PanelRightClose, PanelRightOpen, Pencil, Play, RefreshCw, RotateCw, Search, Share, Share2, Square, SlidersHorizontal, SquareTerminal, StopCircle, Trash2, Users, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
 import { displayName, unread } from "../kit/chatState";
@@ -120,8 +120,11 @@ function tidyMenu(items: MenuItem[]): MenuItem[] {
   return kept;
 }
 
-/** `command`: an agent's chat beside the command screen, with a way to close. */
-export function Chat({ topic, inspector, inspectorRoom = inspector, command }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "column" }) {
+/**
+ * `command`: an agent's chat beside the command screen, with a way to close.
+ * `beside`: a chat beside a page, with Open chat and, with `onClose`, a way to hide it.
+ */
+export function Chat({ topic, inspector, inspectorRoom = inspector, command, beside }: { topic?: string; inspector: boolean; inspectorRoom?: boolean; command?: "column"; beside?: { onClose?: () => void } }) {
   const info = useApp((s) => (topic ? s.view.topics[topic] : undefined));
   // Its start until the agent is ready; a chat Create replied with that has not arrived yet starts as one.
   const startView = useStartView(info?.start);
@@ -563,7 +566,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command }: {
 
   const voiceHere = voiceTopic !== null && (voiceTopic || undefined) === topic;
   // The command screen's line stands for voice mode there.
-  const voiceElsewhere = voiceTopic !== null && !voiceHere && !command;
+  const voiceElsewhere = voiceTopic !== null && !voiceHere && !command && !beside;
 
   return (
     <main
@@ -649,6 +652,15 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command }: {
               </Button>
             )}
             <Button variant="ghost" label="Close agent" icon={<X size={18} />} onClick={() => store.lookAt(undefined)} />
+          </div>
+        ) : beside ? (
+          <div className="chat__actions">
+            {topic && (
+              <Button size="sm" variant="ghost" icon={<ArrowUpRight size={14} />} onClick={() => store.show({ kind: "topic", topic })}>
+                Open chat
+              </Button>
+            )}
+            {beside.onClose && <Button variant="ghost" label="Hide chat" icon={<ChevronDown size={18} />} onClick={beside.onClose} />}
           </div>
         ) : (
         <div className="chat__actions">
@@ -820,7 +832,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command }: {
       <div className="chat__bottom">
         {refreshPull.indicator}
         {voiceElsewhere && <VoicePill />}
-        {speakingHere && !voiceHere && !command && <ListenBar />}
+        {speakingHere && !voiceHere && !command && !beside && <ListenBar />}
         {topic && info?.start && <StartCard topic={topic} start={info.start} />}
         {topic && hasQueue && !running && <QueueBar topic={topic} />}
         {((simple ? !!simpleLine : running) || !!progress) && <WorkingBar working={simple ? !!simpleLine : running} label={simple ? simpleLine : undefined} since={running ? since : undefined} progress={progress} topic={topic} queued={topic && hasQueue && running ? topic : undefined} accessory={!voiceHere && !blocked && !simple ? <ComposerModes topic={topic} compact /> : undefined} />}
