@@ -46,7 +46,7 @@ and `required: true`.
 
 | Kind | Fields | Draws |
 |---|---|---|
-| `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar) | children in order |
+| `stack` | `axis` (`column`, `row`), `style` (`strip` for a footer bar; `media`: a row whose first child, a `page_preview`, stands phone-sized beside the rest, a column with it on top when narrow) | children in order |
 | `lanes` | `open` (a lane key), `animate: "move"` | `lane` children side by side; narrow: pages to swipe under tabs with counts, opening on `open`; arrows move between cards, Enter opens, `t` the terminal, 1–3/`a`/`d` answer, `/` searches, Escape clears it |
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
@@ -62,7 +62,8 @@ and `required: true`.
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
 | `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?` |
-| `row` | `kicker?`, `icon?` (a symbol on a tile before its words, in the project bar's place), `title?`, `spans?`, `text?` (a line under the title, two at most), `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below) |
+| `row` | `kicker?`, `icon?` (a symbol on a tile before its words, in the project bar's place), `title?`, `spans?`, `text?` (a line under the title, two at most), `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below), `media?` (a `page_preview` node's key: on a tile, drawn on top as part of its press; not a child) |
+| `page_preview` | `page` (a pages-folder page's name), `aspect?` (its box's width over height, 0.25 to 4; a phone's 390 / 844 when absent), `label` |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
 | `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a two-way switch, `label` when nothing is picked and the option's label when it is (an app without it draws chips) |
 | `empty` | `title`, `text?` |
@@ -71,6 +72,14 @@ and `required: true`.
 | `provider`, `toggle_row` | [Plugin UI: providers](plugin-ui-providers.md) |
 
 Diff elements, page marks, pages on request: [Plugin UI: diffs](plugin-ui-diffs.md).
+
+- **`page_preview` shows a page as it looks.** The app opens the page by name (`page`
+  `open`) and draws it with its own page view in preview mode: laid out at a phone's width
+  (390 px, the kit's `ui::PREVIEW_WIDTH`), scaled down to fill the box's width, cut at its
+  height, light or dark as the app is, with no sending, no saving, no pointer or keyboard
+  input, and no scrolling inside. A skeleton shows while it loads, the row's icon (else
+  nothing) if it fails. Previews off screen are not loaded, and those far away are let go,
+  so a grid of many stays light. The kit reads the node (`ui::page_preview`).
 
 - A row's `actions` act on that row without opening it, in a menu of the row's. Each runs
   its `on` (`copy`, `navigate`, `url`, `page`, or a plugin call naming its place as `item`);

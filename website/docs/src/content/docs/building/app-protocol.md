@@ -1090,6 +1090,9 @@ kinds, and how to draw them). Nothing here is replayed after a reconnect: open p
   name, through `page` `open`, with the chat it answers beside it, else `topic`'s: messaging
   sets `topic` on a node naming its chat (`chat_key`) and drops it from any other; `preview` opens it
   with sending and saving refused on the device and no chat.
+- A `page_preview {page, aspect?}` node draws a pages-folder page small and inert, opened
+  through `page` `open` and its blob fetched as any page's, once it nears the screen
+  ([Plugin UI](/building/plugin-ui/)). A row's `media` names one to draw on its tile.
 - `ui_action {request, plugin, page?, node, item?, choice?, context?}` replies
   `ui_action_result {request, ok, notice?, on?, items?, cursor?, message?}`. `context`
   is `{topic}` from a chat's menu, a chat of this person's (the plugin gets its

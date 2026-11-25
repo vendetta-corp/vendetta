@@ -212,6 +212,10 @@ impl Instances {
             }
         }
         let page = page.context("Every name of this chat's page is another chat's")?;
+        ensure!(
+            !crate::previews::is_preview(&page),
+            "An app whose id starts with preview- cannot be used: its pages would be taken for previews"
+        );
         let files = store.files(full)?;
         let html = assembled(&files)?;
         let state = starting_state(&files)?;

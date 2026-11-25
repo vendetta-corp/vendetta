@@ -620,6 +620,25 @@ impl Store {
             "{full} changed since this page showed it: look at it again"
         );
         let app = app.clone();
+        self.fetch_files(full)?;
+        self.installed.insert(
+            full.to_owned(),
+            Installed {
+                app: app.clone(),
+                installed_ms: now_ms(),
+            },
+        );
+        self.save_installed()?;
+        Ok(app)
+    }
+}
+
+impl Store {
+    /// An added source's app's files as listed now, fetched into the blob store by hash
+    /// (each checked; within the fetch limits and deadline), without installing it.
+    pub fn fetch_files(&self, full: &str) -> Result<()> {
+        let (catalog, app) = self.listed(full)?;
+        ensure!(catalog.trust == Trust::Added, "{full} needs no fetching");
         let url = catalog.url.clone().context("No URL")?;
         let deadline = Instant::now() + fetch::DEADLINE;
         let mut fetched = Vec::new();
@@ -649,15 +668,24 @@ impl Store {
         for (sha, data) in fetched {
             write_atomic(&self.blob(&sha), &data)?;
         }
-        self.installed.insert(
-            full.to_owned(),
-            Installed {
-                app: app.clone(),
-                installed_ms: now_ms(),
-            },
-        );
-        self.save_installed()?;
-        Ok(app)
+        Ok(())
+    }
+
+    /// The listed version's files of an app that does not run yet (an added source's,
+    /// not installed), from the blob store, each checked: what its preview draws.
+    pub fn listed_files(&self, full: &str) -> Result<Files> {
+        let (_, app) = self.listed(full)?;
+        let mut bytes = HashMap::new();
+        for file in &app.files {
+            let data = std::fs::read(self.blob(&file.sha256))
+                .with_context(|| format!("{full}'s {} is not fetched", file.path))?;
+            check(&file.path, &data, &file.sha256)?;
+            bytes.insert(file.path.clone(), data);
+        }
+        Ok(Files {
+            app: app.clone(),
+            bytes,
+        })
     }
 }
 

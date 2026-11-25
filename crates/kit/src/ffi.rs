@@ -1203,6 +1203,29 @@ pub fn ui_page_view(route: String) -> Option<KitPageView> {
     })
 }
 
+/// A `page_preview` node's page and its box's aspect, width over height (`ui::PagePreview`).
+#[derive(uniffi::Record)]
+pub struct KitPagePreview {
+    pub page: String,
+    pub aspect: f64,
+}
+
+/// The page a `page_preview` node draws, the node as JSON; none for another kind.
+#[uniffi::export]
+pub fn ui_page_preview(node: String) -> Option<KitPagePreview> {
+    let node: serde_json::Value = serde_json::from_str(&node).ok()?;
+    crate::ui::page_preview(&node).map(|preview| KitPagePreview {
+        page: preview.page,
+        aspect: preview.aspect,
+    })
+}
+
+/// The width a preview's page is laid out at before it is scaled to its box.
+#[uniffi::export]
+pub fn ui_preview_width() -> u32 {
+    crate::ui::PREVIEW_WIDTH
+}
+
 /// What the page viewer's Save as app puts in the page's chat.
 #[uniffi::export]
 pub fn save_as_app_draft(title: String, page: String) -> String {

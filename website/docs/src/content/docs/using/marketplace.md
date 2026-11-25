@@ -51,13 +51,17 @@ Apps in the menu of the web client. Turning the plugin off removes it.
   agent and project, and when it was last used. Tap a row to open the page beside its
   chat (under it on a phone). Row actions: **Open chat**, **Update** when the app has a
   newer version, **Close**, which ends that use and keeps its files.
-- **Marketplace**: every app you can use, searchable, with a filter by source.
+- **Marketplace**: every app you can use, searchable, with a filter by source. Each card
+  shows the app itself, small, with its starting state. An app from a source you added
+  that you have not installed shows its icon until you open it.
 - **Sources**: where apps come from, each with its app count and when it was last
   fetched, or its error.
 
 ## Give an app to an agent
 
-Open an app from the Marketplace to see what it does, its version, source, and files.
+Open an app from the Marketplace to see what it does, its version, source, and files,
+with the app drawn beside it. Opening an app from a source you added fetches its files to
+draw it; nothing runs for agents until you install it.
 
 - **Send to an agent** opens a draft to an agent you pick: `Use the Vendetta app
   vendetta/gym-log ("Gym log") for this: run "vendetta apps use vendetta/gym-log" and
