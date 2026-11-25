@@ -4,7 +4,7 @@
 import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readPaste } from "../kit/clipboard";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, modelName, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, launchNote, launchPlace, defaultLabel, defaultProject, idleWords, keepChoice, launchKey, launchProjects, launchWhere, CHATS_NOTE, modelName, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
 import { withDraft } from "../kit/forward";
 import { Recorder, type VoiceNote } from "../model/recorder";
 import { readLocal, writeLocal } from "../model/storage";
@@ -29,10 +29,9 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const containers = useApp((s) => s.containers[""]);
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
-  const masterProject = useApp((s) => s.state.masterProject);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs, masterProject) : undefined),
-    [listed, containers, received, jobs, masterProject],
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], received ?? [], jobs) : undefined),
+    [listed, containers, received, jobs],
   );
   const options = useApp((s) => s.launchOptions);
   const online = useApp((s) => s.link.kind === "online");
@@ -126,7 +125,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     const typed = text.trim();
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
-    const where = { project: project.name, cwd: project.cwd, ...(project.group ? { group: project.group } : {}), ...(ephemeral ? { ephemeral: true } : {}) };
+    const where = { ...launchWhere(project), ...(ephemeral ? { ephemeral: true } : {}) };
     // Simple leaves the provider and its model and effort to the server, but in a machine.
     const runs = simple ? { provider: inMachine ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
@@ -444,7 +443,7 @@ function ProjectPicker({ projects, chosen, runs, onPick, onMake, simple }: { pro
                 <span className="project-option__text">
                   <span className="project-option__name">{highlight(p.name, query)}</span>
                   {/* Simple names a folder only where two projects share a name. */}
-                  {p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
+                  {p.chats ? <span className="muted small">{CHATS_NOTE}</span> : p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
                 </span>
                 {chosen === p && <Check size={16} className="project-option__check" aria-hidden />}
               </button>
