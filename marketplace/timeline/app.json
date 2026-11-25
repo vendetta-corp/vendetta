@@ -1,0 +1,11 @@
+{
+  "id": "timeline",
+  "name": "Timeline",
+  "version": "1.0.0",
+  "summary": "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.",
+  "icon": "list",
+  "tags": ["planning", "projects", "deadlines"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
