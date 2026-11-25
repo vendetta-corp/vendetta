@@ -135,7 +135,7 @@ impl Previews {
     }
 }
 
-/// The app assembled with its starting state, as the preview page.
+/// The app assembled with its preview state (else its starting state), as the preview page.
 fn write(store: &Store, full: &str, files: &Files) -> Result<()> {
     let page = page_of(full);
     let pages = &store.paths.pages;
@@ -143,7 +143,7 @@ fn write(store: &Store, full: &str, files: &Files) -> Result<()> {
     let html = instances::assembled(files)?;
     store::write_file(&instances::page_file(pages, &page), html.as_bytes())?;
     let state = instances::state_file(pages, &page);
-    match instances::starting_state(files)? {
+    match instances::preview_state(files)? {
         Some(bytes) => store::write_file(&state, &bytes)?,
         None => {
             let _ = std::fs::remove_file(state);
@@ -204,6 +204,40 @@ mod tests {
                 .unwrap()
                 .contains("<p>Two</p>")
         );
+        // An app's preview state is the preview's, never an instance's.
+        std::fs::write(
+            official.join("gym/preview.json"),
+            "{\"version\":1,\"shown\":true}",
+        )
+        .unwrap();
+        let app = official.join("gym/app.json");
+        let manifest = std::fs::read_to_string(&app).unwrap();
+        std::fs::write(
+            &app,
+            manifest.replace(
+                "\"state\":\"state.json\"",
+                "\"state\":\"state.json\",\"preview_state\":\"preview.json\"",
+            ),
+        )
+        .unwrap();
+        let index = crate::manifest::index_of(&official, Some("Vendetta")).unwrap();
+        std::fs::write(
+            official.join("index.json"),
+            crate::manifest::to_text(&index).unwrap(),
+        )
+        .unwrap();
+        store.read_all();
+        assert!(previews.sync(&store).unwrap());
+        let state = instances::state_file(&store.paths.pages, "preview-vendetta-gym");
+        assert_eq!(
+            std::fs::read_to_string(state).unwrap(),
+            "{\"version\":1,\"shown\":true}"
+        );
+        let used = crate::instances::Instances::default()
+            .start(&store, "vendetta/gym", None, "chat-a")
+            .unwrap();
+        let started = instances::state_file(&store.paths.pages, &used.instance.page);
+        assert_eq!(std::fs::read_to_string(started).unwrap(), "{\"version\":1}");
         // Kept across restarts.
         assert!(!Previews::load(&store).unwrap().sync(&store).unwrap());
         // An app no longer listed loses its preview.

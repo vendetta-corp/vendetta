@@ -2,7 +2,7 @@
 //! keeps it from installing, and `add` copies a checked one into the
 //! owner's own.
 
-use crate::instances::{assembled, starting_state};
+use crate::instances::{assembled, preview_state, starting_state};
 use crate::manifest::{self, Folder};
 use crate::store::{Files, write_file};
 use anyhow::{Context, Result, ensure};
@@ -13,6 +13,7 @@ const STARTER: &str = include_str!("starter/index.html");
 const SCRIPT: &str = include_str!("starter/app.js");
 const AGENT: &str = include_str!("starter/AGENT.md");
 const STATE: &str = include_str!("starter/state.json");
+const PREVIEW: &str = include_str!("starter/preview.json");
 
 /// Writes a new app into `dir`, named by its last part.
 pub fn new(dir: &Path) -> Result<String> {
@@ -34,6 +35,7 @@ pub fn new(dir: &Path) -> Result<String> {
         "id": id, "name": "Tracker", "version": "0.1.0",
         "summary": "Tick off items and send what you did to your agent.",
         "icon": "list", "tags": [], "entry": "index.html", "agent": "AGENT.md", "state": "state.json",
+        "preview_state": "preview.json",
     });
     std::fs::write(
         dir.join("app.json"),
@@ -43,6 +45,7 @@ pub fn new(dir: &Path) -> Result<String> {
     std::fs::write(dir.join("app.js"), SCRIPT)?;
     std::fs::write(dir.join("AGENT.md"), AGENT)?;
     std::fs::write(dir.join("state.json"), STATE)?;
+    std::fs::write(dir.join("preview.json"), PREVIEW)?;
     Ok(id)
 }
 
@@ -172,6 +175,11 @@ pub fn check(dir: &Path) -> Result<Checked> {
     if let Err(error) = starting_state(&files) {
         problems.push(format!("{error:#}"));
     }
+    if folder.app.preview_state.is_some()
+        && let Err(error) = preview_state(&files)
+    {
+        problems.push(format!("{error:#}"));
+    }
     if folder.app.summary == STUB_SUMMARY {
         problems.push(
             "app.json's summary is still the stub: write one line on what the app does".into(),
@@ -275,6 +283,16 @@ mod tests {
         copy(checked.folder.as_ref().unwrap(), &target).unwrap();
         let copied = Folder::read(&target).unwrap();
         assert_eq!(copied.app, checked.folder.unwrap().app);
+
+        assert_eq!(copied.app.preview_state.as_deref(), Some("preview.json"));
+        std::fs::write(dir.join("preview.json"), "[").unwrap();
+        let problems = check(&dir).unwrap().problems;
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains("preview.json is not JSON")),
+            "{problems:?}"
+        );
 
         std::fs::write(dir.join("state.json"), "not json").unwrap();
         std::fs::write(

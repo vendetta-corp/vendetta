@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "session": "2026-01-16-inbox",
+  "title": "Inbox, Friday",
+  "note": "Twelve mails since Tuesday that need you.",
+  "items": [
+    {
+      "id": "m1",
+      "title": "Quote for the roof repair",
+      "meta": "Builder · Wed",
+      "text": "€2,400 including scaffolding; they can start on the 2nd if you confirm by Monday."
+    },
+    {
+      "id": "m2",
+      "title": "School trip consent form",
+      "meta": "School office · Thu",
+      "text": "Sign and return by the 20th. €35, paid at the office."
+    },
+    {
+      "id": "m3",
+      "title": "Newsletter: 10 tips for spring gardens",
+      "meta": "Garden centre · Thu"
+    },
+    {
+      "id": "m4",
+      "title": "Dentist: move your appointment?",
+      "meta": "Clinic · Thu",
+      "text": "Your check-up on the 22nd could move to the 19th, 9:30."
+    },
+    {
+      "id": "m5",
+      "title": "Invoice 2026-014 overdue",
+      "meta": "Web host · Fri",
+      "text": "€12.99, due on the 10th. Card on file was declined."
+    },
+    {
+      "id": "m6",
+      "title": "Book club: next pick",
+      "meta": "Anna · Fri",
+      "text": "Vote by Sunday: three titles in the thread."
+    }
+  ],
+  "labels": {
+    "keep": "Do",
+    "later": "Later",
+    "drop": "Skip"
+  },
+  "sorted": {
+    "to": {
+      "m1": {
+        "to": "keep"
+      }
+    },
+    "notes": {},
+    "history": [
+      "m1"
+    ]
+  }
+}

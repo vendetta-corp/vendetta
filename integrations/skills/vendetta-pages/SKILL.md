@@ -150,6 +150,8 @@ for an app), make it one:
 - `AGENT.md`: what the app is for, the state's exact shape (which keys you
   write, which the page writes), what the page sends, and what to do with it.
 - `state.json`: what a new copy starts with: a small real example.
+- `preview_state` (optional): a state file for the app's preview alone, showing it in
+  use (a day half logged, a card flipped); new copies still start from `state`.
 - The state has a `version`; a newer page reads every older one, since an
   update keeps the state. The page saves only its own keys, onto the state it
   just loaded, so the agent's writes stay.

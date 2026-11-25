@@ -133,6 +133,8 @@ An app is a folder:
 - `AGENT.md`: what the app is for, the state's shape, what the page sends, and what the
   agent does with it.
 - `state.json`: the state a new copy starts with.
+- `preview_state` in `app.json` (optional): a state file the app's preview shows instead,
+  such as a day half logged; new copies still start from `state.json`.
 
 Your own apps live in `~/.local/share/vendetta/marketplace/local/`. The gym log in the
 repository's `marketplace/gym-log/` is a complete example.
