@@ -10,6 +10,8 @@ struct AppPageScreen: View {
     let view: PageView
     @State private var opened: Result<PageView.Opened, PageOpenFailure>?
     @State private var chatOpen = false
+    /// The chat sheet opens tall enough for the last few messages and the composer.
+    @State private var detent: PresentationDetent = .large
 
     /// The page's chat: `open`'s, else the one messaging named on the route; none in a preview.
     private var chat: String? {
@@ -78,7 +80,12 @@ struct AppPageScreen: View {
         } else {
             VStack(spacing: 0) {
                 frame(ref)
-                if let chat { ChatPeek(topic: chat) { chatOpen = true } }
+                if let chat {
+                    ChatPeek(topic: chat) {
+                        detent = .large
+                        chatOpen = true
+                    }
+                }
             }
         }
     }
@@ -125,24 +132,43 @@ struct AppPageScreen: View {
         }
     }
 
+    /// The chat as a sheet: a header of its own (Open Chat, the agent, Hide) over the chat,
+    /// whose bar it replaces, so nothing stands between the grabber and the header.
     private var chatSheet: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
             if let chat {
-                ChatView(topic: chat)
-                    .toolbar {
-                        // Leading, as words: the chat's own buttons take the trailing side.
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Open Chat") {
-                                chatOpen = false
-                                model.pageViewAsk = nil
-                                model.show(.topic(chat))
-                            }
-                            .accessibilityIdentifier("page-view-open-chat")
+                ZStack {
+                    Text(model.state.displayName(chat))
+                        .font(Quiet.Fonts.label.weight(.semibold))
+                        .foregroundStyle(Quiet.ink)
+                        .lineLimit(1)
+                        .padding(.horizontal, 120)
+                    HStack {
+                        Button("Open Chat") {
+                            chatOpen = false
+                            model.pageViewAsk = nil
+                            model.show(.topic(chat))
                         }
+                        .font(Quiet.Fonts.label.weight(.semibold))
+                        .accessibilityIdentifier("page-view-open-chat")
+                        Spacer(minLength: 0)
+                        Button { chatOpen = false } label: {
+                            Image(systemName: "chevron.down").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Hide Chat")
+                        .accessibilityIdentifier("page-view-hide-chat")
                     }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 4)
+                .background(Quiet.paper)
+                // No navigation of its own: the header above stands for the chat's bar.
+                ChatView(topic: chat)
             }
         }
-        .presentationDetents([.medium, .large])
+        .background(Quiet.paper)
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
     }
 }
