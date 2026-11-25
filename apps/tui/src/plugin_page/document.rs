@@ -189,6 +189,35 @@ impl View {
     }
 
     /// Whether the owner's drafts and the page's rows need building again.
+    /// Whether a section folds: one published `collapsed`, open or not.
+    pub(crate) fn folds(node: &Value) -> bool {
+        node["kind"] == "section" && node["collapsed"].is_boolean()
+    }
+
+    /// Whether a section that folds shows its children: as its `collapsed`
+    /// says, until opened or closed here.
+    pub(crate) fn section_open(&self, key: &str, node: &Value) -> bool {
+        self.opened
+            .get(key)
+            .copied()
+            .unwrap_or(node["collapsed"] != true)
+    }
+
+    /// Opens or closes the focused section that folds; false when the focus
+    /// is on none.
+    pub(crate) fn toggle_section(&mut self) -> bool {
+        let Some(key) = self.focus.clone() else {
+            return false;
+        };
+        let Some(node) = self.page.nodes.get(&key).filter(|node| Self::folds(node)) else {
+            return false;
+        };
+        let open = !self.section_open(&key, node);
+        self.opened.insert(key, open);
+        self.changed();
+        true
+    }
+
     pub(crate) fn changed(&mut self) {
         self.generation += 1;
     }
@@ -225,7 +254,16 @@ impl View {
         let kind = text(&node["kind"]);
         match kind {
             "stack" if node["style"] == "strip" => self.drawn_rows(key, width, look, out),
+            // A picture beside what it shows: the terminal draws no picture, so
+            // what it shows stands alone.
+            "stack" if node["style"] == "media" => {
+                for child in self.children(node, "children", look) {
+                    self.node_rows(&child, width, look, out, depth + 1);
+                }
+            }
             "stack" if node["axis"] == "row" => self.row_of(node, width, look, out, depth),
+            // Tiles are a list here: one under another, each with its text.
+            "grid" => self.list_rows(node, width, look, out, depth),
             "stack" | "tab" | "sections" => {
                 for child in self.children(node, "children", look) {
                     self.node_rows(&child, width, look, out, depth + 1);
@@ -236,7 +274,30 @@ impl View {
                 if out.last().is_some_and(|row| row.line.width() > 0) {
                     out.push(Row::default());
                 }
-                out.push(plain(text(&node["title"]), Style::default().fg(FG).bold()));
+                // One that folds: its title takes the focus and opens or closes it.
+                if Self::folds(node) {
+                    let open = self.section_open(key, node);
+                    let focused = self.focused(key);
+                    let line = Line::from(vec![
+                        Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
+                        Span::styled(if open { "▾ " } else { "▸ " }, Style::default().fg(MUTED)),
+                        Span::styled(
+                            text(&node["title"]).to_owned(),
+                            Style::default().fg(FG).bold(),
+                        ),
+                    ]);
+                    let line = if focused {
+                        padded(line, width, Style::default().bg(SURFACE))
+                    } else {
+                        line
+                    };
+                    out.push(focusable(line, key, None, width));
+                    if !open {
+                        return;
+                    }
+                } else {
+                    out.push(plain(text(&node["title"]), Style::default().fg(FG).bold()));
+                }
                 for child in self.children(node, "children", look) {
                     self.node_rows(&child, width, look, out, depth + 1);
                 }
@@ -245,13 +306,43 @@ impl View {
             "list" => self.list_rows(node, width, look, out, depth),
             "row" => {
                 let line = self.row_line(key, node, look, true);
-                out.push(match node.get("on").filter(|on| !on.is_null()) {
-                    Some(_) => focusable(line, key, None, width),
-                    None => Row {
+                // Its `text` under the title, two lines at most, part of the row.
+                let under: Vec<String> = wrap(
+                    &dialog::one_line(text(&node["text"])),
+                    usize::from(width).saturating_sub(4),
+                )
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .take(2)
+                .collect();
+                let takes = node.get("on").is_some_and(|on| !on.is_null())
+                    || node["actions"].as_array().is_some_and(|a| !a.is_empty());
+                let mut first = match takes {
+                    true => focusable(line, key, None, width),
+                    false => Row {
                         line,
                         ..Row::default()
                     },
-                });
+                };
+                if let Some(target) = first.targets.first_mut() {
+                    target.height = 1 + under.len() as u16;
+                }
+                out.push(first);
+                let focused = self.focused(key);
+                for words in under {
+                    let line = Line::from(vec![
+                        Span::styled(if focused { "▌" } else { " " }, Style::default().fg(BLUE)),
+                        Span::styled(format!("  {words}"), Style::default().fg(MUTED)),
+                    ]);
+                    out.push(Row {
+                        line: if focused {
+                            padded(line, width, Style::default().bg(SURFACE))
+                        } else {
+                            line
+                        },
+                        ..Row::default()
+                    });
+                }
             }
             "notice" => {
                 let line = self.notice_line(key, node, look);
@@ -1326,6 +1417,10 @@ impl View {
                 }
             }
             ("diff_hunk", Some(_)) => Some(Act::Mark),
+            ("section", None) => {
+                self.toggle_section();
+                None
+            }
             _ => self.activate_node(),
         }
     }
