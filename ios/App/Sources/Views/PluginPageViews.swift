@@ -1142,6 +1142,9 @@ struct UiRow: View {
             .padding(.vertical, Quiet.Metrics.rowPad)
             .frame(minHeight: spans.isEmpty && project == nil && node["text"].string == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)
             .contentShape(Rectangle())
+            // Its words by an identifier of their own: isim gives a page's first control the
+            // page's identifier, and a row with actions shows it only its menu's.
+            .accessibilityIdentifier("ui-row-open-\(key)")
         }
     }
 

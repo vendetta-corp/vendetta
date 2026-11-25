@@ -19,10 +19,9 @@ theme=${theme:--light}
 open() { until_says Master; to "openurl $1"; until_has "$2"; }
 # From the Apps page's In use row, as a tap there opens it.
 row() {
-  # A row with actions shows isim only its menu's identifier, and taptext finds its title but
-  # not the button: the row is tapped where In use's first row sits on an iPhone 17 Pro.
-  open vendetta://page/apps/apps "ui-row-actions-u:gym-log-3f9a1c"
-  look apps$theme; to "shot $out/apps$theme.png; tap 60 310"
+  # The row's words carry an identifier of their own (ui-row-open-KEY), tapped as the row.
+  open vendetta://page/apps/apps "ui-row-open-u:gym-log-3f9a1c"
+  look apps$theme; to "shot $out/apps$theme.png; tapid ui-row-open-u:gym-log-3f9a1c"
   until_has page-view-peek
   # The page draws in its web view; give its script the moment it needs.
   to "wait 2"
@@ -72,7 +71,8 @@ for name in $cases; do
 done
 
 ran() { [[ " $cases " == *" $1 "* ]]; }
-ran row && check has "apps$theme" "ui-row-actions-u:gym-log-3f9a1c"
+ran row && check has "apps$theme" "ui-row-open-u:gym-log-3f9a1c"
+ran row && check has "apps$theme" "ui-row-open-a:vendetta/gym-log"
 ran row && check has "instance$theme" page-view-peek
 ran row && check not has "instance$theme" page-save-as-app
 ran row && check has "sheet$theme" page-view-open-chat
