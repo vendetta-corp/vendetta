@@ -699,8 +699,8 @@ function usePeopleShown(): boolean {
 
 /**
  * The plugins' screens a phone's dock has no room for, at 44 px a button beside New
- * agent: every one but the home page once all do not fit; the list's ⋯ menu holds them,
- * and the app's own screens keep their places.
+ * agent: the last in order of those but the home page, as many as must go; the list's
+ * ⋯ menu holds them, and the app's own screens keep their places.
  */
 function useDockExtra(personalHub: boolean, simple: boolean) {
   const nav = useSlot("nav");
@@ -708,7 +708,10 @@ function useDockExtra(personalHub: boolean, simple: boolean) {
   const width = useApp(() => window.innerWidth);
   const count = 1 + nav.length + (simple ? (people ? 1 : 0) + 1 : (personalHub ? 1 : 0) + 2);
   const room = Math.max(3, Math.floor((width - 2 * 16 - 56 - 8 - 8 + 2) / 46));
-  return count > room ? nav.filter((c) => !c.home) : [];
+  if (count <= room) return [];
+  // The app's own screens and the home page keep their places; the plugins' others fill what is left, in order.
+  const others = nav.filter((c) => !c.home);
+  return others.slice(Math.max(0, others.length - (count - room)));
 }
 
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */

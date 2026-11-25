@@ -7,6 +7,7 @@ import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
 import { exchange, pageDocument, pageName, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
 import { opensPageView, saveAsAppDraft } from "../kit/ui";
+import { pageKey } from "../model/slices/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Dots } from "./Bars";
 import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
@@ -244,7 +245,16 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
  */
 export function SaveAsApp({ name, title, topic, onSaved }: { name: string; title: string; topic: string; onSaved: () => void }) {
   const instance = useApp((s) => [...s.uiPages.values()].some((held) => !!held.data && opensPageView(held.data, name)));
-  if (instance) return null;
+  // The Apps page lists the instances: read once while this shows, and no button until it has come.
+  const apps = useApp((s) => s.uiContributions().find((c) => c.slot === "nav" && c.plugin === "apps" && "page" in c.on));
+  const appsPage = apps && "page" in apps.on ? apps.on.page : undefined;
+  const reading = useApp((s) => !!appsPage && !s.uiPages.get(pageKey("apps", appsPage))?.data && s.uiPages.get(pageKey("apps", appsPage))?.status !== "gone");
+  useEffect(() => {
+    if (!appsPage) return;
+    store.openUiPage("apps", appsPage);
+    return () => store.closeUiPage("apps", appsPage);
+  }, [appsPage]);
+  if (instance || reading) return null;
   return (
     <Button
       variant="secondary"

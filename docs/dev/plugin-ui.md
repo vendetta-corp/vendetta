@@ -45,7 +45,8 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
     `preview: true` runs it with sending and saving off and no chat. The viewer of a page
     with a chat offers Save as app (the kit's `ui::save_as_app_draft` in that chat's
     composer, never sent) unless a page the app holds opens it with `page_view`, as the
-    Apps page's In use rows do. `draft` is text put in the composer, never sent by itself: New agent's
+    Apps page's In use rows do; the viewer reads the `apps` plugin's `nav` page while it
+    shows, and draws no button until that page has come. `draft` is text put in the composer, never sent by itself: New agent's
     first message (`new_agent`), or, for `forward`, the chat the owner picks from the
     app's own list of live agents, after any draft already there.
   - `{action: NAME}` calls the plugin with the arguments it published (below). The
@@ -71,7 +72,7 @@ and `required: true`.
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
 | `grid` | `min_width` (in characters) | cells; fewer columns when narrow; `row` cells are tiles (one column: a ruled list); nothing when no cell passes the filter |
-| `sections` / `section` | `title` | titled groups; a section in a section is a quieter label; nothing when no child draws |
+| `sections` / `section` | `title`, `collapsed?` | titled groups; a section in a section is a quieter label; nothing when no child draws; `collapsed: true` draws only its title until the owner opens it (on that device) |
 | `tabs` / `tab` | `title` | one shown |
 
 ### Elements
