@@ -52,12 +52,49 @@ const FILES: &[(&str, &str)] = &[
     ),
 ];
 
+/// The skills beside the Mod's that a project machine lists too, at this binary's version:
+/// on the host `install.sh` links them from the shared skills folder.
+const MACHINE_SKILLS: [(&str, &str); 2] = [
+    (
+        "vendetta-pages",
+        include_str!("../../../integrations/skills/vendetta-pages/SKILL.md"),
+    ),
+    (
+        "vendetta-alerts",
+        include_str!("../../../integrations/skills/vendetta-alerts/SKILL.md"),
+    ),
+];
+
+/// In a project machine, the skills beside the Mod's, replaced at each start. A link
+/// there, or a skill of the name that is not ours, is the agent's and stays.
+fn install_machine_skills(config: &Path) -> Result<()> {
+    for (name, source) in MACHINE_SKILLS {
+        let folder = config.join("skills").join(name);
+        if fs::symlink_metadata(&folder).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            continue;
+        }
+        let path = folder.join("SKILL.md");
+        let ours = match fs::read_to_string(&path) {
+            Ok(text) => text.lines().nth(1) == Some(&format!("name: {name}")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error.into()),
+        };
+        if ours {
+            vendetta_harness::install_extension_file(&path, source, None)?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn install() -> Result<()> {
     let config = match std::env::var_os("CLAUDE_CONFIG_DIR").filter(|value| !value.is_empty()) {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?).join(".claude"),
     };
     let destination = install_into(Path::new("claude"), &config, &std::env::current_exe()?)?;
+    if std::env::var_os("VENDETTA_MACHINE").is_some() {
+        install_machine_skills(&config)?;
+    }
     println!(
         "Installed native Claude integration at {}. Restart Claude Code and resume your session to load it; existing native modules may reload automatically when their files change. Plugin enablement, trust, permissions, and authentication settings were not changed.",
         destination.display()
@@ -185,6 +222,41 @@ fn remove_observers(settings: &mut Value) -> Result<bool> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_machine_gets_the_pages_and_alerts_skills_and_keeps_its_own_of_those_names() {
+        let config = tempfile::tempdir().unwrap();
+        let skills = config.path().join("skills");
+        fs::create_dir_all(skills.join("vendetta-pages")).unwrap();
+        fs::write(
+            skills.join("vendetta-pages/SKILL.md"),
+            "---\nname: vendetta-pages\ndescription: old\n---\n",
+        )
+        .unwrap();
+        install_machine_skills(config.path()).unwrap();
+        for (name, source) in MACHINE_SKILLS {
+            assert_eq!(
+                fs::read_to_string(skills.join(name).join("SKILL.md")).unwrap(),
+                source
+            );
+        }
+        // A skill of the name the agent wrote, or a link, stays.
+        let own = "---\nname: my-alerts\ndescription: mine\n---\n";
+        fs::write(skills.join("vendetta-alerts/SKILL.md"), own).unwrap();
+        fs::remove_dir_all(skills.join("vendetta-pages")).unwrap();
+        std::os::unix::fs::symlink(config.path(), skills.join("vendetta-pages")).unwrap();
+        install_machine_skills(config.path()).unwrap();
+        assert_eq!(
+            fs::read_to_string(skills.join("vendetta-alerts/SKILL.md")).unwrap(),
+            own
+        );
+        assert!(
+            fs::symlink_metadata(skills.join("vendetta-pages"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+    }
 
     #[test]
     fn cutover_preserves_unrelated_handlers_and_policy() {
