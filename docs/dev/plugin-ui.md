@@ -35,7 +35,9 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
     `{terminal: {topic}}`, `{new_agent: {project?, draft?}}`, `{forward: {draft}}`,
     `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`,
     `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`. An unknown route skips
-    the node. `draft` is text put in the composer, never sent by itself: New agent's
+    the node. On a node naming a conversation as `chat_key`, `{chat: {}}` (its own `on` or
+    its actions') opens that conversation's chat: messaging fills in its topic, and leaves
+    the click out while the chat is not this person's. `draft` is text put in the composer, never sent by itself: New agent's
     first message (`new_agent`), or, for `forward`, the chat the owner picks from the
     app's own list of live agents, after any draft already there.
   - `{action: NAME}` calls the plugin with the arguments it published (below). The
@@ -164,7 +166,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 - Only supervised plugins publish; the worker bounds and checks every page.
 - Actions are this person's callers', agents included: the owning plugin alone answers,
   arguments fixed by the plugin, context checked and bounded by messaging (`topic` this
-  person's chat; `secret`, `query`, `cursor` text). `ui_take` names the `caller`; a plugin
+  person's chat; `secret`, `query`, `cursor`, and an `ask`'s `fields` text). `ui_take` names the `caller`; a plugin
   changing what only the owner decides (the Claude proxy's picker) refuses a caller without
   `owner`.
 - Owner decisions stay the owner's: the agent element's answers, Stop, and Resume are
@@ -183,7 +185,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
 
 Changes here run `cargo test -p vendetta-kit ui::`, the worker's `plugin_ui`,
 `plugin_calls`, and `connections` tests, `cargo test -p vendetta-claude-proxy people`,
-`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`,
+`python3 tests/providers.py`, `python3 tests/github.py`, `cargo test -p vendetta-dashboard`, `cargo test -p vendetta-diff`, `cargo test -p vendetta-apps`, `python3 tests/apps.py`,
 `python3 tests/plugin_ui.py`, `python3 tests/diff.py`
 (owned worker, real messaging and dashboard plugins, a paired device), and, for the web
 renderer, `bun run test` and `bun run e2e` in `web/`; for the chooser's, `cargo test -p vendetta-tui page` and `python3 tests/tmux_pages.py` and `tests/tmux_diff_pages.py`; for iOS's, `ios/scripts/kit-test.sh`,
