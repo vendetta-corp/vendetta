@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gym log</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<h1 id="title">Gym log</h1>
+<p class="lede" id="lede"></p>
+<p class="lede" id="offline" hidden>Open this page in the Vendetta app to see today's session, save, and send.</p>
+<p class="lede" id="empty" hidden>No session yet: ask your trainer for today's plan.</p>
+<p class="lede" id="newer" hidden>This session was written for a newer gym log; ask your trainer to update the app.</p>
+<div class="progress"><div id="prog"></div></div>
+<div class="warm" id="warmup"></div>
+<div id="list"></div>
+<label class="note" id="note-box" hidden><span>Note for your trainer</span>
+<textarea id="note" rows="2" placeholder="How it felt, pain, what to change"></textarea></label>
+<p class="foot" id="foot" hidden>Tick ✓ after each set: it starts the rest countdown and carries the weight to the next set. Send puts the new sets in a message to your trainer.
+<br><button class="s" id="clear">Clear entries</button></p>
+
+<div class="bar" id="bar" hidden>
+  <div class="row">
+    <div class="clock"><span class="muted">Session</span> <b id="elapsed">0:00</b> <span class="muted" id="planned"></span></div>
+    <span class="rest" id="rest"></span>
+    <button class="s" id="plus" hidden>+30s</button>
+    <button class="s" id="skip" hidden>Skip</button>
+  </div>
+  <div class="row">
+    <span class="muted" id="count"></span>
+    <button class="p" id="send" disabled>Send</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body></html>
