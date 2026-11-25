@@ -1,7 +1,7 @@
 {
   "id": "decisions",
   "name": "Decisions",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "summary": "A plan's open decisions with options, pros and cons, and the agent's pick; choose and send them all at once.",
   "icon": "git",
   "tags": ["planning", "choices"],
