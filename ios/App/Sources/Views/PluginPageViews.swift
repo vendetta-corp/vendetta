@@ -1833,7 +1833,8 @@ struct UiAskSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        // Full height: the keyboard takes the lower half, and the fields must stay above it.
+        .presentationDetents([.large])
         .onAppear { focused = ask.fields.first { !$0.toggle }?.id }
     }
 }
