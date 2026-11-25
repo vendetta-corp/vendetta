@@ -53,11 +53,19 @@ enum Command {
     New { dir: PathBuf },
     /// What keeps the app in DIR from installing, one problem a line.
     Check { dir: PathBuf },
-    /// Copy the checked app in DIR into the owner's own apps.
-    Add { dir: PathBuf },
-    /// Write DIR/index.json for a folder of apps, to publish it.
+    /// Copy the checked app in DIR into the owner's own apps; with
+    /// --from-page, write a new app into DIR from a page instead.
+    Add {
+        dir: Option<PathBuf>,
+        /// A pages-folder page (its name or file) to make the app from:
+        /// its state comes along, and AGENT.md is a stub to write.
+        #[arg(long)]
+        from_page: Option<String>,
+    },
+    /// Write DIR/index.json for a folder of apps, to publish it; default
+    /// the owner's own apps.
     Index {
-        dir: PathBuf,
+        dir: Option<PathBuf>,
         /// The index's name; default the existing index's, else the folder's.
         #[arg(long)]
         name: Option<String>,
@@ -115,6 +123,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
             return Ok(());
         }
         Command::Index { dir, name } => {
+            let dir = dir.unwrap_or_else(|| {
+                crate::store::data_directory()
+                    .join("marketplace")
+                    .join(crate::store::LOCAL)
+            });
             let index = manifest::index_of(&dir, name.as_deref())?;
             let path = dir.join("index.json");
             std::fs::write(&path, manifest::to_text(&index)?)?;
@@ -126,8 +139,38 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Command::Use { app, name } => ("use", json!({"app": app, "name": name})),
         Command::Active => ("active", json!({})),
         Command::Close { page } => ("close", json!({"page": page})),
-        Command::Add { dir } => {
-            let dir = std::path::absolute(&dir)?;
+        Command::Add {
+            dir,
+            from_page: Some(page),
+        } => {
+            let pages = vendetta_protocol::state_directory().join("pages");
+            let file = if page.contains('/') || page.ends_with(".html") {
+                PathBuf::from(&page)
+            } else {
+                pages.join(format!("{page}.html"))
+            };
+            let name = file
+                .file_name()
+                .map(|n| n.to_string_lossy().trim_end_matches(".html").to_owned())
+                .unwrap_or_default();
+            let dir = dir.unwrap_or_else(|| PathBuf::from(scaffold::id_from(&name)));
+            let id = scaffold::from_page(&file, &dir)?;
+            println!(
+                "Wrote the app {id} in {} from {}. Write AGENT.md (what it is for, the state's \
+                 keys, what the page sends) and app.json's summary, then run vendetta apps check {} \
+                 and vendetta apps add {}",
+                dir.display(),
+                file.display(),
+                dir.display(),
+                dir.display()
+            );
+            return Ok(());
+        }
+        Command::Add {
+            dir,
+            from_page: None,
+        } => {
+            let dir = std::path::absolute(dir.context("Name the app's folder")?)?;
             ("add", json!({"dir": dir}))
         }
         Command::Source { command } => match command {
@@ -270,9 +313,19 @@ fn words(action: &str, answer: &Value) -> String {
         }
         "close" => format!("Closed {}; its page and state stay\n", text(answer, "page")),
         "add" => format!(
-            "Added {} {} to your apps\n",
+            "{} {} {} {} your apps\n",
+            if answer["updated"] == true {
+                "Updated"
+            } else {
+                "Added"
+            },
             text(answer, "app"),
-            text(answer, "version")
+            text(answer, "version"),
+            if answer["updated"] == true {
+                "in"
+            } else {
+                "to"
+            }
         ),
         "source_list" => answer["sources"]
             .as_array()

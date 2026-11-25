@@ -263,14 +263,6 @@ impl Folder {
         app.validate(true)?;
         Ok(Self { app, bytes })
     }
-
-    pub fn bytes_of(&self, path: &str) -> Option<&[u8]> {
-        self.app
-            .files
-            .iter()
-            .position(|f| f.path == path)
-            .map(|i| self.bytes[i].as_slice())
-    }
 }
 
 /// The app's files under `dir`, relative, skipping `app.json` and dotfiles.
@@ -318,7 +310,10 @@ pub fn read_folders(dir: &Path) -> Result<Vec<Folder>> {
     };
     entries.sort();
     for path in entries {
-        if !path.join("app.json").is_file() {
+        let hidden = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        if hidden || !path.join("app.json").is_file() {
             continue;
         }
         let folder = Folder::read(&path).with_context(|| format!("{}", path.display()))?;
@@ -362,6 +357,20 @@ pub fn index_of(dir: &Path, name: Option<&str>) -> Result<Index> {
     Ok(index)
 }
 
+/// Orders versions part by part, `.`-separated: numbers as numbers, the
+/// rest as text, a number before text.
+pub fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let parts = |v: &str| -> Vec<(u64, String)> {
+        v.split(['.', '-', '+'])
+            .map(|p| match p.parse::<u64>() {
+                Ok(n) => (n, String::new()),
+                Err(_) => (u64::MAX, p.to_owned()),
+            })
+            .collect()
+    };
+    parts(a.trim()).cmp(&parts(b.trim()))
+}
+
 /// An index as written: pretty JSON with a final newline.
 pub fn to_text(index: &Index) -> Result<String> {
     Ok(serde_json::to_string_pretty(index)? + "\n")
@@ -395,7 +404,6 @@ mod tests {
         let paths: Vec<&str> = folder.app.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(paths, ["AGENT.md", "index.html", "state.json"]);
         assert_eq!(folder.app.files[0].sha256, sha256_hex(b"Notes"));
-        assert_eq!(folder.bytes_of("AGENT.md"), Some(&b"Notes"[..]));
 
         let index = index_of(dir.path(), Some("Mine")).unwrap();
         assert_eq!(index.name, "Mine");
@@ -432,6 +440,15 @@ mod tests {
         // An id unlike its folder's name.
         std::fs::rename(dir.path().join("fixture"), dir.path().join("other")).unwrap();
         assert!(read_folders(dir.path()).is_err());
+    }
+
+    #[test]
+    fn versions_order_part_by_part() {
+        use std::cmp::Ordering::*;
+        assert_eq!(version_order("1.10.0", "1.9.0"), Greater);
+        assert_eq!(version_order("1.0", "1.0.0"), Less);
+        assert_eq!(version_order("2.0.0", "2.0.0"), Equal);
+        assert_eq!(version_order("0.2", "0.10"), Less);
     }
 
     /// The committed `marketplace/index.json` is what `vendetta apps index`

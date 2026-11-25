@@ -16,7 +16,7 @@ pub fn page_problems(bytes: &[u8]) -> Vec<String> {
             bytes.len() / 1024
         ));
     }
-    let text = String::from_utf8_lossy(&bytes);
+    let text = String::from_utf8_lossy(bytes);
     // ASCII lowercasing keeps every byte offset.
     let lower = text.to_ascii_lowercase();
     let line = |at: usize| text[..at].matches('\n').count() + 1;

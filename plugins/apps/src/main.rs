@@ -28,7 +28,7 @@ mod store;
 
 use instances::Instances;
 use pages::Who;
-use store::{Added, Paths, Store, Trust, now_ms};
+use store::{Added, Paths, Store, Trust};
 
 const PLUGIN: &str = "apps";
 const CALL_TIME: Duration = Duration::from_secs(30);
@@ -193,7 +193,7 @@ impl Plugin {
             .ok()
             .and_then(|_| self.store.files(&full).ok())
             .and_then(|files| files.text(files.app.agent.as_deref()));
-        pages::app(&self.store, &full, notes.as_deref()).context("No such app")
+        pages::app(&self.store, &full, notes.as_deref(), &self.who).context("No such app")
     }
 
     fn publish_wanted(&mut self, page: &str) -> Result<()> {
@@ -330,6 +330,12 @@ impl Plugin {
                 let seen = args["digest"].as_str().context("No digest")?;
                 let app = self.store.install(full, seen)?;
                 Ok(json!({"notice": format!("Installed {} {}", app.name, app.version)}))
+            }
+            "local_remove" => {
+                self.command("local_remove", args, caller)?;
+                Ok(
+                    json!({"notice": "Removed; pages in use keep working", "on": {"page": pages::APPS}}),
+                )
             }
             "preview" => {
                 let full = args["app"].as_str().context("No app")?;
@@ -490,18 +496,18 @@ impl Plugin {
                     checked.problems.join("\n")
                 );
                 let folder = checked.folder.context("No app")?;
-                let target = self
+                let updated = self
                     .store
-                    .paths
-                    .market
-                    .join(store::LOCAL)
-                    .join(&folder.app.id);
-                scaffold::copy(&folder, &target)?;
-                self.store.read_all();
-                Ok(
-                    json!({"app": format!("{}/{}", store::LOCAL, folder.app.id), "version": folder.app.version,
-                    "folder": target}),
-                )
+                    .add_local(&folder, caller.conversation_key.as_deref())?;
+                Ok(json!({"app": format!("{}/{}", store::LOCAL, folder.app.id),
+                    "version": folder.app.version, "updated": updated,
+                    "folder": self.store.paths.market.join(store::LOCAL).join(&folder.app.id)}))
+            }
+            "local_remove" => {
+                ensure!(caller.owner, "Only the owner removes one of their apps");
+                let id = args["id"].as_str().context("Name the app")?;
+                self.store.remove_local(id)?;
+                Ok(json!({"app": format!("{}/{id}", store::LOCAL), "removed": true}))
             }
             "source_list" => {
                 let list: Vec<Value> = self
@@ -655,7 +661,7 @@ mod tests {
             title: String::new(),
             chat: String::new(),
             created_ms: 0,
-            used_ms: now_ms(),
+            used_ms: store::now_ms(),
             closed: false,
         };
         assert_eq!(name_of(&instance), Some("legs"));
