@@ -1149,8 +1149,90 @@ struct UiRow: View {
     @State private var asking: UiAsking?
 
     var body: some View {
+        if !inline, card, let media = UiPagePreview.media(of: node, in: scope.page.nodes) {
+            cardBody(media)
+        } else {
+            rowBody
+        }
+    }
+
+    /// A gallery's card: the app as it looks, its words beneath in one column, the menu and
+    /// chevron in its corner. Flat, so a gallery's many cards lay out at once.
+    private func cardBody(_ media: UiPagePreview) -> some View {
         let actions = UiNodeAction.of(node)
-        HStack(alignment: tile ? .top : .center, spacing: 0) {
+        let tone = UiTone.color(node["tone"].string)
+        let spans = node["spans"].array ?? []
+        let project = node["project"]["name"].string
+        let radius = Quiet.Metrics.insetRadius - 2
+        return Button(action: open) {
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                PagePreviewView(preview: media, icon: UiIcon(node["icon"]))
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+                    // Faded where the card cuts it.
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .padding(.bottom, 4)
+                if let title = node["title"].string {
+                    let words = Text(title).font(narrowCards ? Quiet.Fonts.section : Quiet.Fonts.rowTitle)
+                        .foregroundStyle(tone ?? Quiet.ink)
+                        .lineLimit(2)
+                    // A phone's card is narrow: a smaller title, and no icon, its preview standing for the app.
+                    if !narrowCards, let icon = node["icon"]["symbol"].string {
+                        HStack(spacing: 8) {
+                            Image(systemName: UiSymbol.system(icon)).font(.system(size: 15, weight: .medium)).foregroundStyle(tone ?? Quiet.ink2)
+                                .accessibilityHidden(true)
+                            words
+                        }
+                    } else {
+                        words
+                    }
+                }
+                if !spans.isEmpty || project != nil {
+                    UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
+                }
+                if let text = node["text"].string, !text.isEmpty {
+                    Text(text).font(narrowCards ? Quiet.Fonts.meta : Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2).lineLimit(2)
+                }
+            }
+            .padding(Quiet.Metrics.insetPad)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("ui-row-open-\(key)")
+        }
+        .buttonStyle(.plain)
+        .disabled(UiOn(node["on"]) == nil)
+        .accessibilityLabel(node["label"].string ?? node["title"].string ?? "")
+        .accessibilityIdentifier("ui-row-\(key)")
+        .overlay(alignment: .topTrailing) {
+            if !actions.isEmpty {
+                Menu {
+                    items(actions)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Quiet.muted)
+                        .frame(width: 36, height: 36)
+                        .background(Quiet.paper.opacity(0.9), in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Actions")
+                .accessibilityIdentifier("ui-row-actions-\(key)")
+                .padding(Quiet.Metrics.insetPad)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                .strokeBorder(Quiet.rule, lineWidth: Quiet.Metrics.hairline)
+        }
+        .contextMenu { items(actions) }
+        .uiAsk($asking) { choice, item, context in
+            Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
+        }
+    }
+
+    private var rowBody: some View {
+        let actions = UiNodeAction.of(node)
+        return HStack(alignment: tile ? .top : .center, spacing: 0) {
             Button(action: open) { content }
                 .buttonStyle(.plain)
                 .disabled(UiOn(node["on"]) == nil)
@@ -1181,7 +1263,7 @@ struct UiRow: View {
         }
         .padding(.horizontal, tile ? Quiet.Metrics.insetPad : 0)
         .padding(.vertical, tile ? 2 : 0)
-        .frame(maxHeight: tile && !card ? .infinity : nil, alignment: .top)
+        .frame(maxHeight: tile ? .infinity : nil, alignment: .top)
         .overlay {
             if tile {
                 RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
@@ -1209,22 +1291,9 @@ struct UiRow: View {
         } else {
             let project = node["project"]["name"].string
             let icon = node["icon"]["symbol"].string
-            let media = card ? UiPagePreview.media(of: node, in: scope.page.nodes) : nil
-            VStack(alignment: .leading, spacing: 8) {
-            // A card's app as it looks, on top; its icon when it cannot be drawn.
-            if let media {
-                PagePreviewView(preview: media, icon: UiIcon(node["icon"]))
-                    .clipShape(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius - 2, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius - 2, style: .continuous)
-                        .strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
-                    // Faded where the card cuts it.
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                    .padding(.top, 8)
-            }
             HStack(alignment: tile ? .top : .center, spacing: Quiet.Metrics.markGap) {
                 // An icon leads the row on a quiet tile; the project's name stays on its line.
-                // A phone's card has no room for it: its preview stands for the app.
-                if let icon, !(media != nil && narrowCards) {
+                if let icon {
                     Image(systemName: UiSymbol.system(icon))
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(tone ?? Quiet.ink2)
@@ -1237,8 +1306,7 @@ struct UiRow: View {
                         Text(kicker).font(Quiet.Fonts.meta.monospaced()).foregroundStyle(Quiet.muted).lineLimit(1)
                     }
                     if let title = node["title"].string {
-                        Text(title).font(media != nil && narrowCards ? Quiet.Fonts.rowSecondary.weight(.semibold) : Quiet.Fonts.rowTitle)
-                            .foregroundStyle(tone ?? Quiet.ink)
+                        Text(title).font(Quiet.Fonts.rowTitle).foregroundStyle(tone ?? Quiet.ink)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1254,7 +1322,6 @@ struct UiRow: View {
                     }
                 }
                 Spacer(minLength: 0)
-            }
             }
             .padding(.vertical, Quiet.Metrics.rowPad)
             .frame(minHeight: spans.isEmpty && project == nil && node["text"].string == nil ? 44 : Quiet.Metrics.row2 - 8, alignment: .leading)

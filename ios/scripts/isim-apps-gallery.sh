@@ -55,7 +55,8 @@ phone() {
     n=$((n + 2))
     VENDETTA_TEST_ISIM_WAIT_MS=${STEP_WAIT_MS:-120000} until_count $n "$taken" || true
   done
-  until_count 14 "$taken"
+  # isim draws a pair of the Apps page's previews a minute or more apart.
+  VENDETTA_TEST_ISIM_WAIT_MS=${ALL_WAIT_MS:-1200000} until_count 14 "$taken"
   to "wait 1"
   look phone-end; to "shot $out/phone-gallery-end.png"
   for _ in 1 2 3 4 5 6 7 8 9; do to "drag 200 250 200 700 1; wait 2"; done
@@ -107,8 +108,8 @@ for name in phone dark wide page page_wide; do
   [ -s "$out/$name.peak" ] && echo "$name: peak memory $(( $(cat "$out/$name.peak") / 1048576 )) MiB"
   echo "$name: pictures taken $(grep -caE "$taken" "$out/$name.log"), failed $(grep -caE "preview picture .* failed" "$out/$name.log")"
 done
-# A page fetched twice by one run: the mock numbers each page's fetches.
-twice() { grep -aE "mock apps: fetch .* \(([2-9]|[1-9][0-9]+)\)" "$out/$1.log"; }
+# A page the engine loaded twice in one run, by the name its HTML carries.
+twice() { grep -a 'isim-webkit <- html' "$out/$1.log" | grep -oE 'data-name="[^"]+"' | sort | uniq -d | grep -q .; }
 if want phone; then
   # The whole gallery: every app that may run drew its card, each page fetched once.
   check test "$(grep -caE "$taken" "$out/phone.log")" -ge 14
