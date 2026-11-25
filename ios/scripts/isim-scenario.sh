@@ -15,6 +15,14 @@
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 failed=0
 
+# isim's web engine (docs/dev/apps-ios-checks.md): ISIM_WEBKIT_HELPER, else the one built for the
+# active isim release beside its installs; without one, pages show isim's placeholder.
+if [ -z "${ISIM_WEBKIT_HELPER:-}" ]; then
+  isim_bin=$(dirname "$(readlink -f "$HOME/.local/bin/isim")")
+  helper=$(dirname "$(dirname "$isim_bin")")/helpers/isim-webkit-$(basename "$(dirname "$isim_bin")")
+  [ -x "$helper" ] && export ISIM_WEBKIT_HELPER=$helper
+fi
+
 scenario() {
   local name=$1
   S=${S:-${LINUX_CHECK_OUT:-$repo/target/ios-linux}}
