@@ -211,6 +211,27 @@ for (const size of [
       await expect.poll(async () => (await watchesOf()).at(-1)).toBe("unwatch");
     });
 
+    test(`a gym log open while the link is down shows the session written meanwhile once it is back (${size.name})`, async ({ page }) => {
+      await open(page, "#/view/gym-log-3f9a1c");
+      const frame = inUse(page).frameLocator(".page-view__frame iframe");
+      await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
+      await expect.poll(async () => (await watchesOf()).at(-1)).toBe("watch");
+      const before = (await watchesOf()).length;
+      // The link drops and stays down while the trainer writes a new session: no page_state reaches anyone.
+      await fetch(`${MOCK}/link?refuse`);
+      await fetch(`${MOCK}/link?drop`);
+      await expect(page.locator(".link-dot.link-online")).toHaveCount(0);
+      const session = { version: 1, session: "2026-01-07-legs", title: "Legs", date: "2026-01-07", exercises: [{ id: "lunge", name: "Walking lunge", sets: 2, reps: "10", kg: 20, target: 10, rest: 90 }], log: {} };
+      expect((await fetch(`${MOCK}/page-state?page=gym-log-3f9a1c`, { method: "POST", body: JSON.stringify(session) })).ok).toBe(true);
+      await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
+      // Back again: the viewer follows the page again and passes on what changed.
+      await fetch(`${MOCK}/link?clear`);
+      await expect(page.locator(".link-dot.link-online")).toBeAttached({ timeout: 30_000 });
+      await expect.poll(async () => (await watchesOf()).length).toBeGreaterThan(before);
+      await expect(frame.getByRole("heading", { name: "Legs", level: 1 })).toBeVisible();
+      await expect(frame.getByRole("heading", { name: "Walking lunge" })).toBeVisible();
+    });
+
     test(`Add source asks for a name and an index URL and sends them (${size.name})`, async ({ page }) => {
       await openApps(page);
       await apps(page).getByRole("button", { name: "Add source" }).click();
