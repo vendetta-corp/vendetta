@@ -36,9 +36,11 @@ live() {
   to "wait 2; shot $out/live-before$theme.png; openurl vendetta://mock-app-session; wait 2"
   look live$theme; to "shot $out/live$theme.png"
 }
+# On an iPad, isim takes seconds a frame: the page's fetch goes once `open` answers, so wait
+# for its web view rather than a fixed time.
 wide() {
   open vendetta://view/gym-log-3f9a1c/t-coach page-view-chat
-  to "wait 2"
+  wait_for grep -q WKWebView
   look wide$theme; to "shot $out/wide$theme.png"
 }
 preview() {
@@ -53,10 +55,19 @@ save() {
   until_has page-view-open-chat
   look saved$theme; to "shot $out/saved$theme.png"
 }
-# CASES picks some: row live preview save wide.
-cases=${CASES:-row live preview save wide}
+# An iPhone on its side.
+landscape() {
+  open vendetta://view/2026-10-31-training-log page-save-as-app
+  to "rotate left; wait 3"
+  look landscape$theme; to "shot $out/landscape$theme.png"
+}
+# CASES picks some: row live preview save wide landscape.
+cases=${CASES:-row live preview save wide landscape}
 for name in $cases; do
-  if [ "$name" = wide ]; then ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1; else drive "$name" "$name" MUX_APPS=1; fi
+  case $name in
+    wide) ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1 ;;
+    *) drive "$name" "$name" MUX_APPS=1 ;;
+  esac
   cases_done
 done
 
@@ -70,5 +81,6 @@ ran preview && check has "preview$theme" page-view-preview
 ran preview && check not has "preview$theme" page-view-peek
 ran save && check has "save$theme" page-save-as-app
 ran save && check has "saved$theme" page-view-open-chat
+ran landscape && check has "landscape$theme" page-save-as-app
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/; fi
 exit $failed
