@@ -14,6 +14,8 @@ import { emit, later, out } from "./engine";
 import { ask, type Draft } from "./questions";
 
 export const groups = [
+  // Chats: the Master's, and every chat started without a project.
+  { id: "g-chats", name: "Chats" },
   { id: "g-mux", name: "vendetta" },
   { id: "g-shop", name: "acme-art.shop" },
   { id: "g-coach", name: "peak-coach" },
@@ -25,7 +27,7 @@ export const groups = [
 ];
 
 export const topics: Record<string, J> = {
-  master: { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute },
+  master: { id: "master", title: "Master", state: "idle", group: "g-chats", master: true, read: "0", created_ms: now - 600 * minute },
   // Running, with a tool call in flight: live state that never shows in its messages.
   t1: { id: "t1", title: "Web client parity", state: "running", group: "g-mux", master: false, managers: ["t2"], read: "0", created_ms: now - 90 * minute, tools: [{ name: "Bash", detail: "bun run e2e --grep 'working line'" }] },
   // A manager: Web client parity and Resumed audit are its team.
@@ -789,12 +791,12 @@ sharing.install();
 
 export function demoWorld() {
   Object.assign(details, { question: "Which limiter backend?", approval: "Run git push origin checkout-v2", running: "Running the tests" });
-  groups.splice(0, groups.length, { id: "g-api", name: "atlas-api" }, { id: "g-web", name: "atlas-web" }, { id: "g-infra", name: "infra" });
+  groups.splice(0, groups.length, { id: "g-chats", name: "Chats" }, { id: "g-api", name: "atlas-api" }, { id: "g-web", name: "atlas-web" }, { id: "g-infra", name: "infra" });
   for (const k of Object.keys(topics)) delete topics[k];
   const agent = (id: string, title: string, state: string, group: string, tools?: J[]) => {
     topics[id] = { id, title, state, group, master: false, read: "0", created_ms: now - 120 * minute, ...(tools && { tools }) };
   };
-  topics.master = { id: "master", title: "Master", state: "idle", master: true, read: "0", created_ms: now - 600 * minute };
+  topics.master = { id: "master", title: "Master", state: "idle", group: "g-chats", master: true, read: "0", created_ms: now - 600 * minute };
   agent("t1", "Fix flaky auth tests", "running", "g-api", [{ name: "Bash", detail: "cargo test auth:: -- --test-threads=1" }]);
   agent("t2", "Add rate limiting", "question", "g-api");
   agent("t4", "Review open PRs", "idle", "g-api");

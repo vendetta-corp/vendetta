@@ -195,7 +195,7 @@ test("marks a project whose vendetta.toml needs the owner beside its name in the
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(projectRow(page, "shop").locator(".file-need")).toBeVisible();
   await expect(projectRow(page, "api").locator(".file-need")).toHaveText("approve?");
-  await expect(page.locator(".sidebar .project-row .row__title")).toHaveText(["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
+  await expect(page.locator(".sidebar .project-row .row__title")).toHaveText(["Chats", "vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"]);
 });
 
 test("folds a project's vendetta.toml to one line, remembered for its folder, open by default only while it needs the owner", async ({ page }) => {
