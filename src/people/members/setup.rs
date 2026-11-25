@@ -7,9 +7,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// The Master's container project in every person's Vendetta.
-pub(crate) const MASTER: &str = "master";
-
 /// Everything a person's config says that the admin decides.
 pub(crate) struct Person<'a> {
     pub(crate) name: &'a str,

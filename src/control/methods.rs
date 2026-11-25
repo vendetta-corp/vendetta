@@ -823,11 +823,6 @@ impl Control {
         Ok((server, panes))
     }
 
-    /// The Master's project: Chats, when there is a Master.
-    pub(crate) fn master_project_name(&self) -> Option<String> {
-        self.master_project().map(str::to_owned)
-    }
-
     /// The project that holds the Master on this tmux server, if one does.
     pub(crate) fn master_project(&self) -> Option<&'static str> {
         crate::agents::master_start::project(self.host.socket())

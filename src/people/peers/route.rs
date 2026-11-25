@@ -657,6 +657,11 @@ struct ShareArgs {
     person: String,
 }
 
+/// Chats is never shared, whatever its case.
+fn refuses_share(project: &str) -> bool {
+    project.eq_ignore_ascii_case(vendetta_protocol::CHATS)
+}
+
 fn share(args: &Value) -> Result<Value> {
     let args: ShareArgs = serde_json::from_value(args.clone())?;
     let peers = super::peers().context("peer_unsupported: this worker has no people")?;
@@ -671,10 +676,10 @@ fn share(args: &Value) -> Result<Value> {
         args.person
     );
     let project = args.project.clone();
-    // The Master is the person's own: its project goes to nobody else.
+    // Chats, with the Master in it, is the person's own: it goes to nobody else.
     ensure!(
-        crate::agents::master_start::project_name().as_deref() != Some(project.as_str()),
-        "share_none: {project} is the Master's project, which is not shared"
+        !refuses_share(&project),
+        "share_none: {project} is your Chats, which is not shared"
     );
     ensure!(
         crate::people::machines::link::links().is_some_and(|links| links.get(&project).is_some()),
@@ -743,6 +748,14 @@ fn leave(args: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chats_is_never_shared() {
+        for project in ["chats", "Chats", vendetta_protocol::CHATS] {
+            assert!(refuses_share(project), "{project}");
+        }
+        assert!(!refuses_share("groceries"));
+    }
 
     fn conversation(session: &str) -> String {
         let inner = vendetta_protocol::serialized_key("conversation", &["claude", session]);

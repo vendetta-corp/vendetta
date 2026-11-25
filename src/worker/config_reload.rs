@@ -332,10 +332,6 @@ mod tests {
             // What the worker's reload does with it: the only test that sets it.
             crate::agents::master_start::configure(&to.config.master, None, None).unwrap();
             assert_eq!(crate::agents::master_start::on(), to.config.master.on());
-            assert_eq!(
-                crate::agents::master_start::project_name().is_some(),
-                to.config.master.on()
-            );
         }
     }
 
