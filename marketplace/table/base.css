@@ -1,0 +1,23 @@
+:root { --bg:#fff; --fg:#1c1c1e; --muted:#6b7280; --card:#f4f4f6; --line:#e5e7eb; --accent:#0a84ff; --ok:#16a34a; --okbg:#dcfce7; --bad:#dc2626; --badbg:#fee2e2; --warn:#b45309; --input:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --fg:#f2f2f7; --muted:#9ca3af; --card:#1c1c1e; --line:#2c2c2e; --accent:#0a84ff; --ok:#30d158; --okbg:#0f2e1a; --bad:#ff453a; --badbg:#3a1412; --warn:#ff9f0a; --input:#2c2c2e; } }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; padding:16px 16px 110px; background:var(--bg); color:var(--fg); font:16px/1.45 -apple-system,system-ui,sans-serif; }
+h1 { font-size:22px; margin:0 0 2px; }
+h2 { font-size:18px; margin:0; }
+.lede { color:var(--muted); margin:0 0 12px; white-space:pre-line; }
+.muted { color:var(--muted); }
+.card { background:var(--card); border-radius:14px; padding:14px; margin:0 0 12px; }
+.progress { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin:0 0 16px; }
+.progress > div { height:100%; width:0; background:var(--ok); transition:width .3s; }
+input, textarea, select { font:inherit; font-size:16px; color:var(--fg); background:var(--input); border:1px solid var(--line); border-radius:10px; min-height:44px; padding:0 10px; width:100%; }
+textarea { padding:10px; resize:vertical; min-height:72px; }
+button { font:inherit; min-height:44px; padding:0 16px; border-radius:10px; cursor:pointer; }
+button.p { border:0; background:var(--accent); color:#fff; font-weight:600; }
+button.s { border:1px solid var(--line); background:transparent; color:var(--fg); }
+button:disabled { opacity:.45; cursor:default; }
+.bar { position:fixed; left:0; right:0; bottom:0; background:var(--card); border-top:1px solid var(--line); padding:10px 16px calc(10px + env(safe-area-inset-bottom)); display:flex; gap:8px; align-items:center; }
+.bar .status { flex:1; min-width:0; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.toast { position:fixed; left:16px; right:16px; top:12px; background:var(--fg); color:var(--bg); padding:12px 14px; border-radius:12px; font-weight:600; opacity:0; transform:translateY(-10px); transition:all .25s; pointer-events:none; z-index:20; }
+.toast.show { opacity:1; transform:none; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
