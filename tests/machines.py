@@ -1251,6 +1251,9 @@ def people_main(options):
     shutil.copytree(ROOT / 'marketplace/gym-log', scratch / 'data/vendetta/marketplace/local/admins-own')
     admins = scratch / 'data/vendetta/marketplace/local/admins-own/app.json'
     admins.write_text(admins.read_text().replace('"gym-log"', '"admins-own"'))
+    # The data folder is the web client's too: a person's app address answers once it serves one.
+    (scratch / 'data/vendetta/web').mkdir(parents=True)
+    (scratch / 'data/vendetta/web/index.html').write_text('<!doctype html><title>Vendetta</title>')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
                XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
