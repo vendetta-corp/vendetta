@@ -43,6 +43,12 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
   version updates it. The owner removes one from its page; the page viewer's Save as
   app asks the page's agent to make one. `index` over the local folder publishes it as
   a source others can add.
+- **Every app shows itself.** A marketplace tile and an app's page draw the app's own
+  page, small and inert, with its starting state: a generic `page_preview` node naming a
+  pages-folder page, drawn scaled by the client's page view in preview mode (no sending,
+  no saving, no input). No screenshots to make or keep, so the owner's own apps and
+  added sources' get one too. An added source's app that is not installed is drawn only
+  on its own page, from files fetched and hash-checked then; its tile keeps the icon.
 - **The Apps screen is a plugin page**: a `nav` contribution, so turning the plugin off
   removes it.
 

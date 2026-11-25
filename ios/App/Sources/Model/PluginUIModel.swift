@@ -199,6 +199,7 @@ extension AppModel {
             case "task": fields["id"].map { open(.task($0)) }
             case "project": fields["name"].map { open(.project($0)) }
             case "settings": open(.settings)
+            case "page_view": PageView(fields: fields).map(openPageView)
             case "home":
                 if wide { selection = nil } else { path = [] }
             default: return false

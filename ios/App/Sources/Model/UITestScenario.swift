@@ -781,6 +781,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
             } else {
                 push(["type": "error", "id": frame["request"], "message": "No such blob"])
             }
+        case "fetch" where MockApps.name(ofBlob: frame["blob"].string ?? "") != nil:
+            push(MockApps.fetch(frame["blob"].string ?? "") ?? .null)
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-training"):
             push(["type": "blob", "blob": frame["blob"], "mime": "text/html", "data": .string(Data(Self.trainingPage.utf8).base64EncodedString())])
         case "fetch" where (frame["blob"].string ?? "").hasPrefix("page-rest"):
@@ -828,11 +830,16 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
                 context.cgContext.fillEllipse(in: CGRect(x: 1000, y: 500, width: 1000, height: 1000))
             }
             push(["type": "blob", "blob": .string(blob), "mime": "image/png", "data": .string(png.base64EncodedString())])
+        case "page" where ["open", "watch", "unwatch"].contains(frame["action"].string ?? ""):
+            // open, watch, and unwatch (MockApps).
+            push(MockApps.page(frame) ?? ["type": "page_result", "request": frame["request"], "ok": false, "message": "That page is no longer available"])
         case "page":
             // As the server: pins answer with the chat's topic event; state lives beside the page.
             let args = frame["args"]
             let info = Self.page(args["blob"].string ?? "")
-            let name = info["page"].string ?? ""
+            // The apps' pages (MockApps) by their own blobs; the chats' pages by theirs.
+            let name = MockApps.name(ofBlob: args["blob"].string ?? "") ?? info["page"].string ?? ""
+            if MockApps.name(ofBlob: args["blob"].string ?? "") != nil { MockApps.seed() }
             var reply: [String: JSON] = ["type": "page_result", "request": frame["request"], "ok": true]
             var changed: String?
             switch frame["action"].string {

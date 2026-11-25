@@ -183,6 +183,44 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(state.apply(messageEvent(4, live)), [])
         XCTAssertEqual(state.apply(messageEvent(5, live, type: "edit")), [])
     }
+
+    // MARK: page_view
+
+    func testAPageViewRouteOpensAPagesFolderPageWithItsChat() throws {
+        let on = try XCTUnwrap(UiOn(["navigate": ["page_view": ["page": "gym-log-3f9a1c", "topic": "t7"]]]))
+        XCTAssertEqual(on, .navigate("page_view", ["page": "gym-log-3f9a1c", "topic": "t7"]))
+        guard case .navigate(_, let fields) = on else { return XCTFail("not a route") }
+        XCTAssertEqual(PageView(fields: fields), PageView(page: "gym-log-3f9a1c", topic: "t7"))
+        // A preview's flag is no text, so the kit reads it.
+        let preview = try XCTUnwrap(UiOn(["navigate": ["page_view": ["page": "preview-vendetta-gym-log", "preview": true]]]))
+        guard case .navigate(_, let previewFields) = preview else { return XCTFail("not a route") }
+        XCTAssertEqual(PageView(fields: previewFields), PageView(page: "preview-vendetta-gym-log", preview: true))
+        // No page, or a name no page has, skips the node.
+        XCTAssertNil(UiOn(["navigate": ["page_view": [:]]]))
+        XCTAssertNil(UiOn(["navigate": ["page_view": ["page": "../escape"]]]))
+    }
+
+    func testPageRequestsOpenWatchAndUnwatchByNameOrBlob() {
+        XCTAssertEqual(PageAction.open(page: "log").fields, ["type": "page", "action": "open", "args": ["page": "log"]])
+        XCTAssertEqual(PageAction.watch(blob: "b1").fields, ["type": "page", "action": "watch", "args": ["blob": "b1"]])
+        XCTAssertEqual(PageAction.unwatch(page: "log").fields, ["type": "page", "action": "unwatch", "args": ["page": "log"]])
+        XCTAssertEqual(PageView.Opened(["blob": "b2", "title": "Gym log", "topic": .null]),
+                       PageView.Opened(["blob": "b2", "title": "Gym log"]))
+        XCTAssertNil(PageView.Opened(["title": "No blob"]))
+    }
+
+    func testAnInstanceIsAPageAPluginPageOpensAndSaveAsAppAsksItsAgent() {
+        let nodes: [String: JSON] = [
+            "u:gym": ["kind": "row", "on": ["navigate": ["page_view": ["page": "gym-log-3f9a1c"]]]],
+            "u:list": ["kind": "row", "actions": [["label": "Open", "on": ["navigate": ["page_view": ["page": "checklist-1"]]]]]],
+        ]
+        XCTAssertTrue(PageView.opens(nodes, page: "gym-log-3f9a1c"))
+        XCTAssertTrue(PageView.opens(nodes, page: "checklist-1"))
+        XCTAssertFalse(PageView.opens(nodes, page: "2026-10-31-training-log"))
+        XCTAssertEqual(
+            PageView.saveAsAppDraft(title: "Training log", page: "2026-10-31-training-log"),
+            #"Save the page "Training log" (2026-10-31-training-log) as an app in my marketplace: run "vendetta apps add --from-page 2026-10-31-training-log", fill its agent notes, and check it."#)
+    }
 }
 
 /// Agents' timers: a countdown that rings by an edit, or is cancelled.
@@ -286,4 +324,5 @@ final class TimerTests: XCTestCase {
         let reply = Message(id: "1", topic: "t1", from: .agent, ts: 1, text: "Logged.", format: .markdown)
         XCTAssertEqual(PageReply([reply, set]), .reply(reply))
     }
+
 }

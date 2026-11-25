@@ -1,0 +1,129 @@
+import Foundation
+import VendettaKit
+
+/// Why a page could not be opened by name, as the viewer says it.
+struct PageOpenFailure: Error, Equatable {
+    var message: String
+}
+
+/// One page followed for its saved state while it shows: the blob watched, who hears each
+/// change, the last value heard (serialized), and whether the server took the watch.
+final class PageWatching {
+    var blob: String
+    var listeners: [UUID: (JSON) -> Void] = [:]
+    var last: String?
+    var on = false
+
+    init(blob: String) {
+        self.blob = blob
+    }
+}
+
+/// Pages-folder pages opened by name (`page_view`, docs/dev/plugin-ui-on.md), their live
+/// state (`watch`, `page_state`), and Save as app.
+extension AppModel {
+    // MARK: page_view
+
+    /// Opens a pages-folder page in the viewer with its chat, over whatever shows.
+    func openPageView(_ view: PageView) {
+        pageViewAsk = view
+    }
+
+    /// What `open` answers for a page by name: its current blob, title, and chat.
+    func openPage(named page: String) async -> Result<PageView.Opened, PageOpenFailure> {
+        switch await pageRequest(.open(page: page), timeout: 20) {
+        case .done(let data):
+            return PageView.Opened(data).map(Result.success) ?? .failure(.init(message: "The server sent a page this app cannot open"))
+        case .failed(let message), .uncertain(let message):
+            return .failure(.init(message: message))
+        }
+    }
+
+    // MARK: Live state
+
+    /// Follows a page's saved state while it shows: `listener` hears each value the agent
+    /// or another device writes. The last one showing the page unwatches it.
+    func watchPageState(_ page: String, blob: String, _ listener: @escaping (JSON) -> Void) -> UUID {
+        let id = UUID()
+        let watching = pageWatches[page] ?? {
+            let new = PageWatching(blob: blob)
+            pageWatches[page] = new
+            if link == .online { Task { await watchOne(page) } }
+            return new
+        }()
+        watching.listeners[id] = listener
+        return id
+    }
+
+    func unwatchPageState(_ page: String, _ id: UUID) {
+        guard let watching = pageWatches[page], watching.listeners.removeValue(forKey: id) != nil,
+              watching.listeners.isEmpty else { return }
+        pageWatches[page] = nil
+        // Frames keep their order on a connection, so this follows a watch still unanswered.
+        if link == .online { Task { _ = await pageRequest(.unwatch(page: page), timeout: 20) } }
+    }
+
+    /// A page saved here: the others showing it on this device hear it at once, as the
+    /// server tells only other connections; never `from`, which saved it.
+    func pageSaved(_ page: String, value: JSON, from id: UUID?) {
+        guard let watching = pageWatches[page] else { return }
+        watching.last = value.serialized()
+        for (other, listener) in watching.listeners where other != id { listener(value) }
+    }
+
+    /// A `page_state` frame; true when it was one.
+    func takePageState(_ frame: JSON) -> Bool {
+        guard frame["type"] == "page_state" else { return false }
+        guard let page = frame["page"].string, let watching = pageWatches[page] else { return true }
+        let value = frame["data"]
+        watching.last = value.serialized()
+        for listener in watching.listeners.values { listener(value) }
+        return true
+    }
+
+    /// A new connection: the old one's follows ended with it. Follows every shown page
+    /// again, and passes on a value that changed while away.
+    func rewatchPages() {
+        for (page, watching) in pageWatches {
+            watching.on = false
+            Task { await watchOne(page) }
+        }
+    }
+
+    private func watchOne(_ page: String) async {
+        guard let watching = pageWatches[page] else { return }
+        // A server without it answers no: the page goes without changes.
+        guard case .done(let data) = await pageRequest(.watch(blob: watching.blob), timeout: 20),
+              pageWatches[page] === watching else { return }
+        watching.on = true
+        let value = data["state"]
+        let text = value.serialized()
+        let changed = watching.last != nil && watching.last != text
+        watching.last = text
+        if changed { for listener in watching.listeners.values { listener(value) } }
+    }
+
+    // MARK: Save as app
+
+    /// The `apps` plugin's `nav` page, which lists the apps in use.
+    var appsNavPage: String? {
+        uiContributions.first { $0.slot == "nav" && $0.plugin == "apps" }.flatMap {
+            if case .page(let page) = $0.on { page } else { nil }
+        }
+    }
+
+    /// Whether a page held here opens `page` in the viewer, as the Apps page's In use rows
+    /// do: an app's instance; nil while the Apps page is still to come.
+    func isAppInstance(_ page: String) -> Bool? {
+        if uiPages.values.contains(where: { $0.data.map { PageView.opens($0.nodes, page: page) } ?? false }) { return true }
+        guard let apps = appsNavPage else { return false }
+        return uiPages[Self.uiKey("apps", apps)]?.data == nil ? nil : false
+    }
+
+    /// Puts the ask to make `page` an app in its chat's composer; it never sends.
+    func saveAsApp(page: String, title: String, topic: String) {
+        let draft = UiOn.forwarded(PageView.saveAsAppDraft(title: title, page: page), after: self.draft(topic))
+        setDraft(draft, for: topic)
+        draftForward = DraftForward(topic: ChatState.key(topic), text: draft)
+    }
+}
