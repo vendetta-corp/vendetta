@@ -65,7 +65,7 @@ export function targetOf(plugin: string, on: UiOn): UiTarget | undefined {
       return { kind: "route", route: { kind: "home" } };
     case "page_view": {
       const view = pageViewOf(on.navigate);
-      return view ? { kind: "route", route: { kind: "page_view", page: view.page, ...(view.preview ? { preview: true } : {}) } } : undefined;
+      return view ? { kind: "route", route: { kind: "page_view", page: view.page, ...(view.preview ? { preview: true } : {}), ...(view.topic ? { topic: view.topic } : {}) } } : undefined;
     }
     default:
       return undefined;

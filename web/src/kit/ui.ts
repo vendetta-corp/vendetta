@@ -109,8 +109,8 @@ export function opensPageView(page: UiPage, name: string): boolean {
 export const saveAsAppDraft = (title: string, page: string): string => kit.saveAsAppDraft(title, page);
 
 /** A pages-folder page a `page_view` route opens in the viewer, through the shared kit; nothing for a route without a page's name. */
-export function pageViewOf(route: UiRoute): { page: string; preview: boolean } | undefined {
-  const view = JSON.parse(kit.uiPageView(JSON.stringify(route))) as { page: string; preview: boolean } | null;
+export function pageViewOf(route: UiRoute): { page: string; preview: boolean; topic?: string } | undefined {
+  const view = JSON.parse(kit.uiPageView(JSON.stringify(route))) as { page: string; preview: boolean; topic?: string } | null;
   return view ?? undefined;
 }
 

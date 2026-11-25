@@ -91,6 +91,9 @@ fn shown(shared: &Shared, page: &Page) -> Page {
                 .cloned();
             open_chat(node, topic.as_deref());
             node["chat"] = json!(topic);
+        } else {
+            // Only messaging names a page's chat, from the node's own `chat_key`.
+            unnamed(node);
         }
         if node["kind"] != "agent" || !node["agent"].is_object() {
             continue;
@@ -111,8 +114,20 @@ fn shown(shared: &Shared, page: &Page) -> Page {
 /// A node naming its chat: its own and its actions' `{navigate: {chat: {}}}`
 /// open that chat, and are left out while it has none here.
 fn open_chat(node: &mut Value, topic: Option<&str>) {
-    /// Whether `on` opens a chat it does not name, filling it in.
+    /// Whether `on` opens a chat it does not name, filling it in. A `page_view`
+    /// gets the chat as `topic`, the page's chat when the page was never sent in
+    /// one (an app in use), and opens without one while it has none.
     fn fill(on: &mut Value, topic: Option<&str>) -> bool {
+        if let Some(view) = on
+            .pointer_mut("/navigate/page_view")
+            .and_then(Value::as_object_mut)
+        {
+            match topic {
+                Some(topic) => drop(view.insert("topic".into(), json!(topic))),
+                None => drop(view.remove("topic")),
+            }
+            return true;
+        }
         let Some(chat) = on.pointer_mut("/navigate/chat") else {
             return true;
         };
@@ -135,6 +150,32 @@ fn open_chat(node: &mut Value, topic: Option<&str>) {
     }
     if let Some(actions) = node.get_mut("actions").and_then(Value::as_array_mut) {
         actions.retain_mut(|action| action.get_mut("on").is_none_or(|on| fill(on, topic)));
+    }
+}
+
+/// A node without `chat_key`: its `page_view`s, its own `on`'s and its actions',
+/// lose any `topic` the plugin wrote.
+fn unnamed(node: &mut Value) {
+    let strip = |on: &mut Value| {
+        if let Some(view) = on
+            .pointer_mut("/navigate/page_view")
+            .and_then(Value::as_object_mut)
+        {
+            view.remove("topic");
+        }
+    };
+    if let Some(on) = node.get_mut("on") {
+        strip(on);
+    }
+    for action in node
+        .get_mut("actions")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(on) = action.get_mut("on") {
+            strip(on);
+        }
     }
 }
 
@@ -545,6 +586,31 @@ mod tests {
         assert_eq!(
             gone["actions"],
             json!([{"label": "Close", "on": {"action": "close"}}])
+        );
+        // An app in use opens in the viewer with its chat; a plugin cannot name another chat.
+        let mut used = json!({"kind": "row", "chat_key": "k",
+            "on": {"navigate": {"page_view": {"page": "gym-log-a1b2c3", "topic": "forged"}}}});
+        let mut orphan = used.clone();
+        open_chat(&mut used, Some("t3"));
+        assert_eq!(
+            used["on"],
+            json!({"navigate": {"page_view": {"page": "gym-log-a1b2c3", "topic": "t3"}}})
+        );
+        open_chat(&mut orphan, None);
+        assert_eq!(
+            orphan["on"],
+            json!({"navigate": {"page_view": {"page": "gym-log-a1b2c3"}}})
+        );
+        let mut forged = json!({"kind": "row", "on": {"navigate": {"page_view": {"page": "p", "topic": "t9"}}},
+            "actions": [{"label": "Open", "on": {"navigate": {"page_view": {"page": "p", "topic": "t9"}}}}]});
+        unnamed(&mut forged);
+        assert_eq!(
+            forged["on"],
+            json!({"navigate": {"page_view": {"page": "p"}}})
+        );
+        assert_eq!(
+            forged["actions"][0]["on"],
+            json!({"navigate": {"page_view": {"page": "p"}}})
         );
     }
 

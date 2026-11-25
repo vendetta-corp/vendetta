@@ -72,7 +72,7 @@ export type Route =
   | { kind: "people"; person?: string; project?: string; owner?: string }
   | { kind: "items"; plugin: string; page: string }
   /** A pages-folder page by name in the viewer with its chat; `preview`: sending and saving off, no chat. */
-  | { kind: "page_view"; page: string; preview?: boolean }
+  | { kind: "page_view"; page: string; preview?: boolean; topic?: string }
   | { kind: "command" };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
@@ -106,7 +106,8 @@ export function routePath(route: Route): string {
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "page_view":
-      return `${route.preview ? "preview" : "view"}/${encodeURIComponent(route.page)}`;
+      // `view/PAGE`, with its chat when messaging named one: `view/PAGE/TOPIC`.
+      return `${route.preview ? "preview" : "view"}/${encodeURIComponent(route.page)}${route.topic ? `/${encodeURIComponent(route.topic)}` : ""}`;
     case "people":
       // `people/NAME`, `people/OWNER/PROJECT` (a person's project), `project/PROJECT/sharing` (mine).
       if (route.project) return route.owner ? `people/${encodeURIComponent(route.owner)}/${encodeURIComponent(route.project)}` : `project/${encodeURIComponent(route.project)}/sharing`;
@@ -157,7 +158,7 @@ export function parseRoute(hash: string): Route {
     case "view":
     case "preview":
       // A pages-folder page in the viewer: `view/<page>`, or `preview/<page>` with sending and saving off.
-      return tail ? { kind: "page_view", page: tail, ...(head === "preview" ? { preview: true } : {}) } : { kind: "home" };
+      return rest[0] ? { kind: "page_view", page: decodeURIComponent(rest[0]), ...(head === "preview" ? { preview: true } : {}), ...(rest[1] ? { topic: decodeURIComponent(rest[1]) } : {}) } : { kind: "home" };
     case "history":
       return { kind: "history" };
     case "command":

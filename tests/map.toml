@@ -939,6 +939,12 @@ paths = ["plugins/apps/**", "marketplace/**", "crates/protocol/src/page_check.rs
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/apps_device.py"
+paths = ["plugins/apps/**", "marketplace/**", "plugins/app/src/app_server/ui.rs", "plugins/app/src/app_server/page_state.rs", "plugins/app/src/app_server/handle.rs", "plugins/app/src/app/pins_pages.rs", "src/plugins/ui.rs", "tests/apps_device.py"]
+before = ["itest"]
+needs = "omp"
+
+[[test]]
 run = "python3 tests/apps_sources.py"
 paths = ["plugins/apps/**", "crates/protocol/src/page_check.rs", "src/plugins/ui.rs", "tests/apps_sources.py"]
 before = ["itest"]
