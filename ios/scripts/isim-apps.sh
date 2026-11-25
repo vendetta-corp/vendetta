@@ -33,6 +33,8 @@ until_logged() {
 page_drawn() {
   if [ -z "${ISIM_WEBKIT_HELPER:-}" ]; then to "wait 2"; return; fi
   until_logged "isim-webkit -> load${tab}${1:-[0-9]+}${tab}finished"
+  # And its saved state answered, which it draws from.
+  until_logged "isim-webkit <- js${tab}[0-9]+${tab}[0-9]+${tab}${tab}window.__vendettaSettle"
   to "wait 1"
 }
 # From the Apps page's In use row, as a tap there opens it.
