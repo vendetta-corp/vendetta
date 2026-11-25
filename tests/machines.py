@@ -1246,7 +1246,13 @@ def people_main(options):
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
+    # The official apps as install.sh puts them, and one app of the admin's own.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
+    shutil.copytree(ROOT / 'marketplace/gym-log', scratch / 'data/vendetta/marketplace/local/admins-own')
+    admins = scratch / 'data/vendetta/marketplace/local/admins-own/app.json'
+    admins.write_text(admins.read_text().replace('"gym-log"', '"admins-own"'))
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
@@ -1321,6 +1327,21 @@ listen = "{relay_socket}"
         refused = person(ana, 'share', 'master', '--with', bo, check=False)
         assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
         print('PASS the Master alone in its project, never shared')
+
+        # Each one's own apps plugin: the official apps, and own apps of their own, never the admin's.
+        shipped = len(json.loads((ROOT / 'marketplace/index.json').read_text())['apps'])
+        for name in (ana, bo):
+            control = owned_worker.Control(envs[name])
+            def listed():
+                # Until the plugin runs, the call fails: wait for it.
+                frame = control.receive(control.send('plugin_call', {
+                    'plugin': 'apps', 'action': 'source_list', 'args': {}}), timeout=30)
+                return {s['name']: s for s in frame.get('result', {}).get('sources', [])}
+            sources = wait(listed, f'{name}\'s apps plugin', timeout=120)
+            assert sources['vendetta']['apps'] == shipped and sources['vendetta']['error'] is None, sources
+            assert sources['local']['apps'] == 0, sources
+            control.close()
+        print('PASS each person runs their own apps plugin: the official apps, none of the admin\'s own')
 
         # Her Master off: stopped, its machine kept, her config without one.
         config = people.root(ana) / 'config/vendetta/config.toml'
