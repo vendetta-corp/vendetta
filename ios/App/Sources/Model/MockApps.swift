@@ -172,6 +172,8 @@ final class MockAppsPlugin: @unchecked Sendable {
         var url: String? = nil
         var fetchedAgo: Double? = nil
         var error: String? = nil
+        /// Each app waits for the owner's Allow before agents use it.
+        var review = false
         var apps: [App]
         var title: String {
             switch trust {
@@ -297,7 +299,8 @@ final class MockAppsPlugin: @unchecked Sendable {
     ]
 
     private(set) var sources: [Source] = []
-    private(set) var installed: Set<String> = []
+    /// What the owner allowed from sources they review.
+    private(set) var allowed: Set<String> = []
     private(set) var instances: [Instance] = []
     /// When this world started, for the rows' ages.
     private var started = Date()
@@ -310,10 +313,10 @@ final class MockAppsPlugin: @unchecked Sendable {
         sources = [
             Source(name: "vendetta", trust: .official, apps: Self.official),
             Source(name: "local", trust: .local, apps: Self.yours.map(\.0)),
-            Source(name: "ana", trust: .added, url: "https://ana.example/apps/index.json", fetchedAgo: 3 * 3600, apps: Self.added),
+            Source(name: "ana", trust: .added, url: "https://ana.example/apps/index.json", fetchedAgo: 3 * 3600, review: true, apps: Self.added),
             Source(name: "kim", trust: .added, url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found", apps: []),
         ]
-        installed = []
+        allowed = []
         instances = [
             Instance(app: "vendetta/gym-log", page: "gym-log-3f9a1c", title: "Gym log", chat: "k-coach", usedAgo: 12 * 60),
             Instance(app: "vendetta/checklist", page: "checklist-b81d07", title: "Release 0.9", chat: "k-checklist", usedAgo: 2 * 86_400, newer: true),
@@ -325,7 +328,8 @@ final class MockAppsPlugin: @unchecked Sendable {
         for source in sources { for app in source.apps where app.full == full { return (source, app) } }
         return nil
     }
-    private func runs(_ source: Source, _ app: App) -> Bool { source.trust != .added || installed.contains(app.full) }
+    private func runs(_ source: Source, _ app: App) -> Bool { !source.review || allowed.contains(app.full) }
+    private static func previewPage(_ app: App) -> String { "preview-\(app.source)-\(app.id)" }
     private static func appPage(_ full: String) -> String { "app-" + full.replacingOccurrences(of: "/", with: "_") }
     private static func draft(_ full: String, _ name: String) -> String {
         "Use the Vendetta app \(full) (\"\(name)\") for this: run \"vendetta apps use \(full)\" and follow its notes."
@@ -423,13 +427,20 @@ final class MockAppsPlugin: @unchecked Sendable {
             for app in source.apps {
                 let key = "a:\(app.full)"
                 var spans: [JSON] = [["text": .string(app.version), "faint": true]]
-                if source.trust == .added, !installed.contains(app.full) { spans.append(["text": "Not installed", "tone": "muted"]) }
-                nodes[key] = [
+                if !runs(source, app) { spans.append(["text": "Waiting for you", "tone": "muted"]) }
+                var row: [String: JSON] = [
                     "kind": "row", "title": .string(app.name), "icon": ["symbol": .string(app.icon)], "spans": .array(spans),
                     "text": .string(app.summary), "on": ["page": .string(Self.appPage(app.full))],
                     "facets": ["source": [.string(source.name)]],
                     "search": .array(([app.name, app.summary, app.full] + app.tags).map(JSON.string)),
                 ]
+                // An app that may run shows itself above its name, as the plugin publishes it;
+                // this app does not draw page previews yet and skips them.
+                if runs(source, app) {
+                    nodes["p:\(app.full)"] = ["kind": "page_preview", "page": .string(Self.previewPage(app)), "aspect": .number(4.0 / 3), "label": .string("\(app.name) preview")]
+                    row["media"] = .string("p:\(app.full)")
+                }
+                nodes[key] = .object(row)
                 cells.append(.string(key))
             }
             nodes["title:\(source.name)"] = ["kind": "text", "text": .string(source.title), "style": "kicker", "facets": ["source": [.string(source.name)]]]
@@ -448,13 +459,28 @@ final class MockAppsPlugin: @unchecked Sendable {
             } else if let ago = source.fetchedAgo {
                 spans.append(["time": ms(ago), "style": "age"])
             }
+            if source.review { spans.append(["text": "Reviews each app", "tone": "accent"]) }
             var row: [String: JSON] = ["kind": "row", "title": .string(source.title), "spans": .array(spans), "on": ["filter": ["source": [.string(source.name)]]]]
             if source.trust == .added {
+                let review: JSON = source.review
+                    ? ["label": "Stop reviewing", "on": ["action": "source_review", "args": ["name": .string(source.name), "review": false]],
+                       "aria": .string("Stop reviewing \(source.name)'s apps"),
+                       "ask": ["title": .string("Stop reviewing \(source.name)?"),
+                               "text": "Agents can use every app of this source at its current version, and its updates at once.",
+                               "choices": [["label": "Stop reviewing", "style": "primary",
+                                            "on": ["action": "source_review", "args": ["name": .string(source.name), "review": false]]]]]]
+                    : ["label": "Review each app", "on": ["action": "source_review", "args": ["name": .string(source.name), "review": true]],
+                       "aria": .string("Review each of \(source.name)'s apps"),
+                       "ask": ["title": .string("Review \(source.name)'s apps?"),
+                               "text": "Each app waits for your Allow before agents use it, and so does each update. Apps in use stay allowed at their current version.",
+                               "choices": [["label": "Review each app", "style": "primary",
+                                            "on": ["action": "source_review", "args": ["name": .string(source.name), "review": true]]]]]]
                 row["actions"] = [
                     ["label": "Refresh", "on": ["action": "source_refresh", "args": ["name": .string(source.name)]], "aria": .string("Refresh \(source.name)")],
+                    review,
                     ["label": "Remove", "on": ["action": "source_remove", "args": ["name": .string(source.name)]], "aria": .string("Remove \(source.name)"),
                      "ask": ["title": .string("Remove \(source.name)?"),
-                             "text": "Its apps leave the marketplace, and what you installed from it stops running for agents. Pages in use keep their files.",
+                             "text": "Its apps leave the marketplace and stop running for agents. Pages in use keep their files.",
                              "choices": [["label": "Remove", "style": "destructive", "on": ["action": "source_remove", "args": ["name": .string(source.name)]]]]]],
                 ]
             }
@@ -465,9 +491,10 @@ final class MockAppsPlugin: @unchecked Sendable {
         nodes["add-source"] = [
             "kind": "button", "label": "Add source", "icon": ["symbol": "plus"], "style": "secondary", "on": ["action": "source_add"],
             "ask": [
-                "title": "Add a source", "text": "A source is a public index of apps. Its apps run only once you install each one.",
+                "title": "Add a source", "text": "Agents will follow the notes of this source's apps.",
                 "fields": [["id": "name", "label": "Name", "placeholder": "ana"],
-                           ["id": "url", "label": "Index URL", "placeholder": "https://example.com/apps/index.json"]],
+                           ["id": "url", "label": "Index URL", "placeholder": "https://example.com/apps/index.json"],
+                           ["id": "review", "label": "Review each app before agents use it", "kind": "toggle"]],
                 "choices": [["label": "Add", "style": "primary", "on": ["action": "source_add"]]],
             ],
         ]
@@ -501,10 +528,10 @@ final class MockAppsPlugin: @unchecked Sendable {
             "spans": .array([["text": .string("Version \(app.version)")], ["text": .string(source.title), "faint": true]]
                 + app.tags.map { ["text": .string($0), "tone": "muted"] }),
         ]
-        if source.trust == .added {
-            nodes["trust"] = installed.contains(full)
-                ? ["kind": "notice", "kicker": "Installed", "text": .string("Version \(app.version) from \(source.name)."), "tone": "ok"]
-                : ["kind": "notice", "kicker": "Not installed", "text": .string("From \(source.name), a source you added. Agents can use it once you install it."), "tone": "ask"]
+        if source.review {
+            nodes["trust"] = allowed.contains(full)
+                ? ["kind": "notice", "kicker": "Allowed", "text": .string("Version \(app.version) from \(source.name)."), "tone": "ok"]
+                : ["kind": "notice", "kicker": "Waiting for you", "text": .string("From \(source.name), a source whose apps you review. Agents can use it once you allow it."), "tone": "ask"]
             top.append("trust")
         }
         if let local = Self.yours.first(where: { $0.0.full == full }) {
@@ -520,11 +547,11 @@ final class MockAppsPlugin: @unchecked Sendable {
         nodes["new"] = ["kind": "button", "label": "New agent with it", "icon": ["symbol": "plus"], "style": "secondary",
                         "on": ["navigate": ["new_agent": ["draft": .string(text)]]]]
         if runs(source, app) { buttons += ["send", "new"] }
-        if source.trust == .added, !installed.contains(full) {
+        if source.review, !allowed.contains(full) {
             let hashes = app.files.map { "\($0.path) \($0.sha)" }.joined(separator: ", ")
-            nodes["install"] = ["kind": "button", "label": "Install", "style": "primary", "on": ["action": "install", "args": ["app": .string(full)]],
-                                "confirm": .string("Install \(app.name) \(app.version) from \(source.name) (\(source.url ?? ""))? Its files: \(hashes).")]
-            buttons.append("install")
+            nodes["allow"] = ["kind": "button", "label": "Allow", "style": "primary", "on": ["action": "allow", "args": ["app": .string(full)]],
+                              "confirm": .string("Let agents use \(app.name) \(app.version) from \(source.name) (\(source.url ?? "")) and follow its notes? Its files: \(hashes).")]
+            buttons.append("allow")
         }
         if runs(source, app) {
             nodes["preview"] = ["kind": "button", "label": "Preview", "style": "ghost", "on": ["action": "preview", "args": ["app": .string(full)]]]
@@ -539,7 +566,10 @@ final class MockAppsPlugin: @unchecked Sendable {
         top.append("buttons")
         nodes["about-text"] = ["kind": "text", "text": .string(app.summary), "style": "body"]
         nodes["about"] = ["kind": "section", "title": "What it does", "children": ["about-text"]]
-        top.append("about")
+        // The app itself, phone-shaped, beside the summary (above it on a phone), as the plugin publishes it.
+        nodes["shot"] = ["kind": "page_preview", "page": .string(Self.previewPage(app)), "label": .string("\(app.name) preview")]
+        nodes["overview"] = ["kind": "stack", "axis": "row", "style": "media", "children": ["shot", "about"]]
+        top.append("overview")
         let lines = Self.noteLines(app.notes, &nodes)
         if !lines.isEmpty {
             nodes["notes"] = ["kind": "section", "title": "Notes for the agent", "collapsed": true, "children": .array(lines)]
@@ -573,9 +603,19 @@ final class MockAppsPlugin: @unchecked Sendable {
             guard let index = instances.firstIndex(where: { $0.page == args["page"].string && $0.newer }) else { return .failure(.init(message: "Nothing to update")) }
             instances[index].newer = false
             return .success(["notice": .string("Updated \(instances[index].title); its state is kept")])
-        case "install":
-            installed.insert(args["app"].string ?? "")
-            return .success(["notice": "Installed"])
+        case "allow":
+            allowed.insert(args["app"].string ?? "")
+            return .success(["notice": "Allowed"])
+        case "source_review":
+            guard let index = sources.firstIndex(where: { $0.name == args["name"].string && $0.trust == .added }) else {
+                return .failure(.init(message: "No source \(args["name"].string ?? "")"))
+            }
+            sources[index].review = args["review"] == true
+            // Off forgets what was allowed; on keeps what is in use allowed.
+            let prefix = "\(sources[index].name)/"
+            allowed = allowed.filter { !$0.hasPrefix(prefix) }
+            if sources[index].review { for instance in instances where instance.app.hasPrefix(prefix) { allowed.insert(instance.app) } }
+            return .success(["notice": .string(sources[index].review ? "Each app now waits for your Allow" : "Agents can use every app of it")])
         case "local_remove":
             guard let index = sources.firstIndex(where: { $0.trust == .local }),
                 let app = sources[index].apps.first(where: { $0.id == args["id"].string })
@@ -590,7 +630,7 @@ final class MockAppsPlugin: @unchecked Sendable {
             }
             guard url.hasPrefix("https://") else { return .failure(.init(message: "A source's index is an https URL")) }
             guard !sources.contains(where: { $0.name == name }) else { return .failure(.init(message: "There is already a source named \(name)")) }
-            sources.append(Source(name: name, trust: .added, url: url, fetchedAgo: 0, apps: []))
+            sources.append(Source(name: name, trust: .added, url: url, fetchedAgo: 0, review: context["fields"]["review"].string == "true", apps: []))
             return .success(["notice": .string("Added \(name)")])
         case "source_refresh":
             return .success(["notice": "Refreshing"])

@@ -1729,7 +1729,6 @@ extension View {
 struct UiAskDialog: ViewModifier {
     @Binding var asking: UiAsking?
     var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
-    @State private var typed: [String: String] = [:]
 
     func body(content: Content) -> some View {
         let shown = asking
@@ -1740,39 +1739,102 @@ struct UiAskDialog: ViewModifier {
                 shown?.ask.title ?? "", isPresented: withFields ? .constant(false) : presented,
                 titleVisibility: (shown?.ask.title ?? "").isEmpty ? .hidden : .visible
             ) {
-                if let shown, !withFields { choices(shown) }
+                if let shown, !withFields {
+                    ForEach(shown.ask.choices) { choice in
+                        Button(choice.label, role: choice.destructive ? .destructive : nil) {
+                            if choice.on != nil { choose(choice, shown.item, nil) }
+                        }
+                        .accessibilityIdentifier("ui-ask-\(choice.index)")
+                    }
+                    Button(shown.ask.cancel, role: .cancel) {}
+                }
             } message: {
                 if let message = shown?.ask.message, !message.isEmpty { Text(message) }
             }
-            .alert(shown?.ask.title ?? "", isPresented: withFields ? presented : .constant(false)) {
-                if let shown, withFields {
-                    ForEach(shown.ask.fields) { field in
-                        TextField(field.placeholder ?? field.label, text: Binding(get: { typed[field.id] ?? "" }, set: { typed[field.id] = $0 }))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .accessibilityLabel(field.label)
-                            .accessibilityIdentifier("ui-ask-field-\(field.id)")
-                    }
-                    choices(shown)
-                }
-            } message: {
-                if let shown, withFields {
-                    // The fields' names: an alert's fields show only their placeholders.
-                    let names = shown.ask.fields.map(\.label).joined(separator: ", ")
-                    Text([shown.ask.message, names].filter { !$0.isEmpty }.joined(separator: "\n\n"))
+            // An ask with fields is a sheet: its text fields and switches, then its choices.
+            .sheet(isPresented: withFields ? presented : .constant(false)) {
+                if let shown {
+                    UiAskSheet(shown: shown, close: { asking = nil }, choose: choose)
                 }
             }
-            .onChange(of: asking?.id) { _, _ in typed = [:] }
     }
+}
 
-    @ViewBuilder private func choices(_ shown: UiAsking) -> some View {
-        ForEach(shown.ask.choices) { choice in
-            Button(choice.label, role: choice.destructive ? .destructive : nil) {
-                if choice.on != nil { choose(choice, shown.item, shown.ask.context(typed)) }
+/// An ask with fields: its words, a text field or switch for each field, its choices, and
+/// Cancel; a choice sends what was typed and each switch's position as `context.fields`.
+struct UiAskSheet: View {
+    var shown: UiAsking
+    var close: () -> Void
+    var choose: (UiAsk.Choice, Int?, [String: JSON]?) -> Void
+    @State private var typed: [String: String] = [:]
+    @State private var switches: [String: Bool] = [:]
+    @FocusState private var focused: String?
+
+    var body: some View {
+        let ask = shown.ask
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !ask.message.isEmpty {
+                        Text(ask.message).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(ask.fields) { field in
+                        if field.toggle {
+                            Toggle(isOn: Binding(get: { switches[field.id] ?? field.value }, set: { switches[field.id] = $0 })) {
+                                Text(field.label).font(Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink)
+                            }
+                            .tint(Color.app)
+                            .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(field.label).font(Quiet.Fonts.meta).foregroundStyle(Quiet.muted)
+                                TextField(field.placeholder ?? "", text: Binding(get: { typed[field.id] ?? "" }, set: { typed[field.id] = $0 }))
+                                    .textInputAutocapitalization(.never)
+                                    .autocorrectionDisabled()
+                                    .focused($focused, equals: field.id)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(Quiet.paper2, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                                    .accessibilityLabel(field.label)
+                                    .accessibilityIdentifier("ui-ask-field-\(field.id)")
+                            }
+                        }
+                    }
+                    VStack(spacing: 8) {
+                        ForEach(ask.choices) { choice in
+                            Button {
+                                guard choice.on != nil else { return close() }
+                                let context = ask.context(typed, switches: switches)
+                                close()
+                                choose(choice, shown.item, context)
+                            } label: {
+                                Text(choice.label)
+                                    .font(Quiet.Fonts.rowTitle)
+                                    .foregroundStyle(choice.destructive ? Quiet.alarm : choice.style == "primary" ? Quiet.paper : Quiet.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(choice.style == "primary" ? Quiet.ink : Quiet.paper2,
+                                                in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("ui-ask-\(choice.index)")
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .padding(Quiet.Metrics.gutter)
             }
-            .accessibilityIdentifier("ui-ask-\(choice.index)")
+            .background(Quiet.paper)
+            .navigationTitle(ask.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(ask.cancel, action: close).accessibilityIdentifier("ui-ask-cancel")
+                }
+            }
         }
-        Button(shown.ask.cancel, role: .cancel) {}
+        .presentationDetents([.medium, .large])
+        .onAppear { focused = ask.fields.first { !$0.toggle }?.id }
     }
 }
 

@@ -452,12 +452,17 @@ public struct UiAsk: Equatable, Sendable {
         public var destructive: Bool { style == "destructive" || style == "danger" }
     }
 
-    /// A one-line text field above the choices; what was typed goes back as
+    /// A one-line text field above the choices, or (`kind: "toggle"`) a switch;
+    /// what was typed, and each switch's `"true"` or `"false"`, goes back as
     /// `context.fields {id: text}`.
     public struct Field: Equatable, Sendable, Identifiable {
         public var id: String
         public var label: String
         public var placeholder: String?
+        /// A switch rather than a text field.
+        public var toggle: Bool = false
+        /// A switch's starting position.
+        public var value: Bool = false
     }
 
     /// The most fields an ask has, and the most a field takes, as messaging bounds them.
@@ -487,7 +492,9 @@ public struct UiAsk: Equatable, Sendable {
                 id.allSatisfy({ $0.isASCII && ($0.isLowercase || $0 == "_") }),
                 let label = field["label"].string, !label.isEmpty
             else { return nil }
-            return Field(id: id, label: label, placeholder: field["placeholder"].string.flatMap { $0.isEmpty ? nil : $0 })
+            return Field(
+                id: id, label: label, placeholder: field["placeholder"].string.flatMap { $0.isEmpty ? nil : $0 },
+                toggle: field["kind"] == "toggle", value: field["value"] == true)
         }.prefix(Self.maxFields).map { $0 }
         choices = (json["choices"].array ?? []).enumerated().compactMap { index, choice in
             guard let label = choice["label"].string else { return nil }
@@ -501,10 +508,14 @@ public struct UiAsk: Equatable, Sendable {
 extension UiAsk {
     /// What a choice sends of the fields: each one's text, trimmed, cut to the
     /// bound, one line; nil for an ask without fields.
-    public func context(_ typed: [String: String]) -> [String: JSON]? {
+    public func context(_ typed: [String: String], switches: [String: Bool] = [:]) -> [String: JSON]? {
         guard !fields.isEmpty else { return nil }
         var sent: [String: JSON] = [:]
         for field in fields {
+            if field.toggle {
+                sent[field.id] = .string((switches[field.id] ?? field.value) ? "true" : "false")
+                continue
+            }
             let text = (typed[field.id] ?? "").components(separatedBy: .newlines).joined(separator: " ")
                 .trimmingCharacters(in: .whitespaces)
             sent[field.id] = .string(String(text.prefix(Self.fieldMax)))

@@ -73,16 +73,20 @@ page() {
   until_says "A session log for the owner"
   look page-notes; to "shot $out/page-notes.png"
 }
+review() {
+  open vendetta://page/apps/app-ana_climbing-log ui-button-allow
+  look review; to "shot $out/review.png"
+}
 fields() {
   open $apps ui-row-open-u:gym-log-3f9a1c
   to "$up; $up; $up; $up"
   until_has ui-button-add-source
   to "tapid ui-button-add-source"
-  # isim draws an alert's fields as alert-field-N and its buttons as alert-LABEL.
-  until_has alert-field-1
-  look ask; to "shot $out/ask.png; tapid alert-field-0; type bo; tapid alert-field-1; type https://bo.example/apps/index.json"
+  # An ask with fields is a sheet: its text fields, the review switch, then Add.
+  until_has ui-ask-field-review
+  look ask; to "shot $out/ask.png; tapid ui-ask-field-name; type bo; tapid ui-ask-field-url; type https://bo.example/apps/index.json; tapid ui-ask-field-review"
   until_says "https://bo.example"
-  look ask-typed; to "shot $out/ask-typed.png; tapid alert-Add"
+  look ask-typed; to "shot $out/ask-typed.png; tapid ui-ask-0"
   until_has ui-row-s:bo
   look added-row; to "shot $out/added.png"
 }
@@ -116,6 +120,7 @@ ISIM_DARK=1 drive dark dark MUX_APPS=1; cases_done
 ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1; cases_done
 drive filter filter MUX_APPS=1; cases_done
 drive page page MUX_APPS=1; cases_done
+drive review review MUX_APPS=1; cases_done
 drive fields fields MUX_APPS=1; cases_done
 drive asks asks MUX_APPS=1; cases_done
 drive chat chat MUX_APPS=1; cases_done
@@ -145,12 +150,21 @@ check has page "ui-section-Notes for the agent"
 check not says page "A session log for the owner"
 check says page-notes "A session log for the owner"
 
+# A reviewed source's app waits for the owner: its notice and Allow; no Install anywhere.
+check says review "Waiting for you"
+check has review ui-button-allow
+check not says review "Install"
+
 # Add source's fields, typed and sent: the plugin added the source it read from them.
-check has ask alert-field-0
-check has ask alert-field-1
+check has ask ui-ask-field-name
+check has ask ui-ask-field-url
+check has ask ui-ask-field-review
 check says ask-typed '"bo"'
 check says ask-typed "https://bo.example/apps/index.json"
 check has added-row ui-row-s:bo
+# The switch went with the fields: the new source reviews each app.
+bo_reviews() { grep -A12 'id=ui-row-s:bo\b' "$out/added-row.txt" | grep -q 'Reviews each app'; }
+check bo_reviews
 
 # A row action asks first; its choice runs it.
 check says asking "Remove ana?"

@@ -370,6 +370,10 @@ struct UiDocumentView: View {
                 out.append(.file(key))
             case "stack" where node["axis"] != "row" && node["style"] != "strip":
                 for child in scope.shown(node) { walk(child) }
+            case "stack" where node["style"] == "media":
+                // A page's preview beside its words: this app draws no page_preview yet, so
+                // its words stand alone, opened out as a column's would be.
+                for child in scope.shown(node) { walk(child) }
             case "section" where !scope.draws(key):
                 // Nothing left to draw once filtered: not even its title.
                 break
