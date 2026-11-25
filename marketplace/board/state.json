@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "session": "2026-01-19-week",
+  "title": "This week",
+  "note": "Move what you will do this week into This week, most important first.",
+  "columns": [
+    {"id": "inbox", "name": "Inbox"},
+    {"id": "week", "name": "This week", "limit": 4},
+    {"id": "waiting", "name": "Waiting"},
+    {"id": "done", "name": "Done"}
+  ],
+  "cards": [
+    {"id": "tax", "title": "File the tax return", "text": "Due on the 31st; the receipts are scanned.", "tags": ["home", "deadline"], "column": "inbox"},
+    {"id": "tyres", "title": "Change to summer tyres", "tags": ["car"], "column": "inbox"},
+    {"id": "gift", "title": "Gift for Ana's birthday", "text": "Saturday the 24th", "tags": ["family"], "column": "inbox"},
+    {"id": "boiler", "title": "Book the boiler service", "tags": ["home"], "column": "week"},
+    {"id": "quote", "title": "Roof quote", "text": "Waiting for the second builder.", "column": "waiting"},
+    {"id": "photos", "title": "Back up the phone photos", "column": "done"}
+  ],
+  "board": {}
+}
