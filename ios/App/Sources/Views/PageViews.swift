@@ -177,11 +177,21 @@ struct PageViewer: View {
                         }
                     }
                 }
+                // Save as app: the ask goes to the chat's composer, which shows next.
+                if let topic, let name = page.page {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        SaveAsAppButton(page: name, title: pin?.title ?? page.title, topic: topic) {
+                            dismiss()
+                            model.show(.topic(topic))
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
         .onAppear { model.pagesOpen += 1 }
         .onDisappear { model.pagesOpen -= 1 }
+        .readsAppsPage(model)
     }
 }
 
@@ -338,7 +348,7 @@ private struct PanelDelivery: View {
 
 /// Renders a page offline: every network load is blocked and nothing is
 /// stored in the browser, so a page is only what the agent wrote. Its script
-/// gets `vendetta.send(text)` and `vendetta.state.load()`/`save(value)`,
+/// gets `vendetta.send(text)` and `vendetta.state.load()`/`save(value)`/`onchange(callback)`,
 /// answered through the `vendetta` message handler; the older
 /// `webkit.messageHandlers.vendetta.postMessage({reply})` sends too. A
 /// script in its own world, out of the page's reach, reports the owner's taps
@@ -348,13 +358,15 @@ struct PageWebView: UIViewRepresentable {
     let html: String
     let topic: String?
     let page: PageRef
+    /// A preview: sending and saving off.
+    var preview = false
     /// A message the page sent, by client ID, as it shows in the chat.
     var onSent: ((String) -> Void)? = nil
 
     static let world = WKContentWorld.world(name: "vendetta")
     static let gestureHandler = "vendettaGesture"
 
-    func makeCoordinator() -> Coordinator { Coordinator(bridge: PageBridge(model: nil, topic: topic, page: page)) }
+    func makeCoordinator() -> Coordinator { Coordinator(bridge: PageBridge(model: nil, topic: topic, page: page, preview: preview)) }
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -375,6 +387,11 @@ struct PageWebView: UIViewRepresentable {
         coordinator.bridge.model = model
         coordinator.bridge.onSent = onSent
         coordinator.bridge.documentTitle = { [weak view] in view?.title }
+        // Its state followed while it shows; each new value reaches its `onchange` callbacks.
+        coordinator.bridge.deliver = { [weak view] value in
+            view?.evaluateJavaScript("window.__vendettaState && window.__vendettaState(\(value.serialized()))", completionHandler: nil)
+        }
+        coordinator.bridge.startWatching()
         WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier: "vendetta-offline", encodedContentRuleList: Self.offline
         ) { list, _ in
@@ -394,6 +411,7 @@ struct PageWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.bridge.stopWatching()
         view.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
@@ -428,7 +446,20 @@ struct PageWebView: UIViewRepresentable {
               else waiting.reject(new Error(answer.message || 'Vendetta refused it'));
             },
           });
+          const listeners = [];
+          Object.defineProperty(window, '__vendettaState', {
+            value(value) {
+              for (const listener of listeners.slice()) {
+                try { listener(value === undefined ? null : value); } catch (error) { console.error(error); }
+              }
+            },
+          });
           const state = Object.freeze({
+            onchange(listener) {
+              if (typeof listener !== 'function') throw new TypeError('vendetta.state.onchange takes a function');
+              listeners.push(listener);
+              return () => { const at = listeners.indexOf(listener); if (at >= 0) listeners.splice(at, 1); };
+            },
             load: () => call('load', {}),
             save(value) {
               let text;
