@@ -118,6 +118,56 @@ pub fn state_file(pages: &Path, page: &str) -> PathBuf {
     pages.join(format!("{page}.state.json"))
 }
 
+/// A page's saved state as the app keeps it: `null` before any save. Read
+/// without following a link, at most the page API's bound.
+pub fn read_state(pages: &Path, page: &str) -> Result<serde_json::Value> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(state_file(pages, page))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(serde_json::Value::Null);
+        }
+        Err(_) => bail!("{page}'s state cannot be read"),
+    };
+    ensure!(file.metadata()?.is_file(), "{page}'s state cannot be read");
+    let mut raw = Vec::new();
+    file.take(MAX_STATE as u64 + 1).read_to_end(&mut raw)?;
+    ensure!(raw.len() <= MAX_STATE, "{page}'s state is over 256 KiB");
+    serde_json::from_slice(&raw).with_context(|| format!("{page}'s state is not valid JSON"))
+}
+
+/// `new` as the agent's next state, with the page's own keys as the page
+/// last saved them: each side writes its own keys. Without page keys, or
+/// unless both are objects, `new` whole. The page keys kept.
+pub fn merge(
+    mut new: serde_json::Value,
+    current: &serde_json::Value,
+    page_keys: &[String],
+) -> (serde_json::Value, Vec<String>) {
+    let mut kept = Vec::new();
+    if let (Some(new), Some(current)) = (new.as_object_mut(), current.as_object()) {
+        for key in page_keys {
+            if let Some(value) = current.get(key) {
+                new.insert(key.clone(), value.clone());
+                kept.push(key.clone());
+            }
+        }
+    }
+    (new, kept)
+}
+
+/// Replaces a page's state, privately and whole, as the app saves it.
+pub fn write_state(pages: &Path, page: &str, value: &serde_json::Value) -> Result<()> {
+    let raw = serde_json::to_vec(value)?;
+    ensure!(raw.len() <= MAX_STATE, "A page's state is at most 256 KiB");
+    store::write_private(&state_file(pages, page), &raw)
+}
+
 /// What `use` did.
 pub struct Used {
     pub instance: Instance,
@@ -172,7 +222,7 @@ impl Instances {
         if let Some(state) = state
             && !state_path.exists()
         {
-            store::write_file(&state_path, &state)?;
+            store::write_private(&state_path, &state)?;
         }
         let now = now_ms();
         let digest = digest(&files.app);
@@ -344,6 +394,55 @@ mod tests {
             .unwrap();
         assert_eq!(again.instance.page, mine.instance.page);
         assert!(!again.started);
+    }
+
+    #[test]
+    fn the_agent_s_set_keeps_the_page_s_keys() {
+        use serde_json::json;
+        let page_keys = vec!["log".to_owned()];
+        let current = json!({"plan": "old", "log": [1, 2], "version": 1});
+        let (merged, kept) = merge(
+            json!({"plan": "new", "log": [], "version": 1}),
+            &current,
+            &page_keys,
+        );
+        assert_eq!(merged, json!({"plan": "new", "log": [1, 2], "version": 1}));
+        assert_eq!(kept, ["log"]);
+        // Before the page saved anything, the agent's own start stands.
+        let (merged, kept) = merge(
+            json!({"plan": "new", "log": []}),
+            &json!({"plan": "old"}),
+            &page_keys,
+        );
+        assert_eq!(merged, json!({"plan": "new", "log": []}));
+        assert!(kept.is_empty());
+        // Without page keys, or not objects: the whole new value.
+        assert_eq!(
+            merge(json!({"plan": 1}), &current, &[]).0,
+            json!({"plan": 1})
+        );
+        assert_eq!(merge(json!([1]), &current, &page_keys).0, json!([1]));
+    }
+
+    #[test]
+    fn state_reads_and_writes_beside_the_page() {
+        let root = tempfile::tempdir().unwrap();
+        let pages = root.path();
+        assert_eq!(read_state(pages, "p").unwrap(), serde_json::Value::Null);
+        write_state(pages, "p", &serde_json::json!({"a": 1})).unwrap();
+        assert_eq!(read_state(pages, "p").unwrap(), serde_json::json!({"a": 1}));
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(state_file(pages, "p"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::write(root.path().join("elsewhere"), "{}").unwrap();
+        std::fs::remove_file(state_file(pages, "p")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("elsewhere"), state_file(pages, "p")).unwrap();
+        assert!(read_state(pages, "p").is_err());
+        let large = serde_json::Value::String("x".repeat(MAX_STATE));
+        assert!(write_state(pages, "q", &large).is_err());
     }
 
     #[test]

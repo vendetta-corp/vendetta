@@ -178,6 +178,24 @@ def main():
             assert 'Only the owner' in refused.get('error', ''), refused
             print('PASS the service answers as the command does; an agent cannot add a source')
 
+            # The agent reads and writes the state through the plugin, keeping the page's keys.
+            read = as_agent('state', page)['result']
+            assert read['state'] == json.loads(state_file.read_text()) and read['page_keys'] == ['log'], read
+            state_file.write_text(json.dumps({'version': 1, 'plan': 'old', 'log': ['the owner logged this']}))
+            plan = project / 'plan.json'
+            plan.write_text(json.dumps({'version': 1, 'plan': 'new', 'log': []}))
+            wrote = as_agent('state', page, '--set', str(plan))['result']
+            assert wrote['kept'] == ['log'], wrote
+            assert json.loads(state_file.read_text()) == {'version': 1, 'plan': 'new', 'log': ['the owner logged this']}
+            # Over plugin_call's 64 KiB, in pieces.
+            plan.write_text(json.dumps({'version': 1, 'plan': 'x' * 150_000}))
+            assert as_agent('state', page, '--set', str(plan))['result']['set']
+            assert len(json.loads(state_file.read_text())['plan']) == 150_000
+            assert (state_file.stat().st_mode & 0o777) == 0o600
+            refused = as_agent('state', 'no-such-page')
+            assert 'No app in use' in refused.get('error', ''), refused
+            print('PASS the agent reads and writes the state with vendetta apps state, the page\'s keys kept, in pieces past 64 KiB')
+
             closed = as_agent('close', page)
             assert closed.get('result', {}).get('closed'), closed
             assert as_agent('active')['result']['instances'] == []

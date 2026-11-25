@@ -7,5 +7,6 @@
   "tags": ["health", "habits", "weight", "sleep"],
   "entry": "index.html",
   "agent": "AGENT.md",
-  "state": "state.json"
+  "state": "state.json",
+  "page_keys": ["entries"]
 }

@@ -424,7 +424,10 @@ def main():
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
+    # The official apps, as install.sh puts them beside the web client.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), VENDETTA_TEST_FAST_RESTARTS='1',
                # The worker's own git config, which a git-host provider includes into.
                GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
@@ -470,6 +473,8 @@ memory = "1g"
 instructions = "Pull before you start."
 
 [plugins.diff]
+
+[plugins.apps]
 
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
@@ -628,6 +633,31 @@ listen = "{relay_socket}"
             branch_page = client.call('ui_page', {'plugin': 'diff', 'page': f'change-{change["id"]}'})
             assert any(n.get('kind') == 'diff_file' and n['path'] == 'fix.txt' for n in branch_page['nodes'].values())
             print('PASS vendetta diff inside a machine opens the agent\'s change on the host; its work tree stays unread')
+
+            # vendetta apps inside the machine: use runs on the host's plugin, and the state round-trips.
+            ran('run: vendetta apps use vendetta/gym-log')
+            used = wait(lambda: [i for i in client.call('plugin_call', {'plugin': 'apps', 'action': 'active',
+                                                                         'args': {}})['instances']
+                                 if i['chat'] == agent['conversation_key']], 'the machine agent\'s gym log')[0]
+            host_state = Path(used['state_file'])
+            assert host_state.parent == scratch / 'state/vendetta/pages' and Path(used['file']).is_file(), used
+            shipped = json.loads((ROOT / 'marketplace/gym-log/state.json').read_text())
+            assert json.loads(host_state.read_text()) == shipped
+            # The owner logs a set on the page: the app saves beside the host's page.
+            logged = {**shipped, 'log': ['the owner logged a set']}
+            host_state.write_text(json.dumps(logged))
+            ran(f'run: vendetta apps state {used["page"]} > {clone}/read.json')
+            assert json.loads(run([*inside, 'cat', f'{clone}/read.json']).stdout) == logged
+            # The agent writes the next plan; the page's log stays.
+            plan = {**shipped, 'log': [], 'next': 'the machine agent\'s plan'}
+            run([runtime, 'exec', '-i', container, 'sh', '-c', f'cat > {clone}/plan.json'], input=json.dumps(plan))
+            assert json.loads(run([*inside, 'cat', f'{clone}/plan.json']).stdout) == plan
+            ran(f'run: vendetta apps state {used["page"]} --set {clone}/plan.json')
+            saved = wait(lambda: (lambda s: s.get('next') and s)(json.loads(host_state.read_text())),
+                         'the agent\'s plan in the host\'s state')
+            assert saved['log'] == ['the owner logged a set'], saved
+            print('PASS vendetta apps inside a machine uses the gym log on the host; the owner\'s save reaches the agent and '
+                  'its plan the page, the page\'s log kept')
 
             # A turn ending on a branch whose commit is in no change: the agent is told, as Changes.
             run([*agent_git, 'checkout', '-q', '-b', 'machine-other'])
@@ -1216,7 +1246,16 @@ def people_main(options):
     env['VENDETTA_TEST_PROJECT_READ_MS'] = '2000'
     # The admin reads machines' and people's own names, which win over its shared ones, every 15 s.
     env['VENDETTA_TEST_SHARED_STATUS_MS'] = '2000'
+    # The official apps as install.sh puts them, and one app of the admin's own.
+    shutil.copytree(ROOT / 'marketplace', scratch / 'data/vendetta/marketplace/vendetta')
+    shutil.copytree(ROOT / 'marketplace/gym-log', scratch / 'data/vendetta/marketplace/local/admins-own')
+    admins = scratch / 'data/vendetta/marketplace/local/admins-own/app.json'
+    admins.write_text(admins.read_text().replace('"gym-log"', '"admins-own"'))
+    # The data folder is the web client's too: a person's app address answers once it serves one.
+    (scratch / 'data/vendetta/web').mkdir(parents=True)
+    (scratch / 'data/vendetta/web/index.html').write_text('<!doctype html><title>Vendetta</title>')
     env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_DATA_HOME=str(scratch / 'data'),
                XDG_RUNTIME_DIR=str(runtime_dir), GIT_CONFIG_GLOBAL=str(scratch / 'global.gitconfig'))
     (scratch / 'state/vendetta').mkdir(parents=True, mode=0o700)
     (scratch / 'state').chmod(0o700)
@@ -1291,6 +1330,21 @@ listen = "{relay_socket}"
         refused = person(ana, 'share', 'master', '--with', bo, check=False)
         assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
         print('PASS the Master alone in its project, never shared')
+
+        # Each one's own apps plugin: the official apps, and own apps of their own, never the admin's.
+        shipped = len(json.loads((ROOT / 'marketplace/index.json').read_text())['apps'])
+        for name in (ana, bo):
+            control = owned_worker.Control(envs[name])
+            def listed():
+                # Until the plugin runs, the call fails: wait for it.
+                frame = control.receive(control.send('plugin_call', {
+                    'plugin': 'apps', 'action': 'source_list', 'args': {}}), timeout=30)
+                return {s['name']: s for s in frame.get('result', {}).get('sources', [])}
+            sources = wait(listed, f'{name}\'s apps plugin', timeout=120)
+            assert sources['vendetta']['apps'] == shipped and sources['vendetta']['error'] is None, sources
+            assert sources['local']['apps'] == 0, sources
+            control.close()
+        print('PASS each person runs their own apps plugin: the official apps, none of the admin\'s own')
 
         # Her Master off: stopped, its machine kept, her config without one.
         config = people.root(ana) / 'config/vendetta/config.toml'
