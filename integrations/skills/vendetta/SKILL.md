@@ -145,8 +145,12 @@ URL. Vendetta attaches it to the chat:
 | --- | --- | --- |
 | Replies, progress, images, questions | Yes | Yes |
 | Pages (`vendetta-pages` skill) | In the chat, where sending and saving work | Only the link, which opens the web client |
+| Marketplace apps (`vendetta apps`, `vendetta-pages` skill) | In the chat like pages, and on the Apps screen | Only the link |
 | Alerts and timers (`vendetta-alerts` skill) | Sound and countdown | Not shown |
 | Live Activities (`vendetta live`, `vendetta-alerts` skill) | iPhone lock screen and Dynamic Island | Not shown |
+
+Before writing a page the owner will reuse, such as a gym log, look for an app with
+`vendetta apps list` (the `vendetta-pages` skill).
 
 ## Follow-ups for later
 
