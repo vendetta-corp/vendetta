@@ -1,0 +1,11 @@
+{
+  "id": "dashboard",
+  "name": "Dashboard",
+  "version": "1.1.0",
+  "summary": "Numbers with their change, small charts, and short lists from your agent; ask about anything shown.",
+  "icon": "grid",
+  "tags": ["reports", "seo", "sales", "ads"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}

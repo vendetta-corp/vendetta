@@ -101,9 +101,47 @@ struct Caller {
     conversation_key: Option<String>,
     #[serde(default)]
     owner: bool,
+    /// A machine's agent: its machine, as the worker found it.
+    #[serde(default)]
+    machine: Option<String>,
 }
 
 impl Caller {
+    /// Who this caller is as the adder of an app: the owner as themselves,
+    /// an agent by its chat; anyone else is refused, never taken for the owner.
+    fn adder(&self) -> Result<store::Adder> {
+        match (&self.conversation_key, self.owner) {
+            (Some(key), _) => Ok(store::Adder::Chat(key.clone())),
+            (None, true) => Ok(store::Adder::Owner),
+            (None, false) => bail!(
+                "Run vendetta apps add from the agent's own shell: an app added to the owner's \
+                 own records which chat added it"
+            ),
+        }
+    }
+
+    /// A folder this caller may have the plugin read: a machine's agent's
+    /// only inside its machine's clone; anyone else's, any absolute folder.
+    fn may_read(&self, dir: &Path) -> Result<()> {
+        ensure!(dir.is_absolute(), "The folder's path is absolute");
+        ensure!(
+            !dir.components()
+                .any(|c| matches!(c, std::path::Component::ParentDir)),
+            "The folder's path has no .."
+        );
+        if let Some(machine) = &self.machine {
+            let clone = vendetta_protocol::state_directory()
+                .join("machines")
+                .join(machine)
+                .join(machine);
+            ensure!(
+                dir.starts_with(&clone),
+                "A machine's agent adds apps from inside its machine's clone"
+            );
+        }
+        Ok(())
+    }
+
     /// A service call's caller: the worker, plugins, and the owner may name
     /// the chat (`chat`); anyone else has none.
     fn of_service(caller: &Value, args: &Value) -> Self {
@@ -111,6 +149,7 @@ impl Caller {
         Self {
             conversation_key: args["chat"].as_str().filter(|_| owner).map(str::to_owned),
             owner,
+            machine: None,
         }
     }
 }
@@ -421,6 +460,7 @@ impl Plugin {
             "show" => {
                 self.store.read_all();
                 let full = args["app"].as_str().context("Name the app")?;
+                may_show(&self.store, full, caller)?;
                 let (catalog, listed) = self.store.listed(full)?;
                 let trust = catalog.trust;
                 let mut shown = self.listing(full, listed);
@@ -487,7 +527,7 @@ impl Plugin {
             }
             "add" => {
                 let dir = PathBuf::from(args["dir"].as_str().context("Name the folder")?);
-                ensure!(dir.is_absolute(), "The folder's path is absolute");
+                caller.may_read(&dir)?;
                 let checked = scaffold::check(&dir)?;
                 ensure!(
                     checked.problems.is_empty(),
@@ -496,9 +536,7 @@ impl Plugin {
                     checked.problems.join("\n")
                 );
                 let folder = checked.folder.context("No app")?;
-                let updated = self
-                    .store
-                    .add_local(&folder, caller.conversation_key.as_deref())?;
+                let updated = self.store.add_local(&folder, caller.adder()?)?;
                 Ok(json!({"app": format!("{}/{}", store::LOCAL, folder.app.id),
                     "version": folder.app.version, "updated": updated,
                     "folder": self.store.paths.market.join(store::LOCAL).join(&folder.app.id)}))
@@ -538,6 +576,15 @@ impl Plugin {
             other => bail!("Unknown command {other}"),
         }
     }
+}
+
+/// Whether `caller` may read an app's manifest and notes: the owner any
+/// listed app, others only one that may run, as `list` lists them.
+fn may_show(store: &Store, full: &str, caller: &Caller) -> Result<()> {
+    if !caller.owner {
+        store.runnable(full)?;
+    }
+    Ok(())
 }
 
 /// The `--name` part of an instance's page, if it has one.
@@ -675,5 +722,65 @@ mod tests {
         assert!(!agent.owner && agent.conversation_key.is_none());
         let owner = Caller::of_service(&json!({"kind": "owner"}), &args);
         assert!(owner.owner && owner.conversation_key.as_deref() == Some("k"));
+    }
+
+    #[test]
+    fn agents_see_no_uninstalled_app_s_notes() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = store::tests::Fake::default();
+        let mut store = store::tests::sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json")
+            .unwrap();
+        let agent = Caller {
+            conversation_key: Some("k".into()),
+            ..Caller::default()
+        };
+        let owner = Caller {
+            owner: true,
+            ..Caller::default()
+        };
+        let refused = may_show(&store, "ana/timer", &agent).unwrap_err();
+        assert!(format!("{refused:#}").contains("Install"), "{refused:#}");
+        assert!(may_show(&store, "ana/timer", &owner).is_ok());
+        assert!(may_show(&store, "vendetta/gym", &agent).is_ok());
+    }
+
+    #[test]
+    fn only_the_owner_adds_as_the_owner() {
+        let any = Caller::of_service(&json!({"kind": "any"}), &json!({}));
+        assert!(any.adder().is_err());
+        let agent = Caller {
+            conversation_key: Some("k".into()),
+            ..Caller::default()
+        };
+        assert_eq!(agent.adder().unwrap(), store::Adder::Chat("k".into()));
+        let owner = Caller {
+            owner: true,
+            ..Caller::default()
+        };
+        assert_eq!(owner.adder().unwrap(), store::Adder::Owner);
+    }
+
+    #[test]
+    fn a_machine_s_agent_adds_only_from_its_clone() {
+        let clone = vendetta_protocol::state_directory().join("machines/box/box");
+        let machine = Caller {
+            machine: Some("box".into()),
+            ..Caller::default()
+        };
+        assert!(machine.may_read(&clone.join("apps/meals")).is_ok());
+        assert!(machine.may_read(Path::new("/home/someone/.ssh")).is_err());
+        assert!(
+            machine
+                .may_read(&clone.join("../../other/other/x"))
+                .is_err()
+        );
+        assert!(machine.may_read(Path::new("relative")).is_err());
+        assert!(
+            Caller::default()
+                .may_read(Path::new("/home/someone/apps/meals"))
+                .is_ok()
+        );
     }
 }

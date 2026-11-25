@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "session": "kitchen-2026",
+  "title": "Kitchen renovation",
+  "note": "Tap a milestone to mark it done or slipped.",
+  "groups": [
+    {"id": "build", "name": "Building work", "milestones": [
+      {"id": "demo", "title": "Old kitchen out", "date": "2026-11-09", "done": true},
+      {"id": "wiring", "title": "Wiring and pipes", "date": "2026-11-20"},
+      {"id": "walls", "title": "Walls plastered and painted", "date": "2026-12-04"},
+      {"id": "fit", "title": "Units fitted", "date": "2026-12-15", "note": "Two days; no water on the second"}
+    ]},
+    {"id": "orders", "name": "Orders", "milestones": [
+      {"id": "units", "title": "Units delivered", "date": "2026-12-10"},
+      {"id": "worktop", "title": "Worktop measured", "date": "2026-12-16", "note": "After the units are in"},
+      {"id": "oven", "title": "Oven and hob delivered", "date": "2027-01-08"}
+    ]}
+  ],
+  "marks": {}
+}

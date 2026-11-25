@@ -3,9 +3,61 @@
   "name": "Vendetta",
   "apps": [
     {
+      "id": "board",
+      "name": "Board",
+      "version": "1.1.0",
+      "summary": "Columns of cards to move and reorder by tap or keyboard; the moves and the new order sent.",
+      "icon": "grid",
+      "tags": [
+        "planning",
+        "tasks",
+        "priorities"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "31116b51b47f7b7afc78cd7eca2d832ca5470b60426a77b929fe429709528a36",
+          "size": 2555
+        },
+        {
+          "path": "app.js",
+          "sha256": "976e4479ee77063138a908058779975234eaec638dbd95a7cecd8f5a065f06f6",
+          "size": 7439
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "ac0bbd0c314d1d4d71e95c1badd722c20149a3345c17c5b4e8961f02f46c960c",
+          "size": 1101
+        },
+        {
+          "path": "state.json",
+          "sha256": "542c5a0a33f8212c46b67993c1939df413074b0d61f11f1ad59eaa0b5fac63e6",
+          "size": 1027
+        },
+        {
+          "path": "style.css",
+          "sha256": "39721c6caa6db2b166832a09a251f28f9b7284a0522062cdae6176e22ad425bc",
+          "size": 1791
+        }
+      ]
+    },
+    {
       "id": "checklist",
       "name": "Checklist",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "Groups of items to tick, with your own added; sends what is done and what is missing.",
       "icon": "list",
       "tags": [
@@ -20,8 +72,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "881630f3280579a924734caab3bb5921692ad5905cec52a57184d7f7c35da0f7",
-          "size": 2154
+          "sha256": "a2cd7d03c0bcf28397dfbd80f9f6604dce40c25ff4e5cf382d245f054f627c25",
+          "size": 2232
         },
         {
           "path": "app.js",
@@ -35,8 +87,8 @@
         },
         {
           "path": "core.js",
-          "sha256": "f015aa4ac01a622b4ac3b48951d547670a41dfdca6fcaafed095b249b07ea97d",
-          "size": 3539
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
@@ -56,9 +108,62 @@
       ]
     },
     {
+      "id": "dashboard",
+      "name": "Dashboard",
+      "version": "1.1.0",
+      "summary": "Numbers with their change, small charts, and short lists from your agent; ask about anything shown.",
+      "icon": "grid",
+      "tags": [
+        "reports",
+        "seo",
+        "sales",
+        "ads"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "ee1caf82bc93bf0b53ce3521b04838810f59399662df1d9046bb0a62af51f06f",
+          "size": 3619
+        },
+        {
+          "path": "app.js",
+          "sha256": "9ece2454cdeb27db494cb17fc7f4989c82ba2877332ce4ff0fb8e1b508943e0c",
+          "size": 9667
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "56113b0ab1923fa9e19f5403715cdd71e310422bd33329366b8cecf288b848f3",
+          "size": 1392
+        },
+        {
+          "path": "state.json",
+          "sha256": "3f2196a220daca0d2957b3860407f569c78428c935afcdbfe6d1e6ac5f3945a4",
+          "size": 1968
+        },
+        {
+          "path": "style.css",
+          "sha256": "4876f1d7f8ac9adf977d1a729d402758679d413f0e9f8ddcc3840ee2b80e92a9",
+          "size": 2963
+        }
+      ]
+    },
+    {
       "id": "decisions",
       "name": "Decisions",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "A plan's open decisions with options, pros and cons, and the agent's pick; choose and send them all at once.",
       "icon": "git",
       "tags": [
@@ -71,13 +176,13 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "66679ae5ef7f0f495e1718fceee26163eecb85fab959cdf28e9c4cebecd3bb73",
-          "size": 2693
+          "sha256": "50921806a44894529b5c57899d953db083ff925d77ead5320433bf9198578621",
+          "size": 2771
         },
         {
           "path": "app.js",
-          "sha256": "f7bf3cfdde4561205c564f24bcb472d7a2bf418c01c31be5dabb9d020cbe8d93",
-          "size": 5667
+          "sha256": "0d0c7057ae726f77f4e570bbf57494e350b741f01bedc0af0a1bbaa9f7cbaad0",
+          "size": 5623
         },
         {
           "path": "base.css",
@@ -86,8 +191,8 @@
         },
         {
           "path": "core.js",
-          "sha256": "f015aa4ac01a622b4ac3b48951d547670a41dfdca6fcaafed095b249b07ea97d",
-          "size": 3539
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
@@ -101,15 +206,67 @@
         },
         {
           "path": "style.css",
-          "sha256": "4a0652310f92b0e0a7fbc2d12cccf7fd50b77db44e291fbf5a60d0afb4eb6d89",
-          "size": 1656
+          "sha256": "9f6c31fcd99719a84e58d9e6973aa25818b179ea0ba5cd74152b074750af015c",
+          "size": 1562
+        }
+      ]
+    },
+    {
+      "id": "flashcards",
+      "name": "Flashcards",
+      "version": "1.1.0",
+      "summary": "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.",
+      "icon": "list",
+      "tags": [
+        "learning",
+        "languages",
+        "study"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "204214e18871f9e62dd1081655633ad3cbf0d24866993b74fd058866e65ac924",
+          "size": 2300
+        },
+        {
+          "path": "app.js",
+          "sha256": "2a974602c329ce938520901afaff02c9c3a4060d48cc80e2008e666f845c42af",
+          "size": 5971
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "3e809224c832ae997f65291584325f36db997a7ab4425ae3c5bb1e63ce1d74e2",
+          "size": 1087
+        },
+        {
+          "path": "state.json",
+          "sha256": "8154f8ead8585c7eecc81fa9e6cd8c31bfd43327b511a4bf929038eb7c5b5dd3",
+          "size": 820
+        },
+        {
+          "path": "style.css",
+          "sha256": "8654dba7fa10e5ae6d74d19af6604b63eed77b693a3b64bbc8764eee4d705825",
+          "size": 1368
         }
       ]
     },
     {
       "id": "form",
       "name": "Form",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "Fields to fill in, required ones marked; the draft is kept as you type and the answers sent.",
       "icon": "list",
       "tags": [
@@ -123,8 +280,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "f70e174782f55dfbbd949987f39be15fd044e90cbe3054ac4a6bbaaed561cfac",
-          "size": 3188
+          "sha256": "3176c42c03fde3993736bd51915ca8279e4b4a2b857836fd37e39581b01c0a84",
+          "size": 3266
         },
         {
           "path": "app.js",
@@ -138,8 +295,8 @@
         },
         {
           "path": "core.js",
-          "sha256": "f015aa4ac01a622b4ac3b48951d547670a41dfdca6fcaafed095b249b07ea97d",
-          "size": 3539
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
@@ -161,7 +318,7 @@
     {
       "id": "gym-log",
       "name": "Gym log",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "Log a session set by set; rest timers and the session sent to your trainer.",
       "icon": "list",
       "tags": [
@@ -174,18 +331,23 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "78de6f20a588b41b1ab6134187d28881082221db808ca9b6fa844262485c07b3",
-          "size": 3281
+          "sha256": "ef75dcfa8038e55d760acc72a941a16f55463d7bb0671b1f3cd4a2c664051de4",
+          "size": 3359
         },
         {
           "path": "app.js",
-          "sha256": "8a207028e9b9a1ae5e03a2f6a5b7143d10fe4772df8ef727f78250bb73761592",
-          "size": 11882
+          "sha256": "db1c33f9076a5da6a7a3eda86a21a12ca7d9c22e7d4a49fffeb8bbd8d3ee4ccb",
+          "size": 9571
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
-          "sha256": "2b9873b2b67487fa891c17ebec99661c80c9b2164e19001b89599f94e5283215",
-          "size": 1704
+          "sha256": "0e6de1c668441320e763b44f3eba3734a68dcc84597e66db6d4cbbd88f53b740",
+          "size": 1756
         },
         {
           "path": "state.json",
@@ -200,9 +362,61 @@
       ]
     },
     {
+      "id": "meal-log",
+      "name": "Meal log",
+      "version": "1.1.0",
+      "summary": "The day's planned meals to tick, your own added with amounts, totals against kcal and macro targets; the day sent.",
+      "icon": "list",
+      "tags": [
+        "nutrition",
+        "fitness",
+        "health"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "32b2a52d4dc100a2abacbb7a2a6bb1735510edf29cde8a7d60eaeda956a41fc8",
+          "size": 2703
+        },
+        {
+          "path": "app.js",
+          "sha256": "3eed5ce8ee912edad6d9bd3c1f685f5162739185e10471a5ba8fcbb0a66a4fc6",
+          "size": 8140
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "8239bd0a3481814afc94f7513caa3e3f3dff577021ade15a174d9eed4f72b877",
+          "size": 2104
+        },
+        {
+          "path": "state.json",
+          "sha256": "b9ab8c0734fefd53df089c2ed326bbc3395a09b518108e6068e5a5e8971fad49",
+          "size": 1882
+        },
+        {
+          "path": "style.css",
+          "sha256": "812261fd6ac5caf7d6050f1e4d60383fbea4a88ab89633b2af0da9b20ad6c161",
+          "size": 1953
+        }
+      ]
+    },
+    {
       "id": "review",
       "name": "Review",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.",
       "icon": "sparkles",
       "tags": [
@@ -217,8 +431,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "c50551a99bdb040088888dfd2d26b1c42a87733b87a00dac0ae72030b7ab7e4e",
-          "size": 2783
+          "sha256": "89cb89ae0769b13bdbdabbff8026dccbf7a736683172ee1cea9d569518e059da",
+          "size": 2861
         },
         {
           "path": "app.js",
@@ -232,8 +446,8 @@
         },
         {
           "path": "core.js",
-          "sha256": "f015aa4ac01a622b4ac3b48951d547670a41dfdca6fcaafed095b249b07ea97d",
-          "size": 3539
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
@@ -253,9 +467,61 @@
       ]
     },
     {
+      "id": "sheet",
+      "name": "Sheet",
+      "version": "1.1.0",
+      "summary": "A small grid of text, numbers, and money with sums and a quantity × price column; edit, add rows, and send.",
+      "icon": "grid",
+      "tags": [
+        "budget",
+        "quote",
+        "money"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "b9c9bb35d5d10466877b696ca4174300ad8200a4a98523ca4a0be7e5e501c577",
+          "size": 2824
+        },
+        {
+          "path": "app.js",
+          "sha256": "ae89bed89e2cdb236215263cc2f0c170c7fe3fa531a3cb1c19eae69e8b7975c0",
+          "size": 7971
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "ff909c1a136e7aa82e91ff41a645b1994e4b1a181e6c380fd3661f22e341489a",
+          "size": 1179
+        },
+        {
+          "path": "state.json",
+          "sha256": "202f06ad531da468c1f4f2894c321af7c737a26ebffce7749cb8825b77f4f764",
+          "size": 857
+        },
+        {
+          "path": "style.css",
+          "sha256": "611b6183ad0cfe0b841f963ead87747a161d25cdb8f1e2ab94e31fb4bd678df3",
+          "size": 1669
+        }
+      ]
+    },
+    {
       "id": "table",
       "name": "Table",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
       "icon": "grid",
       "tags": [
@@ -269,8 +535,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "a647a5d852c1c70fd6dc3a36150ff2b83008b8ca4f57f2470e0b1ddabd0591ca",
-          "size": 2737
+          "sha256": "e272574b2ce3ff07b82e53ceaf4164df9ec8e52f3ebcc944898e94804ff0d2fc",
+          "size": 2815
         },
         {
           "path": "app.js",
@@ -284,8 +550,8 @@
         },
         {
           "path": "core.js",
-          "sha256": "f015aa4ac01a622b4ac3b48951d547670a41dfdca6fcaafed095b249b07ea97d",
-          "size": 3539
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
         },
         {
           "path": "index.html",
@@ -301,6 +567,164 @@
           "path": "style.css",
           "sha256": "3ff74fb96db8a28f4c3ea21b85b51a4f1a120f2213aae8e121e7ad2d4d1a0ea7",
           "size": 2009
+        }
+      ]
+    },
+    {
+      "id": "timeline",
+      "name": "Timeline",
+      "version": "1.1.0",
+      "summary": "Dated milestones in groups with today marked; mark each done or slipped with a new date, and send the changes.",
+      "icon": "list",
+      "tags": [
+        "planning",
+        "projects",
+        "deadlines"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "58bac042d26252bbe45bd63411327599cbf517ac82257dc4b3e281fa2537cbc9",
+          "size": 2359
+        },
+        {
+          "path": "app.js",
+          "sha256": "cc9f8c7bb12715e8091b308619f76e439a293d5cede17e747f6772e3ac6ad5bb",
+          "size": 6763
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "b979b748d17f8d23450cb512932e4dadf6e11e1b1e8b7ced9a4e6995abfb96b4",
+          "size": 995
+        },
+        {
+          "path": "state.json",
+          "sha256": "0ed8e3d085a1b85cf50c57efd292c9db5adfe154a5fe6c7cb210064e3217ed1f",
+          "size": 921
+        },
+        {
+          "path": "style.css",
+          "sha256": "f17c94b1d5f0dc6d1476fd93b5ea5df103599c3c4e9d2ab990f742322bf3af76",
+          "size": 2269
+        }
+      ]
+    },
+    {
+      "id": "tracker",
+      "name": "Tracker",
+      "version": "1.1.0",
+      "summary": "A few numbers or habits a day against their targets, with a chart each; new entries sent.",
+      "icon": "list",
+      "tags": [
+        "health",
+        "habits",
+        "weight",
+        "sleep"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "e2117848640e1e542dd35556b6285757ae9cfe7cfc7502d317c80654c47836cf",
+          "size": 2671
+        },
+        {
+          "path": "app.js",
+          "sha256": "74c7d8c1b8fe60805417c505c86b805c69c7da2cedde63d9bb7c2d82d4368487",
+          "size": 11877
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "5c8ec161254f592fe6e13c81e5f8f9c43f81b53bdf6e51312564d01f9ca0db9e",
+          "size": 1230
+        },
+        {
+          "path": "state.json",
+          "sha256": "830783fe041bc3ffd197e89f5a247e0d003f614fdacb2699ff41635f014cc3f5",
+          "size": 2032
+        },
+        {
+          "path": "style.css",
+          "sha256": "8044355ec778f0a16494c245fbbe2f671f7dbdc976733edfd1b70f149c142b72",
+          "size": 2097
+        }
+      ]
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "version": "1.1.0",
+      "summary": "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.",
+      "icon": "list",
+      "tags": [
+        "inbox",
+        "issues",
+        "ideas",
+        "sorting"
+      ],
+      "entry": "index.html",
+      "agent": "AGENT.md",
+      "state": "state.json",
+      "files": [
+        {
+          "path": "AGENT.md",
+          "sha256": "4bd70c1fbeda7ca6d37be9a357019a000e5c7a925fbbfab297dd746a02ac90ff",
+          "size": 2410
+        },
+        {
+          "path": "app.js",
+          "sha256": "d6210a6a7ebb82f7550e9c91fab2cd6db11aca788cdde77799877fff57af6e55",
+          "size": 6161
+        },
+        {
+          "path": "base.css",
+          "sha256": "470a5de75c0b82c355e32067351cf9bad552cdcd785bf8ab5f84e3e3aeba2de4",
+          "size": 2385
+        },
+        {
+          "path": "core.js",
+          "sha256": "ac764e4a47fdf6165f454dd4bf8c9a8106cf3846bb00a55bbb99c927490c34f2",
+          "size": 4730
+        },
+        {
+          "path": "index.html",
+          "sha256": "ebfd7449d9d32aeffc74bd5b0080f1537fdd444bdc29dac18d8e69972096bb6d",
+          "size": 1741
+        },
+        {
+          "path": "state.json",
+          "sha256": "8c1a5fc9e862e0508f755e6939386d36535edb0ef7c65084c45f8671890dd7e2",
+          "size": 1092
+        },
+        {
+          "path": "style.css",
+          "sha256": "46ff19bb69ec1df47313f3806eb71730aae86a1756893ee46ebd1404cf7f1731",
+          "size": 1844
         }
       ]
     }
