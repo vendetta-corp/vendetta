@@ -502,6 +502,18 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "One isim process at a time under MemoryMax=6G (ISIM_MEMORY_MAX); ISIM_DARK=1 for dark; SHOTS=DIR keeps the screenshots. Pages draw only where isim has its web engine (WebKitGTK 6.0)."
 
 [[test]]
+run = "ios/scripts/isim-apps-page.sh --build"
+paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Model/MockApps.swift", "ios/App/Sources/Model/MockPluginUI.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/PluginUI.swift", "ios/scripts/isim-apps-page.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "The Apps page and an app's page in isim, one case at a time under MemoryMax=6G; CASES picks some; SHOTS=DIR keeps the screenshots."
+
+[[test]]
+run = "ios/scripts/isim-apps-gallery.sh --build"
+paths = ["ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Views/PagePreviewView.swift", "ios/App/Sources/Views/DiffViews.swift", "ios/App/Sources/Model/MockApps.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Previews.swift", "ios/scripts/isim-apps-gallery.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim, ~/.local/share/vendetta-ios/tools, and isim's web engine in ISIM_WEBKIT_HELPER (docs/dev/apps-ios-checks.md)"
+note = "The marketplace's previews in isim, one case at a time under MemoryMax=6G; each case's memory peak is printed. Long: isim's engine takes seconds a page."
+
+[[test]]
 run = "ios/scripts/isim-people.sh --build"
 paths = ["ios/App/Sources/Views/PeopleViews.swift", "ios/App/Sources/Views/People/**", "ios/App/Sources/Model/SharingModel.swift", "ios/App/Sources/Model/MockSharing.swift", "ios/App/Sources/Model/MockPeopleFixture.swift", "fixtures/kit/people_overview.json", "ios/scripts/isim-people.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"

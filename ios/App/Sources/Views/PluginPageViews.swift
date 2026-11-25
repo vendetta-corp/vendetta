@@ -81,12 +81,23 @@ struct UiScope {
 
 private struct UiTileKey: EnvironmentKey { static let defaultValue = false }
 private struct UiSectionDepthKey: EnvironmentKey { static let defaultValue = 0 }
+private struct UiCardKey: EnvironmentKey { static let defaultValue = false }
+private struct UiNarrowCardsKey: EnvironmentKey { static let defaultValue = false }
 
 extension EnvironmentValues {
     /// Rows drawn as a grid's cells: tiles on a wide window, a ruled list on a phone.
     var uiTile: Bool {
         get { self[UiTileKey.self] }
         set { self[UiTileKey.self] = newValue }
+    }
+    /// Rows drawn as a gallery's cards, their previews on top; `uiNarrowCards` on a phone.
+    var uiCard: Bool {
+        get { self[UiCardKey.self] }
+        set { self[UiCardKey.self] = newValue }
+    }
+    var uiNarrowCards: Bool {
+        get { self[UiNarrowCardsKey.self] }
+        set { self[UiNarrowCardsKey.self] = newValue }
     }
     /// How deep in sections a node is: a section in a section is a quieter label.
     var uiSectionDepth: Int {
@@ -384,6 +395,8 @@ struct UiNodeView: View {
         case "button":
             UiButton(node: node, key: key, plugin: scope.plugin, page: scope.pageID) { scope.setFilter(scope.filter.adding($0)) }
         // A kicker without a title is a strip's part; with one, it heads the row, as an item's repository and number.
+        case "page_preview":
+            if let preview = UiPagePreview(node) { UiShot(preview: preview) }
         case "row": UiRow(key: key, node: node, scope: scope, inline: node["kicker"].string != nil && node["title"].string == nil)
         case "notice": UiNotice(node: node, scope: scope)
         case "filter_bar": UiFilterBar(node: node, scope: scope)
@@ -419,7 +432,9 @@ struct UiStack: View {
     var body: some View {
         // The header sits in the navigation bar, and this app has no usage summary yet: no room for either.
         let keys = scope.shown(node).filter { !["header", "usage"].contains(scope.node($0)["kind"].string ?? "") }
-        if node["style"] == "strip" {
+        if let media = UiMediaStack(node, in: scope.page.nodes) {
+            UiMediaStackView(stack: media, scope: scope)
+        } else if node["style"] == "strip" {
             // A footer bar: its parts in one line under a rule.
             VStack(spacing: 0) {
                 Hairline()
@@ -726,23 +741,40 @@ struct UiGrid: View {
     /// The room the grid has, measured: tiles once two columns fit, as the web lays them out.
     @State private var width: CGFloat = 0
 
+    /// Below this a gallery is a phone's: two cards across.
+    static let phoneWidth: CGFloat = 500
+
     var body: some View {
         let keys = scope.shown(node)
         // `min_width` is in characters; about 8 points each.
         let minimum = CGFloat(node["min_width"].number ?? 30) * 8
         let spacing: CGFloat = 12
-        let columns = max(1, Int((width + spacing) / (minimum + spacing)))
+        // Tiles that show themselves are a gallery: cards, several across, two on a phone.
+        let gallery = keys.contains { UiPagePreview.media(of: scope.node($0), in: scope.page.nodes) != nil }
+        let narrow = width < Self.phoneWidth
+        let columns = gallery
+            ? (narrow ? 2 : max(2, Int((width + 16) / (210 + 16))))
+            : max(1, Int((width + spacing) / (minimum + spacing)))
         // A grid whose cells all fail the filter draws nothing, as an empty list does.
         if !keys.isEmpty {
             Group {
                 if columns > 1 {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: columns), spacing: spacing) {
+                    let gap: CGFloat = gallery ? (narrow ? 8 : 16) : spacing
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top), count: columns), spacing: gap) {
                         ForEach(keys, id: \.self) { key in
-                            UiNodeView(key: key, scope: scope)
-                                .frame(maxHeight: .infinity, alignment: .top)
+                            // Tiles of a line share its height; cards take their own, a page's
+                            // picture and two lines each, so layout measures each once.
+                            if gallery {
+                                UiNodeView(key: key, scope: scope)
+                            } else {
+                                UiNodeView(key: key, scope: scope)
+                                    .frame(maxHeight: .infinity, alignment: .top)
+                            }
                         }
                     }
                     .environment(\.uiTile, true)
+                    .environment(\.uiCard, gallery)
+                    .environment(\.uiNarrowCards, gallery && narrow)
                     .padding(.vertical, 4)
                 } else {
                     // One column, as on a phone: the tiles join into a ruled list.
@@ -764,6 +796,60 @@ struct UiGrid: View {
                 }
             }
         }
+    }
+}
+
+/// A `page_preview` on its own, such as an app's page shows: the app phone-shaped, on a hairline frame.
+struct UiShot: View {
+    var preview: UiPagePreview
+    var icon: UiIcon? = nil
+
+    var body: some View {
+        PagePreviewView(preview: preview, icon: icon)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+    }
+}
+
+/// A `media` stack (an app's page): its preview beside the rest where there is room, above it, centred, on a phone.
+struct UiMediaStackView: View {
+    var stack: UiMediaStack
+    var icon: UiIcon? = nil
+    var scope: UiScope
+    @State private var width: CGFloat = 0
+
+    var body: some View {
+        let beside = width >= 600
+        // Its other children as any layout shows them: drawable, at this width, and through the filter.
+        let shown = Set(scope.shown(["children": .array(stack.rest.map(JSON.string))]))
+        let rest = stack.rest.filter(shown.contains)
+        Group {
+            if beside {
+                HStack(alignment: .top, spacing: 24) {
+                    UiShot(preview: stack.preview, icon: icon).frame(width: 260)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(rest, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 16) {
+                    UiShot(preview: stack.preview, icon: icon)
+                        .frame(width: min(width * 0.64, 240))
+                        .frame(maxWidth: .infinity)
+                    ForEach(rest, id: \.self) { UiNodeView(key: $0, scope: scope) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear { width = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, now in width = now }
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1052,6 +1138,8 @@ struct UiSpans: View {
 struct UiRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiTile) private var tile
+    @Environment(\.uiCard) private var card
+    @Environment(\.uiNarrowCards) private var narrowCards
     var key: String
     var node: JSON
     var scope: UiScope
@@ -1061,8 +1149,90 @@ struct UiRow: View {
     @State private var asking: UiAsking?
 
     var body: some View {
+        if !inline, card, let media = UiPagePreview.media(of: node, in: scope.page.nodes) {
+            cardBody(media)
+        } else {
+            rowBody
+        }
+    }
+
+    /// A gallery's card: the app as it looks, its words beneath in one column, the menu and
+    /// chevron in its corner. Flat, so a gallery's many cards lay out at once.
+    private func cardBody(_ media: UiPagePreview) -> some View {
         let actions = UiNodeAction.of(node)
-        HStack(alignment: tile ? .top : .center, spacing: 0) {
+        let tone = UiTone.color(node["tone"].string)
+        let spans = node["spans"].array ?? []
+        let project = node["project"]["name"].string
+        let radius = Quiet.Metrics.insetRadius - 2
+        return Button(action: open) {
+            VStack(alignment: .leading, spacing: Quiet.Metrics.lineGap) {
+                PagePreviewView(preview: media, icon: UiIcon(node["icon"]))
+                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Quiet.rule2, lineWidth: Quiet.Metrics.hairline))
+                    // Faded where the card cuts it.
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .padding(.bottom, 4)
+                if let title = node["title"].string {
+                    let words = Text(title).font(narrowCards ? Quiet.Fonts.section : Quiet.Fonts.rowTitle)
+                        .foregroundStyle(tone ?? Quiet.ink)
+                        .lineLimit(2)
+                    // A phone's card is narrow: a smaller title, and no icon, its preview standing for the app.
+                    if !narrowCards, let icon = node["icon"]["symbol"].string {
+                        HStack(spacing: 8) {
+                            Image(systemName: UiSymbol.system(icon)).font(.system(size: 15, weight: .medium)).foregroundStyle(tone ?? Quiet.ink2)
+                                .accessibilityHidden(true)
+                            words
+                        }
+                    } else {
+                        words
+                    }
+                }
+                if !spans.isEmpty || project != nil {
+                    UiSpanLine(spans: spans, project: project.map { ($0, model.projectColor($0).map(Quiet.project)) }, now: scope.now)
+                }
+                if let text = node["text"].string, !text.isEmpty {
+                    Text(text).font(narrowCards ? Quiet.Fonts.meta : Quiet.Fonts.rowSecondary).foregroundStyle(Quiet.ink2).lineLimit(2)
+                }
+            }
+            .padding(Quiet.Metrics.insetPad)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("ui-row-open-\(key)")
+        }
+        .buttonStyle(.plain)
+        .disabled(UiOn(node["on"]) == nil)
+        .accessibilityLabel(node["label"].string ?? node["title"].string ?? "")
+        .accessibilityIdentifier("ui-row-\(key)")
+        .overlay(alignment: .topTrailing) {
+            if !actions.isEmpty {
+                Menu {
+                    items(actions)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Quiet.muted)
+                        .frame(width: 36, height: 36)
+                        .background(Quiet.paper.opacity(0.9), in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Actions")
+                .accessibilityIdentifier("ui-row-actions-\(key)")
+                .padding(Quiet.Metrics.insetPad)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
+                .strokeBorder(Quiet.rule, lineWidth: Quiet.Metrics.hairline)
+        }
+        .contextMenu { items(actions) }
+        .uiAsk($asking) { choice, item, context in
+            Task { await model.uiChoice(choice, plugin: scope.plugin, node: key, page: scope.pageID, item: item, context: context) }
+        }
+    }
+
+    private var rowBody: some View {
+        let actions = UiNodeAction.of(node)
+        return HStack(alignment: tile ? .top : .center, spacing: 0) {
             Button(action: open) { content }
                 .buttonStyle(.plain)
                 .disabled(UiOn(node["on"]) == nil)
