@@ -89,7 +89,7 @@ def main():
                 return {'result': json.loads(ran['out']) if json_out else ran['out']}
 
             listed = as_agent('list', 'gym')['result']
-            assert [a['app'] for a in listed['apps']] == ['vendetta/gym-log'], listed
+            assert 'vendetta/gym-log' in [a['app'] for a in listed['apps']], listed
             used = as_agent('use', 'vendetta/gym-log')
             assert 'result' in used, used
             used = used['result']
@@ -108,6 +108,34 @@ def main():
             assert again['page'] == page and not again['started'], again
             assert 'kept' in state_file.read_text()
             print('PASS an agent lists and uses the gym log: its page assembled and checked, its state kept, its notes printed')
+
+            # Every shipped app, once: its page passes page check, its scripts parse, its state starts as shipped.
+            shipped = json.loads((ROOT / 'marketplace/index.json').read_text())['apps']
+            listed = {a['app'] for a in as_agent('list')['result']['apps']}
+            assert {f'vendetta/{a["id"]}' for a in shipped} <= listed, listed
+            for app in shipped:
+                if app['id'] == 'gym-log':
+                    continue
+                one = as_agent('use', f'vendetta/{app["id"]}')
+                assert 'result' in one, (app['id'], one)
+                one = one['result']
+                checked = subprocess.run([str(BINARY), 'page', 'check', one['file']], env=env,
+                                         capture_output=True, text=True, timeout=20)
+                assert checked.returncode == 0, (app['id'], checked.stdout + checked.stderr)
+                html = Path(one['file']).read_text()
+                scripts = [m.split('>', 1)[1] for m in html.split('<script')[1:]]
+                for i, script in enumerate(scripts):
+                    body = script.split('</script>', 1)[0]
+                    if shutil.which('node') and body.strip():
+                        source = root / f'{app["id"]}-{i}.js'
+                        source.write_text(body)
+                        parsed = subprocess.run(['node', '--check', str(source)], capture_output=True, text=True)
+                        assert parsed.returncode == 0, (app['id'], parsed.stderr)
+                state = (ROOT / 'marketplace' / app['id'] / app['state']).read_bytes()
+                assert Path(one['state_file']).read_bytes() == state, app['id']
+                assert one['notes'], app['id']
+                as_agent('close', one['page'])
+            print(f'PASS every shipped app ({len(shipped)}) is used once: page check passes, its scripts parse, its state starts as shipped')
 
             # A page the agent wrote becomes one of the owner's own apps.
             pages = page_file.parent
