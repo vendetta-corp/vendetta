@@ -294,6 +294,8 @@ struct Asking {
     /// None while the first choice is destructive, so Enter alone does it
     /// nothing.
     selected: Option<usize>,
+    /// The field being typed into; none once on the choices.
+    typing: Option<usize>,
     /// The node as the owner was asked about it: a change closes the ask.
     was: Value,
 }
@@ -378,6 +380,18 @@ impl Worker {
         }
     }
 
+    /// Opens a link with the system's opener; the test worker records it.
+    fn open(&self, link: &str) -> bool {
+        match self {
+            Self::Socket(_) => links::open_link(link),
+            #[cfg(test)]
+            Self::Log(log, _) => {
+                log.lock().unwrap().push(("open".into(), json!(link)));
+                true
+            }
+        }
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, String> {
         match self {
             Self::Socket(socket) => crate::server::shared(socket)
@@ -403,6 +417,7 @@ impl Worker {
                     "read_agent_approval" => json!({"id": params["id"], "approval": {
                         "id": "a1", "tool": "Bash", "input": "cargo test"}}),
                     "ui_call" => json!({"notice": "Done"}),
+                    "app_address" => agents["app_address"].clone(),
                     "secret_decide" => json!({"grant": "g1"}),
                     _ => json!({}),
                 })
@@ -608,6 +623,10 @@ pub(crate) struct Screen {
     forward: Option<forward::Forward>,
     /// A chat's agent being found, from its topic.
     routing: Option<mpsc::Receiver<Result<Entry, String>>>,
+    /// A page's link being had and opened: what to say once it is.
+    linking: Option<mpsc::Receiver<(String, bool)>>,
+    /// The key that opens a row's chat, as configured, for what the line says.
+    chat_key_label: String,
     prompt: Option<Prompt>,
     menu: Option<Menu>,
     menu_area: Cell<Rect>,
@@ -699,6 +718,8 @@ impl Screen {
             sending: None,
             forward: None,
             routing: None,
+            linking: None,
+            chat_key_label: String::new(),
             prompt: None,
             menu: None,
             menu_area: Cell::default(),
@@ -885,6 +906,14 @@ impl Screen {
                 self.status = Some((error, true));
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => self.routing = None,
+            _ => {}
+        }
+        match self.linking.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(said)) => {
+                self.linking = None;
+                self.status = Some(said);
+            }
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.linking = None,
             _ => {}
         }
         self.load_wanted();
@@ -1124,6 +1153,15 @@ impl Screen {
 
     fn focus(&self) -> Option<String> {
         self.view.as_ref().and_then(|view| view.focus.clone())
+    }
+
+    /// Whether `key` is a node naming a chat by its `chat_key`, such as an app in use.
+    fn names_chat(&self, key: &str) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.node(key))
+            .and_then(|node| node["chat_key"].as_str())
+            .is_some_and(|key| !key.is_empty())
     }
 
     /// Whether `key` is a node with its own `actions`, such as a list's row.
@@ -1385,6 +1423,7 @@ impl Screen {
 
     pub(crate) fn key(&mut self, key: KeyEvent, keys: &Keys, icons: &IconSet) -> Outcome {
         self.status = None;
+        self.chat_key_label = keys.label(Action::OpenChat);
         // A key before the frame that shows the selection acts on it too.
         self.settle();
         let action = keys.page_action(key);
@@ -1544,6 +1583,10 @@ impl Screen {
                 None => self.status = Some(("This page has no switch.".into(), true)),
             },
             Some(Action::ToggleBranch) => self.toggle_tree(icons),
+            Some(Action::OpenChat) => match self.focus() {
+                Some(focus) => self.node_chat(&focus),
+                None => self.status = Some(("Select a row that names a chat.".into(), true)),
+            },
             Some(Action::Actions) => self.open_menu(None),
             Some(Action::Up | Action::Down | Action::Collapse | Action::Expand) => {
                 let direction = match action {
@@ -1745,6 +1788,7 @@ impl Screen {
                     Some(choice) if !choice.destructive => Some(0),
                     _ => None,
                 };
+                let typing = (!ask.fields.is_empty()).then_some(0);
                 self.asking = Some(Asking {
                     page: self.shown.as_ref().map(|shown| shown.page.clone()),
                     plugin,
@@ -1752,6 +1796,7 @@ impl Screen {
                     item,
                     ask,
                     selected,
+                    typing,
                     was,
                 });
                 Outcome::Stay
@@ -1774,6 +1819,46 @@ impl Screen {
             return;
         };
         let count = asking.ask.choices.len();
+        let fields = asking.ask.fields.len();
+        // In a field, keys type; the arrows, Tab, and Enter move between the
+        // fields and on to the choices.
+        if let Some(at) = asking.typing {
+            let plain = !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            match key.code {
+                KeyCode::Esc => self.asking = None,
+                KeyCode::Enter | KeyCode::Tab | KeyCode::Down => {
+                    asking.typing = (at + 1 < fields).then_some(at + 1);
+                    if asking.typing.is_none() && asking.selected.is_none() && count > 0 {
+                        asking.selected = Some(0);
+                    }
+                }
+                KeyCode::BackTab | KeyCode::Up => asking.typing = Some(at.saturating_sub(1)),
+                KeyCode::Backspace => {
+                    asking.ask.fields[at].value.pop();
+                }
+                KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    asking.ask.fields[at].value.clear();
+                }
+                KeyCode::Char(ch) if plain => {
+                    let value = &mut asking.ask.fields[at].value;
+                    if value.chars().count() < 400 {
+                        value.push(ch);
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        // From the first choice, Up goes back to the last field.
+        if fields > 0
+            && matches!(action, Some(Action::Up | Action::PreviousProject))
+            && asking.selected.is_none_or(|at| at == 0)
+        {
+            asking.typing = Some(fields - 1);
+            return;
+        }
         let picked = match (key.code, action) {
             (KeyCode::Char(digit @ '1'..='9'), _)
                 if !key
@@ -1818,6 +1903,7 @@ impl Screen {
                 &asking.node,
                 asking.item,
                 sent,
+                asking.ask.context(),
             );
             self.call(&asking.plugin, params);
         }
@@ -1896,6 +1982,14 @@ impl Screen {
                     self.find_chat(topic);
                     Outcome::Stay
                 }
+                Route::NodeChat => {
+                    self.node_chat(node);
+                    Outcome::Stay
+                }
+                Route::PageView { page, preview } => {
+                    self.open_page_view(node, page, preview);
+                    Outcome::Stay
+                }
                 Route::Settings if !self.settings.is_empty() => {
                     self.open_page(SETTINGS, "settings");
                     Outcome::Stay
@@ -1970,6 +2064,67 @@ impl Screen {
 
     /// The agent of the apps' chat `topic`, as the plugins that bind chats
     /// say, to open it here.
+    /// The chat a node names by its `chat_key`: its agent's pane.
+    fn node_chat(&mut self, node: &str) {
+        let key = self
+            .view
+            .as_ref()
+            .and_then(|view| view.node(node))
+            .and_then(|node| node["chat_key"].as_str())
+            .filter(|key| !key.is_empty())
+            .map(str::to_owned);
+        let Some(key) = key else {
+            self.status = Some(("This names no chat.".into(), true));
+            return;
+        };
+        let worker = self.worker.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.status = Some(("Finding that chat's agent…".into(), false));
+        std::thread::spawn(move || {
+            let _ = sender.send(links::conversation_agent(&worker, &key));
+        });
+        self.routing = Some(receiver);
+    }
+
+    /// A pages-folder page: a terminal cannot draw it, so its web link opens in
+    /// the browser, the line saying so, and the key to its chat when the node names one.
+    fn open_page_view(&mut self, node: &str, page: String, preview: bool) {
+        let (title, chat) = self
+            .view
+            .as_ref()
+            .and_then(|view| view.node(node))
+            .map(|node| {
+                (
+                    node["title"].as_str().unwrap_or_default().to_owned(),
+                    node["chat_key"].as_str().is_some_and(|key| !key.is_empty()),
+                )
+            })
+            .unwrap_or_default();
+        let title = match (title.is_empty(), preview) {
+            (_, true) => "the preview".to_owned(),
+            (true, false) => page.clone(),
+            (false, false) => title,
+        };
+        let chat = chat.then(|| self.chat_key_label.clone());
+        let worker = self.worker.clone();
+        let (sender, receiver) = mpsc::channel();
+        self.status = Some((format!("Opening {title}…"), false));
+        std::thread::spawn(move || {
+            let said = match links::page_link(&worker, &page) {
+                Ok((link, web)) => {
+                    let opened = worker.open(&link);
+                    (
+                        links::said(&title, &link, web, opened, chat.as_deref()),
+                        false,
+                    )
+                }
+                Err(error) => (error, true),
+            };
+            let _ = sender.send(said);
+        });
+        self.linking = Some(receiver);
+    }
+
     fn find_chat(&mut self, topic: String) {
         let worker = self.worker.clone();
         let (sender, receiver) = mpsc::channel();
@@ -2915,7 +3070,7 @@ impl Screen {
             dialog::confirm(frame, keys, &title, &text, 0);
         }
         if let Some(asking) = &self.asking {
-            plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected);
+            plugin_page::draw_ask(frame, keys, &asking.ask, asking.selected, asking.typing);
         }
         if self.help {
             draw_help(frame, keys);
@@ -2974,6 +3129,19 @@ impl Screen {
         }
         if let Some(view) = &self.view
             && let Some(focus) = &view.focus
+            && let Some(node) = view.page.nodes.get(focus)
+            && View::folds(node)
+        {
+            hints.push((
+                Action::ToggleBranch,
+                if view.section_open(focus, node) {
+                    "close"
+                } else {
+                    "open"
+                },
+            ));
+        } else if let Some(view) = &self.view
+            && let Some(focus) = &view.focus
             && view.tree_shown(focus)
         {
             hints.push((
@@ -2989,6 +3157,9 @@ impl Screen {
             hints.extend([(Action::Prompt, "message"), (Action::Actions, "actions")]);
         } else if self.focus().is_some_and(|key| self.has_actions(&key)) {
             hints.push((Action::Actions, "actions"));
+        }
+        if self.focus().is_some_and(|key| self.names_chat(&key)) {
+            hints.push((Action::OpenChat, "chat"));
         }
         if self.navs.len() > 1 {
             hints.push((Action::NextProject, "next page"));
@@ -4098,7 +4269,11 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
         (keys.label(Action::Search), "Search the page; Esc clears it"),
         (
             keys.label(Action::ToggleBranch),
-            "Open or close the selected manager's team beneath its card",
+            "Open or close the selected manager's team beneath its card, or a folded section",
+        ),
+        (
+            keys.label(Action::OpenChat),
+            "Open the chat the selected row names, such as an app in use's agent",
         ),
         (
             keys.label(Action::NextProject),
@@ -4161,5 +4336,6 @@ fn draw_help(frame: &mut Frame, keys: &Keys) {
 }
 
 mod forward;
+mod links;
 #[cfg(test)]
 mod tests;

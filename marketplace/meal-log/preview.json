@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "session": "2026-01-15",
+  "title": "Meals",
+  "date": "Thu 15 Jan",
+  "note": "Training day: carbs around the session.",
+  "targets": {
+    "kcal": 2300,
+    "protein": 160,
+    "carbs": 250,
+    "fat": 70
+  },
+  "meals": [
+    {
+      "id": "breakfast",
+      "name": "Breakfast",
+      "time": "8:00",
+      "items": [
+        {
+          "id": "oats",
+          "name": "Oats with milk",
+          "amount": "80 g + 250 ml",
+          "kcal": 430,
+          "protein": 20,
+          "carbs": 62,
+          "fat": 11
+        },
+        {
+          "id": "banana",
+          "name": "Banana",
+          "amount": "1",
+          "kcal": 105,
+          "protein": 1,
+          "carbs": 27,
+          "fat": 0
+        }
+      ]
+    },
+    {
+      "id": "lunch",
+      "name": "Lunch",
+      "time": "13:00",
+      "items": [
+        {
+          "id": "chicken",
+          "name": "Chicken breast",
+          "amount": "200 g",
+          "kcal": 330,
+          "protein": 62,
+          "carbs": 0,
+          "fat": 7
+        },
+        {
+          "id": "rice",
+          "name": "Rice, cooked",
+          "amount": "250 g",
+          "kcal": 325,
+          "protein": 7,
+          "carbs": 70,
+          "fat": 1
+        },
+        {
+          "id": "salad",
+          "name": "Salad with olive oil",
+          "amount": "1 bowl",
+          "kcal": 150,
+          "protein": 2,
+          "carbs": 8,
+          "fat": 12
+        }
+      ]
+    },
+    {
+      "id": "snack",
+      "name": "Before training",
+      "time": "17:00",
+      "items": [
+        {
+          "id": "yoghurt",
+          "name": "Greek yoghurt",
+          "amount": "200 g",
+          "kcal": 190,
+          "protein": 20,
+          "carbs": 8,
+          "fat": 9
+        }
+      ]
+    },
+    {
+      "id": "dinner",
+      "name": "Dinner",
+      "time": "20:00",
+      "items": [
+        {
+          "id": "salmon",
+          "name": "Salmon",
+          "amount": "150 g",
+          "kcal": 310,
+          "protein": 30,
+          "carbs": 0,
+          "fat": 20
+        },
+        {
+          "id": "potatoes",
+          "name": "Potatoes",
+          "amount": "300 g",
+          "kcal": 230,
+          "protein": 6,
+          "carbs": 52,
+          "fat": 0
+        }
+      ]
+    }
+  ],
+  "foods": [
+    {
+      "name": "Apple",
+      "per": 100,
+      "kcal": 52,
+      "protein": 0.3,
+      "carbs": 14,
+      "fat": 0.2
+    },
+    {
+      "name": "Almonds",
+      "per": 100,
+      "kcal": 579,
+      "protein": 21,
+      "carbs": 22,
+      "fat": 50
+    },
+    {
+      "name": "Bread, whole grain",
+      "per": 100,
+      "kcal": 250,
+      "protein": 13,
+      "carbs": 41,
+      "fat": 3.4
+    },
+    {
+      "name": "Cottage cheese",
+      "per": 100,
+      "kcal": 98,
+      "protein": 11,
+      "carbs": 3.4,
+      "fat": 4.3
+    }
+  ],
+  "log": {
+    "eaten": {
+      "oats": true,
+      "banana": true,
+      "chicken": true,
+      "rice": true
+    }
+  }
+}

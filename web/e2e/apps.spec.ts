@@ -72,9 +72,10 @@ for (const size of [
       await expect(yours.locator(".ui-row")).toHaveCount(2);
       await expect(yours.locator(".ui-row").first()).toContainText("Cool-down stretches");
       await expect(market.locator(".ui-grid").nth(1).locator(".ui-row")).toHaveCount(14);
-      // A tile draws its icon and its summary under its name.
+      // A card draws its icon (on a phone its preview alone) and its summary under its name.
       const tile = market.locator(".ui-row", { hasText: "Gym log" });
-      await expect(tile.locator(".ui-row__icon svg")).toBeVisible();
+      if (narrow) await expect(tile.locator(".ui-row__icon")).toBeHidden();
+      else await expect(tile.locator(".ui-row__icon svg")).toBeVisible();
       await expect(tile.locator(".ui-row__text")).toHaveText("Log a session set by set; rest timers and the session sent to your trainer.");
       await expect(apps(page).getByRole("region", { name: "Sources", exact: true })).toContainText("The index did not load: 404 Not Found");
       await shot(page, `apps-${size.name}`);
@@ -234,18 +235,79 @@ for (const size of [
       await expect(frame.getByRole("heading", { name: "Walking lunge" })).toBeVisible();
     });
 
-    test(`Add source asks for a name and an index URL and sends them (${size.name})`, async ({ page }) => {
+    test(`Add source asks for a name, an index URL, and whether to review each app, and sends them (${size.name})`, async ({ page }) => {
       await openApps(page);
       await apps(page).getByRole("button", { name: "Add source" }).click();
       const dialog = page.getByRole("dialog", { name: "Add a source" });
+      await expect(dialog).toContainText("Agents will follow the notes of this source's apps.");
       await dialog.getByRole("textbox", { name: "Name" }).fill("lee");
       await dialog.getByRole("textbox", { name: "Index URL" }).fill("https://lee.example/apps/index.json");
+      const review = dialog.getByRole("switch", { name: "Review each app before agents use it" });
+      await expect(review).toHaveAttribute("aria-checked", "false");
+      await review.click();
+      await expect(review).toHaveAttribute("aria-checked", "true");
       if (!narrow) await shot(page, `add-source-${size.name}`);
       await dialog.getByRole("button", { name: "Add" }).click();
       await expect(dialog).toHaveCount(0);
       await expect(apps(page).getByRole("region", { name: "Sources", exact: true })).toContainText("https://lee.example/apps/index.json");
       const actions = (await (await fetch(`${MOCK}/ui-actions`)).json()) as { plugin: string; node: string; context?: unknown }[];
-      expect(actions.filter((a) => a.plugin === "apps")).toEqual([{ plugin: "apps", page: "apps", node: "add-source", choice: 0, context: { fields: { name: "lee", url: "https://lee.example/apps/index.json" } } }]);
+      expect(actions.filter((a) => a.plugin === "apps")).toEqual([{ plugin: "apps", page: "apps", node: "add-source", choice: 0, context: { fields: { name: "lee", url: "https://lee.example/apps/index.json", review: "true" } } }]);
+      await expect(apps(page).getByRole("region", { name: "Sources", exact: true }).locator(".ui-row", { hasText: "lee" })).toContainText("Reviews each app");
+    });
+
+    test(`every app that runs shows itself on its card, a gallery two across on a phone (${size.name})`, async ({ page }) => {
+      await openApps(page);
+      const market = apps(page).getByRole("region", { name: "Marketplace" });
+      const vendetta = market.locator(".ui-grid").nth(1);
+      await expect(vendetta).toHaveClass(/ui-gallery/);
+      await expect(vendetta.locator(".ui-row--card")).toHaveCount(14);
+      // The gym log's card draws its own page, with its starting state, inert.
+      const card = vendetta.locator(".ui-row--card", { hasText: "Gym log" });
+      await card.scrollIntoViewIfNeeded();
+      await expect(card.getByRole("img", { name: "Gym log preview" })).toBeVisible();
+      const frame = card.frameLocator("iframe.page-preview__frame");
+      await expect(frame.getByRole("heading", { name: "Back squat" })).toBeVisible();
+      const shown = card.locator("iframe.page-preview__frame");
+      await expect(shown).toHaveAttribute("tabindex", "-1");
+      expect(await shown.evaluate((f) => getComputedStyle(f).pointerEvents)).toBe("none");
+      // Zoomed, never transformed, so its text is drawn at the screen's resolution.
+      expect(await shown.evaluate((f) => [getComputedStyle(f).transform, Number(getComputedStyle(f).zoom) < 1])).toEqual(["none", true]);
+      // Meal log shows its preview state, a day half eaten, not the empty start.
+      const meals = vendetta.locator(".ui-row--card", { hasText: "Meal log" });
+      await meals.scrollIntoViewIfNeeded();
+      await expect(meals.frameLocator("iframe.page-preview__frame").getByText("1190", { exact: true }).first()).toBeVisible();
+      // A reviewed source's app waiting for the owner keeps its icon alone, and says so.
+      const added = market.locator(".ui-grid").nth(2);
+      await expect(added.locator(".page-preview")).toHaveCount(0);
+      await expect(added.locator(".ui-row__icon")).toHaveCount(2);
+      await expect(added.getByText("Waiting for you")).toHaveCount(2);
+      // Two across on a phone, more on a wide window.
+      const boxes = await vendetta.locator(".ui-row--card").evaluateAll((cards) => cards.slice(0, 5).map((c) => c.getBoundingClientRect().top));
+      const across = boxes.filter((top) => Math.abs(top - boxes[0]) < 2).length;
+      expect(across).toBe(narrow ? 2 : 4);
+      // Pressing the card, preview and all, opens the app's page.
+      await card.locator(".page-preview").click();
+      await expect(page).toHaveURL(/#\/p\/apps\/app-vendetta_gym-log$/);
+    });
+
+    test(`an app's page shows the app phone-shaped beside what it does, above it on a phone (${size.name})`, async ({ page }) => {
+      await open(page, "#/p/apps/app-vendetta_gym-log");
+      const shot = gymLog(page).getByRole("img", { name: "Gym log preview" });
+      await expect(shot).toBeVisible();
+      await expect(shot.frameLocator("iframe").getByRole("heading", { name: "Back squat" })).toBeVisible();
+      const about = gymLog(page).getByText("What it does");
+      const [s, a] = [await shot.boundingBox(), await about.boundingBox()];
+      if (narrow) expect(s!.y + s!.height).toBeLessThanOrEqual(a!.y);
+      else expect(s!.x + s!.width).toBeLessThanOrEqual(a!.x);
+      // Phone-shaped: taller than wide.
+      expect(s!.height / s!.width).toBeGreaterThan(2);
+      // A reviewed source's app waiting for the owner is drawn once its page opens, from its fetched files,
+      // with Allow.
+      await open(page, "#/p/apps/app-ana_climbing-log");
+      await expect(page.getByRole("img", { name: "Climbing log preview" })).toBeVisible();
+      await expect(page.getByRole("img", { name: "Climbing log preview" }).frameLocator("iframe").getByRole("heading", { name: "Climbing log" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Allow", exact: true })).toBeVisible();
+      await expect(page.getByText("Waiting for you").first()).toBeVisible();
     });
 
     test(`Preview runs an app's page with sending and saving off (${size.name})`, async ({ page }) => {

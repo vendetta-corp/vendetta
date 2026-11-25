@@ -118,6 +118,15 @@ pub(crate) enum Route {
     Home,
     /// A chat of the apps, by its topic: here, its agent's pane.
     Chat(String),
+    /// The chat of the node's own `chat_key` (a conversation), which only
+    /// the apps get as a topic: here, its agent's pane.
+    NodeChat,
+    /// A pages-folder page by name: a terminal cannot draw it, so its web
+    /// link opens in the browser.
+    PageView {
+        page: String,
+        preview: bool,
+    },
     Terminal(String),
     Settings,
 }
@@ -164,7 +173,17 @@ pub(crate) fn on(value: &Value) -> Option<On> {
             person: field("person"),
         },
         "home" => Route::Home,
-        "chat" => Route::Chat(field("topic")?),
+        "chat" => match field("topic") {
+            Some(topic) => Route::Chat(topic),
+            None => Route::NodeChat,
+        },
+        "page_view" => {
+            let view = vendetta_kit::ui::page_view(&serde_json::json!({"page_view": args}))?;
+            Route::PageView {
+                page: view.page,
+                preview: view.preview,
+            }
+        }
         "terminal" => Route::Terminal(field("topic")?),
         "settings" => Route::Settings,
         _ => return None,
@@ -612,6 +631,10 @@ impl View {
     /// Opens or closes the focused card's tree; false when it has no team
     /// to show.
     pub(crate) fn toggle_tree(&mut self, look: &Look) -> bool {
+        // A section that folds opens and closes with the same key.
+        if self.toggle_section() {
+            return true;
+        }
         let Some(focus) = self.focus.clone() else {
             return false;
         };
@@ -1141,6 +1164,9 @@ impl View {
             ));
         }
         let mut parts = self.spans(node, look);
+        // A row with an icon, such as an app's tile, leads with its name; the
+        // others with their first part, such as when.
+        let listed = listed && node.get("icon").is_none_or(Value::is_null);
         if listed && !parts.is_empty() {
             // The first part leads, in the row's tone; a faint one, such as
             // a change's branch or a commit's hash, stays faint.

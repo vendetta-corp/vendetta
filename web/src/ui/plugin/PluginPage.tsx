@@ -6,7 +6,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
-import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, segmentOptions, showsAt, teamOf, treePath, treeWords, treesKey, visible, withTrees } from "../../kit/ui";
+import { type UiAsk, type UiFilter, type UiNode, type UiOn, type UiPage, type NodeAction, type Visible, askOf, childrenOf, drawable, filterKey, keptTrees, keptUiFilter, knownOn, narrows, needsUpdate, nodeActions, pathNode, pickerOptions, previewOf, segmentOptions, showsAt, teamOf, treePath, treeWords, treesKey, visible, withTrees } from "../../kit/ui";
 import { parseProviderNode } from "../../kit/providers";
 import { readLocal, writeLocal } from "../../model/storage";
 import { type UiTarget, pageKey, targetOf } from "../../model/slices/ui";
@@ -19,6 +19,7 @@ import { UiIcon } from "./icons";
 import { Age, Count, useFlip, useNow } from "./motion";
 import { DiffFileNode, DiffHostProvider, type DiffHost, FileTreeNode, OpenFilesProvider, PageMarks, ThreadNode } from "./Diff";
 import { UsagePart } from "./UsagePart";
+import { PagePreview } from "./PagePreview";
 import { AskDialog } from "./Ask";
 import { ForwardDialog, copyToClipboard } from "./Forward";
 import { ProviderElement } from "./Provider";
@@ -492,14 +493,28 @@ function Node({ k }: { k: string }) {
       return <LaneColumn k={k} node={node} />;
     case "list":
       return <ListNode node={node} />;
-    case "grid":
+    case "grid": {
       // A grid whose cells all fail the filter draws nothing, as an empty list does.
-      if (!shownChildren(c, node).length) return null;
+      const cells = shownChildren(c, node);
+      if (!cells.length) return null;
+      // Tiles that show themselves are a gallery: cards, several across, two on a phone.
+      if (cells.some((cell) => previewOf(mediaOf(c.page, c.page.nodes[cell])))) {
+        return (
+          <div className="ui-grid ui-gallery">
+            <Children node={node} />
+          </div>
+        );
+      }
       return (
         <div className="ui-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Number(node.min_width) || 30}ch), 1fr))` }}>
           <Children node={node} />
         </div>
       );
+    }
+    case "page_preview": {
+      const preview = previewOf(node);
+      return preview ? <PagePreview node={preview} label={text(node.label)} className="ui-shot" /> : null;
+    }
     case "sections":
       return (
         <div className="ui-sections">
@@ -566,10 +581,17 @@ function StackNode({ node }: { node: UiNode }) {
     );
   }
   return (
-    <div className={cx("ui-stack", node.axis === "row" ? "is-row" : "is-column")}>
+    <div className={cx("ui-stack", node.axis === "row" ? "is-row" : "is-column", node.style === "media" && "is-media")}>
       <ToggleRuns node={node} />
     </div>
   );
+}
+
+/** A row's `media`: the `page_preview` node it names, drawn atop its tile. */
+function mediaOf(page: UiPage, node: UiNode | undefined): UiNode | undefined {
+  const key = node?.kind === "row" && typeof node.media === "string" ? node.media : undefined;
+  const media = key ? page.nodes[key] : undefined;
+  return media?.kind === "page_preview" ? media : undefined;
 }
 
 /** A layout's children, each run of switches (`toggle_row`) together as one list of ruled rows. */
@@ -1024,7 +1046,8 @@ function hrefOf(plugin: string, on: UiOn | undefined): string | undefined {
 function RowNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
   const place = useContext(Place);
-  return <RowView k={k} node={node} rows={place.rows} plugin={c.plugin} follow={c.follow} />;
+  const media = mediaOf(c.page, node);
+  return <RowView k={k} node={node} media={media} rows={place.rows} plugin={c.plugin} follow={c.follow} />;
 }
 
 /** A row with its own `actions`: the row opens what it opens; a trailing button, or a right-click, opens the menu of its actions. */
@@ -1046,7 +1069,7 @@ function RowWithActions({ k, node, actions, follow, children }: { k: string; nod
 }
 
 /** A row draws again only when its node or where it is changes: a long list's patch redraws only what it touched. */
-const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: string; node: UiNode; rows?: "strip" | "list" | "notices"; plugin: string; follow: PageContext["follow"] }) {
+const RowView = memo(function RowView({ k, node, media, rows, plugin, follow }: { k: string; node: UiNode; media?: UiNode; rows?: "strip" | "list" | "notices"; plugin: string; follow: PageContext["follow"] }) {
   const on = knownOn(node.on);
   const spans = spansOf(node);
   const project = node.project && typeof node.project === "object" ? text((node.project as Record<string, unknown>).name) : "";
@@ -1099,8 +1122,24 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
     );
   }
   const icon = node.icon && typeof node.icon === "object" ? (node.icon as { symbol?: string }) : typeof node.icon === "string" ? node.icon : undefined;
+  const preview = previewOf(media);
   const inner = (
     <>
+      {/* The app as it looks, on top of its card; its icon if it cannot be drawn. */}
+      {preview && (
+        <PagePreview
+          node={preview}
+          label={text(media?.label)}
+          className="ui-row__media"
+          fallback={
+            icon && (
+              <span className="ui-row__media-icon">
+                <UiIcon icon={icon} size={28} />
+              </span>
+            )
+          }
+        />
+      )}
       {/* An icon leads the row in the project bar's place; the project's name stays on its line. */}
       {project && !icon && <ProjectBar project={project} small />}
       {icon && (
@@ -1127,7 +1166,7 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
     </>
   );
   const actions = nodeActions(node);
-  const cls = actions.length ? "ui-row__main" : "ui-row";
+  const cls = cx(actions.length ? "ui-row__main" : "ui-row", preview && "ui-row--card");
   const main =
     on && "url" in on ? (
       <a className={cls} href={on.url} target="_blank" rel="noopener noreferrer">

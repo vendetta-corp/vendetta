@@ -51,4 +51,12 @@ in the card (the kit's `Visible.trees` counts), Space opening the tree beneath i
 members indented a level each, a node once per lane; the lane's cards then include the
 open trees' for the arrows. Open trees are kept per page as `page_trees:PLUGIN/PAGE`,
 beside the filter. State `team_working` is the team glyph in the running colour, here and
-in the tree, history, and project counts (`Shown` in `apps/tui/src/ui.rs`). It skips `usage`, `connections`, `new_project`, `people`, and animation.
+in the tree, history, and project counts (`Shown` in `apps/tui/src/ui.rs`). A page without lanes draws a `grid` as a list, a row's `text` as up to two lines
+beneath it (a row with an `icon` leads with its title, others with their first part),
+a `collapsed` section as its title that Enter or Space opens, and an `ask`'s `fields` as
+text inputs in its dialog, sent as `context.fields`; it skips `page_preview`, a row's
+`media`, and icons, and a `media` stack is its other children in a column. `page_view`
+opens the page's web link (the worker's `app_address`, else its file in the pages folder)
+with the system's opener when there is a display, the line saying so or giving the link;
+`{chat: {}}` without a topic, and `o` (`open_chat`), open the agent of the node's
+`chat_key` conversation. It skips `usage`, `connections`, `new_project`, `people`, and animation.

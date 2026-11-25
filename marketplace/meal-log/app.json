@@ -1,12 +1,13 @@
 {
   "id": "meal-log",
   "name": "Meal log",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "summary": "The day's planned meals to tick, your own added with amounts, totals against kcal and macro targets; the day sent.",
   "icon": "utensils",
   "tags": ["nutrition", "fitness", "health"],
   "entry": "index.html",
   "agent": "AGENT.md",
   "state": "state.json",
+  "preview_state": "preview.json",
   "page_keys": ["log"]
 }

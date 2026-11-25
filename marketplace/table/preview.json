@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "session": "2026-01-15-flats",
+  "title": "Flats to rent",
+  "note": "Eight that fit the budget. Tick the ones to visit.",
+  "columns": [
+    {
+      "key": "name",
+      "label": "Flat"
+    },
+    {
+      "key": "district",
+      "label": "District",
+      "filter": true
+    },
+    {
+      "key": "rooms",
+      "label": "Rooms",
+      "type": "number",
+      "filter": true
+    },
+    {
+      "key": "area",
+      "label": "Area",
+      "type": "number",
+      "suffix": " m²"
+    },
+    {
+      "key": "rent",
+      "label": "Rent",
+      "type": "number",
+      "suffix": " €"
+    },
+    {
+      "key": "floor",
+      "label": "Floor",
+      "type": "number"
+    },
+    {
+      "key": "from",
+      "label": "Free from",
+      "type": "date"
+    },
+    {
+      "key": "notes",
+      "label": "Notes",
+      "wrap": true
+    }
+  ],
+  "rows": [
+    {
+      "id": "oak-12",
+      "name": "Oak St 12",
+      "district": "Centre",
+      "rooms": 2,
+      "area": 58,
+      "rent": 720,
+      "floor": 3,
+      "from": "2026-02-01",
+      "notes": "Balcony, no lift"
+    },
+    {
+      "id": "river-4",
+      "name": "River Rd 4",
+      "district": "East",
+      "rooms": 3,
+      "area": 81,
+      "rent": 890,
+      "floor": 1,
+      "from": "2026-02-15",
+      "notes": "Garden share"
+    },
+    {
+      "id": "mill-9",
+      "name": "Mill Lane 9",
+      "district": "Centre",
+      "rooms": 1,
+      "area": 39,
+      "rent": 560,
+      "floor": 5,
+      "from": "2026-01-20",
+      "notes": "Lift, small kitchen"
+    },
+    {
+      "id": "park-33",
+      "name": "Park Ave 33",
+      "district": "North",
+      "rooms": 2,
+      "area": 64,
+      "rent": 690,
+      "floor": 2,
+      "from": "2026-03-01",
+      "notes": "Near the school"
+    },
+    {
+      "id": "hill-7",
+      "name": "Hill View 7",
+      "district": "North",
+      "rooms": 3,
+      "area": 90,
+      "rent": 940,
+      "floor": 4,
+      "from": "2026-02-01",
+      "notes": "Two bathrooms"
+    },
+    {
+      "id": "dock-2",
+      "name": "Dock Sq 2",
+      "district": "East",
+      "rooms": 2,
+      "area": 55,
+      "rent": 650,
+      "floor": 0,
+      "notes": "Ground floor, noisy street"
+    },
+    {
+      "id": "lime-18",
+      "name": "Lime Ct 18",
+      "district": "West",
+      "rooms": 2,
+      "area": 61,
+      "rent": 710,
+      "floor": 2,
+      "from": "2026-02-10",
+      "notes": "Parking space"
+    },
+    {
+      "id": "ash-5",
+      "name": "Ash Row 5",
+      "district": "West",
+      "rooms": 1,
+      "area": 42,
+      "rent": 540,
+      "floor": 1,
+      "from": "2026-01-25"
+    }
+  ],
+  "sort": {
+    "key": "rent",
+    "dir": "asc"
+  },
+  "picks": {
+    "rows": {
+      "oak-12": true,
+      "mill-9": true
+    }
+  }
+}

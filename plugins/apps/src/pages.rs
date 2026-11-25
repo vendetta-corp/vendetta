@@ -4,6 +4,7 @@
 
 use crate::instances::Instance;
 use crate::manifest::App;
+use crate::previews::Previews;
 use crate::store::{Catalog, Store, Trust, digest};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -56,7 +57,15 @@ pub fn contributions(in_use: usize) -> Value {
 }
 
 /// The Apps page.
-pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Who>) -> Value {
+/// A tile's preview: the app's page, the top of it in a box wider than tall.
+pub const TILE_ASPECT: f64 = 4.0 / 3.0;
+
+pub fn apps(
+    store: &Store,
+    active: &[(Instance, i64)],
+    who: &BTreeMap<String, Who>,
+    previews: &Previews,
+) -> Value {
     let mut nodes = Map::new();
     let listed: usize = store
         .sources()
@@ -156,16 +165,27 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
             let key = format!("a:{full}");
             // The version on the name's line; the summary under it (`text`).
             let mut spans = vec![json!({"text": app.version, "faint": true})];
-            if catalog.trust == Trust::Added && !store.installed.contains_key(&full) {
-                spans.push(json!({"text": "Not installed", "tone": "muted"}));
+            if store.waits(&full) {
+                spans.push(json!({"text": "Waiting for you", "tone": "muted"}));
             }
             let mut search = vec![app.name.clone(), app.summary.clone(), full.clone()];
             search.extend(app.tags.iter().cloned());
-            nodes.insert(
-                key.clone(),
-                json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
-                    "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search}),
-            );
+            let mut tile = json!({"kind": "row", "title": app.name, "icon": icon(Some(app)), "spans": spans,
+                    "text": app.summary, "on": {"page": app_page(&full)}, "facets": {"source": [catalog.name]}, "search": search});
+            // An app that may run shows itself above its name; a reviewed source's app
+            // waiting for the owner keeps its icon alone.
+            if store.runnable(&full).is_ok()
+                && let Some(page) = previews.current(store, &full)
+            {
+                let media = format!("p:{full}");
+                nodes.insert(
+                    media.clone(),
+                    json!({"kind": "page_preview", "page": page, "aspect": TILE_ASPECT,
+                        "label": format!("{} preview", app.name)}),
+                );
+                tile["media"] = json!(media);
+            }
+            nodes.insert(key.clone(), tile);
             cells.push(key);
         }
         let (title, grid) = (
@@ -204,6 +224,9 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         if let Some(url) = &catalog.url {
             spans.push(json!({"text": url, "faint": true}));
         }
+        if catalog.review {
+            spans.push(json!({"text": "Reviews each app", "tone": "accent"}));
+        }
         match (&catalog.error, catalog.fetched_ms) {
             (Some(error), _) => spans.push(json!({"text": error, "tone": "alarm"})),
             (None, Some(at)) => spans.push(json!({"time": at, "style": "age"})),
@@ -216,11 +239,29 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
                 "on": {"action": "source_refresh", "args": {"name": catalog.name}},
                 "aria": format!("Refresh {}", catalog.name)})];
             if !catalog.configured {
+                let review = if catalog.review {
+                    json!({"label": "Stop reviewing",
+                        "on": {"action": "source_review", "args": {"name": catalog.name, "review": false}},
+                        "aria": format!("Stop reviewing {}'s apps", catalog.name),
+                        "ask": {"title": format!("Stop reviewing {}?", catalog.name),
+                            "text": "Agents can use every app of this source at its current version, and its updates at once.",
+                            "choices": [{"label": "Stop reviewing", "style": "primary",
+                                "on": {"action": "source_review", "args": {"name": catalog.name, "review": false}}}]}})
+                } else {
+                    json!({"label": "Review each app",
+                        "on": {"action": "source_review", "args": {"name": catalog.name, "review": true}},
+                        "aria": format!("Review each of {}'s apps", catalog.name),
+                        "ask": {"title": format!("Review {}'s apps?", catalog.name),
+                            "text": "Each app waits for your Allow before agents use it, and so does each update. Apps in use stay allowed at their current version.",
+                            "choices": [{"label": "Review each app", "style": "primary",
+                                "on": {"action": "source_review", "args": {"name": catalog.name, "review": true}}}]}})
+                };
+                actions.push(review);
                 actions.push(json!({"label": "Remove",
                     "on": {"action": "source_remove", "args": {"name": catalog.name}},
                     "aria": format!("Remove {}", catalog.name),
                     "ask": {"title": format!("Remove {}?", catalog.name),
-                        "text": "Its apps leave the marketplace, and what you installed from it stops running for agents. Pages in use keep their files.",
+                        "text": "Its apps leave the marketplace and stop running for agents. Pages in use keep their files.",
                         "choices": [{"label": "Remove", "style": "destructive",
                             "on": {"action": "source_remove", "args": {"name": catalog.name}}}]}}));
             }
@@ -238,9 +279,10 @@ pub fn apps(store: &Store, active: &[(Instance, i64)], who: &BTreeMap<String, Wh
         json!({"kind": "button", "label": "Add source", "icon": {"symbol": "plus"}, "style": "secondary",
             "on": {"action": "source_add"},
             "ask": {"title": "Add a source",
-                "text": "A source is a public index of apps. Its apps run only once you install each one.",
+                "text": "Agents will follow the notes of this source's apps.",
                 "fields": [{"id": "name", "label": "Name", "placeholder": "ana"},
-                    {"id": "url", "label": "Index URL", "placeholder": "https://example.com/apps/index.json"}],
+                    {"id": "url", "label": "Index URL", "placeholder": "https://example.com/apps/index.json"},
+                    {"id": "review", "label": "Review each app before agents use it", "kind": "toggle"}],
                 "choices": [{"label": "Add", "style": "primary", "on": {"action": "source_add"}}]}}),
     );
     nodes.insert(
@@ -311,6 +353,7 @@ pub fn app(
     full: &str,
     notes: Option<&str>,
     who: &BTreeMap<String, Who>,
+    preview: Option<&str>,
 ) -> Option<Value> {
     let (catalog, app) = store.listed(full).ok()?;
     let page = app_page(full);
@@ -330,13 +373,13 @@ pub fn app(
     let mut top = vec!["head".to_owned(), "facts".to_owned()];
 
     let runs = store.runnable(full).is_ok();
-    let installed = store.installed.get(full);
-    if catalog.trust == Trust::Added {
-        let (kicker, text, tone) = match installed {
+    let allowed = store.allowed.get(full);
+    if catalog.review {
+        let (kicker, text, tone) = match allowed {
             None => (
-                "Not installed",
+                "Waiting for you",
                 format!(
-                    "From {}, a source you added. Agents can use it once you install it.",
+                    "From {}, a source whose apps you review. Agents can use it once you allow it.",
                     catalog.name
                 ),
                 "ask",
@@ -344,14 +387,14 @@ pub fn app(
             Some(_) if store.update_waits(full) => (
                 "Update to review",
                 format!(
-                    "{} lists a version other than the one you installed; agents keep using yours until you review it.",
+                    "{} lists a version other than the one you allowed; agents keep using yours until you review it.",
                     catalog.name
                 ),
                 "accent",
             ),
-            Some(installed) => (
-                "Installed",
-                format!("Version {} from {}.", installed.app.version, catalog.name),
+            Some(allowed) => (
+                "Allowed",
+                format!("Version {} from {}.", allowed.app.version, catalog.name),
                 "ok",
             ),
         };
@@ -403,28 +446,28 @@ pub fn app(
     if runs {
         buttons.extend(["send".to_owned(), "new".to_owned()]);
     }
-    if catalog.trust == Trust::Added && (installed.is_none() || store.update_waits(full)) {
+    if catalog.review && (allowed.is_none() || store.update_waits(full)) {
         let hashes: Vec<String> = app
             .files
             .iter()
             .map(|f| format!("{} {}", f.path, &f.sha256[..12]))
             .collect();
-        let label = if installed.is_none() {
-            "Install"
+        let label = if allowed.is_none() {
+            "Allow"
         } else {
             "Review update"
         };
         nodes.insert(
-            "install".into(),
+            "allow".into(),
             json!({"kind": "button", "label": label,
                 "style": if runs { "secondary" } else { "primary" },
-                "on": {"action": "install", "args": {"app": full, "digest": digest(app)}},
-                "confirm": format!("Install {} {} from {} ({})? Its files: {}.",
+                "on": {"action": "allow", "args": {"app": full, "digest": digest(app)}},
+                "confirm": format!("Let agents use {} {} from {} ({}) and follow its notes? Its files: {}.",
                     app.name, app.version, catalog.name, catalog.url.as_deref().unwrap_or_default(), hashes.join(", "))}),
         );
-        buttons.push("install".into());
+        buttons.push("allow".into());
     }
-    if runs {
+    if runs || preview.is_some() {
         nodes.insert(
             "preview".into(),
             json!({"kind": "button", "label": "Preview", "style": "ghost",
@@ -456,7 +499,21 @@ pub fn app(
         "about".into(),
         json!({"kind": "section", "title": "What it does", "children": ["about-text"]}),
     );
-    top.push("about".into());
+    // The app itself, phone-shaped: beside the summary on wide, above it on a phone.
+    match preview {
+        Some(page) => {
+            nodes.insert(
+                "shot".into(),
+                json!({"kind": "page_preview", "page": page, "label": format!("{} preview", app.name)}),
+            );
+            nodes.insert(
+                "overview".into(),
+                json!({"kind": "stack", "axis": "row", "style": "media", "children": ["shot", "about"]}),
+            );
+            top.push("overview".into());
+        }
+        None => top.push("about".into()),
+    }
     let lines = notes.map(|n| note_lines(n, &mut nodes)).unwrap_or_default();
     if !lines.is_empty() {
         nodes.insert(
@@ -522,7 +579,10 @@ mod tests {
         let fake = Fake::default();
         let mut store = sources(root.path(), &fake);
         store
-            .add_source("ana", "https://ana.example/apps/index.json")
+            .add_source("ana", "https://ana.example/apps/index.json", true)
+            .unwrap();
+        store
+            .add_source("bo", "https://ana.example/apps/index.json", false)
             .unwrap();
         let mut instances = Instances::default();
         let used = instances
@@ -535,7 +595,14 @@ mod tests {
                 project: "gym".into(),
             },
         )]);
-        let page = apps(&store, &instances.active(&store.paths.pages), &who);
+        let mut previews = Previews::load(&store).unwrap();
+        previews.sync(&store).unwrap();
+        let page = apps(
+            &store,
+            &instances.active(&store.paths.pages),
+            &who,
+            &previews,
+        );
         let nodes = &page["nodes"];
         let row = &nodes[format!("u:{}", used.instance.page)];
         assert_eq!(
@@ -556,16 +623,51 @@ mod tests {
             nodes["a:vendetta/gym"]["on"],
             json!({"page": "app-vendetta_gym"})
         );
+        // An app that runs shows itself on its tile, an unreviewed source's too; a
+        // reviewed source's app waiting keeps its icon, and no preview is ever in use.
+        assert_eq!(nodes["a:vendetta/gym"]["media"], "p:vendetta/gym");
+        assert_eq!(
+            nodes["p:vendetta/gym"],
+            json!({"kind": "page_preview", "page": "preview-vendetta-gym", "aspect": TILE_ASPECT,
+                "label": "Fixture gym preview"})
+        );
+        assert!(nodes["a:ana/timer"].get("media").is_none());
+        assert_eq!(nodes["a:bo/timer"]["media"], "p:bo/timer");
+        assert!(!nodes["a:bo/timer"].to_string().contains("Waiting for you"));
+        assert_eq!(
+            nodes["used"]["children"],
+            json!([format!("u:{}", used.instance.page)])
+        );
         assert_eq!(nodes["a:ana/timer"]["facets"]["source"], json!(["ana"]));
-        assert!(nodes["a:ana/timer"].to_string().contains("Not installed"));
+        assert!(nodes["a:ana/timer"].to_string().contains("Waiting for you"));
         assert_eq!(
             nodes["source-list"]["children"],
-            json!(["s:local", "s:vendetta", "s:ana"])
+            json!(["s:local", "s:vendetta", "s:ana", "s:bo"])
         );
+        let labels = |key: &str| -> Vec<String> {
+            nodes[key]["actions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(labels("s:ana"), ["Refresh", "Stop reviewing", "Remove"]);
+        assert_eq!(labels("s:bo"), ["Refresh", "Review each app", "Remove"]);
         assert!(
-            nodes["s:ana"]["actions"]
+            nodes["s:ana"]["spans"]
                 .to_string()
-                .contains("source_remove")
+                .contains("Reviews each app")
+        );
+        let ask = &nodes["add-source"]["ask"];
+        assert_eq!(
+            ask["text"],
+            "Agents will follow the notes of this source's apps."
+        );
+        assert_eq!(
+            ask["fields"][2],
+            json!({"id": "review",
+            "label": "Review each app before agents use it", "kind": "toggle"})
         );
     }
 
@@ -586,7 +688,7 @@ mod tests {
                 project: String::new(),
             },
         )]);
-        let page = app(&store, "local/mine", None, &who).unwrap();
+        let page = app(&store, "local/mine", None, &who, None).unwrap();
         let added = &page["nodes"]["added"];
         assert_eq!(
             (added["title"].as_str(), added["chat_key"].as_str()),
@@ -594,7 +696,7 @@ mod tests {
         );
         assert_eq!(added["on"], json!({"navigate": {"chat": {}}}));
         assert_eq!(page["nodes"]["remove"]["on"]["action"], "local_remove");
-        let listing = apps(&store, &[], &who);
+        let listing = apps(&store, &[], &who, &Previews::load(&store).unwrap());
         assert_eq!(
             listing["nodes"]["grid:local"]["children"],
             json!(["a:local/mine"])
@@ -618,13 +720,17 @@ mod tests {
         let fake = Fake::default();
         let mut store = sources(root.path(), &fake);
         store
-            .add_source("ana", "https://ana.example/apps/index.json")
+            .add_source("ana", "https://ana.example/apps/index.json", true)
+            .unwrap();
+        store
+            .add_source("bo", "https://ana.example/apps/index.json", false)
             .unwrap();
         let official = app(
             &store,
             "vendetta/gym",
             Some("# Gym\n\nLogs a session."),
             &BTreeMap::new(),
+            Some("preview-vendetta-gym"),
         )
         .unwrap();
         assert_eq!(official["page"], "app-vendetta_gym");
@@ -639,6 +745,15 @@ mod tests {
         );
         // The owner reads the summary; the agent's notes wait, closed, as do the files.
         assert_eq!(nodes["about-text"]["text"], "A fixture app.");
+        // The app itself, phone-shaped, beside the summary.
+        assert_eq!(nodes["shot"]["page"], "preview-vendetta-gym");
+        assert_eq!(nodes["overview"]["children"], json!(["shot", "about"]));
+        assert!(
+            nodes["top"]["children"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("overview"))
+        );
         assert_eq!(nodes["notes"]["collapsed"], true);
         assert_eq!(
             nodes["n:0"],
@@ -647,26 +762,58 @@ mod tests {
         assert_eq!(nodes["n:1"]["text"], "Logs a session.");
         assert_eq!(nodes["files"]["collapsed"], true);
 
-        let added = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        let added = app(&store, "ana/timer", None, &BTreeMap::new(), None).unwrap();
         let nodes = &added["nodes"];
-        assert_eq!(nodes["buttons"]["children"], json!(["install"]));
+        assert_eq!(nodes["buttons"]["children"], json!(["allow"]));
+        assert_eq!(nodes["allow"]["label"], "Allow");
+        assert_eq!(nodes["trust"]["kicker"], "Waiting for you");
         assert!(
-            nodes["install"]["confirm"]
+            nodes.get("shot").is_none(),
+            "no preview until it was fetched"
+        );
+        let shown = app(
+            &store,
+            "ana/timer",
+            None,
+            &BTreeMap::new(),
+            Some("preview-ana-timer"),
+        )
+        .unwrap();
+        assert_eq!(
+            shown["nodes"]["buttons"]["children"],
+            json!(["allow", "preview"])
+        );
+        assert!(
+            nodes["allow"]["confirm"]
                 .as_str()
                 .unwrap()
                 .contains("from ana (https://ana.example/apps/index.json)")
         );
-        let seen = nodes["install"]["on"]["args"]["digest"]
+        let seen = nodes["allow"]["on"]["args"]["digest"]
             .as_str()
             .unwrap()
             .to_owned();
-        store.install("ana/timer", &seen).unwrap();
-        let installed = app(&store, "ana/timer", None, &BTreeMap::new()).unwrap();
+        store.allow("ana/timer", &seen).unwrap();
+        let allowed = app(&store, "ana/timer", None, &BTreeMap::new(), None).unwrap();
         assert_eq!(
-            installed["nodes"]["buttons"]["children"],
+            allowed["nodes"]["buttons"]["children"],
             json!(["send", "new", "preview"])
         );
-        assert_eq!(installed["nodes"]["trust"]["kicker"], "Installed");
-        assert!(app(&store, "ana/none", None, &BTreeMap::new()).is_none());
+        assert_eq!(allowed["nodes"]["trust"]["kicker"], "Allowed");
+        // An unreviewed source's app runs as listed: no notice, no Allow.
+        let open = app(
+            &store,
+            "bo/timer",
+            None,
+            &BTreeMap::new(),
+            Some("preview-bo-timer"),
+        )
+        .unwrap();
+        assert_eq!(
+            open["nodes"]["buttons"]["children"],
+            json!(["send", "new", "preview"])
+        );
+        assert!(open["nodes"].get("trust").is_none());
+        assert!(app(&store, "ana/none", None, &BTreeMap::new(), None).is_none());
     }
 }

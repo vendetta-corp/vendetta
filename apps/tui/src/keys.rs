@@ -93,6 +93,7 @@ actions! {
     Abort: "Close chooser from any mode" => ["Ctrl+c"],
     Prompt: "Send the selected agent a message" => ["i"],
     Actions: "The selected card's actions menu; right-click opens it too" => ["a", "Menu", "Shift+F10"],
+    OpenChat: "Open the chat the selected row names, such as an app in use's agent" => ["o"],
     Interrupt: "Interrupt the selected agent's running turn" => [],
     ProjectColor: "Choose the selected card's project color" => ["c"],
     Filter: "Narrow the page by its filters" => ["f"],
@@ -111,6 +112,7 @@ use Action::*;
 const PAGE: &[Action] = &[
     Prompt,
     Actions,
+    OpenChat,
     Interrupt,
     ProjectColor,
     Filter,

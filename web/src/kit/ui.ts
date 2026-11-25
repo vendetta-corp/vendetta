@@ -64,6 +64,7 @@ export const NO_UI_FILTER: UiFilter = { facets: {}, query: "" };
 
 /** Every kind this client draws; any other is skipped with its subtree. */
 export const UI_KINDS: ReadonlySet<string> = new Set([
+  "page_preview",
   "stack",
   "lanes",
   "lane",
@@ -112,6 +113,19 @@ export const saveAsAppDraft = (title: string, page: string): string => kit.saveA
 export function pageViewOf(route: UiRoute): { page: string; preview: boolean; topic?: string } | undefined {
   const view = JSON.parse(kit.uiPageView(JSON.stringify(route))) as { page: string; preview: boolean; topic?: string } | null;
   return view ?? undefined;
+}
+
+/** A `page_preview` node's page and its box's width over height. */
+export interface PreviewNode {
+  page: string;
+  aspect: number;
+}
+
+/** A `page_preview` node's page and box, through the shared kit; nothing for any other node. */
+export function previewOf(node: unknown): PreviewNode | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const parsed = JSON.parse(kit.uiPagePreview(JSON.stringify(node))) as PreviewNode | null;
+  return parsed ?? undefined;
 }
 
 /** The icons a contribution or button names, besides the providers' symbols; any other is drawn as `box`. */
@@ -378,7 +392,7 @@ export interface UiAsk {
   note?: string;
   cancel: string;
   choices: UiChoice[];
-  /** One-line text fields above the choices; a choice sends what was typed as `context.fields`. */
+  /** Fields above the choices; a choice sends what was typed, or a switch's "true" or "false", as `context.fields`. */
   fields?: UiField[];
 }
 
@@ -386,6 +400,9 @@ export interface UiField {
   id: string;
   label: string;
   placeholder?: string;
+  /** `toggle`: a switch, off unless `value`, sent as "true" or "false"; else one line of text. */
+  kind?: "toggle";
+  value?: boolean;
 }
 
 /** The most an `ask` has, and the longest text a field sends. */
@@ -407,6 +424,7 @@ export function askOf(value: unknown): UiAsk | undefined {
   const fields = (Array.isArray(ask.fields) ? ask.fields : []).flatMap((f): UiField[] => {
     const field = obj(f);
     if (typeof field.id !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(field.id) || typeof field.label !== "string" || !field.label) return [];
+    if (field.kind === "toggle") return [{ id: field.id, label: field.label, kind: "toggle", value: field.value === true }];
     return [{ id: field.id, label: field.label, ...(typeof field.placeholder === "string" && field.placeholder ? { placeholder: field.placeholder } : {}) }];
   }).slice(0, ASK_FIELDS);
   return {
