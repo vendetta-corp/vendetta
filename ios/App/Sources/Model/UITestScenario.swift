@@ -44,6 +44,8 @@ struct UITestScenario {
         // `MUX_DRAFT=TEXT` starts the running chat (or `MUX_DRAFT_CHAT`) with TEXT typed, for isim, whose keyboard covers the composer.
         let environment = ProcessInfo.processInfo.environment
         MockSocket.startMidTurn()
+        // `MUX_PINS=a,b` starts with those projects pinned.
+        if let pins = environment["MUX_PINS"] { model.updatePins { $0.projects = pins.split(separator: ",").map(String.init) } }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
         return model
     }

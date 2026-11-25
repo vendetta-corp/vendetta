@@ -225,6 +225,10 @@ extension MockSocket {
             + (ProcessInfo.processInfo.environment["MUX_GROUPS"] ?? "").split(separator: ",").map { ["id": .string("g-\($0)"), "name": .string(String($0))] }
         var topics: [JSON] = []
         topics.append(Self.topic("t-master", "Master", "idle", group: "g-master", master: true))
+        // A chat beside the Master in Chats (MUX_CHATS=1).
+        if ProcessInfo.processInfo.environment["MUX_CHATS"] == "1" {
+            topics.append(Self.topic("t-trip", "Weekend trip ideas", "idle", group: "g-master"))
+        }
         topics.append(Self.topic("t-running", "Fix flaky tests", "running", group: "g-mux"))
         topics.append(Self.topic("t-question", "Refactor", Self.asked.page == nil ? "running" : "question", group: "g-mux"))
         topics.append(Self.topic("t-starting", "Index rebuild", "starting", group: "g-mux"))
