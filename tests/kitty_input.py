@@ -147,7 +147,11 @@ min_width = 60
         env['XDG_STATE_HOME'] = str(state)
         # A key only on the owned server: on the live one the owner's config decides.
         keys = '' if args.socket else '[plugins.host-tmux.keys]\nchooser = "alt+s"\n'
-        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n' + keys)
+        # The Master is on from the start on the owned server: changing [master] later
+        # restarts the tmux host, and a key pressed meanwhile finds no client.
+        master = '' if args.socket else owned_worker.master_start()
+        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+                          + keys + master)
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
         if not args.socket:
@@ -224,13 +228,6 @@ min_width = 60
         wait_for(lambda: clients().get(client) == session, 'Repeated Alt+Shift+S did not return')
         print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
         if not args.socket:
-            with config.open('a') as settings:
-                settings.write(owned_worker.master_start())
-            # The worker finds the Master once its reload has the new [master.start].
-            control = owned_worker.Control(env)
-            wait_for(lambda: control.call('launch_options').get('master_start') is True,
-                     'the worker did not reload [master.start]')
-            control.close()
             tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')

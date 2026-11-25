@@ -303,6 +303,23 @@ fn plugin_listing() -> (Option<PathBuf>, bool) {
     (config, true)
 }
 
+/// The `--config` among a plugin command's own arguments.
+fn own_config(arguments: &[String]) -> Option<PathBuf> {
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == "--config" {
+            return arguments.next().map(PathBuf::from);
+        }
+        if let Some(path) = argument.strip_prefix("--config=") {
+            return Some(PathBuf::from(path));
+        }
+    }
+    None
+}
+
 /// The commands enabled plugins register, from the config on disk.
 fn plugin_commands(config: Option<PathBuf>) -> Result<plugins::commands::Commands> {
     let config = config::Config::load(config)?;
@@ -329,7 +346,8 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Plugin(arguments)) = &cli.command {
         let (name, rest) = arguments.split_first().context("Name a command")?;
-        let commands = plugin_commands(cli.config.clone())?;
+        // The config it names after its own name, as `vendetta tui --config`, finds it too.
+        let commands = plugin_commands(cli.config.clone().or_else(|| own_config(rest)))?;
         let Some(registered) = commands.find(name) else {
             eprintln!(
                 "error: unrecognized subcommand '{name}'\n\nFor more information, try '--help'."
@@ -553,6 +571,21 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod cli_tests {
+    /// `vendetta tui --config X`, as the hosts' popups run it, finds its
+    /// command in X, never in the default config.
+    #[test]
+    fn a_plugin_command_finds_its_own_config() {
+        let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let own = |line: &str| super::own_config(&words(line));
+        assert_eq!(
+            own("--socket /s --config /c.toml --client c"),
+            Some("/c.toml".into())
+        );
+        assert_eq!(own("--config=/c.toml"), Some("/c.toml".into()));
+        assert_eq!(own("--socket /s"), None);
+        assert_eq!(own("-- --config /c.toml"), None);
+    }
+
     #[test]
     fn the_command_line_is_consistent() {
         use clap::CommandFactory;
