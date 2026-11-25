@@ -425,8 +425,9 @@ struct PageWebView: UIViewRepresentable {
         view.configuration.userContentController.removeAllScriptMessageHandlers()
     }
 
-    /// Blocks every load that leaves the page.
-    static let offline = #"[{"trigger":{"url-filter":"^(https?|wss?|ftp)://"},"action":{"type":"block"}}]"#
+    /// Blocks every load that leaves the page. WebKit's content-blocker expressions have no
+    /// alternation (`a|b` fails to compile, and the page would load unblocked): one rule a scheme.
+    static let offline = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]"#
 
     /// The page's `vendetta` API, in the page's own world. Each call waits
     /// for the answer that names its ID.
@@ -489,11 +490,23 @@ struct PageWebView: UIViewRepresentable {
     /// cannot reach; the page's handlers run after these capturing listeners.
     /// A touch that scrolls ends in `pointercancel`, so scrolling past a page
     /// in the chat never lets it send.
-    static let gestures = """
+    /// The owner's taps and keys, in a world of Vendetta's own the page cannot reach. Only
+    /// trusted events count; a DEBUG build's scenarios (`MUX_SYNTHETIC_TAPS`) also count the
+    /// synthetic ones isim's web engine delivers for its taps.
+    static var gestures: String {
+        #if DEBUG
+        let synthetic = ProcessInfo.processInfo.environment["MUX_SYNTHETIC_TAPS"] != nil
+        #else
+        let synthetic = false
+        #endif
+        return gestureScript.replacingOccurrences(of: "TRUSTED_ONLY", with: synthetic ? "false" : "true")
+    }
+
+    private static let gestureScript = """
         (() => {
           let last = 0;
           const report = (event) => {
-            if (!event.isTrusted) return;
+            if (TRUSTED_ONLY && !event.isTrusted) return;
             const now = Date.now();
             if (now - last < 200) return;
             last = now;

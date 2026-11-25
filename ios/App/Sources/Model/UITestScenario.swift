@@ -457,7 +457,13 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         switch blob {
         case "page-training": ["page": "2026-10-31-training-log", "title": "Training log", "blob": .string(blob)]
         case "page-rest": ["page": "2026-10-31-rest-timer", "title": "Rest timer", "blob": .string(blob)]
-        default: ["page": "2026-10-30-retry-race", "title": "Retry race", "blob": .string(blob)]
+        default:
+            // An app's page of the mock's apps, else the chats' own last page.
+            if let name = MockApps.name(ofBlob: blob), let page = MockApps.pages[name] {
+                ["page": .string(name), "title": .string(page.title), "blob": .string(blob)]
+            } else {
+                ["page": "2026-10-30-retry-race", "title": "Retry race", "blob": .string(blob)]
+            }
         }
     }
 
