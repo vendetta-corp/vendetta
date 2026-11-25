@@ -184,18 +184,20 @@ pub(crate) enum Command {
         #[arg(long)]
         timeout: Option<u64>,
     },
-    /// Start an agent with no prompt in its project's Agents window, or with
-    /// --placement terminal in a new [launch] terminal window.
+    /// Start an agent in its project's Agents window, or with --placement
+    /// terminal in a new [launch] terminal window. Without --project or
+    /// --cwd, a chat: in Chats, in a folder Vendetta makes, named from --name.
     Create {
-        /// Its working directory (default: the current one).
+        /// Its working directory (default: the current one with --project;
+        /// without, a new chat folder).
         #[arg(long)]
         cwd: Option<PathBuf>,
         /// A launchable harness's id, as `vendetta agent options` lists them
         /// (default: [harnesses] default).
         #[arg(long)]
         provider: Option<String>,
-        /// The real project session whose Agents window shows it; required
-        /// for tmux placement.
+        /// The real project session whose Agents window shows it (default:
+        /// --cwd's git root's, or Chats outside any repository).
         #[arg(long)]
         project: Option<String>,
         #[arg(long, value_parser = ["tmux", "terminal"])]
@@ -664,9 +666,11 @@ fn run(client: &Client, command: Command) -> Result<Value> {
                 Some("-") => Some(stdin()?),
                 task => task.map(str::to_owned),
             };
-            let cwd = match cwd {
-                Some(cwd) => std::path::absolute(cwd)?,
-                None => std::env::current_dir()?,
+            // Neither a project nor a cwd: a chat, in a folder of its own.
+            let cwd = match (cwd, &project) {
+                (Some(cwd), _) => Some(std::path::absolute(cwd)?),
+                (None, Some(_)) => Some(std::env::current_dir()?),
+                (None, None) => None,
             };
             let profile = profile
                 .as_deref()

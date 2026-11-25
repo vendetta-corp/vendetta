@@ -92,7 +92,11 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .iter()
         .filter_map(|topic| plan.place(topic))
         .collect();
-    let title = if control.master_project() == Some(entry.project.as_str()) {
+    let title = if crate::agents::master_start::is_master(
+        control.master_project(),
+        &entry.project,
+        &entry.cwd,
+    ) {
         MASTER.into()
     } else {
         entry.title.clone()

@@ -1,6 +1,7 @@
 //! Shared vocabulary between the Vendetta core and its plugins.
 
 pub mod agent;
+mod chats;
 mod client;
 mod config;
 pub mod deletion;
@@ -44,6 +45,9 @@ pub const INTERNAL_ENV: &str = "VENDETTA_INTERNAL";
 /// What the admin's proxy tells a target's `vendetta mcp-bridge` when a shared
 /// server would not start: `params: {server}`, never the cause.
 pub const MCP_START_FAILED: &str = "notifications/vendetta/start_failed";
+pub use chats::{
+    CHATS, chats_directory, data_directory, in_chats, is_master_directory, master_directory,
+};
 pub use client::{Client, Uncertain, uncertain};
 pub use config::{CONFIG_ENV, Icons, config_path};
 pub use dictation::Dictation;

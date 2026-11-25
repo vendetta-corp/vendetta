@@ -157,7 +157,7 @@ pub fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'
     let mut found: Option<&Value> = None;
     for agent in agents
         .iter()
-        .filter(|agent| agent["project"].as_str() == Some(project))
+        .filter(|agent| agent["project"].as_str() == Some(project) && agent["master"] == true)
     {
         ensure!(
             ["process_key", "pane"]
@@ -666,14 +666,20 @@ mod tests {
 
     #[test]
     fn exact_master_selection_rejects_ambiguity_and_missing_session_identity() {
-        let first = json!({"project":"master","process_key":"p1","pane":"%1","session_id":"one"});
-        let second = json!({"project":"master","process_key":"p2","pane":"%2","session_id":"two"});
+        let first = json!({"project":"master","master":true,"process_key":"p1","pane":"%1","session_id":"one"});
+        let second = json!({"project":"master","master":true,"process_key":"p2","pane":"%2","session_id":"two"});
         assert!(unique_master(&[first.clone(), second], "master").is_err());
         assert!(
             unique_master(&[json!({"project":"worker"})], "master")
                 .unwrap()
                 .is_none()
         );
-        assert!(unique_master(&[json!({"project":"master","session_id":null})], "master").is_err());
+        assert!(
+            unique_master(
+                &[json!({"project":"master","master":true,"session_id":null})],
+                "master"
+            )
+            .is_err()
+        );
     }
 }

@@ -14,31 +14,25 @@ use std::{
 
 /// Loaded from the CLI-selected configuration before any managed workers or
 /// controls are created, and again when the worker reloads it. Socket scope is
-/// explicit; names on other servers are ordinary projects.
+/// explicit: the Master is the Master only on its tmux server.
 struct Configuration {
     socket: Option<PathBuf>,
-    project: String,
-    kept: String,
     start: Option<Settings>,
     path: Option<PathBuf>,
 }
 
 impl Configuration {
-    fn project_for(&self, socket: &Path) -> Result<Option<&str>> {
-        if self.project.is_empty()
-            || (self.socket.as_deref() != Some(socket)
-                && self.socket.as_deref() != Some(absolute(socket)?.as_path()))
-        {
-            return Ok(None);
-        }
-        Ok(Some(&self.project))
+    fn on_server(&self, socket: &Path) -> Result<bool> {
+        Ok(self.start.is_some()
+            && (self.socket.as_deref() == Some(socket)
+                || self.socket.as_deref() == Some(absolute(socket)?.as_path())))
     }
 }
 
 static CONFIGURATION: crate::config::Live<Configuration> = crate::config::Live::new();
 
-/// `socket` is the tmux server set in `[plugins.host-tmux]`; the Master's project
-/// is the Master only there.
+/// `socket` is the tmux server set in `[plugins.host-tmux]`; the agent in the
+/// Master's folder is the Master only there.
 pub(crate) fn configure(
     settings: &vendetta_protocol::Master,
     socket: Option<&Path>,
@@ -48,8 +42,6 @@ pub(crate) fn configure(
     let path = path.as_deref().map(absolute).transpose()?;
     CONFIGURATION.set(Configuration {
         socket,
-        project: settings.project.clone(),
-        kept: settings.kept.clone(),
         start: settings.start.clone(),
         path,
     });
@@ -62,36 +54,41 @@ pub(crate) fn config_path() -> Option<&'static Path> {
         .and_then(|config| config.path.as_deref())
 }
 
-/// The Master's project as configured, whatever the server: a person's is
-/// their `master` container project.
-/// The project kept for a Master that is off (`[master] kept`), which no
-/// agent starts in and the apps never list.
-pub(crate) fn kept_project() -> Option<String> {
+/// Whether there is a Master, whatever the server: `[master.start]` is set.
+pub(crate) fn on() -> bool {
     CONFIGURATION
         .get()
-        .map(|config| config.kept.clone())
-        .filter(|project| !project.is_empty())
+        .is_some_and(|config| config.start.is_some())
 }
 
+/// The Master's project whatever the server, when there is a Master: Chats.
+/// A person's is their Chats container project.
 pub(crate) fn project_name() -> Option<String> {
-    CONFIGURATION
-        .get()
-        .map(|config| config.project.clone())
-        .filter(|project| !project.is_empty())
+    on().then(|| vendetta_protocol::CHATS.to_owned())
 }
 
+/// The project that holds the Master on this tmux server: Chats, when there
+/// is a Master.
 pub(crate) fn project(socket: &Path) -> Result<Option<&'static str>> {
     let Some(config) = CONFIGURATION.get() else {
         return Ok(None);
     };
-    config.project_for(socket)
+    Ok(config
+        .on_server(socket)?
+        .then_some(vendetta_protocol::CHATS))
+}
+
+/// Whether an agent of `project` running in `cwd` is the Master, when
+/// `master` is the project that holds it ([`project`]).
+pub(crate) fn is_master(master: Option<&str>, project: &str, cwd: &str) -> bool {
+    master == Some(project) && vendetta_protocol::is_master_directory(cwd)
 }
 
 pub(super) use vendetta_protocol::MasterStart as Settings;
 
-/// What `start_master` launches: the configured `[master]` project and
-/// `[master.start]`, checked again now that the directory may have changed.
-pub(crate) fn settings() -> Result<(String, Settings)> {
+/// What `start_master` launches: `[master.start]`, in the Master's folder,
+/// which is made when missing.
+pub(crate) fn settings() -> Result<(String, PathBuf, Settings)> {
     let config = CONFIGURATION
         .get()
         .context("Master configuration is not loaded")?;
@@ -99,16 +96,19 @@ pub(crate) fn settings() -> Result<(String, Settings)> {
         .start
         .clone()
         .context("Configure master.start before starting the Master")?;
-    let project = &config.project;
-    ensure!(
-        !project.is_empty()
-            && !project.starts_with('-')
-            && !project.contains(':')
-            && !project.chars().any(char::is_control),
-        "Invalid Master project name"
-    );
     start.validate()?;
-    Ok((project.clone(), start))
+    let cwd = vendetta_protocol::master_directory();
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&cwd)
+        .context("Create the Master's folder")?;
+    ensure!(
+        cwd.to_str()
+            .is_some_and(|cwd| !cwd.chars().any(char::is_control)),
+        "Invalid Master folder"
+    );
+    Ok((vendetta_protocol::CHATS.to_owned(), cwd, start))
 }
 
 /// What a host launches to start the Master in `cwd`, resuming `resume`
@@ -168,9 +168,7 @@ fn from(
 
 /// Whether `start_master` can launch the Master: `[master.start]` is set.
 pub(crate) fn startable() -> bool {
-    CONFIGURATION
-        .get()
-        .is_some_and(|config| config.start.is_some() && !config.project.is_empty())
+    on()
 }
 
 /// The lock file is permanent: unlinking it would split concurrent lock owners.

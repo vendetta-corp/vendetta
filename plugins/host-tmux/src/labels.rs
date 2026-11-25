@@ -183,6 +183,7 @@ mod tests {
             window_index: 1,
             window_name: "tab".into(),
             sessions: Vec::new(),
+            master: false,
             muted: false,
             conversation_key: String::new(),
             manager: false,

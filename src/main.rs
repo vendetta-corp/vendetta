@@ -492,7 +492,7 @@ fn main() -> Result<()> {
         }
         Some(Action::MasterFocus) => {
             let client = hosts.current_viewport(cli.client.as_deref())?;
-            chooser::navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
+            chooser::navigation::focus_master(&hosts, client.as_deref())
         }
         Some(Action::LastAgent) => {
             chooser::navigation::focus_previous_agent(&hosts, cli.client.as_deref())
@@ -509,9 +509,8 @@ fn main() -> Result<()> {
         Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?
-                    == Some(config.master.project.as_str()),
-                "Master startup requires the configured master socket"
+                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?.is_some(),
+                "Master startup requires [master.start] and the configured master socket"
             );
             let receipt = control::methods::Control::new(hosts.clone())
                 .call("start_master", serde_json::json!({}))?;
@@ -526,7 +525,6 @@ fn main() -> Result<()> {
         }) => hosts::shortcut::command(
             &hosts,
             cli.config.as_deref(),
-            &config,
             action,
             &key,
             window,

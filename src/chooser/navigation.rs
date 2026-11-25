@@ -18,7 +18,7 @@ fn worker(name: &str) -> Result<vendetta_protocol::Client> {
 /// selected terminal.
 /// The Master's pane, shown in `viewport`; a chooser showing there selects
 /// the Master itself instead.
-pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>, project: &str) -> Result<()> {
+pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>) -> Result<()> {
     let worker = worker("master-focus")?;
     if let Some(viewport) = viewport
         && worker
@@ -29,9 +29,7 @@ pub(crate) fn focus_master(hosts: &Hosts, viewport: Option<&str>, project: &str)
     {
         return Ok(());
     }
-    let found = worker.request(&MasterLocation {
-        project: Some(project.to_owned()),
-    })?;
+    let found = worker.request(&MasterLocation {})?;
     let target = found.location.context("The Master agent is not running")?;
     hosts.show(viewport, &target)
 }
@@ -47,12 +45,16 @@ pub(crate) fn focus_agent(hosts: &Hosts, viewport: Option<&str>, pane: &str) -> 
     hosts.show(viewport, &target)
 }
 
-/// The Master's pane among `panes`; a linked pane prefers its membership in
-/// the project session.
+/// The Master's pane among `panes`: its agent's, in the Master's folder in
+/// `project`; a linked pane prefers its membership in the project session.
 pub(crate) fn master_target(panes: &[Pane], project: &str) -> Result<TerminalRef> {
     let candidates: Vec<_> = panes
         .iter()
-        .filter(|pane| !pane.dead && pane.project() == project && !pane.agents.is_empty())
+        .filter(|pane| {
+            !pane.dead
+                && !pane.agents.is_empty()
+                && crate::agents::launch::master_pane(project, pane)
+        })
         .collect();
     let first = candidates
         .iter()
@@ -279,7 +281,9 @@ mod tests {
             updated_ms: 1,
             source: "hook".into(),
             question_pending: false,
-            cwd: String::new(),
+            cwd: vendetta_protocol::master_directory()
+                .to_string_lossy()
+                .into_owned(),
             bridge_stale_ms: None,
         };
         let mut shell = master_pane();
@@ -367,7 +371,9 @@ mod tests {
             updated_ms: 1,
             source: "hook".into(),
             question_pending: false,
-            cwd: String::new(),
+            cwd: vendetta_protocol::master_directory()
+                .to_string_lossy()
+                .into_owned(),
             bridge_stale_ms: None,
         };
         let pane = |id: &str, agent: Option<&Agent>| {

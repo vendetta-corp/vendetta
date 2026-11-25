@@ -13,13 +13,12 @@ const ENDED_LIMIT: usize = 10;
 const SCHEDULE_LIMIT: usize = 6;
 
 /// The overview from `list_agents`, `list_history`, the schedule snapshot,
-/// and the hub's tasks, each as their callers return them. Agents in the
-/// `master` project are named Master, as notifications name them: its
+/// and the hub's tasks, each as their callers return them. The Master's
+/// entries (`master`) are named Master, as notifications name them: its
 /// terminal title is often a stale task name.
 pub(crate) fn build(
     agents: &Value,
     history: &Value,
-    master: &str,
     schedules: Option<&scheduling::Snapshot>,
     tasks: Value,
     now: DateTime<Utc>,
@@ -101,7 +100,8 @@ pub(crate) fn build(
                 "project":project,"state":"exited","detail":"","updated_ms":entry["updated_ms"],
                 "pane":"","pid":entry["pid"],"process_key":entry["process_key"],
                 "conversation_key":entry["conversation_key"],"muted":entry["muted"] == true,
-                "kept":entry["kept"] == true,"ephemeral":entry["ephemeral"] == true,
+                "kept":entry["kept"] == true,"master":entry["master"] == true,
+                "ephemeral":entry["ephemeral"] == true,
                 "manager":entry["manager"] == true,"managers":managers(entry)});
             if let Some(at) = entry.get("deletes_ms") {
                 ended["deletes_ms"] = at.clone();
@@ -116,7 +116,7 @@ pub(crate) fn build(
     ended.truncate(ENDED_LIMIT);
     let named = |list: &mut Vec<Value>| {
         for agent in list.iter_mut() {
-            if !master.is_empty() && agent["project"] == master {
+            if agent["master"] == true {
                 agent["title"] = json!("Master");
             }
         }
@@ -171,7 +171,7 @@ pub(super) fn agent(entry: &Value) -> Value {
         "project":entry["project"],"state":state,"detail":detail,
         "updated_ms":entry["updated_ms"],"pane":entry["pane"],"pid":entry["pid"],
         "process_key":entry["process_key"],"conversation_key":entry["conversation_key"],
-        "muted":entry["muted"] == true,"kept":entry["kept"] == true,
+        "muted":entry["muted"] == true,"kept":entry["kept"] == true,"master":entry["master"] == true,
         "ephemeral":entry["ephemeral"] == true,"manager":entry["manager"] == true,
         "managers":managers(entry)});
     if let Some(at) = entry.get("deletes_ms") {
@@ -316,10 +316,12 @@ mod tests {
         loading["starting"] = json!(true);
         let mut lead = live("lead", "idle", "alpha", 1);
         lead["team_working"] = json!(true);
+        let mut master = live("approval-early", "approval", "gamma", 2);
+        master["master"] = json!(true);
         let agents = json!({"agents":[
             live("ready-old","idle","beta",1), live("ready-new","idle","beta",5),
             working, live("asked-late","input","alpha",9),
-            live("approval-early","approval","gamma",2), loading, lead,
+            master, loading, lead,
         ]});
         let ended = |id: &str, ago_ms: i64| {
             json!({"id":id,"title":"","tab":"1: agent","provider":"fixture","project":"",
@@ -332,7 +334,7 @@ mod tests {
             {"id":"live","exited":false,"updated_ms":10_000_000_000_i64},
             {"id":"ready-old","exited":false,"updated_ms":7,"process_key":"key-ready-old"},
         ]});
-        let overview = build(&agents, &history, "gamma", None, no_tasks(None), now);
+        let overview = build(&agents, &history, None, no_tasks(None), now);
         let ids = |key: &str| -> Vec<String> {
             overview[key]
                 .as_array()
@@ -393,14 +395,7 @@ mod tests {
             running: true,
             runs: Vec::new(),
         };
-        let overview = build(
-            &json!({}),
-            &json!({}),
-            "",
-            Some(&snapshot),
-            no_tasks(None),
-            now,
-        );
+        let overview = build(&json!({}), &json!({}), Some(&snapshot), no_tasks(None), now);
         let schedules = &overview["schedules"];
         assert_eq!(schedules["worker_running"], true);
         assert_eq!(schedules["next"][0]["id"], "sooner");

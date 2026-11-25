@@ -304,6 +304,7 @@ pub(super) struct Candidate<'a> {
     pub(super) provider: &'a str,
     pub(super) session_id: &'a str,
     pub(super) project: &'a str,
+    pub(super) cwd: &'a str,
     /// Its last recorded activity: when it stopped, or last changed.
     pub(super) since_ms: i64,
     pub(super) activity: Activity,
@@ -321,6 +322,7 @@ impl<'a> Candidate<'a> {
             provider: &entry.provider,
             session_id: &entry.session_id,
             project: &entry.project,
+            cwd: &entry.cwd,
             since_ms: entry.updated_ms,
             activity: Activity::Stopped,
         }
@@ -466,7 +468,11 @@ impl Judge {
         }) {
             return Err(Reason::Declared);
         }
-        if self.master.as_deref() == Some(candidate.project) {
+        if crate::agents::master_start::is_master(
+            self.master.as_deref(),
+            candidate.project,
+            candidate.cwd,
+        ) {
             return Err(Reason::Master);
         }
         if [candidate.conversation, candidate.process]
@@ -544,12 +550,13 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
             continue;
         }
         let text = |name: &str| entry[name].as_str().unwrap_or_default().to_owned();
-        let (conversation, process, provider, session_id, project) = (
+        let (conversation, process, provider, session_id, project, cwd) = (
             text("conversation_key"),
             text("process_key"),
             text("provider"),
             text("session_id"),
             text("project"),
+            text("cwd"),
         );
         let (activity, since_ms) = if exited {
             let Some(stopped_ms) = entry["updated_ms"].as_i64() else {
@@ -565,6 +572,7 @@ pub(crate) fn mark(entries: &mut [Value], master: Option<&str>) {
             provider: &provider,
             session_id: &session_id,
             project: &project,
+            cwd: &cwd,
             since_ms,
             activity,
         }) {
@@ -609,7 +617,7 @@ pub(crate) fn plan(
         let (conversation, process) = keys(entry);
         let mut shown = json!({
             "conversation_key": conversation,
-            "title": if master == Some(entry.project.as_str()) { "Master".into() } else { entry.title.clone() },
+            "title": if crate::agents::master_start::is_master(master, &entry.project, &entry.cwd) { "Master".into() } else { entry.title.clone() },
             "project": entry.project,
             "provider": entry.provider,
             "stopped_ms": entry.updated_ms,
@@ -962,7 +970,7 @@ mod tests {
                 "remembered".into(),
             )]),
             requested: Ok(HashSet::from(["blocked".to_owned()])),
-            master: Some("master".into()),
+            master: Some(vendetta_protocol::CHATS.into()),
             live: HashSet::from(["running".to_owned()]),
         }
     }
@@ -978,9 +986,20 @@ mod tests {
             provider: "fixture",
             session_id,
             project,
+            cwd: "/work",
             since_ms: 1_000,
             activity: Activity::Stopped,
         }
+    }
+
+    /// The Master's folder, as a candidate's cwd.
+    fn master_cwd() -> &'static str {
+        Box::leak(
+            vendetta_protocol::master_directory()
+                .to_string_lossy()
+                .into_owned()
+                .into_boxed_str(),
+        )
     }
 
     #[test]
@@ -1015,7 +1034,14 @@ mod tests {
             at(candidate("blocked", "work", "s1")),
             Err(Reason::Requested)
         );
-        assert_eq!(at(candidate("plain", "master", "s1")), Err(Reason::Master));
+        let mut master = candidate("plain", vendetta_protocol::CHATS, "s1");
+        master.cwd = master_cwd();
+        assert_eq!(at(master), Err(Reason::Master));
+        // A chat beside the Master in Chats is an ordinary conversation.
+        assert_ne!(
+            at(candidate("plain", vendetta_protocol::CHATS, "s1")),
+            Err(Reason::Master)
+        );
         assert_eq!(at(candidate("manager", "work", "s1")), Err(Reason::Manager));
         // A member stays while its manager runs; one whose manager stopped goes.
         assert_eq!(at(candidate("led", "work", "s1")), Err(Reason::Team));
@@ -1096,7 +1122,8 @@ mod tests {
             // Exclusions stand: the Master, a manager with members, a
             // member while its manager runs.
             let mut master = live("fleeting", Activity::Idle);
-            master.project = "master";
+            master.project = vendetta_protocol::CHATS;
+            master.cwd = master_cwd();
             assert_eq!(judge.verdict(&master), Err(Reason::Master));
             let mut member = live("fleeting-member", Activity::Idle);
             member.process = "led";
