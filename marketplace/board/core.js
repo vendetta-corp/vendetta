@@ -1,6 +1,7 @@
 // State for this page: loads it, saves only the page's own keys onto the latest
-// stored state (the agent's writes stay), follows a new `session`, and reloads
-// when the page comes back to the screen.
+// stored state (the agent's writes stay), follows the state file live where the
+// client can (vendetta.state.onchange) and on coming back to the screen, and
+// switches to a new `session`.
 const Page = (() => {
   const app = window.vendetta; // undefined outside the Vendetta app
   const P = {
@@ -42,15 +43,17 @@ const Page = (() => {
   };
 
   const plan = (value) => JSON.stringify({ ...value, ...Object.fromEntries(P.own.map((k) => [k, null])) });
-  let pending;
+  let pending, dirty = false; // dirty: the page's own keys have changes not saved yet
   P.save = () => {
     if (!P.loaded || !app) return;
+    dirty = true;
     clearTimeout(pending);
     pending = setTimeout(flush, 300);
   };
   async function flush() {
     clearTimeout(pending);
     if (!P.loaded || !app || !P.doc) return;
+    dirty = false;
     try {
       const stored = normalize(await app.state.load());
       if (stored && stored.session !== P.doc.session) {
@@ -68,6 +71,27 @@ const Page = (() => {
     }
   }
   P.flush = flush;
+
+  // Redraws now, or once the owner leaves the field they are typing in.
+  let deferred = false;
+  const typing = () => document.activeElement?.matches?.('input:not([readonly]), textarea, select');
+  function redraw() { if (typing()) deferred = true; else P.draw(); }
+  document.addEventListener('focusout', () => setTimeout(() => { if (deferred && !typing()) { deferred = false; P.draw(); } }, 0));
+
+  // A new value from the state file (the agent) or another device's save.
+  function adopt(value) {
+    const next = normalize(value);
+    if (!next || !P.loaded) return;
+    if (!P.doc || next.session !== P.doc.session) {
+      const had = !!P.doc;
+      P.doc = next; deferred = false; P.draw();
+      if (had) P.toast('A new one arrived from your agent');
+      return;
+    }
+    if (dirty) for (const key of P.own) next[key] = P.doc[key]; // unsaved edits here win
+    P.doc = next;
+    redraw();
+  }
 
   async function reload() {
     try {
@@ -101,6 +125,7 @@ const Page = (() => {
     });
     if (!app) { $('offline').hidden = false; P.draw(); return; }
     await reload();
+    try { if (typeof app.state.onchange === 'function') P.unwatch = app.state.onchange(adopt); } catch {}
   };
   return P;
 })();

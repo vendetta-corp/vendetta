@@ -10,7 +10,8 @@ it is the same sheet.
 
 `vendetta apps use` prints the state file. You write every key but `edits`; the page
 writes only `edits`, onto the state it just loaded. Write a temporary file and rename it
-over the state file.
+over the state file. The open page follows the state file: what you write shows without
+reopening.
 
 ```json
 {

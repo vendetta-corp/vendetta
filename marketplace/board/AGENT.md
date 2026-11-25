@@ -9,7 +9,8 @@ and send you the moves and the new order. Keep the `session` while it is the sam
 
 `vendetta apps use` prints the state file. You write every key but `board`; the page
 writes only `board`, onto the state it just loaded. Write a temporary file and rename it
-over the state file.
+over the state file. The open page follows the state file: what you write shows without
+reopening.
 
 ```json
 {

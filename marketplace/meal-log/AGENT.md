@@ -8,7 +8,8 @@ the totals against the targets, and sends you the day. Each day is a new `sessio
 
 `vendetta apps use` prints the state file. You write every key but `log`; the page
 writes only `log`, onto the state it just loaded. Write a temporary file and rename it
-over the state file.
+over the state file. The open page follows the state file: what you write shows
+without reopening.
 
 ```json
 {
