@@ -1351,18 +1351,11 @@ listen = "{relay_socket}"
         status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
         people.people('update', '--master', 'off', '--', ana)
         assert status(f'vendetta.{ana}.master') == 'exited', status(f'vendetta.{ana}.master')
-        assert '[master]\nkept = "master"\nproject = ""' in config.read_text(), config.read_text()
+        assert '[master.start]' not in config.read_text(), config.read_text()
         assert status(f'vendetta.{bo}.master') == 'running', 'his Master stopped too'
-        # Kept for her Master, it is not hers to see or start agents in.
-        control = owned_worker.Control(envs[ana])
-        listed = [p['name'] for p in control.call('container_projects')['projects']]
-        assert 'master' not in listed, listed
-        control.close()
-        refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
-        assert refused.returncode != 0 and 'kept for your Master' in refused.stderr, refused.stderr
         # On again: a Master of hers runs, as after add.
         people.people('update', '--master', 'on', '--', ana)
-        assert '[master]\nproject = "master"' in config.read_text(), config.read_text()
+        assert '[master.start]' in config.read_text(), config.read_text()
         control = owned_worker.Control(envs[ana])
         wait(lambda: any(a.get('machine') and a['project'] == 'master' and a['title'] == 'Master'
                          for a in control.call('list_agents')['agents']), 'her Master back', timeout=180)

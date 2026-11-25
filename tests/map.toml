@@ -221,6 +221,11 @@ paths = ["src/agents/auto_delete.rs", "src/agents/kept.rs", "src/agents/deletion
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/chats.py"
+paths = ["src/agents/chats.rs", "src/agents/master_start.rs", "crates/protocol/src/chats.rs", "src/control/methods/launch.rs", "tests/chats.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/teams.py"
 paths = ["src/agents/teams.rs", "src/agents/overview.rs", "integrations/manager-prompt.md"]
 before = ["itest"]
