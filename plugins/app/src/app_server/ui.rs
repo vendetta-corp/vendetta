@@ -89,6 +89,7 @@ fn shown(shared: &Shared, page: &Page) -> Page {
                 .get(key)
                 .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
                 .cloned();
+            open_chat(node, topic.as_deref());
             node["chat"] = json!(topic);
         }
         if node["kind"] != "agent" || !node["agent"].is_object() {
@@ -105,6 +106,50 @@ fn shown(shared: &Shared, page: &Page) -> Page {
         node["agent"] = json!(agent);
     }
     shown
+}
+
+/// A node naming its chat: its actions' `{navigate: {chat: {}}}` open that
+/// chat, and are left out while it has none here.
+fn open_chat(node: &mut Value, topic: Option<&str>) {
+    let Some(actions) = node["actions"].as_array_mut() else {
+        return;
+    };
+    let mut kept = Vec::with_capacity(actions.len());
+    for mut action in actions.drain(..) {
+        let chat = &mut action["on"]["navigate"]["chat"];
+        if chat.is_object() && chat.get("topic").is_none() {
+            match topic {
+                Some(topic) => *chat = json!({"topic": topic}),
+                None => continue,
+            }
+        }
+        kept.push(action);
+    }
+    *actions = kept;
+}
+
+/// What a device typed into an `ask`'s fields: up to 4 `{ID: text}`, each a
+/// lowercase word and one line of at most 2,000 characters.
+fn typed_fields(value: &Value) -> Result<Option<Value>> {
+    let Some(fields) = value.as_object() else {
+        ensure!(value.is_null(), "context.fields is an object");
+        return Ok(None);
+    };
+    ensure!(fields.len() <= 4, "context.fields: at most 4");
+    for (id, text) in fields {
+        let text = text.as_str().context("context.fields holds text")?;
+        ensure!(
+            !id.is_empty()
+                && id.len() <= 32
+                && id.chars().all(|c| c.is_ascii_lowercase() || c == '_'),
+            "context.fields: ids are lowercase words"
+        );
+        ensure!(
+            text.chars().count() <= 2000 && !text.chars().any(char::is_control),
+            "context.fields.{id}: at most 2000 characters, one line"
+        );
+    }
+    Ok(Some(Value::Object(fields.clone())))
 }
 
 fn page_frame(plugin: &str, page: &str, held: &Page, request: Option<&str>) -> Value {
@@ -224,6 +269,9 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
             );
             typed.insert(field.into(), json!(text));
         }
+    }
+    if let Some(fields) = typed_fields(&value["context"]["fields"])? {
+        typed.insert("fields".into(), fields);
     }
     spawn_reply(shared, connection, move |shared| {
         let mut reply = json!({"type": "ui_action_result", "request": request});
@@ -460,4 +508,32 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
             }
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_key_node_s_open_chat_actions_get_its_topic_or_go() {
+        let mut node = json!({"kind": "row", "chat_key": "k", "actions": [
+            {"label": "Open chat", "on": {"navigate": {"chat": {}}}},
+            {"label": "Close", "on": {"action": "close"}}]});
+        let mut gone = node.clone();
+        open_chat(&mut node, Some("t1"));
+        assert_eq!(node["actions"][0]["on"], json!({"navigate": {"chat": {"topic": "t1"}}}));
+        open_chat(&mut gone, None);
+        assert_eq!(gone["actions"], json!([{"label": "Close", "on": {"action": "close"}}]));
+    }
+
+    #[test]
+    fn typed_fields_are_bounded() {
+        assert_eq!(typed_fields(&Value::Null).unwrap(), None);
+        let fields = json!({"name": "ana", "url": "https://ana.example/apps/index.json"});
+        assert_eq!(typed_fields(&fields).unwrap(), Some(fields));
+        for bad in [json!("x"), json!({"Name": "x"}), json!({"a": "x\ny"}), json!({"a": 1}),
+            json!({"a": "", "b": "", "c": "", "d": "", "e": ""}), json!({"a": "x".repeat(2001)})] {
+            assert!(typed_fields(&bad).is_err(), "{bad}");
+        }
+    }
 }
