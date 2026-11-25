@@ -85,7 +85,7 @@ def main():
             'home': ('home', 4 * DAY, 'auto-home'),
             'exact': ('work', 4 * DAY, 'sched-exact'),
             'reused': ('work', 4 * DAY, 'sched-reuse'),
-            'master': ('hq', 4 * DAY, 'auto-master'),
+            'master': (owned_worker.CHATS, 4 * DAY, 'auto-master'),
             'manager': ('work', 4 * DAY, 'auto-manager'),
             'blocked': ('work', 4 * DAY, 'auto-blocked'),
             'led': ('work', 4 * DAY, 'auto-led'),
@@ -98,7 +98,9 @@ def main():
                 boot=BOOT, server=socket, pane=f'%{9000 + index}', tmux_session='$90', provider='omp',
                 pid=pid, process_start='100', session_id=session, state='idle', detail='Session ended',
                 activity='stopped', updated_ms=now - age, title=f'Auto {name}', project=project,
-                tab='0: agents', cwd=str(workdir),
+                tab='0: agents',
+                # The Master: in Chats, in its folder.
+                cwd=str(owned_worker.master_directory(env, make=True) if name == 'master' else workdir),
                 session_file=str(conversation_file) if name == 'gone-topic' else '')
         private(history / 'fixture.json', list(entries.values()))
         conversation = {name: key('conversation', 'omp', entry['session_id'])
@@ -146,9 +148,9 @@ def main():
             config.write_text(owned_worker.tmux_table(socket) + '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n'
                               + '[plugins.telegram]\nowner_id = 1\n'
                               + 'token = { env = "VENDETTA_TEST_TELEGRAM_TOKEN_UNSET" }\n'
-                              + '[master]\nproject = "hq"\n'
+                              + owned_worker.master_start()
                               + f'[auto_delete]\nenabled = {"true" if enabled else "false"}\n'
-                              + 'after = "72h"\nprojects = ["^work", "^coach", "^hq"]\n'
+                              + 'after = "72h"\nprojects = ["^work", "^coach", "^Chats$"]\n'
                               + f'skip_projects = ["^coach$"]\n# {note}\n')
 
         configure(False)
@@ -184,6 +186,7 @@ def main():
                     entry = shown[value]
                     assert entry['exited'] is True and entry['kept'] is False, (name, entry)
                     assert 'deletes_ms' not in entry, ('deletes_ms while off', name, entry)
+                    assert entry.get('master', False) == (name == 'master'), (name, entry)
                 live = wait_for(lambda: [agent for agent in rpc.call('list_agents')['agents']
                                          if agent['session_id']], 'The live fixture was not listed')
                 assert all(agent['kept'] is False for agent in live), live
