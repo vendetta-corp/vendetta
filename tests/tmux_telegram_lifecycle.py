@@ -35,6 +35,7 @@ import time
 import zlib
 import wave
 
+import owned_worker
 import plugin_smoke
 import tmux_control
 from tmux_message_resume import wait_for
@@ -530,7 +531,8 @@ def main():
         socket = str(root / 'tmux.sock')
         (root / 'config/vendetta').mkdir()
         (root / 'config/vendetta/config.toml').write_text(
-            '[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n[master]\nproject = "owned-master"\n'
+            '[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n'
+            + owned_worker.master_start() +
             '[[master.sessions.profiles]]\nname = "reader"\nprovider = "omp"\ndescription = "Owned read-only tools"\n'
             'skills = []\ntools = ["read"]\nmodel = "openai/fixture"\n')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
@@ -1312,15 +1314,16 @@ def main():
                 smoke_log.seek(0)
                 print(smoke_log.read())
 
-                # A configured Master is a singleton even during concurrent startup.
+                # A configured Master is a singleton even during concurrent startup: in Chats, in its folder.
+                master_folder = owned_worker.master_directory(env, make=True)
                 master_shell = subprocess.check_output(tmux + [
-                    'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'owned-master', '-n', 'manual-master-shell',
-                    '-c', str(root / 'project'), '/bin/sh', '-i'], env=env, text=True).strip()
+                    'new-session', '-d', '-P', '-F', '#{pane_id}', '-s', owned_worker.CHATS, '-n', 'manual-master-shell',
+                    '-c', str(master_folder), '/bin/sh', '-i'], env=env, text=True).strip()
                 wait_for(lambda: subprocess.check_output(tmux + [
                     'display-message', '-p', '-t', master_shell, '#{pane_current_command}'],
                     env=env, text=True).strip() == 'sh', 'Owned Master shell did not become idle')
-                master_windows = manual_windows('owned-master')
-                create = {'provider': 'omp', 'project': 'owned-master', 'cwd': str(root / 'project')}
+                master_windows = manual_windows(owned_worker.CHATS)
+                create = {'provider': 'omp', 'project': owned_worker.CHATS, 'cwd': str(master_folder)}
                 other_rpc = tmux_control.Worker(socket, env)
                 try:
                     barrier = threading.Barrier(2)
@@ -1336,14 +1339,15 @@ def main():
                     assert 'master' in rejected['error'].lower(), rejected
                     receipt = next(result['result'] for result in results if result.get('error') is None)
                     assert receipt['placement'] == 'managed', receipt
-                    assert_managed(receipt, 'owned-master')
-                    assert manual_windows('owned-master') == master_windows
+                    assert_managed(receipt, owned_worker.CHATS)
+                    assert manual_windows(owned_worker.CHATS) == master_windows
                 finally:
                     other_rpc.close()
 
                 def live_master():
                     agents = call('list_agents')['agents']
-                    masters = [a for a in agents if a['project'] == 'owned-master']
+                    masters = [a for a in agents if a.get('master')]
+                    assert all(a['project'] == owned_worker.CHATS for a in masters), masters
                     assert len(masters) <= 1, masters
                     return masters[0] if masters and masters[0]['state'] in ('idle', 'input') else None
 
@@ -1356,8 +1360,8 @@ def main():
 
                 def seed_master(prompt):
                     agent = wait_for(live_master, 'Singleton Master did not become ready')
-                    assert_managed(agent, 'owned-master')
-                    assert manual_windows('owned-master') == master_windows
+                    assert_managed(agent, owned_worker.CHATS)
+                    assert manual_windows(owned_worker.CHATS) == master_windows
                     wait_for(lambda: call('read_agent', {
                         'id': agent['id'], 'lines': 1, 'check_input': True}).get('input_ready'),
                         'Master native input bridge did not become ready')
@@ -1372,7 +1376,7 @@ def main():
                                     if saved_session(p) == retired['session_id'])
                 call('list_history')
                 os.kill(retired['pid'], signal.SIGTERM)
-                wait_for(lambda: not any(a['project'] == 'owned-master'
+                wait_for(lambda: not any(a.get('master')
                                          for a in call('list_agents')['agents']),
                          'Owned previous Master did not exit')
                 wait_for(lambda: any(h['session_id'] == retired['session_id'] and h['exited']
@@ -1393,7 +1397,7 @@ def main():
 
                 def bound_master():
                     s = status()
-                    agents = [a for a in s.get('agents', []) if a['project'] == 'owned-master']
+                    agents = [a for a in s.get('agents', []) if a['project'] == owned_worker.CHATS]
                     topics = [t for t in s.get('topics', []) if not t['deleted']]
                     if len(agents) == len(topics) == 1:
                         agent, topic = agents[0], topics[0]
@@ -1453,8 +1457,8 @@ def main():
                 subprocess.run(scheduled + [
                     'add', '--id', 'old-master', '--cron', '* * * * *',
                     '--provider', 'omp', '--session-id', retired['session_id'],
-                    '--session-file', str(retired_file), '--cwd', str(root / 'project'),
-                    '--tmux-session', 'owned-master', '--prompt', 'Never fork the old Master.'],
+                    '--session-file', str(retired_file), '--cwd', str(master_folder),
+                    '--tmux-session', owned_worker.CHATS, '--prompt', 'Never fork the old Master.'],
                     env=env, check=True, capture_output=True, text=True)
                 before_panes = subprocess.check_output(
                     tmux + ['list-panes', '-a', '-F', '#{pane_id}'], env=env, text=True)
@@ -1562,9 +1566,6 @@ def main():
                 baseline = len(model_requests)
                 inject('/session')
                 project_menu = wait_for(lambda: menu('wizard-project'), 'Running project menu missing')
-                assert not any(button['text'] == 'owned-master'
-                               for row in project_menu['reply_markup']['inline_keyboard']
-                               for button in row), 'Master project was offered for a new worker session'
                 assert not any(button['text'] == 'vendetta-managed'
                                for row in project_menu['reply_markup']['inline_keyboard']
                                for button in row), 'Physical managed storage leaked into project choices'

@@ -62,7 +62,7 @@ def main():
         port = app_transport.free_port()
         config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
         config.parent.mkdir()
-        config.write_text(owned_worker.tmux_table(socket) + '[master]\nproject = "hq"\n'
+        config.write_text(owned_worker.tmux_table(socket)
                           + f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
                           + f'public_url = "wss://example.invalid:{port}/v1"\n')
         log = temp / 'worker.log'

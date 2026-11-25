@@ -156,7 +156,7 @@ def main():
         socket = str(root / 'tmux.sock')
         tmux = [str(root / 'bin/tmux'), '-S', socket]
         (root / 'config/vendetta').mkdir()
-        (root / 'config/vendetta/config.toml').write_text('[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n[master]\nproject = "owned-master"\n')
+        (root / 'config/vendetta/config.toml').write_text('[plugins.host-tmux]\nsocket = ' + json.dumps(socket) + '\n')
         rpc = smoke = None
         client = None
         client_master, client_slave = pty.openpty()

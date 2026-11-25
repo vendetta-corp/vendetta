@@ -161,8 +161,49 @@ def tmux_host(binary, socket, env, directory):
         yield process
 
 
+def own_data(env):
+    """Gives `env` an XDG_DATA_HOME of the test's own, in its state, unless
+    it has one apart from the owner's: the worker makes the Master's folder and
+    each chat's there (`vendetta_protocol::data_directory`). Changes `env` in
+    place, so what the test launches with it after agrees. Returns the
+    Vendetta data directory."""
+    owner = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')
+    if not env.get('XDG_DATA_HOME') or Path(env['XDG_DATA_HOME']).resolve() == Path(owner).resolve():
+        env['XDG_DATA_HOME'] = str(Path(env['XDG_STATE_HOME']) / 'data')
+    return Path(env['XDG_DATA_HOME']) / 'vendetta'
+
+
+def master_directory(env, make=False):
+    """The Master's folder for `env`'s data, its cwd (in session Chats). With
+    `make`, made, as the worker does when it starts the Master, for a test
+    that places its Master itself."""
+    folder = own_data(env) / 'master'
+    if make:
+        folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def chats_directory(env):
+    """Where the worker makes each chat's folder for `env`'s data."""
+    return own_data(env) / 'chats'
+
+
+# The project and tmux session that hold the Master and every chat.
+CHATS = 'Chats'
+
+
+def master_start(command=None):
+    """`[master.start]` config lines, which turn the Master on: started with
+    `command`, else the default harness's launcher. A test that places its
+    Master itself, in session Chats and `master_directory`, needs it too."""
+    if command is None:
+        return '[master.start]\n'
+    return f'[master.start]\ncommand = {json.dumps([str(part) for part in command])}\n'
+
+
 @contextlib.contextmanager
 def worker(binary, socket, config, env, log):
+    own_data(env)
     if serves(config, 'shortcuts'):
         # Its binds would take the owner's keys on the real desktop.
         table = tomllib.loads(Path(config).read_text())['plugins']['shortcuts']
