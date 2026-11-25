@@ -170,6 +170,13 @@ def own_data(env):
     owner = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')
     if not env.get('XDG_DATA_HOME') or Path(env['XDG_DATA_HOME']).resolve() == Path(owner).resolve():
         env['XDG_DATA_HOME'] = str(Path(env['XDG_STATE_HOME']) / 'data')
+        # Rootless Podman keeps its images and containers in XDG_DATA_HOME:
+        # the owner's store, as before, so the test's runtime calls and the
+        # worker's see the same containers.
+        containers = Path(env['XDG_DATA_HOME']) / 'containers'
+        if not containers.exists() and not containers.is_symlink():
+            containers.parent.mkdir(parents=True, exist_ok=True)
+            containers.symlink_to(Path(owner) / 'containers', target_is_directory=True)
         # The app plugin serves the web client from the data folder; a stand-in
         # page, so a test never serves the owner's installed one.
         web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
