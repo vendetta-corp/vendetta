@@ -39,6 +39,7 @@ public enum UiOn: Equatable, Hashable, Sendable {
     /// The app pages a `navigate` names.
     public static let routes: Set<String> = [
         "chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home",
+        "page_view",
     ]
 
     /// A click this app can follow; nil for an unknown kind or route.
@@ -64,6 +65,11 @@ public enum UiOn: Equatable, Hashable, Sendable {
             }
             // A forward carries the words it puts in the chat the owner picks.
             if name == "forward", fields["draft"]?.isEmpty ?? true { return nil }
+            // A page_view's page is read by the kit; its preview is no text.
+            if name == "page_view" {
+                guard let view = PageView(route: json["navigate"]) else { return nil }
+                fields = view.fields
+            }
             self = .navigate(name, fields)
         } else {
             return nil
