@@ -434,8 +434,8 @@ claim, registers nothing; `vendetta config check` and the worker's log say so.
 
 Vendetta's own: `vendetta tui`, the chooser, on unless `[plugins.tui] enabled = false`,
 `vendetta app` (`pair`, `devices`, `revoke`, `recovery`) while `[plugins.app]` is on,
-`vendetta telegram recovery` and `vendetta discord recovery` while theirs are on, and `vendetta diff` ([changes](/using/changes/)) while
-`[plugins.diff]` is on.
+`vendetta telegram recovery` and `vendetta discord recovery` while theirs are on, `vendetta diff` ([changes](/using/changes/)) while
+`[plugins.diff]` is on, and `vendetta apps` ([marketplace](/using/marketplace/)) while `[plugins.apps]` is on.
 
 ### Roles
 
