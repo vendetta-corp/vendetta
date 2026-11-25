@@ -21,8 +21,10 @@ and its `text` a line under the title, two at most; its words carry `ui-row-open
 the row's own identifier, since isim gives a page's first control the page's. A `grid` measures
 its room: tiles once two columns fit (`min_width`), else a ruled list; a grid whose tiles have
 `media` is a gallery of cards, two across under 500 points and as many 210-point cards as fit
-above, each card's `page_preview` on top (`PagePreviewView`, faded at its foot) and, on a phone,
-no icon. A grid or section with nothing left after filtering draws nothing; `collapsed: true`
+above, each card's `page_preview` on top (`PagePreviewView`, faded at its foot) and its words in
+one flat column beneath (no icon and smaller words on a phone); previews open and draw two at a
+time from the top (`PreviewTurns`), the rest still until their turn, since a grid makes every
+cell at once. A grid or section with nothing left after filtering draws nothing; `collapsed: true`
 is a title with a chevron, opened on this device (a document keeps such a section one block). A
 `page_preview` alone is the app on a rounded frame; a `media` stack (`UiMediaStack`) puts it
 260 points wide beside the rest from 600 points of room, else centred above it. An `ask` with
