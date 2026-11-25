@@ -88,7 +88,10 @@ Checked on every ref move of the base and each minute for open changes, in the m
 | PR merged on the host | the PR lookup below says merged, whatever the refs say |
 
 A deleted branch with none of these is `open` with "branch gone" until the agent or
-owner closes it; its revisions stay browsable from the pins.
+owner closes it; its revisions stay browsable from the pins. A merged change is read again only when
+its branch moves: one whose branch or base is gone reads nothing and logs nothing.
+A page the worker refuses is logged once and never ends the plugin; so is a lasting
+error reading an open change.
 
 ## Watching
 
@@ -159,7 +162,7 @@ None of these name diffs.
 
 | Where | What |
 |---|---|
-| `nav` `changes` | Changes: all changes, newest activity first; `filter_bar` project, agent, team (managers), state; badge = changes with open comments |
+| `nav` `changes` | Changes: all changes, newest activity first; `filter_bar` project, agent, team (managers), state, its project and agent options those of the most recently active changes, as many as the worker's 16 KiB a node holds (the rest found by search); the newest 3000 changes in lists of 500, older ones in `vendetta diff list`; badge = changes with open comments |
 | `chat_menu` `changes` | "Changes" → action replying `{page: "agent:KEY"}` |
 | `agent:KEY` | that conversation's changes, open first, then closed and merged by date |
 | `team:KEY` | a manager's members' changes grouped by member, any depth; linked from the manager's agent page and its chat menu |

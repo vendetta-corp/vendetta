@@ -183,6 +183,8 @@ struct Plugin {
     archived: HashMap<String, String>,
     texts: comments::Texts,
     badge: Option<usize>,
+    /// The last error said of each thing, so a lasting one is said once.
+    said: HashMap<String, String>,
 }
 
 impl Plugin {
@@ -237,10 +239,11 @@ impl Plugin {
             let mirror = self.mirrors.get_mut(common).expect("opened above");
             let change = self.store.changes.get_mut(&id).expect("listed above");
             let before = change.revisions.len();
-            match change.refresh(mirror, now) {
-                Ok(moved) => changed |= moved,
-                Err(error) => eprintln!("vendetta-diff: change {id}: {error:#}"),
+            let refreshed = change.refresh(mirror, now);
+            if let Ok(moved) = &refreshed {
+                changed |= moved;
             }
+            self.say(&format!("change {id}"), refreshed.as_ref().err());
             // A new revision: uncommitted comments whose line it holds move onto it.
             if self.store.changes[&id].revisions.len() > before {
                 match self.carry(&id) {
@@ -685,17 +688,39 @@ impl Plugin {
         Ok(())
     }
 
+    /// Says an error of `what` once, until it changes or clears.
+    fn say(&mut self, what: &str, error: Option<&anyhow::Error>) {
+        match error {
+            Some(error) => {
+                let said = format!("{error:#}");
+                if self.said.get(what) != Some(&said) {
+                    eprintln!("vendetta-diff: {what}: {said}");
+                    self.said.insert(what.to_owned(), said);
+                }
+            }
+            None => {
+                self.said.remove(what);
+            }
+        }
+    }
+
+    /// Sets a page, saying once why the worker refused it: one page refused
+    /// never ends the plugin, whose other pages and commands go on.
+    fn set_page(&mut self, page: &str, built: Value) {
+        let result = self.client.call_timeout("ui_set_page", built, CALL_TIME);
+        self.say(&format!("page {page}"), result.as_ref().err());
+    }
+
     /// Everything published again: the Changes page, each page held, and
     /// the nav's badge.
     fn publish(&mut self) -> Result<()> {
-        let changes = self.build(pages::CHANGES)?;
-        self.client
-            .call_timeout("ui_set_page", changes, CALL_TIME)?;
+        match self.build(pages::CHANGES) {
+            Ok(changes) => self.set_page(pages::CHANGES, changes),
+            Err(error) => self.say("page changes", Some(&error)),
+        }
         for page in self.held.clone() {
             match self.build(&page) {
-                Ok(built) => {
-                    self.client.call_timeout("ui_set_page", built, CALL_TIME)?;
-                }
+                Ok(built) => self.set_page(&page, built),
                 Err(_) => {
                     let _ = self.client.call_timeout(
                         "ui_remove_page",
@@ -713,14 +738,17 @@ impl Plugin {
             .filter(|c| pages::counts(c))
             .count();
         if self.badge != Some(badge) {
-            self.client.call_timeout(
+            let set = self.client.call_timeout(
                 "ui_set_contributions",
                 json!({"contributions": pages::contributions(badge),
                     "on_demand": ["change-", "commits-", "commit-", "work-", "agent-", "team-"],
                     "fresh": ["work-"]}),
                 CALL_TIME,
-            )?;
-            self.badge = Some(badge);
+            );
+            self.say("contributions", set.as_ref().err());
+            if set.is_ok() {
+                self.badge = Some(badge);
+            }
         }
         Ok(())
     }
@@ -1125,6 +1153,7 @@ fn run() -> Result<()> {
         archived: HashMap::new(),
         texts: comments::Texts::default(),
         badge: None,
+        said: HashMap::new(),
     };
     plugin.read_context()?;
     let owners: Vec<String> = plugin
