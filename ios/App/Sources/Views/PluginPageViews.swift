@@ -762,8 +762,14 @@ struct UiGrid: View {
                     let gap: CGFloat = gallery ? (narrow ? 8 : 16) : spacing
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap, alignment: .top), count: columns), spacing: gap) {
                         ForEach(keys, id: \.self) { key in
-                            UiNodeView(key: key, scope: scope)
-                                .frame(maxHeight: .infinity, alignment: .top)
+                            // Tiles of a line share its height; cards take their own, a page's
+                            // picture and two lines each, so layout measures each once.
+                            if gallery {
+                                UiNodeView(key: key, scope: scope)
+                            } else {
+                                UiNodeView(key: key, scope: scope)
+                                    .frame(maxHeight: .infinity, alignment: .top)
+                            }
                         }
                     }
                     .environment(\.uiTile, true)
@@ -1175,7 +1181,7 @@ struct UiRow: View {
         }
         .padding(.horizontal, tile ? Quiet.Metrics.insetPad : 0)
         .padding(.vertical, tile ? 2 : 0)
-        .frame(maxHeight: tile ? .infinity : nil, alignment: .top)
+        .frame(maxHeight: tile && !card ? .infinity : nil, alignment: .top)
         .overlay {
             if tile {
                 RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous)
