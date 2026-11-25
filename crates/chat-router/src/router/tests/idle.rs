@@ -135,7 +135,7 @@ fn idle_timeout_excludes_protected_unbound_unsafe_and_uncertain_conversations() 
         let (_directory, harness, mut router) = idle_fixture();
         age_idle(&mut router);
         match guard {
-            "master" => router.master_project = "project".into(),
+            "master" => configure_master(&harness, &mut router),
             "discord" => harness.lock().telegram = false,
             "unbound" => router.state.topics[0].destination = None,
             "provisional" => router.state.topics[0].session_known = false,

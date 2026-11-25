@@ -77,13 +77,14 @@ impl Router {
         Ok(agents)
     }
 
+    /// Whether the worker marks `agent` the Master, while the owner has one.
+    /// Every other agent in Chats is a chat, routed as any agent is.
+    pub(super) fn is_master(&self, agent: &Agent) -> bool {
+        self.has_master && agent.master
+    }
+
     pub(super) fn master<'a>(&self, agents: &'a [Agent]) -> Option<&'a Agent> {
-        if self.master_project.is_empty() {
-            return None;
-        }
-        let mut matches = agents
-            .iter()
-            .filter(|agent| agent.project == self.master_project);
+        let mut matches = agents.iter().filter(|agent| self.is_master(agent));
         let first = matches.next()?;
         (matches.next().is_none() && unique(agents, first)).then_some(first)
     }
@@ -109,7 +110,7 @@ impl Router {
             .filter(|value| bounded(value, 4096))
             .context("Missing Master physical server identity")?;
         ensure!(
-            receipt["project"] == self.master_project
+            receipt["project"] == vendetta_protocol::CHATS
                 && receipt["target"] == format!("{session}:{window}.{pane}")
                 && receipt["created"].is_boolean(),
             "Invalid Master launch receipt"
@@ -119,10 +120,7 @@ impl Router {
         loop {
             self.active()?;
             let agents = self.discover()?;
-            if agents
-                .iter()
-                .any(|agent| agent.project == self.master_project)
-            {
+            if agents.iter().any(|agent| self.is_master(agent)) {
                 let agent = self
                     .master(&agents)
                     .context("Master startup identity is ambiguous")?;
@@ -238,7 +236,7 @@ impl Router {
         let receipt = self.call(
             "confirm_master_start",
             json!({
-                "project": self.master_project, "target": target, "server_key": server, "id": agent.id,
+                "project": vendetta_protocol::CHATS, "target": target, "server_key": server, "id": agent.id,
             }),
         )?;
         ensure!(

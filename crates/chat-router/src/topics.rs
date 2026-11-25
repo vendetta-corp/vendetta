@@ -102,6 +102,7 @@ impl Router {
         self.state.projects.push(ProjectGroup {
             project: project.into(),
             id: None,
+            named: true,
         });
         self.save()?;
         self.active()?;
@@ -124,6 +125,65 @@ impl Router {
         Ok(Some(id))
     }
 
+    /// Puts the project groups and the Master's conversation in place, a few
+    /// a tick: each group named for its project (once) and Chats first; the
+    /// Master's conversation first in Chats. A failure is left for the next run.
+    pub(super) fn arrange_places(&mut self, agents: &[Agent]) -> Result<()> {
+        if !self.transport.groups_projects() {
+            return Ok(());
+        }
+        let mut budget = TOPICS_PER_TICK;
+        for index in 0..self.state.projects.len() {
+            let group = &self.state.projects[index];
+            let Some(id) = group.id.clone() else {
+                continue;
+            };
+            if budget == 0 {
+                return Ok(());
+            }
+            if !self.arranged.insert(id.clone()) {
+                continue;
+            }
+            budget -= 1;
+            let (project, rename) = (group.project.clone(), !group.named);
+            self.active()?;
+            let first = project == vendetta_protocol::CHATS;
+            if self
+                .transport
+                .arrange_group(&id, &project, rename, first)
+                .is_ok()
+                && rename
+            {
+                self.state.projects[index].named = true;
+                self.save()?;
+            }
+        }
+        let master = self
+            .master(agents)
+            .map(|agent| agent.conversation_key.clone());
+        let place = self
+            .state
+            .topics
+            .iter()
+            .filter(|topic| {
+                master.as_ref() == Some(&topic.conversation_key)
+                    && !topic.deleted
+                    && !topic.superseded
+                    && topic.pending.is_none()
+            })
+            .find_map(|topic| topic.destination.clone())
+            .filter(|destination| destination.group.is_some());
+        if let Some(destination) = place
+            && let Some(thread) = destination.thread.clone()
+            && budget > 0
+            && self.arranged.insert(thread)
+        {
+            self.active()?;
+            let _ = self.transport.place_first(&destination);
+        }
+        Ok(())
+    }
+
     pub(crate) fn adopt(&mut self, agent: &Agent, master: bool) -> Result<()> {
         if self.state.topics.iter().any(|topic| {
             recovery::quarantined_create(topic)
@@ -136,8 +196,8 @@ impl Router {
             return Ok(());
         }
         if self.state.topics.iter().any(|topic| {
-            matches!(&topic.pending, Some(Pending::ConversationReset { project, session, window, pane, .. })
-                if (project == &self.master_project && agent.project == *project)
+            matches!(&topic.pending, Some(Pending::ConversationReset { master, session, window, pane, .. })
+                if (*master && self.is_master(agent))
                     || agent.process_key == topic.process_key
                     || (agent.machine.is_none() && !agent.pane.is_empty()
                         && agent.tmux_session_id == *session && agent.window == *window && agent.pane == *pane

@@ -635,6 +635,7 @@ fn messages_into_a_muted_agents_topic_arrive_without_a_sound() {
         shares: Vec::new(),
         reload_pending: false,
         stale_ms: None,
+        master: false,
     }]);
     bot.send(&destination(), &text).unwrap();
     bot.request_reply(&destination(), "Which one?").unwrap();
@@ -682,6 +683,7 @@ fn an_approval_into_a_muted_agents_topic_sounds_unless_its_turn_is_quiet() {
         shares: Vec::new(),
         reload_pending: false,
         stale_ms: None,
+        master: false,
     }]);
     bot.set_alerting(true);
     bot.send(&destination(), &text).unwrap();

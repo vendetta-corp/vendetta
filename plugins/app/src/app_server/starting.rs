@@ -32,7 +32,7 @@ const FIRST_FIELDS: &[&str] = &[
 /// and replies `{topic}` at once.
 pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result<Value> {
     let manager = args["manager"] == true;
-    let (arguments, first) = if args["attachments"]
+    let (mut arguments, first) = if args["attachments"]
         .as_array()
         .is_some_and(|list| !list.is_empty())
     {
@@ -54,11 +54,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         });
         (arguments, first)
     };
-    let project = arguments["project"]
-        .as_str()
-        .filter(|project| !project.is_empty())
-        .context("Missing project")?
-        .to_owned();
+    let project = chat_project(&mut arguments)?;
     let provider = arguments["provider"]
         .as_str()
         .unwrap_or_default()
@@ -145,6 +141,25 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         manager.then_some(args["task"].clone()),
     );
     Ok(json!(wire::CreatedAgent { topic }))
+}
+
+/// The project the new chat opens in. Neither project nor folder is a new
+/// chat: in Chats, in a folder the worker makes, so neither goes to it.
+fn chat_project(arguments: &mut Value) -> Result<String> {
+    let given = |name: &str| {
+        arguments[name]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+    };
+    if given("project") {
+        return Ok(arguments["project"].as_str().unwrap_or_default().to_owned());
+    }
+    ensure!(!given("cwd"), "Missing project");
+    if let Some(fields) = arguments.as_object_mut() {
+        fields.remove("project");
+        fields.remove("cwd");
+    }
+    Ok(vendetta_protocol::CHATS.to_owned())
 }
 
 /// Documents and videos as a chat's send gives them: private files in the
@@ -307,7 +322,8 @@ fn run_start(
             .to_owned(),
         project: record.choices["project"]
             .as_str()
-            .unwrap_or_default()
+            .filter(|project| !project.is_empty())
+            .unwrap_or(vendetta_protocol::CHATS)
             .to_owned(),
         ..LaunchRecord::default()
     });

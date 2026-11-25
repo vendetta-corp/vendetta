@@ -131,6 +131,7 @@ fn interrupted_category_intent_blocks_its_project_after_restart() {
     router.state.projects.push(ProjectGroup {
         project: "project".into(),
         id: None,
+        named: true,
     });
     router.save().unwrap();
     drop(router);
@@ -309,5 +310,85 @@ fn a_chat_in_a_group_the_platform_opened_loads_only_where_the_platform_opens_cha
     assert_eq!(
         format!("{:#}", refused.unwrap_err()),
         "Invalid or duplicate messaging destination"
+    );
+}
+
+#[test]
+fn chats_goes_first_and_the_masters_conversation_first_in_it_once_a_run() {
+    let (directory, harness, mut router) = grouped_fixture();
+    configure_master(&harness, &mut router);
+    harness
+        .lock()
+        .agents
+        .push(project_agent(vendetta_protocol::CHATS, "chat"));
+    harness.lock().agents.push(project_agent("other", "other"));
+    router.tick().unwrap();
+    let chats = router.state.topics[0].destination.clone().unwrap();
+    assert_eq!(router.state.topics[0].name, "✓ Master");
+    assert_eq!(
+        router.state.topics[1].destination.as_ref().unwrap().group,
+        chats.group
+    );
+    let other = router.state.topics[2]
+        .destination
+        .as_ref()
+        .unwrap()
+        .group
+        .clone();
+    assert_eq!(
+        harness.lock().arranged_groups,
+        [
+            (chats.group.clone().unwrap(), "Chats".into(), false, true),
+            (other.unwrap(), "other".into(), false, false),
+        ]
+    );
+    assert_eq!(harness.lock().placed_first, [chats]);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().arranged_groups.len(), 2);
+    assert_eq!(harness.lock().placed_first.len(), 1);
+    // A new run checks the places again, never the names.
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    configure_master(&harness, &mut router);
+    router.tick().unwrap();
+    assert_eq!(harness.lock().arranged_groups.len(), 4);
+    assert!(
+        harness
+            .lock()
+            .arranged_groups
+            .iter()
+            .all(|(_, _, rename, _)| !rename)
+    );
+    assert_eq!(harness.lock().placed_first.len(), 2);
+}
+
+#[test]
+fn a_renamed_project_record_renames_its_group_once() {
+    let (directory, harness, mut router) = grouped_fixture();
+    router.tick().unwrap();
+    // As a migration leaves a record whose project was renamed.
+    let mut state: Value =
+        serde_json::from_slice(&fs::read(directory.path().join("state.json")).unwrap()).unwrap();
+    state["projects"][0]["project"] = json!("renamed");
+    state["projects"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("named");
+    drop(router);
+    fs::write(directory.path().join("state.json"), state.to_string()).unwrap();
+    harness.lock().arranged_groups.clear();
+    harness.lock().agents.clear();
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().arranged_groups,
+        [("group-1".into(), "renamed".into(), true, false)]
+    );
+    drop(router);
+    let mut router = reopen(&directory, &harness);
+    router.tick().unwrap();
+    assert_eq!(
+        harness.lock().arranged_groups[1],
+        ("group-1".into(), "renamed".into(), false, false)
     );
 }

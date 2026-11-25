@@ -59,10 +59,7 @@ impl Router {
                 self.question_state(agent)?.question.is_none(),
                 "Resolve the native question locally before /new"
             );
-            let fresh = self.target(
-                &agent.conversation_key,
-                agent.project == self.master_project,
-            )?;
+            let fresh = self.target(&agent.conversation_key, self.is_master(agent))?;
             ensure!(
                 fresh.id == agent.id
                     && fresh.process_key == agent.process_key
@@ -94,6 +91,7 @@ impl Router {
         self.state.topics[index].pending = Some(Pending::ConversationReset {
             sequence: update.sequence,
             project: agent.project.clone(),
+            master: self.is_master(agent),
             session: agent.tmux_session_id.clone(),
             window: agent.window.clone(),
             pane: agent.pane.clone(),
@@ -135,6 +133,7 @@ impl Router {
         let topic = &self.state.topics[index];
         let Some(Pending::ConversationReset {
             project,
+            master,
             session,
             window,
             pane,
@@ -144,7 +143,7 @@ impl Router {
         else {
             return None;
         };
-        let agent = if project == &self.master_project {
+        let agent = if *master {
             self.master(agents)?
         } else {
             agents

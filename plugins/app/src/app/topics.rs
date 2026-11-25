@@ -34,8 +34,9 @@ impl State {
             title: wire::clean_title(name, project.as_deref()),
             state,
             group: topic.group.clone(),
-            // Without a Master, the chat that was its keeps its name and nothing more.
-            master: self.has_master && name == "Master",
+            // The worker's flag, never the chat's name; without a Master,
+            // the chat that was its is an ordinary chat.
+            master: self.has_master && self.masters.contains(&topic.id),
             manager: self.teams.get(&topic.id).is_some_and(|place| place.manager),
             managers: self
                 .teams
@@ -113,17 +114,13 @@ impl State {
     }
 
     /// Every group the apps list, a project with no chats left included, so it
-    /// stays on their projects view. Left out: the project kept for a Master that
-    /// is off, whose chats devices never get, and a shared project whose share
+    /// stays on their projects view. Left out: a shared project whose share
     /// ended and that has no chats, which would read as a project of one's own.
     pub(super) fn wire_groups(&self) -> Vec<wire::Group> {
         self.persisted
             .groups
             .iter()
             .filter(|(id, project)| {
-                if !self.kept_master.is_empty() && **project == self.kept_master {
-                    return false;
-                }
                 crate::split_shared_project(project).is_none()
                     || self.received.contains_key(project.as_str())
                     || self
@@ -152,6 +149,7 @@ impl State {
         let mut shared = HashMap::new();
         let mut shares = HashMap::new();
         let mut conversations = HashMap::new();
+        let mut masters = HashSet::new();
         let groups_before = self.wire_groups();
         for chat in chats {
             let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
@@ -174,6 +172,9 @@ impl State {
             }
             if chat.reload_pending {
                 reloading.insert(chat.topic.clone());
+            }
+            if chat.master {
+                masters.insert(chat.topic.clone());
             }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
@@ -200,8 +201,10 @@ impl State {
             .chain(self.kept.symmetric_difference(&kept))
             .chain(self.ephemeral.symmetric_difference(&ephemeral))
             .chain(self.reloading.symmetric_difference(&reloading))
+            .chain(self.masters.symmetric_difference(&masters))
             .cloned()
             .collect();
+        self.masters = masters;
         changed.extend(
             self.deletes
                 .keys()
@@ -359,9 +362,6 @@ impl State {
     }
 
     pub(super) fn emit_topic(&mut self, topic: &TopicMeta) {
-        if self.hidden(topic) {
-            return;
-        }
         let topic = self.wire_topic(topic);
         if topic.pins.is_empty() {
             self.shown_pins.remove(&topic.id);
@@ -416,16 +416,6 @@ impl State {
 
     pub(crate) fn group(&self, id: &str) -> Option<&str> {
         self.persisted.groups.get(id).map(String::as_str)
-    }
-
-    /// A chat in the project kept for a Master that is off: devices never get it.
-    pub(crate) fn hidden(&self, topic: &TopicMeta) -> bool {
-        !self.kept_master.is_empty()
-            && topic
-                .group
-                .as_ref()
-                .and_then(|group| self.persisted.groups.get(group))
-                .is_some_and(|project| *project == self.kept_master)
     }
 
     pub(crate) fn topic(&self, id: &str) -> Option<&TopicMeta> {
