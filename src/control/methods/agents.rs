@@ -164,6 +164,19 @@ fn agent_in_window(control: &mut Control, name: &str, arguments: Value) -> Resul
     Ok(json!({"agent": agent, "in_window": inside}))
 }
 
+/// Sets `master` on the entry of the Master, or its past conversations.
+pub(crate) fn mark_master(entries: &mut [Value], master: Option<&str>) {
+    for entry in entries {
+        if crate::agents::master_start::is_master(
+            master,
+            entry["project"].as_str().unwrap_or_default(),
+            entry["cwd"].as_str().unwrap_or_default(),
+        ) {
+            entry["master"] = json!(true);
+        }
+    }
+}
+
 fn in_pane<'a>(agents: &'a [Value], pane: Option<&str>) -> Vec<&'a Value> {
     let Some(pane) = pane.filter(|pane| !pane.is_empty()) else {
         return Vec::new();
@@ -228,6 +241,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
         described["sessions"] = json!([]);
         agents.push(described);
     }
+    mark_master(&mut agents, control.master_project());
     place_in_teams(&mut agents);
     let working: std::collections::HashSet<String> = agents
         .iter()
@@ -696,7 +710,8 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         None => history::refresh(&panes, &control.unplaced, limit),
     };
     for mut entry in listed {
-        if master == Some(entry.project.as_str()) {
+        let is_master = crate::agents::master_start::is_master(master, &entry.project, &entry.cwd);
+        if is_master {
             entry.title = MASTER.into();
         }
         let key = (entry.agent_key(), entry.session_id.clone());
@@ -730,6 +745,9 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
             entry.pid,
             &entry.process_start,
         ));
+        if is_master {
+            value["master"] = json!(true);
+        }
         control.archives.insert(id, entry);
         entries.push(value);
     }

@@ -230,20 +230,14 @@ pub fn resolve(
         !super::RESERVED.contains(&name.as_str()),
         "{became} is one of Vendetta's own names there: pick another"
     );
-    // A person's Master runs in its own container project; the admin's on the host.
+    // A person's Chats is a container project of their own; the admin's is on the host.
     ensure!(
-        name != config_loaded.master.project || config_loaded.person.is_some(),
-        "{became} is the Master's project, which cannot be a container project"
-    );
-    ensure!(
-        name != config_loaded.master.kept,
-        "{became} is kept for your Master, which is off"
+        !name.eq_ignore_ascii_case(vendetta_protocol::CHATS) || config_loaded.person.is_some(),
+        "{became} is Vendetta's own Chats project, which cannot be a container project"
     );
     if let Some(most) = config_loaded.machines.max_projects {
-        // The machine kept for a Master that is off is the admin's to manage, not a slot.
         let have = super::projects::read(&vendetta_protocol::state_directory())?
             .keys()
-            .filter(|project| **project != config_loaded.master.kept)
             .count();
         ensure!(
             have < most,
@@ -258,7 +252,7 @@ pub fn resolve(
             memory: memory.clone(),
         },
     );
-    super::validate(&settings, &config_loaded.master.project)?;
+    super::validate(&settings)?;
     let state = vendetta_protocol::state_directory();
     let taken = || {
         if typed == name {
@@ -889,10 +883,9 @@ pub fn listing(machines: &Value, with_kept: bool) -> Result<Value> {
         super::settings(crate::agents::master_start::config_path().map(ToOwned::to_owned))
             .unwrap_or_default();
     // The one kept for a Master that is off is the admin's, listed for them only.
-    let kept = crate::agents::master_start::kept_project().filter(|_| !with_kept);
+    let _ = with_kept;
     let projects: Vec<Value> = projects::read(&state)?
         .into_iter()
-        .filter(|(name, _)| kept.as_ref() != Some(name))
         .map(|(name, entry)| {
             let machine = machines["machines"]
                 .as_array()

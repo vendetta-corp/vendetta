@@ -104,17 +104,26 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str> {
         .with_context(|| format!("Agent discovery lacks {key}"))
 }
 
+/// The project that holds the Master, or empty with none.
+fn master_of(config: &crate::config::Config) -> &'static str {
+    if config.master.on() {
+        vendetta_protocol::CHATS
+    } else {
+        ""
+    }
+}
+
 /// The configured Master's live agent in `agents`: one process and pane,
 /// with its durable conversation, or none; never a guess among several.
 pub(super) fn unique_master<'a>(agents: &'a [Value], project: &str) -> Result<Option<&'a Value>> {
     ensure!(
         !project.is_empty(),
-        "There is no Master here: no [master] project is set"
+        "There is no Master here: [master.start] is not set"
     );
     let mut found: Option<&Value> = None;
     for agent in agents
         .iter()
-        .filter(|agent| agent["project"].as_str() == Some(project))
+        .filter(|agent| agent["project"].as_str() == Some(project) && agent["master"] == true)
     {
         ensure!(
             ["process_key", "pane"]
@@ -175,7 +184,10 @@ fn master_resume(schedule: &Schedule) -> Result<Schedule> {
 fn guard(schedule: &Schedule) -> Result<bool> {
     if schedule.master {
         let config = crate::config::load_current()?;
-        if schedule.tmux_session != config.master.project {
+        if !config.master.on()
+            || schedule.tmux_session != vendetta_protocol::CHATS
+            || !vendetta_protocol::is_master_directory(&schedule.cwd)
+        {
             return Ok(false);
         }
     }
@@ -222,8 +234,8 @@ fn launch_master(
         "Managed master resume requires a harness that resumes exactly from its transcript file"
     );
     ensure!(
-        settings.cwd == Path::new(&schedule.cwd),
-        "Configured master cwd changed; refusing stale resume"
+        vendetta_protocol::is_master_directory(&schedule.cwd),
+        "A Master schedule resumes only in the Master's folder"
     );
     let (_, sessions) = host.sessions()?;
     let destination = sessions
@@ -256,7 +268,7 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     if schedule.master {
         let config = crate::config::load_current()?;
         let current = agents(control)?;
-        let master = unique_master(&current, &config.master.project)?
+        let master = unique_master(&current, master_of(&config))?
             .context("Configured master disappeared before submission")?;
         ensure!(
             master["process_key"] == agent["process_key"]
@@ -825,7 +837,7 @@ fn dispatch_target(host: &Arc<crate::hosts::host::Hosts>, schedule: &Schedule) -
     let before = agents(&mut control)?;
     if schedule.master {
         let config = crate::config::load_current()?;
-        if let Some(master) = unique_master(&before, &config.master.project)? {
+        if let Some(master) = unique_master(&before, master_of(&config))? {
             ensure!(
                 master["provider"].as_str() == Some(schedule.provider.as_str())
                     && master["session_id"].as_str() == schedule.session_id.as_deref(),
@@ -1106,18 +1118,24 @@ mod tests {
 
     #[test]
     fn exact_master_selection_rejects_ambiguity_and_missing_session_identity() {
-        let first = json!({"project":"master","process_key":"p1","pane":"%1","session_id":"one"});
-        let second = json!({"project":"master","process_key":"p2","pane":"%2","session_id":"two"});
-        assert!(unique_master(&[first.clone(), second], "master").is_err());
+        let first = json!({"project":"Chats","master":true,"process_key":"p1","pane":"%1","session_id":"one"});
+        let second = json!({"project":"Chats","master":true,"process_key":"p2","pane":"%2","session_id":"two"});
+        assert!(unique_master(&[first.clone(), second], "Chats").is_err());
         assert!(
-            unique_master(&[json!({"project":"worker"})], "master")
+            unique_master(&[json!({"project":"Chats","pane":"%3"})], "Chats")
                 .unwrap()
                 .is_none()
         );
-        assert!(unique_master(&[json!({"project":"master","session_id":null})], "master").is_err());
+        assert!(
+            unique_master(
+                &[json!({"project":"Chats","master":true,"session_id":null})],
+                "Chats"
+            )
+            .is_err()
+        );
         let duplicate_observation = [first.clone(), first];
         assert_eq!(
-            unique_master(&duplicate_observation, "master")
+            unique_master(&duplicate_observation, "Chats")
                 .unwrap()
                 .unwrap()["session_id"],
             "one"

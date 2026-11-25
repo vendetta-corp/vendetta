@@ -29,14 +29,11 @@ fn owner_only(control: &mut Control, name: &str) -> Result<()> {
 
 /// Where the Master agent's pane is; see [`vendetta_protocol::rpc::desktop::MasterLocation`].
 fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
-    let args: vendetta_protocol::rpc::desktop::MasterLocation = serde_json::from_value(arguments)?;
-    let project = match args.project {
-        Some(project) => project,
-        None => control
-            .master_project()
-            .context("No Master is configured on this tmux server")?
-            .to_owned(),
-    };
+    let vendetta_protocol::rpc::desktop::MasterLocation {} = serde_json::from_value(arguments)?;
+    let project = control
+        .master_project()
+        .context("No Master is configured on this tmux server")?
+        .to_owned();
     let (_, panes) = control.snapshot()?;
     let location = crate::chooser::navigation::master_target(&panes, &project)?;
     Ok(serde_json::to_value(Location {

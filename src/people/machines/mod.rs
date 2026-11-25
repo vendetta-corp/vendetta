@@ -184,7 +184,7 @@ pub(super) const RESERVED: [&str; 7] = [
     "projects.lock",
 ];
 
-pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> {
+pub(crate) fn validate(settings: &Settings) -> Result<()> {
     ensure!(
         valid_prefix(&settings.prefix),
         "machines.prefix must be lowercase letters, digits, '_', '.', or '-', starting with a letter"
@@ -219,10 +219,11 @@ pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> 
             !RESERVED.contains(&name.as_str()),
             "{name}: that name is one of Vendetta's own files there"
         );
-        // A person's Master runs in its own machine; the admin's on the host.
+        // A person's Chats runs in its own machine; the admin's on the host.
         ensure!(
-            name != master_project || crate::people::person::is_person(),
-            "{name}: the Master's project cannot be a machine"
+            !name.eq_ignore_ascii_case(vendetta_protocol::CHATS)
+                || crate::people::person::is_person(),
+            "{name}: Vendetta's own Chats project cannot be a machine"
         );
         ensure!(
             !project.repo.as_os_str().is_empty(),
@@ -406,12 +407,12 @@ mod tests {
     fn settings_default_and_validate() {
         let defaults = Settings::default();
         assert_eq!(settings(""), defaults);
-        validate(&defaults, "master").unwrap();
+        validate(&defaults).unwrap();
         let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
         assert_eq!(good.runtime, Kind::Podman);
-        validate(&good, "master").unwrap();
+        validate(&good).unwrap();
         for registry in ["", "127.0.0.1:5055/vendetta-machine", "git.example.dev/o/m"] {
-            validate(&settings(&format!("registry = \"{registry}\"")), "master").unwrap();
+            validate(&settings(&format!("registry = \"{registry}\""))).unwrap();
         }
         for bad in [
             "prefix = \"Vendetta-\"",
@@ -422,7 +423,7 @@ mod tests {
             "memory = \"lots\"",
             "memory = \"64m\"",
         ] {
-            assert!(validate(&settings(bad), "master").is_err(), "{bad}");
+            assert!(validate(&settings(bad)).is_err(), "{bad}");
         }
         let with = |name: &str, repo: &str, memory: Option<&str>| {
             let mut settings = Settings::default();
@@ -435,10 +436,10 @@ mod tests {
             );
             settings
         };
-        validate(&with("groceries", "/r", Some("512m")), "master").unwrap();
+        validate(&with("groceries", "/r", Some("512m"))).unwrap();
         for (name, repo, memory) in [
             ("Groceries", "/r", None),
-            ("master", "/r", None),
+            ("chats", "/r", None),
             ("inbox", "/r", None),
             ("history.json", "/r", None),
             ("image.json", "/r", None),
@@ -446,10 +447,7 @@ mod tests {
             ("g", "", None),
             ("g", "/r", Some("1t")),
         ] {
-            assert!(
-                validate(&with(name, repo, memory), "master").is_err(),
-                "{name}"
-            );
+            assert!(validate(&with(name, repo, memory)).is_err(), "{name}");
         }
         assert!(toml::from_str::<Settings>("runtime = \"lxc\"").is_err());
         // The list lives in the worker's state: the configuration has none.

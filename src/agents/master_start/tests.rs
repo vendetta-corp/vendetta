@@ -132,25 +132,35 @@ fn malformed_or_nonprivate_receipt_fails_closed() {
 }
 
 #[test]
-fn configured_master_is_scoped_to_exact_socket_not_other_project_servers() {
+fn the_master_is_scoped_to_its_exact_socket_and_needs_a_start() {
     let dir = directory();
     let socket = dir.join("owned.sock");
-    let config = Configuration {
+    let mut config = Configuration {
         socket: Some(socket.clone()),
-        project: "owner-selected-master".into(),
-        kept: String::new(),
-        start: None,
+        start: Some(start(Vec::new())),
         path: None,
     };
-    assert_eq!(
-        config.project_for(&socket).unwrap(),
-        Some("owner-selected-master")
-    );
-    assert_eq!(
-        config.project_for(&dir.join("./owned.sock")).unwrap(),
-        Some("owner-selected-master")
-    );
-    assert_eq!(config.project_for(&dir.join("other.sock")).unwrap(), None);
+    assert!(config.on_server(&socket).unwrap());
+    assert!(config.on_server(&dir.join("./owned.sock")).unwrap());
+    assert!(!config.on_server(&dir.join("other.sock")).unwrap());
+    config.start = None;
+    assert!(!config.on_server(&socket).unwrap());
+    // The Master is the agent of Chats in the Master's folder, and only it.
+    let folder = vendetta_protocol::master_directory();
+    let folder = folder.to_str().unwrap();
+    assert!(is_master(
+        Some(vendetta_protocol::CHATS),
+        vendetta_protocol::CHATS,
+        folder
+    ));
+    assert!(!is_master(None, vendetta_protocol::CHATS, folder));
+    assert!(!is_master(Some(vendetta_protocol::CHATS), "web", folder));
+    let chat = vendetta_protocol::chats_directory().join("2026-11-25-k3f9");
+    assert!(!is_master(
+        Some(vendetta_protocol::CHATS),
+        vendetta_protocol::CHATS,
+        chat.to_str().unwrap()
+    ));
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -317,51 +327,33 @@ fn receipt_write_failure_preserves_launch_intent() {
 }
 
 #[test]
-fn settings_reject_invalid_argv_and_cwd() {
-    let dir = directory();
+fn settings_reject_invalid_argv_and_any_cwd() {
     // No command: the harness's own launcher.
-    assert!(start(dir.clone(), vec![]).validate().is_ok());
+    assert!(start(vec![]).validate().is_ok());
     for command in [
         vec!["".into()],
         vec!["--help".into()],
         vec!["KEY=value".into()],
         vec!["fixture".into(), "bad\0arg".into()],
     ] {
-        assert!(start(dir.clone(), command).validate().is_err());
+        assert!(start(command).validate().is_err());
     }
     assert!(
-        start("relative".into(), vec!["fixture".into()])
+        start(vec!["fixture".into(), "space ; literal".into()])
             .validate()
-            .is_err()
+            .is_ok()
     );
-    assert!(
-        start(dir.join("missing"), vec!["fixture".into()])
-            .validate()
-            .is_err()
-    );
-    assert!(
-        start(
-            dir.clone(),
-            vec!["fixture".into(), "space ; literal".into()]
-        )
-        .validate()
-        .is_ok()
-    );
-    assert!(
-        serde_json::from_value::<Settings>(serde_json::json!({"command":["fixture"]})).is_err()
-    );
-    assert!(
-        serde_json::from_value::<Settings>(
-            serde_json::json!({"cwd":dir,"command":["fixture"],"prompt":"never"})
-        )
-        .is_err()
-    );
-    fs::remove_dir_all(dir).unwrap();
+    assert!(serde_json::from_value::<Settings>(serde_json::json!({"command":["fixture"]})).is_ok());
+    for value in [
+        serde_json::json!({"cwd":"/tmp","command":["fixture"]}),
+        serde_json::json!({"command":["fixture"],"prompt":"never"}),
+    ] {
+        assert!(serde_json::from_value::<Settings>(value).is_err());
+    }
 }
 
-fn start(cwd: std::path::PathBuf, command: Vec<String>) -> Settings {
+fn start(command: Vec<String>) -> Settings {
     Settings {
-        cwd,
         harness: None,
         arguments: Vec::new(),
         command,
@@ -372,7 +364,7 @@ fn start(cwd: std::path::PathBuf, command: Vec<String>) -> Settings {
 fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_master() {
     let dir = std::env::temp_dir();
     let cwd = format!("VENDETTA_MASTER_CWD={}", dir.display());
-    let owners = start(dir.clone(), vec!["/bin/my-master".into(), "--yes".into()]);
+    let owners = start(vec!["/bin/my-master".into(), "--yes".into()]);
     assert_eq!(
         super::command(&owners, &dir, None).unwrap(),
         [cwd.as_str(), "/bin/my-master", "--yes"]
@@ -388,7 +380,7 @@ fn the_masters_command_is_the_owners_or_comes_from_a_harness_that_runs_the_maste
         ]
     );
     // The test registry's fixture harness declares no Master.
-    let mut fixture = start(dir.clone(), Vec::new());
+    let mut fixture = start(Vec::new());
     fixture.harness = Some("fixture".into());
     let error = format!("{:#}", super::command(&fixture, &dir, None).unwrap_err());
     assert!(error.contains("runs no Master"), "{error}");
@@ -412,7 +404,7 @@ impl vendetta_harness::Harness for Answers {
 #[test]
 fn a_harness_answering_a_command_no_host_can_launch_is_refused() {
     let dir = std::env::temp_dir();
-    let settings = start(dir.clone(), Vec::new());
+    let settings = start(Vec::new());
     let answer = |argv: &[&str], env: &[&str]| {
         let harness = Answers(vendetta_harness::wire::MasterCommand {
             argv: argv.iter().map(|part| (*part).to_owned()).collect(),

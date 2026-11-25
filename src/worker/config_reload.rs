@@ -311,7 +311,7 @@ mod tests {
         let plan = Plan::new(
             &old,
             &loaded(
-                "tui.view = 'all'\n[master]\nproject = 'm'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
+                "tui.view = 'all'\n[master.start]\nharness = 'claude'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
             ),
         );
         assert!(plan.master && plan.shared);
@@ -324,20 +324,17 @@ mod tests {
 
     #[test]
     fn turning_the_master_off_and_on_applies_live() {
-        let on = loaded("[master]\nproject = 'master'\n");
-        let off = loaded("[master]\nproject = ''\nkept = 'master'\n");
+        let on = loaded("[master.start]\nharness = 'claude'\n");
+        let off = loaded("[master]\n");
         for (from, to) in [(&on, &off), (&off, &on)] {
             let plan = Plan::new(from, to);
             assert!(plan.master && plan.shared && plan.restart.is_none());
             // What the worker's reload does with it: the only test that sets it.
             crate::agents::master_start::configure(&to.config.master, None, None).unwrap();
+            assert_eq!(crate::agents::master_start::on(), to.config.master.on());
             assert_eq!(
-                crate::agents::master_start::project_name(),
-                Some(to.config.master.project.clone()).filter(|project| !project.is_empty())
-            );
-            assert_eq!(
-                crate::agents::master_start::kept_project(),
-                Some(to.config.master.kept.clone()).filter(|project| !project.is_empty())
+                crate::agents::master_start::project_name().is_some(),
+                to.config.master.on()
             );
         }
     }
