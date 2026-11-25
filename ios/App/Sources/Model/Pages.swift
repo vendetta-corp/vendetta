@@ -33,7 +33,7 @@ struct PageRef: Hashable, Identifiable {
 
 /// The native side of the page API a page's script calls: `vendetta.send`
 /// sends to the chat's agent as the owner, and `vendetta.state` loads and
-/// saves the page's value on the server. Each call carries an ID its answer
+/// saves the page's value on the server and hears it change (`onchange`). Each call carries an ID its answer
 /// settles. A page may send only shortly after the owner's own tap or key
 /// press on it, which the web view reports from a script the page cannot reach.
 @MainActor
@@ -46,16 +46,36 @@ final class PageBridge {
     weak var model: AppModel?
     let topic: String?
     var page: PageRef
+    /// A preview: the page runs with sending and saving off.
+    let preview: Bool
+    /// Hands the page a new saved value, to its `vendetta.state.onchange` callbacks.
+    var deliver: ((JSON) -> Void)?
+    private var watching: (page: String, id: UUID)?
     /// The page's `<title>` once loaded, as the server names it too.
     var documentTitle: () -> String? = { nil }
     /// A message left for the agent, by its client ID, as soon as it shows in the chat.
     var onSent: ((String) -> Void)?
     private(set) var lastGesture: Date?
 
-    init(model: AppModel?, topic: String?, page: PageRef) {
+    init(model: AppModel?, topic: String?, page: PageRef, preview: Bool = false) {
         self.model = model
         self.topic = topic
         self.page = page
+        self.preview = preview
+    }
+
+    /// Follows the page's saved state while it shows: the agent's rewrites and other
+    /// devices' saves reach the page's `onchange`.
+    func startWatching() {
+        guard watching == nil, let model, let name = page.page else { return }
+        let id = model.watchPageState(name, blob: page.blob) { [weak self] value in self?.deliver?(value) }
+        watching = (name, id)
+    }
+
+    func stopWatching() {
+        guard let watching else { return }
+        self.watching = nil
+        model?.unwatchPageState(watching.page, watching.id)
     }
 
     /// The owner tapped or typed on the page.
@@ -93,6 +113,10 @@ final class PageBridge {
         }
         guard let kind = body["vendetta"] as? String, let id = body["id"] as? String else { return nil }
         switch kind {
+        case "send" where preview:
+            return Answer(id: id, ok: false, message: "This is a preview: sending is off")
+        case "save" where preview:
+            return Answer(id: id, ok: false, message: "This is a preview: saving is off")
         case "send":
             switch await send(body["text"] as? String ?? "", now: now) {
             case .success: return Answer(id: id, ok: true)
@@ -107,7 +131,10 @@ final class PageBridge {
             guard text.utf8.count <= PageAction.maxState else {
                 return Answer(id: id, ok: false, message: "A page saves at most 256 KiB")
             }
-            return answer(id, await model?.pageRequest(.save(blob: page.blob, data: value)), value: false)
+            let saved = answer(id, await model?.pageRequest(.save(blob: page.blob, data: value)), value: false)
+            // Others showing it here hear the save; the server tells only other devices.
+            if saved.ok, let name = page.page { model?.pageSaved(name, value: value, from: watching?.id) }
+            return saved
         default:
             return Answer(id: id, ok: false, message: "Unknown call \(kind)")
         }

@@ -504,6 +504,12 @@ final class AppModel {
     var pinning: Set<String> = []
     /// Agent pages open full screen, which hide the chat behind them.
     var pagesOpen = 0
+    /// A pages-folder page a `page_view` opened, in the viewer over everything (PageViewModel).
+    var pageViewAsk: PageView?
+    /// The chat that viewer shows beside its page or in its open sheet, read as it shows.
+    @ObservationIgnored var pageViewChat: String?
+    /// Pages followed for their saved state, by name (PageViewModel).
+    @ObservationIgnored var pageWatches: [String: PageWatching] = [:]
     /// Timers being cancelled, by ID, until the server answers.
     var cancellingTimers: Set<String> = []
     var inspection: Inspection?
@@ -838,9 +844,9 @@ final class AppModel {
         // A batch's events are applied in one pass, so views redraw once.
         let events = frame["type"] == "events" ? frame["events"].array ?? [] : [frame]
         // Plugin UI frames carry no chat state; the engine never sees them.
-        if events.count == 1, takeUi(frame) { return }
+        if events.count == 1, takeUi(frame) || takePageState(frame) { return }
         for event in events {
-            if takeUi(event) { continue }
+            if takeUi(event) || takePageState(event) { continue }
             receiveUploadStatus(event)
             observeInspection(event)
             if let (request, grant) = MediaGrant.parse(event, endpoint: server) { settleMedia(request, grant) }
@@ -997,6 +1003,7 @@ final class AppModel {
                 // with a snapshot or only the missed events, asks again.
                 Task { await refreshProjectFiles() }
                 reopenUiPages()
+                rewatchPages()
                 Task { [weak self] in await self?.refreshSharing() }
                 // The server's config may have changed: options read before are read again.
                 if launchOptions != nil { Task { await refreshLaunchOptions() } }
@@ -1668,6 +1675,7 @@ final class AppModel {
 
     func isViewing(_ topic: String?) -> Bool {
         if foreground, let command { return topic == command.master || topic == command.lookingAt?.topic }
+        if foreground, pageViewAsk != nil, let chat = pageViewChat { return topic == chat }
         guard foreground, case .topic(let open)? = current else { return false }
         return open == topic
     }

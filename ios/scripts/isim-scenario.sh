@@ -2,7 +2,8 @@
 #   scenario NAME [--build]   S (default target/ios-linux, where isim-build.sh builds) and $out
 #   run CASE SCRIPT [VAR=VALUE ...]
 #                             starts one capped isim process on the app's mock with its own
-#                             device data (ISIM_DEVICE picks another device); its output lands in $out/CASE.log
+#                             device data (ISIM_DEVICE picks another device, ISIM_DARK=1 dark mode);
+#                             its output lands in $out/CASE.log
 #   drive CASE STEPS [VAR=VALUE ...]
 #                             as run, but the case is driven from this shell through isim's
 #                             control FIFO: the function STEPS sends commands with `to` and
@@ -34,7 +35,7 @@ run() {
   (cd "$S/isim-app" && env "$@" ISIM_DATA="$data" ISIM_ANIMATIONS="${ISIM_ANIMATIONS:-0}" ISIM_SKIP_LAUNCH_SCREEN=1 \
     MUX_EXTRA="${MUX_EXTRA:-}" systemd-run --user --scope -q ${VENDETTA_IN_SLICE:+--slice=vendetta_tests.slice} \
     -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" timeout "${ISIM_TIMEOUT:-240}" "$HOME/.local/bin/isim" run build/Vendetta.app \
-    --headless --device "${ISIM_DEVICE:-iphone17pro}" --script "$script" -UITestScenario paired > "$out/$name.log" 2>&1) &
+    --headless --device "${ISIM_DEVICE:-iphone17pro}" ${ISIM_DARK:+--dark} --script "$script" -UITestScenario paired > "$out/$name.log" 2>&1) &
 }
 
 drive() {
@@ -46,7 +47,7 @@ drive() {
   (cd "$S/isim-app" && env "$@" ISIM_DATA="$data" ISIM_ANIMATIONS="${ISIM_ANIMATIONS:-0}" ISIM_SKIP_LAUNCH_SCREEN=1 \
     MUX_EXTRA="${MUX_EXTRA:-}" systemd-run --user --scope -q ${VENDETTA_IN_SLICE:+--slice=vendetta_tests.slice} \
     -p MemoryMax="${ISIM_MEMORY_MAX:-8G}" timeout "${ISIM_TIMEOUT:-480}" "$HOME/.local/bin/isim" run build/Vendetta.app \
-    --headless --device "${ISIM_DEVICE:-iphone17pro}" --control "$data/control" -UITestScenario paired > "$out/$name.log" 2>&1) &
+    --headless --device "${ISIM_DEVICE:-iphone17pro}" ${ISIM_DARK:+--dark} --control "$data/control" -UITestScenario paired > "$out/$name.log" 2>&1) &
   (
     exec 3> "$data/control"
     case_name=$name

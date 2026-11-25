@@ -1182,6 +1182,33 @@ pub fn ui_visible(page: String, filter: String) -> String {
     crate::ui::visible_json(&page, &filter)
 }
 
+/// A `page_view` route's page (`ui::PageView`): its name, whether it is a
+/// preview, and the chat messaging named for it.
+#[derive(uniffi::Record)]
+pub struct KitPageView {
+    pub page: String,
+    pub preview: bool,
+    pub topic: Option<String>,
+}
+
+/// The page a `navigate` route opens in the viewer, the route as JSON; none
+/// when it is no `page_view` of a page's name.
+#[uniffi::export]
+pub fn ui_page_view(route: String) -> Option<KitPageView> {
+    let route: serde_json::Value = serde_json::from_str(&route).ok()?;
+    crate::ui::page_view(&route).map(|view| KitPageView {
+        page: view.page,
+        preview: view.preview,
+        topic: view.topic,
+    })
+}
+
+/// What the page viewer's Save as app puts in the page's chat.
+#[uniffi::export]
+pub fn save_as_app_draft(title: String, page: String) -> String {
+    crate::ui::save_as_app_draft(&title, &page)
+}
+
 #[uniffi::export]
 pub fn schedule_run_label(status: String) -> String {
     crate::schedules::run_label(&status)
