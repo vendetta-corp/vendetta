@@ -177,6 +177,9 @@
     background: transparent;
     border: 0;
   }
+  .dock__bar.is-crowded .dock__item {
+    width: 44px;
+  }
   .dock__item[aria-current="page"] {
     background: var(--q-paper-3, var(--color-paper-3, var(--color-rule)));
     color: var(--q-ink, var(--color-ink));
