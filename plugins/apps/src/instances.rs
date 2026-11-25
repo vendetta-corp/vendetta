@@ -33,17 +33,28 @@ pub struct Instances {
     pub list: Vec<Instance>,
 }
 
-/// A chat's six hex digits in its pages' names.
+/// A chat's six hex digits in its pages' names, as most have them.
+#[cfg(test)]
 pub fn chat_hash(chat: &str) -> String {
-    Sha256::digest(chat.as_bytes())[..3]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    chat_digits(chat, 6)
 }
 
-/// `ID-CHATHASH6`, or `ID-NAME-CHATHASH6`.
-pub fn page_name(id: &str, name: Option<&str>, chat: &str) -> Result<String> {
-    let hash = chat_hash(chat);
+/// The first `digits` hex digits of a chat key's hash.
+fn chat_digits(chat: &str, digits: usize) -> String {
+    let hex: String = Sha256::digest(chat.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    hex[..digits.min(hex.len())].to_owned()
+}
+
+/// How many hex digits of the chat's hash a page name tries, shortest
+/// first: a longer one only where another chat holds the shorter.
+const DIGITS: [usize; 4] = [6, 12, 24, 64];
+
+/// `ID-CHATHASH`, or `ID-NAME-CHATHASH`, with `digits` of the hash.
+fn sized_page_name(id: &str, name: Option<&str>, chat: &str, digits: usize) -> Result<String> {
+    let hash = chat_digits(chat, digits);
     match name {
         Some(name) => {
             ensure!(
@@ -117,12 +128,7 @@ pub struct Used {
 
 impl Instances {
     pub fn load(path: &Path) -> Result<Self> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .with_context(|| format!("{} is not valid", path.display())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(error.into()),
-        }
+        store::load_json(path)
     }
 
     pub fn find(&self, page: &str) -> Option<&Instance> {
@@ -138,13 +144,24 @@ impl Instances {
         chat: &str,
     ) -> Result<Used> {
         let (_, id) = store::split(full)?;
-        let page = page_name(id, name, chat)?;
-        if let Some(other) = self.find(&page).filter(|i| i.app != full) {
-            bail!(
-                "This chat's page {page} is {} already: start this one with --name",
-                other.app
-            );
+        // The shortest name no other chat's instance holds: a chat never
+        // shares another's page and state, and keeps its name across uses.
+        let mut page = None;
+        for digits in DIGITS {
+            let candidate = sized_page_name(id, name, chat, digits)?;
+            match self.find(&candidate) {
+                Some(other) if other.chat != chat => continue,
+                Some(other) if other.app != full => bail!(
+                    "This chat's page {candidate} is {} already: start this one with --name",
+                    other.app
+                ),
+                _ => {
+                    page = Some(candidate);
+                    break;
+                }
+            }
         }
+        let page = page.context("Every name of this chat's page is another chat's")?;
         let files = store.files(full)?;
         let html = assembled(&files)?;
         let state = starting_state(&files)?;
@@ -292,6 +309,41 @@ mod tests {
                 .unwrap()
                 .started
         );
+    }
+
+    #[test]
+    fn a_chat_whose_hash_collides_gets_its_own_page() {
+        let root = tempfile::tempdir().unwrap();
+        let store = sources(root.path(), &Fake::default());
+        let mut instances = Instances::default();
+        let theirs = instances
+            .start(&store, "vendetta/gym", None, "chat-a")
+            .unwrap();
+        // Make that page another chat's, whose six digits are the same, as a
+        // collision has them, with state of its own.
+        instances.list[0].chat = "someone-else".into();
+        std::fs::write(
+            state_file(&store.paths.pages, &theirs.instance.page),
+            "{\"mine\": 1}",
+        )
+        .unwrap();
+        // chat-a's six-digit page is now another chat's: chat-a gets a longer one.
+        let mine = instances
+            .start(&store, "vendetta/gym", None, "chat-a")
+            .unwrap();
+        assert_ne!(mine.instance.page, theirs.instance.page);
+        assert_eq!(mine.instance.page.len(), theirs.instance.page.len() + 6);
+        assert!(mine.started);
+        assert_eq!(
+            std::fs::read_to_string(state_file(&store.paths.pages, &mine.instance.page)).unwrap(),
+            "{\"version\":1}"
+        );
+        // And keeps it.
+        let again = instances
+            .start(&store, "vendetta/gym", None, "chat-a")
+            .unwrap();
+        assert_eq!(again.instance.page, mine.instance.page);
+        assert!(!again.started);
     }
 
     #[test]
