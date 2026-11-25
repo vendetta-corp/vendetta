@@ -48,7 +48,7 @@ def main():
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "apps-master"\n[plugins.apps]\n')
+            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[plugins.apps]\n')
         project = root / 'apps-project'
         project.mkdir()
 

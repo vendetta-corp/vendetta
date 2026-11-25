@@ -93,8 +93,7 @@ def main():
         transcriber.write_text(TRANSCRIBER)
         config = temp / 'config.toml'
         config.write_text(owned_worker.tmux_table(socket) + f'''
-[master]
-project = "cmd-master"
+[master.start]
 
 [plugins.speech.transcription]
 provider = "command"
@@ -120,7 +119,9 @@ public_url = "wss://example.invalid:{port}/v1"
             command = (['-f', '/dev/null', 'new-session', '-d', '-s', session, '-x', '160', '-y', '40']
                        if first else ['new-session', '-d', '-s', session, '-x', '160', '-y', '40'])
             pane = subprocess.check_output([*tmux, *command, '-n', name, '-P', '-F', '#{pane_id}',
-                                            '-c', str(workdir), str(fake)], env=env, text=True).strip()
+                                            '-c', str(owned_worker.master_directory(env, make=True)
+                                                      if name == 'master' else workdir),
+                                            str(fake)], env=env, text=True).strip()
             pid = int(wait_for(lambda: (temp / f'pid-{pane}').exists() and (temp / f'pid-{pane}').read_text(),
                                f'Fixture {name} did not start'))
             fixtures[name] = (pane, pid)
@@ -203,7 +204,8 @@ public_url = "wss://example.invalid:{port}/v1"
 
         log = temp / 'worker.log'
         try:
-            start('master', 'cmd-master', True)
+            # The Master: in Chats, in its folder.
+            start('master', owned_worker.CHATS, True)
             start('top', 'work', False)
             with owned_worker.worker(BINARY, socket, config, env, log):
                 rpc = owned_worker.Control(env, 'command-app-test')
@@ -215,7 +217,8 @@ public_url = "wss://example.invalid:{port}/v1"
                      if agent['pid'] in {pid for _, pid in fixtures.values()} and agent['session_id']}),
                     'The fixture agents were not listed')
                 key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
-                assert listed[fixtures['master'][1]]['project'] == 'cmd-master', listed
+                master = listed[fixtures['master'][1]]
+                assert master['project'] == owned_worker.CHATS and master.get('master'), listed
 
                 commander, token, _ = pair('Command web')
                 other, _, other_snapshot = pair('Other phone')

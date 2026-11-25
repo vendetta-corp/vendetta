@@ -188,9 +188,6 @@ icons = "text"
 [plugins.host-tmux]
 socket = {json.dumps(self.socket)}
 
-[master]
-project = "panels-master"
-
 [plugins.personal-hub]
 executable = {json.dumps(str(hub))}
 vault = {json.dumps(str(root / 'vault'))}

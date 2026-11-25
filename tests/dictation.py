@@ -78,7 +78,7 @@ with open(received, 'ab', buffering=0) as log:
         log.write(data)
 '''
 
-MASTER = 'dictation-master'
+MASTER = owned_worker.CHATS
 
 TRANSCRIBE = r'''
 import os, sys, time
@@ -158,7 +158,8 @@ class Owned:
         # PipeWire lives in the real runtime directory; the state directory
         # alone gives this worker its own control and trigger sockets.
         self.env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'),
-                    'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache')}
+                    'XDG_CONFIG_HOME': str(root / 'config'), 'XDG_CACHE_HOME': str(root / 'cache'),
+                    'XDG_DATA_HOME': str(root / 'data')}
         for key in ('VENDETTA_CONFIG', 'VENDETTA_CONTROL_SOCKET', 'TMUX', 'TMUX_PANE'):
             self.env.pop(key, None)
         self.tmux = ['tmux', '-S', self.socket]
@@ -169,8 +170,7 @@ class Owned:
 [plugins.host-tmux]
 socket = {json.dumps(self.socket)}
 
-[master]
-project = "{MASTER}"
+[master.start]
 
 [plugins.speech.transcription]
 provider = "command"
@@ -197,11 +197,12 @@ command = {json.dumps(['env', *[f'{name}={value}' for name, value in self.hyprla
 "dictation:retry" = "super+shift+ctrl+alt+r"
 ''')
 
-    def agent(self, session):
-        """An idle fixture agent alone in a new session; its terminal's log."""
+    def agent(self, session, cwd=None):
+        """An idle fixture agent alone in a new session, in `cwd` when given; its terminal's log."""
         received = self.root / f'received-{session}'
         received.touch()
         subprocess.run(self.tmux + ['new-session', '-d', '-s', session, '-x', '120', '-y', '40',
+                                    *(['-c', str(cwd)] if cwd else []),
                                     sys.executable, str(self.root / 'agent.py'), str(received),
                                     str(self.root / 'state/vendetta')], env=self.env, check=True)
         return received
@@ -438,8 +439,9 @@ def smoke(owned, binary, sink, work, master, focus):
                                   ['listening', 'completed']), display.phases
         print('PASS the worker offers each change of the session to displays')
 
-        wait_for(lambda: {agent['project'] for agent in owned.agents(binary)} >= {'work', MASTER},
-                 'The worker did not list the fixture agents')
+        wait_for(lambda: {(agent['project'], agent.get('master', False)) for agent in owned.agents(binary)}
+                 >= {('work', False), (MASTER, True)},
+                 'The worker did not list the fixture agents, the Master marked')
         lines = dictate(owned, sink, env={'DICTATION_TEST_FOCUS': str(focus)})
         deliver = delivered(lines)
         assert deliver['intent'] == 'clipboard_only', deliver
@@ -536,7 +538,8 @@ def main():
         terminal = None
         try:
             work = owned.agent('work')
-            master = owned.agent(MASTER)
+            # The Master: in Chats, in its folder.
+            master = owned.agent(MASTER, owned_worker.master_directory(owned.env, make=True))
             terminal = owned.terminal('work')
             smoke(owned, binary, sink, work, master, terminal.pid)
             # Where each session's time went after the recording stopped.
