@@ -73,7 +73,7 @@ interface PageContext {
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
   /** Follows a node's `on`; `inPlace` opens a page in this one's place, as a picker's choice does. */
-  follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) => void;
+  follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean, fields?: Record<string, string>) => void;
   openFilters: () => void;
   search: React.RefObject<HTMLInputElement | null>;
 }
@@ -186,7 +186,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
-    (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) =>
+    (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean, fields?: Record<string, string>) =>
       followOn(
         plugin,
         pageId,
@@ -198,7 +198,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
           filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
           dialog: setDialog,
         },
-        inPlace,
+        inPlace, fields,
       ),
     [plugin, pageId],
   );
@@ -350,11 +350,12 @@ function followOn(
   choice: number | undefined,
   here: { filter: (facets: Record<string, string[]>) => void; dialog: (dialog: AppDialog) => void },
   inPlace = false,
+  fields?: Record<string, string>,
 ) {
   if ("url" in on) return openUrl(on.url);
   if ("copy" in on) return void copyToClipboard(on.copy);
   if ("filter" in on) return here.filter(on.filter);
-  if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
+  if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice, ...(fields ? { context: { fields } } : {}) });
   if ("page" in on && on.page !== pageId && !inPlace) cameFrom.set(`${plugin}/${on.page}`, pageId);
   const target = targetOf(plugin, on);
   if (target?.kind === "route") store.show(target.route, inPlace);
@@ -401,7 +402,7 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
       onTree: () => {},
       onConfirm: setConfirm,
       onAnswered: () => {},
-      follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace),
+      follow: (on, node, item, choice, inPlace, fields) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace, fields),
       openFilters: () => {},
       search,
     };
@@ -681,7 +682,7 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
       <Button size="sm" variant={style} busy={busy} icon={icon} onClick={run}>
         {label}
       </Button>
-      {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice) => c.follow(choice.on!, k, undefined, choice.index)} />}
+      {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => c.follow(choice.on!, k, undefined, choice.index, false, fields)} />}
     </>
   );
 }
@@ -765,10 +766,10 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
     const t = setTimeout(() => setAsked(undefined), 5000);
     return () => clearTimeout(t);
   }, [working, asked]);
-  const run = async (target: UiOn, item?: number, choice?: number) => {
+  const run = async (target: UiOn, item?: number, choice?: number, fields?: Record<string, string>) => {
     if (!("action" in target)) return c.follow(target, k, item, choice);
     setAsked({ item });
-    const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice });
+    const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice, ...(fields ? { context: { fields } } : {}) });
     if (outcome.kind !== "done") setAsked(undefined);
   };
   const confirmOff = text(node.confirm_off);
@@ -819,7 +820,7 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
       })}
       {/* No `on`, no switch: a row that can't be changed, such as an unavailable one. */}
       {on && <Switch checked={asked && asked.item === undefined ? !value : value} label={title} disabled={busy || node.locked === true} onChange={flip} />}
-      {asking && <AskDialog ask={asking.ask} title={title} onClose={() => setAsking(undefined)} onChoose={(choice) => void run(choice.on!, asking.item, choice.index)} />}
+      {asking && <AskDialog ask={asking.ask} title={title} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => void run(choice.on!, asking.item, choice.index, fields)} />}
     </div>
   );
 }
@@ -1009,7 +1010,8 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
 function RowWithActions({ k, node, actions, follow, children }: { k: string; node: UiNode; actions: NodeAction[]; follow: PageContext["follow"]; children: React.ReactElement }) {
   const menu = useMenu();
   const title = text(node.title) || text(node.kicker);
-  const items: MenuItem[] = actions.map((a) => ({ label: a.label, icon: a.icon ? <UiIcon icon={a.icon} size={15} /> : undefined, onSelect: () => follow(a.on, k, a.item) }));
+  const [asking, setAsking] = useState<NodeAction>();
+  const items: MenuItem[] = actions.map((a) => ({ label: a.label, icon: a.icon ? <UiIcon icon={a.icon} size={15} /> : undefined, onSelect: () => (a.ask ? setAsking(a) : follow(a.on, k, a.item)) }));
   return (
     <div className="ui-row ui-row--actions" onContextMenu={menu.fromContext}>
       {children}
@@ -1017,6 +1019,7 @@ function RowWithActions({ k, node, actions, follow, children }: { k: string; nod
         <MoreHorizontal size={16} />
       </button>
       {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} title={title || undefined} />}
+      {asking?.ask && <AskDialog ask={asking.ask} title={asking.label} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => follow(choice.on!, k, asking.item, choice.index, false, fields)} />}
     </div>
   );
 }
