@@ -19,6 +19,9 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
 - **The page is generic, the state is the content.** A gym log draws whatever plan its
   state holds; the agent writes today's session into the state file. An update
   replaces the page and keeps the state.
+- **Each side writes its own keys.** The agent writes the plan, the page writes only its
+  own keys (the gym log's `log`) onto the state it just loaded, so neither undoes the
+  other. An app's agent notes name the page's keys.
 - **Files are assembled into one page.** An app lists its files; the entry HTML's
   relative `<script src>`, `<link rel="stylesheet" href>`, and `<img src>` (SVG, PNG,
   JPEG, WebP) are inlined at install, so authors write ordinary files and the page stays
@@ -34,6 +37,12 @@ app; code and files say `marketplace` and `apps` plugin, never a bare `apps/` fo
   pinned to the hashes they saw; a changed app asks again. Only the owner adds or
   removes a source. An app's agent notes reach the agent as data from the app, named
   as such.
+- **Agents add to the owner's own marketplace.** A page worth reusing becomes an app in
+  the `local` source (`new`, `check`, `add`), listed under Yours for every agent of the
+  owner's from then on, with which chat added it and when. `add` again with a higher
+  version updates it. The owner removes one from its page; the page viewer's Save as
+  app asks the page's agent to make one. `index` over the local folder publishes it as
+  a source others can add.
 - **The Apps screen is a plugin page**: a `nav` contribution, so turning the plugin off
   removes it.
 
@@ -169,6 +178,11 @@ node, as any unknown route.
   `tests/apps.py` with an owned worker and a local index).
 - **Web**: the route in the kit and web, the viewer with its chat, fixtures, e2e.
 - **Skills and docs**, with the backend.
+- **More official apps**: `checklist`, `decisions`, `review`, `table`, `form`; then
+  `tracker`, `meal-log`, `dashboard`, `triage`, `board`, `timeline`, `flashcards`,
+  `sheet`.
+- **Live state** (after the web phase): an open page hears when its state file changes
+  (`vendetta.state.onchange`), so a plan the agent rewrites shows without reopening.
 - Later: iOS and chooser route; machine and shared-person agents (a machine's `use`
   through its host's plugin); pinned pages that are no app listed under In use;
   an official source read from a URL.

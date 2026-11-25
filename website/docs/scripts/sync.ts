@@ -28,6 +28,7 @@ const PAGES: Record<string, string> = {
   "chooser.md": "using/chooser",
   "overview.md": "using/overview",
   "apps.md": "using/apps",
+  "marketplace.md": "using/marketplace",
   "messaging.md": "using/messaging",
   "hud.md": "using/hud",
   "hud-sections.md": "using/hud-sections",

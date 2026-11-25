@@ -205,6 +205,14 @@ asks, or fails, on your desktop or through [ntfy](https://ntfy.sh).
 
 [HUD and tabs](https://docs.vendetta.sh/using/hud/) · [Voice and dictation](https://docs.vendetta.sh/using/voice/) · [Notifications](https://docs.vendetta.sh/using/notifications/)
 
+### Pages and apps
+
+Agents answer with a page when it reads better than text: a comparison, a plan with
+choices, a checklist or training log you fill in and send back from the chat. Before
+writing one, they look in the marketplace for an app, such as the gym log, and fill it
+with today's session. Every app in use is on one Apps screen; add other people's sources
+or publish your own. [Marketplace](https://docs.vendetta.sh/using/marketplace/)
+
 ### Plugins
 
 Telegram and Discord, the HUD, dictation, tmux and Kitty, webhooks, and the overview are
@@ -325,7 +333,7 @@ Everything is at [docs.vendetta.sh](https://docs.vendetta.sh).
 | --- | --- |
 | [Start](https://docs.vendetta.sh/start/what-it-is/) | What it is, [install](https://docs.vendetta.sh/start/install/), [connect a phone](https://docs.vendetta.sh/start/connect/), [your first agent](https://docs.vendetta.sh/start/first-agent/) |
 | [Guides](https://docs.vendetta.sh/guides/several-agents/) | Several agents from your phone, leads and teams, sharing with a friend, a family list, reviewing a video |
-| [Using it](https://docs.vendetta.sh/using/chooser/) | The chooser, overview, apps, voice, marks, schedules, changes, messaging, the HUD |
+| [Using it](https://docs.vendetta.sh/using/chooser/) | The chooser, overview, apps, [marketplace](https://docs.vendetta.sh/using/marketplace/), voice, marks, schedules, changes, messaging, the HUD |
 | [Running it](https://docs.vendetta.sh/running/configuration/) | Configuration, [plugins](https://docs.vendetta.sh/running/plugins/), people, machines, [security](https://docs.vendetta.sh/running/security/), [troubleshooting](https://docs.vendetta.sh/running/troubleshooting/) |
 | [Building on it](https://docs.vendetta.sh/building/architecture/) | [Write a plugin](https://docs.vendetta.sh/building/write-a-plugin/), [plugin pages](https://docs.vendetta.sh/building/plugin-ui/), the [plugin](https://docs.vendetta.sh/building/protocol/) and [app](https://docs.vendetta.sh/building/app-protocol/) protocols |
 
