@@ -81,6 +81,11 @@ vendetta apps check ~/apps/meal-plan   # what to fix, one a line
 vendetta apps add ~/apps/meal-plan     # now local/meal-plan
 ```
 
+`vendetta apps add --from-page PAGE` starts one from a page already in a chat, with its
+state and notes for the agent to fill in. An app added this way, by you or an agent, is
+listed under Yours for every agent of yours, with the chat that added it and when;
+adding it again with a higher `version` updates it. Remove one from its page.
+
 An app is a folder:
 
 - `app.json`: `id` (lowercase letters, digits, and `-`), `name`, `version`, a one-line
