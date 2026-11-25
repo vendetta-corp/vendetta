@@ -162,8 +162,9 @@ def main():
             nodes = apps_page['nodes']
             row = nodes[f'u:{page}']
             assert row['on'] == {'navigate': {'page_view': {'page': page}}} and row['chat_key'] == key, row
-            assert nodes['yours']['children'] == ['a:local/meal-plan'], nodes.get('yours')
-            assert 'a:vendetta/gym-log' in nodes['grid']['children'], nodes['grid']
+            assert nodes['grid:local']['children'] == ['a:local/meal-plan'], nodes.get('grid:local')
+            assert 'a:vendetta/gym-log' in nodes['grid:vendetta']['children'], nodes['grid:vendetta']
+            assert nodes['marketplace']['children'][:2] == ['title:local', 'grid:local'], nodes['marketplace']
             gym = control.call('ui_page', {'plugin': 'apps', 'page': 'app-vendetta_gym-log'})
             draft = gym['nodes']['send']['on']['navigate']['forward']['draft']
             assert draft.startswith('Use the Vendetta app vendetta/gym-log ("Gym log")'), draft

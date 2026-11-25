@@ -51,7 +51,7 @@ fn source_title(catalog: &Catalog) -> String {
 
 /// The nav entry.
 pub fn contributions(in_use: usize) -> Value {
-    json!([{"id": APPS, "slot": "nav", "label": "Apps", "icon": {"symbol": "grid"},
+    json!([{"id": APPS, "slot": "nav", "label": "Apps", "icon": {"symbol": "box"},
         "order": 5, "badge": in_use, "on": {"page": APPS}}])
 }
 
