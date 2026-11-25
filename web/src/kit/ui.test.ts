@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   type UiPage,
+  opensPageView,
+  pageViewOf,
+  saveAsAppDraft,
   keptTrees,
   pathNode,
   teamOf,
@@ -354,5 +357,34 @@ describe("team trees", () => {
   it("hands the kit each node's only", () => {
     const narrowed = filtered({ ...page, nodes: { x: { kind: "agent", only: { level: ["top"] }, agent: {} } } });
     expect(narrowed.nodes.x).toEqual({ kind: "agent", only: { level: ["top"] }, agent: {} });
+  });
+});
+
+describe("page_view", () => {
+  it("is a route the client follows, by a page's name", () => {
+    expect(knownOn({ navigate: { page_view: { page: "gym-log-3f9a1c" } } })).toEqual({ navigate: { page_view: { page: "gym-log-3f9a1c" } } });
+    expect(pageViewOf({ page_view: { page: "gym-log-preview", preview: true } })).toEqual({ page: "gym-log-preview", preview: true });
+    expect(pageViewOf({ page_view: { page: "../x" } })).toBeUndefined();
+  });
+
+  it("names an app's instance where a held page opens it, from a node or a row's action", () => {
+    const held: UiPage = {
+      rev: 1,
+      title: "Apps",
+      root: "r",
+      nodes: {
+        a: { kind: "row", on: { navigate: { page_view: { page: "gym-log-3f9a1c" } } } },
+        b: { kind: "row", actions: [{ label: "Open", on: { navigate: { page_view: { page: "checklist-1" } } } }] },
+      },
+    };
+    expect(opensPageView(held, "gym-log-3f9a1c")).toBe(true);
+    expect(opensPageView(held, "checklist-1")).toBe(true);
+    expect(opensPageView(held, "2026-10-31-training-log")).toBe(false);
+  });
+
+  it("words Save as app's draft", () => {
+    expect(saveAsAppDraft("Training log", "2026-10-31-training-log")).toBe(
+      'Save the page "Training log" (2026-10-31-training-log) as an app in my marketplace: run "vendetta apps add --from-page 2026-10-31-training-log", fill its agent notes, and check it.',
+    );
   });
 });
