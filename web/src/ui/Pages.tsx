@@ -89,6 +89,14 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
   const [height, setHeight] = useState<number>();
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
+  const portRef = useRef<MessagePort>(undefined);
+  /** This frame's ear for its page's state: the agent's rewrites and other devices' saves reach the page's `onchange`. */
+  const heard = useRef<(value: unknown) => void>((value) => portRef.current?.postMessage({ method: "state", value }));
+  const name = pageName(page);
+  useEffect(() => {
+    if (!name) return;
+    return store.watchPageState(name, page.id, heard.current);
+  }, [name, page.id]);
   const latest = useRef({ page, topic, title, preview, onSent });
   latest.current = { page, topic, title, preview, onSent };
   useEffect(() => {
@@ -126,7 +134,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
           }
           const problem = stateProblem(value);
           if (problem) return answer(from, data.id, { kind: "failed", message: problem });
-          return answer(from, data.id, await store.savePageState(page.id, value));
+          return answer(from, data.id, await store.savePageState(page.id, value, pageName(page), heard.current));
         }
       }
     };
@@ -136,6 +144,7 @@ export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { 
       port?.close();
       const opened = event.ports[0];
       port = opened;
+      portRef.current = opened;
       opened.onmessage = (message) => void handle(opened, (message.data ?? {}) as Record<string, unknown>);
     };
     window.addEventListener("message", listen);

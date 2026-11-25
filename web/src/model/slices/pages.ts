@@ -1,7 +1,7 @@
 // Agent pages and timers: pins, a linked page, a page's saved state, and cancelling a timer.
 
 import { linkedPageName, parseOpened, withoutPageLink } from "../../kit/pages";
-import type { AppStore, RequestOutcome } from "../store";
+import type { AppStore, PageStateListener, RequestOutcome } from "../store";
 
 export class PagesSlice {
   // MARK: Pages
@@ -69,9 +69,57 @@ export class PagesSlice {
     return this.call("page", "load", { blob }, 20);
   }
 
-  /** Replaces a page's saved state, which the agent and every device see. */
-  savePageState(this: AppStore, blob: string, data: unknown): Promise<RequestOutcome> {
-    return this.call("page", "save", { blob, data }, 20);
+  /**
+   * Replaces a page's saved state, which the agent and every device see. Others showing
+   * the page here (`name`) hear it at once, but `from`: the server tells only other devices.
+   */
+  async savePageState(this: AppStore, blob: string, data: unknown, name?: string, from?: PageStateListener): Promise<RequestOutcome> {
+    const outcome = await this.call("page", "save", { blob, data }, 20);
+    const watched = name ? this.pageWatch.get(name) : undefined;
+    if (outcome.kind === "done" && watched) {
+      watched.last = JSON.stringify(data ?? null);
+      for (const listener of watched.listeners) if (listener !== from) listener(data ?? null);
+    }
+    return outcome;
+  }
+
+  /**
+   * Follows a page's saved state while it shows (`watch`): `listener` hears each new value
+   * the agent or another device writes. The returned function stops it; the last one
+   * showing the page unwatches it.
+   */
+  watchPageState(this: AppStore, name: string, blob: string, listener: PageStateListener): () => void {
+    let watched = this.pageWatch.get(name);
+    if (!watched) {
+      watched = { blob, listeners: new Set() };
+      this.pageWatch.set(name, watched);
+      if (this.link.kind === "online") void watchOne(this, name);
+    }
+    watched.listeners.add(listener);
+    return () => {
+      const now = this.pageWatch.get(name);
+      if (!now?.listeners.delete(listener) || now.listeners.size) return;
+      this.pageWatch.delete(name);
+      // Frames keep their order on a connection, so this follows a watch still unanswered.
+      if (this.link.kind === "online") void this.call("page", "unwatch", { page: name }, 20);
+    };
+  }
+
+  /** A `page_state` frame: those showing the page hear its new value. */
+  pageStateHeard(this: AppStore, frame: Record<string, unknown>) {
+    const watched = typeof frame.page === "string" ? this.pageWatch.get(frame.page) : undefined;
+    if (!watched) return;
+    const value = frame.data ?? null;
+    watched.last = JSON.stringify(value);
+    for (const listener of watched.listeners) listener(value);
+  }
+
+  /** Follows every shown page again on a new connection. */
+  rewatchPages(this: AppStore) {
+    for (const [name, watched] of this.pageWatch) {
+      watched.on = false;
+      void watchOne(this, name);
+    }
   }
 }
 
@@ -83,4 +131,20 @@ async function pageChange(store: AppStore, action: "pin" | "unpin", args: Record
   }
   store.showToast(outcome.kind === "uncertain" ? `${outcome.message} Check the chat's pins.` : outcome.message, true);
   return false;
+}
+
+/** Asks to follow one page; its answer's value, when it differs from the last heard, reaches those showing it. */
+async function watchOne(store: AppStore, name: string) {
+  const watched = store.pageWatch.get(name);
+  if (!watched) return;
+  const outcome = await store.call("page", "watch", { blob: watched.blob }, 20);
+  // A server without it answers no: the page goes without changes.
+  if (outcome.kind !== "done" || store.pageWatch.get(name) !== watched) return;
+  watched.on = true;
+  const data = outcome.value && typeof outcome.value === "object" ? (outcome.value as Record<string, unknown>) : {};
+  const value = data.state ?? null;
+  const json = JSON.stringify(value);
+  const changed = watched.last !== undefined && watched.last !== json;
+  watched.last = json;
+  if (changed) for (const listener of watched.listeners) listener(value);
 }

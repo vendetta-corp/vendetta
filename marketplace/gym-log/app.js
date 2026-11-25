@@ -243,8 +243,20 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) flush(); else reload();
 });
 
+// The trainer rewrote the state, or another device saved: a new session shows at once,
+// with a word; the same session takes the newer state. Older apps have no onchange.
+function changed(value) {
+  const next = normalize(value);
+  if (!next) return;
+  const fresh = !doc || next.session !== doc.session;
+  doc = next; loaded = true;
+  render(); tick();
+  if (fresh) toast(`New session from your ${trainer()}`);
+}
+
 (async () => {
   if (!app) { $('offline').hidden = false; render(); return; }
   await reload();
+  app.state.onchange?.(changed);
   setInterval(tick, 1000);
 })();

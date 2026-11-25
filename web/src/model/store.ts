@@ -56,6 +56,9 @@ import { type UiContribution, pageLink } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
 
+/** Hears a page's new saved value. */
+export type PageStateListener = (value: unknown) => void;
+
 export type Route =
   | { kind: "home" }
   | { kind: "topic"; topic?: string }
@@ -461,6 +464,8 @@ export class AppStore {
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
+  /** Pages followed for their saved state (`watch`), by name: the blob watched, who hears each change, and the last value heard as JSON. */
+  readonly pageWatch = new Map<string, { blob: string; listeners: Set<PageStateListener>; last?: string; on?: boolean }>();
   /** The page a `?page=<name>` link opened, full size over whatever shows. */
   linkedPage?: OpenedPage;
   /** A page the address names, opened once connected, even after pairing. */
@@ -982,6 +987,8 @@ export class AppStore {
       if (this.command) this.sendFrame(commandFrame(true, this.command.lookingAt?.hash));
       this.sendPresence();
       if (this.pageLink) void this.openPageLink(this.pageLink);
+      // The old connection's follows ended with it: follow again, and hear what changed meanwhile.
+      this.rewatchPages();
       this.openLinkedReference();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
@@ -1062,6 +1069,10 @@ export class AppStore {
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
     for (const event of events) {
       if (this.takeUi(event)) continue;
+      if (event.type === "page_state") {
+        this.pageStateHeard(event);
+        continue;
+      }
       if (event.type === "ui_action_result" && typeof event.request === "string") {
         this.settle(event.request, event.ok === true ? { kind: "done", value: event } : { kind: "failed", message: typeof event.message === "string" ? event.message : "The plugin refused" });
         continue;
