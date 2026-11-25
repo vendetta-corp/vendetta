@@ -1535,6 +1535,54 @@ impl App {
         }
     }
 
+    /// What deleting a row deletes. The Master's header stands for the
+    /// Master's panes, and Chats for its chats' while the Master runs there:
+    /// one never takes the other.
+    fn deletion_scopes(&self, row: &Row) -> Vec<SelectionScope> {
+        let pane_scope = |pane: &Pane| SelectionScope::Pane {
+            server: pane.server.clone(),
+            session: pane.session.clone(),
+            pane: pane.id.clone(),
+        };
+        match row.kind {
+            Kind::Session if row.key == MASTER_GROUP => row
+                .members
+                .iter()
+                .map(|&i| pane_scope(&self.panes[i]))
+                .collect(),
+            Kind::Session
+                if row.label == vendetta_protocol::CHATS
+                    && self.panes.iter().any(|pane| self.master_pane(pane)) =>
+            {
+                self.panes
+                    .iter()
+                    .filter(|pane| {
+                        pane.project() == vendetta_protocol::CHATS && !self.master_pane(pane)
+                    })
+                    .map(pane_scope)
+                    .collect()
+            }
+            Kind::Session => vec![SelectionScope::Project(row.label.clone())],
+            Kind::Window => row
+                .pane
+                .and_then(|index| self.panes.get(index))
+                .map(|pane| SelectionScope::Window {
+                    project: pane.project().to_owned(),
+                    server: pane.server.clone(),
+                    session: pane.session.clone(),
+                    window: pane.window.clone(),
+                })
+                .into_iter()
+                .collect(),
+            Kind::Pane => row
+                .pane
+                .and_then(|index| self.panes.get(index))
+                .map(pane_scope)
+                .into_iter()
+                .collect(),
+        }
+    }
+
     pub(super) fn kill_mode(&mut self, tagged: bool) {
         if !tagged
             && let Some((file, agent)) = self
@@ -1562,49 +1610,11 @@ impl App {
             })
             .map(|(_, r)| r)
             .collect();
-        // The Master's header stands for its panes, never the Chats session
-        // or a tab it shares with chats.
-        let mut scopes: Vec<_> = chosen
+        let scopes: Vec<_> = chosen
             .iter()
-            .filter(|row| row.archive.is_none() && row.key == MASTER_GROUP)
-            .flat_map(|row| {
-                row.members.iter().map(|&i| {
-                    let pane = &self.panes[i];
-                    SelectionScope::Pane {
-                        server: pane.server.clone(),
-                        session: pane.session.clone(),
-                        pane: pane.id.clone(),
-                    }
-                })
-            })
+            .filter(|row| row.archive.is_none())
+            .flat_map(|row| self.deletion_scopes(row))
             .collect();
-        scopes.extend(
-            chosen
-                .iter()
-                .filter(|row| row.archive.is_none() && row.key != MASTER_GROUP)
-                .filter_map(|row| {
-                    Some(match row.kind {
-                        Kind::Session => SelectionScope::Project(row.label.clone()),
-                        Kind::Window => {
-                            let pane = self.panes.get(row.pane?)?;
-                            SelectionScope::Window {
-                                project: pane.project().to_owned(),
-                                server: pane.server.clone(),
-                                session: pane.session.clone(),
-                                window: pane.window.clone(),
-                            }
-                        }
-                        Kind::Pane => {
-                            let pane = self.panes.get(row.pane?)?;
-                            SelectionScope::Pane {
-                                server: pane.server.clone(),
-                                session: pane.session.clone(),
-                                pane: pane.id.clone(),
-                            }
-                        }
-                    })
-                }),
-        );
         // Confirmation retains logical scopes, while mutations remain exact.
         let targets = self
             .panes

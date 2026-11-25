@@ -1436,6 +1436,19 @@ fn the_master_header_acts_on_the_master_not_the_chats_session() {
         .map(|(_, target)| target.clone())
         .collect();
     assert_eq!(closed, [app.panes[3].location()]);
+    // Deleting Chats closes its chats and keeps the Master.
+    app.mode = Mode::Normal;
+    app.selected = row_of(&app, vendetta_protocol::CHATS);
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    let closed: Vec<_> = deletion
+        .targets
+        .iter()
+        .map(|(_, target)| target.clone())
+        .collect();
+    assert_eq!(closed, [app.panes[2].location()]);
 }
 
 #[test]
