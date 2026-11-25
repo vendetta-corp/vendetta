@@ -172,7 +172,7 @@ def main():
             print('PASS the Apps page lists the instance and Yours first; app pages build on request')
 
             served = control.call('service_call', {'service': 'apps', 'method': 'list', 'args': {'query': 'meal'}})
-            assert [a['app'] for a in served['apps']] == ['local/meal-plan'], served
+            assert [a['app'] for a in served['apps']] == ['local/meal-plan', 'vendetta/meal-log'], served  # yours first
             refused = as_agent('source', 'add', 'ana', 'https://ana.example/apps/index.json')
             assert 'Only the owner' in refused.get('error', ''), refused
             print('PASS the service answers as the command does; an agent cannot add a source')
