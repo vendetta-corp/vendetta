@@ -1,0 +1,11 @@
+{
+  "id": "tracker",
+  "name": "Tracker",
+  "version": "1.0.0",
+  "summary": "A few numbers or habits a day against their targets, with a chart each; new entries sent.",
+  "icon": "list",
+  "tags": ["health", "habits", "weight", "sleep"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
