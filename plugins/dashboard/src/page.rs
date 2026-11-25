@@ -659,7 +659,10 @@ mod tests {
         master["master"] = json!(true);
         overview["ready"].as_array_mut().unwrap().push(master);
         let built = build(&overview, &HashMap::new());
-        let facets = nodes(&built)["filters"]["facets"].as_array().unwrap().clone();
+        let facets = nodes(&built)["filters"]["facets"]
+            .as_array()
+            .unwrap()
+            .clone();
         let projects: Vec<&str> = facets[1]["options"]
             .as_array()
             .unwrap()

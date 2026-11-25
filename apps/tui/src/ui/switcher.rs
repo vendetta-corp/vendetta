@@ -104,7 +104,12 @@ impl App {
                 goal: Goal::Agent(index),
             });
         }
-        for row in self.rows.iter().filter(|row| row.kind == Kind::Session) {
+        // The Master's header is no project: the Master is listed as an agent.
+        for row in self
+            .rows
+            .iter()
+            .filter(|row| row.kind == Kind::Session && row.key != MASTER_GROUP)
+        {
             project_seen(&row.label, 0);
         }
         for pane in &self.panes {
