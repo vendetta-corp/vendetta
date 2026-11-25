@@ -1,12 +1,13 @@
 {
   "id": "table",
   "name": "Table",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
   "icon": "table",
   "tags": ["compare", "shortlist", "data"],
   "entry": "index.html",
   "agent": "AGENT.md",
   "state": "state.json",
+  "preview_state": "preview.json",
   "page_keys": ["picks"]
 }

@@ -226,7 +226,7 @@
     {
       "id": "flashcards",
       "name": "Flashcards",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "Flip a card, say whether you knew it; each round ends with a count and the missed cards go back to your agent.",
       "icon": "cards",
       "tags": [
@@ -237,6 +237,7 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "preview_state": "preview.json",
       "page_keys": [
         "study"
       ],
@@ -265,6 +266,11 @@
           "path": "index.html",
           "sha256": "3e809224c832ae997f65291584325f36db997a7ab4425ae3c5bb1e63ce1d74e2",
           "size": 1087
+        },
+        {
+          "path": "preview.json",
+          "sha256": "da94171aa580214a2d7541c7bbc85e03f94c4cfdb2c98789b80d5f38ad0e2d2c",
+          "size": 1351
         },
         {
           "path": "state.json",
@@ -385,7 +391,7 @@
     {
       "id": "meal-log",
       "name": "Meal log",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "The day's planned meals to tick, your own added with amounts, totals against kcal and macro targets; the day sent.",
       "icon": "utensils",
       "tags": [
@@ -396,6 +402,7 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "preview_state": "preview.json",
       "page_keys": [
         "log"
       ],
@@ -426,6 +433,11 @@
           "size": 2104
         },
         {
+          "path": "preview.json",
+          "sha256": "62551226d023b680e883a4fb5955013f0e92c7354d7dcfe073893f1834df8f7a",
+          "size": 2962
+        },
+        {
           "path": "state.json",
           "sha256": "b9ab8c0734fefd53df089c2ed326bbc3395a09b518108e6068e5a5e8971fad49",
           "size": 1882
@@ -440,7 +452,7 @@
     {
       "id": "review",
       "name": "Review",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.",
       "icon": "image",
       "tags": [
@@ -452,6 +464,7 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "preview_state": "preview.json",
       "page_keys": [
         "verdicts"
       ],
@@ -480,6 +493,11 @@
           "path": "index.html",
           "sha256": "bf9f6d6bd0dc1ad7b75357d387736db22d719165f3ede2534120c0955200d30c",
           "size": 1199
+        },
+        {
+          "path": "preview.json",
+          "sha256": "e1d521abf7853244b9b2dda227c16755688492bb943ca3323bc7270a637d6f59",
+          "size": 20220
         },
         {
           "path": "state.json",
@@ -551,7 +569,7 @@
     {
       "id": "table",
       "name": "Table",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "Rows to sort, filter, and search; tick the ones you want and send the picks.",
       "icon": "table",
       "tags": [
@@ -562,6 +580,7 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "preview_state": "preview.json",
       "page_keys": [
         "picks"
       ],
@@ -590,6 +609,11 @@
           "path": "index.html",
           "sha256": "00e489201779243f666af20d117295779c281c5e30b7ac66e15956ffae7468ea",
           "size": 1448
+        },
+        {
+          "path": "preview.json",
+          "sha256": "d6734f1f6fccda976945c6e37f7fbdb1e3a382212b036d5ea123bfde6921dc88",
+          "size": 2749
         },
         {
           "path": "state.json",
@@ -717,7 +741,7 @@
     {
       "id": "triage",
       "name": "Triage",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "summary": "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.",
       "icon": "box",
       "tags": [
@@ -729,6 +753,7 @@
       "entry": "index.html",
       "agent": "AGENT.md",
       "state": "state.json",
+      "preview_state": "preview.json",
       "page_keys": [
         "sorted"
       ],
@@ -757,6 +782,11 @@
           "path": "index.html",
           "sha256": "ebfd7449d9d32aeffc74bd5b0080f1537fdd444bdc29dac18d8e69972096bb6d",
           "size": 1741
+        },
+        {
+          "path": "preview.json",
+          "sha256": "8c3b83dcb7d70d74885f0b23613480673e3e425518fdc839e069a43bd2c101e1",
+          "size": 1398
         },
         {
           "path": "state.json",
