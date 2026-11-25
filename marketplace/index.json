@@ -752,14 +752,17 @@
     {
       "id": "triage",
       "name": "Triage",
-      "version": "1.1.1",
+      "version": "1.1.2",
       "summary": "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.",
       "icon": "box",
       "tags": [
         "inbox",
         "issues",
         "ideas",
-        "sorting"
+        "sorting",
+        "email",
+        "todo",
+        "sort"
       ],
       "entry": "index.html",
       "agent": "AGENT.md",
@@ -771,8 +774,8 @@
       "files": [
         {
           "path": "AGENT.md",
-          "sha256": "4bd70c1fbeda7ca6d37be9a357019a000e5c7a925fbbfab297dd746a02ac90ff",
-          "size": 2410
+          "sha256": "6cf8a1e363e315f3ad2d58068a5c9cd418a9f33d4dcc734ee470df6aff988083",
+          "size": 2757
         },
         {
           "path": "app.js",
