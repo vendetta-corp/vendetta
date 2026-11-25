@@ -22,6 +22,9 @@ answer: no page.
   session to log, a checklist, a form, a tracker they come back to.
 - Not for short answers, command output, casual chat, or code the owner will
   paste.
+- Made here, not with your harness's own artifact, document, or publishing tools:
+  those put it on another site, which this chat does not show. Use them only when
+  the owner asks for that site.
 
 ## Apps: look first
 

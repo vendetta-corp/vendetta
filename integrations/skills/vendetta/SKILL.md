@@ -36,6 +36,10 @@ phone.
   Progress".
 - Not in the chat: tool output, command output, or the files you read. Quote
   what matters in the reply.
+- A page, an interactive tool, or a ready app for the owner (a list, a schedule, a
+  tracker, a comparison) is made with the `vendetta-pages` skill, which shows it in
+  this chat. Your harness's own artifact, document, or publishing tools put it on
+  another site, outside Vendetta: use them only when the owner asks for that site.
 - From the dashboard of the app and the web client they can also open this
   terminal and watch it live, as it looks right now. That shows work in progress; the
   reply is still what they read.
