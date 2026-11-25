@@ -24,7 +24,9 @@ its room: tiles once two columns fit (`min_width`), else a ruled list; a grid wh
 above, each card's `page_preview` on top (`PagePreviewView`, faded at its foot) and its words in
 one flat column beneath (no icon and smaller words on a phone); previews open and draw two at a
 time from the top (`PreviewTurns`), the rest still until their turn, since a grid makes every
-cell at once. A grid or section with nothing left after filtering draws nothing; `collapsed: true`
+cell at once. A picture taken at the cut-off before its page had the state it asked
+for shows but is not kept (`PreviewPictures`), and is drawn again when the card next appears;
+after three such pictures a session the card keeps its icon. A grid or section with nothing left after filtering draws nothing; `collapsed: true`
 is a title with a chevron, opened on this device (a document keeps such a section one block). A
 `page_preview` alone is the app on a rounded frame; a `media` stack (`UiMediaStack`) puts it
 260 points wide beside the rest from 600 points of room, else centred above it. An `ask` with
