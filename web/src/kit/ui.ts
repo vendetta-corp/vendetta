@@ -96,6 +96,18 @@ export const UI_KINDS: ReadonlySet<string> = new Set([
 /** The app pages a `navigate` names. */
 export const UI_ROUTES: ReadonlySet<string> = new Set(["chat", "terminal", "new_agent", "forward", "schedules", "schedule", "tasks", "task", "project", "settings", "home", "page_view"]);
 
+/** Whether a plugin page opens the pages-folder page `name` in the viewer, from a node or one of its actions: an app's instance. */
+export function opensPageView(page: UiPage, name: string): boolean {
+  const opens = (on: unknown) => {
+    const navigate = obj(obj(on).navigate);
+    return "page_view" in navigate && pageViewOf(navigate as UiRoute)?.page === name;
+  };
+  return Object.values(page.nodes).some((node) => opens(node.on) || (Array.isArray(node.actions) && node.actions.some((a) => opens(obj(a).on))));
+}
+
+/** What the page viewer's Save as app puts in the page's chat, through the shared kit. */
+export const saveAsAppDraft = (title: string, page: string): string => kit.saveAsAppDraft(title, page);
+
 /** A pages-folder page a `page_view` route opens in the viewer, through the shared kit; nothing for a route without a page's name. */
 export function pageViewOf(route: UiRoute): { page: string; preview: boolean } | undefined {
   const view = JSON.parse(kit.uiPageView(JSON.stringify(route))) as { page: string; preview: boolean } | null;

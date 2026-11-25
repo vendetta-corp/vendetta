@@ -551,7 +551,7 @@
 
 /* MARK: A page in the viewer with its chat (`page_view`) */
 
-.page-view {
+.screen.page-view {
   flex-direction: row;
   min-width: 0;
 }
@@ -629,11 +629,8 @@
 .page-view .chat__head .chat__actions > .btn--ghost {
   display: inline-flex;
 }
-.page-view.is-narrow {
+.screen.page-view.is-narrow {
   flex-direction: column;
-}
-.page-view.is-narrow .page-view__head .page-view__actions > .btn--secondary {
-  display: none;
 }
 /* Under the page on a narrow window: the agent and its newest line, opening the chat as a sheet. */
 .page-view__peek {

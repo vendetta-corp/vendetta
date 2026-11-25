@@ -530,6 +530,11 @@ export function Composer({
   replying.current = replyTo;
   // The chat whose draft attachments have been restored: until then, nothing is saved over them.
   const [restored, setRestored] = useState<string | null>(null);
+  // A draft put in from outside, such as a page's Save as app, shows at once.
+  const put = useApp((s) => (s.draftPut?.key === chatKey(topic) ? s.draftPut.n : 0));
+  useEffect(() => {
+    if (put) setText(store.draft(topic));
+  }, [put]);
   useEffect(() => {
     setText(store.draft(topic));
     setAttachments([]);

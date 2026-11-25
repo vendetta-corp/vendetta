@@ -492,6 +492,8 @@ function Node({ k }: { k: string }) {
     case "list":
       return <ListNode node={node} />;
     case "grid":
+      // A grid whose cells all fail the filter draws nothing, as an empty list does.
+      if (!shownChildren(c, node).length) return null;
       return (
         <div className="ui-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Number(node.min_width) || 30}ch), 1fr))` }}>
           <Children node={node} />
@@ -685,9 +687,18 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
 }
 
 /** A titled group; with `count: "visible"` its count beside the title. One whose children all are filtered out goes. */
+/** Whether a shown node draws anything: a grid or section only while one of its children does. */
+function drawsSomething(c: PageContext, key: string): boolean {
+  const node = c.page.nodes[key];
+  if (node?.kind !== "grid" && node?.kind !== "section") return true;
+  const kids = childrenOf(c.page, node);
+  return !kids.length || shownChildren(c, node).some((k) => drawsSomething(c, k));
+}
+
 function SectionNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
-  const keys = shownChildren(c, node);
+  // A child layout with nothing left to draw counts as hidden, so a section of emptied grids goes too.
+  const keys = shownChildren(c, node).filter((key) => drawsSomething(c, key));
   if (!keys.length && childrenOf(c.page, node).length) return null;
   const title = text(node.title);
   const rows = keys.length > 0 && keys.every((key) => c.page.nodes[key].kind === "toggle_row");

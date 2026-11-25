@@ -283,6 +283,15 @@ pub fn page_view(route: &Value) -> Option<PageView> {
     })
 }
 
+/// What the page viewer's Save as app puts in the page's chat's composer, never
+/// sent by itself: the agent is asked to make the page an app in the owner's
+/// own marketplace (docs/dev/plans/marketplace.md).
+pub fn save_as_app_draft(title: &str, page: &str) -> String {
+    format!(
+        "Save the page \"{title}\" ({page}) as an app in my marketplace: run \"vendetta apps add --from-page {page}\", fill its agent notes, and check it."
+    )
+}
+
 /// [`page_view`] over JSON, as the apps call it: the `PageView`, or `null`.
 pub fn page_view_json(route: &str) -> String {
     let view = serde_json::from_str::<Value>(route)
@@ -499,6 +508,10 @@ mod tests {
             assert_eq!(page_view(&bad), None, "{bad}");
         }
         assert_eq!(page_view_json("nonsense"), "null");
+        assert_eq!(
+            save_as_app_draft("Training log", "2026-10-31-training-log"),
+            "Save the page \"Training log\" (2026-10-31-training-log) as an app in my marketplace: run \"vendetta apps add --from-page 2026-10-31-training-log\", fill its agent notes, and check it."
+        );
         assert_eq!(
             page_view_json(r#"{"page_view":{"page":"log","preview":"yes"}}"#),
             r#"{"page":"log","preview":false}"#

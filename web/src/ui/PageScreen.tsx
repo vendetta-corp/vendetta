@@ -1,14 +1,14 @@
 // A pages-folder page opened by name (`page_view`), as a plugin's page opens an
 // app in use: the page with its chat beside it on a wide window, under it as a
 // sheet on a narrow one. A preview runs with sending and saving off and no chat.
-import { ArrowUpRight, ChevronUp, Download, Pin as PinIcon, PinOff } from "lucide-react";
+import { ChevronUp, Download, Pin as PinIcon, PinOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { displayName, rowPreview } from "../kit/chatState";
 import { type OpenedPage, parseOpened, pageTitle } from "../kit/pages";
 import { store, useApp } from "../model/store";
 import { Chat } from "./Chat";
 import { Button, Spinner, cx } from "./common";
-import { PageFrame, download, useMode, usePage, usePin } from "./Pages";
+import { PageFrame, SaveAsApp, download, useMode, usePage, usePin } from "./Pages";
 
 type Opening = { kind: "loading" } | { kind: "open"; page: OpenedPage } | { kind: "failed"; message: string };
 
@@ -49,7 +49,7 @@ export function PageScreen({ name, preview = false, narrow }: { name: string; pr
   const title = opened?.title ?? pageTitle("", `${name}.html`);
   return (
     <main className={cx("screen page-view", narrow && "is-narrow", chat && "has-chat")} aria-label={title}>
-      {opened ? <ViewedPage page={opened} topic={topic} chat={chat} preview={preview} /> : <Opening opening={opening} />}
+      {opened ? <ViewedPage page={opened} topic={topic} chat={chat} preview={preview} onDrafted={() => setSheet(true)} /> : <Opening opening={opening} />}
       {chat && !narrow && (
         <aside className="page-view__chat" aria-label="Chat">
           <Chat key={chat} topic={chat} inspector={false} beside={{}} />
@@ -83,7 +83,7 @@ function Opening({ opening }: { opening: Opening }) {
 }
 
 /** The page's bar, its pin and download, and the page itself. */
-function ViewedPage({ page, topic, chat, preview }: { page: OpenedPage; topic: string | null; chat?: string; preview: boolean }) {
+function ViewedPage({ page, topic, chat, preview, onDrafted }: { page: OpenedPage; topic: string | null; chat?: string; preview: boolean; onDrafted: () => void }) {
   const ref = { id: page.blob, fileName: `${page.name}.html` };
   const { url, html, missing } = usePage(page.blob);
   const mode = useMode();
@@ -101,11 +101,7 @@ function ViewedPage({ page, topic, chat, preview }: { page: OpenedPage; topic: s
             <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
           )}
           {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, ref.fileName)} />}
-          {chat && (
-            <Button variant="secondary" size="sm" icon={<ArrowUpRight size={14} />} onClick={() => store.show({ kind: "topic", topic: chat })}>
-              Open chat
-            </Button>
-          )}
+          {chat && !preview && <SaveAsApp name={page.name} title={title} topic={chat} onSaved={onDrafted} />}
         </div>
       </header>
       <div className="page-view__frame">

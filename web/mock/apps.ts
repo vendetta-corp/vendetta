@@ -1,9 +1,10 @@
 // The mock's `apps` plugin: marketplace apps as plugins/apps publishes them
 // (docs/dev/plans/marketplace.md): the Apps page (In use, Marketplace, Sources),
-// each app's page on request, and two instances whose pages sit in the pages
+// each app's page (`app_SOURCE_ID`) on request, and two instances whose pages sit in the pages
 // folder with their state. An instance opens with `page_view`; Preview opens
 // the app's assembled page with sending and saving off.
 
+import { readFileSync } from "node:fs";
 import { type J, minute, now } from "./base";
 import { pageBlob, pageBlobId, pageStates } from "./world";
 
@@ -23,19 +24,56 @@ interface App {
   files: [string, number][];
   /** An added source's app the owner has not installed. */
   installable?: boolean;
+  /** One of the owner's own (`local`): the chat that added it, and when. */
+  added?: { topic: string; agent: string; ago: number };
 }
+
+// The official gym log, as the repository holds it (marketplace/gym-log), assembled as `use` does.
+const GYM_DIR = new URL("../../marketplace/gym-log/", import.meta.url);
+const read = (dir: URL, file: string) => readFileSync(new URL(file, dir), "utf8");
+const size = (dir: URL, file: string) => Buffer.byteLength(read(dir, file));
+const GYM = JSON.parse(read(GYM_DIR, "app.json")) as { name: string; version: string; summary: string; icon: string; tags: string[] };
+const GYM_FILES = ["index.html", "style.css", "app.js", "AGENT.md", "state.json"];
+const GYM_PAGE = read(GYM_DIR, "index.html")
+  .replace('<link rel="stylesheet" href="style.css">', () => `<style>\n${read(GYM_DIR, "style.css")}</style>`)
+  .replace('<script src="app.js"></script>', () => `<script>\n${read(GYM_DIR, "app.js")}</script>`);
+const GYM_STATE = JSON.parse(read(GYM_DIR, "state.json"));
 
 const APPS: App[] = [
   {
-    source: "vendetta",
-    id: "gym-log",
-    name: "Gym log",
-    version: "1.2.0",
-    summary: "Log a session set by set; rest timers and the session sent to your trainer.",
+    source: "local",
+    id: "stretches",
+    name: "Cool-down stretches",
+    version: "1.1.0",
+    summary: "The stretches after a session, each with its hold time, ticked as you go.",
     icon: "list",
     tags: ["fitness"],
-    does: ["Draws today's plan from its state: each exercise with its sets, reps, and weight.", "Each tapped set is saved at once, and the rest timer starts.", "Send session sends the sets done, with what changed, to the agent that set the plan."],
-    files: [["index.html", 18211], ["app.js", 9120], ["AGENT.md", 1630], ["state.json", 412]],
+    does: ["Lists the stretches the trainer picked for today, each with how long to hold it.", "Ticking one saves it; Done tells the trainer the cool-down is finished."],
+    files: [["index.html", 4210], ["AGENT.md", 880], ["state.json", 240]],
+    added: { topic: "t7", agent: "Training coach", ago: 2 * day },
+  },
+  {
+    source: "local",
+    id: "copy-review",
+    name: "Copy review",
+    version: "1.0.0",
+    summary: "Each line of a page's copy with Keep, Change, and a note, sent back in one message.",
+    icon: "sparkles",
+    tags: ["writing"],
+    does: ["Shows the copy the agent wrote, a line a row.", "Your picks and notes go back to the agent together."],
+    files: [["index.html", 6120], ["AGENT.md", 1020], ["state.json", 310]],
+    added: { topic: "t4", agent: "Checkout copy", ago: 5 * hour },
+  },
+  {
+    source: "vendetta",
+    id: "gym-log",
+    name: GYM.name,
+    version: GYM.version,
+    summary: GYM.summary,
+    icon: GYM.icon,
+    tags: GYM.tags,
+    does: ["Draws the session its state holds: each exercise with its sets, target reps, weight, rest, and form cues.", "Each ticked set is saved at once, starts the rest countdown, and carries the weight to the next set.", "Send puts the new sets, and your note, in one message to the trainer agent."],
+    files: GYM_FILES.map((f) => [f, size(GYM_DIR, f)]),
   },
   {
     source: "vendetta",
@@ -106,8 +144,10 @@ const APPS: App[] = [
     installable: true,
   },
 ];
+const INITIAL_APPS = [...APPS];
 
 const SOURCES = [
+  { name: "local", label: "Yours", note: "Added by your agents" },
   { name: "vendetta", label: "Vendetta", note: "Shipped with Vendetta" },
   { name: "ana", label: "ana", url: "https://ana.example/apps/index.json", fetched: 3 * hour },
   { name: "kim", label: "kim", url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found" },
@@ -126,13 +166,14 @@ interface Instance {
 }
 
 const INITIAL_INSTANCES: Instance[] = [
-  { app: "vendetta/gym-log", page: "gym-log-3f9a1c", title: "Push day", topic: "t7", agent: "Training coach", project: "peak-coach", used: 12 * minute },
+  { app: "vendetta/gym-log", page: "gym-log-3f9a1c", title: "Gym log", topic: "t7", agent: "Training coach", project: "peak-coach", used: 12 * minute },
   { app: "vendetta/release-checklist", page: "release-checklist-b81d07", title: "Release 0.9", topic: "t3", agent: "Release notes", project: "vendetta", used: 2 * day, update: "2.1.0" },
 ];
 let instances: Instance[] = INITIAL_INSTANCES.map((i) => ({ ...i }));
 
 /** As it started: the instances, and their pages and state in the pages folder. */
 export function resetApps() {
+  APPS.splice(0, APPS.length, ...INITIAL_APPS);
   instances = INITIAL_INSTANCES.map((i) => ({ ...i }));
   for (const [page, html] of Object.entries(PAGES)) if (!pageBlobId(page)) pageBlob(html, `${page}.html`);
   for (const [page, state] of Object.entries(STATES)) pageStates[page] = structuredClone(state);
@@ -144,9 +185,11 @@ export function instanceTopic(page: string): string | undefined {
 }
 
 const full = (a: App) => `${a.source}/${a.id}`;
+/** An app's page id: the worker takes a lowercase word, so `app_SOURCE_ID`; ids hold no `_`. */
+const pageOf = (a: App) => `app_${a.source}_${a.id}`;
 const appOf = (name: string) => APPS.find((a) => full(a) === name);
 const draftOf = (a: App) => `Use the Vendetta app ${full(a)} ("${a.name}") for this: run "vendetta apps use ${full(a)}" and follow its notes.\n\n`;
-const size = (bytes: number) => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`);
+const bytes = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
 const sourceLabel = (name: string) => SOURCES.find((s) => s.name === name)?.label ?? name;
 
 export function appsContributions(): J[] {
@@ -179,6 +222,7 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     inUse.push(k);
   }
   const market: string[] = [];
+  const yours: string[] = [];
   for (const a of APPS) {
     const k = `app:${full(a)}`;
     nodes[k] = {
@@ -186,15 +230,16 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
       icon: { symbol: a.icon },
       title: a.name,
       text: a.summary,
-      spans: [{ text: a.version, mono: true }, ...(a.source !== "vendetta" ? [{ text: sourceLabel(a.source), faint: true }] : [])],
+      spans: [{ text: a.version, mono: true }, ...(a.source !== "vendetta" && a.source !== "local" ? [{ text: sourceLabel(a.source), faint: true }] : [])],
       search: [a.name, a.summary, ...a.tags],
       facets: { source: [a.source] },
-      on: { page: `app/${full(a)}` },
+      on: { page: pageOf(a) },
     };
-    market.push(k);
+    (a.source === "local" ? yours : market).push(k);
   }
   const sources: string[] = [];
   for (const s of SOURCES) {
+    if (s.name === "local") continue;
     const count = APPS.filter((a) => a.source === s.name).length;
     const k = `source:${s.name}`;
     nodes[k] = {
@@ -220,7 +265,11 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
     facets: [{ id: "source", label: "Source", style: "chips", options: SOURCES.filter((s) => !s.error).map((s) => ({ value: s.name, label: s.label })) }],
   };
   nodes.in_use = { kind: "list", title: "In use", empty: "No app is in use. Send one to an agent from the marketplace below.", children: inUse };
-  nodes.market = { kind: "section", title: "Marketplace", children: ["market:grid"] };
+  // The owner's own apps lead, under Yours; then the official and added sources'.
+  nodes.market = { kind: "section", title: "Marketplace", children: ["market:yours", "market:sources"] };
+  nodes["market:yours"] = { kind: "section", title: "Yours", children: ["market:yours:grid"] };
+  nodes["market:yours:grid"] = { kind: "grid", min_width: 34, children: yours };
+  nodes["market:sources"] = { kind: "section", title: "From Vendetta and your sources", children: ["market:grid"] };
   nodes["market:grid"] = { kind: "grid", min_width: 34, children: market };
   nodes.sources = { kind: "section", title: "Sources", children: [...sources, "sources:add"] };
   nodes["sources:add"] = { kind: "button", label: "Add source", icon: { symbol: "plus" }, style: "ghost", on: { action: "add_source" } };
@@ -230,10 +279,20 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
 function appPage(a: App): { title: string; root: string; nodes: Record<string, J> } {
   const nodes: Record<string, J> = {};
   const draft = draftOf(a);
-  const buttons = a.installable ? ["install", "preview"] : ["forward", "new", "preview"];
-  nodes.top = { kind: "stack", axis: "column", children: ["head", "meta", "actions", "does", "files"] };
+  const buttons = a.installable ? ["install", "preview"] : ["forward", "new", "preview", ...(a.added ? ["remove"] : [])];
+  nodes.top = { kind: "stack", axis: "column", children: ["head", "meta", ...(a.added ? ["added"] : []), "actions", "does", "files"] };
+  if (a.added) {
+    nodes.added = { kind: "row", kicker: "Added by", title: a.added.agent, spans: [{ time: now - a.added.ago, style: "age" }], on: { navigate: { chat: { topic: a.added.topic } } } };
+    nodes.remove = {
+      kind: "button",
+      label: "Remove",
+      style: "ghost",
+      confirm: `Remove ${a.name} from your apps? Pages already using it keep working; agents can no longer start it.`,
+      on: { action: "remove_app", args: { app: full(a) } },
+    };
+  }
   nodes.head = { kind: "header", title: a.name, subtitle: a.summary };
-  nodes.meta = { kind: "text", style: "caption", text: [`Version ${a.version}`, a.source === "vendetta" ? "Vendetta" : `From ${sourceLabel(a.source)}`, ...a.tags].join(" · ") };
+  nodes.meta = { kind: "text", style: "caption", text: [`Version ${a.version}`, a.source === "vendetta" ? "Vendetta" : a.source === "local" ? "Yours" : `From ${sourceLabel(a.source)}`, ...a.tags].join(" · ") };
   nodes.actions = { kind: "stack", axis: "row", children: buttons };
   nodes.forward = { kind: "button", label: "Send to an agent", style: "primary", on: { navigate: { forward: { draft } } } };
   nodes.new = { kind: "button", label: "New agent with it", icon: { symbol: "plus" }, style: "secondary", on: { navigate: { new_agent: { draft } } } };
@@ -250,8 +309,8 @@ function appPage(a: App): { title: string; root: string; nodes: Record<string, J
     return `does:${n}`;
   });
   nodes.does = { kind: "section", title: "What it does", children: does };
-  const files = a.files.map(([path, bytes]) => {
-    nodes[`file:${path}`] = { kind: "row", title: path, spans: [{ text: size(bytes), mono: true }] };
+  const files = a.files.map(([path, n]) => {
+    nodes[`file:${path}`] = { kind: "row", title: path, spans: [{ text: bytes(n), mono: true }] };
     return `file:${path}`;
   });
   nodes.files = { kind: "section", title: "Files", children: files };
@@ -261,7 +320,7 @@ function appPage(a: App): { title: string; root: string; nodes: Record<string, J
 /** A page of the plugin's: Apps, or an app's, built on request. */
 export function appsPageOf(page: string): { title: string; root: string; nodes: Record<string, J> } | undefined {
   if (page === "apps") return appsPage();
-  const app = page.startsWith("app/") ? appOf(page.slice(4)) : undefined;
+  const app = APPS.find((a) => pageOf(a) === page);
   return app ? appPage(app) : undefined;
 }
 
@@ -281,6 +340,12 @@ export function appsAction(on: J): J {
       delete i.update;
       return { ok: true, notice: `${i.title} now runs ${version}; its state is kept` };
     }
+    case "remove_app": {
+      const at = APPS.findIndex((a) => full(a) === args.app && a.source === "local");
+      if (at < 0) return { ok: false, message: "Only your own apps can be removed" };
+      const [gone] = APPS.splice(at, 1);
+      return { ok: true, notice: `Removed ${gone.name}`, on: { page: "apps" } };
+    }
     case "install":
       return { ok: true, notice: "Installed" };
     case "refresh":
@@ -295,69 +360,6 @@ export function appsAction(on: J): J {
 
 // MARK: The pages in the pages folder: two instances and a preview, as `use` assembles them.
 
-const gymLog = (title: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>
-:root{color-scheme:light dark;--bg:#fbfbfc;--fg:#151619;--muted:#6e7076;--line:#e4e4e7;--tile:#f0f0f2;--accent:#2f6fde;--on:#fff}
-@media (prefers-color-scheme: dark){:root{--bg:#171719;--fg:#eeeeef;--muted:#848486;--line:#2c2c2e;--tile:#242426;--accent:#5b93f0;--on:#0d0d0f}}
-*{box-sizing:border-box}body{margin:0;padding:20px;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,sans-serif;max-width:720px}
-h1{font-size:20px;margin:0}p.sub{margin:2px 0 18px;color:var(--muted);font-size:13px}
-section{border-top:1px solid var(--line);padding:12px 0}h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;gap:8px}
-h2 span{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums;font-size:13px}
-.sets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-.sets button{font:inherit;font-size:13px;min-width:64px;min-height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--tile);color:var(--fg);font-variant-numeric:tabular-nums;cursor:pointer}
-.sets button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
-footer{display:flex;align-items:center;gap:12px;margin-top:8px}
-#send{font:inherit;font-weight:600;min-height:40px;padding:0 18px;border-radius:8px;border:0;background:var(--accent);color:var(--on);cursor:pointer}
-#status{color:var(--muted);font-size:13px}
-</style></head><body>
-<h1 id="title"></h1><p class="sub" id="sub"></p><div id="plan"></div>
-<footer><button id="send">Send session</button><span id="status" role="status"></span></footer>
-<script>
-let state = { version: 1, title: "", exercises: [] };
-const $ = (id) => document.getElementById(id);
-const say = (t) => ($("status").textContent = t);
-function render() {
-  $("title").textContent = state.title || "Today's session";
-  const done = state.exercises.reduce((n, e) => n + e.done.filter(Boolean).length, 0);
-  const all = state.exercises.reduce((n, e) => n + e.done.length, 0);
-  $("sub").textContent = done + " of " + all + " sets done";
-  $("plan").replaceChildren(...state.exercises.map((e, x) => {
-    const s = document.createElement("section");
-    const h = document.createElement("h2");
-    h.append(e.name);
-    const meta = document.createElement("span");
-    meta.textContent = e.reps + " × " + e.kg + " kg · rest " + e.rest + " s";
-    h.append(meta);
-    const sets = document.createElement("div");
-    sets.className = "sets";
-    e.done.forEach((d, n) => {
-      const b = document.createElement("button");
-      b.textContent = "Set " + (n + 1);
-      b.setAttribute("aria-pressed", String(d));
-      b.onclick = () => { e.done[n] = !e.done[n]; render(); vendetta.state.save(state).then(() => say("Saved"), (err) => say(err.message)); };
-      sets.append(b);
-    });
-    s.append(h, sets);
-    return s;
-  }));
-}
-$("send").onclick = () => {
-  const lines = state.exercises.map((e) => e.name + ": " + e.done.filter(Boolean).length + " of " + e.done.length + " sets at " + e.kg + " kg");
-  vendetta.send("Session done.\\n" + lines.join("\\n")).then(() => say("Sent"), (err) => say(err.message));
-};
-vendetta.state.load().then((saved) => { if (saved) state = saved; render(); }, (err) => say(err.message));
-render();
-</script></body></html>`;
-
-const plan = (title: string, done: boolean) => ({
-  version: 1,
-  title,
-  exercises: [
-    { name: "Bench press", reps: 8, kg: 60, rest: 120, done: [done, done, false, false] },
-    { name: "Overhead press", reps: 10, kg: 35, rest: 90, done: [done, false, false] },
-    { name: "Dips", reps: 12, kg: 0, rest: 60, done: [false, false, false] },
-  ],
-});
-
 const checklist = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Release 0.9</title><style>
 :root{color-scheme:light dark}body{margin:0;padding:20px;font:15px/1.45 system-ui,sans-serif}h1{font-size:20px;margin:0 0 12px}
 label{display:flex;gap:8px;align-items:center;min-height:36px}
@@ -367,14 +369,15 @@ vendetta.state.load().then((s) => { for (const step of (s && s.steps) || []) { c
 </script></body></html>`;
 
 const STATES: Record<string, unknown> = {
-  "gym-log-3f9a1c": plan("Push day", true),
+  // Today's session with the squat's first two sets ticked.
+  "gym-log-3f9a1c": { ...GYM_STATE, log: { sets: { "squat-0": { kg: "60", reps: "8", done: true, sent: true }, "squat-1": { kg: "60", reps: "8", done: true } }, warm: { w0: true, w1: true } } },
   "release-checklist-b81d07": { version: 1, steps: [{ text: "Changelog written", done: true }, { text: "Tag pushed", done: false }] },
-  "gym-log-preview": plan("Upper body (sample)", false),
+  "gym-log-preview": GYM_STATE,
 };
 
 const PAGES: Record<string, string> = {
-  "gym-log-3f9a1c": gymLog("Push day"),
+  "gym-log-3f9a1c": GYM_PAGE,
   "release-checklist-b81d07": checklist,
-  "gym-log-preview": gymLog("Gym log"),
+  "gym-log-preview": GYM_PAGE,
 };
 resetApps();
