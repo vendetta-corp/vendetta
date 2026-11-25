@@ -540,8 +540,22 @@ both! {
             "end_turn",
             json!([{"type":"image","source":{"type":"url","url":"https://example.com/private"}}]),
         );
-        assert!(crate::parse_final(&invalid, MAX_TEXT_BYTES).is_err());
+        // An image it cannot attach is said, never refusing the reply.
+        let read = crate::parse_final(&invalid, MAX_TEXT_BYTES).unwrap().unwrap();
+        assert!(read.images.is_empty());
+        assert_eq!(read.text, "_1 image not attached: could not be read._");
         assert!(crate::parse_final(&invalid, 0).unwrap().is_some());
+        let png = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}});
+        let mut blocks = vec![json!({"type":"text","text":"Shots:"})];
+        blocks.extend(std::iter::repeat_n(png, 12));
+        blocks.push(json!({"type":"image","source":{"type":"base64","media_type":"image/gif","data":PNG}}));
+        let many = claude_record(dir.path(), "many", "assistant", "end_turn", json!(blocks));
+        let read = crate::parse_final(&many, MAX_TEXT_BYTES).unwrap().unwrap();
+        assert_eq!(read.images.len(), 10);
+        assert_eq!(
+            read.text,
+            "Shots:\n\n_3 images not attached: 2 past the ten a reply attaches, 1 could not be read._"
+        );
     }
 
     fn claude_tool_previews_exclude_user_images_text_and_final_references() {
@@ -617,15 +631,20 @@ both! {
         invalid["uuid"] = json!("invalid-preview");
         invalid["message"]["content"][2]["content"][1]["source"]["data"] = json!("invalid base64");
         writeln!(file, "{invalid}").unwrap();
-        assert!(
-            read(
-                "claude",
-                CLAUDE_SESSION,
-                "c",
-                Some(&path),
-                Some(&result.cursor)
-            )
-            .is_err()
+        // A tool image that cannot be read is said in its place; the tool's text stays out.
+        let said = read(
+            "claude",
+            CLAUDE_SESSION,
+            "c",
+            Some(&path),
+            Some(&result.cursor),
+        )
+        .unwrap();
+        assert_eq!(said.messages.len(), 1);
+        assert!(said.messages[0].images.is_empty());
+        assert_eq!(
+            said.messages[0].text,
+            "_1 image not attached: could not be read._"
         );
     }
 

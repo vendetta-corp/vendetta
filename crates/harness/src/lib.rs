@@ -40,8 +40,9 @@ pub use session::{
 };
 pub use tools::{tool_call, tool_line};
 pub use transcript::{
-    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, ParseContext,
-    ProgressBlocks, TurnEvent, fallback_id, hash_bytes, same_blob_metadata,
+    MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES, MAX_SCAN_BYTES, Message, NotYet,
+    ParseContext, ProgressBlocks, TurnEvent, fallback_id, hash_bytes, note_images_left_out,
+    same_blob_metadata,
 };
 pub use transcript_status::{Observed, StatusRecords};
 pub use usage::{Info, UsageRecords};

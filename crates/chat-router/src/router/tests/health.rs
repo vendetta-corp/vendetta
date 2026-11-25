@@ -92,3 +92,38 @@ fn a_conversation_whose_replies_cannot_be_read_stays_troubled_until_a_read_succe
     }
     assert!(!router.troubled.contains_key(&key), "{:?}", router.troubled);
 }
+
+#[test]
+fn a_reply_past_the_text_bound_is_delivered_cut_and_the_replies_after_it_still_arrive() {
+    let (_directory, harness, mut router) = fixture("idle");
+    router.tick().unwrap();
+    // Two-byte characters straddle the cut, which lands on a character boundary.
+    let long = "é".repeat(150 * 1024);
+    harness.lock().batches.insert(
+        Some("baseline".into()),
+        batch(
+            "done",
+            &[("long", &long), ("after", "the next reply")],
+            false,
+        ),
+    );
+    router.tick().unwrap();
+    let sent = replies(&harness);
+    assert_eq!(
+        sent.len(),
+        2,
+        "{:?}",
+        sent.iter().map(String::len).collect::<Vec<_>>()
+    );
+    assert!(sent[0].len() <= crate::router::running::MAX_REPLY_TEXT);
+    assert!(sent[0].starts_with("éé"));
+    assert!(
+        sent[0].ends_with(
+            "_Cut here: the reply was 300 KiB, past the 256 KiB a reply carries; the rest is in the agent's terminal._"
+        ),
+        "{}",
+        &sent[0][sent[0].len() - 200..]
+    );
+    assert_eq!(sent[1], "the next reply");
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("done"));
+}
