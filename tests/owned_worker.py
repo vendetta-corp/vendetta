@@ -170,6 +170,12 @@ def own_data(env):
     owner = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')
     if not env.get('XDG_DATA_HOME') or Path(env['XDG_DATA_HOME']).resolve() == Path(owner).resolve():
         env['XDG_DATA_HOME'] = str(Path(env['XDG_STATE_HOME']) / 'data')
+        # The app plugin serves the web client from the data folder; a stand-in
+        # page, so a test never serves the owner's installed one.
+        web = Path(env['XDG_DATA_HOME']) / 'vendetta/web'
+        web.mkdir(parents=True, exist_ok=True)
+        if not (web / 'index.html').exists():
+            (web / 'index.html').write_text('<!doctype html><title>Vendetta test</title>\n')
     return Path(env['XDG_DATA_HOME']) / 'vendetta'
 
 
