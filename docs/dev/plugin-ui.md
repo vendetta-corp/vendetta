@@ -34,8 +34,14 @@ A contribution: `{id, slot, label, icon?, badge?, home?, modes?, order?, when?, 
   - `{navigate: ROUTE}` opens an app page, ROUTE one of `{chat: {topic}}`,
     `{terminal: {topic}}`, `{new_agent: {project?, draft?}}`, `{forward: {draft}}`,
     `{schedules: {}}`, `{schedule: {id}}`, `{tasks: {}}`, `{task: {id}}`,
-    `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`. An unknown route skips
-    the node. `draft` is text put in the composer, never sent by itself: New agent's
+    `{project: {name, person?}}`, `{settings: {}}`, `{home: {}}`, `{page_view: {page,
+    preview?}}`. An unknown route skips the node. `page_view` opens a pages-folder page by
+    name (the kit's `ui::page_view` reads it) in the app's page viewer with the chat
+    messaging's page `open` names: beside the page on a wide window, a sheet under it on a
+    narrow one, with Open chat; `preview: true` runs it with sending and saving off and no
+    chat. The viewer of a page with a chat offers Save as app (the kit's
+    `ui::save_as_app_draft` in that chat's composer, never sent) unless a page the app
+    holds opens it with `page_view`, as the Apps page's In use rows do. `draft` is text put in the composer, never sent by itself: New agent's
     first message (`new_agent`), or, for `forward`, the chat the owner picks from the
     app's own list of live agents, after any draft already there.
   - `{action: NAME}` calls the plugin with the arguments it published (below). The
@@ -60,8 +66,8 @@ and `required: true`.
 | `lanes` | `open` (a lane key), `animate: "move"` | `lane` children side by side; narrow: pages to swipe under tabs with counts, opening on `open`; arrows move between cards, Enter opens, `t` the terminal, 1–3/`a`/`d` answer, `/` searches, Escape clears it |
 | `lane` | `id`, `title`, `tab_title?`, `tab_count?` (false: its narrow tab shows no count), `state` (glyph: `question`, `running`, `idle`, `exited`), `tone?`, `count` (`visible`, `none`), `empty`, `footer?` (keys drawn after the cards, not counted) | a titled column |
 | `list` | `title?`, `empty?`, `style?` (`notices`) | rows; nothing when empty and no `empty`. In a lane, compact; elsewhere, whole rows under its title |
-| `grid` | `min_width` (in characters) | cells; fewer columns when narrow |
-| `sections` / `section` | `title` | titled groups |
+| `grid` | `min_width` (in characters) | cells; fewer columns when narrow; `row` cells are tiles (one column: a ruled list); nothing when no cell passes the filter |
+| `sections` / `section` | `title` | titled groups; a section in a section is a quieter label; nothing when no child draws |
 | `tabs` / `tab` | `title` | one shown |
 
 ### Elements
@@ -72,7 +78,7 @@ and `required: true`.
 | `text` | `text`, `style` (`title`, `body`, `caption`, `mono`, `kicker`), `tone` |
 | `badge` | `text` or `count`, `tone` |
 | `button` | `label`, `icon`, `style` (`primary`, `secondary`, `ghost`), `on`, `confirm?` (a sentence asked first), `ask?` |
-| `row` | `kicker?`, `title?`, `spans?`, `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below) |
+| `row` | `kicker?`, `icon?` (a symbol on a tile before its words, in the project bar's place), `title?`, `spans?`, `text?` (a line under the title, two at most), `project?`, `tone?`, `on?`, `actions?: [{label, icon?, on, aria?}]` (its own buttons, below) |
 | `notice` | `kicker`, `text`, `tone`, `project?`, `on` |
 | `filter_bar` | `facets: [{id, label, style: chips\|menu\|toggle, icon?, options: [{value, label, project?, provider?}]}]`; `toggle` has one option and draws a two-way switch, `label` when nothing is picked and the option's label when it is (an app without it draws chips) |
 | `empty` | `title`, `text?` |
