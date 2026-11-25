@@ -271,8 +271,8 @@ impl Plugin {
     }
 
     fn publish_wanted(&mut self, page: &str) -> Result<()> {
-        // An added source's app not installed is drawn on its own page only, from its
-        // files fetched now; a failure leaves the page without it.
+        // A reviewed source's app waiting for the owner is drawn on its own page only,
+        // from its files fetched now; a failure leaves the page without it.
         if let Some(full) = pages::app_of(page)
             && let Err(error) = self.previews.ensure(&self.store, &full)
         {
@@ -402,16 +402,23 @@ impl Plugin {
             "source_add" => {
                 let fields = &taken["context"]["fields"];
                 let added = json!({"name": fields["name"].as_str().map(str::trim),
-                    "url": fields["url"].as_str().map(str::trim)});
+                    "url": fields["url"].as_str().map(str::trim),
+                    "review": fields["review"].as_str() == Some("true")});
                 self.command("source_add", &added, caller)?;
                 Ok(json!({"notice": "Added"}))
             }
-            "install" => {
-                ensure!(caller.owner, "Only the owner installs an app");
+            "source_review" => {
+                let on = self.command("source_review", args, caller)?["review"] == true;
+                Ok(
+                    json!({"notice": if on { "Each app now waits for your Allow" } else { "Agents can use every app of it" }}),
+                )
+            }
+            "allow" => {
+                ensure!(caller.owner, "Only the owner allows an app");
                 let full = args["app"].as_str().context("No app")?;
                 let seen = args["digest"].as_str().context("No digest")?;
-                let app = self.store.install(full, seen)?;
-                Ok(json!({"notice": format!("Installed {} {}", app.name, app.version)}))
+                let app = self.store.allow(full, seen)?;
+                Ok(json!({"notice": format!("Allowed {} {}", app.name, app.version)}))
             }
             "local_remove" => {
                 self.command("local_remove", args, caller)?;
@@ -446,6 +453,8 @@ impl Plugin {
         chat: &str,
         machine: bool,
     ) -> Result<Value> {
+        // An added source's files are fetched (and checked) now if missing, then cached.
+        self.store.fetch_runnable(full)?;
         let used = self.instances.start(&self.store, full, name, chat)?;
         self.save_instances()?;
         let pages = &self.store.paths.pages;
@@ -515,12 +524,12 @@ impl Plugin {
                 self.store.read_all();
                 let full = args["app"].as_str().context("Name the app")?;
                 may_show(&self.store, full, caller)?;
-                let (catalog, listed) = self.store.listed(full)?;
-                let trust = catalog.trust;
+                let (_, listed) = self.store.listed(full)?;
                 let mut shown = self.listing(full, listed);
                 shown["entry"] = json!(listed.entry);
                 shown["files"] = json!(listed.files);
-                match self.store.files(full) {
+                let fetched = self.store.fetch_runnable(full);
+                match fetched.and_then(|()| self.store.files(full)) {
                     Ok(files) => {
                         shown["notes"] = json!(files.text(files.app.agent.as_deref()));
                         shown["runs"] = json!(true);
@@ -530,8 +539,7 @@ impl Plugin {
                         shown["why"] = json!(format!("{error:#}"));
                     }
                 }
-                shown["installed"] =
-                    json!(trust != Trust::Added || self.store.installed.contains_key(full));
+                shown["waits"] = json!(self.store.waits(full));
                 shown["update_waits"] = json!(self.store.update_waits(full));
                 Ok(shown)
             }
@@ -605,7 +613,7 @@ impl Plugin {
                     .sources()
                     .iter()
                     .map(|c| json!({"name": c.name, "url": c.url, "apps": c.index.as_ref().map_or(0, |i| i.apps.len()),
-                        "fetched_ms": c.fetched_ms, "error": c.error, "configured": c.configured,
+                        "fetched_ms": c.fetched_ms, "error": c.error, "configured": c.configured, "review": c.review,
                         "kind": match c.trust { Trust::Official => "official", Trust::Local => "local", Trust::Added => "added" }}))
                     .collect();
                 Ok(json!({"sources": list}))
@@ -614,10 +622,24 @@ impl Plugin {
                 ensure!(caller.owner, "Only the owner adds a source");
                 let name = args["name"].as_str().context("Name the source")?;
                 let url = args["url"].as_str().context("Give its index's https URL")?;
-                self.store.add_source(name, url)?;
+                let review = args["review"].as_bool().unwrap_or(false);
+                self.store.add_source(name, url, review)?;
                 Ok(
-                    json!({"name": name, "apps": self.store.catalogs[name].index.as_ref().map_or(0, |i| i.apps.len())}),
+                    json!({"name": name, "review": review, "apps": self.store.catalogs[name].index.as_ref().map_or(0, |i| i.apps.len())}),
                 )
+            }
+            "source_review" => {
+                ensure!(caller.owner, "Only the owner changes a source's review");
+                let name = args["name"].as_str().context("Name the source")?;
+                let review = args["review"].as_bool().context("Say review on or off")?;
+                let in_use: Vec<String> = self
+                    .instances
+                    .active(&self.store.paths.pages)
+                    .into_iter()
+                    .map(|(i, _)| i.app)
+                    .collect();
+                self.store.set_review(name, review, &in_use)?;
+                Ok(json!({"name": name, "review": review}))
             }
             "source_remove" => {
                 ensure!(caller.owner, "Only the owner removes a source");
@@ -740,6 +762,7 @@ fn services() -> Value {
         any("list"), any("show"), any("use"), any("active"), any("close"), any("state"), any("add"),
         any("source_list"),
         {"name": "source_add", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
+        {"name": "source_review", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
         {"name": "source_remove", "callers": ["plugin", "owner"], "deadline_ms": 30_000},
     ]}])
 }
@@ -879,12 +902,15 @@ mod tests {
     }
 
     #[test]
-    fn agents_see_no_uninstalled_app_s_notes() {
+    fn agents_see_no_notes_of_an_app_waiting_for_the_owner() {
         let root = tempfile::tempdir().unwrap();
         let fake = store::tests::Fake::default();
         let mut store = store::tests::sources(root.path(), &fake);
         store
-            .add_source("ana", "https://ana.example/apps/index.json")
+            .add_source("ana", "https://ana.example/apps/index.json", true)
+            .unwrap();
+        store
+            .add_source("bo", "https://ana.example/apps/index.json", false)
             .unwrap();
         let agent = Caller {
             conversation_key: Some("k".into()),
@@ -895,7 +921,11 @@ mod tests {
             ..Caller::default()
         };
         let refused = may_show(&store, "ana/timer", &agent).unwrap_err();
-        assert!(format!("{refused:#}").contains("Install"), "{refused:#}");
+        assert!(
+            format!("{refused:#}").contains("press Allow"),
+            "{refused:#}"
+        );
+        assert!(may_show(&store, "bo/timer", &agent).is_ok());
         assert!(may_show(&store, "ana/timer", &owner).is_ok());
         assert!(may_show(&store, "vendetta/gym", &agent).is_ok());
     }
