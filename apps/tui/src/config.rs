@@ -342,11 +342,12 @@ mod tests {
 
     #[test]
     fn shared_sections_are_read_and_others_ignored() {
-        let config =
-            parsed("icons = 'text'\n[master]\nproject = 'boss'\n[plugins.hud]\nenabled = false\n")
-                .unwrap();
+        let config = parsed(
+            "icons = 'text'\n[master.start]\nharness = 'claude'\n[plugins.hud]\nenabled = false\n",
+        )
+        .unwrap();
         assert_eq!(config.icons, Icons::Text);
-        assert_eq!(config.master.project, "boss");
+        assert!(config.master.on());
     }
 
     #[test]

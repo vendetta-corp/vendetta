@@ -237,11 +237,20 @@ impl App {
                 .cloned()
                 .unwrap_or_else(|| format!("archive-{project}"))
         };
+        // The Master's panes are listed under its own header, not their project's.
+        let masters: Vec<bool> = self.panes.iter().map(|p| self.master_pane(p)).collect();
+        let pane_key = |i: usize| {
+            if masters[i] {
+                MASTER_GROUP.to_owned()
+            } else {
+                project_keys[self.panes[i].project()].clone()
+            }
+        };
         // Carry archive tree state into a restored native project session.
         let migrations: Vec<_> = self
             .rows
             .iter()
-            .filter(|row| row.kind == Kind::Session)
+            .filter(|row| row.kind == Kind::Session && row.key != MASTER_GROUP)
             .filter_map(|row| {
                 let next = group_key(&row.label);
                 (next != row.key).then(|| (row.key.clone(), next))
@@ -285,7 +294,7 @@ impl App {
         // Check occupancy before applying filters: a hidden process still owns its tab.
         let mut archives: HashMap<String, Vec<(u32, usize)>> = HashMap::new();
         for (i, entry) in self.history.iter().enumerate() {
-            let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
+            let Some((session, index)) = self.archive_place(entry) else {
                 continue;
             };
             if self.hide_exited
@@ -315,13 +324,11 @@ impl App {
         let mut hidden_match = false;
         for (i, p) in self.panes.iter().enumerate() {
             if p.managed_project.is_none()
-                && archives
-                    .get(&project_keys[p.project()])
-                    .is_some_and(|entries| {
-                        entries.iter().any(|(index, archive)| {
-                            *index == p.window_index && !self.history[*archive].managed
-                        })
+                && archives.get(&pane_key(i)).is_some_and(|entries| {
+                    entries.iter().any(|(index, archive)| {
+                        *index == p.window_index && !self.history[*archive].managed
                     })
+                })
             {
                 continue;
             }
@@ -364,10 +371,7 @@ impl App {
                 hidden_match = true;
                 continue;
             }
-            sessions
-                .entry(project_keys[p.project()].clone())
-                .or_default()
-                .push(i);
+            sessions.entry(pane_key(i)).or_default().push(i);
         }
         for session in archives.keys() {
             sessions.entry(session.clone()).or_default();
@@ -454,11 +458,18 @@ impl App {
             {
                 continue;
             }
-            let session = group_key(&hostless_projects[index]);
+            let session = if self.is_master(agent) {
+                MASTER_GROUP.to_owned()
+            } else {
+                group_key(&hostless_projects[index])
+            };
             sessions.entry(session.clone()).or_default();
             hostless.entry(session).or_default().push(index);
         }
         let session_name = |session: &str, members: &[usize]| {
+            if session == MASTER_GROUP {
+                return MASTER_LABEL;
+            }
             members
                 .first()
                 .map(|i| self.panes[*i].project())
@@ -495,10 +506,19 @@ impl App {
             let (a, b) = (&whole(sa, a), &whole(sb, b));
             let name_a = session_name(sa, a);
             let name_b = session_name(sb, b);
-            let master_order =
-                (name_b == self.config.master.project).cmp(&(name_a == self.config.master.project));
-            if !master_order.is_eq() {
-                return master_order;
+            // The Master, then Chats, then the configured order.
+            let first = |session: &str, name: &str| {
+                if session == MASTER_GROUP {
+                    0
+                } else if name == vendetta_protocol::CHATS {
+                    1
+                } else {
+                    2
+                }
+            };
+            let pinned = first(sa, name_a).cmp(&first(sb, name_b));
+            if !pinned.is_eq() {
+                return pinned;
             }
             let order = match self.config.sort {
                 Sort::Name => name_a.to_lowercase().cmp(&name_b.to_lowercase()),
@@ -566,16 +586,12 @@ impl App {
                     // Archives replace shell rows, not the live project target.
                     // Keep its active pane available even when no live members
                     // survive the archive/provider/search filters.
-                    self.panes
-                        .iter()
-                        .position(|p| {
-                            project_keys[p.project()] == session && p.window_active && p.active
+                    (0..self.panes.len())
+                        .position(|i| {
+                            let p = &self.panes[i];
+                            pane_key(i) == session && p.window_active && p.active
                         })
-                        .or_else(|| {
-                            self.panes
-                                .iter()
-                                .position(|p| project_keys[p.project()] == session)
-                        })
+                        .or_else(|| (0..self.panes.len()).position(|i| pane_key(i) == session))
                 });
             rows.push(Row {
                 key: session.clone(),
@@ -1079,7 +1095,7 @@ impl App {
         {
             let window = format!(
                 "{}\x1f{:?}/{}",
-                project_key(pane.project(), &self.panes),
+                self.pane_group(pane),
                 pane.server,
                 pane.window
             );
