@@ -1442,6 +1442,16 @@ fn an_ask_s_fields_are_typed_and_sent_with_the_choice() {
         drawn.contains("Name") && drawn.contains("lee") && drawn.contains("Index URL"),
         "{drawn}"
     );
+    // The switch: off; letters do nothing, Space flips it, and the hints say so.
+    press(&mut screen, KeyCode::Tab);
+    assert!(draw(&screen, 120, 30).contains("○ Off Review each app before agents use it"));
+    press(&mut screen, KeyCode::Char('x'));
+    press(&mut screen, KeyCode::Char(' '));
+    let drawn = draw(&screen, 120, 30);
+    assert!(drawn.contains("● On  Review each app"), "{drawn:?}");
+    assert!(drawn.contains("Space\u{a0}flip"), "{drawn:?}");
+    press(&mut screen, KeyCode::Char(' '));
+    press(&mut screen, KeyCode::Char(' '));
     press(&mut screen, KeyCode::Enter);
     assert!(
         screen
@@ -1454,6 +1464,6 @@ fn an_ask_s_fields_are_typed_and_sent_with_the_choice() {
     assert_eq!(call["node"], "add");
     assert_eq!(
         call["context"],
-        json!({"fields": {"name": "lee", "url": "https://lee.example/i.json"}})
+        json!({"fields": {"name": "lee", "url": "https://lee.example/i.json", "review": "true"}})
     );
 }

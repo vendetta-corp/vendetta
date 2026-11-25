@@ -1110,7 +1110,8 @@ pub(crate) fn apps_page() -> Page {
         "add": {"kind": "button", "label": "Add source", "on": {"action": "source_add"},
             "ask": {"title": "Add a source", "text": "A public index of apps.",
                 "fields": [{"id": "name", "label": "Name", "placeholder": "ana"},
-                    {"id": "url", "label": "Index URL"}],
+                    {"id": "url", "label": "Index URL"},
+                    {"id": "review", "label": "Review each app before agents use it", "kind": "toggle"}],
                 "choices": [{"label": "Add", "on": {"action": "source_add"}}]}},
     });
     Page {
@@ -1215,16 +1216,29 @@ fn an_ask_s_fields_go_with_the_call_as_typed() {
             .iter()
             .map(|f| f.label.as_str())
             .collect::<Vec<_>>(),
-        ["Name", "Index URL"]
+        ["Name", "Index URL", "Review each app before agents use it"]
     );
+    // A switch starts off unless its value says on, and flips between "true" and "false".
+    assert!(ask.fields[2].toggle && !ask.fields[2].on() && !ask.fields[0].toggle);
     let mut typed = ask.clone();
     typed.fields[0].value = "lee".into();
     typed.fields[1].value = "https://lee.example/apps/index.json".into();
     assert_eq!(
         call_params("apps", Some("apps"), "add", None, Some(0), typed.context()),
         json!({"plugin": "apps", "page": "apps", "node": "add", "choice": 0,
-            "context": {"fields": {"name": "lee", "url": "https://lee.example/apps/index.json"}}})
+            "context": {"fields": {"name": "lee", "url": "https://lee.example/apps/index.json",
+                "review": "false"}}})
     );
+    typed.fields[2].flip();
+    typed.fields[0].flip();
+    assert_eq!(typed.context().unwrap()["fields"]["review"], "true");
+    assert_eq!(typed.fields[0].value, "lee", "a text field does not flip");
+    let on = Ask::of(
+        &json!({"text": "x", "choices": [], "fields": [{"id": "r", "label": "R", "kind": "toggle", "value": true}]}),
+        "x",
+    )
+    .unwrap();
+    assert!(on.fields[0].on());
     let plain = Ask::of(
         &json!({"text": "Sure?", "choices": [{"label": "Yes"}]}),
         "x",

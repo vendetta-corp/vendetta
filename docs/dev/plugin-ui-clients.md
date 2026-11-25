@@ -54,7 +54,8 @@ beside the filter. State `team_working` is the team glyph in the running colour,
 in the tree, history, and project counts (`Shown` in `apps/tui/src/ui.rs`). A page without lanes draws a `grid` as a list, a row's `text` as up to two lines
 beneath it (a row with an `icon` leads with its title, others with their first part),
 a `collapsed` section as its title that Enter or Space opens, and an `ask`'s `fields` as
-text inputs in its dialog, sent as `context.fields`; it skips `page_preview`, a row's
+text inputs in its dialog, a `toggle` field as a switch Space flips (the keys that move
+between fields pass over it), sent as `context.fields` (a switch's `"true"` or `"false"`); it skips `page_preview`, a row's
 `media`, and icons, and a `media` stack is its other children in a column. `page_view`
 opens the page's web link (the worker's `app_address`, else its file in the pages folder)
 with the system's opener when there is a display, the line saying so or giving the link;
