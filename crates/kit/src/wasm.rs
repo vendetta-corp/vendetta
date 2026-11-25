@@ -909,6 +909,12 @@ pub fn ui_page_view(route: &str) -> String {
     crate::ui::page_view_json(route)
 }
 
+/// A `page_preview` node's page and box (`ui::PagePreview`) as JSON, or `null`.
+#[wasm_bindgen(js_name = uiPagePreview)]
+pub fn ui_page_preview(node: &str) -> String {
+    crate::ui::page_preview_json(node)
+}
+
 #[wasm_bindgen(js_name = scheduleRunLabel)]
 pub fn schedule_run_label(status: &str) -> String {
     crate::schedules::run_label(status)

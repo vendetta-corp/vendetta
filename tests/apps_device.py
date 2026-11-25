@@ -170,6 +170,27 @@ def main():
                     f'a:vendetta/{a["id"]}' for a in official], nodes['grid:vendetta']
                 print(f'PASS the device gets the Apps nav entry and the Apps page: nothing in use, {len(official)} official apps')
 
+                # Every official app shows itself: its tile names a preview page, which the
+                # device opens by name and fetches as any page; it is never in use.
+                tile = nodes['a:vendetta/gym-log']
+                media = nodes[tile['media']]
+                assert media['kind'] == 'page_preview' and media['page'] == 'preview-vendetta-gym-log', media
+                assert all(nodes[f'a:vendetta/{a["id"]}'].get('media') for a in official), 'an official app without a preview'
+                device.send({'type': 'page', 'request': 'open-preview', 'action': 'open', 'args': {'page': media['page']}})
+                shown = device.until(lambda f: seen.append(f) or (
+                    f['type'] == 'page_result' and f.get('request') == 'open-preview'), 'the preview page')
+                assert shown['ok'], shown
+                device.send({'type': 'fetch', 'blob': shown['data']['blob'], 'request': 'fetch-preview'})
+                drawn = device.until(lambda f: seen.append(f) or f['type'] in ('blob', 'error'), 'the preview fetch')
+                assert drawn['type'] == 'blob', drawn
+                assert 'Gym log</title>' in base64.b64decode(drawn['data']).decode()
+                device.send({'type': 'page', 'request': 'load-preview', 'action': 'load', 'args': {'blob': shown['data']['blob']}})
+                loaded = device.until(lambda f: seen.append(f) or (
+                    f['type'] == 'page_result' and f.get('request') == 'load-preview'), 'the preview state')
+                assert loaded['data'] == json.loads((ROOT / 'marketplace/gym-log/state.json').read_text()), loaded
+                assert nodes['used']['children'] == [], 'a preview is never in use'
+                print('PASS each official tile names its preview page; the device opens it, fetches it, and loads its starting state')
+
                 applied = [0]
 
                 def ours(f):

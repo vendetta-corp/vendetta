@@ -11,6 +11,8 @@ decisions: `docs/dev/plans/marketplace.md`; the pages it publishes are plugin pa
 - `src/store.rs`: sources, installs by hash, the owner's own apps. `src/fetch.rs`: https indexes.
 - `src/assemble.rs`: an app's files into one page. `src/instances.rs`: apps in use by chats.
 - `src/pages.rs`: the Apps page and each app's page (`app-SOURCE_ID`).
+- `src/previews.rs`: each app's preview page (`preview-SOURCE-ID` in the pages folder),
+  kept current by every publish; never an instance, so never in use or `active`.
 - `marketplace/ID/`: each official app; `marketplace/index.json` is written by
   `vendetta apps index marketplace` and a test keeps it current.
 

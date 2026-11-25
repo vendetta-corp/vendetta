@@ -107,11 +107,19 @@ interface Source {
   apps: App[];
 }
 
+/** With `MOCK_APPS_MANY=N`, a source of N more apps (the official ones again), to measure a big gallery. */
+const MANY = Number(process.env.MOCK_APPS_MANY) || 0;
+const MANY_APPS: App[] = Array.from({ length: MANY }, (_, i) => {
+  const a = OFFICIAL[i % OFFICIAL.length];
+  return { ...a, source: "many", id: `${a.id}-${i}`, name: `${a.name} ${i + 1}` };
+});
+
 const INITIAL_SOURCES: Source[] = [
   { name: "vendetta", trust: "official", apps: OFFICIAL },
   { name: "local", trust: "local", apps: LOCAL },
   { name: "ana", trust: "added", url: "https://ana.example/apps/index.json", fetched: 3 * hour, apps: ADDED },
   { name: "kim", trust: "added", url: "https://kim.example/apps/index.json", error: "The index did not load: 404 Not Found", apps: [] },
+  ...(MANY ? [{ name: "many", trust: "official" as const, apps: MANY_APPS }] : []),
 ];
 let sources: Source[] = [];
 let installed = new Set<string>();
@@ -157,6 +165,29 @@ export function resetApps() {
     if (!pageBlobId(page)) pageBlob(p.html(), `${page}.html`);
     pageStates[page] = structuredClone(p.state());
   }
+  // As the plugin keeps them: a preview of every app that may run.
+  previews = new Set();
+  for (const s of sources) for (const a of s.apps) if (runs(s, a)) writePreview(s, a);
+}
+
+/** The apps whose preview page is written. */
+let previews = new Set<string>();
+/** The official app a listed app's files are (the many source repeats them). */
+const filesOf = (a: App) => OFFICIAL.find((o) => a.id === o.id || a.id.startsWith(`${o.id}-`));
+
+/** A preview page, `preview-SOURCE-ID`: the app assembled with its starting state, as the plugin writes it. */
+function writePreview(s: Source, a: App): string {
+  const page = `preview-${s.name}-${a.id}`;
+  const official = s.trust === "official" ? filesOf(a) : undefined;
+  if (!pageBlobId(page)) pageBlob(official ? assemble(official.id) : standIn(a), `${page}.html`);
+  pageStates[page] = official ? JSON.parse(read(`${official.id}/state.json`)) : null;
+  previews.add(full(s, a));
+  return page;
+}
+
+/** An app with no files here: a page that looks like one. */
+function standIn(a: App): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${a.name}</title><style>:root{--bg:#fafafa;--ink:#1d1d1f;--muted:#6e6e73;--card:#fff;--rule:#e4e4e7;--accent:#0e7490}@media (prefers-color-scheme: dark){:root{--bg:#161618;--ink:#f2f2f4;--muted:#9a9aa1;--card:#202023;--rule:#2e2e33;--accent:#5fc6d8}}body{margin:0;padding:20px;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}h1{font-size:22px;margin:0 0 4px}p{color:var(--muted);margin:0 0 16px}ul{list-style:none;margin:0;padding:0;background:var(--card);border:1px solid var(--rule);border-radius:12px}li{padding:14px 16px;border-top:1px solid var(--rule);display:flex;justify-content:space-between}li:first-child{border-top:0}b{color:var(--accent);font-weight:600}</style></head><body><h1>${a.name}</h1><p>${a.summary}</p><ul><li>Monday<b>3</b></li><li>Wednesday<b>5</b></li><li>Friday<b>4</b></li><li>Sunday<b>2</b></li></ul></body></html>`;
 }
 
 const full = (s: Source, a: App) => `${s.name}/${a.id}`;
@@ -245,6 +276,11 @@ function appsPage(): { title: string; root: string; nodes: Record<string, J> } {
         facets: { source: [s.name] },
         search: [a.name, a.summary, name, ...a.tags],
       };
+      // An app that may run shows itself above its name; an added source's app not installed keeps its icon.
+      if (runs(s, a) && previews.has(name)) {
+        nodes[`p:${name}`] = { kind: "page_preview", page: `preview-${s.name}-${a.id}`, aspect: 4 / 3, label: `${a.name} preview` };
+        nodes[key].media = `p:${name}`;
+      }
       return key;
     });
     nodes[`title:${s.name}`] = { kind: "text", text: sourceTitle(s), style: "kicker", facets: { source: [s.name] } };
@@ -359,7 +395,9 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
     };
     buttons.push("install");
   }
-  if (runs(s, a)) {
+  // Opening an added source's app not installed fetches its files and writes its preview.
+  const shot = previews.has(name) || s.trust === "added" ? writePreview(s, a) : undefined;
+  if (shot) {
     nodes.preview = { kind: "button", label: "Preview", style: "ghost", on: { action: "preview", args: { app: name } } };
     buttons.push("preview");
   }
@@ -372,7 +410,12 @@ function appPageOf(name: string): { title: string; root: string; nodes: Record<s
   // The owner reads the summary; the notes speak to the agent, so they wait, closed.
   nodes["about-text"] = { kind: "text", text: a.summary, style: "body" };
   nodes.about = { kind: "section", title: "What it does", children: ["about-text"] };
-  top.push("about");
+  if (shot) {
+    // The app itself, phone-shaped: beside the summary on wide, above it on a phone.
+    nodes.shot = { kind: "page_preview", page: shot, label: `${a.name} preview` };
+    nodes.overview = { kind: "stack", axis: "row", style: "media", children: ["shot", "about"] };
+    top.push("overview");
+  } else top.push("about");
   const lines = noteLines(a.notes, nodes);
   if (lines.length) {
     nodes.notes = { kind: "section", title: "Notes for the agent", collapsed: true, children: lines };
@@ -397,18 +440,12 @@ export function appsPageOf(page: string): { title: string; root: string; nodes: 
   return rest && at > 0 ? appPageOf(`${rest.slice(0, at)}/${rest.slice(at + 1)}`) : undefined;
 }
 
-/** Preview: the app assembled into `preview-SOURCE-ID` with its starting state, opened with sending and saving off. */
+/** Preview: the app's preview page, opened full size with sending and saving off. */
 function preview(name: string): J {
   const found = listed(name);
-  if (!found || !runs(...found)) return { ok: false, message: "That app does not run here" };
+  if (!found || !previews.has(name)) return { ok: false, message: "That app has no preview here" };
   const [s, a] = found;
-  const page = `preview-${s.name}-${a.id}`;
-  if (!pageBlobId(page)) {
-    const html = s.trust === "official" ? assemble(a.id) : `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${a.name}</title></head><body><h1>${a.name}</h1><p>${a.summary}</p></body></html>`;
-    pageBlob(html, `${page}.html`);
-  }
-  pageStates[page] = s.trust === "official" ? JSON.parse(read(`${a.id}/state.json`)) : null;
-  return { ok: true, on: { navigate: { page_view: { page, preview: true } } } };
+  return { ok: true, on: { navigate: { page_view: { page: `preview-${s.name}-${a.id}`, preview: true } } } };
 }
 
 /** `ui_action`: the action the node published, with its args and, from an ask's fields, `context.fields`. */
@@ -428,9 +465,12 @@ export function appsAction(on: J, context: J = {}): J {
       delete i.newer;
       return { ok: true, notice: `Updated ${i.title}; its state is kept` };
     }
-    case "install":
+    case "install": {
       installed.add(args.app);
+      const found = listed(args.app);
+      if (found) writePreview(...found);
       return { ok: true, notice: "Installed" };
+    }
     case "local_remove": {
       const local = sources.find((s) => s.trust === "local")!;
       const app = local.apps.find((a) => a.id === args.id);
