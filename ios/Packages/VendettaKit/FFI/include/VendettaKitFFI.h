@@ -797,6 +797,11 @@ RustBuffer uniffi_vendetta_kit_fn_func_provider_flow(RustBuffer flow, RustCallSt
 RustBuffer uniffi_vendetta_kit_fn_func_provider_status_line(RustBuffer status, RustBuffer account, RustBuffer detail, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SAVE_AS_APP_DRAFT
+RustBuffer uniffi_vendetta_kit_fn_func_save_as_app_draft(RustBuffer title, RustBuffer page, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SCHEDULE_RUN_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_SCHEDULE_RUN_LABEL
 RustBuffer uniffi_vendetta_kit_fn_func_schedule_run_label(RustBuffer status, RustCallStatus *_Nonnull out_status
@@ -1065,6 +1070,11 @@ int8_t uniffi_vendetta_kit_fn_func_tree_title_matches(RustBuffer title, RustBuff
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_APPLY
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_APPLY
 RustBuffer uniffi_vendetta_kit_fn_func_ui_apply(RustBuffer page, RustBuffer patch, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_PAGE_VIEW
+RustBuffer uniffi_vendetta_kit_fn_func_ui_page_view(RustBuffer route, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_UI_VISIBLE
@@ -1919,6 +1929,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_provider_status_line(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SAVE_AS_APP_DRAFT
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SAVE_AS_APP_DRAFT
+uint16_t uniffi_vendetta_kit_checksum_func_save_as_app_draft(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SCHEDULE_RUN_LABEL
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_SCHEDULE_RUN_LABEL
 uint16_t uniffi_vendetta_kit_checksum_func_schedule_run_label(void
@@ -2240,6 +2256,12 @@ uint16_t uniffi_vendetta_kit_checksum_func_tree_title_matches(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_APPLY
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_APPLY
 uint16_t uniffi_vendetta_kit_checksum_func_ui_apply(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_VIEW
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_UI_PAGE_VIEW
+uint16_t uniffi_vendetta_kit_checksum_func_ui_page_view(void
     
 );
 #endif

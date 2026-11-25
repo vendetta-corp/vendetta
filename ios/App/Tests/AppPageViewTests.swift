@@ -1,0 +1,110 @@
+import VendettaKit
+import XCTest
+
+@testable import Vendetta
+
+/// An app in use opened by `page_view`, its live state, and Save as app, against the mock's
+/// apps (MockApps): the route from the Apps page's row, `open`, watch and `page_state`, a
+/// reconnect's watch again, a preview's refusals, and when Save as app shows.
+extension AppModelTests {
+    func appsModel(paths: PathSource? = nil) async -> AppModel {
+        MockApps.testing = true
+        MockApps.reset()
+        addTeardownBlock { @MainActor in
+            MockApps.testing = false
+            MockApps.reset()
+            MockSocket.uiSent = [:]
+            MockSocket.uiOwner = nil
+        }
+        let model = model(paths: paths)
+        model.start()
+        _ = await wait { model.isOnline && model.synced }
+        return model
+    }
+
+    func testTheInUseRowOpensTheAppsPageInTheViewerWithTheChatItsRouteNames() async throws {
+        let model = await appsModel()
+        model.openUiPage("apps", "apps")
+        let key = AppModel.uiKey("apps", "apps")
+        _ = await wait { model.uiPages[key]?.data != nil }
+        let row = try XCTUnwrap(model.uiPages[key]?.data?.nodes["u:\(MockApps.instance)"])
+        let on = try XCTUnwrap(UiOn(row["on"]))
+        XCTAssertTrue(model.follow(on, plugin: "apps"))
+        XCTAssertEqual(model.pageViewAsk, PageView(page: MockApps.instance, topic: MockApps.instanceChat))
+        // Never sent in its chat, the page opens with no chat of its own: the route's is used.
+        let opened = try await model.openPage(named: MockApps.instance).get()
+        XCTAssertEqual(opened.blob, MockApps.pages[MockApps.instance]?.blob)
+        XCTAssertNil(opened.topic)
+        guard case .failure = await model.openPage(named: "no-such-page") else { return XCTFail("a missing page opened") }
+    }
+
+    func testAShownPageHearsTheAgentsRewriteAndStopsWhenItGoes() async throws {
+        let model = await appsModel()
+        let blob = try XCTUnwrap(MockApps.pages[MockApps.instance]?.blob)
+        var heard: [JSON] = []
+        let id = model.watchPageState(MockApps.instance, blob: blob) { heard.append($0) }
+        let followed = await wait { MockApps.watched.contains(MockApps.instance) }
+        XCTAssertTrue(followed, "watched once shown")
+        MockApps.rewrite(MockApps.instance, MockApps.newSession())
+        let got = await wait { heard.last?["title"] == "Legs" }
+        XCTAssertTrue(got, "page_state reached the page: \(heard)")
+        // A second view of the page here hears this one's save; the saver does not.
+        var other: [JSON] = []
+        let second = model.watchPageState(MockApps.instance, blob: blob) { other.append($0) }
+        model.pageSaved(MockApps.instance, value: ["saved": true], from: id)
+        XCTAssertEqual(other.last, ["saved": true])
+        XCTAssertEqual(heard.count, 1, "the saver never hears its own save")
+        model.unwatchPageState(MockApps.instance, second)
+        XCTAssertTrue(MockApps.watched.contains(MockApps.instance), "still shown once")
+        model.unwatchPageState(MockApps.instance, id)
+        let gone = await wait { !MockApps.watched.contains(MockApps.instance) }
+        XCTAssertTrue(gone, "unwatched once the last view went: \(MockApps.watches)")
+    }
+
+    func testAFollowedPageIsWatchedAgainAfterAReconnectAndHearsWhatChangedMeanwhile() async throws {
+        let paths = FakePaths()
+        let model = await appsModel(paths: paths)
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["en0"]))
+        let blob = try XCTUnwrap(MockApps.pages[MockApps.instance]?.blob)
+        var heard: [JSON] = []
+        _ = model.watchPageState(MockApps.instance, blob: blob) { heard.append($0) }
+        _ = await wait { MockApps.watched.contains(MockApps.instance) }
+        let first = try XCTUnwrap(MockSocket.live)
+        // Written while the link is changing: no page_state reaches the old connection.
+        MockApps.watched = []
+        MockSocket.pageState[MockApps.instance] = MockApps.newSession()
+        paths.changed?(NetworkPath(satisfied: true, interfaces: ["pdp_ip0"]))
+        let back = await wait { MockSocket.live !== first && model.isOnline && heard.last?["title"] == "Legs" }
+        XCTAssertTrue(back, "watched again on the new connection, the changed state passed on: \(MockApps.watches)")
+        XCTAssertEqual(MockApps.watches.filter { $0 == "watch \(MockApps.instance)" }.count, 2)
+    }
+
+    func testAPreviewNeitherSendsNorSaves() async throws {
+        let model = await appsModel()
+        let page = PageRef(blob: try XCTUnwrap(MockApps.pages[MockApps.preview]?.blob), title: "Gym log", page: MockApps.preview)
+        let bridge = PageBridge(model: model, topic: nil, page: page, preview: true)
+        bridge.gesture()
+        let saved = await bridge.receive(["vendetta": "save", "id": "1", "value": "{}"])
+        XCTAssertEqual(saved, .init(id: "1", ok: false, message: "This is a preview: saving is off"))
+        let sent = await bridge.receive(["vendetta": "send", "id": "2", "text": "Session done"])
+        XCTAssertEqual(sent, .init(id: "2", ok: false, message: "This is a preview: sending is off"))
+        // Loading still reads its starting state.
+        let loaded = await bridge.receive(["vendetta": "load", "id": "3"])
+        XCTAssertEqual(loaded?.ok, true)
+        XCTAssertNotNil(loaded?.value?["exercises"].array)
+    }
+
+    func testSaveAsAppShowsOnceTheAppsPageSaysThePageIsNoAppInUse() async throws {
+        let model = await appsModel()
+        _ = await wait { model.appsNavPage == "apps" }
+        XCTAssertNil(model.isAppInstance("2026-10-31-training-log"), "unknown until the Apps page comes")
+        model.openUiPage("apps", "apps")
+        _ = await wait { model.uiPages[AppModel.uiKey("apps", "apps")]?.data != nil }
+        XCTAssertEqual(model.isAppInstance(MockApps.instance), true)
+        XCTAssertEqual(model.isAppInstance("2026-10-31-training-log"), false)
+        model.saveAsApp(page: "2026-10-31-training-log", title: "Training log", topic: "t-coach")
+        let draft = PageView.saveAsAppDraft(title: "Training log", page: "2026-10-31-training-log")
+        XCTAssertTrue(model.draft("t-coach").hasSuffix(draft), model.draft("t-coach"))
+        XCTAssertEqual(model.draftForward?.topic, ChatState.key("t-coach"), "the composer takes it, unsent")
+    }
+}

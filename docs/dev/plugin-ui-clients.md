@@ -19,7 +19,16 @@ draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs
 `stack` row of buttons wrapping where it has no room. `{copy}` sets `UIPasteboard` and toasts
 "Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
 live agents searchable, and the chat picked opens with the draft after its own
-(`AppModel.forward`, `UiOn.forwarded`). A row's `actions` (VendettaKit's `UiNodeAction`) are
+(`AppModel.forward`, `UiOn.forwarded`). `page_view` (read by the kit's `ui_page_view`,
+VendettaKit's `PageView`) opens `AppPageScreen` (`AppPageView.swift`, `PageViewModel.swift`)
+over everything: the page with its chat beside it when wide, on an iPhone the chat folded
+under it (`ChatPeek`) opening as a sheet with Open Chat; `open`'s chat first, else the
+route's `topic`; a preview without a chat, sending and saving refused. Its Save as App, and
+the in-chat `PageViewer`'s, show for a page with a chat that no held page opens with
+`page_view`, reading the `apps` nav page while they show (`readsAppsPage`). Every shown page
+follows its state (`PageBridge.startWatching`, `vendetta.state.onchange`), again after a
+reconnect (`rewatchPages`). `vendetta://view/PAGE[/TOPIC]` and `vendetta://preview/PAGE`
+open the same screen. A row's `actions` (VendettaKit's `UiNodeAction`) are
 a trailing `⋯` menu and the same menu on a long press (`UiRow`); without an icon each takes
 one for its `on`. The web draws them as a trailing ⋯ button on the row, also opened by right-click.
 
