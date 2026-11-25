@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "session": "2026-01-16-spring-trip",
+  "title": "Spring trip",
+  "note": "What I need before I look for places to stay.",
+  "fields": [
+    {"id": "where", "label": "Where to", "type": "text", "required": true, "placeholder": "A city, a region, or \"somewhere warm\""},
+    {"id": "start", "label": "First night", "type": "date", "required": true},
+    {"id": "nights", "label": "Nights", "type": "number", "min": 1, "max": 30, "default": 4},
+    {"id": "people", "label": "Who is coming", "type": "choice", "required": true, "options": ["Just me", "Two of us", "Family of four"]},
+    {"type": "section", "label": "What matters", "help": "Optional: it narrows the search."},
+    {"id": "budget", "label": "Budget a night", "type": "choice", "options": [{"id": "low", "label": "Under €80"}, {"id": "mid", "label": "€80–150"}, {"id": "high", "label": "Over €150"}]},
+    {"id": "likes", "label": "Near", "type": "multi", "options": ["Beach", "Old town", "Hiking", "Good food", "Quiet"]},
+    {"id": "flexible", "label": "Dates can move a few days", "type": "toggle"},
+    {"id": "notes", "label": "Anything else", "type": "long", "placeholder": "A kitchen, no stairs, a pool…"}
+  ],
+  "answers": {}
+}

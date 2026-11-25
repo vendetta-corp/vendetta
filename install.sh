@@ -148,6 +148,26 @@ install_web() (
     fi
 )
 
+# The official apps (docs/marketplace.md) beside the web client; the owner's own,
+# in `marketplace/local`, stay.
+install_marketplace() (
+    set -euo pipefail
+    local source="$1" destination="${XDG_DATA_HOME:-$HOME/.local/share}/vendetta/marketplace/vendetta" staging
+    mkdir -p -- "$(dirname -- "$destination")"
+    staging="$(mktemp -d -- "${destination}.tmp.XXXXXXXX")"
+    trap 'rm -rf -- "$staging"' EXIT
+    cp -R -- "$source/." "$staging/"
+    chmod -R u=rwX,go=rX -- "$staging"
+    rm -rf -- "${destination}.old"
+    if [[ -d "$destination" ]]; then
+        mv -- "$destination" "${destination}.old"
+        mv -- "$staging" "$destination"
+        rm -rf -- "${destination}.old"
+    else
+        mv -- "$staging" "$destination"
+    fi
+)
+
 main() {
     set -euo pipefail
     local project_dir config_path
@@ -195,6 +215,7 @@ main() {
     install_binary target/release/vendetta-github "$HOME/.local/bin/vendetta-github"
     install_binary target/release/vendetta-dashboard "$HOME/.local/bin/vendetta-dashboard"
     install_binary target/release/vendetta-diff "$HOME/.local/bin/vendetta-diff"
+    install_binary target/release/vendetta-apps "$HOME/.local/bin/vendetta-apps"
     install_binary target/release/vendetta-proton-pass "$HOME/.local/bin/vendetta-proton-pass"
     install_binary target/release/vendetta-forges "$HOME/.local/bin/vendetta-forges"
     install_binary target/release/vendetta-harness-gemini "$HOME/.local/bin/vendetta-harness-gemini"
@@ -225,6 +246,7 @@ main() {
     install_skill integrations/skills/vendetta-pages
     install_skill integrations/skills/vendetta-alerts
     install_web web
+    install_marketplace marketplace
     config_path="${XDG_CONFIG_HOME:-$HOME/.config}/vendetta/config.toml"
     if [ ! -e "$config_path" ]; then
         install -m 644 config.example.toml "$config_path"

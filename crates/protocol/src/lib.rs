@@ -12,6 +12,7 @@ mod keys;
 mod master;
 mod messages;
 pub mod overview;
+mod page_check;
 mod pages;
 pub mod pane;
 mod photo;
@@ -62,6 +63,7 @@ pub use messages::{
     MAX_PROGRESS_TEXT_BYTES, MessageImage, ProgressContent, THINKING, inside_thinking,
     trim_progress,
 };
+pub use page_check::{MAX_PAGE_BYTES, page_problems};
 pub use pages::{linked_page, page_link, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
