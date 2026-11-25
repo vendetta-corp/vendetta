@@ -210,6 +210,24 @@ impl Change {
             self.state,
             self.branch_gone,
         );
+        // A merged change stays as it landed, browsable from its pinned revisions:
+        // its branch or base may be long gone, so nothing more is read of it until
+        // its branch moves again.
+        if self.state == State::Merged {
+            let tip = match (&self.range, &self.branch) {
+                (None, Some(branch)) => mirror.resolve(&format!("refs/heads/{branch}")),
+                _ => None,
+            };
+            let moved = tip
+                .as_ref()
+                .is_some_and(|tip| self.latest().is_none_or(|latest| &latest.tip != tip));
+            if !moved {
+                let gone = tip.is_none() && self.range.is_none();
+                let changed = self.branch_gone != gone;
+                self.branch_gone = gone;
+                return Ok(changed);
+            }
+        }
         let base_ref = self
             .base_ref(mirror)
             .with_context(|| format!("No base branch {}", self.base))?;
@@ -559,6 +577,37 @@ mod tests {
         let mut f = fixture();
         f.read();
         assert_eq!(f.change.merged, None);
+    }
+
+    #[test]
+    fn a_merged_change_whose_branch_and_base_are_gone_reads_quietly_from_its_pins() {
+        let mut f = fixture();
+        f.read();
+        git(&f.repo, &["checkout", "-q", "main"]);
+        git(&f.repo, &["merge", "-q", "--ff-only", "feature"]);
+        f.read();
+        assert_eq!(f.change.state, State::Merged);
+        // The branch deleted, and the base renamed away: nothing to read, no error.
+        git(&f.repo, &["checkout", "-q", "--detach"]);
+        git(&f.repo, &["branch", "-q", "-D", "feature"]);
+        git(&f.repo, &["branch", "-q", "-m", "main", "trunk"]);
+        f.mirror.fetch(&f.change.repo.common).unwrap();
+        assert!(
+            f.change.refresh(&mut f.mirror, 2).unwrap(),
+            "its branch is now gone"
+        );
+        assert!(f.change.branch_gone);
+        assert!(
+            !f.change.refresh(&mut f.mirror, 3).unwrap(),
+            "and again, nothing"
+        );
+        assert_eq!(f.change.state, State::Merged);
+        assert_eq!(f.change.revisions.len(), 1, "its revision stays pinned");
+        // An open change on that base says why, as before.
+        let mut open = f.change.clone();
+        open.state = State::Open;
+        open.id = "open1234".into();
+        assert!(open.refresh(&mut f.mirror, 4).is_err());
     }
 
     #[test]
