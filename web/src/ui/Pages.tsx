@@ -1,11 +1,13 @@
 // Agents' interactive pages: the card in the chat, the full-size viewer, the
 // host side of the page API, and what a page sent with the agent's answer.
 import { KIT } from "../kit/constants";
-import { ArrowUpRight, Download, Maximize2, MoreHorizontal, Pin as PinIcon, PinOff, X } from "lucide-react";
+import { ArrowUpRight, Download, Maximize2, MoreHorizontal, PackagePlus, Pin as PinIcon, PinOff, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayName } from "../kit/chatState";
 import { type Blob, inFlight, toolText } from "../kit/models";
-import { exchange, pageDocument, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
+import { exchange, pageDocument, pageName, pageTitle, pinOf, stateProblem, waitingText } from "../kit/pages";
+import { opensPageView, saveAsAppDraft } from "../kit/ui";
+import { pageKey } from "../model/slices/ui";
 import { type RequestOutcome, store, useApp } from "../model/store";
 import { Dots } from "./Bars";
 import { Button, Dialog, Menu, type MenuItem, Spinner, cx, useBlobUrl, useMenu } from "./common";
@@ -32,7 +34,7 @@ export function useMode(): "light" | "dark" {
 }
 
 /** A page's HTML, downloaded once and cached; `missing` once it cannot be had. */
-function usePage(id: string): { url?: string; html?: string; missing: boolean } {
+export function usePage(id: string): { url?: string; html?: string; missing: boolean } {
   const { url, done } = useBlobUrl(id);
   const [loaded, setLoaded] = useState<{ url: string; html?: string; failed?: boolean }>();
   useEffect(() => {
@@ -51,7 +53,7 @@ function usePage(id: string): { url?: string; html?: string; missing: boolean } 
 }
 
 /** The pin of this page in its chat, and pinning or unpinning it. */
-function usePin(topic: string | null | undefined, page: PageRef) {
+export function usePin(topic: string | null | undefined, page: PageRef) {
   const pins = useApp((s) => (topic ? s.state.topics[topic]?.pins : undefined));
   const pin = pinOf(pins, page);
   const [busy, setBusy] = useState(false);
@@ -65,7 +67,7 @@ function usePin(topic: string | null | undefined, page: PageRef) {
   return { pinned: !!pin, busy, toggle, canPin: typeof topic === "string" };
 }
 
-function download(url: string, name: string) {
+export function download(url: string, name: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -78,17 +80,26 @@ const answer = (port: MessagePort, id: unknown, outcome: RequestOutcome) =>
 /**
  * A page running sandboxed, offline, and without storage of its own. Its
  * script asks for sends and saved state on a private channel; this answers.
- * It sends to `topic`, the root chat without one, and nowhere with `null`.
+ * It sends to `topic`, the root chat without one, and nowhere with `null`;
+ * a `preview` neither sends nor saves.
  */
-function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; onSent?: (clientId: string) => void }) {
+export function PageFrame({ html, page, topic, full, mode, preview, onSent }: { html: string; page: PageRef; topic?: string | null; full?: boolean; mode: "light" | "dark"; preview?: boolean; onSent?: (clientId: string) => void }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const token = useMemo(() => crypto.randomUUID(), []);
   // Hidden until the page says how tall it is, so it never jumps once shown.
   const [height, setHeight] = useState<number>();
   const srcDoc = useMemo(() => pageDocument(html, token), [html, token]);
   const title = useMemo(() => pageTitle(html, page.fileName), [html, page.fileName]);
-  const latest = useRef({ page, topic, title, onSent });
-  latest.current = { page, topic, title, onSent };
+  const portRef = useRef<MessagePort>(undefined);
+  /** This frame's ear for its page's state: the agent's rewrites and other devices' saves reach the page's `onchange`. */
+  const heard = useRef<(value: unknown) => void>((value) => portRef.current?.postMessage({ method: "state", value }));
+  const name = pageName(page);
+  useEffect(() => {
+    if (!name) return;
+    return store.watchPageState(name, page.id, heard.current);
+  }, [name, page.id]);
+  const latest = useRef({ page, topic, title, preview, onSent });
+  latest.current = { page, topic, title, preview, onSent };
   useEffect(() => {
     const fallback = setTimeout(() => setHeight((known) => known ?? 360), 1500);
     return () => clearTimeout(fallback);
@@ -97,7 +108,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
   useLayoutEffect(() => {
     let port: MessagePort | undefined;
     const handle = async (from: MessagePort, data: Record<string, unknown>) => {
-      const { page, topic, title, onSent } = latest.current;
+      const { page, topic, title, preview, onSent } = latest.current;
       switch (data.method) {
         case "height": {
           const value = Number(data.height);
@@ -105,6 +116,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
           return;
         }
         case "send": {
+          if (preview) return answer(from, data.id, { kind: "failed", message: "This is a preview: sending is off" });
           if (topic === null) return answer(from, data.id, { kind: "failed", message: "This page was opened from a link without its chat, so it cannot send to an agent" });
           const sending = store.sendFromPage(topic, String(data.text ?? ""), { blob: page.id, title });
           if (sending.clientId) onSent?.(sending.clientId);
@@ -114,6 +126,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
         case "load":
           return answer(from, data.id, await store.loadPageState(page.id));
         case "save": {
+          if (preview) return answer(from, data.id, { kind: "failed", message: "This is a preview: saving is off" });
           let value: unknown;
           try {
             value = JSON.parse(String(data.json));
@@ -122,7 +135,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
           }
           const problem = stateProblem(value);
           if (problem) return answer(from, data.id, { kind: "failed", message: problem });
-          return answer(from, data.id, await store.savePageState(page.id, value));
+          return answer(from, data.id, await store.savePageState(page.id, value, pageName(page), heard.current));
         }
       }
     };
@@ -132,6 +145,7 @@ function PageFrame({ html, page, topic, full, mode, onSent }: { html: string; pa
       port?.close();
       const opened = event.ports[0];
       port = opened;
+      portRef.current = opened;
       opened.onmessage = (message) => void handle(opened, (message.data ?? {}) as Record<string, unknown>);
     };
     window.addEventListener("message", listen);
@@ -224,6 +238,38 @@ function SentPanel({ topic, clientId, onOpenChat, onDismiss }: { topic?: string;
   );
 }
 
+/**
+ * Save as app, for a page with a chat that no plugin page opens as its own (an app's
+ * instance, as the Apps page lists them): puts a draft in that chat's composer asking
+ * its agent to make the page an app in the owner's marketplace. It never sends.
+ */
+export function SaveAsApp({ name, title, topic, onSaved }: { name: string; title: string; topic: string; onSaved: () => void }) {
+  const instance = useApp((s) => [...s.uiPages.values()].some((held) => !!held.data && opensPageView(held.data, name)));
+  // The Apps page lists the instances: read once while this shows, and no button until it has come.
+  const apps = useApp((s) => s.uiContributions().find((c) => c.slot === "nav" && c.plugin === "apps" && "page" in c.on));
+  const appsPage = apps && "page" in apps.on ? apps.on.page : undefined;
+  const reading = useApp((s) => !!appsPage && !s.uiPages.get(pageKey("apps", appsPage))?.data && s.uiPages.get(pageKey("apps", appsPage))?.status !== "gone");
+  useEffect(() => {
+    if (!appsPage) return;
+    store.openUiPage("apps", appsPage);
+    return () => store.closeUiPage("apps", appsPage);
+  }, [appsPage]);
+  if (instance || reading) return null;
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      icon={<PackagePlus size={14} />}
+      onClick={() => {
+        store.putDraft(saveAsAppDraft(title, name), topic);
+        onSaved();
+      }}
+    >
+      Save as app
+    </Button>
+  );
+}
+
 /** A page full size, still interactive, with its pin and what it sends; `topic` is its chat, `null` for none. */
 export function PageViewer({ page, topic, title: known, onClose }: { page: PageRef; topic?: string | null; title?: string; onClose: () => void }) {
   const { url, html, missing } = usePage(page.id);
@@ -231,12 +277,24 @@ export function PageViewer({ page, topic, title: known, onClose }: { page: PageR
   const pin = usePin(topic, page);
   const [sent, setSent] = useState<string>();
   const title = html ? pageTitle(html, page.fileName) : (known ?? pageTitle("", page.fileName));
+  const name = pageName(page);
   const actions = (
     <>
       {pin.canPin && (
         <Button variant="ghost" size="sm" label={pin.pinned ? "Unpin from chat" : "Pin to chat"} icon={pin.pinned ? <PinOff size={16} /> : <PinIcon size={16} />} onClick={pin.toggle} busy={pin.busy} pressed={pin.pinned} />
       )}
       {url && <Button variant="ghost" size="sm" label="Download page" icon={<Download size={16} />} onClick={() => download(url, page.fileName ?? "page.html")} />}
+      {typeof topic === "string" && name && (
+        <SaveAsApp
+          name={name}
+          title={title}
+          topic={topic}
+          onSaved={() => {
+            onClose();
+            store.show({ kind: "topic", topic });
+          }}
+        />
+      )}
     </>
   );
   return (

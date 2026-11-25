@@ -3,7 +3,7 @@
   "name": "Triage",
   "version": "1.1.0",
   "summary": "One item at a time: keep, drop, or later, with a note; undo the last; the three lists sent.",
-  "icon": "list",
+  "icon": "box",
   "tags": ["inbox", "issues", "ideas", "sorting"],
   "entry": "index.html",
   "agent": "AGENT.md",

@@ -127,7 +127,7 @@ Config:
 
 ### Pages it publishes
 
-- `apps` (`nav`, label "Apps", icon `grid`, order after Overview):
+- `apps` (`nav`, label "Apps", icon `box` (Overview has `grid`), order after Overview):
   - **In use**: one row per instance: the app's icon and name, the instance's page
     title, its agent and project, last use as an age. A click opens the instance
     (below). Row actions: Open chat, Update (when the source has a newer version),

@@ -14,6 +14,7 @@ import { ManagersDialog } from "./ui/ManagersDialog";
 import { Schedules } from "./ui/Schedules";
 import { Project } from "./ui/Project";
 import { PageViewer } from "./ui/Pages";
+import { PageScreen } from "./ui/PageScreen";
 import { Pairing, Settings } from "./ui/Settings";
 import { PeopleScreen } from "./ui/People";
 import { ProviderItems } from "./ui/Connections";
@@ -127,6 +128,8 @@ export function App() {
   const peopleBack = useApp((s) => (route.kind === "people" && route.owner ? s.overview?.people.find((p) => p.name === route.owner)?.display_name : undefined));
   // The admin's Secrets page opens from Sharing, as on iOS.
   const backToSharing = useApp((s) => !!s.state.admin && route.kind === "plugin" && route.plugin === "vendetta" && route.page === "secrets");
+  // A page in the viewer goes back to where it was opened from.
+  const pageViewFrom = useApp((s) => (route.kind === "page_view" ? s.pageViewFrom : undefined));
   const backToSettings = useApp((s) => route.kind === "plugin" && s.uiContributions().some((c) => c.slot === "settings" && c.plugin === route.plugin && "page" in c.on && c.on.page === route.page));
 
   // A person's or project's screen goes back to People, a person's project to its person.
@@ -139,7 +142,9 @@ export function App() {
           ? { href: "#/people", label: "Sharing" }
         : backToSettings
           ? { href: "#/settings", label: "Settings" }
-          : { href: "#/", label: "Chats" };
+          : route.kind === "page_view" && pageViewFrom
+            ? { href: pageViewFrom, label: "Back" }
+            : { href: "#/", label: "Chats" };
   if (!loaded) return <div className="boot" aria-busy="true" />;
   if (!paired) return <Pairing />;
 
@@ -168,6 +173,9 @@ export function App() {
       break;
     case "items":
       screen = <ProviderItems key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} />;
+      break;
+    case "page_view":
+      screen = <PageScreen key={`${route.preview ? "preview" : "view"}/${route.page}`} name={route.page} preview={route.preview} narrow={narrow} />;
       break;
     case "plugin":
       screen = <PluginScreen key={`${route.plugin}/${route.page}`} plugin={route.plugin} page={route.page} narrow={narrow} label={pageLabel ?? route.page} settings={backToSettings} />;
