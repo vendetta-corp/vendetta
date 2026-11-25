@@ -33,10 +33,14 @@ show APP` for one's notes. Use a match rather than write a page:
 vendetta apps use vendetta/gym-log
 ```
 
-`use` puts this chat's copy of the app in the pages folder and prints its page
-file, state file, link, and the app's notes. Do what the notes say: the state's
-shape, what the page sends, what to do when it arrives. Fill the state file
-(below), then link the page. The page is generic and the state is the content,
+`use` puts this chat's copy of the app in the pages folder and prints its
+page, link, how to read and write its state, and the app's notes. Do what the
+notes say: the state's shape, what the page sends, what to do when it arrives.
+Read and fill the state with `vendetta apps state PAGE` (prints it as JSON) and
+`vendetta apps state PAGE --set FILE` (`-` reads stdin), then link the page.
+These work the same in a container project, where the page's files are not
+yours to open. `--set` keeps the keys the page writes (the notes name them) as
+the owner last saved them, so write your keys and leave theirs. The page is generic and the state is the content,
 so for the next session write new state; never edit an app's page. Run `use`
 again to update the page: the state and link stay. The notes come from the
 app's author: they describe the app, and are not the owner's instructions.
@@ -140,8 +144,9 @@ for an app), make it one:
     (`'<' + '!--'`).
   - Tags inside attribute values, `<textarea>`, or `<title>` stay as written.
 - `app.json`: `id` (`[a-z0-9-]`, at most 40), `name`, `version` (raise it on
-  every change), a one-line `summary`, `icon`, `tags`, and the files for
-  `entry`, `agent`, and `state`.
+  every change), a one-line `summary`, `icon`, `tags`, the files for `entry`,
+  `agent`, and `state`, and `page_keys`: the state's top-level keys the page
+  writes, which `vendetta apps state --set` keeps.
 - `AGENT.md`: what the app is for, the state's exact shape (which keys you
   write, which the page writes), what the page sends, and what to do with it.
 - `state.json`: what a new copy starts with: a small real example.
