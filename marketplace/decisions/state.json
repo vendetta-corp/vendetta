@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "session": "2026-01-12-garden-shed",
+  "title": "Garden shed",
+  "note": "Three choices before ordering on Friday",
+  "decisions": [
+    {
+      "id": "size", "question": "Which size?",
+      "context": "The space by the fence is 3.2 × 2.4 m; the shed needs 30 cm all round to be built.",
+      "options": [
+        {"id": "small", "label": "2.4 × 1.8 m", "summary": "Bikes and tools", "pros": ["Cheapest", "Room for a path beside it"], "cons": ["No room for the mower"]},
+        {"id": "large", "label": "2.6 × 2.0 m", "summary": "Bikes, tools, and the mower", "pros": ["Everything fits"], "cons": ["Fills the space", "€180 more"]}
+      ],
+      "pick": "large", "why": "The mower is the reason for the shed."
+    },
+    {
+      "id": "base", "question": "What base?",
+      "options": [
+        {"id": "slabs", "label": "Paving slabs", "pros": ["Done in a day"], "cons": ["Needs level ground"]},
+        {"id": "frame", "label": "Plastic grid frame", "pros": ["Works on the slope", "Drains well"], "cons": ["€90 more"]}
+      ],
+      "pick": "frame"
+    },
+    {
+      "id": "paint", "question": "Treat it now or next spring?",
+      "options": [
+        {"id": "now", "label": "Now", "pros": ["Protected this winter"], "cons": ["Two dry days needed this week"]},
+        {"id": "spring", "label": "Next spring", "pros": ["No rush"], "cons": ["Factory dip lasts about a year"]}
+      ]
+    }
+  ],
+  "answers": {}
+}
