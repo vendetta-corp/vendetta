@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tracker</title>
+<style>
+:root { --bg:#fff; --fg:#1c1c1e; --muted:#6b7280; --card:#f4f4f6; --line:#e5e7eb; --accent:#0a84ff; --ok:#16a34a; }
+@media (prefers-color-scheme: dark) { :root { --bg:#000; --fg:#f2f2f7; --muted:#9ca3af; --card:#1c1c1e; --line:#2c2c2e; --accent:#0a84ff; --ok:#30d158; } }
+* { box-sizing:border-box; }
+body { margin:0; padding:16px 16px 96px; background:var(--bg); color:var(--fg); font:16px/1.5 -apple-system,system-ui,sans-serif; }
+h1 { font-size:22px; margin:0 0 4px; } .lede { color:var(--muted); margin:0 0 16px; }
+.card { background:var(--card); border-radius:14px; padding:6px 14px; margin:0 0 12px; }
+.item { display:flex; gap:12px; align-items:center; min-height:44px; }
+.item span { flex:1; }
+button { font:inherit; min-height:44px; padding:0 16px; border-radius:10px; border:0; background:var(--accent); color:#fff; }
+button.done { width:44px; padding:0; background:transparent; border:2px solid var(--line); color:var(--muted); }
+.item.is-done button.done { background:var(--ok); border-color:var(--ok); color:#fff; }
+.bar { position:fixed; left:0; right:0; bottom:0; display:flex; gap:8px; align-items:center; padding:10px 16px calc(10px + env(safe-area-inset-bottom)); background:var(--card); border-top:1px solid var(--line); }
+.bar span { flex:1; color:var(--muted); }
+</style></head>
+<body>
+<h1 id="title">Tracker</h1>
+<p class="lede">Tick each item as you finish it, then send.</p>
+<p class="lede" id="offline" hidden>Open this page in the Vendetta app to save and send; ticks here are not kept.</p>
+<div class="card" id="items"></div>
+<div class="bar"><span id="status">Nothing done yet</span><button id="send">Send</button></div>
+<script src="app.js"></script>
+</body></html>

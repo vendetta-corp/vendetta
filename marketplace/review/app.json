@@ -1,0 +1,11 @@
+{
+  "id": "review",
+  "name": "Review",
+  "version": "1.0.0",
+  "summary": "Judge pictures or text variants one by one: approve, reject, a note on each; the verdicts sent back.",
+  "icon": "sparkles",
+  "tags": ["design", "copy", "photos", "feedback"],
+  "entry": "index.html",
+  "agent": "AGENT.md",
+  "state": "state.json"
+}
