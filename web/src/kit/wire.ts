@@ -1334,11 +1334,6 @@ export interface Features {
 	/** This device's person is the admin: it manages people (People). */
 	admin?: boolean;
 	/**
-	 * The project the Master runs in: the apps list it as no project, as the
-	 * Master's own row stands for it. Absent without a Master.
-	 */
-	master_project?: string;
-	/**
 	 * The server takes the `live` frame and shows Live Activities through
 	 * APNs (`[plugins.app.apns]` set).
 	 */

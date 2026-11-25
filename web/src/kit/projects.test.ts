@@ -157,29 +157,52 @@ describe("a project's page search", () => {
   });
 });
 
-describe("the Master's project", () => {
-  // A person's Master runs in a container project of its own, which the server names.
+describe("Chats", () => {
+  // The Master runs in Chats, quieter than pinebox and shop; shop is pinned.
   const [state] = chat.apply(chat.emptyState(), {
     type: "snapshot",
     epoch: "e1",
     seq: 1,
     device: "d1",
-    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900, master_project: "master" },
-    groups: [{ id: "g-master", name: "master" }],
-    topics: [{ ...topic("tm", "idle", "g-master", { master: true }), title: "Master" }],
+    features: { personal_hub: false, narration: false, narration_rewrite: false, voice_max_seconds: 900 },
+    groups: [
+      { id: "g-chats", name: "Chats" },
+      { id: "g-shop", name: "shop" },
+    ],
+    topics: [{ ...topic("tm", "idle", "g-chats", { master: true, created_ms: 1 }), title: "Master" }, topic("cart", "running", "g-shop", { created_ms: 90 })],
     messages: [],
     root_read: "0",
     queues: [],
   });
   const container = (name: string): Wire.ContainerProject => ({ name, state: "running", repo: `/home/nora/projects/${name}`, origin: "new", image_current: true, memory: "4g", agents: 1 });
+  const titles = (tree: chat.Tree) => tree.sections.map((s) => s.title);
 
-  it("is no project: the Master's own row stands for it", () => {
-    expect(state.masterProject).toBe("master");
-    const home = chat.withProjects(chat.tree(state), state, [container("master"), container("pinebox")]);
+  it("is listed right below the Master with only the Master in it, the Master never a row of it", () => {
+    const home = chat.withProjects(chat.tree(state), state, [container("pinebox")]);
     expect(home.master?.id).toBe("tm");
-    expect(home.sections.map((s) => s.title)).toEqual(["pinebox"]);
-    // Its past conversations are the Master's, not a project's.
-    expect(projectSummaries(state, home, [entry("h-old", "master", "exited", 100)]).map((p) => p.name)).toEqual(["pinebox"]);
+    expect(titles(home)).toEqual(["Chats", "shop", "pinebox"]);
+    expect(home.sections[0].id).toBe("g-chats");
+    expect(home.sections[0].topics).toEqual([]);
+    expect(projectSummaries(state, home).map((p) => p.name)).toEqual(["Chats", "shop", "pinebox"]);
+    // The Master's past conversations are in Chats, never a project of their own.
+    expect(projectSummaries(state, home, [entry("h-old", "Chats", "exited", 100)]).map((p) => p.name)).toEqual(["Chats", "shop", "pinebox"]);
+  });
+
+  it("stays above a pinned project, pinned or not, and with chats of its own", () => {
+    const home = chat.withProjects(chat.tree(state), state, [container("pinebox")]);
+    expect(titles(arrange(home, { projects: ["pinebox", "shop"], chats: [] }))).toEqual(["Chats", "pinebox", "shop"]);
+    expect(titles(arrange(home, { projects: ["shop", "Chats"], chats: [] }))).toEqual(["Chats", "shop", "pinebox"]);
+    const [chatting] = chat.apply(state, { type: "topic", seq: 2, topic: topic("weather", "idle", "g-chats", { created_ms: 2 }) });
+    const listed = arrange(chat.withProjects(chat.tree(chatting), chatting, []), { projects: ["shop"], chats: [] });
+    expect(titles(listed)).toEqual(["Chats", "shop"]);
+    expect(listed.sections[0].topics.map((t) => t.id)).toEqual(["weather"]);
+  });
+
+  it("is listed before anything ran in it, and searched by name with the rest", () => {
+    const fresh = chat.emptyState();
+    expect(titles(chat.withProjects(chat.tree(fresh), fresh, []))).toEqual(["Chats"]);
+    expect(titles(chat.withProjects(chat.tree(state, "cha"), state, [], "cha"))).toEqual(["Chats"]);
+    expect(titles(chat.withProjects(chat.tree(state, "shop"), state, [], "shop"))).toEqual(["shop"]);
   });
 });
 
@@ -207,9 +230,9 @@ describe("a project shared with this person", () => {
     const withShare = { ...state, shares: { given: [], received: [{ id: "r1", project: "acme-web", group: "g-acme-web", by: "Georgi", person: "georgi", state: "linked" as const }] } };
     const home = chat.withProjects(chat.tree(withShare, "", true), withShare, []);
     const summaries = projectSummaries(withShare, home, history);
-    expect(summaries.map((p) => p.name)).toEqual(["acme-web · Georgi"]);
-    expect(summaries[0].counts).toEqual({ running: 1 });
-    expect(summaries[0].exited).toBe(2);
+    expect(summaries.map((p) => p.name)).toEqual(["Chats", "acme-web · Georgi"]);
+    expect(summaries[1].counts).toEqual({ running: 1 });
+    expect(summaries[1].exited).toBe(2);
   });
 
   it("stays apart from this person's own project of the same name", () => {
