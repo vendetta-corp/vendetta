@@ -345,9 +345,9 @@ mod tests {
                 .into_values()
             {
                 let text = std::str::from_utf8(bytes(reference).unwrap()).unwrap();
-                let found = page[at..]
-                    .find(text)
-                    .unwrap_or_else(|| panic!("{}: {reference} is not inlined whole, in order", app.id));
+                let found = page[at..].find(text).unwrap_or_else(|| {
+                    panic!("{}: {reference} is not inlined whole, in order", app.id)
+                });
                 at += found + text.len();
             }
         }
