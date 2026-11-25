@@ -157,6 +157,19 @@ describe("asks", () => {
     expect(askOf({ choices: [{ label: "Now" }] })).toBeUndefined();
     expect(askOf(undefined)).toBeUndefined();
   });
+
+  test("fields: text lines, and switches off unless their value says on", () => {
+    const fields = askOf({
+      text: "Add it?",
+      choices: [{ label: "Add", on: { action: "add" } }],
+      fields: [{ id: "name", label: "Name", placeholder: "ana" }, { id: "review", label: "Review", kind: "toggle" }, { id: "on", label: "On", kind: "toggle", value: true }, { id: "Bad", label: "x" }],
+    })?.fields;
+    expect(fields).toEqual([
+      { id: "name", label: "Name", placeholder: "ana" },
+      { id: "review", label: "Review", kind: "toggle", value: false },
+      { id: "on", label: "On", kind: "toggle", value: true },
+    ]);
+  });
 });
 
 describe("project sources", () => {

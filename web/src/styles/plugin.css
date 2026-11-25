@@ -1066,6 +1066,15 @@ button.ui-line__nums:focus-visible {
 .dialog--confirm .field {
   margin-top: var(--space-sm);
 }
+/* An ask's switch: its words, the switch at the line's end. */
+.dialog--confirm .field--switch {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+.dialog--confirm .field--switch .field__label {
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+}
 /* A button closing a section (Add source) is as wide as its words. */
 .ui-section > .btn {
   align-self: flex-start;

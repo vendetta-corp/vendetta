@@ -1,7 +1,8 @@
 //! Every app shows itself (docs/dev/plans/marketplace.md): a preview page per app that
 //! may run, `preview-SOURCE-ID` in the pages folder with its starting state, written when
-//! the app is first listed or changes and removed with it. An added source's app that is
-//! not installed gets one only when its page is opened, from files fetched then.
+//! the app is first listed or changes and removed with it; an added source's files are
+//! fetched for it, a little each publish. A reviewed source's app waiting for the owner
+//! gets one only when its page is opened, from files fetched then.
 
 use crate::instances;
 use crate::store::{self, Files, Store, digest};
@@ -9,6 +10,12 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long one sync fetches added sources' files before leaving the rest to the next.
+const FETCH_BUDGET: Duration = Duration::from_secs(20);
+/// How long an app whose files did not fetch waits before the next try.
+const RETRY: Duration = Duration::from_secs(600);
 
 /// A preview page's name: `preview-SOURCE-ID`.
 pub fn page_of(full: &str) -> String {
@@ -26,6 +33,9 @@ pub struct Previews {
     written: BTreeMap<String, String>,
     #[serde(skip)]
     path: PathBuf,
+    /// Apps whose files did not fetch, by the digest tried, and when.
+    #[serde(skip)]
+    failed: BTreeMap<String, (String, Instant)>,
 }
 
 impl Previews {
@@ -42,7 +52,7 @@ impl Previews {
     }
 
     /// The app's preview when it was written from what the app is now: the version that
-    /// runs, else (an added source's app not installed) the one listed.
+    /// runs, else (a reviewed source's app waiting for the owner) the one listed.
     pub fn current(&self, store: &Store, full: &str) -> Option<String> {
         let now = match store.runnable(full) {
             Ok(app) => digest(&app),
@@ -52,8 +62,10 @@ impl Previews {
     }
 
     /// Writes a preview for every app that may run whose was not written from what it is
-    /// now, and removes those of apps no longer listed. True when any changed.
+    /// now, and removes those of apps no longer listed. True when any changed. An added
+    /// source's files are fetched within [`FETCH_BUDGET`]; one that fails waits [`RETRY`].
     pub fn sync(&mut self, store: &Store) -> Result<bool> {
+        let started = Instant::now();
         let mut changed = false;
         let mut listed = Vec::new();
         for catalog in store.sources() {
@@ -70,6 +82,20 @@ impl Previews {
                 let file = instances::page_file(&store.paths.pages, &page_of(&full));
                 if self.written.get(&full) == Some(&now) && file.is_file() {
                     continue;
+                }
+                if !store.fetched(&full) {
+                    let failed = self
+                        .failed
+                        .get(&full)
+                        .is_some_and(|(at, when)| *at == now && when.elapsed() < RETRY);
+                    if failed || started.elapsed() >= FETCH_BUDGET {
+                        continue;
+                    }
+                    if let Err(error) = store.fetch_runnable(&full) {
+                        eprintln!("vendetta-apps: preview of {full}: {error:#}");
+                        self.failed.insert(full, (now, Instant::now()));
+                        continue;
+                    }
                 }
                 // One app's failure leaves that app without a preview, never the others.
                 match store
@@ -101,8 +127,8 @@ impl Previews {
         Ok(changed)
     }
 
-    /// The preview an app's page shows: as `sync` keeps it, or for an added source's app
-    /// that is not installed, written now from files fetched and checked as listed.
+    /// The preview an app's page shows: as `sync` keeps it, or for a reviewed source's app
+    /// waiting for the owner, written now from files fetched and checked as listed.
     pub fn ensure(&mut self, store: &Store, full: &str) -> Result<String> {
         if store.runnable(full).is_ok() {
             self.sync(store)?;
@@ -131,6 +157,7 @@ impl Previews {
         Self {
             written: self.written.clone(),
             path: PathBuf::new(),
+            failed: BTreeMap::new(),
         }
     }
 }
@@ -253,12 +280,44 @@ mod tests {
     }
 
     #[test]
-    fn an_added_source_s_app_not_installed_gets_its_preview_only_when_its_page_opens() {
+    fn an_added_source_s_app_shows_itself_on_its_tile_once_fetched() {
         let root = tempfile::tempdir().unwrap();
         let fake = Fake::default();
         let mut store = sources(root.path(), &fake);
         store
-            .add_source("ana", "https://ana.example/apps/index.json")
+            .add_source("ana", "https://ana.example/apps/index.json", false)
+            .unwrap();
+        let mut previews = Previews::load(&store).unwrap();
+        assert!(previews.sync(&store).unwrap());
+        assert_eq!(
+            previews.current(&store, "ana/timer").as_deref(),
+            Some("preview-ana-timer")
+        );
+        // A source that stops serving leaves the app without one, tried again later.
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json", false)
+            .unwrap();
+        fake.0
+            .borrow_mut()
+            .retain(|url, _| url.ends_with("index.json"));
+        let mut previews = Previews::load(&store).unwrap();
+        previews.sync(&store).unwrap();
+        let asked = fake.1.borrow().len();
+        previews.sync(&store).unwrap();
+        assert_eq!(fake.1.borrow().len(), asked, "not tried again at once");
+        assert_eq!(previews.page("ana/timer"), None);
+    }
+
+    #[test]
+    fn a_reviewed_source_s_app_waiting_gets_its_preview_only_when_its_page_opens() {
+        let root = tempfile::tempdir().unwrap();
+        let fake = Fake::default();
+        let mut store = sources(root.path(), &fake);
+        store
+            .add_source("ana", "https://ana.example/apps/index.json", true)
             .unwrap();
         let mut previews = Previews::load(&store).unwrap();
         previews.sync(&store).unwrap();
@@ -270,9 +329,6 @@ mod tests {
         );
         assert!(fake.1.borrow().len() > asked, "its files were fetched then");
         assert!(instances::page_file(&store.paths.pages, "preview-ana-timer").is_file());
-        assert!(
-            !store.installed.contains_key("ana/timer"),
-            "and it is not installed"
-        );
+        assert!(store.waits("ana/timer"), "and it still waits");
     }
 }

@@ -59,7 +59,7 @@ enum Command {
     Close { page: String },
     /// Write a new app into DIR, named by its last part.
     New { dir: PathBuf },
-    /// What keeps the app in DIR from installing, one problem a line.
+    /// What keeps the app in DIR from being added or published, one problem a line.
     Check { dir: PathBuf },
     /// Copy the checked app in DIR into the owner's own apps; with
     /// --from-page, write a new app into DIR from a page instead.
@@ -89,8 +89,22 @@ enum Command {
 enum SourceCommand {
     /// Every source, with its app count and state.
     List,
-    /// The owner only: add an https index of apps.
-    Add { name: String, url: String },
+    /// The owner only: add an https index of apps. Agents can use its apps
+    /// at once and will follow their notes.
+    Add {
+        name: String,
+        url: String,
+        /// Each app waits for the owner's Allow in Apps before agents use it.
+        #[arg(long)]
+        review: bool,
+    },
+    /// The owner only: turn a source's review on or off. On, apps in use
+    /// stay allowed at their current version; off, every app runs as listed.
+    Review {
+        name: String,
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// The owner only: remove an added source.
     Remove { name: String },
 }
@@ -184,7 +198,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
         Command::Source { command } => match command {
             SourceCommand::List => ("source_list", json!({})),
-            SourceCommand::Add { name, url } => ("source_add", json!({"name": name, "url": url})),
+            SourceCommand::Add { name, url, review } => (
+                "source_add",
+                json!({"name": name, "url": url, "review": review}),
+            ),
+            SourceCommand::Review { name, state } => (
+                "source_review",
+                json!({"name": name, "review": state == "on"}),
+            ),
             SourceCommand::Remove { name } => ("source_remove", json!({"name": name})),
         },
     };
@@ -440,11 +461,14 @@ fn words(action: &str, answer: &Value) -> String {
             .into_iter()
             .flatten()
             .map(|s| {
-                let state = match (s["error"].as_str(), s["kind"].as_str()) {
+                let mut state = match (s["error"].as_str(), s["kind"].as_str()) {
                     (Some(error), _) => error.to_owned(),
                     (None, Some("added")) => "read".into(),
                     (None, kind) => kind.unwrap_or_default().to_owned(),
                 };
+                if s["review"] == true {
+                    state.push_str(", reviews each app");
+                }
                 format!(
                     "{}  {} apps  {}{}\n",
                     text(s, "name"),
@@ -458,9 +482,23 @@ fn words(action: &str, answer: &Value) -> String {
             })
             .collect(),
         "source_add" => format!(
-            "Added the source {} with {} apps\n",
+            "Added the source {} with {} apps{}\n",
             text(answer, "name"),
-            answer["apps"].as_u64().unwrap_or(0)
+            answer["apps"].as_u64().unwrap_or(0),
+            if answer["review"] == true {
+                "; each waits for your Allow in Apps"
+            } else {
+                "; agents can use them now"
+            }
+        ),
+        "source_review" => format!(
+            "{} {}\n",
+            if answer["review"] == true {
+                "Each app now waits for your Allow:"
+            } else {
+                "Agents can use every app of"
+            },
+            text(answer, "name")
         ),
         "source_remove" => format!("Removed the source {}\n", text(answer, "name")),
         _ => format!("{answer}\n"),

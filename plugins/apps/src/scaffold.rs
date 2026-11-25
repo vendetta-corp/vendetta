@@ -1,5 +1,5 @@
 //! Making an app: `vendetta apps new` scaffolds one, `check` reports what
-//! keeps it from installing, and `add` copies a checked one into the
+//! keeps it from being added, and `add` copies a checked one into the
 //! owner's own.
 
 use crate::instances::{assembled, preview_state, starting_state};
