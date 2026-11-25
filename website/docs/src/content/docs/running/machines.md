@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-11-24
+lastUpdated: 2026-11-25
 lead: false
 ---
 
@@ -260,6 +260,10 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - `vendetta diff` works inside a machine: its worker hands the command to the host's
   [changes](/using/changes/) plugin, which follows the clone's branches by fetching from it. A
   change's Uncommitted view does not read a machine's work tree.
+- `vendetta apps` works inside a machine through the host's [apps](/using/marketplace/) plugin:
+  an app's page and state live in your pages folder, and the agent reads and writes the
+  state with `vendetta apps state`. `vendetta apps add` takes an app only from inside the
+  machine's clone.
 - Telegram, Discord, and the apps send a machine agent photos and text, not documents.
   A page its reply links is copied from the machine as `NAME--page`.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in
