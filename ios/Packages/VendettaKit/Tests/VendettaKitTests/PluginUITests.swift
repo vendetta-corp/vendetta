@@ -259,7 +259,24 @@ final class PluginUITests: XCTestCase {
         XCTAssertEqual(many.fields.map(\.id), ["a", "b", "c", "d"], "at most four fields, as messaging takes")
     }
 
-    func testARowsActionsCarryTheirAskAndAChatWithoutATopicIsNoClick() {
+    func testAnAsksToggleFieldGoesBackAsTrueOrFalse() throws {
+        let ask = try XCTUnwrap(UiAsk([
+            "title": "Add a source",
+            "fields": [
+                ["id": "name", "label": "Name"],
+                ["id": "review", "label": "Review each app before agents use it", "kind": "toggle"],
+                ["id": "keep", "label": "Keep", "kind": "toggle", "value": true],
+            ],
+            "choices": [["label": "Add", "on": ["action": "source_add"]]],
+        ]))
+        XCTAssertEqual(ask.fields.map(\.toggle), [false, true, true])
+        XCTAssertEqual(ask.fields.map(\.value), [false, false, true], "a switch is off unless `value`")
+        XCTAssertEqual(ask.context(["name": "bo"]), ["fields": ["name": "bo", "review": "false", "keep": "true"]])
+        XCTAssertEqual(ask.context(["name": "bo"], switches: ["review": true, "keep": false]),
+                       ["fields": ["name": "bo", "review": "true", "keep": "false"]])
+    }
+
+        func testARowsActionsCarryTheirAskAndAChatWithoutATopicIsNoClick() {
         let actions = UiNodeAction.of([
             "kind": "row",
             "actions": [
