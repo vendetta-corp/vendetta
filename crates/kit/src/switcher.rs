@@ -57,41 +57,78 @@ pub fn fuzzy(query: &str, name: &str) -> Option<f64> {
 /// The entries shown for `query`, best first, at most `limit`. With nothing
 /// typed: those visited on this device, last visited first, but the one shown
 /// now second, so the first is the one before it; then the rest, most recently
-/// active first, an agent before its project when they tie. With a query: by
-/// name, an agent's project counting a little less, exited agents below live
-/// ones that match as well, equal matches last visited, then most recent, first.
+/// active first, an agent before its project when they tie. With a query, by
+/// name and when used (owner, 2026-11-25): live before exited; then names
+/// holding the query at a word start, holding it elsewhere, projects holding
+/// it, and letters in order; within each, the last used first, by this
+/// device's visit or the newest activity, whichever is later.
 pub fn rank(choices: &[Choice], query: &str, limit: usize) -> Vec<usize> {
     let query = query.trim();
-    let mut scored: Vec<(f64, usize)> = choices
-        .iter()
-        .enumerate()
-        .filter_map(|(index, choice)| {
-            if query.is_empty() {
-                return Some((0.0, index));
-            }
-            let by_name = fuzzy(query, choice.title);
-            let by_project = choice
-                .project
-                .filter(|project| !project.is_empty())
-                .and_then(|project| fuzzy(query, &format!("{project} {}", choice.title)))
-                .map(|score| score - 200.0);
-            let score = by_name.into_iter().chain(by_project).reduce(f64::max)?;
-            Some((score - if choice.exited { 300.0 } else { 0.0 }, index))
-        })
-        .collect();
-    scored.sort_by(|(a, i), (b, j)| {
-        b.total_cmp(a)
-            .then(choices[*j].visited.cmp(&choices[*i].visited))
-            .then(choices[*j].activity.cmp(&choices[*i].activity))
-            .then(choices[*i].is_project.cmp(&choices[*j].is_project))
-            .then(i.cmp(j))
-    });
-    let mut order: Vec<usize> = scored.into_iter().map(|(_, index)| index).collect();
-    if query.is_empty() && order.len() > 1 && choices[order[0]].current {
-        order.swap(0, 1);
-    }
+    let mut order: Vec<usize> = if query.is_empty() {
+        let mut order: Vec<usize> = (0..choices.len()).collect();
+        order.sort_by(|i, j| {
+            choices[*j]
+                .visited
+                .cmp(&choices[*i].visited)
+                .then(choices[*j].activity.cmp(&choices[*i].activity))
+                .then(choices[*i].is_project.cmp(&choices[*j].is_project))
+                .then(i.cmp(j))
+        });
+        if order.len() > 1 && choices[order[0]].current {
+            order.swap(0, 1);
+        }
+        order
+    } else {
+        let mut scored: Vec<(u8, f64, usize)> = choices
+            .iter()
+            .enumerate()
+            .filter_map(|(index, choice)| {
+                let project = choice.project.filter(|project| !project.is_empty());
+                let tier = match held(query, choice.title) {
+                    Some(true) => 3,
+                    Some(false) => 2,
+                    None if project.is_some_and(|project| held(query, project).is_some()) => 1,
+                    None => 0,
+                };
+                let by_project = project
+                    .and_then(|project| fuzzy(query, &format!("{project} {}", choice.title)));
+                let score = fuzzy(query, choice.title)
+                    .into_iter()
+                    .chain(by_project)
+                    .reduce(f64::max)?;
+                Some((tier, score, index))
+            })
+            .collect();
+        let used = |choice: &Choice| choice.visited.unwrap_or(i64::MIN).max(choice.activity);
+        scored.sort_by(|(tier_a, score_a, i), (tier_b, score_b, j)| {
+            let (a, b) = (&choices[*i], &choices[*j]);
+            a.exited
+                .cmp(&b.exited)
+                .then(tier_b.cmp(tier_a))
+                .then(used(b).cmp(&used(a)))
+                .then(score_b.total_cmp(score_a))
+                .then(a.is_project.cmp(&b.is_project))
+                .then(i.cmp(j))
+        });
+        scored.into_iter().map(|(_, _, index)| index).collect()
+    };
     order.truncate(limit);
     order
+}
+
+/// Whether `name` holds `query`, ignoring case: `Some(true)` at a word start.
+fn held(query: &str, name: &str) -> Option<bool> {
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let needle: Vec<char> = query.trim().to_lowercase().chars().collect();
+    if needle.is_empty() || name.len() < needle.len() {
+        return None;
+    }
+    let boundary =
+        |at: usize| at == 0 || matches!(name[at - 1], ' ' | '\t' | '-' | '_' | '/' | '.');
+    let starts: Vec<usize> = (0..=name.len() - needle.len())
+        .filter(|&at| name[at..at + needle.len()] == needle[..])
+        .collect();
+    (!starts.is_empty()).then(|| starts.into_iter().any(boundary))
 }
 
 #[cfg(test)]
@@ -168,8 +205,8 @@ mod tests {
         let mut only = choices;
         only[4].visited = None;
         assert_eq!(rank(&only, "", 60), [1, 2, 3, 0, 4]);
-        // Typed, an equal match goes by the last visit.
-        assert_eq!(rank(&choices, "opened", 60)[0], 1);
+        // Typed, names holding it go by when last used: activity or a visit.
+        assert_eq!(rank(&choices, "opened", 60), [0, 1, 3]);
     }
 
     #[test]
@@ -191,5 +228,38 @@ mod tests {
         // The project named web first, then the live Deploy web, the agent
         // only its project names, and the exited Deploy web last.
         assert_eq!(rank(&choices, "web", 60), [3, 2, 0, 1]);
+    }
+
+    #[test]
+    fn a_query_puts_the_last_used_first_among_names_holding_it() {
+        // The jump dialog of 2026-11-25: "xprint" listed a lead untouched for
+        // days above the one used yesterday, and a project above both.
+        let lead = |project, activity, visited| Choice {
+            visited,
+            ..agent("XPrint lead", project, activity)
+        };
+        let choices = [
+            lead("Acme-web Company", 22, Some(23)),
+            lead("acme-web-company", 24, None),
+            Choice {
+                title: "xprintbg.com",
+                activity: 20,
+                is_project: true,
+                ..Choice::default()
+            },
+            agent(
+                "Daily marketing report: XDealer and XPrint",
+                "acme-web-company",
+                21,
+            ),
+            agent("Unrelated", "xprint-tools", 30),
+            agent("expires print", "other", 40),
+        ];
+        // Names at a word start by when used; the one holding it only in its
+        // project after; letters in order last.
+        assert_eq!(rank(&choices, "xprint", 60), [1, 0, 3, 2, 4, 5]);
+        assert_eq!(held("print", "expires print"), Some(true));
+        assert_eq!(held("pri", "sprint"), Some(false));
+        assert_eq!(held("xyz", "sprint"), None);
     }
 }

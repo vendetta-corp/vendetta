@@ -21,7 +21,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
   history and every project; with nothing typed, the ones visited on this device
   last first (`switcher_visits` in `chooser.json`: the agent opened from, and the
   one navigated to; a project only when it is chosen itself or a pane without an
-  agent), the one shown now second, then by activity.
+  agent), the one shown now second, then by activity; with a query, by name and
+  when used (owner, 2026-11-25): names holding it first, the last used of them first.
 
 ## Validation
 
