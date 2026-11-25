@@ -44,6 +44,7 @@ export const groups: Group[] = [
       ["chooser", "In the terminal: chooser"],
       ["overview", "In the terminal: overview"],
       ["apps", "In the apps"],
+      ["marketplace", "Marketplace"],
       ["messaging", "Telegram and Discord"],
       ["hud", "HUD and tab labels"],
       ["hud-sections", "HUD sections"],
