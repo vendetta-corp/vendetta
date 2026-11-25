@@ -51,9 +51,13 @@ import { SchedulesSlice } from "./slices/schedules";
 import { SharingSlice } from "./slices/sharing";
 import type { Overview } from "../kit/people";
 import { type UiHeld, UiSlice } from "./slices/ui";
+import { draftAfter } from "../kit/forward";
 import { type UiContribution, pageLink } from "../kit/ui";
 
 const FETCH_PREFIX = "fetch:";
+
+/** Hears a page's new saved value. */
+export type PageStateListener = (value: unknown) => void;
 
 export type Route =
   | { kind: "home" }
@@ -67,6 +71,8 @@ export type Route =
   | { kind: "settings"; section?: "connections" | "shortcuts" }
   | { kind: "people"; person?: string; project?: string; owner?: string }
   | { kind: "items"; plugin: string; page: string }
+  /** A pages-folder page by name in the viewer with its chat; `preview`: sending and saving off, no chat. */
+  | { kind: "page_view"; page: string; preview?: boolean }
   | { kind: "command" };
 
 /** Recolors buttons, links, the owner's bubbles, and highlights; index.html applies it before the first paint too. */
@@ -99,6 +105,8 @@ export function routePath(route: Route): string {
       return `items/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
     case "plugin":
       return `p/${encodeURIComponent(route.plugin)}/${encodeURIComponent(route.page)}`;
+    case "page_view":
+      return `${route.preview ? "preview" : "view"}/${encodeURIComponent(route.page)}`;
     case "people":
       // `people/NAME`, `people/OWNER/PROJECT` (a person's project), `project/PROJECT/sharing` (mine).
       if (route.project) return route.owner ? `people/${encodeURIComponent(route.owner)}/${encodeURIComponent(route.project)}` : `project/${encodeURIComponent(route.project)}/sharing`;
@@ -146,6 +154,10 @@ export function parseRoute(hash: string): Route {
     case "p":
       // A plugin's page: `p/<plugin>/<page>`.
       return rest[0] && rest[1] ? { kind: "plugin", plugin: decodeURIComponent(rest[0]), page: decodeURIComponent(rest[1]) } : { kind: "home" };
+    case "view":
+    case "preview":
+      // A pages-folder page in the viewer: `view/<page>`, or `preview/<page>` with sending and saving off.
+      return tail ? { kind: "page_view", page: tail, ...(head === "preview" ? { preview: true } : {}) } : { kind: "home" };
     case "history":
       return { kind: "history" };
     case "command":
@@ -452,6 +464,8 @@ export class AppStore {
   /** Agents' alerts sound as they arrive, even with notifications off; this browser's choice. */
   alertSounds: boolean = readLocal("alertSounds", true);
   readonly alerts = new AlertPlayer();
+  /** Pages followed for their saved state (`watch`), by name: the blob watched, who hears each change, and the last value heard as JSON. */
+  readonly pageWatch = new Map<string, { blob: string; listeners: Set<PageStateListener>; last?: string; on?: boolean }>();
   /** The page a `?page=<name>` link opened, full size over whatever shows. */
   linkedPage?: OpenedPage;
   /** A page the address names, opened once connected, even after pairing. */
@@ -768,6 +782,7 @@ export class AppStore {
     if (route.kind === "topic" && route.topic && !this.state.topics[route.topic]) return;
     const path = "#/" + routePath(route);
     if (location.hash === path) return;
+    if (route.kind === "page_view") this.pageViewFrom = location.hash || "#/";
     if (inPlace) location.replace(path);
     else location.hash = path;
   }
@@ -790,9 +805,19 @@ export class AppStore {
     return this.route.kind === "topic" ? (this.route.topic ?? "") : undefined;
   }
 
+  /** The address a page in the viewer was opened from, its narrow Back. */
+  pageViewFrom?: string;
+  /** The chat a page in the viewer shows beside it, or in its open sheet. */
+  pageViewChat?: string;
+
+  setPageViewChat(topic: string | undefined) {
+    this.pageViewChat = topic;
+  }
+
   isViewing(topic?: string): boolean {
     if (!this.foreground) return false;
     if (this.route.kind === "command") return !!topic && (topic === this.masterTopic || topic === this.command?.lookingAt?.topic);
+    if (this.route.kind === "page_view") return !!topic && topic === this.pageViewChat;
     return this.route.kind === "topic" && this.route.topic === topic;
   }
 
@@ -962,6 +987,8 @@ export class AppStore {
       if (this.command) this.sendFrame(commandFrame(true, this.command.lookingAt?.hash));
       this.sendPresence();
       if (this.pageLink) void this.openPageLink(this.pageLink);
+      // The old connection's follows ended with it: follow again, and hear what changed meanwhile.
+      this.rewatchPages();
       this.openLinkedReference();
       // Changes made while disconnected aren't replayed, so lists shown before are reread.
       this.refreshSchedules();
@@ -1042,6 +1069,10 @@ export class AppStore {
     if (frame.type === "welcome" || frame.type === "snapshot") void this.syncPush();
     for (const event of events) {
       if (this.takeUi(event)) continue;
+      if (event.type === "page_state") {
+        this.pageStateHeard(event);
+        continue;
+      }
       if (event.type === "ui_action_result" && typeof event.request === "string") {
         this.settle(event.request, event.ok === true ? { kind: "done", value: event } : { kind: "failed", message: typeof event.message === "string" ? event.message : "The plugin refused" });
         continue;
@@ -1663,6 +1694,16 @@ export class AppStore {
     else delete drafts[k];
     this.drafts = drafts;
     writeLocal("drafts", drafts);
+    this.changed();
+  }
+
+  /** The newest draft put into a chat from outside its composer, which then shows it. */
+  draftPut?: { key: string; n: number };
+
+  /** Puts `text` after a chat's draft, and a composer showing that chat takes it at once. */
+  putDraft(text: string, topic?: string) {
+    this.setDraft(draftAfter(this.draft(topic), text), topic);
+    this.draftPut = { key: chat.key(topic), n: (this.draftPut?.n ?? 0) + 1 };
     this.changed();
   }
 

@@ -13,6 +13,7 @@ import { connections, topics } from "./world";
 import { diffAction, diffContributions, diffHooks, diffPage, diffRoute, resetDiff } from "./diff";
 import { forgesAction, forgesContributions, forgesPage, forgesRoute, resetForges } from "./forges";
 import { resetSecrets, secretsAct, secretsHooks, secretsPage, secretsRoute, settingsContributions } from "./secrets";
+import { appsAction, appsContributions, appsPageOf, resetApps } from "./apps";
 
 const PROBLEM: Record<string, string> = { failed: "Last run failed", uncertain: "Last run uncertain", recovery: "Needs recovery" };
 const LANES = [
@@ -26,15 +27,19 @@ const LANES = [
 export const uiWorld = { dashboard: true, extra: undefined as undefined | { required: boolean } };
 /** Every `ui_action` the mock took, in order. */
 export const uiActions: J[] = [];
+/** Every page a device asked for (`ui_open`), as `plugin/page`, in order. */
+export const uiOpened: string[] = [];
 
 export function resetUi() {
   uiWorld.dashboard = true;
   uiWorld.extra = undefined;
   uiActions.length = 0;
+  uiOpened.length = 0;
   held.clear();
   resetDiff();
   resetForges();
   resetSecrets();
+  resetApps();
 }
 
 const keyOf = (a: J): string => a.conversation_key || a.id;
@@ -218,6 +223,7 @@ export function contributions(): J[] {
     { plugin: "notes", id: "note", slot: "chat_menu", label: "Add note", on: { action: "note" } },
     ...diffContributions(),
     ...forgesContributions(),
+    ...appsContributions(),
     ...connections.contributions(),
     ...settingsContributions(),
   ];
@@ -233,6 +239,7 @@ function build(plugin: string, page: string) {
   // The diff plugin builds its pages on request.
   if (plugin === "diff") return diffPage(page);
   if (plugin === "forges") return forgesPage(page);
+  if (plugin === "apps") return appsPageOf(page);
   // The worker's own Settings page (mock/secrets.ts).
   if (plugin === "vendetta" && page === "secrets") return secretsPage();
   if (connections.owns(plugin)) return connections.page(plugin, page);
@@ -310,6 +317,7 @@ export function handleUi(ws: any, frame: J): boolean {
   switch (frame.type) {
     case "ui_open": {
       const key = `${frame.plugin}/${frame.page}`;
+      uiOpened.push(key);
       openOn(ws).add(key);
       const page = refresh(key, ws);
       out(ws, JSON.stringify(page ? { type: "ui_page", request: frame.request, plugin: frame.plugin, page: frame.page, ...page } : { type: "ui_page", request: frame.request, plugin: frame.plugin, page: frame.page, gone: true }));
@@ -326,6 +334,15 @@ export function handleUi(ws: any, frame: J): boolean {
       }
       if (frame.plugin === "forges") {
         out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...forgesAction(frame) }));
+        return true;
+      }
+      if (frame.plugin === "apps") {
+        const on = publishedOn(frame);
+        const body = typeof on?.action === "string" ? appsAction(on, frame.context ?? {}) : { ok: false, message: "No such action" };
+        setTimeout(() => {
+          out(ws, JSON.stringify({ type: "ui_action_result", request: frame.request, ...body }));
+          worldChanged();
+        }, 100);
         return true;
       }
       if (frame.plugin === "vendetta" && frame.page === "secrets") {
@@ -359,6 +376,7 @@ export function handleUi(ws: any, frame: J): boolean {
 /** Test switches: `/ui?dashboard=off|on`, `/ui?extra=1[&required=1]`, `/forges?problem=1|0`, and `/ui-actions` lists the actions taken. */
 export function uiRoute(url: URL): Response | undefined {
   if (url.pathname === "/ui-actions") return Response.json(uiActions);
+  if (url.pathname === "/ui-opened") return Response.json(uiOpened);
   const secrets = secretsRoute(url);
   if (secrets) return secrets;
   const diff = diffRoute(url);

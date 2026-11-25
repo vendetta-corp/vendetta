@@ -2,7 +2,7 @@
 // server sends (docs/dev/plugin-ui.md): layouts, elements, and agent cards,
 // narrowed by this device's filter, kept current by patches. A node of a kind
 // or route this client does not know is skipped with its subtree.
-import { ArrowLeft, Check, ChevronDown, ListFilter, MoreHorizontal } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ListFilter, MoreHorizontal } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AgentState } from "../../kit/models";
 import { type OverviewAgent, taskDue, when } from "../../kit/overview";
@@ -73,7 +73,7 @@ interface PageContext {
   onConfirm: (c: Confirmation) => void;
   onAnswered: (key: string) => void;
   /** Follows a node's `on`; `inPlace` opens a page in this one's place, as a picker's choice does. */
-  follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) => void;
+  follow: (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean, fields?: Record<string, string>) => void;
   openFilters: () => void;
   search: React.RefObject<HTMLInputElement | null>;
 }
@@ -186,7 +186,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
   const onFocus = useCallback((key: string) => setFocused(key), []);
   const onConfirm = useCallback((c: Confirmation) => setConfirm(c), []);
   const follow = useCallback(
-    (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean) =>
+    (on: UiOn, node: string, item?: number, choice?: number, inPlace?: boolean, fields?: Record<string, string>) =>
       followOn(
         plugin,
         pageId,
@@ -198,7 +198,7 @@ export function PluginScreen({ plugin, page: pageId, narrow, label, settings = f
           filter: (facets) => setFilter((f) => ({ ...f, facets: { ...f.facets, ...facets } })),
           dialog: setDialog,
         },
-        inPlace,
+        inPlace, fields,
       ),
     [plugin, pageId],
   );
@@ -350,11 +350,12 @@ function followOn(
   choice: number | undefined,
   here: { filter: (facets: Record<string, string[]>) => void; dialog: (dialog: AppDialog) => void },
   inPlace = false,
+  fields?: Record<string, string>,
 ) {
   if ("url" in on) return openUrl(on.url);
   if ("copy" in on) return void copyToClipboard(on.copy);
   if ("filter" in on) return here.filter(on.filter);
-  if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice });
+  if ("action" in on) return void store.uiAction(plugin, node, { page: pageId, item, choice, ...(fields ? { context: { fields } } : {}) });
   if ("page" in on && on.page !== pageId && !inPlace) cameFrom.set(`${plugin}/${on.page}`, pageId);
   const target = targetOf(plugin, on);
   if (target?.kind === "route") store.show(target.route, inPlace);
@@ -401,7 +402,7 @@ export function PluginInline({ plugin, page: pageId, narrow }: { plugin: string;
       onTree: () => {},
       onConfirm: setConfirm,
       onAnswered: () => {},
-      follow: (on, node, item, choice, inPlace) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace),
+      follow: (on, node, item, choice, inPlace, fields) => followOn(plugin, pageId, on, node, item, choice, { filter: () => {}, dialog: setDialog }, inPlace, fields),
       openFilters: () => {},
       search,
     };
@@ -492,6 +493,8 @@ function Node({ k }: { k: string }) {
     case "list":
       return <ListNode node={node} />;
     case "grid":
+      // A grid whose cells all fail the filter draws nothing, as an empty list does.
+      if (!shownChildren(c, node).length) return null;
       return (
         <div className="ui-grid" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(min(100%, ${Number(node.min_width) || 30}ch), 1fr))` }}>
           <Children node={node} />
@@ -679,18 +682,48 @@ function ButtonNode({ k, node }: { k: string; node: UiNode }) {
       <Button size="sm" variant={style} busy={busy} icon={icon} onClick={run}>
         {label}
       </Button>
-      {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice) => c.follow(choice.on!, k, undefined, choice.index)} />}
+      {asking && <AskDialog ask={asking} title={label} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => c.follow(choice.on!, k, undefined, choice.index, false, fields)} />}
     </>
   );
 }
 
 /** A titled group; with `count: "visible"` its count beside the title. One whose children all are filtered out goes. */
+/** Whether a shown node draws anything: a grid or section only while one of its children does. */
+function drawsSomething(c: PageContext, key: string): boolean {
+  const node = c.page.nodes[key];
+  if (node?.kind !== "grid" && node?.kind !== "section") return true;
+  const kids = childrenOf(c.page, node);
+  return !kids.length || shownChildren(c, node).some((k) => drawsSomething(c, k));
+}
+
 function SectionNode({ k, node }: { k: string; node: UiNode }) {
   const c = usePage();
-  const keys = shownChildren(c, node);
+  // `collapsed`: closed until its title is pressed, on this device only.
+  const [open, setOpen] = useState(false);
+  // A child layout with nothing left to draw counts as hidden, so a section of emptied grids goes too.
+  const keys = shownChildren(c, node).filter((key) => drawsSomething(c, key));
   if (!keys.length && childrenOf(c.page, node).length) return null;
   const title = text(node.title);
   const rows = keys.length > 0 && keys.every((key) => c.page.nodes[key].kind === "toggle_row");
+  if (node.collapsed === true && title) {
+    return (
+      <section className={cx("ui-section", "is-collapsible", open && "is-open")} aria-label={title}>
+        <h2 className="ui-section__title">
+          <button type="button" className="ui-section__toggle" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            <ChevronRight size={14} aria-hidden className="ui-section__chevron" />
+            {title}
+          </button>
+        </h2>
+        {open && (rows ? (
+          <div className="ui-toggles" role="list" aria-label={title}>
+            <Children node={node} />
+          </div>
+        ) : (
+          <Children node={node} />
+        ))}
+      </section>
+    );
+  }
   return (
     <section className="ui-section" aria-label={title || undefined}>
       {title && (
@@ -754,10 +787,10 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
     const t = setTimeout(() => setAsked(undefined), 5000);
     return () => clearTimeout(t);
   }, [working, asked]);
-  const run = async (target: UiOn, item?: number, choice?: number) => {
+  const run = async (target: UiOn, item?: number, choice?: number, fields?: Record<string, string>) => {
     if (!("action" in target)) return c.follow(target, k, item, choice);
     setAsked({ item });
-    const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice });
+    const outcome = await store.uiAction(c.plugin, k, { page: c.pageId, item, choice, ...(fields ? { context: { fields } } : {}) });
     if (outcome.kind !== "done") setAsked(undefined);
   };
   const confirmOff = text(node.confirm_off);
@@ -808,7 +841,7 @@ function ToggleRow({ k, node }: { k: string; node: UiNode }) {
       })}
       {/* No `on`, no switch: a row that can't be changed, such as an unavailable one. */}
       {on && <Switch checked={asked && asked.item === undefined ? !value : value} label={title} disabled={busy || node.locked === true} onChange={flip} />}
-      {asking && <AskDialog ask={asking.ask} title={title} onClose={() => setAsking(undefined)} onChoose={(choice) => void run(choice.on!, asking.item, choice.index)} />}
+      {asking && <AskDialog ask={asking.ask} title={title} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => void run(choice.on!, asking.item, choice.index, fields)} />}
     </div>
   );
 }
@@ -998,7 +1031,8 @@ function RowNode({ k, node }: { k: string; node: UiNode }) {
 function RowWithActions({ k, node, actions, follow, children }: { k: string; node: UiNode; actions: NodeAction[]; follow: PageContext["follow"]; children: React.ReactElement }) {
   const menu = useMenu();
   const title = text(node.title) || text(node.kicker);
-  const items: MenuItem[] = actions.map((a) => ({ label: a.label, icon: a.icon ? <UiIcon icon={a.icon} size={15} /> : undefined, onSelect: () => follow(a.on, k, a.item) }));
+  const [asking, setAsking] = useState<NodeAction>();
+  const items: MenuItem[] = actions.map((a) => ({ label: a.label, icon: a.icon ? <UiIcon icon={a.icon} size={15} /> : undefined, onSelect: () => (a.ask ? setAsking(a) : follow(a.on, k, a.item)) }));
   return (
     <div className="ui-row ui-row--actions" onContextMenu={menu.fromContext}>
       {children}
@@ -1006,6 +1040,7 @@ function RowWithActions({ k, node, actions, follow, children }: { k: string; nod
         <MoreHorizontal size={16} />
       </button>
       {menu.at && <Menu items={items} at={menu.at} onClose={menu.close} title={title || undefined} />}
+      {asking?.ask && <AskDialog ask={asking.ask} title={asking.label} onClose={() => setAsking(undefined)} onChoose={(choice, fields) => follow(choice.on!, k, asking.item, choice.index, false, fields)} />}
     </div>
   );
 }
@@ -1063,9 +1098,16 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
       </li>
     );
   }
+  const icon = node.icon && typeof node.icon === "object" ? (node.icon as { symbol?: string }) : typeof node.icon === "string" ? node.icon : undefined;
   const inner = (
     <>
-      {project && <ProjectBar project={project} small />}
+      {/* An icon leads the row in the project bar's place; the project's name stays on its line. */}
+      {project && !icon && <ProjectBar project={project} small />}
+      {icon && (
+        <span className={cx("ui-row__icon", toneClass(node.tone))}>
+          <UiIcon icon={icon} size={18} />
+        </span>
+      )}
       <span className="ui-row__body">
         {text(node.kicker) && <span className={cx("ui-row__kicker", toneClass(node.tone))}>{text(node.kicker)}</span>}
         <span className="ui-row__line">
@@ -1080,6 +1122,7 @@ const RowView = memo(function RowView({ k, node, rows, plugin, follow }: { k: st
             </span>
           )}
         </span>
+        {text(node.text) && <span className="ui-row__text">{text(node.text)}</span>}
       </span>
     </>
   );

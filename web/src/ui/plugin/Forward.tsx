@@ -2,7 +2,7 @@
 // and a dialog of live chats, the chosen one opening with the draft in its composer.
 import { Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { draftAfter, forwardChoices } from "../../kit/forward";
+import { forwardChoices } from "../../kit/forward";
 import { store, useApp } from "../../model/store";
 import { Avatar, Dialog, ProjectBar } from "../common";
 import { finePointer } from "../viewport";
@@ -28,7 +28,7 @@ export async function copyToClipboard(text: string): Promise<void> {
 
 /** Opens a chat with `draft` in its composer, after any draft already there. */
 export function forwardTo(topic: string, draft: string) {
-  store.setDraft(draftAfter(store.draft(topic), draft), topic);
+  store.putDraft(draft, topic);
   store.show({ kind: "topic", topic });
 }
 

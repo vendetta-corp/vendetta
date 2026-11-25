@@ -985,3 +985,114 @@ button.ui-line__nums:focus-visible {
   flex-wrap: wrap;
   gap: 0 0.35em;
 }
+
+/* A row's `icon`: the symbol on a quiet tile before its words. */
+.ui-row__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--q-mark);
+  height: var(--q-mark);
+  border-radius: var(--q-inset-radius);
+  background: var(--q-paper-2);
+  color: var(--q-ink-2);
+}
+.ui-row:has(> .ui-row__icon),
+.ui-row__main:has(> .ui-row__icon) {
+  align-items: center;
+  gap: var(--q-mark-gap);
+}
+/* A row's `text`: a line beneath its title, wrapping to two at most. */
+.ui-row__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--q-ink-2);
+  font-size: var(--q-row-secondary);
+  line-height: 1.4;
+}
+/* Rows in a grid are tiles: each ruled on its own, the same height in a line. */
+.ui-grid {
+  padding: 0;
+}
+.ui-grid > .ui-row,
+.ui-grid > .ui-row--actions {
+  height: 100%;
+  border: var(--rule-hair) solid var(--q-rule);
+  border-radius: var(--q-inset-radius);
+}
+.ui-grid > .ui-row {
+  padding: var(--q-inset-pad) var(--space-sm);
+  align-items: flex-start;
+}
+.ui-grid > .ui-row--actions > .ui-row__main {
+  padding: var(--q-inset-pad) var(--space-sm);
+  align-items: flex-start;
+}
+.ui-grid > .ui-row > .ui-row__icon,
+.ui-grid > .ui-row--actions > .ui-row__main > .ui-row__icon {
+  margin-top: 2px;
+}
+/* A section inside a section: a quieter label, without its own rule. */
+.ui-section .ui-section > .ui-section__title {
+  margin-top: var(--space-xs);
+  padding-bottom: 0;
+  border-bottom: 0;
+  font-size: var(--q-meta);
+}
+/* On a phone a grid has one column: its tiles join into a ruled list. */
+.dash.is-phone .ui-grid {
+  gap: 0;
+}
+.dash.is-phone .ui-grid > .ui-row,
+.dash.is-phone .ui-grid > .ui-row--actions {
+  border: 0;
+  border-radius: 0;
+}
+.dash.is-phone .ui-grid > * + .ui-row,
+.dash.is-phone .ui-grid > * + .ui-row--actions {
+  border-top: var(--rule-hair) solid var(--q-rule);
+}
+.dash.is-phone .ui-grid > .ui-row {
+  padding-inline: var(--space-xs);
+}
+/* A row straight in a page's column fills it inside the page's gutter, never past it. */
+.ui-scroll > .ui-row,
+.ui-scroll > .ui-row--actions {
+  width: auto;
+}
+/* An ask's text fields, under its words. */
+.dialog--confirm .field {
+  margin-top: var(--space-sm);
+}
+/* A button closing a section (Add source) is as wide as its words. */
+.ui-section > .btn {
+  align-self: flex-start;
+}
+/* A collapsed section: its title opens it, the chevron turning down. */
+.ui-section__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ui-section__toggle:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+.ui-section__chevron {
+  transition: transform var(--q-dur) var(--q-ease);
+}
+.ui-section.is-open .ui-section__chevron {
+  transform: rotate(90deg);
+}
+.ui-section.is-collapsible:not(.is-open) > .ui-section__title {
+  padding-bottom: 0;
+}

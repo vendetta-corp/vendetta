@@ -22,7 +22,7 @@ import { handleSchedule, handleTask } from "./schedules";
 import { handleAgents } from "./agents";
 import { clearColors } from "./colors";
 import { handleFetch, handleGetMessage, handleNarrate, handleOlder, olderDelay, olderRequests, handlePress, handleQueue, handleRead, handleSend, receipt, resetTurns } from "./chat";
-import { handlePage, handleTimer } from "./pages";
+import { handlePage, handleTimer, pageStateRoute, watches } from "./pages";
 import { commandApproval, commandFeed, commandLog, handleCommand, handleTranscribe, resetCommand, transcribed, transcripts } from "./command";
 import { handleUi, resetUi, sendUi, uiRoute } from "./ui";
 import { secretCardRoute } from "./secrets";
@@ -78,6 +78,7 @@ function reset() {
   for (const k of Object.keys(queues)) delete queues[k];
   resetTurns();
   for (const k of Object.keys(pageStates)) delete pageStates[k];
+  watches.length = 0;
   setTasks(structuredClone(initial.tasks));
   setSchedules(structuredClone(initial.schedules));
   projectFiles.splice(0, projectFiles.length, ...structuredClone(INITIAL_PROJECT_FILES));
@@ -356,6 +357,7 @@ Bun.serve({
         return new Response(page.id);
       });
     }
+    if (url.pathname === "/page-state" || url.pathname === "/page-watches") return pageStateRoute(request, url).then((r) => r ?? new Response("no", { status: 404 }));
     if (url.pathname === "/subs") {
       // An agent's video with its narration and on-screen text, as a live event.
       const message = add({ topic: url.searchParams.get("topic") ?? "t4", from: "agent", ts: Date.now(), kind: "video", text: "New cut", format: "plain", blob: subtitled });

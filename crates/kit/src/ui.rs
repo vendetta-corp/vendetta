@@ -236,6 +236,70 @@ fn team_tree(page: &Page, key: &str, hidden: &HashSet<&String>) -> TeamTree {
     }
 }
 
+/// The app pages a `navigate` names (docs/dev/plugin-ui.md); a route an app
+/// does not know skips its node.
+pub const ROUTES: &[&str] = &[
+    "chat",
+    "terminal",
+    "new_agent",
+    "forward",
+    "schedules",
+    "schedule",
+    "tasks",
+    "task",
+    "project",
+    "settings",
+    "home",
+    "page_view",
+];
+
+/// `{page_view: {page, preview?}}`: a pages-folder page by name, opened in
+/// the page viewer with its chat, as a `?page=NAME` link opens it; with
+/// `preview`, sending and saving are off and no chat shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageView {
+    pub page: String,
+    #[serde(default)]
+    pub preview: bool,
+}
+
+/// Whether a name can be a pages-folder page's: 1 to 200 bytes, no leading
+/// dot, no slash or control character, as messaging's `open` takes it.
+pub fn page_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 200
+        && !name.starts_with('.')
+        && !name.chars().any(|ch| ch == '/' || ch.is_control())
+}
+
+/// The page a `navigate` route names, when it is a `page_view` with a page's
+/// name; nothing for any other route or a name no page has.
+pub fn page_view(route: &Value) -> Option<PageView> {
+    let args = route.get("page_view")?;
+    let page = args.get("page")?.as_str()?;
+    page_name(page).then(|| PageView {
+        page: page.to_owned(),
+        preview: args.get("preview").and_then(Value::as_bool) == Some(true),
+    })
+}
+
+/// What the page viewer's Save as app puts in the page's chat's composer, never
+/// sent by itself: the agent is asked to make the page an app in the owner's
+/// own marketplace (docs/dev/plans/marketplace.md).
+pub fn save_as_app_draft(title: &str, page: &str) -> String {
+    format!(
+        "Save the page \"{title}\" ({page}) as an app in my marketplace: run \"vendetta apps add --from-page {page}\", fill its agent notes, and check it."
+    )
+}
+
+/// [`page_view`] over JSON, as the apps call it: the `PageView`, or `null`.
+pub fn page_view_json(route: &str) -> String {
+    let view = serde_json::from_str::<Value>(route)
+        .ok()
+        .and_then(|route| page_view(&route));
+    serde_json::to_string(&view).unwrap_or_else(|_| "null".to_owned())
+}
+
 /// [`apply`] over JSON, as the apps call it: the page back, or the page
 /// unchanged when either does not read.
 pub fn apply_json(page: &str, patch: &str) -> String {
@@ -416,5 +480,41 @@ mod tests {
         );
         assert!(out.contains("\"rev\":2"));
         assert!(visible_json("x", "y").contains("hidden"));
+    }
+
+    #[test]
+    fn page_view_names_a_pages_folder_page() {
+        assert!(ROUTES.contains(&"page_view"));
+        assert_eq!(
+            page_view(&json!({"page_view": {"page": "gym-log-a1b2c3"}})),
+            Some(PageView {
+                page: "gym-log-a1b2c3".into(),
+                preview: false
+            })
+        );
+        assert_eq!(
+            page_view(&json!({"page_view": {"page": "gym-log", "preview": true}}))
+                .map(|view| view.preview),
+            Some(true)
+        );
+        for bad in [
+            json!({"page_view": {}}),
+            json!({"page_view": {"page": ""}}),
+            json!({"page_view": {"page": "../secrets"}}),
+            json!({"page_view": {"page": ".hidden"}}),
+            json!({"page_view": {"page": 7}}),
+            json!({"chat": {"topic": "t1"}}),
+        ] {
+            assert_eq!(page_view(&bad), None, "{bad}");
+        }
+        assert_eq!(page_view_json("nonsense"), "null");
+        assert_eq!(
+            save_as_app_draft("Training log", "2026-10-31-training-log"),
+            "Save the page \"Training log\" (2026-10-31-training-log) as an app in my marketplace: run \"vendetta apps add --from-page 2026-10-31-training-log\", fill its agent notes, and check it."
+        );
+        assert_eq!(
+            page_view_json(r#"{"page_view":{"page":"log","preview":"yes"}}"#),
+            r#"{"page":"log","preview":false}"#
+        );
     }
 }

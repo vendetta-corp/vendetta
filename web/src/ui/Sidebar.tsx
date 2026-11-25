@@ -697,9 +697,27 @@ function usePeopleShown(): boolean {
   return useApp((s) => !!s.state.admin || !!s.state.shares?.received.length || !!s.state.shares?.given.length);
 }
 
+/**
+ * The plugins' screens a phone's dock has no room for, at 44 px a button beside New
+ * agent: the last in order of those but the home page, as many as must go; the list's
+ * ⋯ menu holds them, and the app's own screens keep their places.
+ */
+function useDockExtra(personalHub: boolean, simple: boolean) {
+  const nav = useSlot("nav");
+  const people = usePeopleShown() && simple;
+  const width = useApp(() => window.innerWidth);
+  const count = 1 + nav.length + (simple ? (people ? 1 : 0) + 1 : (personalHub ? 1 : 0) + 2);
+  const room = Math.max(3, Math.floor((width - 2 * 16 - 56 - 8 - 8 + 2) / 46));
+  if (count <= room) return [];
+  // The app's own screens and the home page keep their places; the plugins' others fill what is left, in order.
+  const others = nav.filter((c) => !c.home);
+  return others.slice(Math.max(0, others.length - (count - room)));
+}
+
 /** The chat list's floating dock on a phone, as on iOS: the other screens, and a new agent in its own circle. */
 function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boolean; openTasks: number; onNewAgent: () => void; simple: boolean }) {
   const nav = useSlot("nav").map((c) => ({ label: c.label, icon: navIcon(c, 20), count: c.badge, onClick: () => runContribution(c) }));
+  const extra = useDockExtra(personalHub, simple);
   const chats = { label: "Chats", icon: <MessagesSquare size={20} />, current: true, onClick: () => document.querySelector(".sidebar__list")?.scrollTo({ top: 0, behavior: "smooth" }) };
   const settings = { label: "Settings", icon: <Settings size={20} />, jump: "settings" as const, onClick: () => store.show({ kind: "settings" }) };
   // Simple's dock has room for People; Advanced's is full, and its ⋯ menu holds People instead.
@@ -725,10 +743,12 @@ function Dock({ personalHub, openTasks, onNewAgent, simple }: { personalHub: boo
     { label: "Schedules", icon: <Clock size={20} />, jump: "schedules" as const, onClick: () => store.show({ kind: "schedules" }) },
     settings,
   ];
+  const crowded = extra.length > 0;
+  const shown = crowded ? items.filter((item) => !extra.some((c) => c.label === item.label)) : items;
   return (
     <div className="dock">
-      <nav className="dock__bar" aria-label="Screens">
-        {items.map((item) => (
+      <nav className={cx("dock__bar", crowded && "is-crowded")} aria-label="Screens">
+        {shown.map((item) => (
           <button key={item.label} type="button" className="dock__item" data-jump={item.jump} aria-label={item.label} aria-current={item.current ? "page" : undefined} onClick={item.onClick}>
             {item.icon}
             {!!item.count && <span className="dock__count num" aria-hidden>{item.count}</span>}
@@ -751,6 +771,7 @@ export function Sidebar() {
   const narrow = useApp(() => window.innerWidth < 900);
   const phone = usePhone();
   const simple = useApp((s) => s.simple);
+  const dockExtra = useDockExtra(!!personalHub, simple);
   const voiceOn = useApp((s) => s.state.transcription);
   const people = usePeopleShown();
   // Projects' colours: read once online, and again when a listed project has none yet.
@@ -943,6 +964,8 @@ export function Sidebar() {
                     },
                   ]
                 : []),
+              // The plugins' screens the dock has no room for.
+              ...(phone ? dockExtra.map((c) => ({ label: c.label, icon: navIcon(c, 15), onSelect: () => runContribution(c) })) : []),
               // Simple mode: a new project and Settings; ended chats always show, greyed, and there are no pins.
               ...(simple
                 ? []
