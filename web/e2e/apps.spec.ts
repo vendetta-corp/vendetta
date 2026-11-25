@@ -264,6 +264,12 @@ for (const size of [
       const shown = card.locator("iframe.page-preview__frame");
       await expect(shown).toHaveAttribute("tabindex", "-1");
       expect(await shown.evaluate((f) => getComputedStyle(f).pointerEvents)).toBe("none");
+      // Zoomed, never transformed, so its text is drawn at the screen's resolution.
+      expect(await shown.evaluate((f) => [getComputedStyle(f).transform, Number(getComputedStyle(f).zoom) < 1])).toEqual(["none", true]);
+      // Meal log shows its preview state, a day half eaten, not the empty start.
+      const meals = vendetta.locator(".ui-row--card", { hasText: "Meal log" });
+      await meals.scrollIntoViewIfNeeded();
+      await expect(meals.frameLocator("iframe.page-preview__frame").getByText("1190", { exact: true }).first()).toBeVisible();
       // An added source's app not installed keeps its icon alone.
       const added = market.locator(".ui-grid").nth(2);
       await expect(added.locator(".page-preview")).toHaveCount(0);

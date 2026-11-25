@@ -1110,7 +1110,6 @@ button.ui-line__nums:focus-visible {
   top: 0;
   left: 0;
   border: 0;
-  transform-origin: 0 0;
   pointer-events: none;
   background: var(--q-paper);
 }
@@ -1169,9 +1168,14 @@ button.ui-line__nums:focus-visible {
   border: var(--rule-hair) solid var(--q-rule);
   border-radius: var(--q-inset-radius);
 }
+/* A picture of the app: inset in its card on a hairline frame, faded where the card cuts it. */
 .ui-row--card > .ui-row__media {
-  flex: 0 0 100%;
-  border-bottom: var(--rule-hair) solid var(--q-rule);
+  flex: 0 0 calc(100% - 2 * var(--space-sm));
+  margin: var(--space-sm) var(--space-sm) 0;
+  border: var(--rule-hair) solid var(--q-rule-2);
+  border-radius: calc(var(--q-inset-radius) - 2px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent);
 }
 .ui-row--card > .ui-row__icon {
   margin: 0 0 0 var(--space-sm);
@@ -1203,7 +1207,7 @@ button.ui-row--card:hover .page-preview__frame {
   gap: var(--space-md);
 }
 .ui-shot {
-  border: var(--rule-hair) solid var(--q-rule);
+  border: var(--rule-hair) solid var(--q-rule-2);
   border-radius: 22px;
 }
 .dash.is-phone .ui-shot {
