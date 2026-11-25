@@ -494,7 +494,11 @@ pub(super) fn unescape_html(text: &str) -> String {
 /// The JSON a page saved, or `null` before its first save. The agent may
 /// write the file too, so it is read as it is: a regular file, never a link.
 pub(crate) fn load_page_state(directory: &Path, blob: &str) -> Result<Value> {
-    let page = page_name(blob).context("That is not a page")?;
+    load_state_of(directory, page_name(blob).context("That is not a page")?)
+}
+
+/// [`load_page_state`] for a page by its name.
+pub(crate) fn load_state_of(directory: &Path, page: &str) -> Result<Value> {
     let (root, _) = page_file(directory, page)?;
     let file = match OpenOptions::new()
         .read(true)

@@ -4055,6 +4055,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-apps"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.23.1",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+ "vendetta-http",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-chat-router"
 version = "0.1.0"
 dependencies = [

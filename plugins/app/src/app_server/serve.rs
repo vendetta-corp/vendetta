@@ -362,6 +362,7 @@ pub(super) fn connection(stream: TcpStream, shared: &Arc<Shared>) -> Result<()> 
         state.direct.retain(|item| item.connection != id);
     }
     ui::forget(shared, id);
+    page_state::forget(shared, id);
     // Its calls still waiting are dropped unrun.
     shared
         .calls

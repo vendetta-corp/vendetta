@@ -1447,6 +1447,11 @@ each page this script API:
   `vendetta.state.save(value)` replaces it, up to 256 KiB. The server keeps it
   beside the page as `<page>.state.json`, so the agent can read it and every
   device sees the same.
+- `vendetta.state.onchange(callback)` calls `callback(value)` with the page's new
+  saved value each time it changes while the page is open: the agent rewrote the
+  file, or another device saved. Never for this page's own `save`. It returns a
+  function that stops the calls. Clients get the changes by following the page
+  (`watch`, below) while they show it.
 
 `page` actions take a page by any of its blob IDs:
 
@@ -1455,6 +1460,21 @@ each page this script API:
   `topic` event. Pins are kept across restarts.
 - `load {blob}` answers with `data`, the saved value or `null`; `save {blob,
   data}` saves it.
+- `watch {blob}` follows the page's saved state on this connection and answers
+  with `data` `{page, state}`: the page's name and its saved value or `null`, as
+  `load`. `unwatch {page}` stops following it. A connection follows at most 16
+  pages, and stops following them when it closes; a reconnecting client watches
+  again and reads the current value from that answer.
+- While a page is followed, the server sends `page_state {page, data}` (`page` its
+  name, `data` the new value) to each connection following it when its
+  `<page>.state.json` changes: written on disk, as by the agent, or saved by another
+  connection. The connection whose `save` changed it gets no `page_state` for that
+  save. Writes within 200 ms are one frame with the newest value; a removed file
+  is `data: null`; a file that is not valid JSON or is over 256 KiB sends nothing
+  until it is again. `page_state` is not an event: it has no `seq` and is never
+  replayed. The server watches the pages folder only while some connection follows
+  a page, with inotify, and reads only followed pages' state files. A server
+  without it answers `watch` with `ok: false`; clients then go without changes.
 - `open {page}` takes a page by its name and answers with `data` `{blob, title,
   topic}`: its current content's blob ID, its title, and the chat it was last
   delivered or pinned in, or `null` for the root chat or none. The server
