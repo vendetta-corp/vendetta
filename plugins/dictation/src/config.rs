@@ -18,9 +18,9 @@ pub struct Dictation {
     pub delivery: Delivery,
     pub recording: Recording,
     pub frontend: Option<Frontend>,
-    /// `[master] project`, for `--master`.
+    /// There is a Master (`[master.start]`), for `--master`.
     #[serde(skip)]
-    pub master: String,
+    pub master: bool,
 }
 
 /// Where a transcript goes. Either way it is also copied to the clipboard.
@@ -47,14 +47,7 @@ pub struct Frontend {
 #[serde(default)]
 struct File {
     plugins: Plugins,
-    master: Master,
-}
-
-/// The core validates the rest of `[master]`.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Master {
-    project: String,
+    master: vendetta_protocol::Master,
 }
 
 #[derive(Default, Deserialize)]
@@ -69,7 +62,7 @@ impl Dictation {
     pub fn load(explicit: Option<&Path>) -> Result<Self> {
         let file: File = load_config(explicit)?;
         let mut dictation = file.plugins.dictation;
-        dictation.master = file.master.project;
+        dictation.master = file.master.on();
         dictation
             .recording
             .validate()
@@ -122,7 +115,7 @@ mod tests {
         let path = directory.path().join("config.toml");
         std::fs::write(
             &path,
-            "[master]\nproject = 'vendetta-master'\n\
+            "[master.start]\nharness = 'claude'\n\
              [plugins.dictation]\n[plugins.dictation.recording]\nmax_seconds = 60\n\
              [plugins.dictation.frontend]\ncommand = ['vendetta-dictation-hyprland']\n\
              paste_delay_ms = 20\n[plugins.hud-kitty]\nmax_agents = 3\n",
@@ -131,7 +124,7 @@ mod tests {
         let loaded = Dictation::load(Some(&path)).unwrap();
         assert_eq!(loaded.recording.max_seconds, 60);
         assert_eq!(loaded.delivery, Delivery::Agent);
-        assert_eq!(loaded.master, "vendetta-master");
+        assert!(loaded.master);
         let frontend = loaded.frontend.unwrap();
         assert_eq!(frontend.command, ["vendetta-dictation-hyprland"]);
         assert_eq!(frontend.settings["paste_delay_ms"].as_integer(), Some(20));
