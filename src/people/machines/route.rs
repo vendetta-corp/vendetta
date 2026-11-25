@@ -11,7 +11,7 @@ use crate::control::methods::Control;
 use crate::people::remote::{Bounds, Wrapping, text};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{os::unix::fs::DirBuilderExt, sync::Arc, time::Duration};
 use vendetta_protocol::{MachineState, machine_identity, machine_key, process_identity};
 
 /// What a host handle for a machine agent or history entry names.
@@ -87,7 +87,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
     if links.all().is_empty()
         && !matches!(
             name,
-            "list_machines" | "focus_machine_agent" | "create_agent"
+            "list_machines" | "focus_machine_agent" | "create_agent" | "start_master"
         )
     {
         return Ok(None);
@@ -181,6 +181,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         }
         "read_final" => return read_final(&links, args),
         "create_agent" => return create(control, &links, args),
+        "start_master" if crate::people::person::is_person() => start_master(control, &links),
         "bind_session_profile" => {
             if id_target(control, args)?.is_some() {
                 bail!("machine_unsupported: session profiles stay on the host");
@@ -737,6 +738,7 @@ fn agent_entry(
     let machine = json!({"name": name, "state": state_name(Some(state)), "pid": entry["pid"],
         "pane": entry["pane"], "window": entry["window"], "session": entry["tmux_session_id"],
         "host_pane": host_pane});
+    let cwd = text(&entry, "cwd").to_owned();
     wrap(&name, &mut entry);
     entry["id"] = json!(control.machine_handle(Target {
         machine: name.clone(),
@@ -752,17 +754,42 @@ fn agent_entry(
     entry["sessions"] = json!([]);
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    master_title(&name, &mut entry);
+    chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
 
-/// A person's Master is the agent in their Master's container project.
-fn master_title(machine: &str, entry: &mut Value) {
-    if crate::people::person::is_person()
-        && crate::agents::master_start::project_name().as_deref() == Some(machine)
-    {
-        entry["title"] = json!(crate::control::methods::MASTER);
+/// A person's Chats machine lists as Chats, and the agent in its Master's
+/// folder, while they have a Master, is the Master. A machine never marks one.
+fn chats_marks(machine: &super::Machine, cwd: &str, entry: &mut Value) {
+    marks(
+        super::is_chats(&machine.name),
+        crate::agents::master_start::on(),
+        &machine.clone,
+        cwd,
+        entry,
+    );
+}
+
+fn marks(chats: bool, on: bool, clone: &std::path::Path, cwd: &str, entry: &mut Value) {
+    let Some(map) = entry.as_object_mut() else {
+        return;
+    };
+    map.remove("master");
+    if !chats {
+        return;
     }
+    map.insert("project".into(), json!(vendetta_protocol::CHATS));
+    if on && is_master_folder(clone, cwd) {
+        map.insert("master".into(), json!(true));
+        map.insert("title".into(), json!(crate::control::methods::MASTER));
+    }
+}
+
+fn is_master_folder(clone: &std::path::Path, cwd: &str) -> bool {
+    !cwd.is_empty()
+        && std::path::Path::new(cwd)
+            .components()
+            .eq(super::master_folder(clone).components())
 }
 
 fn list_agents(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Value> {
@@ -891,6 +918,7 @@ fn history_entry(
     let machine = json!({"name": name, "state": state_name(Some(state)), "pid": entry["pid"],
         "pane": entry["pane"], "window": "", "session": entry["tmux_session"],
         "host_pane": Value::Null});
+    let cwd = text(&entry, "cwd").to_owned();
     wrap(&name, &mut entry);
     entry["id"] = json!(control.machine_handle(Target {
         machine: name.clone(),
@@ -903,7 +931,7 @@ fn history_entry(
     entry["tmux_session"] = json!("");
     entry["project"] = json!(name);
     entry["machine"] = machine;
-    master_title(&name, &mut entry);
+    chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
 
@@ -1006,6 +1034,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
                 if section == "ended" {
                     let name = link.machine.name.clone();
                     let inner = text(&entry, "conversation_key").to_owned();
+                    let cwd = text(&entry, "cwd").to_owned();
                     wrap(&name, &mut entry);
                     entry["id"] = json!(control.machine_handle(Target {
                         machine: name.clone(),
@@ -1016,6 +1045,7 @@ fn overview(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<V
                     entry["pane"] = json!("");
                     entry["machine"] = json!({"name": name, "state": "running", "pid": 0, "pane": "",
                         "window": "", "session": "", "host_pane": Value::Null});
+                    chats_marks(&link.machine, &cwd, &mut entry);
                 } else {
                     entry["window"] = json!("");
                     entry["tmux_session_id"] = json!("");
@@ -1073,19 +1103,66 @@ fn refuse_in_machine(args: &Value) -> Result<()> {
     Ok(())
 }
 
+/// A person's launch with neither a project nor a cwd, or naming Chats, goes
+/// to their Chats machine.
+fn chats_target(args: &Value, person: bool) -> Value {
+    let mut args = args.clone();
+    let project = text(&args, "project");
+    if person
+        && ((project.is_empty() && text(&args, "cwd").is_empty())
+            || project.eq_ignore_ascii_case(vendetta_protocol::CHATS))
+    {
+        args["project"] = json!(super::CHATS_MACHINE);
+    }
+    args
+}
+
+/// Where an agent starts in a Chats machine: the Master's folder as given,
+/// a chat folder as given, else a new chat folder in its clone.
+fn chats_cwd(clone: &std::path::Path, cwd: &str, name: Option<&str>) -> Result<String> {
+    let path = std::path::Path::new(cwd);
+    if is_master_folder(clone, cwd) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)
+            .context("Create the Master's folder")?;
+        return Ok(cwd.to_owned());
+    }
+    if super::in_chat_folder(clone, path) && path.is_dir() {
+        return Ok(cwd.to_owned());
+    }
+    crate::agents::chats::new_folder_in(&super::chats_folder(clone), name)
+}
+
 fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Option<Value>> {
+    let args = &chats_target(args, crate::people::person::is_person());
     let Some(link) = machine_project(links, args) else {
+        ensure!(
+            text(args, "project") != super::CHATS_MACHINE,
+            "contained: you have no Chats yet; start agents in one of your container projects"
+        );
         return Ok(None);
     };
     let name = link.machine.name.clone();
+    let chats = super::is_chats(&name);
     refuse_in_machine(args)?;
-    // A person's Master runs alone in its project, as the apps show no other there.
-    ensure!(
-        !(crate::people::person::is_person()
-            && crate::agents::master_start::project_name().as_deref() == Some(name.as_str())
-            && !link.snapshot().agents.is_empty()),
-        "{name} is the Master's project: the Master runs alone there. Start agents in another project."
-    );
+    // The Master starts in its folder only while they have one, and once.
+    if chats && is_master_folder(&link.machine.clone, text(args, "cwd")) {
+        ensure!(
+            crate::agents::master_start::on(),
+            "Your Master is off: nothing starts in its folder"
+        );
+        ensure!(args["ephemeral"] != true, "The Master is never ephemeral");
+        ensure!(
+            !link
+                .snapshot()
+                .agents
+                .iter()
+                .any(|agent| is_master_folder(&link.machine.clone, text(agent, "cwd"))),
+            "Your Master already runs in Chats"
+        );
+    }
     if let Some(members) = args["members"].as_array()
         && !members.is_empty()
     {
@@ -1121,7 +1198,13 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
     );
     let mut forwarded = args.clone();
     let cwd = std::path::Path::new(text(args, "cwd"));
-    if !cwd.starts_with(&link.machine.clone) {
+    if chats {
+        forwarded["cwd"] = json!(chats_cwd(
+            &link.machine.clone,
+            text(args, "cwd"),
+            args["name"].as_str()
+        )?);
+    } else if !cwd.starts_with(&link.machine.clone) {
         forwarded["cwd"] = json!(link.machine.clone);
     }
     forwarded["project"] = json!(name);
@@ -1141,8 +1224,33 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         timeout("create_agent", &forwarded),
     )?;
     wrap(&name, &mut receipt);
+    if chats {
+        receipt["project"] = json!(vendetta_protocol::CHATS);
+    }
     host_receipt(control, links, &link, &mut receipt);
     Ok(Some(receipt))
+}
+
+/// A person's `start_master`: their Master, in its folder in their Chats
+/// machine, with `[master.start]`'s harness.
+fn start_master(control: &mut Control, links: &Arc<Links>) -> Result<Value> {
+    let start = crate::agents::master_start::start()?;
+    ensure!(
+        start.command.is_empty() && start.arguments.is_empty(),
+        "machine_unsupported: a person's Master starts with a harness, not a command or arguments"
+    );
+    let state = vendetta_protocol::state_directory();
+    let folder = super::master_folder(&super::clone_of(&state, super::CHATS_MACHINE));
+    let args = json!({
+        "project": super::CHATS_MACHINE,
+        "cwd": folder,
+        "name": crate::control::methods::MASTER,
+        "provider": start.harness,
+    });
+    let mut receipt =
+        create(control, links, &args)?.context("contained: you have no Chats yet, so no Master")?;
+    receipt["created"] = json!(true);
+    Ok(receipt)
 }
 
 /// A launch receipt from a machine, made to navigate on the host: `target`,
@@ -1184,6 +1292,26 @@ fn host_receipt(control: &mut Control, links: &Links, link: &Link, receipt: &mut
     receipt["launch_token"] = Value::Null;
 }
 
+/// A Master that is off is never resumed: its conversations stay history.
+fn refuse_master_off(links: &Arc<Links>, target: &Target) -> Result<()> {
+    if !super::is_chats(&target.machine) || crate::agents::master_start::on() {
+        return Ok(());
+    }
+    let Some(link) = links.get(&target.machine) else {
+        return Ok(());
+    };
+    let (_, entries) = machine_history(&link, 2000);
+    let master = entries.iter().any(|entry| {
+        text(entry, "conversation_key") == target.key
+            && is_master_folder(&link.machine.clone, text(entry, "cwd"))
+    });
+    ensure!(
+        !master,
+        "Your Master is off: its conversations stay in your history"
+    );
+    Ok(())
+}
+
 fn resume(
     control: &mut Control,
     links: &Arc<Links>,
@@ -1194,6 +1322,7 @@ fn resume(
         target.history,
         "Unknown history handle; call list_history first"
     );
+    refuse_master_off(links, target)?;
     let link = links.start_machine(&target.machine)?;
     let mut receipt = forward(links, target, "resume_agent", args.clone())?;
     let name = target.machine.clone();
@@ -1322,6 +1451,78 @@ mod tests {
         assert!(refuse_in_machine(&json!({"session_profile": {"provider": "fixture"}})).is_err());
     }
     use super::*;
+
+    #[test]
+    fn a_persons_chats_machine_lists_as_chats_with_the_master_marked() {
+        let clone = std::path::Path::new("/s/machines/chats/chats");
+        let listed = |chats: bool, on: bool, cwd: &str| {
+            let mut entry = json!({"project": "chats", "title": "Fix", "master": true});
+            marks(chats, on, clone, cwd, &mut entry);
+            entry
+        };
+        let master = listed(true, true, "/s/machines/chats/chats/master/");
+        assert_eq!(master["project"], vendetta_protocol::CHATS);
+        assert_eq!(master["master"], true);
+        assert_eq!(master["title"], crate::control::methods::MASTER);
+        // Every other agent there is a chat.
+        let chat = listed(true, true, "/s/machines/chats/chats/chats/2026-11-25-k3f9");
+        assert_eq!(chat["project"], vendetta_protocol::CHATS);
+        assert!(chat.get("master").is_none());
+        assert_eq!(chat["title"], "Fix");
+        // A Master that is off is no Master; another machine never marks one.
+        assert!(
+            listed(true, false, "/s/machines/chats/chats/master")
+                .get("master")
+                .is_none()
+        );
+        let other = listed(false, true, "/s/machines/chats/chats/master");
+        assert!(other.get("master").is_none());
+        assert_eq!(other["project"], "chats");
+    }
+
+    #[test]
+    fn a_persons_launch_without_a_project_goes_to_their_chats() {
+        let target = |args: Value, person: bool| chats_target(&args, person)["project"].clone();
+        assert_eq!(
+            target(json!({"name": "x"}), true),
+            super::super::CHATS_MACHINE
+        );
+        assert_eq!(
+            target(json!({"project": "Chats"}), true),
+            super::super::CHATS_MACHINE
+        );
+        assert_eq!(
+            target(json!({"project": "groceries", "cwd": "/g"}), true),
+            "groceries"
+        );
+        assert_eq!(target(json!({"cwd": "/g"}), true), Value::Null);
+        // The admin's Chats is on the host.
+        assert_eq!(target(json!({}), false), Value::Null);
+    }
+
+    #[test]
+    fn an_agent_in_chats_starts_in_the_masters_folder_or_a_chat_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let clone = root.path().join("chats");
+        std::fs::create_dir(&clone).unwrap();
+        let master = super::super::master_folder(&clone);
+        let master = master.to_str().unwrap();
+        assert_eq!(chats_cwd(&clone, master, None).unwrap(), master);
+        assert!(std::path::Path::new(master).is_dir());
+        let made = chats_cwd(&clone, "", Some("Plan trip")).unwrap();
+        assert!(made.ends_with("-plan-trip"), "{made}");
+        assert!(super::super::in_chat_folder(&clone, made.as_ref()));
+        assert_eq!(chats_cwd(&clone, &made, None).unwrap(), made);
+        // The clone's root, or a folder elsewhere, takes a new chat folder.
+        for cwd in [clone.to_str().unwrap(), "/elsewhere"] {
+            let other = chats_cwd(&clone, cwd, None).unwrap();
+            assert!(
+                super::super::in_chat_folder(&clone, other.as_ref()),
+                "{other}"
+            );
+            assert_ne!(other, made);
+        }
+    }
 
     #[test]
     fn a_slash_command_carries_no_forged_sender_after_it() {

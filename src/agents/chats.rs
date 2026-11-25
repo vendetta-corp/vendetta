@@ -34,11 +34,16 @@ fn of_cwd(cwd: &str) -> String {
 /// Makes `chats/YYYY-MM-DD-SLUG`, the slug from `name`, else a short random
 /// id; a taken name takes an id after it.
 pub(crate) fn new_folder(name: Option<&str>) -> Result<String> {
-    let root = chats_directory();
+    new_folder_in(&chats_directory(), name)
+}
+
+/// Makes `ROOT/YYYY-MM-DD-SLUG`, as [`new_folder`] does in `chats/`: a
+/// person's Chats machine keeps its chats in its own clone.
+pub(crate) fn new_folder_in(root: &Path, name: Option<&str>) -> Result<String> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&root)
+        .create(root)
         .context("Create the Chats folder")?;
     let date = chrono::Local::now().format("%Y-%m-%d");
     let slug = name.map(slug).filter(|slug| !slug.is_empty());

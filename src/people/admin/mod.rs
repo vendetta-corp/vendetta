@@ -170,7 +170,7 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
         }
         "container_projects" => {
             let machines = control.call_local("list_machines", json!({}))?;
-            crate::people::machines::container::listing(&machines, args["with_kept"] == true)
+            crate::people::machines::container::listing(&machines)
         }
         "container_project_create" => project_create(args),
         "container_project_finish" => {

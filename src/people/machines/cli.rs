@@ -464,10 +464,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             let machines = status_entries(&context, None)?;
             println!(
                 "{}",
-                serde_json::to_string_pretty(&container::listing(
-                    &json!({"machines": machines}),
-                    true
-                )?)?
+                serde_json::to_string_pretty(&container::listing(&json!({"machines": machines}))?)?
             );
             Ok(())
         }
