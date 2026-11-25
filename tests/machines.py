@@ -19,7 +19,7 @@ stand-in git host (tests/git_proxy.py's) and pushes there from inside through
 the admin's git proxy, on a synthetic token.
 
 With --people (Podman), two people instead, added by the real `vendetta people
-add` under the test's account (tests/people.py): each gets a Master in its own
+add` under the test's account (tests/people.py): each gets a Master in their Chats
 container project and a machine of the same name as the other's. Checked: their
 names and labels never meet, the limits, neither's worker acts on the other's
 container, nothing inside a machine reaches another's sockets, any link socket,
@@ -1288,7 +1288,7 @@ command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
     names = [f'vendetta.{person}.{machine}' for person in (ana, bo)
-             for machine in ('master', 'demo', 'demo-aside')]
+             for machine in ('chats', 'demo', 'demo-aside')]
     tag = None
     base = 'docker.io/library/debian:trixie-slim'
     had_base = run([runtime, 'image', 'inspect', base], check=False).returncode == 0
@@ -1316,20 +1316,30 @@ listen = "{relay_socket}"
             assert not check or result.returncode == 0, f'{args}: {result.stdout}\n{result.stderr}'
             return result
 
-        # Each one's Master: an agent in their `master` container project.
+        # Each one's Master: the agent in their Chats machine's Master folder, listed in Chats.
+        master_folder = lambda name: people.root(name) / 'state/vendetta/machines/chats/chats/master'
         for name in (ana, bo):
             control = owned_worker.Control(envs[name])
             master = wait(lambda: next((a for a in control.call('list_agents')['agents']
-                                        if a.get('machine') and a['project'] == 'master'), None),
+                                        if a.get('machine') and a.get('master')), None),
                           f'{name}\'s Master', timeout=180)
-            assert master['title'] == 'Master', master
+            assert master['title'] == 'Master' and master['project'] == 'Chats', master
             control.close()
-        # The Master runs alone in its project, which goes to nobody else.
-        refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
-        assert refused.returncode != 0 and 'the Master runs alone there' in refused.stderr, refused.stderr
-        refused = person(ana, 'share', 'master', '--with', bo, check=False)
-        assert refused.returncode != 0 and 'is the Master\'s project' in refused.stdout + refused.stderr, refused
-        print('PASS the Master alone in its project, never shared')
+        # An agent with no project is a chat in her Chats, beside the Master.
+        person(ana, 'agent', 'create', '--provider', 'claude', '--name', 'Plan trip')
+        control = owned_worker.Control(envs[ana])
+        chat = wait(lambda: next((a for a in control.call('list_agents')['agents']
+                                  if a.get('machine') and a['project'] == 'Chats'
+                                  and not a.get('master')), None), 'her chat', timeout=180)
+        assert chat['title'] != 'Master', chat
+        control.close()
+        # One Master, and her Chats goes to nobody else.
+        refused = person(ana, 'agent', 'create', '--project', 'chats', '--cwd', str(master_folder(ana)),
+                         '--provider', 'claude', check=False)
+        assert refused.returncode != 0 and 'already runs in Chats' in refused.stderr, refused.stderr
+        refused = person(ana, 'share', 'chats', '--with', bo, check=False)
+        assert refused.returncode != 0 and 'is your Chats' in refused.stdout + refused.stderr, refused
+        print('PASS the Master and a chat in her Chats, one Master, never shared')
 
         # Each one's own apps plugin: the official apps, and own apps of their own, never the admin's.
         shipped = len(json.loads((ROOT / 'marketplace/index.json').read_text())['apps'])
@@ -1346,34 +1356,36 @@ listen = "{relay_socket}"
             control.close()
         print('PASS each person runs their own apps plugin: the official apps, none of the admin\'s own')
 
-        # Her Master off: stopped, its machine kept, her config without one.
+        # Her Master off: her Chats stopped, her config without one.
         config = people.root(ana) / 'config/vendetta/config.toml'
         status = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
         people.people('update', '--master', 'off', '--', ana)
-        assert status(f'vendetta.{ana}.master') == 'exited', status(f'vendetta.{ana}.master')
-        assert '[master]\nkept = "master"\nproject = ""' in config.read_text(), config.read_text()
-        assert status(f'vendetta.{bo}.master') == 'running', 'his Master stopped too'
-        # Kept for her Master, it is not hers to see or start agents in.
+        assert status(f'vendetta.{ana}.chats') == 'exited', status(f'vendetta.{ana}.chats')
+        text = config.read_text()
+        assert '[master]\n' in text and '[master.start]' not in text, text
+        assert status(f'vendetta.{bo}.chats') == 'running', 'his Master stopped too'
+        # Her Chats stays hers; nothing starts in the Master's folder.
         control = owned_worker.Control(envs[ana])
         listed = [p['name'] for p in control.call('container_projects')['projects']]
-        assert 'master' not in listed, listed
+        assert 'chats' in listed, listed
         control.close()
-        refused = person(ana, 'agent', 'create', '--project', 'master', '--provider', 'claude', check=False)
-        assert refused.returncode != 0 and 'kept for your Master' in refused.stderr, refused.stderr
+        refused = person(ana, 'agent', 'create', '--project', 'chats', '--cwd', str(master_folder(ana)),
+                         '--provider', 'claude', check=False)
+        assert refused.returncode != 0 and 'Your Master is off' in refused.stderr, refused.stderr
         # On again: a Master of hers runs, as after add.
         people.people('update', '--master', 'on', '--', ana)
-        assert '[master]\nproject = "master"' in config.read_text(), config.read_text()
+        assert '[master.start]' in config.read_text(), config.read_text()
         control = owned_worker.Control(envs[ana])
-        wait(lambda: any(a.get('machine') and a['project'] == 'master' and a['title'] == 'Master'
+        wait(lambda: any(a.get('machine') and a.get('master') and a['title'] == 'Master'
                          for a in control.call('list_agents')['agents']), 'her Master back', timeout=180)
         control.close()
-        print('PASS her Master off stops it and keeps its machine; on again it runs')
+        print('PASS her Master off stops her Chats; on again a Master runs')
         # The same project name for both: their own containers.
         for name in (ana, bo):
             person(name, 'machine', 'project', 'add', 'demo', '--new')
         listed = run([runtime, 'ps', '-a', '--format', '{{.Names}}']).stdout.split()
         for name in (ana, bo):
-            for machine in ('master', 'demo'):
+            for machine in ('chats', 'demo'):
                 assert f'vendetta.{name}.{machine}' in listed, listed
         for name in (ana, bo):
             labels = json.loads(run([runtime, 'inspect', f'vendetta.{name}.demo', '--format',
@@ -1440,7 +1452,7 @@ listen = "{relay_socket}"
              'both machines\' Claude sockets', timeout=60)
         paths = [str(path) for path in people.links().glob('*/*.sock')]
         paths += [str(owned_worker.control_socket(e)) for e in (env, envs[ana], envs[bo])]
-        paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/machines/master/claude.sock')]
+        paths += [str(theirs / 'claude.sock'), str(people.root(ana) / 'targets/machines/chats/claude.sock')]
         assert len(paths) >= 9, paths
         reached = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
                                   json.dumps(paths)]).stdout)
@@ -1453,9 +1465,9 @@ listen = "{relay_socket}"
         print('PASS inside a machine: its own proxy socket only; no link, control, or other person\'s socket')
         managed = run([runtime, 'exec', f'vendetta.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
         assert managed == 'Pull before you start.\n', managed
-        assert run([runtime, 'exec', f'vendetta.{ana}.master', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
-                   check=False).returncode != 0, 'the Master got project instructions'
-        print('PASS the admin\'s instructions reach a person\'s project machine, not their Master')
+        assert run([runtime, 'exec', f'vendetta.{ana}.chats', 'test', '-e', '/etc/claude-code/CLAUDE.md'],
+                   check=False).returncode != 0, 'her Chats got project instructions'
+        print('PASS the admin\'s instructions reach a person\'s project machine, not their Chats')
 
         # Claude's requests count against the target they came on.
         def requests(target_id):
@@ -1470,7 +1482,7 @@ listen = "{relay_socket}"
 
         # Claude and Git per project: Bo without Claude has none in his Master,
         # one project of his given it has it, and the folders stay mounted.
-        bo_demo, bo_master = people.root(bo) / 'targets/machines/demo', people.root(bo) / 'targets/machines/master'
+        bo_demo, bo_master = people.root(bo) / 'targets/machines/demo', people.root(bo) / 'targets/machines/chats'
         own_env = lambda machine: run([runtime, 'exec', machine, 'printenv', 'VENDETTA_CLAUDE_PROXY'],
                                       check=False).stdout.strip()
         assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo had its own Claude while he has the admin\'s'
@@ -1486,9 +1498,9 @@ listen = "{relay_socket}"
         assert next(i for i in demo_list if i['what'] == 'claude')['sources'] == ['project'], demo_list
         person(bo, 'machine', 'recreate', '--stop', 'demo', timeout=600)
         assert own_env(f'vendetta.{bo}.demo') != 'own', 'his demo given Claude made its own'
-        person(bo, 'machine', 'recreate', '--stop', 'master', timeout=600)
-        assert own_env(f'vendetta.{bo}.master') == 'own', 'his Master kept the admin\'s Claude'
-        mounts = run([runtime, 'exec', f'vendetta.{bo}.master', 'ls', '-a', '/run/vendetta-claude',
+        person(bo, 'machine', 'recreate', '--stop', 'chats', timeout=600)
+        assert own_env(f'vendetta.{bo}.chats') == 'own', 'his Master kept the admin\'s Claude'
+        mounts = run([runtime, 'exec', f'vendetta.{bo}.chats', 'ls', '-a', '/run/vendetta-claude',
                       '/run/vendetta-git'], check=False)
         assert mounts.returncode == 0, mounts.stderr
         # Taken from the project: its socket goes at once; no Git for him, no git socket.
