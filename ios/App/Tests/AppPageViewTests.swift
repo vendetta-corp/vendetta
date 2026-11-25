@@ -1,4 +1,5 @@
 import VendettaKit
+import WebKit
 import XCTest
 
 @testable import Vendetta
@@ -143,5 +144,18 @@ extension AppModelTests {
         XCTAssertTrue(pictures.image(blob: "b1", dark: false) === image)
         // The page published again: its new blob has no picture yet.
         XCTAssertNil(pictures.image(blob: "b2", dark: false))
+    }
+
+    /// The rules keeping a page offline compile: WebKit's rule expressions have no
+    /// alternation, and a list that fails to compile leaves the page unblocked.
+    @MainActor
+    func testThePagesOfflineRulesCompile() async throws {
+        let compiled = await withCheckedContinuation { (done: CheckedContinuation<(WKContentRuleList?, Error?), Never>) in
+            WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "vendetta-offline-test", encodedContentRuleList: PageWebView.offline
+            ) { list, error in done.resume(returning: (list, error)) }
+        }
+        XCTAssertNil(compiled.1)
+        XCTAssertNotNil(compiled.0)
     }
 }

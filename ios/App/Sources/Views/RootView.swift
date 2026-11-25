@@ -8,6 +8,8 @@ struct RootView: View {
     /// The open screen, restored when the app relaunches.
     @SceneStorage("route") private var savedRoute = ""
     @State private var restored = false
+    /// The mock's previews of every official app (`vendetta://mock-previews`).
+    @State private var previewGallery = false
 
     var body: some View {
         content
@@ -24,6 +26,7 @@ struct RootView: View {
             .fullScreenCover(item: newAgentAsk) { ask in NewChatScreen(project: ask.project, draft: ask.draft).environment(model) }
             .sheet(item: forwardAsk) { ask in ForwardSheet(draft: ask.draft).environment(model) }
             .fullScreenCover(item: pageViewAsk) { view in AppPageScreen(view: view).environment(model) }
+            .fullScreenCover(isPresented: $previewGallery) { PreviewGallery().environment(model) }
             .fullScreenCover(isPresented: commandOn) {
                 if let command = model.command { CommandScreen(command: command).environment(model) }
             }
@@ -103,6 +106,11 @@ struct RootView: View {
             // vendetta://mock-app-session: the agent writes a new session into the gym log in use.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-app-session" {
                 MockApps.rewrite(MockApps.instance, MockApps.newSession())
+                return true
+            }
+            // vendetta://mock-previews: every official app's preview, as a gallery draws them.
+            if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-previews" {
+                previewGallery = true
                 return true
             }
             guard VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-say" || url.host() == "mock-hold" else { return false }

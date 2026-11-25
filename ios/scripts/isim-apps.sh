@@ -17,6 +17,26 @@ theme=${ISIM_DARK:+-dark}
 theme=${theme:--light}
 
 open() { until_says Master; to "openurl $1"; until_has "$2"; }
+# isim's web engine (ISIM_WEBKIT_HELPER, built from isim's runtime/isim-webkit.c against the host's
+# WebKitGTK 6.0) logs what its pages do; without it a page is a placeholder, given a moment.
+[ -n "${ISIM_WEBKIT_HELPER:-}" ] && export ISIM_WEBKIT_DEBUG=1
+tab=$'\t'
+# Until the app's log holds PATTERN (grep -E).
+until_logged() {
+  local end=$((SECONDS + ${VENDETTA_TEST_ISIM_WAIT_MS:-120000} / 1000))
+  until grep -qaE -- "$1" "$out/$case_name.log"; do
+    [ $SECONDS -ge $end ] && { echo "$case_name: never logged $1" >&2; return 1; }
+    sleep 0.3
+  done
+}
+# The Nth page loaded (1 the first) has drawn its state.
+page_drawn() {
+  if [ -z "${ISIM_WEBKIT_HELPER:-}" ]; then to "wait 2"; return; fi
+  until_logged "isim-webkit -> load${tab}${1:-[0-9]+}${tab}finished"
+  # And its saved state answered, which it draws from.
+  until_logged "isim-webkit <- js${tab}[0-9]+${tab}[0-9]+${tab}${tab}window.__vendettaSettle"
+  to "wait 1"
+}
 # From the Apps page's In use row, as a tap there opens it.
 row() {
   # A row with actions shows isim only its menu's identifier, and taptext finds its title but
@@ -24,8 +44,7 @@ row() {
   open vendetta://page/apps/apps "ui-row-actions-u:gym-log-3f9a1c"
   look apps$theme; to "shot $out/apps$theme.png; tap 60 310"
   until_has page-view-peek
-  # The page draws in its web view; give its script the moment it needs.
-  to "wait 2"
+  page_drawn
   look instance$theme; to "shot $out/instance$theme.png; tapid page-view-peek"
   until_has page-view-open-chat
   look sheet$theme; to "shot $out/sheet$theme.png"
@@ -33,24 +52,43 @@ row() {
 # The agent writes a new session while the page is open.
 live() {
   open vendetta://view/gym-log-3f9a1c/t-coach page-view-peek
-  to "wait 2; shot $out/live-before$theme.png; openurl vendetta://mock-app-session; wait 2"
+  page_drawn
+  to "shot $out/live-before$theme.png; openurl vendetta://mock-app-session"
+  # Through onchange: the page's title follows the new session, with no load of its own.
+  if [ -n "${ISIM_WEBKIT_HELPER:-}" ]; then until_logged "isim-webkit -> title${tab}[0-9]+${tab}Legs"; to "wait 1"; else to "wait 2"; fi
   look live$theme; to "shot $out/live$theme.png"
+}
+# Inside the page: Set 2's tick taken off and put back (saved), then Send, which reaches the
+# chat; the chat opens as the sheet with the message. Points as an iPhone 17 Pro lays it out.
+send() {
+  open vendetta://view/gym-log-3f9a1c/t-coach page-view-peek
+  page_drawn
+  to "tap 345 619; wait 2"
+  look untick$theme; to "shot $out/untick$theme.png; tap 345 619; wait 2"
+  look tick$theme; to "shot $out/tick$theme.png; tap 238 748; wait 3"
+  look sent$theme; to "shot $out/sent$theme.png; tapid page-view-peek"
+  until_has page-view-open-chat
+  to "wait 1"
+  look sent-sheet$theme; to "shot $out/sent-sheet$theme.png"
 }
 # On an iPad, isim takes seconds a frame: the page's fetch goes once `open` answers, so wait
 # for its web view rather than a fixed time.
 wide() {
   open vendetta://view/gym-log-3f9a1c/t-coach page-view-chat
   wait_for grep -q WKWebView
+  page_drawn
   look wide$theme; to "shot $out/wide$theme.png"
 }
 preview() {
   open vendetta://preview/preview-vendetta-gym-log page-view-preview
-  to "wait 2"
+  page_drawn
   look preview$theme; to "shot $out/preview$theme.png"
+  # Set 1's tick is not saved, and Send is refused: the page says so.
+  to "tap 345 578; wait 1; shot $out/preview-tick$theme.png; tap 238 808; wait 1; shot $out/preview-send$theme.png"
 }
 save() {
   open vendetta://view/2026-10-31-training-log page-save-as-app
-  to "wait 2"
+  page_drawn
   look save$theme; to "shot $out/save$theme.png; tapid page-save-as-app"
   until_has page-view-open-chat
   look saved$theme; to "shot $out/saved$theme.png"
@@ -61,12 +99,13 @@ landscape() {
   to "rotate left; wait 3"
   look landscape$theme; to "shot $out/landscape$theme.png"
 }
-# CASES picks some: row live preview save wide landscape.
-cases=${CASES:-row live preview save wide landscape}
+# CASES picks some: row live send preview save wide landscape.
+cases=${CASES:-row live send preview save wide landscape}
 for name in $cases; do
   case $name in
-    wide) ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1 ;;
-    *) drive "$name" "$name" MUX_APPS=1 ;;
+    wide) ISIM_DEVICE=ipadpro13 drive wide wide MUX_APPS=1 MUX_SYNTHETIC_TAPS=1 ;;
+    # isim's taps in a page are synthetic events: counted as gestures there, as an iPhone's are.
+    *) drive "$name" "$name" MUX_APPS=1 MUX_SYNTHETIC_TAPS=1 ;;
   esac
   cases_done
 done
@@ -77,8 +116,22 @@ ran row && check has "instance$theme" page-view-peek
 ran row && check not has "instance$theme" page-save-as-app
 ran row && check has "sheet$theme" page-view-open-chat
 ran wide && check has "wide$theme" page-view-chat
+# The new session reached the page shown, which loaded once.
+if [ -n "${ISIM_WEBKIT_HELPER:-}" ] && ran live; then
+  check grep -qaE "isim-webkit -> title${tab}[0-9]+${tab}Legs" "$out/live.log"
+  check test "$(grep -caE "isim-webkit <- html" "$out/live.log")" -eq 1
+fi
 ran preview && check has "preview$theme" page-view-preview
 ran preview && check not has "preview$theme" page-view-peek
+if [ -n "${ISIM_WEBKIT_HELPER:-}" ] && ran preview; then
+  check grep -qa '"message":"This is a preview: saving is off"' "$out/preview.log"
+  check grep -qa '"message":"This is a preview: sending is off"' "$out/preview.log"
+fi
+if [ -n "${ISIM_WEBKIT_HELPER:-}" ] && ran send; then
+  check grep -qaE '"id":"[0-9]+","ok":true' "$out/send.log"
+  check says sent-sheet$theme "Full body · 2026-01-05 · 2/11 sets"
+  check says sent-sheet$theme "from Gym log"
+fi
 ran save && check has "save$theme" page-save-as-app
 ran save && check has "saved$theme" page-view-open-chat
 ran landscape && check has "landscape$theme" page-save-as-app

@@ -33,6 +33,16 @@ own isim process with its own device data. isim's frames and the in-app mock sha
 thread, so a step that needs the mock's answer waits for the screen (`drive`, `until_has`,
 `until_says` in `scripts/isim-scenario.sh`) rather than a fixed `wait`, which a busy machine outruns.
 
+Pages (`WKWebView`) draw in isim only with its web engine, `isim-webkit`, which isim's releases
+do not ship: build it from isim's `isim/runtime/isim-webkit.c` at the installed release's tag
+against the host's WebKitGTK 6.0 and `gtk4-broadwayd` (`cc -O2 -std=gnu11 $(pkg-config --cflags
+webkitgtk-6.0 gtk4) isim-webkit.c -o isim-webkit $(pkg-config --libs webkitgtk-6.0 gtk4)`) and
+name it in `ISIM_WEBKIT_HELPER`; without it a page is a placeholder. `isim-apps.sh` and
+`isim-previews.sh` then wait on the engine's log (`ISIM_WEBKIT_DEBUG`) for a page to finish, and
+count isim's synthetic taps in a page as gestures (`MUX_SYNTHETIC_TAPS`, DEBUG only). isim's
+engine draws pages light whatever the app's mode, lays a web view out at its scaled size, and is
+slow to answer a page (seconds); an iPhone's is none of these.
+
 The script differs from Xcode in two ways: iOS 27's `@State` macro has only a macOS plugin, so it
 compiles against a copy of SwiftUICore without that macro (State the property wrapper), and asset
 catalogs, Info.plist, signing, and the UI tests are not built.
