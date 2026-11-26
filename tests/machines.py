@@ -1277,7 +1277,7 @@ instructions = "Pull before you start."
 memory = "1g"
 cpus = 1.5
 pids = 512
-machines = 2
+machines = 1
 
 [plugins.app]
 listen = "127.0.0.1:{people_fixture.free_port()}"
@@ -1396,9 +1396,10 @@ listen = "{relay_socket}"
         limits = run([runtime, 'inspect', f'vendetta.{ana}.demo', '--format',
                       '{{.HostConfig.NanoCpus}} {{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}']).stdout.split()
         assert limits == ['1500000000', '512', str(1 << 30)], limits
+        # Her Chats is no slot of hers: demo is her one.
         refused = person(ana, 'machine', 'project', 'add', 'third', '--new', check=False)
         assert refused.returncode != 0 and 'limit:' in refused.stderr, refused.stderr
-        print('PASS [people] limits: CPUs, processes, memory, and how many machines')
+        print('PASS [people] limits: CPUs, processes, memory, and how many machines, Chats aside')
 
         # Stopping hers leaves his running.
         state = lambda name: run([runtime, 'inspect', name, '--format', '{{.State.Status}}']).stdout.strip()
