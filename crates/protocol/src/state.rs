@@ -182,7 +182,10 @@ pub fn write_atomic(temporary: &Path, destination: &Path, raw: &[u8], how: Atomi
         }
         fs::rename(temporary, destination)?;
         if how.sync_folder {
-            File::open(destination.parent().unwrap_or(Path::new(".")))?.sync_all()?;
+            let folder = destination
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty());
+            File::open(folder.unwrap_or(Path::new(".")))?.sync_all()?;
         }
         Ok(())
     })();
@@ -226,6 +229,41 @@ pub fn launch_lock(dir: &Path) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_files_are_written_whole_and_private_and_read_within_their_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = &temp.path().join("state");
+        private_state_directory(dir).unwrap();
+        let missing: Vec<u8> = load_state(dir, "a.json", 8, "big", "bad").unwrap();
+        assert!(missing.is_empty());
+        write_state(dir, "a.json", ".a.tmp", b"[1,2]").unwrap();
+        let mode = fs::metadata(dir.join("a.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!dir.join(".a.tmp").exists());
+        assert_eq!(
+            load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap(),
+            [1, 2]
+        );
+        let error = load_state::<Vec<u8>>(dir, "a.json", 4, "big", "bad").unwrap_err();
+        assert_eq!(format!("{error:#}"), "big");
+        write_state(dir, "a.json", ".a.tmp", b"nope").unwrap();
+        let error = load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap_err();
+        assert!(format!("{error:#}").starts_with("bad: "), "{error:#}");
+        // A failed write leaves the old file and no temporary.
+        fs::create_dir(dir.join("b.json")).unwrap();
+        fs::write(dir.join("b.json/x"), "").unwrap();
+        assert!(write_state(dir, "b.json", ".b.tmp", b"[]").is_err());
+        assert!(!dir.join(".b.tmp").exists());
+        // A taken temporary is never written through.
+        std::os::unix::fs::symlink(dir.join("a.json"), dir.join(".c.tmp")).unwrap();
+        assert!(write_state(dir, "c.json", ".c.tmp", b"[]").is_err());
+        assert_eq!(fs::read(dir.join("a.json")).unwrap(), b"nope");
+    }
 
     #[test]
     fn a_process_state_root_resolves_from_its_environment_as_our_own_does() {
