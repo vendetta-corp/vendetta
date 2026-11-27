@@ -1,7 +1,7 @@
 use super::{
-    Callback, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES, RemoteDocument,
-    RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, ReplyText,
-    TelegramSettings, Transport, inbox::Inbox,
+    Callback, Capabilities, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES,
+    RemoteDocument, RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto,
+    ReplyText, TelegramSettings, Transport, inbox::Inbox,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use vendetta_media::{Image, MAX_IMAGE_BYTES};
@@ -152,9 +152,23 @@ impl Telegram {
             .filter(|address| address.ip().is_loopback())
             .ok_or_else(|| anyhow!("Telegram test endpoint must be a loopback address"))?;
         let mut client = Self::new(token.to_owned(), settings.owner_id, stop)?;
-        client.endpoint = Some(format!("http://{address}"));
+        client.use_endpoint(Some(format!("http://{address}")));
         client.verify_identity()?;
         Ok(client)
+    }
+
+    /// Points the client at a loopback test endpoint, reached over plain
+    /// HTTP and never through a proxy.
+    #[cfg(test)]
+    fn use_endpoint(&mut self, endpoint: Option<String>) {
+        if endpoint.is_some() {
+            let config = vendetta_http::strict(HTTP_TIMEOUT)
+                .https_only(false)
+                .proxy(None)
+                .build();
+            self.agent = ureq::Agent::new_with_config(config);
+        }
+        self.endpoint = endpoint;
     }
 
     fn verify_identity(&mut self) -> Result<()> {
@@ -237,12 +251,6 @@ impl Telegram {
                 .post(&url)
                 .config()
                 .timeout_global(Some(remaining));
-            #[cfg(test)]
-            let request = if self.endpoint.is_some() {
-                request.https_only(false).proxy(None)
-            } else {
-                request
-            };
             let request = request.build();
             let response = match &body {
                 RequestBody::Json(payload) => request.send_json(payload),
@@ -500,12 +508,6 @@ impl Telegram {
             .get(&url)
             .config()
             .timeout_global(Some(remaining));
-        #[cfg(test)]
-        let request = if self.endpoint.is_some() {
-            request.https_only(false).proxy(None)
-        } else {
-            request
-        };
         let mut response = request
             .build()
             .call()
@@ -568,7 +570,7 @@ impl Telegram {
         poller.username = self.username.clone();
         #[cfg(test)]
         {
-            poller.endpoint = self.endpoint.clone();
+            poller.use_endpoint(self.endpoint.clone());
             poller.request_timeout = self.request_timeout;
         }
         Ok(poller)
@@ -576,17 +578,17 @@ impl Telegram {
 }
 
 impl Transport for Telegram {
-    fn owner_chat(&self) -> bool {
-        true
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            groups_projects: false,
+            owner_chat: true,
+            settles_unbound_deletions: true,
+            retries_voice: true,
+            ..Capabilities::default()
+        }
     }
     fn topic_word(&self) -> &'static str {
         "Telegram topic"
-    }
-    fn settles_unbound_deletions(&self) -> bool {
-        true
-    }
-    fn retries_voice(&self) -> bool {
-        true
     }
     fn bot_username(&self) -> Option<&str> {
         self.username.as_deref()
@@ -685,10 +687,6 @@ impl Transport for Telegram {
 
     fn created_cursor(&self, _destination: &Destination) -> Option<super::HistoryCursor> {
         None
-    }
-
-    fn groups_projects(&self) -> bool {
-        false
     }
 
     fn create_group(&mut self, _project: &str) -> Result<String> {

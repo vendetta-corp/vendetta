@@ -8,11 +8,10 @@ use clap::Subcommand;
 use serde::de::DeserializeOwned;
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
 };
-use vendetta_protocol::{Client, Master, SOCKET_ENV, services::Endpoint};
+use vendetta_protocol::{Client, Master, services::Endpoint};
 
 pub use vendetta_protocol::CONFIG_ENV;
 
@@ -56,6 +55,26 @@ pub fn parse<T: DeserializeOwned>(raw: &str, plugin: &str) -> Result<Loaded<T>> 
     Ok(Loaded { master, settings })
 }
 
+/// What a chat plugin's binary runs without a command: its table, required
+/// and checked with `validate`, served with `start` and, when it serves the
+/// apps, the `endpoint` it gives.
+pub fn run<T: DeserializeOwned>(
+    plugin: &'static str,
+    config: Option<PathBuf>,
+    validate: fn(&T, &Master) -> Result<()>,
+    endpoint: fn(&T) -> Option<Endpoint>,
+    start: fn(T, Master, &Serving) -> Result<Runtime>,
+) -> Result<()> {
+    let loaded = load::<T>(config, plugin)?;
+    let settings = loaded
+        .settings
+        .with_context(|| format!("Configure [plugins.{plugin}] before starting it"))?;
+    validate(&settings, &loaded.master)?;
+    serve(plugin, endpoint(&settings), |serving| {
+        start(settings, loaded.master, serving).map(Some)
+    })
+}
+
 /// Checks what every chat plugin's table has besides its own settings.
 pub fn validate_shared(
     plugin: &str,
@@ -80,12 +99,6 @@ pub struct Serving {
     pub directory: PathBuf,
 }
 
-static TERMINATE: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_terminate(_: i32) {
-    TERMINATE.store(true, Ordering::Release);
-}
-
 /// Runs until the supervising worker closes stdin or the plugin is
 /// terminated: reports health, declares the plugin's service (with `endpoint`
 /// when it serves the apps), and runs what `start` starts.
@@ -94,25 +107,9 @@ pub fn serve(
     endpoint: Option<Endpoint>,
     start: impl FnOnce(&Serving) -> Result<Option<Runtime>>,
 ) -> Result<()> {
-    let control = std::env::var_os(SOCKET_ENV)
-        .map(PathBuf::from)
-        .with_context(|| {
-            format!("{SOCKET_ENV} is not set; this plugin is started by the worker")
-        })?;
+    let control = vendetta_protocol::control_socket()?;
     vendetta_protocol::exit_on_panic();
-    // SAFETY: the handler only stores to an atomic flag.
-    unsafe {
-        unsafe extern "C" {
-            fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-        }
-        signal(15, on_terminate);
-    }
-    thread::Builder::new()
-        .name("supervisor-pipe".into())
-        .spawn(|| {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-            TERMINATE.store(true, Ordering::Release);
-        })?;
+    vendetta_protocol::watch_termination()?;
     let health = Client::connect(&control, plugin)?;
     health.call("report_health", serde_json::json!({"state":"starting"}))?;
     let directory = vendetta_protocol::notifications_directory();
@@ -120,7 +117,7 @@ pub fn serve(
     service::start(&control, plugin, endpoint, directory.clone())?;
     let runtime = start(&Serving { control, directory })?;
     let mut reported = "starting";
-    while !TERMINATE.load(Ordering::Acquire) {
+    while !vendetta_protocol::terminating() {
         let state = runtime.as_ref().map_or("running", Runtime::status);
         if state != reported {
             health.call("report_health", serde_json::json!({"state":state}))?;

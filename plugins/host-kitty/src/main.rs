@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 use vendetta_protocol::Heartbeat;
-use vendetta_ui_common::plugin::{terminating, watch_termination};
+use vendetta_ui_common::plugin::terminating;
 
 const KITTEN: &str = include_str!("kitten.py");
 
@@ -150,17 +150,13 @@ fn write_kitten() -> Result<PathBuf> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let config = load(cli.config.as_deref())?;
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let kitten = write_kitten()?;
     let settings = config.plugins.kitty;
     let backend = Arc::new(host::Kitty::new(settings.sockets, settings.popup, kitten));

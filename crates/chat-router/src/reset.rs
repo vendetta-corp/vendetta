@@ -285,7 +285,8 @@ impl Router {
             // settles requests for conversations that had none.
             if request.topics.iter().any(|topic| {
                 topic.account != self.transport.account() || topic.owner != self.transport.owner()
-            }) || (request.topics.is_empty() && !self.transport.settles_unbound_deletions())
+            }) || (request.topics.is_empty()
+                && !self.transport.capabilities().settles_unbound_deletions)
             {
                 continue;
             }
@@ -502,7 +503,7 @@ impl Router {
                     && agent.provider == provider,
                 "Agent identity changed; nothing was terminated"
             );
-            let guard_state = self.transport.stop_guards_state();
+            let guard_state = self.transport.capabilities().stop_guards_state;
             if guard_state {
                 ensure!(
                     !matches!(agent.state, AgentState::Approval | AgentState::Unknown)

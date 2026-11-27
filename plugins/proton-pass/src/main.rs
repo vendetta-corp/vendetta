@@ -27,7 +27,7 @@ use vendetta_protocol::{
     Topic,
     secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, service_for},
 };
-use vendetta_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{control_socket, plugin_table, terminating};
 
 /// How long the worker waits for each method, and the longest a call is worked on.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -62,21 +62,6 @@ struct Settings {
     /// The attributes the plugin's token is stored under in the GNOME
     /// keyring, as `secret-tool store` took them.
     keyring: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    #[serde(rename = "proton-pass")]
-    proton_pass: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 fn default_keyring() -> Vec<(String, String)> {
@@ -262,18 +247,14 @@ fn refuse_busy(client: &Client, call: u64) {
 type Stops = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-proton-pass: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-proton-pass", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let provider = Arc::new(Mutex::new(build(config.plugins.proton_pass)?));
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "proton-pass")?;
+    let provider = Arc::new(Mutex::new(build(config.settings.unwrap_or_default())?));
     let client = Arc::new(Client::connect(&control_socket()?, "proton-pass")?);
     let service = service_for(pass::SCHEME);
     // Subscribed before declaring, so no call is missed.

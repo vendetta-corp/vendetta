@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod page;
 
@@ -46,23 +46,8 @@ struct Settings {
     _command: Option<Vec<String>>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    dashboard: Option<Settings>,
-}
-
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-dashboard: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-dashboard", run);
 }
 
 /// Every chat's managers by conversation key, as `teams` lists them.
@@ -90,13 +75,9 @@ fn publish(client: &Client, badge: &mut Option<usize>) -> Result<()> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    config
-        .plugins
-        .dashboard
-        .context("Configure [plugins.dashboard]")?;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "dashboard")?;
+    config.settings.context("Configure [plugins.dashboard]")?;
     let client = Client::from_env("dashboard")?;
     client.subscribe(&[
         Topic::Agents,

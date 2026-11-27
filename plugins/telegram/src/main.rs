@@ -1,8 +1,8 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use vendetta_chat_router::plugin::{self, RecoveryCommand};
-use vendetta_telegram::{PLUGIN, Settings};
+use vendetta_telegram::PLUGIN;
 
 #[derive(Parser)]
 #[command(
@@ -30,25 +30,19 @@ enum Command {
 
 fn main() {
     vendetta_protocol::few_arenas();
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::Recovery { command }) => plugin::recover(PLUGIN, command),
-        None => {
-            let loaded = plugin::load::<Settings>(cli.config, PLUGIN)?;
-            let settings = loaded
-                .settings
-                .context("Configure [plugins.telegram] before starting it")?;
-            vendetta_telegram::validate(&settings, &loaded.master)?;
-            plugin::serve(PLUGIN, None, |serving| {
-                vendetta_telegram::start(settings, loaded.master, serving).map(Some)
-            })
-        }
+        None => plugin::run(
+            PLUGIN,
+            cli.config,
+            vendetta_telegram::validate,
+            |_| None,
+            vendetta_telegram::start,
+        ),
     }
 }

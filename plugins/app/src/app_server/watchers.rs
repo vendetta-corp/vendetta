@@ -2,6 +2,30 @@
 //! show: tasks, project files, teams, and the voice features on offer.
 use super::*;
 
+/// Keeps `events` a connection subscribed to `topics`, connecting again once
+/// it closed: `Some(true)` when it just subscribed, so a change while
+/// unsubscribed went unannounced; `None`, after a wait, when it cannot.
+pub(super) fn resubscribe(
+    shared: &Shared,
+    events: &mut Option<vendetta_protocol::Client>,
+    topics: &[vendetta_protocol::Topic],
+) -> Option<bool> {
+    if events.as_ref().is_some_and(|client| !client.closed()) {
+        return Some(false);
+    }
+    *events = vendetta_protocol::Client::connect(&shared.control, "messaging")
+        .and_then(|client| {
+            client.subscribe(topics)?;
+            Ok(client)
+        })
+        .ok();
+    if events.is_none() {
+        thread::sleep(Duration::from_secs(5));
+        return None;
+    }
+    Some(true)
+}
+
 /// A task list is rechecked this often even without a core event, in case one
 /// was missed while reconnecting.
 pub(super) const TASK_RECHECK: Duration = Duration::from_secs(60);
@@ -10,128 +34,95 @@ pub(super) const TASK_RECHECK: Duration = Duration::from_secs(60);
 /// anywhere: Telegram, Master, another device, or the vault itself. The core
 /// announces vault changes; this reads the list and sends it if it differs.
 pub(super) fn watch_tasks(shared: Arc<Shared>) -> Result<()> {
-    thread::Builder::new()
-        .name("app-tasks".into())
-        .spawn(move || {
-            let mut last: Option<String> = None;
-            let mut events: Option<vendetta_protocol::Client> = None;
-            let mut checked = Instant::now();
-            while !shared.stop.load(Ordering::Acquire) {
-                // Listens only while a plugin serves tasks.
-                if !shared.tasks.load(Ordering::Relaxed) {
-                    events = None;
-                    last = None;
-                    thread::sleep(Duration::from_secs(1));
-                    continue;
-                }
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[vendetta_protocol::Topic::Tasks])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
-                }
-                let changed = match events
-                    .as_ref()
-                    .map(|client| client.next_event(Duration::from_secs(1)))
-                {
-                    Some(Ok(Some(_))) => true,
-                    Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
-                    _ => {
-                        events = None;
-                        continue;
-                    }
-                };
-                if !changed {
-                    continue;
-                }
-                checked = Instant::now();
-                if shared.active.load(Ordering::Acquire) == 0 {
-                    // Nobody to tell; a device asks for tasks when it connects.
-                    last = None;
-                    continue;
-                }
-                let frame = tasks(&shared);
-                if frame["available"] != true {
-                    continue;
-                }
-                let mut stable = frame.clone();
-                stable["as_of"] = Value::Null;
-                let fingerprint = stable.to_string();
-                if last.as_ref() != Some(&fingerprint) {
-                    last = Some(fingerprint);
-                    shared.hub.lock().emit(frame);
-                    shared.hub.changed.notify_all();
-                }
+    watch_list(
+        shared,
+        "app-tasks",
+        vendetta_protocol::Topic::Tasks,
+        // Listens only while a plugin serves tasks.
+        |shared| shared.tasks.load(Ordering::Relaxed),
+        |shared| {
+            let frame = tasks(shared);
+            if frame["available"] != true {
+                return None;
             }
-        })?;
-    Ok(())
+            let mut stable = frame.clone();
+            stable["as_of"] = Value::Null;
+            Some((frame, stable.to_string()))
+        },
+    )
 }
 
 /// Sends every connected device the project files as soon as the core says
 /// they changed (a file found, edited, or trusted, or a declared agent's
 /// state), as a `project_files` event, when the list differs from the last.
 pub(super) fn watch_project_files(shared: Arc<Shared>) -> Result<()> {
-    thread::Builder::new()
-        .name("app-project-files".into())
-        .spawn(move || {
-            let mut last: Option<String> = None;
-            let mut events: Option<vendetta_protocol::Client> = None;
-            let mut checked = Instant::now();
-            while !shared.stop.load(Ordering::Acquire) {
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[vendetta_protocol::Topic::ProjectFiles])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
-                }
-                let changed = match events
-                    .as_ref()
-                    .map(|client| client.next_event(Duration::from_secs(1)))
-                {
-                    Some(Ok(Some(_))) => true,
-                    Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
-                    _ => {
-                        events = None;
-                        continue;
-                    }
-                };
-                if !changed {
-                    continue;
-                }
-                checked = Instant::now();
-                if shared.active.load(Ordering::Acquire) == 0 {
-                    last = None;
-                    continue;
-                }
-                let Some(frame) = project_files(&shared) else {
-                    continue;
-                };
-                let fingerprint = frame.to_string();
-                if last.as_ref() != Some(&fingerprint) {
-                    last = Some(fingerprint);
-                    shared.hub.lock().emit(frame);
-                    shared.hub.changed.notify_all();
-                }
+    watch_list(
+        shared,
+        "app-project-files",
+        vendetta_protocol::Topic::ProjectFiles,
+        |_| true,
+        |shared| {
+            let frame = project_files(shared)?;
+            let fingerprint = frame.to_string();
+            Some((frame, fingerprint))
+        },
+    )
+}
+
+/// Sends every connected device the frame `read` gives, with what tells it
+/// apart, after each core event on `topic` or a recheck, when it differs
+/// from the last; listening only while `listens`.
+fn watch_list(
+    shared: Arc<Shared>,
+    name: &str,
+    topic: vendetta_protocol::Topic,
+    listens: fn(&Shared) -> bool,
+    read: fn(&Shared) -> Option<(Value, String)>,
+) -> Result<()> {
+    thread::Builder::new().name(name.into()).spawn(move || {
+        let mut last: Option<String> = None;
+        let mut events: Option<vendetta_protocol::Client> = None;
+        let mut checked = Instant::now();
+        while !shared.stop.load(Ordering::Acquire) {
+            if !listens(&shared) {
+                events = None;
+                last = None;
+                thread::sleep(Duration::from_secs(1));
+                continue;
             }
-        })?;
+            if resubscribe(&shared, &mut events, &[topic]).is_none() {
+                continue;
+            }
+            let changed = match events
+                .as_ref()
+                .map(|client| client.next_event(Duration::from_secs(1)))
+            {
+                Some(Ok(Some(_))) => true,
+                Some(Ok(None)) => checked.elapsed() >= TASK_RECHECK,
+                _ => {
+                    events = None;
+                    continue;
+                }
+            };
+            if !changed {
+                continue;
+            }
+            checked = Instant::now();
+            if shared.active.load(Ordering::Acquire) == 0 {
+                // Nobody to tell; a device asks for the list when it connects.
+                last = None;
+                continue;
+            }
+            let Some((frame, fingerprint)) = read(&shared) else {
+                continue;
+            };
+            if last.as_ref() != Some(&fingerprint) {
+                last = Some(fingerprint);
+                shared.hub.lock().emit(frame);
+                shared.hub.changed.notify_all();
+            }
+        }
+    })?;
     Ok(())
 }
 
@@ -162,20 +153,12 @@ pub(super) fn watch_teams(shared: Arc<Shared>) -> Result<()> {
             let mut stamp: Option<u64> = None;
             let mut checked: Option<Instant> = None;
             while !shared.stop.load(Ordering::Acquire) {
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[vendetta_protocol::Topic::Teams])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
+                let Some(fresh) =
+                    resubscribe(&shared, &mut events, &[vendetta_protocol::Topic::Teams])
+                else {
+                    continue;
+                };
+                if fresh {
                     // A change while unsubscribed went unannounced.
                     teams = None;
                 }
