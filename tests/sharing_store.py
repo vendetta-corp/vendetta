@@ -107,7 +107,7 @@ master = false
             return json.loads(store_file.read_text())['entries'] if store_file.exists() else []
 
         said = set_entry('person:ana', 'claude')
-        assert said == {'entry': {'to': 'person:ana', 'what': 'claude'}, 'on': True, 'reloads': []}, said
+        assert said == {'entry': {'to': 'person:ana', 'what': 'claude'}, 'on': True}, said
         set_entry('person:ana', 'claude')
         set_entry('everyone', 'skill:plans')
         set_entry('person:ana', 'skill:notes')
