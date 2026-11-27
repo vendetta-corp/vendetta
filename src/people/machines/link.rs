@@ -372,6 +372,9 @@ pub struct Link {
     snapshot: Mutex<Snapshot>,
     /// What changed since the last refresh, and the signal to refresh.
     dirty: (Mutex<Dirty>, Condvar),
+    /// A box's machine: the fingerprint of the folders last copied in on
+    /// this link, copied again when they change or it relinks.
+    copied: Mutex<Option<String>>,
 }
 
 /// A machine's listings, as its own worker returned them (keys unwrapped).
@@ -418,6 +421,7 @@ impl Link {
             retry: Mutex::new((Instant::now(), Duration::from_secs(1))),
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
+            copied: Mutex::new(None),
         }
     }
 
@@ -646,6 +650,25 @@ impl Link {
     fn drop_conn(&self) {
         if let Some(conn) = self.conn.lock().unwrap().take() {
             conn.close();
+        }
+        *self.copied.lock().unwrap() = None;
+    }
+
+    /// A box's machine's copied folders, again when they changed.
+    fn copy_in(&self, runtime: &Runtime) {
+        if !self.machine.remote() {
+            return;
+        }
+        let now = super::boxes::fingerprint(&self.machine);
+        if self.copied.lock().unwrap().as_deref() == Some(now.as_str()) {
+            return;
+        }
+        match super::boxes::sync(runtime, &self.machine) {
+            Ok(()) => *self.copied.lock().unwrap() = Some(now),
+            Err(error) => eprintln!(
+                "Machine {}: copying its files in: {error:#}",
+                self.machine.name
+            ),
         }
     }
 
@@ -1122,10 +1145,6 @@ impl Links {
         super::settings(self.config.clone())
     }
 
-    pub fn runtime(&self) -> Result<Runtime> {
-        Runtime::new(&self.settings()?)
-    }
-
     fn supervise(self: Arc<Self>) {
         let heartbeat =
             vendetta_protocol::Heartbeat::new("Machine supervisor", Duration::from_secs(300));
@@ -1146,11 +1165,12 @@ impl Links {
     /// and waits for its link.
     pub fn start_machine(self: &Arc<Self>, name: &str) -> Result<Arc<Link>> {
         let settings = self.settings()?;
-        let runtime =
-            Runtime::new(&settings).map_err(|error| anyhow!("machine_unavailable: {error:#}"))?;
         let link = self
             .get(name)
             .with_context(|| format!("No machine {name}"))?;
+        Runtime::for_machine(&settings, &link.machine)
+            .map_err(|error| anyhow!("machine_unavailable: {error:#}"))?;
+        let runtime = Runtime::new(&settings).unwrap_or_else(|_| Runtime::absent(&settings));
         let known = link.known();
         if known.paused() {
             bail!("machine_unreachable: {}", known.error.unwrap_or_default());
@@ -1179,6 +1199,10 @@ impl Links {
             self.poll(&settings);
         }
         link.ready(Duration::from_secs(20))?;
+        // A box's machine has its files before anything starts in it.
+        if let Ok(runtime) = Runtime::for_machine(&settings, &link.machine) {
+            link.copy_in(&runtime);
+        }
         Ok(link)
     }
 
@@ -1215,27 +1239,37 @@ impl Links {
                 eprintln!("Machine {}: instructions: {error:#}", machine.name);
             }
         }
-        let runtime = match Runtime::new(settings) {
-            Ok(runtime) => runtime,
-            Err(error) => {
-                self.mark_unavailable(format!("{error:#}"));
-                return;
+        // Machines by the runtime they run on: this computer's, or each box's.
+        let mut groups: Vec<(Runtime, Vec<Arc<Link>>)> = Vec::new();
+        for link in self.all() {
+            match Runtime::for_machine(settings, &link.machine) {
+                Ok(runtime) => match groups.iter_mut().find(|(known, _)| known.same(&runtime)) {
+                    Some((_, links)) => links.push(link),
+                    None => groups.push((runtime, vec![link])),
+                },
+                Err(error) => self.mark_unavailable(&[link], format!("{error:#}")),
             }
-        };
-        // One runtime call for every machine, so a slow runtime costs one deadline.
-        let names: Vec<String> = self
-            .all()
+        }
+        for (runtime, links) in groups {
+            self.poll_on(&runtime, &links, &instance);
+        }
+    }
+
+    /// One runtime call for every machine on `runtime`, so a slow runtime
+    /// costs one deadline.
+    fn poll_on(self: &Arc<Self>, runtime: &Runtime, links: &[Arc<Link>], instance: &str) {
+        let names: Vec<String> = links
             .iter()
             .map(|link| link.machine.container.clone())
             .collect();
         let containers = match runtime.inspect_all(&names) {
             Ok(containers) => containers,
             Err(error) => {
-                self.mark_unavailable(format!("{error:#}"));
+                self.mark_unavailable(links, format!("{error:#}"));
                 return;
             }
         };
-        for link in self.all() {
+        for link in links {
             let known = match containers.get(&link.machine.container) {
                 None => Known {
                     state: None,
@@ -1265,12 +1299,15 @@ impl Links {
                                 conn.ping();
                             }
                         }
-                        link.ensure_conn(self, &runtime);
+                        link.ensure_conn(self, runtime);
                         let conn = link.conn.lock().unwrap().clone();
                         let up = conn.is_some_and(|conn| {
                             !conn.closed.load(Ordering::Acquire)
                                 && conn.hello.lock().unwrap().is_some()
                         });
+                        if up {
+                            link.copy_in(runtime);
+                        }
                         let current = link.known();
                         Known {
                             state: Some(if up {
@@ -1304,8 +1341,8 @@ impl Links {
         }
     }
 
-    fn mark_unavailable(&self, error: String) {
-        for link in self.all() {
+    fn mark_unavailable(&self, links: &[Arc<Link>], error: String) {
+        for link in links {
             link.drop_conn();
             link.set(
                 self,
@@ -1331,6 +1368,7 @@ mod tests {
             claude_volume: String::new(),
             state_volume: String::new(),
             tools_volume: String::new(),
+            clone_volume: String::new(),
             repo: "/home/u/groceries".into(),
             clone: "/state/machines/groceries/groceries".into(),
             inbox: "/state/machines/groceries/inbox".into(),
@@ -1341,6 +1379,7 @@ mod tests {
             own_claude: false,
             cpus: None,
             pids: None,
+            on_box: None,
         };
         let inner = vendetta_protocol::conversation_key("boot", "claude", 7, "11", "session");
         let caller = json!({"conversation_key": inner, "cwd": "/state/machines/groceries/groceries/src",

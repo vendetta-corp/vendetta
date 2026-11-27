@@ -96,6 +96,7 @@ fn throwaway_runs_have_no_network_unless_asked() {
         "/usr/local/bin/claude",
         &strings(&["-p", "ok"]),
         &binds,
+        &[],
         false,
     );
     assert_eq!(
@@ -116,6 +117,7 @@ fn throwaway_runs_have_no_network_unless_asked() {
         "t:1",
         "/usr/local/bin/vendetta",
         &strings(&["--version"]),
+        &[],
         &[],
         true,
     );
