@@ -2,24 +2,22 @@
 //! the card a HUD shows first, only while there is one and its ending for a
 //! moment after, longer when the recording was kept to send again. It shows,
 //! never controls: a shortcut or the cancel key ends the recording.
-use anyhow::{Result, ensure};
+use crate::feed::feed_on;
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     f64::consts::PI,
-    sync::mpsc::{self, Receiver},
-    thread,
+    sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Client, Dictation, Heartbeat, Topic};
-use vendetta_ui_common::{icons::Icon, plugin::control_socket};
+use vendetta_protocol::{Client, Dictation, Topic};
+use vendetta_ui_common::icons::Icon;
 
 pub const ID: &str = "dictation";
 pub const TITLE: &str = "Dictation";
 pub const ICON: Icon = Icon::Microphone;
 const READ: Duration = Duration::from_secs(5);
-const WAIT: Duration = Duration::from_secs(1);
-const WATCHDOG: Duration = Duration::from_secs(120);
 const WAVEFORM_VALUES: usize = 18;
 
 /// The latest dictation the worker has, and when it was reported.
@@ -28,38 +26,9 @@ pub struct Reading {
     pub at: Instant,
 }
 
-/// The worker's dictation, reread on each change on a thread of its own. A
-/// lost worker connection ends the feed, and with it the plugin.
+/// The worker's dictation, reread on each change.
 pub fn feed() -> Result<Receiver<Result<Reading, String>>> {
-    let client = Client::connect(&control_socket()?, "hud")?;
-    client.subscribe(&[Topic::Dictation, Topic::Resync])?;
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new()
-        .name("hud-dictation".into())
-        .spawn(move || {
-            let heartbeat = Heartbeat::new("HUD dictation", WATCHDOG);
-            let result = (|| -> Result<()> {
-                loop {
-                    heartbeat.beat();
-                    if sender.send(Ok(read(&client)?)).is_err() {
-                        return Ok(());
-                    }
-                    loop {
-                        heartbeat.beat();
-                        ensure!(!client.closed(), "Control connection closed");
-                        if client.next_event(WAIT)?.is_some() {
-                            // Changes that came together are read once.
-                            client.drain_events()?;
-                            break;
-                        }
-                    }
-                }
-            })();
-            if let Err(error) = result {
-                let _ = sender.send(Err(format!("{error:#}")));
-            }
-        })?;
-    Ok(receiver)
+    feed_on(Topic::Dictation, "dictation", read)
 }
 
 fn read(client: &Client) -> Result<Reading> {

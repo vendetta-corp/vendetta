@@ -13,6 +13,7 @@ mod config;
 // On macOS the app draws its own dictations.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod dictation;
+mod feed;
 #[cfg(target_os = "linux")]
 mod hyprland;
 #[cfg(target_os = "macos")]
