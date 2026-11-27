@@ -529,7 +529,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // Private folders `vendetta secret exec` left when killed.
-    crate::secrets::sweep::start()?;
+    vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
         crate::projects::reconcile::start(
@@ -541,7 +541,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         // The Secrets settings page; a machine's agents use their host's.
         if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
-            crate::secrets::page::start(move || supervision.chat_approvers(), server.publisher());
+            crate::secrets::start_page(move || supervision.chat_approvers(), server.publisher());
         }
     }
     let directory = history::directory();

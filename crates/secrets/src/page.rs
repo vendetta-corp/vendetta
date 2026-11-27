@@ -24,7 +24,7 @@ use vendetta_protocol::secrets::{
 };
 
 /// The page and the `settings` contribution opening it.
-pub(crate) const PAGE: &str = "secrets";
+pub const PAGE: &str = "secrets";
 /// Activity rows at most; `vendetta secret audit` lists the rest.
 pub(crate) const ACTIVITY: usize = 100;
 /// A node key's readable part at most; a longer one is hashed.
@@ -1005,12 +1005,12 @@ pub(crate) fn touch(changed: &[Changed]) {
 }
 
 /// The providers' status as last read, for an action's `SCHEME://*`.
-pub(crate) fn cached_status() -> Option<StatusAnswer> {
+pub fn cached_status() -> Option<StatusAnswer> {
     cache().lock().unwrap().status.clone()
 }
 
 /// What the worker's own UI publishes: none before the first build.
-pub(crate) fn published() -> Option<(Value, (String, Value))> {
+pub fn published() -> Option<(Value, (String, Value))> {
     let cache = cache().lock().unwrap();
     let (contribution, page) = cache.built.clone()?;
     Some((contribution, (PAGE.to_owned(), page)))
@@ -1018,7 +1018,7 @@ pub(crate) fn published() -> Option<(Value, (String, Value))> {
 
 /// Builds the page again from the store and the cached status; whether it
 /// changed. No provider call, so `ui_call` runs it inline.
-pub(crate) fn refresh(secrets: &Secrets) -> bool {
+pub fn refresh(secrets: &Secrets) -> bool {
     let (status, items, chats) = {
         let cache = cache().lock().unwrap();
         (
@@ -1046,10 +1046,12 @@ pub(crate) fn refresh(secrets: &Secrets) -> bool {
 
 /// Keeps the page current in a watched loop: the providers' status read
 /// each minute (and when they change), the page built again when the store
-/// or the chat plugins change, and published through the worker's own UI.
-pub(crate) fn start(
+/// or the chat plugins change, and published through the worker's own UI,
+/// which `republish` does.
+pub fn start(
+    secrets: &'static Secrets,
     chats: impl Fn() -> Vec<String> + Send + 'static,
-    publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync>,
+    republish: impl Fn() + Send + 'static,
 ) {
     let _ = std::thread::Builder::new()
         .name("secrets-page".into())
@@ -1058,7 +1060,6 @@ pub(crate) fn start(
             let mut read: Option<Instant> = None;
             loop {
                 heartbeat.beat();
-                let secrets = super::worker();
                 let due = read.is_none_or(|at| at.elapsed() >= STATUS_EVERY)
                     || PROVIDERS.swap(false, Ordering::AcqRel);
                 if due {
@@ -1082,13 +1083,7 @@ pub(crate) fn start(
                 };
                 let stale = STALE.swap(false, Ordering::AcqRel);
                 if (due || stale || chats_changed) && refresh(secrets) {
-                    match crate::people::connections::republish() {
-                        Ok(true) => publish(&vendetta_protocol::Event::Ui {
-                            plugin: crate::plugins::ui::WORKER.to_owned(),
-                        }),
-                        Ok(false) => {}
-                        Err(error) => eprintln!("The worker's own UI: {error:#}"),
-                    }
+                    republish();
                 }
                 std::thread::sleep(TICK);
             }
@@ -1099,8 +1094,8 @@ pub(crate) fn start(
 
 /// Who may read the page: `secret_audit`'s check, the owner's terminal or
 /// an `approves_secrets` plugin. `ui_page` asks it.
-pub(crate) fn may_read(who: &Who) -> Result<()> {
-    crate::control::methods::secrets::check(vendetta_protocol::secrets::SECRET_AUDIT, who)
+pub fn may_read(secrets: &Secrets, who: &Who) -> Result<()> {
+    crate::methods::check(secrets, vendetta_protocol::secrets::SECRET_AUDIT, who)
 }
 
 /// A `ui_call` on the page, run as `who` with the methods' own checks: the
@@ -1108,24 +1103,24 @@ pub(crate) fn may_read(who: &Who) -> Result<()> {
 /// policy switch is one edit under the store's lock. `status` is the
 /// providers' as last read, for `SCHEME://*`; no action calls a provider.
 /// Switches answer `{}`: the page's next build shows the change.
-pub(crate) fn act(
+pub fn act(
     secrets: &Secrets,
     who: &Who,
     action: &str,
     args: &Value,
     status: Option<&StatusAnswer>,
 ) -> Result<Value> {
-    may_read(who)?;
+    may_read(secrets, who)?;
     match action {
         "confirm" => {
             let hash = text(args, "hash")?;
-            crate::control::methods::secrets::check(SECRET_POLICY_CONFIRM, who)?;
+            crate::methods::check(secrets, SECRET_POLICY_CONFIRM, who)?;
             secrets.confirm(who, &hash)?;
             Ok(json!({"notice": "Config confirmed"}))
         }
         "revoke" => {
             let grant = text(args, "grant")?;
-            crate::control::methods::secrets::check(SECRET_REVOKE, who)?;
+            crate::methods::check(secrets, SECRET_REVOKE, who)?;
             secrets.revoke(who, &grant)?;
             Ok(json!({}))
         }
@@ -1196,8 +1191,8 @@ pub(crate) fn act(
             Ok(json!({}))
         }
         "proton_pass_on" => {
-            crate::control::methods::secrets::check(SECRET_POLICY_SET, who)?;
-            proton_pass_on()?;
+            crate::methods::check(secrets, SECRET_POLICY_SET, who)?;
+            proton_pass_on(&(secrets.config_path)())?;
             Ok(json!({"notice": "Proton Pass turned on"}))
         }
         other => bail!("ui_unknown: no action {other}"),
@@ -1207,11 +1202,8 @@ pub(crate) fn act(
 /// Adds `[plugins.proton-pass]` to the config the worker runs with, when no
 /// such table is there; the worker's config reload starts the plugin. The
 /// rest of the file is kept as written.
-fn proton_pass_on() -> Result<()> {
-    let path = crate::agents::master_start::config_path()
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(crate::config::default_path);
-    let raw = match std::fs::read_to_string(&path) {
+fn proton_pass_on(path: &std::path::Path) -> Result<()> {
+    let raw = match std::fs::read_to_string(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other.with_context(|| format!("Read {}", path.display()))?,
     };
@@ -1230,10 +1222,10 @@ fn proton_pass_on() -> Result<()> {
     text.push_str("\n[plugins.proton-pass]\n");
     let temporary = path.with_extension("toml.proton-pass");
     std::fs::write(&temporary, &text).with_context(|| format!("Write {}", temporary.display()))?;
-    if let Ok(meta) = std::fs::metadata(&path) {
+    if let Ok(meta) = std::fs::metadata(path) {
         std::fs::set_permissions(&temporary, meta.permissions())?;
     }
-    std::fs::rename(&temporary, &path).with_context(|| format!("Write {}", path.display()))
+    std::fs::rename(&temporary, path).with_context(|| format!("Write {}", path.display()))
 }
 
 fn text(args: &Value, field: &str) -> Result<String> {
@@ -1328,5 +1320,7 @@ impl VaultTarget {
     }
 }
 
+#[cfg(any(test, feature = "samples"))]
+pub mod samples;
 #[cfg(test)]
 mod tests;

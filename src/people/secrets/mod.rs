@@ -13,9 +13,8 @@ pub(crate) mod person;
 pub(crate) mod seam;
 
 use anyhow::{Context as _, Result, ensure};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vendetta_protocol::secrets::{Actor, GrantedBy};
+use vendetta_secrets::{Context, Given, target_of};
 
 /// The admin's link methods for a person's calls on its provider; each but
 /// `status` names the scheme, and the provider method's own arguments.
@@ -25,22 +24,6 @@ pub(crate) const DESCRIBE: &str = "admin_secret_describe";
 pub(crate) const REVEAL: &str = "admin_secret_reveal";
 pub(crate) const SAVE: &str = "admin_secret_save";
 pub(crate) const METHODS: [&str; 5] = [STATUS, SEARCH, DESCRIBE, REVEAL, SAVE];
-
-/// What a person's worker says of a reveal or save, for the admin's audit:
-/// their word, shown as theirs, never trusted further.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Context {
-    /// Who asked on their side.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) actor: Option<Actor>,
-    /// What let it through there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) granted: Option<GrantedBy>,
-    /// The program `exec` runs, its file name alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) program: Option<String>,
-}
 
 /// A link call's parts: the scheme, the context, the container project the
 /// asking agent runs in, and the provider method's own arguments, which
@@ -115,94 +98,41 @@ impl Call {
     }
 }
 
-/// What the sharing store gives a target of the admin's passwords, by the
-/// provider's ids: whole vaults, and single items.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Given {
-    vaults: Vec<(String, String)>,
-    items: Vec<(String, String, String)>,
+/// What `target` gets now; nothing while the store cannot be read.
+pub(crate) fn given_of(target: &crate::people::sharing::To) -> Given {
+    given_from(
+        crate::people::sharing::resolve(target)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|resolved| resolved.what),
+    )
 }
 
-impl Given {
-    /// What `target` gets now; nothing while the store cannot be read.
-    pub(crate) fn of(target: &crate::people::sharing::To) -> Self {
-        Self::from(
-            crate::people::sharing::resolve(target)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|resolved| resolved.what),
-        )
-    }
-
-    /// What an agent of this worker's gets beside the policy: the store's
-    /// entries for the container project it runs in; none for any other.
-    pub(crate) fn for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Self {
-        match target_of(agent) {
-            Some(name) => Self::of(&crate::people::sharing::To::Project { owner: None, name }),
-            None => Self::default(),
-        }
-    }
-
-    pub(crate) fn from(whats: impl IntoIterator<Item = crate::people::sharing::What>) -> Self {
-        use crate::people::sharing::What;
-        let mut given = Self::default();
-        for what in whats {
-            match what {
-                What::Vault { scheme, vault } => given.vaults.push((scheme, vault)),
-                What::Item {
-                    scheme,
-                    vault,
-                    item,
-                } => given.items.push((scheme, vault, item)),
-                _ => {}
-            }
-        }
-        given
-    }
-
-    /// Each scheme it has a vault or item of.
-    pub(crate) fn schemes(&self) -> Vec<String> {
-        let mut schemes: Vec<String> = self
-            .vaults
-            .iter()
-            .map(|(scheme, _)| scheme.clone())
-            .chain(self.items.iter().map(|(scheme, _, _)| scheme.clone()))
-            .collect();
-        schemes.sort();
-        schemes.dedup();
-        schemes
-    }
-
-    /// Whether a vault shows: `Some(true)` given whole, `Some(false)` for
-    /// some of its items alone.
-    pub(crate) fn vault(&self, scheme: &str, vault: &str) -> Option<bool> {
-        if self.vaults.iter().any(|(s, v)| s == scheme && v == vault) {
-            Some(true)
-        } else {
-            self.items
-                .iter()
-                .any(|(s, v, _)| s == scheme && v == vault)
-                .then_some(false)
-        }
-    }
-
-    /// Whether an item is given, whole vault or itself.
-    pub(crate) fn item(&self, scheme: &str, vault: &str, item: &str) -> bool {
-        self.vault(scheme, vault) == Some(true)
-            || self
-                .items
-                .iter()
-                .any(|(s, v, i)| s == scheme && v == vault && i == item)
+/// What an agent of this worker's gets beside the policy: the store's
+/// entries for the container project it runs in; none for any other.
+pub(crate) fn given_for_agent(agent: &vendetta_protocol::secrets::AgentRef) -> Given {
+    match target_of(agent) {
+        Some(name) => given_of(&crate::people::sharing::To::Project { owner: None, name }),
+        None => Given::default(),
     }
 }
 
-/// The container project an agent runs in, which the store's `project:`
-/// entries name: its machine's; none for an agent outside every container.
-pub(crate) fn target_of(agent: &vendetta_protocol::secrets::AgentRef) -> Option<String> {
-    agent
-        .machine
-        .clone()
-        .filter(|machine| vendetta_protocol::valid_machine_name(machine))
+/// The vaults and items among the store's entries.
+pub(crate) fn given_from(whats: impl IntoIterator<Item = crate::people::sharing::What>) -> Given {
+    use crate::people::sharing::What;
+    let mut given = Given::default();
+    for what in whats {
+        match what {
+            What::Vault { scheme, vault } => given.give_vault(scheme, vault),
+            What::Item {
+                scheme,
+                vault,
+                item,
+            } => given.give_item(scheme, vault, item),
+            _ => {}
+        }
+    }
+    given
 }
 
 /// Text of the other side's, bounded and on one line.
@@ -216,6 +146,7 @@ pub(crate) fn clean(text: &str, max: usize) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vendetta_protocol::secrets::{Actor, GrantedBy};
 
     #[test]
     fn a_call_carries_its_scheme_and_context_beside_the_providers_arguments() {
@@ -247,7 +178,7 @@ mod tests {
     #[test]
     fn a_vault_entry_gives_the_vault_and_an_item_entry_that_item_alone() {
         use crate::people::sharing::What;
-        let given = Given::from([
+        let given = given_from([
             What::Vault {
                 scheme: "pass".into(),
                 vault: "v-team".into(),

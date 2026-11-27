@@ -13,7 +13,7 @@ use vendetta_protocol::{
 };
 
 #[derive(clap::Subcommand)]
-pub(crate) enum Command {
+pub enum Command {
     /// Providers, their vaults (* marks those agents see), and YOLO.
     Status {
         #[arg(long)]
@@ -98,7 +98,7 @@ fn print_json(value: &Value) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn command(command: Command) -> Result<()> {
+pub fn command(command: Command) -> Result<()> {
     // These two keep no connection open while a command runs.
     let command = match command {
         Command::Exec(args) => return super::exec::exec(args),

@@ -89,6 +89,18 @@ pub use wire::{
     read_frame_within, socket_path, socket_path_in, write_frame,
 };
 
+/// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which
+/// only tests set; `real` otherwise.
+pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
+    shortened(std::env::var(format!("VENDETTA_TEST_{name}_MS")).ok(), real)
+}
+
+fn shortened(millis: Option<String>, real: std::time::Duration) -> std::time::Duration {
+    millis
+        .and_then(|millis| millis.parse::<u64>().ok())
+        .map_or(real, std::time::Duration::from_millis)
+}
+
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.
 pub fn exit_on_panic() {
@@ -111,4 +123,23 @@ pub fn now_ms() -> u64 {
 /// [`now_ms`] as an `i64`, for fields stored signed.
 pub fn now_ms_i64() -> i64 {
     i64::try_from(now_ms()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_test_timer_takes_whole_milliseconds_and_ignores_anything_else() {
+        let real = Duration::from_secs(20);
+        assert_eq!(shortened(None, real), real);
+        assert_eq!(
+            shortened(Some("1500".into()), real),
+            Duration::from_millis(1500)
+        );
+        assert_eq!(shortened(Some("1.5".into()), real), real);
+        assert_eq!(shortened(Some(String::new()), real), real);
+        assert_eq!(timer("UNSET_IN_ANY_TEST", real), real);
+    }
 }

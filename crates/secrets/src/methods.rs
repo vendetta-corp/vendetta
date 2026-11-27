@@ -1,8 +1,8 @@
 //! The worker's `secret_*` methods (docs/protocol.md, "Secrets"): who may
-//! call each, their arguments, and their answers; `crate::secrets` does the
+//! call each, their arguments, and their answers; [`Secrets`] does the
 //! work. The control server finds the caller ([`Who`]) from the kernel's peer.
 
-use crate::secrets::{Ask, SaveAsk, Who, requests::Held};
+use crate::{Ask, SaveAsk, Secrets, Who, requests::Held};
 use anyhow::{Result, anyhow, bail};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -15,7 +15,7 @@ use vendetta_protocol::secrets::{
 };
 
 /// Whether `method` is one of these.
-pub(crate) fn serves(method: &str) -> bool {
+pub fn serves(method: &str) -> bool {
     method.starts_with("secret_")
 }
 
@@ -49,7 +49,7 @@ enum Role {
 }
 
 /// The owner's terminal, or a plugin acting for a paired device with `role`.
-fn owner_or(method: &str, who: &Who, role: Role) -> Result<()> {
+fn owner_or(secrets: &Secrets, method: &str, who: &Who, role: Role) -> Result<()> {
     match who {
         Who::Owner => Ok(()),
         Who::Plugin {
@@ -60,7 +60,7 @@ fn owner_or(method: &str, who: &Who, role: Role) -> Result<()> {
             if role == Role::Apps && !apps {
                 return Err(refuse(method, "the owner and the app plugin"));
             }
-            if role == Role::Cards && !crate::secrets::worker().approvals_on(name) {
+            if role == Role::Cards && !secrets.approvals_on(name) {
                 bail!("owner_only: {name}'s secret approvals are off");
             }
             Ok(())
@@ -75,13 +75,14 @@ fn owner_or(method: &str, who: &Who, role: Role) -> Result<()> {
 
 /// Whether `who` may set or confirm the policy: the owner's terminal or the
 /// app plugin.
-pub(crate) fn may_set_policy(who: &Who) -> Result<()> {
-    owner_or(wire::SECRET_POLICY_SET, who, Role::Apps)
+pub(crate) fn may_set_policy(secrets: &Secrets, who: &Who) -> Result<()> {
+    owner_or(secrets, wire::SECRET_POLICY_SET, who, Role::Apps)
 }
 
 /// Serves `method` for `who`, or refuses with `refusal` when the caller is
 /// no agent of this worker's and not the owner.
-pub(crate) fn serve(
+pub fn serve(
+    secrets: &Secrets,
     method: &str,
     params: Value,
     who: Result<Who, String>,
@@ -90,13 +91,18 @@ pub(crate) fn serve(
     let who = who.map_err(|why| {
         anyhow!("owner_only: {method} is for the owner, agents, and supervised plugins: {why}")
     })?;
-    serve_as(method, params, &who, stop)
+    serve_as(secrets, method, params, &who, stop)
 }
 
 /// As [`serve`] for a known caller: what a machine's host serves its agents
 /// with (`Who::Agent` by the machine-wrapped key).
-pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool) -> Result<Value> {
-    let secrets = crate::secrets::worker();
+pub fn serve_as(
+    secrets: &Secrets,
+    method: &str,
+    params: Value,
+    who: &Who,
+    stop: &AtomicBool,
+) -> Result<Value> {
     let value = match method {
         wire::SECRET_STATUS => {
             empty(&params)?;
@@ -157,12 +163,12 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
             serde_json::to_value(SecretRevealAnswer { values, granted })?
         }
         wire::SECRET_REQUESTS => {
-            owner_or(method, who, Role::Cards)?;
+            owner_or(secrets, method, who, Role::Cards)?;
             empty(&params)?;
             json!({"requests": secrets.requests()})
         }
         wire::SECRET_DECIDE => {
-            owner_or(method, who, Role::Cards)?;
+            owner_or(secrets, method, who, Role::Cards)?;
             let args: DecideArgs = args(params)?;
             serde_json::to_value(DecideAnswer {
                 grant: secrets.decide(who, &args)?,
@@ -170,7 +176,7 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
         }
         wire::SECRET_GRANTS => {
             if !matches!(who, Who::Agent(_)) {
-                owner_or(method, who, Role::Cards)?;
+                owner_or(secrets, method, who, Role::Cards)?;
             }
             empty(&params)?;
             serde_json::to_value(GrantsAnswer {
@@ -179,31 +185,31 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
         }
         wire::SECRET_REVOKE => {
             if !matches!(who, Who::Agent(_)) {
-                owner_or(method, who, Role::Cards)?;
+                owner_or(secrets, method, who, Role::Cards)?;
             }
             let args: RevokeArgs = args(params)?;
             secrets.revoke(who, &args.grant)?;
             json!({})
         }
         wire::SECRET_AUDIT => {
-            owner_or(method, who, Role::Approver)?;
+            owner_or(secrets, method, who, Role::Approver)?;
             let args: AuditArgs = args(params)?;
             let (entries, more) = secrets.audit_page(args.before, args.limit)?;
             serde_json::to_value(AuditAnswer { entries, more })?
         }
         wire::SECRET_POLICY => {
-            owner_or(method, who, Role::Approver)?;
+            owner_or(secrets, method, who, Role::Approver)?;
             empty(&params)?;
             serde_json::to_value(secrets.policy_view()?)?
         }
         wire::SECRET_POLICY_SET => {
-            owner_or(method, who, Role::Apps)?;
+            owner_or(secrets, method, who, Role::Apps)?;
             let args: PolicySetArgs = args(params)?;
             secrets.set_app_policy(who, args.policy)?;
             json!({})
         }
         wire::SECRET_POLICY_CONFIRM => {
-            owner_or(method, who, Role::Apps)?;
+            owner_or(secrets, method, who, Role::Apps)?;
             let args: PolicyConfirmArgs = args(params)?;
             secrets.confirm(who, &args.hash)?;
             json!({})
@@ -215,8 +221,8 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
             let args: ConfigSecretArgs = args(params)?;
             let wait = args
                 .wait_ms
-                .map_or(crate::secrets::CONFIG_WAIT, Duration::from_millis)
-                .min(crate::secrets::MAX_CONFIG_WAIT);
+                .map_or(crate::CONFIG_WAIT, Duration::from_millis)
+                .min(crate::MAX_CONFIG_WAIT);
             let value = secrets.config_value(name, &args.reference, wait, stop)?;
             serde_json::to_value(ConfigSecretAnswer { value })?
         }
@@ -257,7 +263,7 @@ pub(crate) fn serve_as(method: &str, params: Value, who: &Who, stop: &AtomicBool
 /// The caller check alone of a method the owner and approving plugins call,
 /// for the worker's Secrets page: reading it takes `secret_audit`'s, each
 /// action the check of the method it is.
-pub(crate) fn check(method: &str, who: &Who) -> Result<()> {
+pub(crate) fn check(secrets: &Secrets, method: &str, who: &Who) -> Result<()> {
     let role = match method {
         wire::SECRET_REQUESTS | wire::SECRET_DECIDE | wire::SECRET_GRANTS | wire::SECRET_REVOKE => {
             Role::Cards
@@ -266,20 +272,22 @@ pub(crate) fn check(method: &str, who: &Who) -> Result<()> {
         wire::SECRET_POLICY_SET | wire::SECRET_POLICY_CONFIRM => Role::Apps,
         _ => bail!("{method} takes no owner check"),
     };
-    owner_or(method, who, role)
+    owner_or(secrets, method, who, role)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn refused(method: &str, params: Value, who: &Who) -> bool {
-        serve_as(method, params, who, &AtomicBool::new(false))
+    fn refused(secrets: &Secrets, method: &str, params: Value, who: &Who) -> bool {
+        serve_as(secrets, method, params, who, &AtomicBool::new(false))
             .is_err_and(|error| error.to_string().starts_with("owner_only"))
     }
 
     #[test]
     fn plugins_never_pass_as_the_owner() {
+        let setup = crate::tests::setup();
+        let secrets = &setup.secrets;
         // Any supervised plugin, such as one an agent added to the config.
         let fake = Who::Plugin {
             name: "fake".into(),
@@ -300,7 +308,7 @@ mod tests {
             (wire::SECRET_POLICY_SET, json!({"policy": {"yolo": true}})),
             (wire::SECRET_POLICY_CONFIRM, json!({"hash": "h"})),
         ] {
-            assert!(refused(method, params, &fake), "{method}");
+            assert!(refused(secrets, method, params, &fake), "{method}");
         }
         // Telegram and Discord decide cards; only the app plugin sets or
         // confirms the policy.
@@ -310,16 +318,23 @@ mod tests {
             apps: false,
         };
         assert!(refused(
+            secrets,
             wire::SECRET_POLICY_SET,
             json!({"policy": {"yolo": true}}),
             &telegram
         ));
         assert!(refused(
+            secrets,
             wire::SECRET_POLICY_CONFIRM,
             json!({"hash": "h"}),
             &telegram
         ));
-        assert!(refused(wire::SECRET_REVEAL, reveal.clone(), &telegram));
+        assert!(refused(
+            secrets,
+            wire::SECRET_REVEAL,
+            reveal.clone(),
+            &telegram
+        ));
         // An agent decides nothing and never reads outside its vaults by flag.
         let agent = Who::Agent(vendetta_protocol::secrets::AgentRef {
             conversation_key: "c".into(),
@@ -344,10 +359,11 @@ mod tests {
                 json!({"references": ["test://Vault/Item"], "any_vault": true}),
             ),
         ] {
-            assert!(refused(method, params, &agent), "{method}");
+            assert!(refused(secrets, method, params, &agent), "{method}");
         }
         // A caller that is neither is refused outright.
         let error = serve(
+            secrets,
             wire::SECRET_STATUS,
             json!({}),
             Err("an agent of this worker's runs it".into()),

@@ -4005,6 +4005,7 @@ dependencies = [
  "vendetta-protocol",
  "vendetta-schedule",
  "vendetta-secret-exec",
+ "vendetta-secrets",
  "vendetta-tmux",
  "vendetta-ui-common",
  "vt100",
@@ -4596,6 +4597,22 @@ dependencies = [
  "tempfile",
  "vendetta-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "vendetta-secrets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-secret-exec",
 ]
 
 [[package]]

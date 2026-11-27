@@ -135,9 +135,9 @@ impl Supervision {
     /// A live supervised peer as secrets' caller: its name, whether it
     /// holds `approves_secrets`, and whether it is also the app plugin
     /// (`serves_apps`), which alone changes the policy.
-    pub(crate) fn secrets_plugin(&self, pid: u32) -> Option<crate::secrets::Who> {
+    pub(crate) fn secrets_plugin(&self, pid: u32) -> Option<vendetta_secrets::Who> {
         self.supervised(pid)
-            .map(|(name, manifest)| crate::secrets::Who::Plugin {
+            .map(|(name, manifest)| vendetta_secrets::Who::Plugin {
                 name,
                 approves: manifest.approves_secrets,
                 apps: manifest.approves_secrets && manifest.serves_apps,
@@ -337,7 +337,7 @@ impl Server {
         crate::agents::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
         crate::plugins::services::install(server.publisher());
-        crate::secrets::install(server.publisher());
+        crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
         Ok(server)
     }
@@ -832,10 +832,11 @@ fn serve(
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
                     // The Secrets page: whom `secret_audit` serves alone.
-                    if plugin == crate::plugins::ui::WORKER && page == crate::secrets::page::PAGE {
+                    if plugin == crate::plugins::ui::WORKER && page == vendetta_secrets::page::PAGE
+                    {
                         let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
                             .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
-                        crate::secrets::page::may_read(&who)?;
+                        vendetta_secrets::page::may_read(crate::secrets::worker(), &who)?;
                     }
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
@@ -861,20 +862,20 @@ fn serve(
                     // The worker's own nodes: it answers them itself.
                     if params["plugin"] == crate::plugins::ui::WORKER {
                         let (page, action, args) = crate::plugins::ui::worker_action(&params)?;
-                        let answer = if page == crate::secrets::page::PAGE {
+                        let answer = if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
                             let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
                                 .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
                             let secrets = crate::secrets::worker();
-                            let status = crate::secrets::page::cached_status();
-                            let answer = crate::secrets::page::act(
+                            let status = vendetta_secrets::page::cached_status();
+                            let answer = vendetta_secrets::page::act(
                                 secrets,
                                 &who,
                                 &action,
                                 &args,
                                 status.as_ref(),
                             )?;
-                            crate::secrets::page::refresh(secrets);
+                            vendetta_secrets::page::refresh(secrets);
                             answer
                         } else {
                             anyhow::bail!("ui_unknown: no page {page}");
@@ -975,11 +976,17 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "services" => Ok(crate::plugins::services::list()),
-                method if crate::control::methods::secrets::serves(method) => {
+                method if vendetta_secrets::methods::serves(method) => {
                     let who = secrets_caller(&mut control, supervision, peer_pid, reporter);
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
-                        crate::control::methods::secrets::serve(method, params, who, stop)
+                        vendetta_secrets::methods::serve(
+                            crate::secrets::worker(),
+                            method,
+                            params,
+                            who,
+                            stop,
+                        )
                     })
                 }
                 // Whoever the method names: checked here, from the kernel's peer.
@@ -1387,7 +1394,7 @@ fn secrets_caller(
     supervision: &Supervision,
     pid: u32,
     machine_link: bool,
-) -> Result<crate::secrets::Who, String> {
+) -> Result<vendetta_secrets::Who, String> {
     if machine_link {
         return Err("a machine's link does not serve secrets yet".into());
     }
@@ -1401,7 +1408,7 @@ fn secrets_caller(
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned)
         };
-        return Ok(crate::secrets::Who::Agent(
+        return Ok(vendetta_secrets::Who::Agent(
             vendetta_protocol::secrets::AgentRef {
                 conversation_key: text("conversation_key")
                     .or_else(|| text("process_key"))
@@ -1416,7 +1423,7 @@ fn secrets_caller(
     }
     control
         .terminal_owner_check()
-        .map(|()| crate::secrets::Who::Owner)
+        .map(|()| vendetta_secrets::Who::Owner)
         .map_err(|why| why.to_string())
 }
 

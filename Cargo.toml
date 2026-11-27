@@ -63,6 +63,7 @@ vendetta-kit = { path = "crates/kit" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-secret-exec = { path = "crates/secret-exec" }
+vendetta-secrets = { path = "crates/secrets" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 regex.workspace = true
@@ -74,6 +75,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
+vendetta-secrets = { path = "crates/secrets", features = ["samples"] }
 vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true

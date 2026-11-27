@@ -158,8 +158,8 @@ agent_vaults = ["test://Agents"]
 token = { secret = "test://Agents/GitHub PAT" }
 "#;
 
-struct Setup {
-    secrets: Secrets,
+pub(crate) struct Setup {
+    pub(crate) secrets: Secrets,
     calls: Arc<Mutex<Calls>>,
     state: Arc<Mutex<ProviderState>>,
     slow: Arc<std::sync::atomic::AtomicBool>,
@@ -171,7 +171,7 @@ struct Setup {
 }
 
 /// A worker's secrets with the fixture serving `test`, the config confirmed.
-fn setup() -> Setup {
+pub(crate) fn setup() -> Setup {
     let unconfirmed = unconfirmed();
     let hash = unconfirmed
         .secrets
@@ -205,6 +205,7 @@ fn unconfirmed() -> Setup {
             slow: slow.clone(),
         }),
         read,
+        Box::new(|| std::path::PathBuf::from("/nonexistent/config.toml")),
     );
     let notices = Arc::new(Mutex::new(Vec::new()));
     let told = notices.clone();

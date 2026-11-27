@@ -379,7 +379,7 @@ pub(crate) fn republish() -> Result<bool> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap();
     let (mut contributions, mut pages) = (Vec::new(), Vec::new());
-    if let Some((contribution, page)) = crate::secrets::page::published() {
+    if let Some((contribution, page)) = vendetta_secrets::page::published() {
         contributions.push(contribution);
         pages.push(page);
     }

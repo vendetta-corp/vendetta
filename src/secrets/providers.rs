@@ -2,7 +2,7 @@
 //! registry by name alone. The worker calls them as itself; they never hear
 //! of agents or grants.
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -13,6 +13,7 @@ use vendetta_protocol::secrets::{
     DESCRIBE, DescribeArgs, Described, ErrorCode, ProviderStatus, REVEAL, RevealArgs, Revealed,
     SEARCH, SERVICE_PREFIX, STATUS, SearchArgs, SearchResult, SecretRef, service_for,
 };
+use vendetta_secrets::coded;
 
 /// How often a call waiting for its provider looks again.
 const LOOK: Duration = Duration::from_millis(200);
@@ -33,16 +34,6 @@ pub(crate) fn served() -> Vec<(String, String)> {
         .collect();
     found.sort();
     found
-}
-
-/// The error text a failed call answers with: a code, then words that name
-/// no value and none of the provider's own output beyond its code.
-pub(crate) fn coded(code: ErrorCode, words: &str) -> anyhow::Error {
-    if words.is_empty() {
-        anyhow!("{}", code.as_str())
-    } else {
-        anyhow!("{}: {words}", code.as_str())
-    }
 }
 
 /// Calls `method` of `scheme`'s provider, waiting up to `wait` for one to

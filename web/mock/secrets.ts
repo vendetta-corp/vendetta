@@ -1,4 +1,4 @@
-// Secrets: the worker's Secrets settings page, as src/secrets/page.rs builds it
+// Secrets: the worker's Secrets settings page, as crates/secrets/src/page.rs builds it
 // (docs/dev/plugin-ui-secrets.md), published as plugin `vendetta` in the
 // `settings` slot from made-up secret_* data: a config change waiting for
 // Confirm, the providers, the vaults agents see, saves without asking, YOLO and
