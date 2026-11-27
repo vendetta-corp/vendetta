@@ -213,31 +213,37 @@ final class NewAgentTests: XCTestCase {
             memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil)
     }
 
-    func testTheServersProjectsComeFirstThenThePersonsOwnContainerProjects() {
+    func testChatsComesFirstThenTheServersProjectsThenThePersonsOwnContainerProjects() {
         let listed = [ProjectSession(name: "shop", cwd: "/home/nora/projects/shop")]
         XCTAssertEqual(
             ProjectSession.launchable(listed, containers: [container("shop"), container("groceries"), container("garden", .stopped)])
                 .map(\.name),
-            ["shop", "groceries", "garden"])
+            [Kit.constants.chats, "shop", "groceries", "garden"])
         // No tmux at all: the server lists none, and a container project is still offered.
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("groceries")]),
-            [ProjectSession(name: "groceries", cwd: "/home/nora/projects/groceries")])
-        XCTAssertEqual(ProjectSession.launchable([], containers: []), [])
+            [.chats, ProjectSession(name: "groceries", cwd: "/home/nora/projects/groceries")])
+        XCTAssertEqual(ProjectSession.launchable([], containers: []), [.chats])
     }
 
-    /// The Master runs alone in its project: no new agent is offered it.
-    func testTheMastersProjectIsNotOffered() {
-        let listed = [ProjectSession(name: "master", cwd: "/home/nora/master")]
-        XCTAssertEqual(
-            ProjectSession.launchable(listed, containers: [container("master"), container("pinebox")], masterProject: "master")
-                .map(\.name),
-            ["pinebox"])
+    /// Chats names no folder, even where the server lists its session with
+    /// one: the worker makes each new chat its own.
+    func testChatsIsOfferedOnceWithNoFolder() {
+        let listed = [
+            ProjectSession(name: Kit.constants.chats, cwd: "/home/nora/.local/share/vendetta/chats"),
+            ProjectSession(name: "shop", cwd: "/home/nora/projects/shop"),
+        ]
+        let offered = ProjectSession.launchable(listed, containers: [])
+        XCTAssertEqual(offered.map(\.name), [Kit.constants.chats, "shop"])
+        XCTAssertEqual(offered.first?.cwd, "")
+        XCTAssertTrue(offered.first?.isChats ?? false)
+        // Another person's shared project of that name is theirs, not one's own Chats.
+        XCTAssertFalse(ProjectSession(name: Kit.constants.chats, cwd: "", group: "g1", sharedBy: "Ana").isChats)
     }
 
     func testAContainerProjectStillBeingMadeIsNotOffered() {
-        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", .absent)]), [])
-        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [])
+        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", .absent)]), [.chats])
+        XCTAssertEqual(ProjectSession.launchable([], containers: [container("soup", repo: "")]), [.chats])
     }
 
     /// Its create job done, a project the list still reads absent is offered.
@@ -246,12 +252,12 @@ final class NewAgentTests: XCTestCase {
             id: "j1", kind: .projectCreate, person: nil, target: "soup", step: "ready", steps: ["ready"], labels: nil, step_label: nil, state: .done,
             error: nil, started_ms: 1, ended_ms: 2, title: nil, connect: nil)
         XCTAssertEqual(
-            ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), ["soup"])
+            ProjectSession.launchable([], containers: [container("soup", .absent)], jobs: Jobs([done])).map(\.name), [Kit.constants.chats, "soup"])
         // Beside a project another person shares: both are offered.
         let share = WireReceivedShare(id: "r1", project: "recipes", group: "g-ana-recipes", by: "Ana", person: "ana", state: .linked)
         XCTAssertEqual(
             ProjectSession.launchable([], containers: [container("soup", .absent)], received: [share], jobs: Jobs([done])).map(\.id),
-            ["soup", "g-ana-recipes"])
+            [Kit.constants.chats, "soup", "g-ana-recipes"])
     }
 
     /// The worker answers `list_tmux_sessions` with no sessions when no tmux runs.
@@ -267,9 +273,9 @@ final class NewAgentTests: XCTestCase {
         ]
         let own = ProjectSession(name: "qa-hello", cwd: "/home/qa1/projects/qa-hello")
         let offered = ProjectSession.launchable([own], containers: [], received: received)
-        XCTAssertEqual(offered, [own, ProjectSession(name: "qa-hello", cwd: "", group: "g7", sharedBy: "Test")])
+        XCTAssertEqual(offered, [.chats, own, ProjectSession(name: "qa-hello", cwd: "", group: "g7", sharedBy: "Test")])
         // An own project and a shared one of the same name are each their own row.
-        XCTAssertEqual(offered.map(\.id), ["qa-hello", "g7"])
+        XCTAssertEqual(offered.map(\.id), [Kit.constants.chats, "qa-hello", "g7"])
     }
 
     func testARunningAgentsModelChangesWhereItsProviderTakesIt() {

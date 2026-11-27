@@ -619,7 +619,8 @@ export function handleAgents(ws: any, frame: J) {
       launches.push(structuredClone(args));
       // `group` names a received shared project's group: the agent starts there, at its sharer's.
       const sharedGroup = typeof args.group === "string" ? groups.find((x) => x.id === args.group && x.shared_by) : undefined;
-      const project = sharedGroup?.name ?? args.project ?? "project";
+      // As the worker: neither a project nor a folder is a chat, in Chats.
+      const project = sharedGroup?.name ?? (args.project || "Chats");
       const g = sharedGroup ?? groups.find((x) => x.name === project && !x.shared_by) ?? { id: "g-" + newId(), name: project };
       if (!groups.includes(g)) {
         groups.push(g);

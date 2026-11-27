@@ -1942,9 +1942,9 @@ pub enum Refusal {
     /// Voice on any project.
     #[serde(rename = "sharing_not_here")]
     SharingNotHere,
-    /// A person's Master's project takes what the person has.
-    #[serde(rename = "sharing_master")]
-    SharingMaster,
+    /// A person's Chats takes what the person has.
+    #[serde(rename = "sharing_chats")]
+    SharingChats,
     /// No such person, project, skill, server, vault, or item.
     #[serde(rename = "sharing_unknown")]
     SharingUnknown,
@@ -1975,7 +1975,7 @@ impl Refusal {
             "starting" => Self::Starting,
             "owner_only" => Self::OwnerOnly,
             "sharing_not_here" => Self::SharingNotHere,
-            "sharing_master" => Self::SharingMaster,
+            "sharing_chats" => Self::SharingChats,
             "sharing_unknown" => Self::SharingUnknown,
             "sharing_busy" => Self::SharingBusy,
             _ => return None,
@@ -2012,7 +2012,7 @@ impl Refusal {
             }
             Self::OwnerOnly => "Only you can change this, not an agent.",
             Self::SharingNotHere => "This can't be shared there.",
-            Self::SharingMaster => "Their Master gets what they have.",
+            Self::SharingChats => "Their Chats gets what they have.",
             Self::SharingUnknown => "That isn't there any more.",
             Self::SharingBusy => "Sharing is being changed right now. Try again.",
         }
@@ -2172,10 +2172,6 @@ pub struct Features {
     /// This device's person is the admin: it manages people (People).
     #[serde(default)]
     pub admin: bool,
-    /// The project the Master runs in: the apps list it as no project, as the
-    /// Master's own row stands for it. Absent without a Master.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub master_project: Option<String>,
     /// The server takes the `live` frame and shows Live Activities through
     /// APNs (`[plugins.app.apns]` set).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2253,6 +2249,10 @@ pub struct Snapshot {
 
 /// The newest messages of each chat a snapshot carries.
 pub const SNAPSHOT_MESSAGES: usize = 20;
+
+/// The project Vendetta makes and keeps itself: the Master's and every chat
+/// started without a project. Every list shows it right below the Master.
+pub const CHATS: &str = "Chats";
 /// The most messages one `older` reply carries.
 pub const MAX_OLDER: usize = 100;
 

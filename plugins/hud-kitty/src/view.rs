@@ -248,6 +248,7 @@ mod tests {
                 window_index: pid,
                 window_name: "tab".into(),
             }],
+            master: false,
             muted: false,
             conversation_key: String::new(),
             manager: false,

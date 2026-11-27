@@ -238,14 +238,16 @@ extension AppModel {
     /// run with; a part left out is the config's. An agent's `prompt` is its
     /// first message, shown in the chat at once and sent once it takes input,
     /// with `attachments`, photos and voice notes. An `ephemeral` one goes
-    /// once idle for the server's `ephemeral_after_ms`.
+    /// once idle for the server's `ephemeral_after_ms`. One in Chats sends
+    /// neither project nor folder.
     @discardableResult
     func startAgent(
         in project: ProjectSession, provider: String?, pick: LaunchPick = LaunchPick(), manager: Bool = false,
         members: [String] = [], task: String = "", team: LaunchPick = LaunchPick(), prompt: String = "",
         ephemeral: Bool = false, attachments: [OutgoingAttachment] = []
     ) async -> Bool {
-        var args: [String: JSON] = ["project": .string(project.name), "cwd": .string(project.cwd)]
+        // Chats names no project: the worker makes the new chat a folder of its own there.
+        var args: [String: JSON] = project.isChats ? [:] : ["project": .string(project.name), "cwd": .string(project.cwd)]
         // A received shared project starts it at its sharer's, by its group.
         if let group = project.group {
             args["group"] = .string(group)

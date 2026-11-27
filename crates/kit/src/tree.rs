@@ -3,6 +3,7 @@
 //! none of whose managers share its project also at the top of its own, a
 //! project's page with its teams together, pinned projects and chats first,
 //! a project's search, and Simple mode's flat lists.
+pub use crate::constants::CHATS;
 use crate::models::AgentState;
 use std::collections::{HashMap, HashSet};
 
@@ -328,7 +329,13 @@ pub fn tree(topics: &[TreeTopic], groups: &[(&str, &str)], query: &Query) -> Tre
             (latest, section)
         })
         .collect();
-    sections.sort_by(|(la, a), (lb, b)| lb.cmp(la).then_with(|| a.title.cmp(&b.title)));
+    // Chats first, right below the Master; then by latest activity.
+    sections.sort_by(|(la, a), (lb, b)| {
+        (b.title == CHATS)
+            .cmp(&(a.title == CHATS))
+            .then_with(|| lb.cmp(la))
+            .then_with(|| a.title.cmp(&b.title))
+    });
     Tree {
         master,
         sections: sections.into_iter().map(|(_, section)| section).collect(),
@@ -440,8 +447,9 @@ fn sub_blocks(block: &[Row]) -> Vec<&[Row]> {
     blocks(&block[1..])
 }
 
-/// Pinned projects first in pin order, then the rest in their own order;
-/// inside each, pinned chats first in pin order, and so in each team at any depth.
+/// Chats first, then pinned projects in pin order, then the rest in their own
+/// order; inside each, pinned chats first in pin order, and so in each team at
+/// any depth.
 pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&str]) -> Tree {
     let rank = |id: &str, order: &[&str]| order.iter().position(|p| *p == id);
     fn arranged(rows: &[Row], topics: &[TreeTopic], chats: &[&str], out: &mut Vec<Row>) {
@@ -473,7 +481,7 @@ pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&s
         .collect();
     let mut top: Vec<Section> = Vec::new();
     sections.retain(|s| {
-        if rank(&s.title, projects).is_some() {
+        if s.title != CHATS && rank(&s.title, projects).is_some() {
             top.push(s.clone());
             false
         } else {
@@ -481,6 +489,10 @@ pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&s
         }
     });
     top.sort_by_key(|s| rank(&s.title, projects));
+    let chats = sections.iter().position(|s| s.title == CHATS);
+    if let Some(chats) = chats {
+        top.insert(0, sections.remove(chats));
+    }
     top.extend(sections);
     Tree {
         master: tree.master,

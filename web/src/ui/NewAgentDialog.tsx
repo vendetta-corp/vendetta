@@ -2,7 +2,8 @@
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
-import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { type Choice, type LaunchProject, choiceArgs, launchableProviders, machineOnlyWords, machineProvider, machineProviders, keepChoice, launchKey, launchNote, launchPlace, launchProjects, launchWhere, CHATS_NOTE, modelProblem, providerChoices, rankProjects, shortPath, teamArg } from "../kit/launch";
+import { CHATS } from "../kit/constants";
 import { readLocal, writeLocal } from "../model/storage";
 import { store, useApp } from "../model/store";
 import { Avatar, Button, Dialog, Empty, ProviderIcon, Segmented, TeamTags, Spinner, cx, providerName } from "./common";
@@ -41,10 +42,9 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const received = useApp((s) => s.state.shares?.received);
   const jobs = useApp((s) => s.state.jobs);
   const admin = useApp((s) => s.state.admin);
-  const masterProject = useApp((s) => s.state.masterProject);
   const projects = useMemo(
-    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs, masterProject) : undefined),
-    [listed, containers, received, manager, jobs, masterProject],
+    () => (listed || containers?.length || received?.some((r) => r.group) ? launchProjects(listed ?? [], containers ?? [], manager ? [] : (received ?? []), jobs) : undefined),
+    [listed, containers, received, manager, jobs],
   );
   /** A project made here, then offered with the others. */
   const [making, setMaking] = useState(false);
@@ -68,7 +68,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
   const [all, setAll] = useState(false);
   const [place, setPlace] = useState<string | undefined>(() => {
     const first = chosen?.map((id) => live.topics[id]).find(Boolean);
-    return project ?? ((first?.group && live.groups[first.group]?.name) || undefined);
+    // A manager starts in Chats unless the owner picks another.
+    return project ?? ((first?.group && live.groups[first.group]?.name) || (manager || first ? CHATS : undefined));
   });
   const [request, setRequest] = useState("");
   const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
@@ -152,8 +153,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     // A machine's agent is one machines run: the server's default may be another its image lacks.
     // Simple mode leaves the provider and its model and effort to the server, but in a machine.
     const launch = simple
-      ? { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? inMachineProvider() : undefined, ...(p.group ? { group: p.group } : {}), prompt: firstMessage }
-      : { project: p.name, cwd: p.cwd, provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice), ...(p.group ? { group: p.group } : {}) };
+      ? { ...launchWhere(p), provider: machineOnly(p) ? inMachineProvider() : undefined, prompt: firstMessage }
+      : { ...launchWhere(p), provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -375,7 +376,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               <Folder size={16} aria-hidden />
               <span className="project-option__text">
                 <span className="project-option__name">{highlight(p.name, query)}</span>
-                {p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
+                {p.chats ? <span className="muted small">{CHATS_NOTE}</span> : p.by ? <span className="muted small">Shared by {p.by}</span> : (!simple || projects!.filter((o) => o.name === p.name).length > 1) && <span className="mono muted">{highlight(shortPath(p.cwd), query)}</span>}
               </span>
               {!!running && <span className="project-option__live muted small num">{running} live</span>}
               {!runs(p) && <span className="project-option__live muted small">{machineOnlyWords(harnesses)}</span>}

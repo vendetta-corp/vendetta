@@ -41,7 +41,12 @@ impl Choice {
 pub struct CreateAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// Its working directory. With `project` empty too, a chat: in Chats, in
+    /// a folder Vendetta makes, named from `name`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cwd: String,
+    /// The project session whose Agents tab shows it; empty takes the cwd's
+    /// git root's, or Chats outside any repository.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

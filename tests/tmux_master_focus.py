@@ -87,31 +87,34 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
     # Keep history and runtime files independent of the user's chooser state.
     ENV["XDG_STATE_HOME"] = str(temp / "state")
     ENV["XDG_RUNTIME_DIR"] = str(temp / "runtime")
+    ENV["XDG_DATA_HOME"] = str(temp / "data")
     (temp / "runtime").mkdir(mode=0o700)
     config = temp / "config.toml"
-    config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "sessions"\ntui.sort = "name"\ntui.refresh_ms = 250\ntui.focus = "tree"\n[tui.compact]\nmode = "never"\n[master]\nproject = "z-custom-master"\n' + owned_worker.TREE_LAYOUT)
+    config.write_text('tui.view = "all"\nicons = "text"\ntui.expand = "sessions"\ntui.sort = "name"\ntui.refresh_ms = 250\ntui.focus = "tree"\n[tui.compact]\nmode = "never"\n' + owned_worker.master_start() + owned_worker.TREE_LAYOUT)
     try:
-        for session in ["alpha", "other-client", "z-custom-master"]:
-            tmux("-f", "/dev/null", "new-session", "-d", "-s", session, "sleep 300")
-        tmux("rename-window", "-t", "=z-custom-master:", "Master choices")
+        # The Master's session is Chats; its agent runs in the Master's folder.
+        folder = owned_worker.master_directory(ENV, make=True)
+        for session in ["alpha", "other-client", "Chats"]:
+            tmux("-f", "/dev/null", "new-session", "-d", "-s", session,
+                 *(["-c", str(folder)] if session == "Chats" else []), "sleep 300")
         # The Master agent runs in a background window; the project's selected
         # terminal stays an ordinary shell, which the shortcut must not choose.
         agent = temp / "codex"
         agent.write_text("import ctypes, signal\nctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)\n"
                          "while True: signal.pause()\n")
-        target = tmux("new-window", "-d", "-t", "=z-custom-master:", "-n", "Master agent",
+        target = tmux("new-window", "-d", "-t", "=Chats:", "-n", "Master agent", "-c", str(folder),
                       "-P", "-F", "#{pane_id}", f"python3 {shlex.quote(str(agent))}")
         socket = tmux("display-message", "-p", "#{socket_path}")
         # The chooser finds agents through an owned worker serving this server.
         worker_config = temp / "worker.toml"
-        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n[master]\nproject = "z-custom-master"\n'
-                                 + owned_worker.TMUX_KEYS)
+        worker_config.write_text(f'[plugins.host-tmux]\nsocket = {socket!r}\n'
+                                 + owned_worker.master_start() + owned_worker.TMUX_KEYS)
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / "worker.log"))
         # The Master is called Master wherever it is listed, and keeps that name.
         rpc = owned_worker.Control(ENV)
         master = hostless_control.wait_for(lambda: next((agent for agent in rpc.call("list_agents")["agents"]
                                                      if agent["pane"] == target), None), "Master was not listed")
-        assert master["title"] == "Master", master
+        assert master["title"] == "Master" and master.get("master") and master["project"] == "Chats", master
         entry = next(entry for entry in rpc.call("list_history")["entries"]
                      if entry["conversation_key"] == master["conversation_key"])
         assert entry["title"] == "Master", entry
@@ -149,14 +152,19 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
                 print(screen())
                 raise
             assert current(first_client).endswith(chooser), "M-A closed full-screen chooser"
-            assert "Master choices" in screen(), "Master header did not expand for choosing a terminal"
+            # The Master has its own header, above Chats, which keeps its other terminals.
+            lines = screen().splitlines()
+            master_row = next((i for i, line in enumerate(lines) if "Master" in line and "Codex" not in line), None)
+            chats_row = next((i for i, line in enumerate(lines) if "Chats" in line), None)
+            assert master_row is not None and (chats_row is None or master_row < chats_row), screen()
             assert "Enter delete" not in screen(), "M-A did not cancel destructive confirmation"
-            assert tmux("has-session", "-t", "=z-custom-master") == ""
+            assert tmux("has-session", "-t", "=Chats") == ""
             # User navigation and periodic refresh must not snap back to Master.
+            # Tab goes to the next header: Chats, right below the Master.
             send(first_fd, b"\t")
-            wait_for(lambda: selected("alpha"), "navigation away from Master failed")
+            wait_for(lambda: selected("Chats"), "navigation away from Master failed")
             time.sleep(0.4)
-            assert selected("alpha"), "refresh reset user navigation"
+            assert selected("Chats"), "refresh reset user navigation"
         # Preview entry uses tmux's extended key encoding, then actual M-A must
         # leave interaction locally instead of sending the escape sequence onward.
         send(first_fd, b"\x1bA")
@@ -169,14 +177,14 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         assert current(first_client).endswith(chooser)
         clients_before = tmux("list-clients", "-F", "#{client_name}")
         send(first_fd, b"\r")
-        wait_for(lambda: current(first_client) == f"z-custom-master:{target}",
+        wait_for(lambda: current(first_client) == f"Chats:{target}",
                  "direct chooser nested an attachment instead of switching the existing client")
         assert tmux("list-clients", "-F", "#{client_name}") == clients_before, "navigation created another tmux client"
         wait_for(lambda: chooser not in tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines(), "chooser did not exit")
         tmux("switch-client", "-c", first_client, "-t", "=alpha")
         send(first_fd, b"\x1bA")
         try:
-            wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "outside M-A did not switch exact Master client/pane")
+            wait_for(lambda: current(first_client) == f"Chats:{target}", "outside M-A did not switch exact Master client/pane")
         except AssertionError:
             print("OUTSIDE CLIENTS:", tmux("list-clients", "-F", "#{client_name} #{client_session} #{pane_id} #{pane_tty}"))
             raise
@@ -195,7 +203,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         # Popup keeps its terminal and selects Master; only explicit Enter opens.
         assert current(first_client) == before, "popup M-A opened Master prematurely"
         send(first_fd, b"\r")
-        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "popup M-A did not select Master")
+        wait_for(lambda: current(first_client) == f"Chats:{target}", "popup M-A did not select Master")
         assert current(second_client) == other_before
         print("PASS lowercase M-d history unchanged and popup M-A selects without closing")
 
@@ -207,7 +215,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         clients_before = tmux("list-clients", "-F", "#{client_name}")
         subprocess.run([str(BINARY), "--socket", socket, "--config", str(config), "master-focus"],
                        env=origin_env, check=True, capture_output=True, timeout=10)
-        assert current(first_client) == f"z-custom-master:{target}"
+        assert current(first_client) == f"Chats:{target}"
         assert current(second_client) == other_before
         assert tmux("list-clients", "-F", "#{client_name}") == clients_before
         print("PASS implicit originating client switches without nesting")
@@ -231,16 +239,16 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         tmux("switch-client", "-c", first_client, "-t", target)
         tmux("switch-client", "-c", first_client, "-t", "=alpha")
         send(first_fd, b"\x1bD")
-        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "M-D from a shell did not open the latest agent")
+        wait_for(lambda: current(first_client) == f"Chats:{target}", "M-D from a shell did not open the latest agent")
         send(first_fd, b"\x1bD")
         wait_for(lambda: current(first_client) == f"worker:{worker}", "M-D did not open the previous agent")
         send(first_fd, b"\x1bD")
-        wait_for(lambda: current(first_client) == f"z-custom-master:{target}", "M-D did not toggle back")
+        wait_for(lambda: current(first_client) == f"Chats:{target}", "M-D did not toggle back")
         assert current(second_client) == other_before, "M-D moved the unrelated client"
         tmux("kill-pane", "-t", worker)
         send(first_fd, b"\x1bD")
         time.sleep(0.5)
-        assert current(first_client) == f"z-custom-master:{target}", "M-D left for a pane without an agent"
+        assert current(first_client) == f"Chats:{target}", "M-D left for a pane without an agent"
         result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),
                                  "last-agent", "--client", first_client],
                                 env=ENV, text=True, capture_output=True, timeout=10)
@@ -254,7 +262,7 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
                                  "agent-focus", target, "--client", first_client],
                                 env=ENV, text=True, capture_output=True, timeout=10)
         assert result.returncode == 0 and not result.stderr, result.stderr
-        assert current(first_client) == f"z-custom-master:{target}"
+        assert current(first_client) == f"Chats:{target}"
         assert current(second_client) == other_before, "agent-focus moved the unrelated client"
         tmux("switch-client", "-c", first_client, "-t", "=alpha")
         for pane, error in [(shell, "No live agent"), ("alpha", "by its ID")]:
@@ -266,7 +274,11 @@ with tempfile.TemporaryDirectory(prefix="vendetta-master-focus-") as temporary:
         print("PASS agent-focus opens only a live agent's exact pane on the named client")
 
         # An absent configured Master fails without creating sessions or moving clients.
-        config.write_text(config.read_text().replace("z-custom-master", "missing-master"))
+        tmux("kill-pane", "-t", target)
+        rpc = owned_worker.Control(ENV)
+        hostless_control.wait_for(lambda: not any(agent.get("master") for agent in rpc.call("list_agents")["agents"]),
+                                  "The stopped Master was still listed")
+        rpc.close()
         before_sessions = tmux("list-sessions", "-F", "#{session_id}")
         before = current(first_client)
         result = subprocess.run([str(BINARY), "--socket", socket, "--config", str(config),

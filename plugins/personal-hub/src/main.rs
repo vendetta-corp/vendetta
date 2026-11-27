@@ -87,8 +87,8 @@ fn validate(settings: &Settings, master: &Master) -> Result<()> {
         "plugins.personal-hub.executable is empty"
     );
     ensure!(
-        !master.project.trim().is_empty(),
-        "The Personal Hub needs [master] project"
+        master.on(),
+        "The Personal Hub needs a Master: set [master.start]"
     );
     Ok(())
 }
@@ -401,7 +401,7 @@ fn run() -> Result<()> {
             executable: settings.executable,
             vault: settings.vault,
         },
-        project: file.master.project,
+        project: vendetta_protocol::CHATS.to_owned(),
         state: Mutex::new(hub::load(&path)?),
         path,
         gate: Mutex::default(),
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn settings_need_a_vault_and_the_master() {
         let file: File = toml::from_str(
-            "[master]\nproject = \"master\"\n[plugins.personal-hub]\nvault = \"/vault\"\n[plugins.other]\nx = 1\n",
+            "[master.start]\nharness = \"claude\"\n[plugins.personal-hub]\nvault = \"/vault\"\n[plugins.other]\nx = 1\n",
         )
         .unwrap();
         validate(&file.plugins.hub, &file.master).unwrap();

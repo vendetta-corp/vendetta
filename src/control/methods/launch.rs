@@ -28,7 +28,7 @@ fn harness_call(control: &mut Control, name: &str, arguments: Value) -> Result<V
 
 fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    let (project, settings) = crate::agents::master_start::settings()?;
+    let (project, folder, settings) = crate::agents::master_start::settings()?;
     let guard = crate::agents::master_start::Guard::acquire(control.host.socket(), &project)?;
     if let Some((_, pane)) = control.master_candidate(&project)? {
         return Ok(Control::master_result(&project, &pane, false));
@@ -50,8 +50,8 @@ fn start_master(control: &mut Control, _name: &str, arguments: Value) -> Result<
         },
         None => LaunchDestination::New { name: &project },
     };
-    let cwd = settings.cwd.to_str().context("Invalid Master cwd")?;
-    let command = crate::agents::master_start::command(&settings, &settings.cwd, None)?;
+    let cwd = folder.to_str().context("Invalid Master cwd")?;
+    let command = crate::agents::master_start::command(&settings, &folder, None)?;
     let command: Vec<&str> = command.iter().map(String::as_str).collect();
     let receipt =
         control
@@ -182,17 +182,38 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         !args.ephemeral || args.placement != Placement::Terminal,
         "An ephemeral agent starts in its project's Agents tab, not a terminal window"
     );
-    ensure!(
-        !args.ephemeral || control.master_project() != Some(args.project.as_str()),
-        "The Master is never ephemeral"
-    );
     for (name, choice) in &args.team {
         let team_provider = crate::agents::harnesses::launchable(Some(name))?;
         crate::agents::harnesses::arguments(&team_provider, choice)?;
     }
+    // Without a project or cwd, a chat: in Chats, in a folder of its own,
+    // made only once everything else is checked, and never for a check.
+    let chat = args.cwd.is_empty() && args.project.is_empty();
+    if args.check_only && chat {
+        if args.placement != Placement::Terminal {
+            args.project = vendetta_protocol::CHATS.into();
+        }
+    } else if args.placement == Placement::Terminal {
+        if args.cwd.is_empty() {
+            args.cwd = crate::agents::chats::new_folder(args.name.as_deref())?;
+        }
+    } else {
+        (args.project, args.cwd) =
+            crate::agents::chats::place(&args.project, &args.cwd, args.name.as_deref())?;
+    }
+    ensure!(
+        !args.ephemeral
+            || !crate::agents::master_start::is_master(
+                control.master_project(),
+                &args.project,
+                &args.cwd,
+            ),
+        "The Master is never ephemeral"
+    );
     let cwd = Path::new(&args.cwd);
     ensure!(
-        cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control),
+        (args.check_only && chat)
+            || (cwd.is_absolute() && cwd.is_dir() && !args.cwd.chars().any(char::is_control)),
         "cwd must be an existing absolute directory"
     );
     let launcher = control.creator();

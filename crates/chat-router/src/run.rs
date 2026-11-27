@@ -96,7 +96,7 @@ impl Runtime {
                         let transcriber = vendetta_transcription::Worker::offered(&client, control.clone(), name)?
                             .map(|worker| Box::new(worker) as Box<dyn vendetta_transcription::Transcriber>);
                         let mut router = router::Router::open(path, backend.clone(), transport,
-                            master.project.clone(), shutdown.clone(), transcriber)?;
+                            master.on(), shutdown.clone(), transcriber)?;
                         router.configure_harnesses(client.harnesses()?);
                         let options = client.call("launch_options", serde_json::json!({}))?;
                         router.configure_default_provider(default_provider(&options));

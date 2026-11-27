@@ -804,7 +804,7 @@ fn command_with_resume<H: Host + ?Sized>(
     resume: Option<&ResumeGuard>,
 ) -> Result<LaunchReceipt> {
     let project = host.launch_project(&destination)?;
-    let guard = master_guard(host, &project)?;
+    let guard = master_guard(host, &project, cwd)?;
     if let Some(guard) = &guard {
         return master_command_with_resume(
             host,
@@ -823,11 +823,15 @@ fn command_with_resume<H: Host + ?Sized>(
     place(host, cwd, destination, command)
 }
 
+/// A launch into the Master's folder in its project is the Master's, under
+/// its single-launch fence; any other in Chats is an ordinary chat.
 fn master_guard<H: Host + ?Sized>(
     host: &H,
     project: &str,
+    cwd: &str,
 ) -> Result<Option<crate::agents::master_start::Guard>> {
-    if crate::agents::master_start::project(host.socket())? == Some(project) {
+    let master = crate::agents::master_start::project(host.socket())?;
+    if crate::agents::master_start::is_master(master, project, cwd) {
         Ok(Some(crate::agents::master_start::Guard::acquire(
             host.socket(),
             project,
@@ -900,7 +904,8 @@ pub(crate) fn observe_master_start<H: Host + ?Sized>(host: &H, _server: &str, pa
     let mut agents = panes
         .iter()
         .filter(|pane| !pane.dead && pane.project() == project)
-        .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
+        .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)))
+        .filter(|(_, agent)| vendetta_protocol::is_master_directory(&agent.cwd));
     let Some((pane, agent)) = agents.next() else {
         return;
     };
@@ -945,15 +950,29 @@ fn validate_launch(cwd: &str, command: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Whether a pane of the Master's `project` is the Master's: an agent of it
+/// runs in the Master's folder, or, with none known, the pane is there.
+pub(crate) fn master_pane(project: &str, pane: &Pane) -> bool {
+    pane.project() == project
+        && if pane.agents.is_empty() {
+            vendetta_protocol::is_master_directory(&pane.cwd)
+        } else {
+            pane.agents
+                .iter()
+                .any(|agent| vendetta_protocol::is_master_directory(&agent.cwd))
+        }
+}
+
 /// A snapshot agent is authoritative even when tmux reports a shell. Without
 /// an agent identity, only a verified empty shell is safe: a child or non-shell
 /// root can be a provider still starting, or one whose identity was lost.
+/// Chats' other panes are its chats, never the Master's.
 pub(crate) fn ensure_master_panes_absent<'a>(
     project: &str,
     panes: impl Iterator<Item = &'a Pane>,
     processes: &std::collections::HashMap<u32, (u32, String)>,
 ) -> Result<()> {
-    for pane in panes.filter(|pane| pane.project() == project && !pane.dead) {
+    for pane in panes.filter(|pane| !pane.dead && master_pane(project, pane)) {
         ensure!(
             pane.agents.is_empty(),
             "Master project {project} already has a live agent in {}; use the current Master rather than launching or restoring another conversation",

@@ -360,7 +360,7 @@ def main():
     config = Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml'
     config.parent.mkdir()
     config.write_text(
-        owned_worker.tmux_table(tmux_socket) + '[master]\nproject = "bench-master"\n'
+        owned_worker.tmux_table(tmux_socket) +
         f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
         f'public_url = "wss://example.invalid:{port}/v1"\n' + ('' if args.no_extra else extra_config(root)))
     raw = root / 'raw.py'

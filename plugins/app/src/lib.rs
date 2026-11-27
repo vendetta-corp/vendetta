@@ -164,8 +164,7 @@ pub fn start(
         teams: true,
         voice_max_seconds: settings.voice.max_seconds,
         rewrite: settings.narration.rewrite.clone(),
-        master_project: master.project.clone(),
-        kept_project: master.kept.clone(),
+        has_master: master.on(),
         idle: app_server::IDLE,
     });
     // References that open nowhere else link to the web client there.

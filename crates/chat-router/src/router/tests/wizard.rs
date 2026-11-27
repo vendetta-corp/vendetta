@@ -108,24 +108,76 @@ fn session_wizard_offers_the_workers_providers_and_binds_one_without_profiles() 
     );
 }
 
+fn menu_labels(harness: &Arc<Mutex<Harness>>) -> Vec<String> {
+    harness.lock().sent.last().unwrap()["reply_markup"]["inline_keyboard"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap())
+        .map(|button| button["text"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[test]
-fn session_picker_excludes_only_the_configured_master_project() {
-    for (master, offered) in [("", true), ("exist", true), ("existing", false)] {
-        let (_directory, harness, mut router) = session_fixture();
-        router.master_project = master.into();
-        wizard_begin(&mut router, destination(Some("new-chat")));
-        let harness = harness.lock();
-        let menu = harness.sent.last().unwrap();
-        let buttons = menu["reply_markup"]["inline_keyboard"].as_array().unwrap();
-        assert_eq!(
-            buttons
-                .iter()
-                .flat_map(|row| row.as_array().unwrap())
-                .any(|button| button["text"] == "existing"),
-            offered
-        );
-        assert!(harness.calls.iter().all(|(name, _)| name != "create_agent"));
+fn session_picker_offers_a_new_chat_then_chats_first_never_the_masters_folder() {
+    let (directory, harness, mut router) = session_fixture();
+    let chat = directory.path().join("chat");
+    fs::create_dir(&chat).unwrap();
+    harness.lock().history = vec![
+        json!({"project":"history-project","cwd":directory.path()}),
+        json!({"project":vendetta_protocol::CHATS,"cwd":directory.path(),"master":true}),
+        json!({"project":vendetta_protocol::CHATS,"cwd":chat}),
+    ];
+    router.configure_launch_providers(vec![ProviderId::new("codex").unwrap()]);
+    let destination = destination(Some("new-chat"));
+    wizard_begin(&mut router, destination.clone());
+    assert_eq!(
+        menu_labels(&harness),
+        [
+            "New chat",
+            "Chats",
+            "history-project",
+            "existing",
+            "Type project/path",
+            "Cancel"
+        ]
+    );
+    // Chats is a chat's folder, never the Master's.
+    for label in ["Chats", "Codex"] {
+        router
+            .handle(&wizard_click(&harness, destination.clone(), label))
+            .unwrap();
     }
+    assert!(
+        sent_text(&harness)
+            .last()
+            .unwrap()
+            .contains(&format!("Project: Chats\nDirectory: {}\n", chat.display()))
+    );
+    for label in ["Back", "Back", "New chat", "Codex"] {
+        router
+            .handle(&wizard_click(&harness, destination.clone(), label))
+            .unwrap();
+    }
+    assert!(
+        sent_text(&harness)
+            .last()
+            .unwrap()
+            .contains("Project: Chats\nDirectory: a new folder")
+    );
+    router
+        .handle(&wizard_click(&harness, destination, "Start"))
+        .unwrap();
+    // Neither project nor folder: the worker makes the chat's folder in Chats.
+    let created = harness
+        .lock()
+        .calls
+        .iter()
+        .find(|(name, _)| name == "create_agent")
+        .unwrap()
+        .1
+        .clone();
+    assert_eq!(created, json!({"provider":"codex"}));
 }
 
 #[test]
@@ -394,7 +446,7 @@ fn auto_session_restart_and_uncertain_submission_never_replay() {
 #[test]
 fn auto_session_preserves_configured_master_root_and_tombstones() {
     let (_directory, harness, mut router) = session_fixture();
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     router.tick().unwrap();
     let mut root = rich_update(1, destination(None));
     root.text = Some("master prompt".into());
@@ -1187,7 +1239,7 @@ fn checkpoint_reopens_with_a_completed_launch_whose_profile_names_no_harness() {
         directory.path().join("state.json"),
         Backend::script(|_, _| unreachable!()),
         Box::new(FakeTransport(harness.clone())),
-        "".into(),
+        false,
         Arc::new(AtomicBool::new(false)),
         None,
     );

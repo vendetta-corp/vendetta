@@ -374,7 +374,9 @@ pub(crate) mod tests {
             command: "fish".into(),
             dead: false,
             title: "Master".into(),
-            cwd: "/tmp".into(),
+            cwd: vendetta_protocol::master_directory()
+                .to_string_lossy()
+                .into_owned(),
             agents: vec![],
         }
     }

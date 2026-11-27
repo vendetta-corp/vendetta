@@ -159,7 +159,7 @@ fn changed_journals_preserve_every_new_attention_transition() {
 #[test]
 fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
     let mut event = entry(Some(Activity::Approval), 1001);
-    let message = Message::from_entry(&event, "", &Settings::default()).unwrap();
+    let message = Message::from_entry(&event, None, &Settings::default()).unwrap();
     assert!(!message.title.contains("PRIVATE"));
     assert!(!message.body.contains("PRIVATE"));
     let settings = Settings {
@@ -168,7 +168,7 @@ fn payload_is_private_by_default_and_title_is_explicitly_sanitized() {
         ..Settings::default()
     };
     event.title = format!("✳ A\r\n\t\u{202e}{}", "z".repeat(200));
-    let message = Message::from_entry(&event, "", &settings).unwrap();
+    let message = Message::from_entry(&event, None, &settings).unwrap();
     assert!(!message.title.contains(&settings.label));
     let (_, label) = message.body.split_once('\n').unwrap();
     assert_eq!(label, settings.label);
@@ -581,7 +581,7 @@ fn finished_alerts_show_the_reply_as_plain_text() {
 fn app_links_name_the_conversation_by_hash_alone() {
     let mut event = entry(Some(Activity::Completed), 1001);
     event.session_id = "019a-session".into();
-    let chat = Message::from_entry(&event, "", &Settings::default())
+    let chat = Message::from_entry(&event, None, &Settings::default())
         .unwrap()
         .chat
         .unwrap();
@@ -596,7 +596,7 @@ fn app_links_name_the_conversation_by_hash_alone() {
     );
     event.pid += 1;
     assert_eq!(
-        Message::from_entry(&event, "", &Settings::default())
+        Message::from_entry(&event, None, &Settings::default())
             .unwrap()
             .chat,
         Some(chat),

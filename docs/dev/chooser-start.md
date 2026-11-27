@@ -8,6 +8,12 @@ of the chooser: [chooser.md](chooser.md).
 
 These rules are the owner's: change them only when asked, and add new ones here.
 
+- The Master is the agent the worker lists `master: true`, never a project's name. It
+  has its own header, first in every sort (key `master`), then Chats, then the configured
+  order. Its header's Enter, rename, and delete act on the Master's panes, never the Chats
+  session, and deleting Chats spares the Master. The new-agent dialog started from Chats,
+  or with nothing selected, sends neither project nor folder, so the worker starts a chat.
+  Chats across surfaces: [chats.md](chats.md).
 - The chooser shows at once (owner, 2026-11-22: under 150 ms): it draws before any
   reply, from what the last chooser saw on the same tmux server
   (`chooser-snapshot.json` beside `chooser.json`, saved after it navigates), then

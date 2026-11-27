@@ -7,9 +7,6 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-/// The Master's container project in every person's Vendetta.
-pub(crate) const MASTER: &str = "master";
-
 /// Everything a person's config says that the admin decides.
 pub(crate) struct Person<'a> {
     pub(crate) name: &'a str,
@@ -29,7 +26,7 @@ pub(crate) struct Person<'a> {
     /// The plugin serving the apps (`serves_apps`): its table's `listen` and
     /// `public_url` are their endpoint.
     pub(crate) apps: &'a str,
-    /// They have a Master; without, `[master] project` is empty.
+    /// They have a Master; without, their config has no `[master.start]`.
     pub(crate) master: bool,
 }
 
@@ -75,17 +72,16 @@ impl Person<'_> {
             );
         }
         let text = format!(
-            "[master]\nproject = \"{}\"\n{}\n\
+            "{}\n\
              [plugins.{}]\nlisten = \"127.0.0.1:{}\"\npublic_url = \"{}\"\n\n\
              [plugins.dashboard]\n\n\
              [plugins.apps]\n\n\
              [plugins.host-tmux]\nenabled = false\nsocket = {:?}\n",
-            if self.master { MASTER } else { "" },
-            // Off, their Master's project is kept for it, out of their lists.
+            // Their Master runs in their Chats container project.
             if self.master {
-                String::new()
+                "[master.start]\n"
             } else {
-                format!("kept = \"{MASTER}\"\n")
+                "[master]\n"
             },
             self.apps,
             self.port,
@@ -267,7 +263,7 @@ mod tests {
             config.machines.instructions,
             "Pull before you start.\nPush when done."
         );
-        assert_eq!(config.master.project, MASTER);
+        assert!(config.master.on());
         assert!(!config.plugins["host-tmux"].enabled);
         assert!(config.plugins["dashboard"].enabled);
         // Their own apps plugin: their sources, installs, and own apps.
@@ -299,7 +295,7 @@ mod tests {
             text.contains("ntfy.sh/t") && text.contains("vendetta.ana."),
             "{text}"
         );
-        // Without a Master, `[master] project` is empty.
+        // Without a Master, there is no `[master.start]`.
         let off = Person {
             master: false,
             ..person(&root, &machines, &limits, &inherited)
@@ -308,8 +304,7 @@ mod tests {
         assert!(write_person(&off).unwrap());
         let text = fs::read_to_string(&path).unwrap();
         let config: crate::config::Config = toml::from_str(&text).unwrap();
-        assert_eq!(config.master.project, "");
-        assert_eq!(config.master.kept, MASTER);
+        assert!(!config.master.on());
         // Nothing is inherited that no plugin declares.
         let none = toml::Table::new();
         let without = person(&root, &machines, &limits, &none);

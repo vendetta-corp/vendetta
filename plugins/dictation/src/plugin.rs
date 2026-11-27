@@ -50,7 +50,7 @@ struct Shared {
     recording: vendetta_dictation::Recording,
     frontend: Frontend,
     delivery: Delivery,
-    master: String,
+    master: bool,
     /// Lists agents and submits to them; an agent's ID is valid only on the
     /// connection that listed it.
     client: Arc<Client>,
@@ -410,8 +410,7 @@ fn start(
                         *active = None;
                     }
                 };
-                let master =
-                    |shared: &Shared| Target::master(shared.client.clone(), shared.master.clone());
+                let master = |shared: &Shared| Target::master(shared.client.clone(), shared.master);
                 let target = match &start {
                     Start::Record { master: true } => Some(master(&shared)),
                     Start::Record { master: false } => match shared.delivery {

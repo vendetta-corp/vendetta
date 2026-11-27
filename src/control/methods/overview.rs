@@ -77,9 +77,6 @@ fn build_overview(control: &mut Control) -> Result<Value> {
     })?;
     let schedules = vendetta_scheduler::snapshot().ok();
     let now = chrono::Utc::now();
-    let master = crate::config::load_current()
-        .map(|config| config.master.project)
-        .unwrap_or_default();
     // The tasks plugin's tasks, when one serves them.
     let tasks = match tasks_projection() {
         Err(error) if error.to_string().starts_with("service_unknown") => {
@@ -94,7 +91,7 @@ fn build_overview(control: &mut Control) -> Result<Value> {
             ),
     };
     let mut overview =
-        crate::agents::overview::build(&agents, &history, &master, schedules.as_ref(), tasks, now);
+        crate::agents::overview::build(&agents, &history, schedules.as_ref(), tasks, now);
     let lists = overview
         .as_object_mut()
         .into_iter()
@@ -135,16 +132,15 @@ fn scheduled_by(overview: &mut Value, agents: &Value) {
 }
 
 /// Every kept project colour, what a client draws its lists in. A live
-/// project without one takes one first, the Master's before the rest.
+/// project without one takes one first, Chats before the rest.
 fn project_colors(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     empty(&arguments)?;
     let agents = control.one_scan(OVERVIEW_SCAN, |this| this.call("list_agents", json!({})))?;
-    let master = crate::config::load_current()
-        .map(|config| config.master.project)
-        .unwrap_or_default();
     let mut live: Vec<String> = Vec::new();
-    for project in std::iter::once(master).chain(crate::agents::overview::live_projects(&agents)) {
+    for project in std::iter::once(vendetta_protocol::CHATS.to_owned())
+        .chain(crate::agents::overview::live_projects(&agents))
+    {
         if !project.is_empty() && !live.contains(&project) {
             live.push(project);
         }

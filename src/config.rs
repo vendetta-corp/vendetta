@@ -161,7 +161,7 @@ impl Config {
         crate::agents::terminal::validate(&config.launch)?;
         crate::agents::auto_delete::validate(&config.auto_delete)?;
         crate::agents::relay::validate(&config.teams)?;
-        crate::people::machines::validate(&config.machines, &config.master.project)?;
+        crate::people::machines::validate(&config.machines)?;
         Ok(config)
     }
 }

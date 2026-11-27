@@ -39,12 +39,7 @@ impl State {
     pub(crate) fn master_chat(&self, topic: Option<&str>) -> bool {
         match topic {
             None => true,
-            Some(id) => {
-                self.has_master
-                    && self
-                        .topic(id)
-                        .is_some_and(|meta| parse_name(&meta.name).1 == "Master")
-            }
+            Some(id) => self.has_master && self.masters.contains(id) && self.topic(id).is_some(),
         }
     }
 

@@ -129,7 +129,7 @@ def main():
         (config_home / 'vendetta').mkdir(parents=True)
         (config_home / 'vendetta/manager-prompt.md').write_text('OWNED MANAGER INSTRUCTIONS\n')
         (config_home / 'vendetta/config.toml').write_text(
-            '[harnesses.omp]\nteam = { effort = "high" }\n\n[master]\nproject = "boss"\n')
+            '[harnesses.omp]\nteam = { effort = "high" }\n\n' + owned_worker.master_start())
         bin_dir = temp / 'bin'
         bin_dir.mkdir()
         fake = bin_dir / 'omp'
@@ -137,7 +137,7 @@ def main():
         fake.chmod(0o755)
         workdir = temp / 'work'
         workdir.mkdir()
-        env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
+        env = {**os.environ, 'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state), 'XDG_DATA_HOME': str(temp / 'data'),
                'XDG_CONFIG_HOME': str(config_home), 'CLAUDE_CONFIG_DIR': str(temp / 'claude'),
                'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']}
         for key in ('TMUX', 'TMUX_PANE'):
@@ -147,11 +147,13 @@ def main():
         def start(name):
             command = (['-f', '/dev/null', 'new-session', '-d', '-s', 'work', '-x', '160', '-y', '40']
                        if name == 'a' else
-                       # The Master: the configured Master project's agent.
-                       ['new-session', '-d', '-s', 'boss'] if name == 'boss' else
+                       # The Master: in Chats, in its folder.
+                       ['new-session', '-d', '-s', owned_worker.CHATS] if name == 'boss' else
                        ['new-window', '-d', '-t', 'work:'])
             pane = subprocess.check_output([*tmux, *command, '-n', name, '-P', '-F', '#{pane_id}',
-                                            '-c', str(workdir), str(fake)], env=env, text=True).strip()
+                                            '-c', str(owned_worker.master_directory(env, make=True)
+                                                      if name == 'boss' else workdir),
+                                            str(fake)], env=env, text=True).strip()
             pid = int(wait_for(lambda: (temp / f'pid-{pane}').exists() and (temp / f'pid-{pane}').read_text(),
                                f'Fixture {name} did not start'))
             return pane, pid
@@ -172,6 +174,7 @@ def main():
                  if pid in {p for _, p in fixtures.values()} and agent['session_id']}),
                 'The fixture agents were not listed')
             key = {name: listed[pid]['conversation_key'] for name, (_, pid) in fixtures.items()}
+            assert [agent['pid'] for agent in listed.values() if agent.get('master')] == [fixtures['boss'][1]], listed
             assert all(not agent['manager'] and agent['managers'] == []
                        and agent['muted'] is False for agent in listed.values())
             print('PASS agents list with no team, unmuted')

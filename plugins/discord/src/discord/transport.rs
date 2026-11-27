@@ -352,6 +352,20 @@ impl Transport for Discord {
         self.create_category(project)
     }
 
+    fn arrange_group(
+        &mut self,
+        group: &str,
+        project: &str,
+        rename: bool,
+        first: bool,
+    ) -> Result<()> {
+        self.arrange_category(group, project, rename, first)
+    }
+
+    fn place_first(&mut self, destination: &Destination) -> Result<()> {
+        self.place_channel_first(destination)
+    }
+
     fn create(&mut self, name: &str, group: Option<&str>) -> Result<Destination> {
         self.create_channel(name, group)
     }

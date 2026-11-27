@@ -291,6 +291,15 @@ impl Dialog {
         }
     }
 
+    /// Whether it starts a chat: in a host, with neither a project nor a
+    /// folder, so the worker gives it a new folder in Chats.
+    fn chat(&self) -> bool {
+        !self.terminal
+            && self.shared.is_none()
+            && self.project.trim().is_empty()
+            && self.cwd.trim().is_empty()
+    }
+
     /// Start in another person's shared project, in their machine: only the
     /// provider, model, and effort are this person's to choose.
     pub fn in_shared(mut self, shared: SharedProject) -> Self {
@@ -461,20 +470,24 @@ impl Dialog {
             !(self.manager && self.terminal),
             "A manager starts in its project's Agents tab, not a terminal window"
         );
+        // Neither a project nor a folder: the worker starts a chat in Chats.
+        let chat = self.chat();
         anyhow::ensure!(
-            self.terminal || !self.project.trim().is_empty(),
-            "Enter a project name"
+            chat || self.terminal || !self.project.trim().is_empty(),
+            "Enter a project name, or clear the folder to start a chat"
         );
         anyhow::ensure!(
-            std::path::Path::new(&self.cwd).is_absolute(),
+            chat || std::path::Path::new(&self.cwd).is_absolute(),
             "Give the folder's full path, starting with /"
         );
         anyhow::ensure!(
-            std::path::Path::new(&self.cwd).is_dir(),
+            chat || std::path::Path::new(&self.cwd).is_dir(),
             "{} is not an existing folder",
             self.cwd
         );
-        let mut value = if self.terminal {
+        let mut value = if chat {
+            serde_json::json!({"provider": self.provider})
+        } else if self.terminal {
             serde_json::json!({"provider": self.provider, "cwd": self.cwd, "placement": "terminal"})
         } else {
             serde_json::json!({"provider": self.provider, "project": self.project, "cwd": self.cwd})
@@ -796,7 +809,13 @@ impl Dialog {
                 Input::Project if self.shared.is_some() => {
                     dialog::Field::fixed("Project", &shared_project)
                 }
+                Input::Project if self.chat() && focused != Some(index) => {
+                    dialog::Field::fixed("Project", "Chats · or type a project")
+                }
                 Input::Project => dialog::Field::text("Project", &self.project),
+                Input::Folder if self.chat() && focused != Some(index) => {
+                    dialog::Field::fixed("Folder", "a new folder in Chats")
+                }
                 Input::Folder => dialog::Field::text("Folder", &self.cwd).path(),
                 Input::Profile => dialog::Field::choice("Profile", profile),
                 Input::Model if self.model.is_empty() && focused != Some(index) => {

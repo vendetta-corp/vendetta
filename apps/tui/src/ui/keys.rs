@@ -750,12 +750,18 @@ pub(super) fn new_agent(
     }
     let (project, cwd) = match team.first() {
         Some(first) => (first.project.clone(), first.cwd.clone()),
+        // From Chats, or with no project chosen, a new chat: neither a
+        // project nor a folder. A terminal window needs a folder.
         None => match app.launch_place() {
+            Some((project, _)) if project == vendetta_protocol::CHATS && !in_terminal => {
+                (String::new(), String::new())
+            }
             Some(place) => place,
-            None => (
+            None if in_terminal => (
                 String::new(),
                 std::env::current_dir()?.to_string_lossy().into_owned(),
             ),
+            None => (String::new(), String::new()),
         },
     };
     let provider = crate::launch_options::default_provider();
@@ -827,11 +833,10 @@ impl App {
         self.agent_filter = View::All;
         self.attention_only = false;
         self.rebuild();
-        let master = &self.config.master.project;
         let agent = self
             .panes
             .iter()
-            .position(|pane| !pane.dead && !pane.agents.is_empty() && pane.project() == master);
+            .position(|pane| !pane.dead && self.master_pane(pane));
         if let Some(index) = agent
             && self.reveal(index)
         {
@@ -840,7 +845,7 @@ impl App {
         } else if let Some(index) = self
             .rows
             .iter()
-            .position(|row| row.kind == Kind::Session && row.label == self.config.master.project)
+            .position(|row| row.kind == Kind::Session && row.key == MASTER_GROUP)
         {
             self.expanded.insert(self.rows[index].key.clone(), true);
             self.rebuild();
@@ -848,11 +853,10 @@ impl App {
             self.selected = index;
             self.error = "The Master agent is not running.".into();
             self.keep_visible();
+        } else if self.config.master.on() {
+            self.error = "The Master agent is not running.".into();
         } else {
-            self.error = format!(
-                "Master project {:?} is not available.",
-                self.config.master.project
-            );
+            self.error = "There is no Master: [master.start] is not set.".into();
         }
     }
 
@@ -1172,7 +1176,7 @@ impl App {
         let Some(pane) = self.panes.get(index) else {
             return false;
         };
-        let project = project_key(pane.project(), &self.panes);
+        let project = self.pane_group(pane);
         let siblings = self
             .panes
             .iter()
@@ -1493,6 +1497,54 @@ impl App {
         }
     }
 
+    /// What deleting a row deletes. The Master's header stands for the
+    /// Master's panes, and Chats for its chats' while the Master runs there:
+    /// one never takes the other.
+    fn deletion_scopes(&self, row: &Row) -> Vec<SelectionScope> {
+        let pane_scope = |pane: &Pane| SelectionScope::Pane {
+            server: pane.server.clone(),
+            session: pane.session.clone(),
+            pane: pane.id.clone(),
+        };
+        match row.kind {
+            Kind::Session if row.key == MASTER_GROUP => row
+                .members
+                .iter()
+                .map(|&i| pane_scope(&self.panes[i]))
+                .collect(),
+            Kind::Session
+                if row.label == vendetta_protocol::CHATS
+                    && self.panes.iter().any(|pane| self.master_pane(pane)) =>
+            {
+                self.panes
+                    .iter()
+                    .filter(|pane| {
+                        pane.project() == vendetta_protocol::CHATS && !self.master_pane(pane)
+                    })
+                    .map(pane_scope)
+                    .collect()
+            }
+            Kind::Session => vec![SelectionScope::Project(row.label.clone())],
+            Kind::Window => row
+                .pane
+                .and_then(|index| self.panes.get(index))
+                .map(|pane| SelectionScope::Window {
+                    project: pane.project().to_owned(),
+                    server: pane.server.clone(),
+                    session: pane.session.clone(),
+                    window: pane.window.clone(),
+                })
+                .into_iter()
+                .collect(),
+            Kind::Pane => row
+                .pane
+                .and_then(|index| self.panes.get(index))
+                .map(pane_scope)
+                .into_iter()
+                .collect(),
+        }
+    }
+
     pub(super) fn kill_mode(&mut self, tagged: bool) {
         if !tagged
             && let Some((file, agent)) = self
@@ -1523,28 +1575,7 @@ impl App {
         let scopes: Vec<_> = chosen
             .iter()
             .filter(|row| row.archive.is_none())
-            .filter_map(|row| {
-                Some(match row.kind {
-                    Kind::Session => SelectionScope::Project(row.label.clone()),
-                    Kind::Window => {
-                        let pane = self.panes.get(row.pane?)?;
-                        SelectionScope::Window {
-                            project: pane.project().to_owned(),
-                            server: pane.server.clone(),
-                            session: pane.session.clone(),
-                            window: pane.window.clone(),
-                        }
-                    }
-                    Kind::Pane => {
-                        let pane = self.panes.get(row.pane?)?;
-                        SelectionScope::Pane {
-                            server: pane.server.clone(),
-                            session: pane.session.clone(),
-                            pane: pane.id.clone(),
-                        }
-                    }
-                })
-            })
+            .flat_map(|row| self.deletion_scopes(row))
             .collect();
         // Confirmation retains logical scopes, while mutations remain exact.
         let targets = self
@@ -1575,7 +1606,7 @@ impl App {
             }
         }
         for entry in &self.history {
-            let Some((session, index)) = archive_location(entry, &self.panes, &self.server) else {
+            let Some((session, index)) = self.archive_place(entry) else {
                 continue;
             };
             let selected = chosen.iter().any(|row| match row.kind {
@@ -1583,7 +1614,7 @@ impl App {
                 Kind::Window => row.pane.is_some_and(|pane| {
                     !entry.managed
                         && self.panes[pane].managed_project.is_none()
-                        && project_key(self.panes[pane].project(), &self.panes) == session
+                        && self.pane_group(&self.panes[pane]) == session
                         && self.panes[pane].window_index == index
                 }),
                 Kind::Pane => false,

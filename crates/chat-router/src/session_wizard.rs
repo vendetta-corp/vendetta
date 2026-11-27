@@ -35,7 +35,8 @@ pub(super) struct Launch {
 #[derive(Clone)]
 pub struct Project {
     name: String,
-    cwd: PathBuf,
+    /// None for a new chat: the worker makes its folder in Chats.
+    cwd: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -180,7 +181,10 @@ impl Router {
             let Some(cwd) = entry["cwd"].as_str() else {
                 continue;
             };
-            if name != self.master_project
+            // Never a second agent in the Master's folder: it would be
+            // taken for the Master.
+            if entry["master"] != true
+                && !vendetta_protocol::is_master_directory(cwd)
                 && !projects
                     .iter()
                     .any(|project: &Project| project.name == name)
@@ -189,7 +193,7 @@ impl Router {
             {
                 projects.push(Project {
                     name: name.into(),
-                    cwd: cwd.into(),
+                    cwd: Some(cwd.into()),
                 });
             }
         }
@@ -197,16 +201,21 @@ impl Router {
             let name = entry["tmux_session_name"]
                 .as_str()
                 .context("Missing session name")?;
-            if name == self.master_project || projects.iter().any(|project| project.name == name) {
+            if projects.iter().any(|project| project.name == name) {
                 continue;
             }
             let cwd = entry["cwd"].as_str().context("Missing session directory")?;
             ensure!(bounded(name, 256), "Invalid session identity");
+            if vendetta_protocol::is_master_directory(cwd) {
+                continue;
+            }
             projects.push(Project {
                 name: name.to_owned(),
-                cwd: PathBuf::from(cwd),
+                cwd: Some(PathBuf::from(cwd)),
             });
         }
+        // Chats first, then the order found.
+        projects.sort_by_key(|project| project.name != vendetta_protocol::CHATS);
         ensure!(projects.len() <= LIMIT, "Too many projects");
         if let Some(old) = &self.state.session_draft {
             ensure!(
@@ -246,6 +255,9 @@ impl Router {
         let button = |text: String, action: String| json!([{"text":text,"callback_data":format!("w:{}:{action}", wizard.token)}]);
         let text = match wizard.step {
             Step::Projects(page) => {
+                if page == 0 {
+                    rows.push(button("New chat".into(), "chat".into()));
+                }
                 for (index, project) in wizard.projects.iter().enumerate().skip(page * PAGE).take(PAGE) {
                     rows.push(button(project.name.chars().take(64).collect(), format!("project-{index}")));
                 }
@@ -283,7 +295,8 @@ impl Router {
                 } else {
                     String::new()
                 };
-                format!("Start a separate {} session?\nProject: {}\nDirectory: {}\n{capabilities}No prompt will be sent. Setup or trust questions require manual approval in the terminal.", wizard.harnesses.name(wizard.provider.as_str()), project.name, project.cwd.display())
+                let directory = project.cwd.as_ref().map_or_else(|| "a new folder".to_owned(), |cwd| cwd.display().to_string());
+                format!("Start a separate {} session?\nProject: {}\nDirectory: {directory}\n{capabilities}No prompt will be sent. Setup or trust questions require manual approval in the terminal.", wizard.harnesses.name(wizard.provider.as_str()), project.name)
             }
         };
         if !matches!(wizard.step, Step::Projects(_)) {
@@ -428,7 +441,7 @@ impl Router {
                 || update.document.is_some()
                 || update.voice.is_some())
             && self.valid_incoming_destination(&update.destination)
-            && (update.destination.thread.is_some() || self.master_project.is_empty())
+            && (update.destination.thread.is_some() || !self.has_master)
             && !self.notice_pending(&update.destination)
             && !self
                 .state
@@ -565,6 +578,14 @@ impl Router {
                         };
                         changed = true;
                     }
+                    "chat" if matches!(wizard.step, Step::Projects(_)) => {
+                        wizard.project = Some(Project {
+                            name: vendetta_protocol::CHATS.into(),
+                            cwd: None,
+                        });
+                        wizard.step = Step::Providers;
+                        changed = true;
+                    }
                     "type" if matches!(wizard.step, Step::Projects(_)) => {
                         wizard.step = Step::Text;
                         changed = true;
@@ -599,14 +620,14 @@ impl Router {
                                     if index / PAGE == page && index < wizard.projects.len() =>
                                 {
                                     let mut project = wizard.projects[index].clone();
-                                    match directory(&project.cwd) {
-                                        Ok(cwd) => {
-                                            project.cwd = cwd;
+                                    match project.cwd.as_deref().map(directory) {
+                                        Some(Ok(cwd)) => {
+                                            project.cwd = Some(cwd);
                                             wizard.project = Some(project);
                                             wizard.step = Step::Providers;
                                             changed = true;
                                         }
-                                        Err(_) => self.callback_notice(
+                                        _ => self.callback_notice(
                                             update,
                                             "Project directory is unavailable.",
                                         ),
@@ -683,16 +704,26 @@ impl Router {
                 .cloned()
                 .collect();
             let project = if Path::new(text).is_absolute() {
-                directory(Path::new(text)).ok().map(|cwd| Project {
-                    name: label(&cwd),
-                    cwd,
-                })
+                directory(Path::new(text))
+                    .ok()
+                    .filter(|cwd| {
+                        !cwd.to_str()
+                            .is_some_and(vendetta_protocol::is_master_directory)
+                    })
+                    .map(|cwd| Project {
+                        name: label(&cwd),
+                        cwd: Some(cwd),
+                    })
             } else if matches.len() == 1 {
                 let mut project = matches[0].clone();
-                directory(&project.cwd).ok().map(|cwd| {
-                    project.cwd = cwd;
-                    project
-                })
+                project
+                    .cwd
+                    .as_deref()
+                    .and_then(|cwd| directory(cwd).ok())
+                    .map(|cwd| {
+                        project.cwd = Some(cwd);
+                        project
+                    })
             } else {
                 None
             };
@@ -752,7 +783,7 @@ impl Router {
         );
         let profiles_apply = wizard.profiles_apply();
         let project = wizard.project.context("Missing project")?;
-        let cwd = directory(&project.cwd)?;
+        let cwd = project.cwd.as_deref().map(directory).transpose()?;
         let before = self
             .discover()?
             .into_iter()
@@ -777,8 +808,12 @@ impl Router {
             )
             .transpose()?;
         // The worker places it on its launch host.
-        let mut args =
-            json!({"provider":wizard.provider.as_str(), "project":project.name, "cwd":cwd});
+        // A new chat names neither project nor folder: the worker makes one in Chats.
+        let mut args = json!({"provider":wizard.provider.as_str()});
+        if let Some(cwd) = &cwd {
+            args["project"] = json!(project.name);
+            args["cwd"] = json!(cwd);
+        }
         if let Some(profile) = &profile {
             args["session_profile"] = profile.clone();
         }

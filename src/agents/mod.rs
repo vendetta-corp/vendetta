@@ -5,6 +5,7 @@
 pub(crate) mod agent_cli;
 pub(crate) mod annotations;
 pub(crate) mod auto_delete;
+pub(crate) mod chats;
 pub(crate) mod command_feed;
 pub(crate) mod declared;
 pub(crate) mod deletion;

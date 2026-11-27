@@ -86,7 +86,7 @@ def main():
         backend.chmod(0o700)
         (root / 'config.toml').write_text(
             f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
-            '[master]\nproject = "hub-master"\n'
+            + owned_worker.master_start() +
             '[plugins.personal-hub]\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'
         )
@@ -95,7 +95,8 @@ def main():
         launcher.write_text('#!/bin/sh\nexec ' + shlex.join([
             sys.executable, str(script), '--agent', str(root), 'master', socket, str(binary)]) + '\n')
         launcher.chmod(0o700)
-        env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'), 'TERM': 'xterm-256color'}
+        env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'), 'XDG_DATA_HOME': str(root / 'data'),
+               'TERM': 'xterm-256color'}
         env['PATH'] = str(root / 'bin') + os.pathsep + env['PATH']
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
@@ -114,12 +115,12 @@ def main():
                         capture_output=True, text=True, check=False)
                     details.append(result.stdout.strip())
             return '\n'.join(details)
-        def launch(role, project, window=False):
+        def launch(role, project, window=False, cwd=root):
             command = shlex.join([sys.executable, str(script), '--agent', str(root), role, socket, str(binary)])
             if window:
-                tmux('new-window', '-d', '-t', project, '-c', str(root), command)
+                tmux('new-window', '-d', '-t', project, '-c', str(cwd), command)
             else:
-                tmux('new-session', '-d', '-s', project, '-c', str(root), command)
+                tmux('new-session', '-d', '-s', project, '-c', str(cwd), command)
             wait_for(lambda: (root / role / 'ready').exists(), f'{role} ready')
         sequence = 0
         control = None
@@ -134,20 +135,22 @@ def main():
         try:
             # Multiple argv bypasses default-shell -c: fish otherwise remains
             # the pane root with sh as its child, correctly failing the guard.
-            tmux('new-session', '-d', '-s', 'hub-master', '-c', str(root), '/bin/sh', '-i')
+            # The Master: in Chats, in its folder.
+            folder = owned_worker.master_directory(env, make=True)
+            tmux('new-session', '-d', '-s', owned_worker.CHATS, '-c', str(folder), '/bin/sh', '-i')
             tmux_control.BINARY = binary
             control = Worker(socket, env, config=root / 'config.toml')
             placement = control.call('create_agent', {
-                'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'})
+                'provider': 'omp', 'cwd': str(folder), 'project': owned_worker.CHATS})
             assert tmux_control.physical_tmux(placement)[-1] == socket
-            assert tmux('display-message', '-p', '-t', placement['pane'], '#{session_name}:#{window_index}') == 'hub-master:0'
+            assert tmux('display-message', '-p', '-t', placement['pane'], '#{session_name}:#{window_index}') == f'{owned_worker.CHATS}:0'
             wait_for(lambda: (root / 'master/ready').exists(), 'native Master ready')
             wait_for(lambda: any(service['name'] == 'personal-hub' and service['plugin'] == 'personal-hub'
                                  for service in control.call('services')['services']),
                      'the personal-hub plugin serving')
             agents = control.call('list_agents')['agents']
             assert len(agents) == 1 and agents[0]['server_key'] == placement['server_key'], agents
-            assert agents[0]['project'] == 'hub-master', agents
+            assert agents[0]['project'] == owned_worker.CHATS and agents[0].get('master'), agents
             # The command is a real descendant of the Master, and the worker
             # checks its ancestry, not its own.
             result = call('master')
@@ -164,7 +167,7 @@ def main():
             record = wait_for(reminder, 'the reminder schedule')
             schedule = record['schedule']
             assert schedule['master'] is True and schedule['session_id'] == 'master', schedule
-            assert schedule['tmux_session'] == 'hub-master' and schedule['at'] == '2033-01-01T09:00:00Z', schedule
+            assert schedule['tmux_session'] == owned_worker.CHATS and schedule['at'] == '2033-01-01T09:00:00Z', schedule
             assert schedule['guard'] == {'service': 'personal-hub', 'method': 'guard',
                                          'args': {'kind': 'reminder', 'key': 'fixture-key'}}, schedule
             assert schedule['prompt'].startswith('Personal hub reminder intent, key fixture-key.'), schedule
@@ -189,7 +192,7 @@ def main():
             denied = call('worker')
             assert denied['code'] == 1, denied
             assert 'service_refused' in denied['stderr'] and 'configured master' in denied['stderr'].lower(), denied
-            launch('duplicate', 'hub-master', window=True)
+            launch('duplicate', owned_worker.CHATS, window=True, cwd=folder)
             ambiguous = call('master')
             assert ambiguous['code'] == 1, ambiguous
             assert 'ambiguous' in ambiguous['stderr'].lower(), ambiguous

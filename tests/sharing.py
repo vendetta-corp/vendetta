@@ -576,7 +576,7 @@ for path in {paths!r}:
                 (f'project:{name}', 'claude', 'sharing_not_here'),
                 (f'project:{name}', 'voice', 'sharing_not_here'),
                 ('project:ana/shop', 'voice', 'sharing_not_here'),
-                ('project:ana/master', 'skill:x', 'sharing_master'),
+                ('project:ana/chats', 'skill:x', 'sharing_chats'),
                 ('person:nobody', 'claude', 'sharing_unknown'),
                 ('project:ana/nowhere', 'claude', 'sharing_unknown'),
                 ('project:nowhere', 'skill:x', 'not_container'),
@@ -612,7 +612,7 @@ for path in {paths!r}:
         assert name in overview['projects'], overview['projects']
         listed = run([*share_cli, f'project:{name}'], env=envs['georgi']).stdout
         assert 'Nothing shared' in listed or listed.strip(), listed
-        assert 'master' not in [p['name'] for p in ana_row['projects']], ana_row['projects']
+        assert 'chats' not in [p['name'] for p in ana_row['projects']], ana_row['projects']
         print('PASS the overview carries the fixture\'s keys, and a project shared with ana is listed with '
               'its own sharing')
     finally:

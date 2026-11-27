@@ -39,7 +39,7 @@ An entry grants; nothing takes away. At most 4,096 entries; a duplicate is one e
 | `everyone` | Every person, those added later too, and every container project, the admin's included. |
 | `person:NAME` | Every container project NAME made, their Master's included, and their worker (Voice). NAME is in `instances.json`. |
 | `project:NAME` | The admin's container project NAME (`[machines.projects]`, `valid_machine_name`). |
-| `project:PERSON/NAME` | PERSON's container project NAME, as their link lists it. Never their Master's project (`sharing_master`). |
+| `project:PERSON/NAME` | PERSON's container project NAME, as their link lists it. Never their Chats (`sharing_chats`). |
 
 A project is its container's name: the admin's `NAME`, a person's `PERSON/NAME`, the same
 pair the proxies' target ids carry (`machine:NAME`, `instance:PERSON/machine:NAME`).
@@ -290,7 +290,7 @@ Sharing list shows at all (no Claude proxy, no row). JOB as `jobs` gives it.
 
 | Method | Args | Result |
 |---|---|---|
-| `sharing_set` | `{to, what, on}`; `to` and `what` as the store; for a vault or item `what` may name it by name (`vault:pass://Team`, `item:pass://Team/GitHub PAT`) | `{entry: {to, what}, on, reloads: [{name, sessions}]}`. At once, no job. Refuses `sharing_not_here`, `sharing_master`, `sharing_unknown` (no such person, project, skill, server, vault, or item), `sharing_busy`, `secrets_ambiguous`, `not_container`. Turning on what the admin has not got (`state` not `ok`) is `sharing_unknown`; turning anything off always works. |
+| `sharing_set` | `{to, what, on}`; `to` and `what` as the store; for a vault or item `what` may name it by name (`vault:pass://Team`, `item:pass://Team/GitHub PAT`) | `{entry: {to, what}, on, reloads: [{name, sessions}]}`. At once, no job. Refuses `sharing_not_here`, `sharing_chats`, `sharing_unknown` (no such person, project, skill, server, vault, or item), `sharing_busy`, `secrets_ambiguous`, `not_container`. Turning on what the admin has not got (`state` not `ok`) is `sharing_unknown`; turning anything off always works. |
 | `people_add` | `{name, display_name?}` | A job (`people_add`): today's `instance add` steps, then the defaults. Done once their worker links; `result: {name, connect}`, `connect` as `people_connect`, or `null` when it did not link in time. `exists`, invalid names refused. |
 | `people_connect` | `{name}` | `{url, code, qr, expires_ms, invite, fallback_url?}`: `url` the one address, `code` a new pairing code made by their worker, `qr` the text the QR encodes (`url` with the code), `invite` the text Copy invite copies ("Open URL and enter CODE."), `fallback_url` only in `fix`. |
 | `people_rename` | `{name, display_name}` | `{name, display_name}`. |

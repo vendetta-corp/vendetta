@@ -305,7 +305,7 @@ fn master_launch_and_old_restore_reject_live_nested_replacement() {
         detail: String::new(),
         updated_ms: 0,
         source: "hook".into(),
-        cwd: String::new(),
+        cwd: pane.cwd.clone(),
         bridge_stale_ms: None,
     });
     let processes = [
@@ -366,6 +366,17 @@ fn master_absence_allows_empty_shell_dead_pane_and_ordinary_projects() {
         .is_ok()
     );
     pane.dead = false;
+    // A chat beside the Master in its project is not the Master's.
+    let mut chat = pane.clone();
+    chat.cwd = "/tmp".into();
+    assert!(
+        ensure_master_panes_absent(
+            "configured-master",
+            [&chat].into_iter(),
+            &Default::default()
+        )
+        .is_ok()
+    );
     pane.session_name = "ordinary-workers".into();
     assert!(
         ensure_master_panes_absent(

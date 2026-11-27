@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from tmux_control import Worker, atomic_json, process_start
+import owned_worker
 import tmux_control
 
 
@@ -79,7 +80,7 @@ def main():
         config = root / 'config.toml'
         config.write_text(
             f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
-            '[master]\nproject = "hub-master"\n'
+            + owned_worker.master_start() +
             '[plugins.personal-hub]\n'
             f'executable = {json.dumps(str(backend))}\nvault = {json.dumps(str(vault))}\n'
             'poll_seconds = 1\n'
@@ -88,7 +89,8 @@ def main():
         launcher = root / 'bin/omp'
         launcher.write_text(f'#!/bin/sh\nexec {sys.executable} {Path(__file__).resolve()} --master {root}\n')
         launcher.chmod(0o700)
-        env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'), 'TERM': 'xterm-256color'}
+        env = {**os.environ, 'XDG_STATE_HOME': str(root / 'state'), 'XDG_DATA_HOME': str(root / 'data'),
+               'TERM': 'xterm-256color'}
         env['PATH'] = str(root / 'bin') + os.pathsep + env['PATH']
         for key in ('TMUX', 'TMUX_PANE'):
             env.pop(key, None)
@@ -102,11 +104,13 @@ def main():
                        if line.split()[1] == 'scan' and since <= float(line.split()[0]) < until)
 
         try:
-            subprocess.check_call([*prefix, 'new-session', '-d', '-s', 'hub-master', '-c', str(root),
+            # The Master: in Chats, in its folder.
+            folder = owned_worker.master_directory(env, make=True)
+            subprocess.check_call([*prefix, 'new-session', '-d', '-s', owned_worker.CHATS, '-c', str(folder),
                                    '/bin/sh', '-i'], env=env)
             tmux_control.BINARY = binary
             control = Worker(socket, env, config=config)
-            control.call('create_agent', {'provider': 'omp', 'cwd': str(root), 'project': 'hub-master'})
+            control.call('create_agent', {'provider': 'omp', 'cwd': str(folder), 'project': owned_worker.CHATS})
             wait_for((root / 'master-ready').exists, 'native Master ready')
             schedules = root / 'state/vendetta/schedules/state.json'
 

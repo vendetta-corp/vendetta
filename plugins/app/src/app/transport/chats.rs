@@ -154,6 +154,7 @@ impl App {
                     shares: chat.shares.clone(),
                     reload_pending: chat.reload_pending,
                     stale_ms: chat.stale_ms,
+                    master: chat.master,
                 })
             })
             .collect::<Vec<BoundChat>>();

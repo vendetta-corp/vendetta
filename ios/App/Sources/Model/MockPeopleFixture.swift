@@ -137,7 +137,7 @@ enum MockPeopleFixture {
     "setup": null,
     "outdated": false,
     "master": true,
-    "master_off_confirm": "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there.",
+    "master_off_confirm": "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.",
     "address": {
      "state": "live",
      "url": "https://vendetta-ana.example.ts.net/"
@@ -422,7 +422,7 @@ enum MockPeopleFixture {
     "setup": null,
     "outdated": false,
     "master": true,
-    "master_off_confirm": "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there.",
+    "master_off_confirm": "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.",
     "address": {
      "state": "fix",
      "url": "https://vendetta-boris.example.ts.net/"
@@ -555,7 +555,7 @@ enum MockPeopleFixture {
     "setup": null,
     "outdated": true,
     "master": true,
-    "master_off_confirm": "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there.",
+    "master_off_confirm": "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.",
     "address": {
      "state": "offline",
      "url": "https://vendetta-cleo.example.ts.net/"
@@ -615,7 +615,7 @@ enum MockPeopleFixture {
     },
     "outdated": false,
     "master": true,
-    "master_off_confirm": "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there.",
+    "master_off_confirm": "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.",
     "address": {
      "state": "offline",
      "url": "https://vendetta-dana.example.ts.net/"

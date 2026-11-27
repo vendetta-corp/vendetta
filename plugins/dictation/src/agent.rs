@@ -166,18 +166,19 @@ impl Target {
         self.handover.clone()
     }
 
-    /// The Master agent of `project`, whatever has focus.
-    pub fn master(client: Arc<Client>, project: String) -> Self {
+    /// The Master agent, as the worker marks it, whatever has focus; `on`
+    /// is whether there is one.
+    pub fn master(client: Arc<Client>, on: bool) -> Self {
         let choice = Self::picking(client.clone(), move |client| {
-            if project.is_empty() {
-                return Err("Set [master] project to dictate to Master".into());
+            if !on {
+                return Err("Set [master.start] to dictate to Master".into());
             }
             let agents = list(client)?;
-            let mut masters = agents.into_iter().filter(|agent| agent.project == project);
+            let mut masters = agents.into_iter().filter(|agent| agent.master);
             match (masters.next(), masters.next()) {
                 (Some(master), None) => Ok(Some((master, "Master".into()))),
                 (None, _) => Err("Master is not running".into()),
-                _ => Err("Several agents run in the Master project".into()),
+                _ => Err("Several agents are marked the Master".into()),
             }
         });
         Self {

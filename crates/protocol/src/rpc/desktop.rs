@@ -116,10 +116,7 @@ pub const FOCUSED_WINDOW: &str = "focused_window";
 /// does; else the worker's. Refused while the Master is not running.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct MasterLocation {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<String>,
-}
+pub struct MasterLocation {}
 
 request!(MasterLocation = "master_location" => Location);
 

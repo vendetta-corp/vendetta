@@ -135,6 +135,7 @@ mod tests {
             window_index: 0,
             window_name: String::new(),
             sessions: Vec::new(),
+            master: false,
             muted: false,
             conversation_key: String::new(),
             manager: false,

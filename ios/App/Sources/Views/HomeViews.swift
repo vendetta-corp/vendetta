@@ -680,13 +680,12 @@ struct NewAgentSheet: View {
         }
     }
 
-    /// The server's projects, then this person's own container projects it
-    /// does not list yet, so one just made can be picked.
+    /// Chats, the server's projects, then this person's own container projects
+    /// it does not list yet, so one just made can be picked.
     private var launchProjects: [ProjectSession] {
         ProjectSession.launchable(
             model.projects, containers: model.containerProjects[""] ?? [],
-            received: kind == .manager ? [] : (model.shares?.received ?? []), jobs: model.jobs,
-            masterProject: model.listing.masterProject)
+            received: kind == .manager ? [] : (model.shares?.received ?? []), jobs: model.jobs)
     }
 
     /// The provider the choices are for: the chosen one, or the default.
@@ -818,27 +817,16 @@ struct NewAgentSheet: View {
             return first
         }()
         Section {
-            if launchProjects.isEmpty && query.trimmingCharacters(in: .whitespaces).isEmpty {
-                if let error = model.projectsError, !model.projectsLoaded {
+            // Chats needs no list; the server's projects follow it once listed.
+            if !model.projectsLoaded && query.trimmingCharacters(in: .whitespaces).isEmpty {
+                if let error = model.projectsError {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(error).foregroundStyle(.secondary)
                         Button("Try Again") { Task { await model.refreshProjects() } }
                     }
                     .accessibilityIdentifier("new-agent-projects-error")
-                    newProjectButton
-                } else if !model.projectsLoaded {
-                    ProgressView().frame(maxWidth: .infinity)
                 } else {
-                    ContentUnavailableView {
-                        Label("No projects yet", systemImage: "folder")
-                    } description: {
-                        Text("An agent starts in a project. Make one: empty, cloned from a URL, or one of your folders.")
-                    } actions: {
-                        Button("New Project") { makingProject = true }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("new-agent-new-project")
-                    }
-                    .listRowBackground(Color.clear)
+                    ProgressView().frame(maxWidth: .infinity)
                 }
             } else if found.isEmpty {
                 Text("No project matches “\(query.trimmingCharacters(in: .whitespaces))”.")
@@ -920,14 +908,12 @@ struct NewAgentSheet: View {
                 .accessibilityIdentifier("new-agent-all-projects")
             }
             // A new project is always the list's last row (a manager picks among existing ones).
-            if !managing && !launchProjects.isEmpty {
+            if !managing {
                 newProjectButton
             }
         } header: {
             let named = launchProjects.first { $0.name == chosen }?.name
-            if launchProjects.isEmpty {
-                Text("Project")
-            } else if simple {
+            if simple {
                 Text("Choose a project")
             } else if managing {
                 Text("Project · \(named ?? "choose one")")

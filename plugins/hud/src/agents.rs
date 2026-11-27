@@ -218,6 +218,7 @@ mod tests {
                 window_index: 0,
                 window_name: "Agents".into(),
             }],
+            master: false,
             muted: false,
             conversation_key: String::new(),
             manager: false,

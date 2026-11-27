@@ -2,7 +2,7 @@
 title: "Project file"
 description: "A vendetta.toml at a project's root declares agents that always run, or run on demand, and schedules for that project."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/project-file.md"
-lastUpdated: 2026-11-20
+lastUpdated: 2026-11-25
 lead: false
 ---
 
@@ -213,8 +213,7 @@ it shows as missing, and what it declared runs on. To stop managing a folder, un
 it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1–64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
-agent, with no cycles. A file in the Master's project is refused (the Master runs
-alone there).
+agent, with no cycles. A file in Chats is refused: Vendetta keeps that project itself.
 
 ## Wire and state
 

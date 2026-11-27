@@ -44,6 +44,8 @@ struct UITestScenario {
         // `MUX_DRAFT=TEXT` starts the running chat (or `MUX_DRAFT_CHAT`) with TEXT typed, for isim, whose keyboard covers the composer.
         let environment = ProcessInfo.processInfo.environment
         MockSocket.startMidTurn()
+        // `MUX_PINS=a,b` starts with those projects pinned.
+        if let pins = environment["MUX_PINS"] { model.updatePins { $0.projects = pins.split(separator: ",").map(String.init) } }
         if let draft = environment["MUX_DRAFT"] { model.setDraft(draft, for: environment["MUX_DRAFT_CHAT"] ?? "t-running") }
         return model
     }
@@ -372,7 +374,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         ("peak-coach", "/home/me/projects/peak-coach"), ("dot", "/home/me/dot"),
         ("vendetta-wt", "/home/me/projects/vendetta-wt"), ("xdealer", "/home/me/work/xdealer"),
         ("blog", "/home/me/projects/blog"), ("hypr", "/home/me/.config/hypr"), ("notes", "/home/me/notes"),
-        ("aquarium", "/home/me/projects/aquarium"), ("conversations", "/home/me/projects/conversations"),
+        ("aquarium", "/home/me/projects/aquarium"),
     ]
     /// The harnesses, as each snapshot and welcome lists them.
     static let harnesses: JSON = [
@@ -1417,8 +1419,9 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
         if members.contains("t-master") { return refuse("The Master never joins a team") }
         switch action {
         case "create":
-            let project = args["project"].string ?? ""
-            let groups = ["vendetta": "g-mux", "shop": "g-shop", "vendetta-master": "g-master", "peak-coach": "g-coach"]
+            // No project is a chat in Chats, as the worker starts it.
+            let project = args["project"].string ?? Kit.constants.chats
+            let groups = ["vendetta": "g-mux", "shop": "g-shop", Kit.constants.chats: "g-master", "peak-coach": "g-coach"]
             let manager = args["manager"] == true
             Self.lastCreate = args
             if let effort = args["effort"].string,

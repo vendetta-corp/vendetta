@@ -68,8 +68,8 @@ pub(crate) fn check(to: &To, what: &What) -> Result<()> {
                 "sharing_unknown: no person called {owner}"
             );
             ensure!(
-                name != crate::people::members::setup::MASTER,
-                "sharing_master: their Master gets what {owner} has; share it with them"
+                name != crate::people::machines::CHATS_MACHINE,
+                "sharing_chats: their Chats gets what {owner} has; share it with them"
             );
             let known = crate::proxies::reported_machines()
                 .get(owner)
