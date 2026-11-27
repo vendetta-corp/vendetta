@@ -2,7 +2,7 @@
 title: "Native app protocol"
 description: "The app messaging transport serves one WebSocket endpoint, /v1, on a loopback address."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/app-protocol.md"
-lastUpdated: 2026-11-26
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -87,11 +87,20 @@ and `seq` with the content of its last, so a new message is still a `message`.
 
 Events (`type`):
 
-- `group` `{group:{id,name,shared_by?,machine?}}`: a project. `machine` `{name,state}` for a
+- `group` `{group:{id,name,shared_by?,machine?,project_id?}}`: a project, one group per
+  [project record](/building/protocol/#projects): `project_id` is its record's id, `chats` for Chats,
+  and `name` the record's, sent again when the record is renamed. `machine` `{name,state}` for a
   container project; `shared_by`, the sharer's display name, for a project another
-  person shares, which is its own group, never merged into one of this person's.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,start?,conversation?}}`:
-  created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `conversation` is
+  person shares, which is its own group, never merged into one of this person's, and has
+  no `project_id` (the sharer's ids are theirs). A group from a worker that keeps no records
+  has none either and is keyed by its name.
+- `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
+  read `agents projects` again.
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,checkout?,start?,conversation?}}`:
+  created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
+  `{place, path, name}` is the checkout or worktree its agent works in, `name` its folder's:
+  apps group a project's chats by it (`place` and `path`), absent in Chats and for another
+  person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH` and
   `command {looking_at}` name it, absent while the chat has no conversation bound; a `topic`
   event follows each change. `master` marks the Master's chat, by the worker's flag on its
@@ -1202,10 +1211,17 @@ strip shows those with `usage_limits`.
 
 ### Agents
 
-`agents` actions map to the agent tools: `projects` (`list_tmux_sessions`,
-replied as `sessions:[{name,cwd}]` once each by name: the open sessions most recently
-used first, as the chooser ranks them, then the projects whose folder the worker knows
-without one), `options` (`launch_options`, replied as
+`agents` actions map to the agent tools: `projects` (`list_projects`, replied as
+`{projects:[{id, name, color, default_place, chats, agents, places:[{place, os, tags,
+checkout?, clonable, refused?, reason?}], checkouts:[{place, path, name, gone}]}]}`: every
+project record, Chats (`chats: true`) among them; `places` every place a new agent of it
+could start on, `default_place` first, each with its checkout there, else `clonable` when a
+start there clones one first, else `refused` (`project_no_checkout`, `project_unreachable`,
+`place_unknown`, `project_unknown`) and `reason` in words; `checkouts` its checkouts and
+worktrees, `gone` once its folder is), `project_set {id, name?, color?, default_place?}`
+(`project_set`: sets each field given, `color` 0 to 11, `default_place` one of its
+`places`; replies `{}`, and a `projects` event and the group's `group` event follow),
+`options` (`launch_options`, replied as
 `{default_provider, ephemeral_after_ms, providers:[{provider, models, team:{model?, effort?}}]}`:
 what `create` may take; its efforts are the [harness](#harnesses)'s, and a running agent of one
 with `changes_model_live` takes `set_choice`), `history` (`list_history`,
@@ -1213,7 +1229,10 @@ replied as `entries:[{id,title,provider,project,state,updated_ms,topic?,conversa
 live agents first with running ones leading, then by recent activity; an entry
 with an app chat carries it as `topic`; no event says history changed, so a client
 holding it reads it again when a chat appears, goes, or changes `state`), `create` (an optional
-`model` and `effort` from `options` start it on them; `group`, a received shared
+`model` and `effort` from `options` start it on them; `project_id`, a project's `id`
+from `projects`, starts it in that project's checkout on `place` (its `default_place` when
+absent), in `subdir` within it, cloned there first when the place is `clonable`, and
+takes no `cwd`; `group`, a received shared
 project's group, starts it there, at its sharer's; `ephemeral: true` makes it ephemeral;
 `prompt`, its first message; see [below](#a-new-agents-start)), `retry {topic}`
 (below), `resume`
@@ -1224,8 +1243,10 @@ The chat's `topic` event brings the new title; its reply is `{conversation_key, 
 
 #### A new agent's start
 
-A `create` with neither `project` nor `cwd` (absent or empty) is a new chat: it opens in
-Chats, and the worker makes its folder. A `cwd` needs its `project`.
+A `create` with neither `project`, `project_id` (but `chats`), nor `cwd` (absent or empty) is
+a new chat: it opens in Chats, and the worker makes its folder. A `cwd` needs its `project`;
+`place` and `subdir` need `project_id`. A place's refusal is the create's error, its words
+as `projects` gives them.
 
 `create` checks everything first: a refused create starts nothing and makes no chat. Then
 it makes the new agent's chat in the project's group and replies at once with
