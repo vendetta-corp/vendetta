@@ -166,6 +166,24 @@ pub struct ProviderStatus {
     pub vaults: Vec<Vault>,
 }
 
+impl ProviderStatus {
+    /// Provider `name` as a failed status read leaves it: locked or signed
+    /// out when the error says so, else Error.
+    pub fn failed(name: String, error: &anyhow::Error) -> Self {
+        let state = match ErrorCode::of(&format!("{error:#}")) {
+            Some(ErrorCode::Locked) => ProviderState::Locked,
+            Some(ErrorCode::SignedOut) => ProviderState::SignedOut,
+            _ => ProviderState::Error,
+        };
+        Self {
+            name,
+            state,
+            account: None,
+            vaults: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderState {

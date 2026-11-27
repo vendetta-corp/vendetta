@@ -6,6 +6,7 @@
 
 use super::{
     LABEL_INSTANCE, LABEL_MACHINE, Machine, Settings,
+    container::run as checked,
     runtime::{Runtime, Status, strings},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -934,16 +935,33 @@ fn git(repo: &Path) -> Process {
     command
 }
 
-fn checked(mut command: Process, what: &str) -> Result<String> {
-    let output = command
-        .output()
-        .with_context(|| format!("Run git for {what}"))?;
-    ensure!(
-        output.status.success(),
-        "{what} failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+/// The machine's clone of the owner's repository, its origin set.
+fn clone(machine: &Machine) -> Result<()> {
+    // --no-hardlinks: the container is the owner's uid and must not share
+    // object files with the owner's repository.
+    let mut clone = Process::new("git");
+    clone
+        .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
+        .arg(&machine.repo)
+        .arg(&machine.clone)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    checked(clone, "Cloning the project")?;
+    set_origin(machine)
+}
+
+fn create_volume(context: &Machines, machine: &Machine, volume: &str) -> Result<()> {
+    context.runtime.checked(
+        &strings(&[
+            "volume",
+            "create",
+            &format!("--label={LABEL_MACHINE}={}", machine.name),
+            &format!("--label={LABEL_INSTANCE}={}", context.instance),
+            volume,
+        ]),
+        "Creating a volume",
+    )?;
+    Ok(())
 }
 
 fn create(context: &Machines, machine: &Machine) -> Result<()> {
@@ -972,28 +990,9 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     private_directory(&machine.inbox)?;
     // Its target first: the clone's origin comes from the target's gitconfig.
     proxies_ready(machine)?;
-    // --no-hardlinks: the container is the owner's uid and must not share
-    // object files with the owner's repository.
-    let mut clone = Process::new("git");
-    clone
-        .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
-        .arg(&machine.repo)
-        .arg(&machine.clone)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE");
-    checked(clone, "Cloning the project")?;
-    set_origin(machine)?;
+    clone(machine)?;
     for volume in machine.volumes() {
-        context.runtime.checked(
-            &strings(&[
-                "volume",
-                "create",
-                &format!("--label={LABEL_MACHINE}={}", machine.name),
-                &format!("--label={LABEL_INSTANCE}={}", context.instance),
-                volume,
-            ]),
-            "Creating a volume",
-        )?;
+        create_volume(context, machine, volume)?;
     }
     let own_claude = context.run(machine)?;
     if machine.claude_dir.is_some() && !own_claude {
@@ -1237,15 +1236,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             machine.clone.display()
         );
         proxies_ready(machine)?;
-        let mut clone = Process::new("git");
-        clone
-            .args(["clone", "--quiet", "--no-hardlinks", "--no-tags", "--"])
-            .arg(&machine.repo)
-            .arg(&machine.clone)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE");
-        checked(clone, "Cloning the project")?;
-        set_origin(machine)?;
+        clone(machine)?;
     }
     for volume in machine.volumes() {
         match context.runtime.volume_owner(volume)? {
@@ -1259,16 +1250,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
                     !context.runtime.volume_exists(volume)?,
                     "The volume {volume} already exists"
                 );
-                context.runtime.checked(
-                    &strings(&[
-                        "volume",
-                        "create",
-                        &format!("--label={LABEL_MACHINE}={}", machine.name),
-                        &format!("--label={LABEL_INSTANCE}={}", context.instance),
-                        volume,
-                    ]),
-                    "Creating a volume",
-                )?;
+                create_volume(context, machine, volume)?;
             }
         }
     }
