@@ -291,11 +291,7 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
 
 pub(super) fn validate_prompt(prompt: &str) -> Result<()> {
     ensure!(
-        !prompt.trim().is_empty()
-            && prompt.len() <= 64 * 1024
-            && !prompt
-                .chars()
-                .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        crate::control::methods::text_ok(prompt, 64 * 1024),
         "Scheduled prompt must be nonempty, at most 65536 bytes, and contain no terminal control characters"
     );
     Ok(())

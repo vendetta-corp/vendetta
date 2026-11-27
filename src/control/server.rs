@@ -5,11 +5,9 @@
 use crate::{
     control::methods::Control,
     hosts::host::{Host, Hosts},
-    media::Image,
     plugins::Manifest,
 };
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -1932,16 +1930,7 @@ fn send_image(control: &mut Control, params: Value) -> Result<Value> {
     let images = request
         .images
         .iter()
-        .map(|image| {
-            let image = Image::from_bytes(STANDARD.decode(&image.data)?).and_then(|decoded| {
-                ensure!(
-                    decoded.mime() == image.mime_type,
-                    "Image type does not match its bytes"
-                );
-                Ok(decoded)
-            })?;
-            Ok(image)
-        })
+        .map(|image| crate::control::methods::decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
     // A machine's agent takes the same validated batch through its machine.
     if control.machine_handles().get(&request.id).is_some()

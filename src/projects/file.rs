@@ -200,11 +200,7 @@ fn check_id(kind: &str, id: &str) -> Result<()> {
 
 fn check_text(what: &str, text: &str, limit: usize) -> Result<()> {
     ensure!(
-        !text.trim().is_empty()
-            && text.len() <= limit
-            && !text
-                .chars()
-                .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        crate::control::methods::text_ok(text, limit),
         "{what} must be 1–{limit} bytes of text"
     );
     Ok(())

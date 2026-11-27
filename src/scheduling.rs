@@ -650,12 +650,7 @@ pub(crate) fn validate(schedule: &Schedule) -> Result<()> {
         "Reusing a conversation needs a provider Vendetta resumes exactly and no session ID"
     );
     ensure!(
-        !schedule.prompt.trim().is_empty()
-            && schedule.prompt.len() <= 65536
-            && !schedule
-                .prompt
-                .chars()
-                .any(|c| c.is_control() && c != '\n' && c != '\t'),
+        crate::control::methods::text_ok(&schedule.prompt, 65536),
         "Prompt must contain 1–65536 bytes with no terminal control characters"
     );
     ensure!(
