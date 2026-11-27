@@ -23,6 +23,7 @@ fn messages_into_a_muted_agents_channel_suppress_notifications() {
         shares: Vec::new(),
         reload_pending: false,
         stale_ms: None,
+        master: false,
     }]);
     client.send(&destination(), &text).unwrap();
     let image = Image::from_bytes(png()).unwrap();
@@ -92,6 +93,7 @@ fn an_approval_into_a_muted_agents_channel_sounds_unless_its_turn_is_quiet() {
         shares: Vec::new(),
         reload_pending: false,
         stale_ms: None,
+        master: false,
     }]);
     client.set_alerting(true);
     client.send(&destination(), &text).unwrap();

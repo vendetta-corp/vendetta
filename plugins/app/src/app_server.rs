@@ -84,10 +84,8 @@ pub(crate) struct Options {
     pub voice_max_seconds: u32,
     /// `[plugins.app.narration.rewrite]`.
     pub rewrite: Option<crate::narration::RewriteSettings>,
-    /// `[master] project`, empty without a Master.
-    pub master_project: String,
-    /// `[master] kept`, the project kept for a Master that is off.
-    pub kept_project: String,
+    /// The owner has a Master: `[master.start]` is set.
+    pub has_master: bool,
     /// How long a connection may send nothing, not even a pong: `IDLE`.
     pub idle: Duration,
 }
@@ -126,8 +124,6 @@ struct Shared {
     live_activities: bool,
     /// This person is the admin, as the worker's `people` last said.
     admin: AtomicBool,
-    /// `[master] project`, empty without a Master.
-    master_project: String,
     /// Plugin UI: contributions, and the pages devices have open.
     ui: Mutex<ui::Ui>,
     /// Pages devices follow, for live state.
@@ -161,7 +157,6 @@ impl Shared {
             web_push_key: self.web_push_key.clone(),
             live_activities: self.live_activities,
             admin: self.admin.load(Ordering::Acquire),
-            master_project: Some(self.master_project.clone()).filter(|project| !project.is_empty()),
         }
     }
 }
@@ -224,8 +219,7 @@ pub(crate) fn start(
     let web = crate::app_web::root(settings.web.as_deref())?;
     {
         let mut state = hub.lock();
-        state.has_master = !options.master_project.is_empty();
-        state.kept_master = options.kept_project.clone();
+        state.has_master = options.has_master;
     }
     hub.voice_max_seconds.store(
         options.voice_max_seconds,
@@ -255,7 +249,6 @@ pub(crate) fn start(
         web_push_key,
         live_activities: settings.apns.is_some(),
         admin: AtomicBool::new(false),
-        master_project: options.master_project.clone(),
         ui: Mutex::new(ui::Ui::default()),
         page_state: page_state::Live::default(),
         bindings: Mutex::new(None),

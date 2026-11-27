@@ -2,7 +2,7 @@
 title: "Tasks and Personal Hub"
 description: "Tasks come from one plugin that serves the tasks service."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/tasks.md"
-lastUpdated: 2026-11-16
+lastUpdated: 2026-11-25
 lead: false
 ---
 
@@ -30,7 +30,7 @@ poll_seconds = 3
 
 Requirements:
 
-- Configure `[master]` and `[master.start]` first.
+- Configure `[master.start]` first: the reminders prompt the Master.
 - Set the vault's `Hub.yaml` timezone, and enable `reminders_enabled`.
 - Start the scheduler, which runs the reminders.
 

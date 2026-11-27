@@ -3,7 +3,7 @@
 //! the key as its own, as Kitty's mapping would; a multiplexer's client inside
 //! it acts as that multiplexer's binding would; anywhere else the chooser floats
 //! over the window, and the agent it opens comes forward wherever it runs.
-use crate::{chooser::navigation, config::Config, hosts::host::Hosts};
+use crate::{chooser::navigation, hosts::host::Hosts};
 use anyhow::{Context, Result};
 use std::path::Path;
 
@@ -96,7 +96,6 @@ pub(crate) fn actions(config: Option<&Path>) -> Result<Vec<vendetta_protocol::Ac
 pub(crate) fn command(
     hosts: &Hosts,
     path: Option<&Path>,
-    config: &Config,
     action: Action,
     key: &str,
     window: Option<u32>,
@@ -149,7 +148,7 @@ pub(crate) fn command(
             Some(client) => navigation::popup(hosts, client, path, view),
             None => hosts.float(&chooser()?),
         },
-        Action::Master => navigation::focus_master(hosts, client, &config.master.project),
+        Action::Master => navigation::focus_master(hosts, client),
         Action::Previous => navigation::focus_previous_agent(hosts, client),
         Action::Agents => {
             let client = client.context("This project's Agents need a terminal that shows it")?;

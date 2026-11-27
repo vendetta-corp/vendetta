@@ -48,6 +48,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   remain the owner's. Project headers open ordinary project sessions, not agents.
   Confirmed close scopes revalidate every logical member and preserve unrelated
   linked-window memberships and other projects.
+- Chats and the Master: `chats.md`.
 - Launch approvals (owner, 2026-11-18): agents Vendetta starts on the host get no
   permission flags or environment by default (`src/agents/harnesses.rs`), so each
   provider asks as it normally does and Codex keeps its sandbox; YOLO is the owner's

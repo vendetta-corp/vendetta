@@ -8,6 +8,7 @@ import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople,
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { foldText } from "./rust";
+import { CHATS } from "./constants";
 
 export const ROOT_KEY = "";
 
@@ -41,8 +42,6 @@ export interface ChatState {
   shares?: Shares;
   /** Slow jobs (people and container projects), as the newest `jobs` event said. */
   jobs?: Job[];
-  /** The project the Master runs in: the lists show it as no project, as the Master's own row stands for it. */
-  masterProject?: string;
   device?: string;
   /** Messages queued per agent chat for after the agent's turn, as the server holds them. */
   queues: Record<string, MessageQueue>;
@@ -82,7 +81,6 @@ interface Scalars {
   voiceMaxSeconds?: number;
   webPushKey?: string;
   admin: boolean;
-  masterProject?: string | null;
 }
 
 type KitEffect =
@@ -127,7 +125,6 @@ function project(state: ChatState, report: Report): ChatState {
     voiceMaxSeconds: s.voiceMaxSeconds ?? undefined,
     webPushKey: s.webPushKey ?? undefined,
     admin: s.admin,
-    masterProject: s.masterProject ?? undefined,
   };
   const same =
     (Object.keys(scalars) as (keyof ChatState)[]).every((k) => state[k] === scalars[k]) &&
@@ -771,7 +768,8 @@ export function changedProjectJobs(before: readonly Job[] | undefined, after: re
  * Home with every project of this person's that has no agents: their own
  * container projects, with how each machine is, projects shared with them,
  * and every other project the app knows whose chats are all gone.
- * They follow the projects with agents, which keep their place.
+ * They follow the projects with agents, which keep their place; Chats, listed
+ * even with no chat but the Master's, stays first.
  */
 export function withProjects(tree: Tree, state: ChatState, containers: readonly Wire.ContainerProject[], filter = ""): Tree {
   const query = filter.trim().toLowerCase();
@@ -787,8 +785,7 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
   for (const group of Object.values(state.groups)) {
     if (group.sharedBy && received.has(group.id)) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
   }
-  // The Master's own row stands for the project it runs in.
-  for (const project of containers.filter((c) => c.name !== state.masterProject)) {
+  for (const project of containers.filter((c) => c.name !== CHATS)) {
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.person && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.
@@ -799,16 +796,27 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });
   }
   // A project of one's own whose chats are all gone, as auto-delete leaves it: still there to open, see its history, and start in.
-  // A group any chat is in, the Master's too, is no such project.
+  // A group any chat is in is no such project.
   const held = new Set(Object.values(state.topics).map((t) => t.group));
-  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== state.masterProject && !held.has(g.id));
+  const own = Object.values(state.groups).filter((g) => !g.sharedBy && g.name !== CHATS && !held.has(g.id));
   for (const group of own.sort((a, b) => a.name.localeCompare(b.name))) add({ id: group.id, title: groupTitle(group), rows: [], topics: [], group });
-  return extra.length ? { ...tree, sections: [...tree.sections, ...extra] } : tree;
+  // Chats is never hidden: with only the Master in it, or before anything ran there, it is listed empty, first.
+  let chats: TreeSection[] = [];
+  if (!shown.has(CHATS) && (!query || CHATS.toLowerCase().includes(query))) {
+    const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === CHATS);
+    chats = [{ id: group?.id ?? `project:${CHATS}`, title: CHATS, rows: [], topics: [], ...(group ? { group } : {}) }];
+  }
+  return extra.length || chats.length ? { ...tree, sections: [...chats, ...tree.sections, ...extra] } : tree;
 }
 
 export interface Tree {
   master?: Topic;
   sections: TreeSection[];
+}
+
+/** Whether a list has no agents to show: no Master, and no section but an empty Chats. */
+export function noAgents(tree: Tree): boolean {
+  return !tree.master && tree.sections.every((s) => s.title === CHATS && !s.topics.length);
 }
 
 /** A section listing these rows. */

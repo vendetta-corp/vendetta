@@ -496,8 +496,8 @@ def page_api(client, seen, env, chat, binary):
     assert page('load', {'blob': first})['data'] == data
     print('PASS a rewritten pinned page arrives with its new content')
 
-    # Sent in the root chat, where the router answers at once that no Master
-    # runs: the fixture agent has no terminal to type into.
+    # Sent in the root chat, where no Master runs: the router answers at once with
+    # the new-session picker; the fixture agent has no terminal to type into.
     client.send({'type': 'send', 'client_id': 'page-send', 'topic': None, 'text': PAGE_SENTINEL, 'page': first})
     sent = client.until(lambda f: seen.append(f) or f['type'] in ('sent', 'send_failed'), 'page send')
     assert sent['type'] == 'sent', sent
@@ -507,10 +507,13 @@ def page_api(client, seen, env, chat, binary):
     assert message['message']['page'] == 'Smoke tracker v2', message
     assert message['message']['text'] == PAGE_SENTINEL and message['message']['from'] == 'owner', message
     assert message['message'].get('topic') is None, message
-    answered = lambda f: (f['type'] == 'outcome' and f['id'] == sent['id']
-                          and 'No unique Master' in f.get('reason', ''))
-    if not any(answered(f) for f in seen):
-        client.until(lambda f: seen.append(f) or answered(f), 'the router did not take the page text')
+    answered = lambda f: (f['type'] == 'message' and f['message']['from'] == 'agent'
+                          and f['message']['text'].startswith('New agent session'))
+    picker = next((f for f in seen if answered(f)), None) \
+        or client.until(lambda f: seen.append(f) or answered(f), 'the router did not take the page text')
+    cancel = next(button for row in picker['message']['buttons'] for button in row
+                  if button.get('role') == 'cancel')
+    client.send({'type': 'press', 'topic': None, 'message': picker['message']['id'], 'data': cancel['data']})
     print('PASS text a page sends reaches the router and shows with the page title')
 
     reply = page('unpin', {'topic': chat, 'page': 'smoke-tracker'})
@@ -865,7 +868,7 @@ def main():
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta').mkdir()
         tmux = root / 'tmux.sock'
         (Path(env['XDG_CONFIG_HOME']) / 'vendetta/config.toml').write_text(
-            f'[plugins.host-tmux]\nsocket = "{tmux}"\n[master]\nproject = "smoke-master"\n'
+            f'[plugins.host-tmux]\nsocket = "{tmux}"\n'
             f'[plugins.app]\nlisten = "127.0.0.1:{port}"\n'
             f'public_url = "wss://example.invalid:{port}/v1"\n')
         command = [str(binary), '--socket', str(tmux), 'notify']
@@ -900,6 +903,7 @@ def main():
             welcome = client.until(lambda f: f['type'] in ('welcome', 'snapshot'), 'resume')
             assert welcome['type'] == 'welcome', welcome
             harnesses(client, welcome, env)
+            # No Master here: /agents in the root opens the new-session picker, New chat first.
             client.send({'type': 'send', 'client_id': 'smoke-1', 'topic': None, 'text': '/agents'})
             frames = []
             client.until(lambda f: frames.append(f) or f['type'] == 'delivered', 'router consumed the input')
@@ -908,14 +912,21 @@ def main():
             reply = next((f for f in frames if f['type'] == 'message' and f['message']['from'] == 'agent'), None) \
                 or client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent', 'router reply')
             assert reply['message'].get('topic') is None
-            assert reply['message']['text'].startswith('Live agents'), reply
+            assert reply['message']['text'].startswith('New agent session'), reply
+            assert reply['message']['buttons'][0][0]['text'] == 'New chat', reply
             sentinel = 'app smoke private sentinel'
             client.send({'type': 'send', 'client_id': 'smoke-2', 'topic': None, 'text': sentinel})
-            # Refused, it says why on the message itself, not in the chat.
-            refused = client.until(lambda f: f['type'] == 'outcome' and f.get('reason'),
-                                   'master refusal reason')
-            assert refused['outcome'] == 'rejected', refused
-            assert 'No unique Master' in refused['reason'], refused
+            # While the picker is open, root text goes to no agent; it says so in the chat.
+            held = client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent'
+                                and 'Session selection is active' in f['message']['text'], 'picker guard')
+            assert held['message'].get('topic') is None, held
+            # Cancel closes the picker; root text is the router's again.
+            cancel = next(button for row in reply['message']['buttons'] for button in row
+                          if button.get('role') == 'cancel')
+            client.send({'type': 'press', 'topic': None, 'message': reply['message']['id'],
+                         'data': cancel['data']})
+            client.until(lambda f: f['type'] == 'message' and f['message']['from'] == 'agent'
+                         and 'Session selection is active' not in f['message']['text'], 'picker closed')
             client.send({'type': 'ping'})
             client.until(lambda f: f['type'] == 'pong', 'pong')
 
@@ -932,7 +943,7 @@ def main():
             assert batch['type'] == 'events', batch
             assert batch['seq'] >= max(event['seq'] for event in batch['events'])
             texts = [event['message']['text'] for event in batch['events'] if event['type'] == 'message']
-            assert any(text.startswith('Live agents') for text in texts), texts
+            assert any(text.startswith('New agent session') for text in texts), texts
             assert sentinel in texts, texts
             behind.close()
 

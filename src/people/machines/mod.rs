@@ -226,7 +226,38 @@ pub(super) const RESERVED: [&str; 8] = [
     "projects.lock",
 ];
 
-pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> {
+/// A person's Chats: their container project of this name, which every
+/// listing shows as [`vendetta_protocol::CHATS`]. The admin's Chats is on the host.
+pub(crate) const CHATS_MACHINE: &str = "chats";
+
+/// Whether `name` is a person's Chats machine, on a person's worker.
+pub(crate) fn is_chats(name: &str) -> bool {
+    name == CHATS_MACHINE && crate::people::person::is_person()
+}
+
+/// The Master's folder in a Chats machine: `master` in its clone, as the
+/// host's is `master` in its data folder.
+pub(crate) fn master_folder(clone: &Path) -> PathBuf {
+    clone.join("master")
+}
+
+/// Where a Chats machine's chats are made: `chats/YYYY-MM-DD-ID` in its clone.
+pub(crate) fn chats_folder(clone: &Path) -> PathBuf {
+    clone.join("chats")
+}
+
+/// Whether `cwd` is one of a Chats machine's chat folders, or in one.
+pub(crate) fn in_chat_folder(clone: &Path, cwd: &Path) -> bool {
+    cwd.strip_prefix(chats_folder(clone))
+        .is_ok_and(|rest| rest.components().next().is_some())
+}
+
+/// A machine's clone: named after it, so the project inside is named as on the host.
+pub(crate) fn clone_of(state: &Path, name: &str) -> PathBuf {
+    state.join("machines").join(name).join(name)
+}
+
+pub(crate) fn validate(settings: &Settings) -> Result<()> {
     ensure!(
         valid_runtime(&settings.runtime),
         "machines.runtime must name a provisioner: lowercase letters, digits, and '-', starting with a letter"
@@ -289,10 +320,11 @@ pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> 
             !RESERVED.contains(&name.as_str()),
             "{name}: that name is one of Vendetta's own files there"
         );
-        // A person's Master runs in its own machine; the admin's on the host.
+        // A person's Chats runs in its own machine; the admin's on the host.
         ensure!(
-            name != master_project || crate::people::person::is_person(),
-            "{name}: the Master's project cannot be a machine"
+            !name.eq_ignore_ascii_case(vendetta_protocol::CHATS)
+                || crate::people::person::is_person(),
+            "{name}: Vendetta's own Chats project cannot be a machine"
         );
         ensure!(
             !project.repo.as_os_str().is_empty(),
@@ -372,8 +404,7 @@ impl Machine {
                 .and_then(|on| Some((on.clone(), settings.boxes.get(on)?.clone()))),
             container,
             repo: repo.clone(),
-            // Named after the machine, so the project inside is named as on the host.
-            clone: directory.join(name),
+            clone: clone_of(state, name),
             inbox: directory.join("inbox"),
             claude_dir: crate::claude_proxy::machine_target_dir(&directory, name),
             git_dir: crate::git_proxy::machine_target_dir(&directory, name),
@@ -396,13 +427,15 @@ impl Machine {
 
     /// Writes `[machines] instructions` where the machine reads it, only when
     /// it changed; empty removes it. Claude reads it at each session's start.
-    /// A person's Master's machine gets none: they are for project work.
+    /// A person's Chats machine gets none: they are for project work.
     pub(super) fn write_instructions(&self, text: &str) -> Result<()> {
         let dir = self.instructions_dir();
         let file = dir.join("CLAUDE.md");
-        let master = crate::people::person::is_person()
-            && self.name == crate::people::members::setup::MASTER;
-        let text = if master { "" } else { text.trim() };
+        let text = if is_chats(&self.name) {
+            ""
+        } else {
+            text.trim()
+        };
         if text.is_empty() {
             if file.exists() {
                 std::fs::remove_file(&file)
@@ -495,12 +528,12 @@ mod tests {
     fn settings_default_and_validate() {
         let defaults = Settings::default();
         assert_eq!(settings(""), defaults);
-        validate(&defaults, "master").unwrap();
+        validate(&defaults).unwrap();
         let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
         assert_eq!(good.runtime, "podman");
-        validate(&good, "master").unwrap();
+        validate(&good).unwrap();
         for registry in ["", "127.0.0.1:5055/vendetta-machine", "git.example.dev/o/m"] {
-            validate(&settings(&format!("registry = \"{registry}\"")), "master").unwrap();
+            validate(&settings(&format!("registry = \"{registry}\""))).unwrap();
         }
         for bad in [
             "prefix = \"Vendetta-\"",
@@ -511,7 +544,7 @@ mod tests {
             "memory = \"lots\"",
             "memory = \"64m\"",
         ] {
-            assert!(validate(&settings(bad), "master").is_err(), "{bad}");
+            assert!(validate(&settings(bad)).is_err(), "{bad}");
         }
         let with = |name: &str, repo: &str, memory: Option<&str>| {
             let mut settings = Settings::default();
@@ -525,10 +558,10 @@ mod tests {
             );
             settings
         };
-        validate(&with("groceries", "/r", Some("512m")), "master").unwrap();
+        validate(&with("groceries", "/r", Some("512m"))).unwrap();
         for (name, repo, memory) in [
             ("Groceries", "/r", None),
-            ("master", "/r", None),
+            ("chats", "/r", None),
             ("inbox", "/r", None),
             ("history.json", "/r", None),
             ("image.json", "/r", None),
@@ -536,16 +569,13 @@ mod tests {
             ("g", "", None),
             ("g", "/r", Some("1t")),
         ] {
-            assert!(
-                validate(&with(name, repo, memory), "master").is_err(),
-                "{name}"
-            );
+            assert!(validate(&with(name, repo, memory)).is_err(), "{name}");
         }
         let runtime = Settings {
             runtime: "Docker!".into(),
             ..Settings::default()
         };
-        assert!(validate(&runtime, "master").is_err());
+        assert!(validate(&runtime).is_err());
         // The list lives in the worker's state: the configuration has none.
         assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"").is_err());
     }

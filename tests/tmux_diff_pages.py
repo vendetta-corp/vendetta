@@ -144,6 +144,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
     temp = Path(temp)
     state = temp / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
+    # Its own config home: what runs in its panes never reads the owner's config.
+    ENV['XDG_CONFIG_HOME'] = str(temp / 'config')
+    (temp / 'config').mkdir()
     vendetta_state = state / 'vendetta'
     vendetta_state.mkdir(parents=True)
     vendetta_state.chmod(0o700)
@@ -185,6 +188,9 @@ with tempfile.TemporaryDirectory(prefix='vendetta-diff-pages-') as temp:
 
         worker_config = temp / 'worker.toml'
         worker_config.write_text(owned_worker.tmux_table(socket) + '[plugins.dashboard]\n[plugins.diff]\n')
+        # The agents in its panes read the same config: `vendetta diff` is the diff plugin's command.
+        (temp / 'config/vendetta').mkdir()
+        (temp / 'config/vendetta/config.toml').write_text(worker_config.read_text())
         stack.enter_context(owned_worker.worker(BINARY, socket, worker_config, ENV, temp / 'worker.log'))
         server = tmux('display-message', '-p', '#{socket_path},#{pid}')
         server += ',' + stat_start(server.rsplit(',', 1)[1]) + ',' + BOOT

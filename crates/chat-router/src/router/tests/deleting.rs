@@ -230,7 +230,7 @@ fn local_prepared_recovery_requires_exit_and_retains_history_tombstone() {
         let mut router = open(
             notifications.join("state.json"),
             harness.clone(),
-            "",
+            false,
             Arc::new(AtomicBool::new(false)),
         );
         router.tick().unwrap();
@@ -559,7 +559,7 @@ fn deleting_old_topic_never_terminates_a_different_conversation() {
 fn root_unauthorized_and_rejected_deletions_preserve_process_and_topic() {
     let (_directory, harness, mut router) = fixture("running");
     router.tick().unwrap();
-    router.master_project = "project".into();
+    configure_master(&harness, &mut router);
     update(&mut router, &harness, 1, "/delete", true);
     router.tick().unwrap();
     update(&mut router, &harness, 2, "/delete", false);

@@ -107,6 +107,9 @@ pub struct AgentInfo {
     /// Every session that shows this pane, ordered by session ID.
     #[serde(default)]
     pub sessions: Vec<Placement>,
+    /// It is the Master: the agent in Chats that runs in the Master's folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub master: bool,
     /// Its alerts reach the owner nowhere, or its manager instead.
     #[serde(default)]
     pub muted: bool,
@@ -313,8 +316,12 @@ impl AgentInfo {
     }
 }
 
-/// The logical project of a directory: its git root's name, else its own.
+/// The logical project of a directory: Chats for the Master's folder and a
+/// chat's, else its git root's name, else its own.
 pub fn project(cwd: &str) -> String {
+    if crate::in_chats(cwd) {
+        return crate::CHATS.to_owned();
+    }
     let path = std::path::Path::new(cwd);
     path.ancestors()
         .find(|dir| dir.join(".git").exists())

@@ -234,11 +234,10 @@ pub(crate) struct State {
     /// The anchor of the final reply each chat is being sent, until the next
     /// running turn or owner message: its photos and videos follow its text.
     pub reply_anchor: HashMap<Option<String>, String>,
-    /// `[master] project` names one: a chat can be the Master's.
+    /// `[master.start]` is set: a chat can be the Master's.
     pub has_master: bool,
-    /// `[master] kept`: the project kept for a Master that is off, whose
-    /// chats devices never get; their conversations stay in the history.
-    pub kept_master: String,
+    /// The chats the worker marks the Master's, by topic.
+    pub masters: HashSet<String>,
     /// Agents' and plugins' Live Activities, as the router last listed them.
     pub live: Vec<live::AgentLive>,
     /// The Overview's live lanes, as the router last read them.
@@ -270,6 +269,8 @@ pub(crate) struct BoundChat {
     pub shares: Vec<wire::ShareTo>,
     pub reload_pending: bool,
     pub stale_ms: Option<i64>,
+    /// The worker marks its agent the Master.
+    pub master: bool,
 }
 
 /// A chat's place in a team.
@@ -358,7 +359,7 @@ impl Hub {
                 declared: HashMap::new(),
                 reply_anchor: HashMap::new(),
                 has_master: true,
-                kept_master: String::new(),
+                masters: HashSet::new(),
                 live: Vec::new(),
                 lanes: None,
                 notice_sent: false,

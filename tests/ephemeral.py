@@ -75,7 +75,7 @@ def main():
             'stale': ('home', 2 * HOUR),
             'toggled': ('home', 2 * HOUR),
             'plain': ('home', 2 * HOUR),
-            'master': ('hq', 2 * HOUR),
+            'master': (owned_worker.CHATS, 2 * HOUR),
         }
         entries = {}
         for index, (name, (project, age)) in enumerate(fixtures.items()):
@@ -85,7 +85,9 @@ def main():
                 boot=BOOT, server=socket, pane=f'%{9100 + index}', tmux_session='$91', provider='omp',
                 pid=pid, process_start='100', session_id=f'eph-{name}', state='idle',
                 detail='Session ended', activity='stopped', updated_ms=now - age, title=f'Eph {name}',
-                project=project, tab='0: agents', cwd=str(workdir), session_file='')
+                project=project, tab='0: agents', session_file='',
+                # The Master: in Chats, in its folder.
+                cwd=str(owned_worker.master_directory(env, make=True) if name == 'master' else workdir))
         private(history / 'fixture.json', list(entries.values()))
         conversation = {name: key('conversation', 'omp', entry['session_id'])
                         for name, entry in entries.items()}
@@ -99,7 +101,8 @@ def main():
                 deleted=False)]))
         config = temp / 'worker.toml'
         # The app plugin with no device: it only says which chats its checkpoints bind.
-        config.write_text(owned_worker.tmux_table(socket) + '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n[master]\nproject = "hq"\n'
+        config.write_text(owned_worker.tmux_table(socket) + '[plugins.app]\nlisten = "127.0.0.1:0"\npublic_url = "wss://127.0.0.1/v1"\n'
+                          + owned_worker.master_start()
                           + '[auto_delete]\nenabled = false\nephemeral_after = "1m"\n')
         log = temp / 'worker.log'
 
@@ -172,7 +175,8 @@ def main():
                                    timeout=90)
                 assert lasting['ephemeral'] is False, lasting
                 assert 'Master is never' in rpc.call('create_agent', {
-                    'provider': 'omp', 'cwd': str(workdir), 'project': 'hq', 'ephemeral': True}, error=True)
+                    'provider': 'omp', 'cwd': str(owned_worker.master_directory(env)), 'project': owned_worker.CHATS,
+                    'ephemeral': True}, error=True)
                 assert 'not a terminal window' in rpc.call('create_agent', {
                     'provider': 'omp', 'cwd': str(workdir), 'placement': 'terminal', 'ephemeral': True},
                     error=True)

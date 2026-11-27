@@ -1975,10 +1975,11 @@ public struct KitConstants {
     public var noReply: String
     public var updateNote: String
     public var voiceSeconds: Int64
+    public var chats: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(changedMessage: String, trustNote: String, shareSummary: String, onlyContainers: String, noReply: String, updateNote: String, voiceSeconds: Int64) {
+    public init(changedMessage: String, trustNote: String, shareSummary: String, onlyContainers: String, noReply: String, updateNote: String, voiceSeconds: Int64, chats: String) {
         self.changedMessage = changedMessage
         self.trustNote = trustNote
         self.shareSummary = shareSummary
@@ -1986,6 +1987,7 @@ public struct KitConstants {
         self.noReply = noReply
         self.updateNote = updateNote
         self.voiceSeconds = voiceSeconds
+        self.chats = chats
     }
 }
 
@@ -2017,6 +2019,9 @@ extension KitConstants: Equatable, Hashable {
         if lhs.voiceSeconds != rhs.voiceSeconds {
             return false
         }
+        if lhs.chats != rhs.chats {
+            return false
+        }
         return true
     }
 
@@ -2028,6 +2033,7 @@ extension KitConstants: Equatable, Hashable {
         hasher.combine(noReply)
         hasher.combine(updateNote)
         hasher.combine(voiceSeconds)
+        hasher.combine(chats)
     }
 }
 
@@ -2046,7 +2052,8 @@ public struct FfiConverterTypeKitConstants: FfiConverterRustBuffer {
                 onlyContainers: FfiConverterString.read(from: &buf), 
                 noReply: FfiConverterString.read(from: &buf), 
                 updateNote: FfiConverterString.read(from: &buf), 
-                voiceSeconds: FfiConverterInt64.read(from: &buf)
+                voiceSeconds: FfiConverterInt64.read(from: &buf), 
+                chats: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2058,6 +2065,7 @@ public struct FfiConverterTypeKitConstants: FfiConverterRustBuffer {
         FfiConverterString.write(value.noReply, into: &buf)
         FfiConverterString.write(value.updateNote, into: &buf)
         FfiConverterInt64.write(value.voiceSeconds, into: &buf)
+        FfiConverterString.write(value.chats, into: &buf)
     }
 }
 
@@ -5330,12 +5338,11 @@ public struct KitScalars {
     public var voiceMaxSeconds: UInt32?
     public var webPushKey: String?
     public var admin: Bool
-    public var masterProject: String?
     public var awaitingCopies: UInt32
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, masterProject: String?, awaitingCopies: UInt32) {
+    public init(epoch: String, seq: UInt64, rootRead: UInt64, device: String?, personalHub: Bool, narration: Bool, narrationRewrite: Bool, transcription: Bool, voiceMaxSeconds: UInt32?, webPushKey: String?, admin: Bool, awaitingCopies: UInt32) {
         self.epoch = epoch
         self.seq = seq
         self.rootRead = rootRead
@@ -5347,7 +5354,6 @@ public struct KitScalars {
         self.voiceMaxSeconds = voiceMaxSeconds
         self.webPushKey = webPushKey
         self.admin = admin
-        self.masterProject = masterProject
         self.awaitingCopies = awaitingCopies
     }
 }
@@ -5392,9 +5398,6 @@ extension KitScalars: Equatable, Hashable {
         if lhs.admin != rhs.admin {
             return false
         }
-        if lhs.masterProject != rhs.masterProject {
-            return false
-        }
         if lhs.awaitingCopies != rhs.awaitingCopies {
             return false
         }
@@ -5413,7 +5416,6 @@ extension KitScalars: Equatable, Hashable {
         hasher.combine(voiceMaxSeconds)
         hasher.combine(webPushKey)
         hasher.combine(admin)
-        hasher.combine(masterProject)
         hasher.combine(awaitingCopies)
     }
 }
@@ -5438,7 +5440,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
                 voiceMaxSeconds: FfiConverterOptionUInt32.read(from: &buf), 
                 webPushKey: FfiConverterOptionString.read(from: &buf), 
                 admin: FfiConverterBool.read(from: &buf), 
-                masterProject: FfiConverterOptionString.read(from: &buf), 
                 awaitingCopies: FfiConverterUInt32.read(from: &buf)
         )
     }
@@ -5455,7 +5456,6 @@ public struct FfiConverterTypeKitScalars: FfiConverterRustBuffer {
         FfiConverterOptionUInt32.write(value.voiceMaxSeconds, into: &buf)
         FfiConverterOptionString.write(value.webPushKey, into: &buf)
         FfiConverterBool.write(value.admin, into: &buf)
-        FfiConverterOptionString.write(value.masterProject, into: &buf)
         FfiConverterUInt32.write(value.awaitingCopies, into: &buf)
     }
 }

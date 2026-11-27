@@ -9,6 +9,7 @@ mod control;
 mod git_proxy;
 mod hosts;
 mod listing;
+mod migrate_chats;
 mod people;
 mod plugins;
 mod projects;
@@ -59,6 +60,9 @@ struct Cli {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Move the conversations project and the Master's past conversations into Chats, once.
+    #[command(hide = true)]
+    MigrateChats(migrate_chats::Args),
     #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
@@ -271,6 +275,23 @@ fn plugin_listing() -> (Option<PathBuf>, bool) {
     (config, true)
 }
 
+/// The `--config` among a plugin command's own arguments.
+fn own_config(arguments: &[String]) -> Option<PathBuf> {
+    let mut arguments = arguments.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == "--config" {
+            return arguments.next().map(PathBuf::from);
+        }
+        if let Some(path) = argument.strip_prefix("--config=") {
+            return Some(PathBuf::from(path));
+        }
+    }
+    None
+}
+
 /// The commands enabled plugins register, from the config on disk.
 fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands::Commands> {
     let config = config::Config::load(config)?;
@@ -300,7 +321,8 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Plugin(arguments)) = &cli.command {
         let (name, rest) = arguments.split_first().context("Name a command")?;
-        let commands = plugin_commands(cli.config.clone())?;
+        // The config it names after its own name, as `vendetta tui --config`, finds it too.
+        let commands = plugin_commands(cli.config.clone().or_else(|| own_config(rest)))?;
         let Some(registered) = commands.find(name) else {
             eprintln!(
                 "error: unrecognized subcommand '{name}'\n\nFor more information, try '--help'."
@@ -329,6 +351,9 @@ fn main() -> Result<()> {
             }
         }
         return vendetta_plugins::commands::exec(registered, &globals, rest);
+    }
+    if let Some(Action::MigrateChats(args)) = cli.command {
+        return migrate_chats::command(cli.config, args);
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
@@ -455,7 +480,7 @@ fn main() -> Result<()> {
         }
         Some(Action::MasterFocus) => {
             let client = hosts.current_viewport(cli.client.as_deref())?;
-            chooser::navigation::focus_master(&hosts, client.as_deref(), &config.master.project)
+            chooser::navigation::focus_master(&hosts, client.as_deref())
         }
         Some(Action::LastAgent) => {
             chooser::navigation::focus_previous_agent(&hosts, cli.client.as_deref())
@@ -472,9 +497,8 @@ fn main() -> Result<()> {
         Some(Action::Open { link }) => chooser::open::command(&hosts, cli.client.as_deref(), &link),
         Some(Action::MasterStart) => {
             anyhow::ensure!(
-                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?
-                    == Some(config.master.project.as_str()),
-                "Master startup requires the configured master socket"
+                agents::master_start::project(hosts::host::Host::socket(hosts.as_ref()))?.is_some(),
+                "Master startup requires [master.start] and the configured master socket"
             );
             let receipt = control::methods::Control::new(hosts.clone())
                 .call("start_master", serde_json::json!({}))?;
@@ -489,7 +513,6 @@ fn main() -> Result<()> {
         }) => hosts::shortcut::command(
             &hosts,
             cli.config.as_deref(),
-            &config,
             action,
             &key,
             window,
@@ -511,6 +534,21 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod cli_tests {
+    /// `vendetta tui --config X`, as the hosts' popups run it, finds its
+    /// command in X, never in the default config.
+    #[test]
+    fn a_plugin_command_finds_its_own_config() {
+        let words = |line: &str| line.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let own = |line: &str| super::own_config(&words(line));
+        assert_eq!(
+            own("--socket /s --config /c.toml --client c"),
+            Some("/c.toml".into())
+        );
+        assert_eq!(own("--config=/c.toml"), Some("/c.toml".into()));
+        assert_eq!(own("--socket /s"), None);
+        assert_eq!(own("-- --config /c.toml"), None);
+    }
+
     #[test]
     fn the_command_line_is_consistent() {
         use clap::CommandFactory;

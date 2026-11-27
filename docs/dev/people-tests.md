@@ -21,7 +21,7 @@ several steps and rerunning, a new person's three defaults in the store, the `pe
 as jobs, and the settings the admin's GitHub plugin gives people; never
 sudo, the owner's units, or the tailnet.
 People's machines also run `python3 tests/machines.py --runtime podman --people`: two people
-(`test-*`) each with a Master and a machine of the same name, their names, labels, and limits,
+(`test-*`) each with a Master and a chat in their Chats and a machine of the same name, their names, labels, and limits,
 neither acting on the other's container, nothing inside reaching another's or any link or
 control socket, Claude counted against its own target, Claude and Git per project from the store, and
 removal, one kept.

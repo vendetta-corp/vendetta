@@ -576,7 +576,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         }
         let router = Router {
             settings: &current.config.notifications,
-            master: &current.config.master.project,
+            master: current
+                .config
+                .master
+                .on()
+                .then_some(vendetta_protocol::CHATS),
             control: control.as_ref(),
             relay: relay.as_ref(),
             feed: feed.as_ref(),
@@ -607,6 +611,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     activity,
                     title: &entry.title,
                     project: &entry.project,
+                    master: crate::agents::master_start::is_master(
+                        router.master,
+                        &entry.project,
+                        &entry.cwd,
+                    ),
                     pane: &entry.pane,
                     session: &entry.session_id,
                     session_file: (!entry.session_file.is_empty())
@@ -653,6 +662,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                     activity: alert.activity,
                     title: &alert.title,
                     project: &alert.project,
+                    master: alert.master,
                     pane: &alert.pane,
                     session: &alert.session,
                     session_file: None,
@@ -997,6 +1007,8 @@ struct Observed {
     provider: String,
     session: String,
     project: String,
+    /// It is the Master.
+    master: bool,
     activity: Activity,
     title: String,
     key: String,
@@ -1147,6 +1159,7 @@ impl Transitions {
                             provider: provider.to_owned(),
                             session: agent["session_id"].as_str().unwrap_or("").to_owned(),
                             project: agent["project"].as_str().unwrap_or("").to_owned(),
+                            master: agent["master"] == true,
                             activity,
                             title: agent["title"].as_str().unwrap_or("").to_owned(),
                             key: key.to_owned(),
@@ -1168,6 +1181,7 @@ impl Transitions {
                     provider: provider.to_owned(),
                     session: agent["session_id"].as_str().unwrap_or("").to_owned(),
                     project: agent["project"].as_str().unwrap_or("").to_owned(),
+                    master: agent["master"] == true,
                     activity: Activity::Stopped,
                     title: agent["title"].as_str().unwrap_or("").to_owned(),
                     key: key.to_owned(),
@@ -1249,7 +1263,7 @@ struct Message {
 
 impl Message {
     #[cfg(test)]
-    fn from_entry(entry: &Entry, master: &str, settings: &Settings) -> Option<Self> {
+    fn from_entry(entry: &Entry, master: Option<&str>, settings: &Settings) -> Option<Self> {
         let key = vendetta_protocol::conversation_key(
             &entry.boot,
             &entry.provider,
@@ -1269,7 +1283,7 @@ impl Message {
             &entry.title,
             &key,
             reply.as_deref(),
-            !master.is_empty() && entry.project == master,
+            crate::agents::master_start::is_master(master, &entry.project, &entry.cwd),
             settings,
         )
     }
@@ -1493,6 +1507,8 @@ struct Happened<'a> {
     activity: Activity,
     title: &'a str,
     project: &'a str,
+    /// It is the Master.
+    master: bool,
     pane: &'a str,
     session: &'a str,
     session_file: Option<&'a Path>,
@@ -1516,7 +1532,8 @@ struct Alert {
 /// it, or to its manager when it is a muted team member.
 struct Router<'a> {
     settings: &'a Settings,
-    master: &'a str,
+    /// The project that holds the Master, when there is one.
+    master: Option<&'static str>,
     control: Option<&'a Server>,
     relay: Option<&'a Relay<Alert>>,
     feed: Option<&'a crate::agents::command_feed::Feed>,
@@ -1553,7 +1570,7 @@ impl Router<'_> {
             Vec::new()
         };
         let manager = (!managers.is_empty()).then_some(());
-        let master = !self.master.is_empty() && happened.project == self.master;
+        let master = happened.master;
         let activity = self.control.filter(|control| control.activity_wanted());
         let devices = crate::agents::command_feed::devices() > 0;
         let scope = (activity.is_some() || devices).then(|| {

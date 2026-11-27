@@ -2,6 +2,7 @@
 import type { Topic } from "./models";
 import type { ProjectSession } from "./support";
 import type * as Wire from "./wire";
+import { CHATS } from "./constants";
 
 /** A launchable provider's choices, with its harness's efforts and whether a running agent of it changes them (`live`). */
 export type LaunchProvider = Wire.LaunchProvider & { efforts: string[]; live?: true };
@@ -209,31 +210,47 @@ export function rankProjects<P extends ProjectSession>(projects: readonly P[], q
 }
 
 /**
- * The projects a new agent can start in: the server's, then the person's own
- * container projects it does not list yet, as a fresh Vendetta has none of
- * the first until an agent starts in one. One being made is not ready to.
+ * The projects a new agent can start in: Chats first, then the server's, then
+ * the person's own container projects it does not list yet, as a fresh
+ * Vendetta has none of the first until an agent starts in one. One being made
+ * is not ready to.
  */
 export function launchProjects(
   all: readonly ProjectSession[],
   containers: readonly Wire.ContainerProject[],
   received: readonly Wire.ReceivedShare[] = [],
   jobs: readonly Wire.Job[] = [],
-  masterProject?: string,
 ): LaunchProject[] {
-  // The Master runs alone in its project.
-  const projects = all.filter((p) => p.name !== masterProject);
+  // Chats is offered once, as itself: each chat there gets a new folder the worker makes.
+  const projects = all.filter((p) => p.name !== CHATS);
   const listed = new Set(projects.map((p) => p.name));
   // A create job that is done made it, though the list a moment behind still says absent.
   const made = (name: string) => jobs.find((j) => j.kind === "project_create" && !j.person && j.target === name)?.state === "done";
-  const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== masterProject);
+  const ready = containers.filter((c) => (c.state !== "absent" || made(c.name)) && c.repo && !listed.has(c.name) && c.name !== CHATS);
   // Projects others share with this person, agents or not, while their Vendetta is linked:
   // an agent there starts at the sharer's, named by the project's group here.
   const shared = received.filter((r): r is Wire.ReceivedShare & { group: string } => !!r.group && r.state === "linked");
-  return [...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
+  return [CHATS_PROJECT, ...projects, ...ready.map((c) => ({ name: c.name, cwd: c.repo })), ...shared.map((r) => ({ name: r.project, cwd: "", group: r.group, by: r.by }))];
 }
 
-/** A project a new agent can start in; one another person shares names its `group` here and who shares it. */
-export type LaunchProject = ProjectSession & { group?: string; by?: string };
+/** Chats as a new agent's project: no folder of its own to name. */
+export const CHATS_PROJECT: LaunchProject = { name: CHATS, cwd: "", chats: true };
+
+/** What a project list says under Chats, where a folder would be. */
+export const CHATS_NOTE = "A new folder for each chat";
+
+/**
+ * Where `agents create` starts an agent in a project: Chats sends no project
+ * and no folder, so the worker starts it in a new folder there; a shared one
+ * also names its group.
+ */
+export function launchWhere(p: LaunchProject): { project?: string; cwd?: string; group?: string } {
+  if (p.chats) return {};
+  return { project: p.name, cwd: p.cwd, ...(p.group ? { group: p.group } : {}) };
+}
+
+/** A project a new agent can start in; one another person shares names its `group` here and who shares it; `chats` is Chats. */
+export type LaunchProject = ProjectSession & { group?: string; by?: string; chats?: true };
 
 /** A project's key among those offered: a shared one may have an own one's name. */
 export const launchKey = (p: LaunchProject) => p.group ?? p.name;
@@ -285,20 +302,13 @@ export function resumeNote(place: LaunchPlace, project: string): string {
   return place === "terminal" ? `Restores the conversation in a new pane of ${project || "its project"}'s Agents window.` : `Resumes the conversation in ${project || "its project"}.`;
 }
 
-/** The project new chats go to unless the owner picks another: ~/projects/conversations. */
-export const CONVERSATIONS = "conversations";
 /**
- * The project a new chat starts in: the one it was opened from, else conversations, else the first.
+ * The project a new chat starts in: the one it was opened from, else Chats.
  * Opened from a project it cannot start in, none: the owner picks, rather than starting elsewhere.
  */
 export function defaultProject(projects: readonly LaunchProject[], from?: string): LaunchProject | undefined {
-  const own = projects.filter((p) => !p.by);
   if (from !== undefined) return projects.find((p) => p.name === from);
-  return (
-    own.find((p) => p.name === CONVERSATIONS || /\/conversations\/?$/.test(p.cwd)) ??
-    own[0] ??
-    projects[0]
-  );
+  return projects.find((p) => p.chats) ?? projects.find((p) => !p.by) ?? projects[0];
 }
 
 /** "30 min", "2 h", "1 d": how long an ephemeral chat may stay idle. */

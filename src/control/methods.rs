@@ -846,9 +846,11 @@ impl Control {
         let mut panes = self.host.panes()?;
         self.unplaced = self.monitor.refresh(&mut panes);
         self.host.observe_master_start(&server, &panes);
-        if let Some(project) = self.master_project() {
-            for pane in panes.iter_mut().filter(|pane| pane.project() == project) {
-                for agent in &mut pane.agents {
+        let master = self.master_project();
+        for pane in &mut panes {
+            let project = pane.project().to_owned();
+            for agent in &mut pane.agents {
+                if crate::agents::master_start::is_master(master, &project, &agent.cwd) {
                     agent.title = MASTER.into();
                 }
             }
@@ -867,13 +869,8 @@ impl Control {
         Ok((server, panes))
     }
 
-    /// The Master's project, which no listing of projects names.
-    pub(crate) fn master_project_name(&self) -> Option<String> {
-        self.master_project().map(str::to_owned)
-    }
-
     /// The project that holds the Master on this tmux server, if one does.
-    fn master_project(&self) -> Option<&'static str> {
+    pub(crate) fn master_project(&self) -> Option<&'static str> {
         crate::agents::master_start::project(self.host.socket())
             .ok()
             .flatten()
@@ -886,22 +883,26 @@ impl Control {
             return Ok(false);
         };
         let (_, panes) = self.snapshot()?;
+        let master = Some(project);
         let live = panes
             .iter()
             .filter(|pane| pane.project() == project)
             .flat_map(|pane| &pane.agents)
             .any(|agent| {
-                crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id) == key
+                vendetta_protocol::is_master_directory(&agent.cwd)
+                    && crate::agents::names::key(&agent.provider, agent.pid, &agent.session_id)
+                        == key
             });
+        let of_master = |entry: &history::Entry| {
+            crate::agents::master_start::is_master(master, &entry.project, &entry.cwd)
+        };
         Ok(live
             || history::refresh(&panes, &self.unplaced, 2000)
                 .iter()
                 .any(|entry| {
-                    entry.project == project && crate::agents::lifecycle::conversation(entry) == key
+                    of_master(entry) && crate::agents::lifecycle::conversation(entry) == key
                 })
-            || history::recorded(key)
-                .iter()
-                .any(|entry| entry.project == project))
+            || history::recorded(key).iter().any(of_master))
     }
 
     /// Each conversation as a manager's brief lists it, from the live agents
@@ -1028,7 +1029,7 @@ impl Control {
     pub(crate) fn tell_master(&mut self, text: &str, name: &str) -> Option<String> {
         let result = (|| -> Result<Option<String>> {
             let Some(project) = self.master_project() else {
-                return Ok(Some("No [master] project is set".into()));
+                return Ok(Some("There is no Master: [master.start] is not set".into()));
             };
             let Some(id) = self.master_handle(project)? else {
                 return Ok(Some("The Master is not running".into()));
@@ -2123,7 +2124,11 @@ impl Control {
                     .chain(history["entries"].as_array().into_iter().flatten())
                     .any(|entry| {
                         entry["conversation_key"] == conversation.as_str()
-                            && master.is_some_and(|master| entry["project"] == master)
+                            && crate::agents::master_start::is_master(
+                                master,
+                                entry["project"].as_str().unwrap_or_default(),
+                                entry["cwd"].as_str().unwrap_or_default(),
+                            )
                     });
                 ensure!(!is_master, "The Master is never ephemeral");
             }
@@ -2843,7 +2848,11 @@ impl Control {
         let pane = pane.context(InputBlockReason::NoTerminal)?;
         ensure!(pane.managed_project.is_some(), "unmanaged agent");
         ensure!(
-            crate::agents::master_start::project(self.host.socket())? != Some(pane.project()),
+            !crate::agents::master_start::is_master(
+                crate::agents::master_start::project(self.host.socket())?,
+                pane.project(),
+                &agent.cwd,
+            ),
             "protected master"
         );
         ensure!(
@@ -3212,11 +3221,18 @@ impl Control {
                 activity: session.activity,
             });
         }
+        // Chats first, the Master's and the chats' project; then by use.
         sessions.sort_unstable_by(|a, b| {
-            ranks
-                .get(&a.tmux_session_name)
-                .unwrap_or(&usize::MAX)
-                .cmp(ranks.get(&b.tmux_session_name).unwrap_or(&usize::MAX))
+            let chats =
+                |session: &TmuxSession| session.tmux_session_name != vendetta_protocol::CHATS;
+            chats(a)
+                .cmp(&chats(b))
+                .then_with(|| {
+                    ranks
+                        .get(&a.tmux_session_name)
+                        .unwrap_or(&usize::MAX)
+                        .cmp(ranks.get(&b.tmux_session_name).unwrap_or(&usize::MAX))
+                })
                 .then_with(|| b.activity.cmp(&a.activity))
                 .then_with(|| a.tmux_session_name.cmp(&b.tmux_session_name))
                 .then_with(|| a.tmux_session_id.cmp(&b.tmux_session_id))
@@ -3397,13 +3413,14 @@ impl Control {
         .cloned()
     }
 
-    /// Use the real project session name, never cwd or title inference.
+    /// The real project session and the Master's folder, never title inference.
     fn master_handle(&mut self, project: &str) -> Result<Option<String>> {
         let (_, panes) = self.snapshot()?;
         let mut candidates = panes
             .iter()
             .filter(|pane| !pane.dead && pane.project() == project)
-            .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)));
+            .flat_map(|pane| pane.agents.iter().map(move |agent| (pane, agent)))
+            .filter(|(_, agent)| vendetta_protocol::is_master_directory(&agent.cwd));
         let Some((pane, agent)) = candidates.next() else {
             return Ok(None);
         };
@@ -3437,7 +3454,7 @@ impl Control {
     pub(super) fn caller_is_master(&mut self, project: &str) -> Result<bool> {
         ensure!(
             !project.is_empty(),
-            "There is no Master here: no [master] project is set"
+            "There is no Master here: [master.start] is not set"
         );
         let id = self
             .master_handle(project)?

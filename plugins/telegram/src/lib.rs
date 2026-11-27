@@ -116,8 +116,8 @@ mod tests {
 view = "agents"
 [notifications]
 include_title = true
-[master]
-project = "master"
+[master.start]
+harness = "claude"
 [[master.sessions.profiles]]
 name = "reader"
 provider = "omp"
@@ -136,7 +136,7 @@ default = "omp"
             PLUGIN,
         )
         .unwrap();
-        assert_eq!(loaded.master.project, "master");
+        assert!(loaded.master.on());
         assert_eq!(loaded.master.sessions.profiles.len(), 1);
         assert_eq!(loaded.settings.unwrap().owner_id, 42);
     }

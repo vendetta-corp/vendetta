@@ -73,7 +73,7 @@ extension AppModel {
             .sorted { (listing.lastActive($0), $0.id) > (listing.lastActive($1), $1.id) }
             .map { ShareTargets.Chat(id: $0.id, title: $0.title, project: listing.projectName($0)) }
         let projects = ProjectSession.launchable(
-            projects, containers: containerProjects[""] ?? [], jobs: jobs, masterProject: listing.masterProject
+            projects, containers: containerProjects[""] ?? [], jobs: jobs
         ).map(\.name)
         try? queue.saveTargets(ShareTargets(master: master, recent: recent, projects: projects))
     }

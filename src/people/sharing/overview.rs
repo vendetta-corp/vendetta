@@ -16,7 +16,7 @@ use std::{
 };
 
 /// What turning a person's Master off asks first.
-pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Its machine is kept for it, stopped, not deleted, and hidden from them; turning it on again starts a new Master there.";
+pub(crate) const MASTER_OFF_CONFIRM: &str = "Their Master stops and goes from their chats. Their Chats container stops with it; their other chats there can be resumed. Turning it on again starts a new Master.";
 
 pub(super) fn route(control: &mut Control, name: &str, args: &Value) -> Result<Value> {
     let _ = args;
@@ -204,9 +204,9 @@ fn home_relative(folder: &str) -> String {
 }
 
 /// This person's projects: container ones (from the machines), then host
-/// ones the agents and history name, never the Master's.
+/// ones the agents and history name, never Chats.
 fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<String, String>) {
-    let master = control.master_project_name();
+    let chats = |name: &str| name.eq_ignore_ascii_case(vendetta_protocol::CHATS);
     let machines = control
         .call_local("list_machines", json!({}))
         .unwrap_or_default();
@@ -232,7 +232,7 @@ fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<
     };
     let mut projects = Vec::new();
     for name in &containers {
-        if master.as_deref() == Some(name.as_str()) {
+        if chats(name) {
             continue;
         }
         let state = states.get(name).cloned().unwrap_or_else(|| "absent".into());
@@ -250,7 +250,7 @@ fn my_projects(control: &mut Control, given: &[Value]) -> (Vec<Value>, BTreeMap<
         if let (Some(project), Some(cwd)) = (agent["project"].as_str(), agent["cwd"].as_str())
             && !project.is_empty()
             && !containers.iter().any(|name| name == project)
-            && master.as_deref() != Some(project)
+            && !chats(project)
         {
             hosts
                 .entry(project.to_owned())
@@ -389,7 +389,7 @@ fn overview(control: &mut Control) -> Result<Value> {
             .unwrap_or_default();
         let theirs: Vec<(String, String)> = projects_of(name)
             .into_iter()
-            .filter(|(project, _)| project != crate::people::members::setup::MASTER)
+            .filter(|(project, _)| project != crate::people::machines::CHATS_MACHINE)
             .collect();
         let mut projects = Vec::new();
         let mut project_sharing = serde_json::Map::new();
@@ -498,7 +498,7 @@ pub(crate) fn sharing_for(person: &str) -> Result<Value> {
     let sharing = read_only(list(&store, &To::Person(person.to_owned()), &restart));
     let mut project_sharing = serde_json::Map::new();
     for (project, _) in &theirs {
-        if project == crate::people::members::setup::MASTER {
+        if project == crate::people::machines::CHATS_MACHINE {
             continue;
         }
         let to = To::Project {

@@ -701,6 +701,8 @@ pub struct Chat {
     /// When its native bridge last reported, while it reports no more: its
     /// status is stale since then.
     pub stale_ms: Option<i64>,
+    /// It is the Master's chat, by the worker's `master` flag.
+    pub master: bool,
 }
 
 /// A note between the people of a shared chat, as the sharer's worker lists it.
@@ -897,6 +899,23 @@ pub trait Transport: Send {
         "topic"
     }
     fn create_group(&mut self, project: &str) -> Result<String>;
+    /// Keeps an existing group in place: named for its project when `rename`
+    /// (checked once per record, as after its project's record was renamed),
+    /// and first among the groups when `first` (Chats). Each call is bounded
+    /// and never replayed in the same run.
+    fn arrange_group(
+        &mut self,
+        _group: &str,
+        _project: &str,
+        _rename: bool,
+        _first: bool,
+    ) -> Result<()> {
+        Ok(())
+    }
+    /// Puts a conversation first in its group: the Master's in Chats.
+    fn place_first(&mut self, _destination: &Destination) -> Result<()> {
+        Ok(())
+    }
     /// A chat the platform opened for this agent before it started, as the
     /// app opens a new agent's chat on Create: matched exactly by the
     /// launch (its server, pane, provider, and process or conversation key),

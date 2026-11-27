@@ -1077,7 +1077,7 @@ fn team_actions_refuse_what_the_worker_would() {
     );
     // The Master never manages.
     app.mode = Mode::Normal;
-    app.config.master.project = "other".into();
+    app.teams.masters.insert("k-202".into());
     app.teams.managers.clear();
     app.teams.managed_by.clear();
     app.rebuild();
@@ -1293,55 +1293,169 @@ fn deletion_scope_enumerates_all_descendants_without_prefix_matches() {
 }
 use crate::host::tests::panes;
 
+/// Makes pane `index` of `app` the Master's: in Chats, in the Master's
+/// folder, its agent listed `master: true`; then rebuilds.
+fn make_master(app: &mut App, index: usize) {
+    let folder = vendetta_protocol::master_directory()
+        .to_string_lossy()
+        .into_owned();
+    let pane = &mut app.panes[index];
+    pane.session_name = vendetta_protocol::CHATS.into();
+    pane.cwd = folder.clone();
+    let agent = pane
+        .agents
+        .last_mut()
+        .expect("the Master's pane has an agent");
+    agent.cwd = folder;
+    let key = format!("master-{}", agent.pid);
+    app.teams
+        .live
+        .insert((agent.provider.to_string(), agent.pid), key.clone());
+    app.teams.masters.insert(key);
+    app.rebuild();
+}
+
+/// Four projects, each its own session: alpha, beta, Chats with a chat, and
+/// Chats with the Master (pane 3).
+fn master_fixture(sort: Sort, reverse: bool) -> App {
+    let mut app = App::new(Config {
+        view: View::All,
+        expand: Expand::Sessions,
+        sort,
+        ..tree()
+    });
+    let mut fixture = tracked_panes();
+    let mut master = fixture[2].clone();
+    master.id = "%9".into();
+    master.window = "@9".into();
+    master.window_index = 3;
+    master.pid = 900;
+    master.agents[0].pid = 900;
+    fixture.push(master);
+    app.panes = fixture;
+    for (i, name) in ["alpha", "beta", vendetta_protocol::CHATS]
+        .into_iter()
+        .enumerate()
+    {
+        app.panes[i].session = format!("${i}");
+        app.panes[i].session_name = name.into();
+        app.panes[i].activity = i as u64;
+        app.panes[i].window = format!("@{i}");
+    }
+    // The Master's pane is a tab of the Chats session.
+    app.panes[3].session = "$2".into();
+    app.panes[3].activity = 2;
+    app.panes[0].agents[0].state = State::Running;
+    app.panes[1].agents[0].state = State::Input;
+    app.reverse = reverse;
+    make_master(&mut app, 3);
+    app
+}
+
 #[test]
-fn master_first_in_every_sort_preserves_navigation() {
+fn the_master_then_chats_first_in_every_sort_preserves_navigation() {
     for sort in [Sort::Name, Sort::Activity, Sort::Status] {
         for reverse in [false, true] {
-            let mut app = App::new(Config {
-                view: View::All,
-                expand: Expand::Sessions,
-                sort,
-                ..tree()
-            });
-            app.panes = tracked_panes();
-            for (i, name) in ["alpha", "beta", "z-master"].into_iter().enumerate() {
-                app.panes[i].session = format!("${i}");
-                app.panes[i].session_name = name.into();
-                app.panes[i].activity = i as u64;
+            let mut app = master_fixture(sort, reverse);
+            let headers: Vec<_> = app.rows.iter().map(|row| row.label.clone()).collect();
+            assert_eq!(headers[..2], [MASTER_LABEL, vendetta_protocol::CHATS]);
+            let mut ordinary = vec!["alpha", "beta"];
+            // Activity puts beta (1) ahead of alpha (0); Status the one needing you.
+            if (sort != Sort::Name) != reverse {
+                ordinary.reverse();
             }
-            app.panes[0].agents[0].state = State::Running;
-            app.panes[1].agents[0].state = State::Input;
-            app.reverse = reverse;
-            app.config.master.project = "absent".into();
+            assert_eq!(headers[2..], ordinary, "reverse {reverse}");
+            // The Master's header holds the Master alone, Chats the chat.
+            assert_eq!(app.rows[0].key, MASTER_GROUP);
+            assert_eq!(app.rows[0].members, [3]);
+            assert_eq!(app.rows[1].members, [2]);
+            app.selected = row_of(&app, "beta");
             app.rebuild();
-            let ordinary: Vec<_> = app
-                .rows
-                .iter()
-                .filter(|row| row.label != "z-master")
-                .map(|row| row.label.clone())
-                .collect();
-            app.selected = app.rows.iter().position(|row| row.label == "beta").unwrap();
-            app.config.master.project = "z-master".into();
-            app.rebuild();
-            assert_eq!(app.rows[0].label, "z-master");
             assert_eq!(app.rows[app.selected].label, "beta");
-            assert_eq!(
-                app.rows[1..]
-                    .iter()
-                    .map(|row| row.label.clone())
-                    .collect::<Vec<_>>(),
-                ordinary
-            );
             app.focus_master();
-            // The Master project's agent row, not its header.
+            // The Master's agent row, not its header.
             let master = &app.rows[app.selected];
-            assert!(master.kind != Kind::Session && master.members == [2]);
+            assert!(master.kind != Kind::Session && master.members == [3]);
+            assert!(app.error.is_empty(), "{}", app.error);
             app.move_project(1);
+            assert_eq!(
+                app.rows[app.selected].label,
+                vendetta_protocol::CHATS,
+                "the next project is Chats"
+            );
             let navigated = app.rows[app.selected].key.clone();
             app.rebuild();
             assert_eq!(app.rows[app.selected].key, navigated);
         }
     }
+}
+
+#[test]
+fn a_chat_in_chats_is_not_the_master() {
+    let mut app = master_fixture(Sort::Name, false);
+    // The chat runs in Chats too, in a chat's folder, listed without `master`.
+    let chat = vendetta_protocol::chats_directory()
+        .join("2026-11-25-plan")
+        .to_string_lossy()
+        .into_owned();
+    app.panes[2].cwd = chat.clone();
+    app.panes[2].agents[0].cwd = chat;
+    app.rebuild();
+    let chats = app
+        .rows
+        .iter()
+        .position(|row| row.kind == Kind::Session && row.label == vendetta_protocol::CHATS)
+        .unwrap();
+    assert_eq!(app.rows[chats].members, [2]);
+    assert!(!app.master_pane(&app.panes[2]));
+    assert!(app.master_pane(&app.panes[3]));
+    let agent = app.team_agent(&app.panes[2].agents[0], vendetta_protocol::CHATS, "/");
+    assert!(agent.is_none_or(|agent| !agent.master));
+    // With no Master listed, nothing is the Master's, whatever its folder.
+    app.teams.masters.clear();
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.key == MASTER_GROUP));
+    let chats = app
+        .rows
+        .iter()
+        .position(|row| row.label == vendetta_protocol::CHATS)
+        .unwrap();
+    assert_eq!(chats, 0);
+    let mut members = app.rows[chats].members.clone();
+    members.sort();
+    assert_eq!(members, [2, 3]);
+}
+
+#[test]
+fn the_master_header_acts_on_the_master_not_the_chats_session() {
+    let mut app = master_fixture(Sort::Name, false);
+    let header = &app.rows[0];
+    assert_eq!(header.target(&app.panes), Some(app.panes[3].location()));
+    assert!(header.rename_target(&app.panes).is_none());
+    app.selected = 0;
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    let closed: Vec<_> = deletion
+        .targets
+        .iter()
+        .map(|(_, target)| target.clone())
+        .collect();
+    assert_eq!(closed, [app.panes[3].location()]);
+    // Deleting Chats closes its chats and keeps the Master.
+    app.mode = Mode::Normal;
+    app.selected = row_of(&app, vendetta_protocol::CHATS);
+    app.kill_mode(false);
+    let Mode::Kill { deletion, .. } = &app.mode else {
+        panic!("no confirmation: {}", app.error);
+    };
+    let closed: Vec<_> = deletion
+        .targets
+        .iter()
+        .map(|(_, target)| target.clone())
+        .collect();
+    assert_eq!(closed, [app.panes[2].location()]);
 }
 
 #[test]
@@ -1366,8 +1480,8 @@ fn escape_shows_every_project_even_one_with_no_agent() {
 #[test]
 fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
     let mut app = App::new(tree());
-    app.panes = panes();
-    app.config.master.project = "project".into();
+    app.panes = tracked_panes();
+    make_master(&mut app, 0);
     for mode in [
         Mode::Normal,
         Mode::Search,
@@ -1382,7 +1496,7 @@ fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
         app.focus_master();
         assert!(matches!(app.mode, Mode::Normal));
         assert!(app.focus == Focus::Tree);
-        assert_eq!(app.rows[app.selected].label, "project");
+        assert!(app.rows[app.selected].members.contains(&0));
         assert!(app.query.is_empty());
         assert!(app.agent_filter == View::All);
         assert!(!app.attention_only);
@@ -1390,12 +1504,17 @@ fn focus_master_cancels_modes_clears_filters_and_reports_absence() {
     app.begin_jump("a".into());
     app.focus_master();
     assert!(matches!(app.mode, Mode::Normal));
-    app.config.master.project = "missing-master".into();
+    // No agent is listed as the Master: the Master key says so and stays put.
+    app.teams.masters.clear();
+    app.rebuild();
     let selected = app.rows[app.selected].key.clone();
     app.focus_master();
-    assert!(app.error.contains("missing-master"));
+    assert!(app.error.contains("no Master"), "{}", app.error);
     assert_eq!(app.rows[app.selected].key, selected);
-    assert!(!app.rows.iter().any(|row| row.label == "missing-master"));
+    assert!(!app.rows.iter().any(|row| row.key == MASTER_GROUP));
+    app.config.master.start = Some(Default::default());
+    app.focus_master();
+    assert_eq!(app.error, "The Master agent is not running.");
 }
 
 #[test]
@@ -1447,7 +1566,6 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
     for (agent, kind) in [(2, Kind::Window), (1, Kind::Pane)] {
         let mut app = App::new(tree());
         app.panes = panes();
-        app.config.master.project = "project".into();
         app.panes[agent]
             .agents
             .push(vendetta_protocol::agent::Agent {
@@ -1463,7 +1581,7 @@ fn focus_master_selects_the_master_agent_not_the_selected_terminal() {
                 cwd: String::new(),
                 bridge_stale_ms: None,
             });
-        app.rebuild();
+        make_master(&mut app, agent);
         app.focus_master();
         let row = &app.rows[app.selected];
         assert!(row.kind == kind, "{}", row.label);
@@ -1481,8 +1599,8 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
             view: View::All,
             ..tree()
         });
-        app.config.master.project = "project".into();
-        app.panes = panes();
+        app.panes = tracked_panes();
+        make_master(&mut app, 0);
         app.query = "project".into();
         app.focus = Focus::History;
         app.rebuild();
@@ -1552,7 +1670,7 @@ fn focus_master_preserves_pending_mutations_and_their_receipts() {
         assert!(app.launch_dialog.is_none());
         assert!(app.schedule_manager.is_none());
         assert!(app.focus == Focus::Tree);
-        assert_eq!(app.rows[app.selected].label, "project");
+        assert!(app.rows[app.selected].members.contains(&0));
     }
 }
 

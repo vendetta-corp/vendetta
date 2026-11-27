@@ -77,6 +77,8 @@ pub(super) struct History {
     shared: HashMap<String, (crate::app_wire::SharedFrom, String)>,
     /// Who sees each conversation this person shares.
     shares: HashMap<String, Vec<crate::app_wire::ShareTo>>,
+    /// The Master's conversations.
+    masters: HashSet<String>,
 }
 
 impl Observed {
@@ -221,6 +223,7 @@ impl Router {
     /// What history lists for each conversation's chat (muted, kept, and
     /// when auto-delete removes it); `None` when it cannot be read.
     pub(super) fn history_flags(&mut self) -> Option<HashMap<String, Flags>> {
+        let has_master = self.has_master;
         let history = self.history()?;
         let keys = history
             .muted
@@ -231,7 +234,8 @@ impl Router {
             .chain(history.machines.keys())
             .chain(history.declared.keys())
             .chain(history.shared.keys())
-            .chain(history.shares.keys());
+            .chain(history.shares.keys())
+            .chain(&history.masters);
         Some(
             keys.map(|key| {
                 let flags = Flags {
@@ -244,6 +248,7 @@ impl Router {
                     shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
                     shared_key: history.shared.get(key).map(|(_, key)| key.clone()),
                     shares: history.shares.get(key).cloned().unwrap_or_default(),
+                    master: has_master && history.masters.contains(key),
                     // Exited: nothing to reload, no status to go stale.
                     reload_pending: false,
                     stale_ms: None,
@@ -316,6 +321,11 @@ impl Router {
                         let shares = crate::app_wire::shares_from_entry(entry);
                         (!shares.is_empty()).then(|| Some((key(entry)?, shares)))?
                     })
+                    .collect(),
+                masters: entries
+                    .iter()
+                    .filter(|entry| entry["master"] == true)
+                    .filter_map(key)
                     .collect(),
             });
         }

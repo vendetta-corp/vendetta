@@ -17,8 +17,8 @@ vendetta notify status   # plugins: telegram=running
 Enable **Topics** for your bot in @BotFather, then:
 
 ```toml
-[master]
-project = "vendetta-master"   # optional
+[master.start]                # optional: a Master (docs/master.md)
+harness = "claude"
 
 [plugins.telegram]
 owner_id = 123456789          # your numeric user ID
@@ -33,7 +33,8 @@ Stop any other poller for the same bot.
 
 **New conversations.** Message an unbound topic to open a picker, then:
 
-1. Choose a project (recently active first) or type a project name or path.
+1. Choose **New chat** (a conversation in Chats, in a folder of its own), a project
+   (Chats first, then recently active), or type a project name or path.
 2. Choose a provider the worker launches (`[harnesses]`), and for omp or Claude a
    profile, then press **Start**. It starts on the worker's launch host (`[launch] host`).
 3. Once the agent is identified, choose whether your first message becomes its
@@ -90,7 +91,8 @@ token = { env = "VENDETTA_DISCORD_TOKEN" }
 Discord layout and behavior:
 
 - Each project gets a private category copied from yours, and each conversation a
-  channel inside it. Channel names don't change after creation.
+  channel inside it. Channel names don't change after creation. Chats, which holds the
+  Master and your chats, is kept as the top category, the Master's channel first in it.
 - Each channel has a pinned status card with **Open**, **Latest reply**,
   **Refresh**, and **Stop** (interrupt only). A manager whose team still works
   shows **Team working**, listed with the running ones. A team member whose

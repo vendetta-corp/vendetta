@@ -4,6 +4,8 @@ import XCTest
 
 /// A container project with no agents is on home the moment it is listed.
 final class HomeProjectsTests: XCTestCase {
+    let chats = Kit.constants.chats
+
     func container(_ name: String, _ state: WireContainerState = .running) -> WireContainerProject {
         WireContainerProject(
             name: name, state: state, repo: "/home/nora/projects/\(name)", origin: .new, image_current: true, memory: "4g",
@@ -20,8 +22,8 @@ final class HomeProjectsTests: XCTestCase {
         let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: [])]).withProjects(
             [container("shop"), container("garden", .stopped), container("soup", .absent), container("stew", .absent)],
             jobs: jobs, groups: [:])
-        XCTAssertEqual(home.sections.map(\.title), ["shop", "garden", "soup", "stew"])
-        XCTAssertEqual(home.sections.map(\.status), [.running, .stopped, .building, .failed])
+        XCTAssertEqual(home.sections.map(\.title), [chats, "shop", "garden", "soup", "stew"])
+        XCTAssertEqual(home.sections.map(\.status), [nil, .running, .stopped, .building, .failed])
         XCTAssertTrue(home.sections.allSatisfy { $0.topics.isEmpty })
     }
 
@@ -43,65 +45,75 @@ final class HomeProjectsTests: XCTestCase {
         let groups = ["g-shop": ProjectGroup(id: "g-shop", name: "shop", machine: WireAgentMachine(name: "shop", state: .stopped))]
         let home = Tree(master: nil, sections: [TreeSection(id: "g-shop", title: "shop", rows: []), TreeSection(id: "g-dot", title: "dot", rows: [])])
             .withProjects([container("shop")], jobs: Jobs(), groups: groups)
-        XCTAssertEqual(home.sections.map(\.status), [.stopped, nil])
+        XCTAssertEqual(home.sections.map(\.status), [nil, .stopped, nil])
     }
 
-    /// A person's Master runs in a container project of its own; the Master's
-    /// row stands for it, so it is no project on home or the projects view.
-    func testTheMastersContainerProjectIsNoProject() {
-        let home = Tree(master: nil, sections: []).withProjects(
-            [container("master"), container("pinebox")], jobs: Jobs(), groups: [:], masterProject: "master")
-        XCTAssertEqual(home.sections.map(\.title), ["pinebox"])
-        // Its past conversations are the Master's too.
-        let ended = HistoryEntry(wire: WireHistoryEntry(
-            id: "h1", title: "Master", provider: "claude", project: "master", state: .exited, updated_ms: 1, topic: nil,
-            conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
-        XCTAssertEqual(ProjectSummary.list(tree: home, history: [ended], masterProject: "master").map(\.name), ["pinebox"])
-        XCTAssertEqual(ProjectSummary.list(tree: home, history: [ended]).map(\.name), ["pinebox", "master"])
-        // A project another person shares under the same name is still theirs to show.
-        let groups = ["g-ana-master": ProjectGroup(id: "g-ana-master", name: "master", sharedBy: "Ana")]
-        XCTAssertEqual(
-            Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-master"], masterProject: "master")
-                .sections.map(\.id),
-            ["g-ana-master"])
+    /// Chats is always listed, right below the Master and above pinned
+    /// projects: as an empty project while only the Master is in it, by its
+    /// group when there is one. The Master stays its own row.
+    func testChatsIsListedRightBelowTheMasterAndAbovePinnedProjects() {
+        let master = Topic(id: "t-master", title: "Master", state: .idle, group: "g-chats", master: true, createdMs: 1)
+        let shop = Topic(id: "t-shop", title: "Fix checkout", state: .idle, group: "g-shop", createdMs: 3)
+        let trip = Topic(id: "t-trip", title: "Weekend trip", state: .idle, group: "g-chats", createdMs: 2)
+        let groups = [
+            "g-chats": ProjectGroup(id: "g-chats", name: chats), "g-shop": ProjectGroup(id: "g-shop", name: "shop"),
+        ]
+        var pins = Pins()
+        pins.toggle(project: "shop")
+        pins.toggle(project: chats)
+        func home(_ topics: [Topic]) -> Tree {
+            pins.arrange(Tree(topics: Dictionary(uniqueKeysWithValues: topics.map { ($0.id, $0) }), groups: groups, activity: { $0.createdMs }, filter: "", exited: true, starting: [], project: nil))
+                .withProjects([container("garden")], jobs: Jobs(), groups: groups, chatGroups: Set(topics.compactMap(\.group)))
+        }
+        let busy = home([master, shop, trip])
+        XCTAssertEqual(busy.master?.id, "t-master")
+        XCTAssertEqual(busy.sections.map(\.title), [chats, "shop", "garden"])
+        XCTAssertEqual(busy.sections.first?.topics.map(\.id), ["t-trip"], "the Master is no row in Chats")
+        // Only the Master in it: Chats is still there, empty, by its group.
+        let alone = home([master, shop])
+        XCTAssertEqual(alone.sections.map(\.id), ["g-chats", "g-shop", "container:garden"])
+        XCTAssertTrue(alone.sections[0].topics.isEmpty)
+        // No group for it yet, as before any chat: still listed first.
+        XCTAssertEqual(Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: [:]).sections.map(\.id), ["chats"])
+        // Home with only that empty Chats still says nothing is there yet.
+        XCTAssertTrue(Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: [:]).listsNothing)
+        XCTAssertFalse(busy.listsNothing)
+        // The projects view lists it first too.
+        XCTAssertEqual(ProjectSummary.list(tree: alone, history: []).map(\.name), [chats, "shop", "garden"])
     }
 
     func testASharedProjectWithoutChatsIsListedAndASearchFilters() {
         let groups = ["g-ana-recipes": ProjectGroup(id: "g-ana-recipes", name: "recipes", sharedBy: "Ana")]
         let tree = Tree(master: nil, sections: [])
-        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-recipes"]).sections.map(\.id), ["g-ana-recipes"])
+        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups, received: ["g-ana-recipes"]).sections.map(\.id), ["chats", "g-ana-recipes"])
         // Once the share ends, its group left behind is not listed.
-        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections, [])
+        XCTAssertEqual(tree.withProjects([], jobs: Jobs(), groups: groups).sections.map(\.id), ["chats"])
         XCTAssertEqual(tree.withProjects([container("garden")], jobs: Jobs(), groups: groups, filter: "GAR").sections.map(\.title), ["garden"])
     }
 
     /// Auto-delete removed a project's only agent; its group stays, and so does
-    /// the project, opening to its history and New Agent. The Master's project
-    /// and a share that ended are still no project.
+    /// the project, opening to its history and New Agent. A share that ended
+    /// is still no project.
     func testAProjectWhoseChatsAreAllGoneIsStillListed() {
         let groups = [
             "g-cal": ProjectGroup(id: "g-cal", name: "shkolo-calendar"),
-            "g-master": ProjectGroup(id: "g-master", name: "master"),
+            "g-chats": ProjectGroup(id: "g-chats", name: chats),
             "g-shared": ProjectGroup(id: "g-shared", name: "recipes", sharedBy: "Ana"),
         ]
         let shop = TreeSection(id: "g-shop", title: "shop", rows: [])
-        let home = Tree(master: nil, sections: [shop]).withProjects([], jobs: Jobs(), groups: groups, masterProject: "master")
-        XCTAssertEqual(home.sections.map(\.id), ["g-shop", "g-cal"])
-        // The Master's group holds its chat even where the Master's project is not known.
-        XCTAssertEqual(
-            Tree(master: nil, sections: [shop]).withProjects([], jobs: Jobs(), groups: groups, chatGroups: ["g-master"]).sections.map(\.id),
-            ["g-shop", "g-cal"])
+        let home = Tree(master: nil, sections: [shop]).withProjects([], jobs: Jobs(), groups: groups, chatGroups: ["g-chats"])
+        XCTAssertEqual(home.sections.map(\.id), ["g-chats", "g-shop", "g-cal"])
         XCTAssertEqual(home.sections.last?.title, "shkolo-calendar")
         XCTAssertTrue(home.sections.last?.topics.isEmpty ?? false)
         let ended = HistoryEntry(wire: WireHistoryEntry(
             id: "h1", title: "calendar sync", provider: "claude", project: "shkolo-calendar", state: .exited, updated_ms: 1, topic: nil,
             conversation_key: "c1", kept: false, ephemeral: false, deletes_ms: nil, machine: nil, declared: nil, shared: nil))
-        let summaries = ProjectSummary.list(tree: home, history: [ended], masterProject: "master")
-        XCTAssertEqual(summaries.map(\.name), ["shop", "shkolo-calendar"])
+        let summaries = ProjectSummary.list(tree: home, history: [ended])
+        XCTAssertEqual(summaries.map(\.name), [chats, "shop", "shkolo-calendar"])
         XCTAssertEqual(summaries.last?.exited, 1)
         // A search finds it by name with the rest.
         XCTAssertEqual(
-            Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: groups, filter: "SHK", masterProject: "master").sections.map(\.id),
+            Tree(master: nil, sections: []).withProjects([], jobs: Jobs(), groups: groups, filter: "SHK").sections.map(\.id),
             ["g-cal"])
     }
 

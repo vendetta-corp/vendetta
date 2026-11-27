@@ -147,7 +147,11 @@ min_width = 60
         env['XDG_STATE_HOME'] = str(state)
         # A key only on the owned server: on the live one the owner's config decides.
         keys = '' if args.socket else '[plugins.host-tmux.keys]\nchooser = "alt+s"\n'
-        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n' + keys)
+        # The Master is on from the start on the owned server: changing [master] later
+        # restarts the tmux host, and a key pressed meanwhile finds no client.
+        master = '' if args.socket else owned_worker.master_start()
+        config.write_text(config.read_text() + f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n'
+                          + keys + master)
         worker = owned_worker.worker(args.binary, socket, config, env, temp / 'worker.log')
         worker.__enter__()
         if not args.socket:
@@ -206,12 +210,14 @@ min_width = 60
         wait_for(lambda: popup.poll() is not None, 'Ordinary Enter did not open the selected target')
         assert received.read_bytes() == expected, 'Opening the selection sent input'
         print('PASS Kitty key encoder → tmux → popup: Shift+Enter, typing, Ctrl+C, arrows, Alt+Q, ordinary Enter')
-        other_session = name + '-other'
-        # The other project runs a Master agent fixture for the Master shortcut.
+        # The other project runs a Master agent fixture for the Master shortcut: on the
+        # owned server, in Chats, in the Master's folder.
+        other_session = name + '-other' if args.socket else owned_worker.CHATS
         master_agent = temp / 'codex'
         master_agent.write_text("import ctypes, signal\nctypes.CDLL(None).prctl(15, b'codex', 0, 0, 0)\n"
                                 "while True: signal.pause()\n")
         other = tmux('new-session', '-d', '-s', other_session, '-P', '-F', '#{session_id}',
+                     *([] if args.socket else ['-c', str(owned_worker.master_directory(env, make=True))]),
                      'python3', str(master_agent))
         tmux('switch-client', '-c', client, '-t', other)
         key('alt+shift+s')
@@ -222,8 +228,6 @@ min_width = 60
         wait_for(lambda: clients().get(client) == session, 'Repeated Alt+Shift+S did not return')
         print('PASS Kitty Alt+Shift+S retains the existing last-session binding')
         if not args.socket:
-            with config.open('a') as settings:
-                settings.write(f'[master]\nproject = "{other_session}"\n')
             tmux('bind-key', '-n', 'M-A', 'run-shell', '-b',
                  shlex.join([str(args.binary), '--config', str(config)])
                  + ' --socket #{q:socket_path} --client #{q:client_name} master-focus')

@@ -290,7 +290,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted && !self.hidden(topic))
+                .filter(|topic| !topic.deleted)
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: self
@@ -354,7 +354,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted && !self.hidden(topic))
+                .filter(|topic| !topic.deleted)
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: self
@@ -390,7 +390,7 @@ impl State {
                         self.persisted
                             .topics
                             .get(topic)
-                            .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
+                            .is_some_and(|meta| !meta.deleted)
                     })
             })
             .map(|(topic, _)| topic.clone().unwrap_or_default())
@@ -444,7 +444,7 @@ impl State {
                 self.persisted
                     .topics
                     .get(*topic)
-                    .is_some_and(|meta| !meta.deleted && !self.hidden(meta))
+                    .is_some_and(|meta| !meta.deleted)
             })
             .map(|(topic, progress)| wire::AgentProgress {
                 topic: topic.clone(),

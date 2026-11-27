@@ -30,9 +30,9 @@ test("lists projects with their agents by state, remembered, and opens one to it
   const layout = page.getByRole("radiogroup", { name: "Layout" });
   await expect(layout.getByRole("radio", { name: "Tree" })).toHaveAttribute("aria-checked", "true");
   await layout.getByRole("radio", { name: "Projects" }).click();
-  // The tree's order, then projects only history knows, then those only a vendetta.toml names.
+  // Chats, then the tree's order, then projects only history knows, then those only a vendetta.toml names.
   const names = page.locator(".sidebar .project-row .row__title");
-  const all = ["vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"];
+  const all = ["Chats", "vendetta", "peak-coach", "groceries", "acme-art.shop", "garden", "docs-site", "billing", "recipes", "shop", "api"];
   await expect(names).toHaveText(all, { timeout: 20_000 });
   await expect(countsOf(projectRow(page, "vendetta"))).toHaveAttribute("aria-label", "1 approval required, 1 question waiting, 1 running, 1 starting, 2 exited");
   // Only exited conversations: a chat, or history alone.
@@ -80,7 +80,7 @@ test("lists projects with their agents by state, remembered, and opens one to it
   await expect(titles.first()).toHaveText("Release notes");
   // Back to the projects.
   await page.getByRole("button", { name: "Back to projects" }).click();
-  await expect(names.first()).toHaveText("vendetta");
+  await expect(names.nth(1)).toHaveText("vendetta");
   // A + on a project starts an agent there.
   await projectRow(page, "docs-site").getByRole("button", { name: "Start an agent in docs-site" }).click();
   const screen = page.getByRole("dialog", { name: "New chat" });

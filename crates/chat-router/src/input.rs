@@ -286,7 +286,7 @@ impl Router {
         let slash = input.slash;
         // Unknown commands deliberately continue through the normal guarded input path.
         let root = update.destination.thread.is_none()
-            && (!self.master_project.is_empty()
+            && (self.has_master
                 || !self
                     .state
                     .topics
@@ -297,8 +297,10 @@ impl Router {
         }
         if root
             && self.state.topics.iter().any(|topic| {
-                matches!(&topic.pending, Some(Pending::ConversationReset { project, .. })
-                if project == &self.master_project)
+                matches!(
+                    &topic.pending,
+                    Some(Pending::ConversationReset { master: true, .. })
+                )
             })
         {
             return done(self.rejected_input(update, Refusal::ResetUnconfirmed, "Master reset is still unconfirmed. Nothing was sent or started; the reset will not be repeated."));
@@ -375,10 +377,8 @@ impl Router {
                 }
                 master.conversation_key.clone()
             } else if self.master_start
-                && !self.master_project.is_empty()
-                && !agents
-                    .iter()
-                    .any(|agent| agent.project == self.master_project)
+                && self.has_master
+                && !agents.iter().any(|agent| self.is_master(agent))
                 && !slash
                 && update.authorized
                 && update.callback.is_none()
@@ -407,7 +407,7 @@ impl Router {
                         ),
                     )),
                 }
-            } else if self.master_project.is_empty() {
+            } else if !self.has_master {
                 return done(self.rejected_input(
                     update,
                     Refusal::NoMaster,
@@ -511,16 +511,15 @@ impl Router {
         {
             let agents = self.discover();
             let agents = self.input_preflight(update, agents)?;
-            // Project names select the explicitly configured Master, never merge
-            // worker identities. The durable binding must still match exactly.
+            // The worker's flag selects the Master, never merging worker
+            // identities. The durable binding must still match exactly.
             let master = self
                 .master(&agents)
                 .filter(|agent| agent.conversation_key == key);
-            let targets_master =
-                root || agents.iter().any(|agent| {
-                    agent.conversation_key == key && agent.project == self.master_project
-                }) || (!self.master_project.is_empty()
-                    && self.state.topics[index].project == self.master_project);
+            let targets_master = root
+                || agents
+                    .iter()
+                    .any(|agent| agent.conversation_key == key && self.is_master(agent));
             if targets_master || {
                 let provider = self.state.topics[index].provider.clone();
                 self.has(&provider, Capability::ResetsFromChat)

@@ -87,7 +87,7 @@ fn shown(shared: &Shared, page: &Page) -> Page {
         if let Some(key) = node["chat_key"].as_str() {
             let topic = chats
                 .get(key)
-                .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
+                .filter(|thread| hub.topic(thread).is_some())
                 .cloned();
             open_chat(node, topic.as_deref());
             node["chat"] = json!(topic);
@@ -101,7 +101,7 @@ fn shown(shared: &Shared, page: &Page) -> Page {
         let mut agent = overview_agent(&node["agent"]);
         agent.topic = chats
             .get(&agent.conversation_key)
-            .filter(|thread| hub.topic(thread).is_some_and(|topic| !hub.hidden(topic)))
+            .filter(|thread| hub.topic(thread).is_some())
             .cloned();
         if agent.state != crate::app_wire::TopicState::Exited {
             agent.todo = agent.topic.as_deref().and_then(|topic| hub.todo(topic));
@@ -331,7 +331,7 @@ pub(crate) fn action(shared: &Arc<Shared>, connection: u64, value: &Value) -> Re
             if let Some(topic) = &topic {
                 let visible = {
                     let hub = shared.hub.lock();
-                    hub.topic(topic).is_some_and(|meta| !hub.hidden(meta))
+                    hub.topic(topic).is_some()
                 };
                 ensure!(visible, "No such chat");
                 context["topic"] = json!(topic);

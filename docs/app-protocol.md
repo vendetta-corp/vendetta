@@ -46,9 +46,7 @@ transcribe voice, which [voice marks](#voice-in-marks) need, and `voice_max_seco
 the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
-manage [people](#people); `master_project`: the project the Master runs in, which clients
-list as no project, on home, the projects view, or a new agent's choices, since the Master's
-own row stands for it; absent without a Master), `harnesses` (below), `groups`, `topics`, each chat's
+manage [people](#people)), `harnesses` (below), `groups`, `topics`, each chat's
 20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
 absent when none has one); `welcome` carries the same `epoch`,
 `seq`, `device`, `features`, and `harnesses`. Every later change is an event with a strictly increasing `seq`;
@@ -88,7 +86,8 @@ Events (`type`):
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH` and
   `command {looking_at}` name it, absent while the chat has no conversation bound; a `topic`
-  event follows each change. `title` is the agent's
+  event follows each change. `master` marks the Master's chat, by the worker's flag on its
+  agent, never its name; Chats holds it beside the other chats. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `team_working`, `unknown`, or `exited`; `team_working` is
   an idle manager with an agent beneath it at any depth still working (`list_agents`'
@@ -930,7 +929,7 @@ The admin's devices only (`admin_only` elsewhere):
 - `sources {kind, to}` → `{plugin, items}`: a picker's skills, servers, or vaults.
 - `search {query, to, limit?}` → `{items}`: single password items by title.
 
-Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_master`,
+Refusals carry `reason`: `owner_only`, `sharing_not_here`, `sharing_chats`,
 `sharing_unknown`, `sharing_busy`, `not_container`. The rules are
 [People and sharing](dev/plans/sharing.md).
 
@@ -1216,6 +1215,9 @@ project's group, starts it there, at its sharer's; `ephemeral: true` makes it ep
 The chat's `topic` event brings the new title; its reply is `{conversation_key, name}`.
 
 #### A new agent's start
+
+A `create` with neither `project` nor `cwd` (absent or empty) is a new chat: it opens in
+Chats, and the worker makes its folder. A `cwd` needs its `project`.
 
 `create` checks everything first: a refused create starts nothing and makes no chat. Then
 it makes the new agent's chat in the project's group and replies at once with

@@ -1,14 +1,13 @@
 use crate::SessionSettings;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
-/// Where the Master starts and with what: its harness's own launcher, given
-/// `arguments`, or a `command` of the owner's instead.
-#[derive(Clone, Debug, Deserialize)]
+/// How the Master starts: its harness's own launcher, given `arguments`, or a
+/// `command` of the owner's instead. It runs in Chats, in the Master's folder
+/// ([`crate::master_directory`]).
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MasterStart {
-    pub cwd: PathBuf,
     /// The harness whose launcher starts it, by id; the default harness
     /// without, unless `command` is set.
     #[serde(default)]
@@ -23,11 +22,6 @@ pub struct MasterStart {
 
 impl MasterStart {
     pub fn validate(&self) -> Result<()> {
-        let cwd = self.cwd.to_str().context("Master cwd must be UTF-8")?;
-        ensure!(
-            self.cwd.is_absolute() && self.cwd.is_dir() && !cwd.chars().any(char::is_control),
-            "Master cwd must be an existing absolute directory"
-        );
         ensure!(
             self.command.is_empty() || (self.harness.is_none() && self.arguments.is_empty()),
             "Set master.start.command, or a harness and its arguments, not both"
@@ -56,15 +50,11 @@ impl MasterStart {
     }
 }
 
-/// The core-owned `[master]` table: which project holds the Master agent, how
-/// to start it, and the session capability profiles.
+/// The core-owned `[master]` table: how to start the Master, which is on when
+/// `start` is set, and the session capability profiles.
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Master {
-    pub project: String,
-    /// A project kept for a Master that is off, with `project` empty: no
-    /// agent starts there, and the apps list it and its chats nowhere.
-    pub kept: String,
     pub start: Option<MasterStart>,
     pub sessions: SessionSettings,
 }
@@ -74,16 +64,13 @@ impl Master {
         self.sessions.validate()?;
         if let Some(start) = &self.start {
             start.validate()?;
-            ensure!(
-                !self.project.trim().is_empty(),
-                "master.start requires master.project"
-            );
         }
-        ensure!(
-            self.kept.is_empty() || self.project.is_empty(),
-            "master.kept is only for a Master that is off: master.project is empty"
-        );
         Ok(())
+    }
+
+    /// Whether there is a Master: `[master.start]` is set.
+    pub fn on(&self) -> bool {
+        self.start.is_some()
     }
 }
 
@@ -135,26 +122,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn master_start_is_opt_in_and_requires_explicit_directory_and_project() {
+    fn the_master_is_on_with_a_start_and_takes_no_project_or_folder() {
         let mut master: Master = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert!(master.start.is_none());
+        assert!(!master.on());
         master.validate().unwrap();
-        let directory = tempfile::tempdir().unwrap();
         let start = |harness: Option<&str>, arguments: &[&str], command: &[&str]| MasterStart {
-            cwd: directory.path().into(),
             harness: harness.map(str::to_owned),
             arguments: arguments.iter().map(|part| (*part).to_owned()).collect(),
             command: command.iter().map(|part| (*part).to_owned()).collect(),
         };
-        master.start = Some(start(None, &[], &[]));
-        assert!(master.validate().is_err());
-        master.project = "master".into();
         // The default harness's launcher, a named one with arguments, or the owner's command.
-        master.validate().unwrap();
-        master.start = Some(start(Some("claude"), &["--model", "opus"], &[]));
-        master.validate().unwrap();
-        master.start = Some(start(None, &[], &["/bin/my-master"]));
-        master.validate().unwrap();
+        for good in [
+            start(None, &[], &[]),
+            start(Some("claude"), &["--model", "opus"], &[]),
+            start(None, &[], &["/bin/my-master"]),
+        ] {
+            master.start = Some(good);
+            assert!(master.on());
+            master.validate().unwrap();
+        }
         for bad in [
             start(Some("claude"), &[], &["/bin/my-master"]),
             start(None, &["--model"], &["/bin/my-master"]),
@@ -165,18 +151,12 @@ mod tests {
             assert!(master.validate().is_err());
         }
         for value in [
-            serde_json::json!({"command":["/bin/my-master"]}),
-            serde_json::json!({"cwd":directory.path(),"harness":"claude","prompt":"not allowed"}),
+            serde_json::json!({"project":"master"}),
+            serde_json::json!({"kept":"master"}),
+            serde_json::json!({"start":{"cwd":"/tmp"}}),
+            serde_json::json!({"start":{"harness":"claude","prompt":"not allowed"}}),
         ] {
-            assert!(
-                serde_json::from_value::<Master>(
-                    serde_json::json!({"project":"master","start":value})
-                )
-                .is_err()
-            );
+            assert!(serde_json::from_value::<Master>(value).is_err());
         }
-        assert!(
-            serde_json::from_value::<Master>(serde_json::json!({"master_project":"x"})).is_err()
-        );
     }
 }
