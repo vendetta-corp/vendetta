@@ -1,20 +1,116 @@
 //! What a supervised presentation plugin needs: its config, the end-of-life
 //! signals from the worker, and a feed of agent changes from the control socket.
 use anyhow::{Context, Result};
-use serde::de::DeserializeOwned;
-use std::{path::Path, time::Duration};
+use serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor};
+use std::{fmt, marker::PhantomData, path::Path, time::Duration};
 use vendetta_protocol::{AgentInfo, Client, Event, Topic, config_path};
 
 pub use vendetta_protocol::{control_socket, terminating, watch_termination};
 
 /// Parse the shared config file. A missing default file reads as empty.
 pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {
+    load_with(explicit, |raw| toml::from_str(raw))
+}
+
+/// A plugin's own `[plugins.NAME]` table from the shared config file, and
+/// whether the file is a person's worker's (it has a `[person]`).
+pub struct PluginTable<T> {
+    pub settings: Option<T>,
+    pub person: bool,
+}
+
+/// Reads `[plugins.NAME]` and `[person]` from the config file Vendetta
+/// uses, or `explicit`; a missing default file reads as empty, and every
+/// other table is left to its owner.
+pub fn plugin_table<T: DeserializeOwned>(
+    explicit: Option<&Path>,
+    name: &str,
+) -> Result<PluginTable<T>> {
+    load_with(explicit, |raw| parse_plugin_table(raw, name))
+}
+
+/// [`plugin_table`] from a config file's text.
+pub fn parse_plugin_table<T: DeserializeOwned>(
+    raw: &str,
+    name: &str,
+) -> Result<PluginTable<T>, toml::de::Error> {
+    File(name, PhantomData).deserialize(toml::Deserializer::parse(raw)?)
+}
+
+fn load_with<T>(
+    explicit: Option<&Path>,
+    parse: impl Fn(&str) -> Result<T, toml::de::Error>,
+) -> Result<T> {
     let (path, explicit) = config_path(explicit.map(Path::to_path_buf));
     if !explicit && !path.exists() {
-        return Ok(toml::from_str("")?);
+        return Ok(parse("")?);
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
-    toml::from_str(&raw).with_context(|| format!("Parse {}", path.display()))
+    parse(&raw).with_context(|| format!("Parse {}", path.display()))
+}
+
+/// The config file, read for one plugin's table.
+struct File<'a, T>(&'a str, PhantomData<T>);
+
+impl<'de, T: DeserializeOwned> DeserializeSeed<'de> for File<'_, T> {
+    type Value = PluginTable<T>;
+    fn deserialize<D: Deserializer<'de>>(self, file: D) -> Result<Self::Value, D::Error> {
+        file.deserialize_map(self)
+    }
+}
+
+impl<'de, T: DeserializeOwned> Visitor<'de> for File<'_, T> {
+    type Value = PluginTable<T>;
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a config file")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut file: A) -> Result<Self::Value, A::Error> {
+        let mut table = PluginTable {
+            settings: None,
+            person: false,
+        };
+        while let Some(key) = file.next_key::<String>()? {
+            match key.as_str() {
+                "plugins" => table.settings = file.next_value_seed(Plugins(self.0, PhantomData))?,
+                "person" => {
+                    file.next_value::<IgnoredAny>()?;
+                    table.person = true;
+                }
+                _ => {
+                    file.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(table)
+    }
+}
+
+/// The `[plugins]` table, read for one plugin's.
+struct Plugins<'a, T>(&'a str, PhantomData<T>);
+
+impl<'de, T: DeserializeOwned> DeserializeSeed<'de> for Plugins<'_, T> {
+    type Value = Option<T>;
+    fn deserialize<D: Deserializer<'de>>(self, plugins: D) -> Result<Self::Value, D::Error> {
+        plugins.deserialize_map(self)
+    }
+}
+
+impl<'de, T: DeserializeOwned> Visitor<'de> for Plugins<'_, T> {
+    type Value = Option<T>;
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("a table of plugins")
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut plugins: A) -> Result<Self::Value, A::Error> {
+        let mut settings = None;
+        while let Some(key) = plugins.next_key::<String>()? {
+            if key == self.0 {
+                settings = Some(plugins.next_value()?);
+            } else {
+                plugins.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(settings)
+    }
 }
 
 /// Core change hints, and the agent list they ask a plugin to reread.
@@ -115,5 +211,66 @@ impl Feed {
             .request(&vendetta_protocol::rpc::agents::ListAgents {})?;
         self.dirty = false;
         Ok(listing.agents)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::Deserialize;
+
+    #[derive(Debug, Default, Deserialize, PartialEq)]
+    #[serde(default, deny_unknown_fields)]
+    struct Settings {
+        name: String,
+    }
+
+    /// The same file read whole, as each plugin once did.
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Whole {
+        plugins: WholePlugins,
+        person: Option<toml::Value>,
+    }
+
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct WholePlugins {
+        mine: Option<Settings>,
+    }
+
+    #[test]
+    fn a_plugin_reads_its_own_table_and_errors_as_the_whole_file_would() {
+        let raw =
+            "[master]\nproject = 'x'\n[plugins.other]\nanything = 1\n[plugins.mine]\nname = 'a'\n";
+        let table: PluginTable<Settings> = parse_plugin_table(raw, "mine").unwrap();
+        assert_eq!(table.settings.unwrap().name, "a");
+        assert!(!table.person);
+        let table: PluginTable<Settings> = parse_plugin_table("[person]\n", "mine").unwrap();
+        assert!(table.person && table.settings.is_none());
+        assert!(
+            parse_plugin_table::<Settings>("", "mine")
+                .unwrap()
+                .settings
+                .is_none()
+        );
+        for raw in [
+            "[plugins.mine]\nname = 5\n",
+            "[plugins.mine]\nother = 'a'\n",
+            "plugins = 5\n",
+            "[plugins.mine\n",
+        ] {
+            let whole = toml::from_str::<Whole>(raw).err().unwrap().to_string();
+            let table = parse_plugin_table::<Settings>(raw, "mine")
+                .err()
+                .unwrap()
+                .to_string();
+            assert_eq!(
+                table.replace("a table of plugins", "struct WholePlugins"),
+                whole
+            );
+        }
+        let whole: Whole = toml::from_str("[person]\n").unwrap();
+        assert!(whole.person.is_some() && whole.plugins.mine.is_none());
     }
 }

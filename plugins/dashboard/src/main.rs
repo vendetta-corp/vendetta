@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod page;
 
@@ -46,18 +46,6 @@ struct Settings {
     _command: Option<Vec<String>>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    dashboard: Option<Settings>,
-}
-
 fn main() {
     vendetta_protocol::run_main("vendetta-dashboard", run);
 }
@@ -88,11 +76,8 @@ fn publish(client: &Client, badge: &mut Option<usize>) -> Result<()> {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    config
-        .plugins
-        .dashboard
-        .context("Configure [plugins.dashboard]")?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "dashboard")?;
+    config.settings.context("Configure [plugins.dashboard]")?;
     let client = Client::from_env("dashboard")?;
     client.subscribe(&[
         Topic::Agents,

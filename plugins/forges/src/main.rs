@@ -21,7 +21,7 @@ use vendetta_forge::{
     parse_remote, poll, web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod cache;
 mod forgejo;
@@ -122,18 +122,6 @@ impl HostSettings {
             ForgeKind::Forgejo => format!("https://{host}/api/v1"),
         })
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    forges: Option<Settings>,
 }
 
 fn now_ms() -> u64 {
@@ -580,11 +568,8 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config
-        .plugins
-        .forges
-        .context("Configure [plugins.forges]")?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "forges")?;
+    let settings = config.settings.context("Configure [plugins.forges]")?;
     let client = Arc::new(Client::from_env(ID)?);
     client.subscribe(&[Topic::UiCalls, Topic::Resync])?;
 

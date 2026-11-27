@@ -822,7 +822,11 @@ fn the_service_is_the_workers_alone() {
 #[test]
 fn its_table_is_checked_whole() {
     let parse = |text: &str| -> Result<Settings> {
-        Ok(toml::from_str::<Config>(text)?.plugins.proton_pass)
+        Ok(
+            vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "proton-pass")?
+                .settings
+                .unwrap_or_default(),
+        )
     };
     let defaults = parse("").unwrap();
     assert_eq!(keyring(defaults.keyring).unwrap(), default_keyring());

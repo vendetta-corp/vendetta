@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod build;
 mod cache;
@@ -76,18 +76,6 @@ struct Settings {
 
 fn yes() -> bool {
     true
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    diff: Option<Settings>,
 }
 
 fn main() {
@@ -1113,8 +1101,8 @@ impl Plugin {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.diff.context("Configure [plugins.diff]")?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "diff")?;
+    let settings = config.settings.context("Configure [plugins.diff]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
         Topic::Agents,
