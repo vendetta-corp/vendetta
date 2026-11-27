@@ -3,11 +3,11 @@
 //! argument names. Its stderr is discarded; each piece runs it once, within
 //! the time and audio bounds.
 use crate::{Audio, MAX_AUDIO_BYTES, Reading, Voice};
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use std::{
-    io::{Cursor, ErrorKind, Read, Write},
-    os::fd::AsRawFd,
+    io::{Cursor, Read, Write},
+    ops::ControlFlow,
     process::Stdio,
     sync::{
         Arc,
@@ -16,6 +16,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
 
 /// Where an argument names the file the program writes its audio to.
 pub const OUTPUT: &str = "{output}";
@@ -70,14 +71,6 @@ impl Voice for Command {
     }
 }
 
-struct OwnedChild(std::process::Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 fn check_running(stop: &AtomicBool, deadline: Instant) -> Result<()> {
     ensure!(!stop.load(Ordering::Acquire), "Reading aloud was cancelled");
     ensure!(
@@ -121,7 +114,7 @@ impl Reading for Command {
                 Stdio::piped()
             })
             .stderr(Stdio::null());
-        exit_with_parent(&mut command);
+        child::exit_with_parent(&mut command);
         let mut child = OwnedChild(
             command
                 .spawn()
@@ -137,50 +130,32 @@ impl Reading for Command {
             })?;
         let mut stdout = child.0.stdout.take();
         if let Some(stdout) = &stdout {
-            nonblocking(stdout)?;
+            child::nonblocking(stdout, "Could not bound the narration command's output")?;
         }
         let mut audio = Vec::new();
-        let mut buffer = [0u8; 16 * 1024];
-        let mut eof = stdout.is_none();
-        let mut status = None;
-        loop {
-            check_running(stop, deadline)?;
-            let mut progressed = false;
-            if let Some(pipe) = stdout.as_mut().filter(|_| !eof) {
-                match pipe.read(&mut buffer) {
-                    Ok(0) => eof = true,
-                    Ok(count) => {
-                        ensure!(
-                            (audio.len() + count) as u64 <= MAX_AUDIO_BYTES,
-                            "The narration command wrote too much audio"
-                        );
-                        audio.extend_from_slice(&buffer[..count]);
-                        progressed = true;
-                    }
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            ErrorKind::WouldBlock | ErrorKind::Interrupted
-                        ) => {}
-                    Err(_) => bail!("Could not read the narration command's audio"),
-                }
-            }
-            if status.is_none() {
-                status = child
-                    .0
-                    .try_wait()
-                    .map_err(|_| anyhow!("The narration command failed"))?;
-            }
-            if let Some(status) = status {
-                ensure!(status.success(), "The narration command failed");
-                if eof {
-                    break;
-                }
-            }
-            if !progressed {
-                thread::sleep(STOP_INTERVAL);
-            }
-        }
+        child::pump(
+            &mut child.0,
+            stdout.as_mut(),
+            Pace {
+                chunk: 16 * 1024,
+                idle: STOP_INTERVAL,
+            },
+            deadline,
+            Failures {
+                read: "Could not read the narration command's audio",
+                wait: "The narration command failed",
+                exit: "The narration command failed",
+            },
+            || check_running(stop, deadline),
+            |chunk| {
+                ensure!(
+                    (audio.len() + chunk.len()) as u64 <= MAX_AUDIO_BYTES,
+                    "The narration command wrote too much audio"
+                );
+                audio.extend_from_slice(chunk);
+                Ok(ControlFlow::<()>::Continue(()))
+            },
+        )?;
         drop(child);
         let _ = writer.join();
         if let Some(path) = &output {
@@ -204,37 +179,6 @@ impl Reading for Command {
             seconds: f64::from(seconds) / 1000.0,
         })
     }
-}
-
-/// End the program if this process dies, where the system supports it.
-fn exit_with_parent(command: &mut std::process::Command) {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as i32;
-        unsafe {
-            command.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
-                    || libc::getppid() != parent
-                {
-                    return Err(std::io::Error::other("Narration owner exited"));
-                }
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = command;
-}
-
-fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
-    let fd = pipe.as_raw_fd();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    ensure!(
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
-        "Could not bound the narration command's output"
-    );
-    Ok(())
 }
 
 #[cfg(test)]
