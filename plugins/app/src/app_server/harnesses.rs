@@ -21,20 +21,12 @@ pub(super) fn watch_harnesses(shared: Arc<Shared>) -> Result<()> {
             let mut events: Option<vendetta_protocol::Client> = None;
             let mut checked: Option<Instant> = None;
             while !shared.stop.load(Ordering::Acquire) {
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[vendetta_protocol::Topic::Harnesses])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
+                let Some(fresh) =
+                    resubscribe(&shared, &mut events, &[vendetta_protocol::Topic::Harnesses])
+                else {
+                    continue;
+                };
+                if fresh {
                     // A change while unsubscribed went unannounced.
                     checked = None;
                 }
