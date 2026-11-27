@@ -264,6 +264,18 @@ impl Paths {
     }
 }
 
+/// Whether `id` has the shape [`vendetta_protocol::process::uuid`] gives:
+/// lowercase hex in groups of 8-4-4-4-12.
+fn valid_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups.iter().all(|group| {
+            group
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
 #[derive(Serialize, Deserialize)]
 struct WorkerState {
     id: String,
@@ -452,10 +464,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         .worker_lock()?
         .context("Notification worker is already running")?;
     let id = startup_id.map_or_else(vendetta_protocol::process::uuid, Ok)?;
-    ensure!(
-        id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "Invalid notification startup identifier"
-    );
+    ensure!(valid_id(&id), "Invalid notification startup identifier");
     let guard = WorkerGuard {
         paths,
         id: id.clone(),
