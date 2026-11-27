@@ -170,6 +170,11 @@ impl Runtime {
         Ok((uid, gid))
     }
 
+    /// What its machines run: their OS and architecture.
+    pub fn describe(&self) -> Result<vendetta_provision::Description> {
+        self.call(Request::Describe)
+    }
+
     /// The container, or `None` when there is none by that name.
     pub fn inspect(&self, container: &str) -> Result<Option<Container>> {
         Ok(self.inspect_all(&[container.to_owned()])?.remove(container))
