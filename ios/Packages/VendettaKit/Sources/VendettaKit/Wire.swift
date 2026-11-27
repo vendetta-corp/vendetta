@@ -2433,6 +2433,18 @@ public struct WireHistoryEntry: Codable, Equatable, Sendable {
 	}
 }
 
+/// What `agents projects` replied before [`ProjectChoices`]: the apps read it
+/// until they move to those, then it goes (#40).
+public struct WireProject: Codable, Equatable, Sendable {
+	public let name: String
+	public let cwd: String
+
+	public init(name: String, cwd: String) {
+		self.name = name
+		self.cwd = cwd
+	}
+}
+
 /// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
 public enum WireProjectRefusal: String, Codable, Equatable, Sendable {
 	/// No project has that id.

@@ -2344,6 +2344,15 @@ pub struct HistoryEntry {
     pub shared: Option<SharedFrom>,
 }
 
+/// What `agents projects` replied before [`ProjectChoices`]: the apps read it
+/// until they move to those, then it goes (#40).
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub name: String,
+    pub cwd: String,
+}
+
 /// `agents projects`' reply: every project, Chats among it, with the places
 /// a new agent of each can start on.
 #[typeshare]
