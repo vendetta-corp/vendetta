@@ -607,6 +607,7 @@ mod tests {
                 repo: "/r/groceries".into(),
                 memory: Some("1g".into()),
                 on_box: None,
+                tags: Vec::new(),
             },
         );
         Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
@@ -748,6 +749,7 @@ mod tests {
                 runtime: "podman".into(),
                 runtime_path: None,
                 ssh_config: None,
+                tags: Vec::new(),
             },
         ));
         let spec = spec(&machine, "img:1", "abc");
