@@ -105,9 +105,7 @@ pub fn get(id: &str) -> Option<Job> {
         .cloned()
 }
 
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// A new running job.
 pub fn begin(kind: Kind, person: Option<&str>, target: &str, steps: &[&str]) -> Result<Job> {

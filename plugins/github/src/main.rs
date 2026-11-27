@@ -104,12 +104,7 @@ struct Stored {
     connected_ms: u64,
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use vendetta_protocol::now_ms;
 
 fn store_path() -> PathBuf {
     vendetta_protocol::state_directory().join(STORE)

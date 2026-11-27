@@ -217,7 +217,9 @@ impl Paths {
             raw.len() <= MAX_STATE_BYTES as usize,
             "Notification state exceeds size limit"
         );
-        let temporary = self.dir.join(format!(".{}.tmp", nonce()?));
+        let temporary = self
+            .dir
+            .join(format!(".{}.tmp", vendetta_protocol::process::uuid()?));
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -260,12 +262,6 @@ impl Paths {
             serde_json::from_slice(&raw).context("Read notification worker state")?,
         ))
     }
-}
-
-fn nonce() -> Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -316,7 +312,7 @@ fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
         );
         return Ok(());
     }
-    let id = nonce()?;
+    let id = vendetta_protocol::process::uuid()?;
     let log = paths.open("worker.log", true)?;
     log.set_len(0)?;
     let mut process = Process::new(std::env::current_exe()?);
@@ -455,7 +451,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     let lock = paths
         .worker_lock()?
         .context("Notification worker is already running")?;
-    let id = startup_id.map_or_else(nonce, Ok)?;
+    let id = startup_id.map_or_else(vendetta_protocol::process::uuid, Ok)?;
     ensure!(
         id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
         "Invalid notification startup identifier"

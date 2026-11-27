@@ -14,7 +14,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// The most recordings kept; the oldest go first.
@@ -443,11 +443,7 @@ pub fn valid_id(id: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 fn private_directory(dir: &Path) -> Result<()> {
     fs::DirBuilder::new()

@@ -253,11 +253,7 @@ pub fn load_json<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> Result<T>
     Ok(T::default())
 }
 
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+pub use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// `SOURCE/ID` read.
 pub fn split(full: &str) -> Result<(&str, &str)> {

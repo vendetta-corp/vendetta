@@ -17,7 +17,7 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError, TrySendError},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Heartbeat, Topic};
@@ -212,13 +212,7 @@ fn valid_chat(chat: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// Why one attempt failed, without the token, topic, or alert.
 #[derive(Debug, PartialEq)]
