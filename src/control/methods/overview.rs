@@ -75,7 +75,7 @@ fn build_overview(control: &mut Control) -> Result<Value> {
             this.call("list_history", json!({}))?,
         ))
     })?;
-    let schedules = crate::scheduling::snapshot().ok();
+    let schedules = vendetta_scheduler::snapshot().ok();
     let now = chrono::Utc::now();
     let master = crate::config::load_current()
         .map(|config| config.master.project)

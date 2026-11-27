@@ -24,7 +24,7 @@ pub(super) const METHODS: &[Method] = &[
 
 fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let text = |key: &str| arguments[key].as_str();
-    crate::scheduling::preview(text("cron"), text("at"), text("timezone"))
+    vendetta_scheduler::preview(text("cron"), text("at"), text("timezone"))
 }
 
 /// A plugin's run of one enabled schedule, such as a webhook's, with what
@@ -32,14 +32,14 @@ fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Re
 fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_supervised(name)?;
     let args: TriggerSchedule = serde_json::from_value(arguments)?;
-    let trigger = crate::scheduling::Trigger {
+    let trigger = vendetta_scheduler::Trigger {
         source: args.source,
         name: args.name,
         run: args.run,
         data: args.data,
     };
     Ok(json!({"outcomes":
-            crate::scheduling::trigger(control.host.socket(), &args.id, &trigger)?}))
+            vendetta_scheduler::trigger(&crate::scheduling::Worker, control.host.socket(), &args.id, &trigger)?}))
 }
 
 /// The owner's view: every schedule, including the Master's,
@@ -47,7 +47,7 @@ fn trigger_schedule(control: &mut Control, name: &str, arguments: Value) -> Resu
 fn schedule_snapshot(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_not_agent(name)?;
     empty(&arguments)?;
-    let snapshot = crate::scheduling::snapshot()?;
+    let snapshot = vendetta_scheduler::snapshot()?;
     Ok(
         json!({"records":snapshot.records,"running":snapshot.running,
             "runs":snapshot.runs}),
@@ -55,19 +55,19 @@ fn schedule_snapshot(control: &mut Control, name: &str, arguments: Value) -> Res
 }
 
 fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
-    use crate::scheduling::{self, Command};
+    use vendetta_scheduler::Command;
     let owner = control.is_owner();
     let mut arguments = arguments;
     // The configuration a person confirmed; the change applies only
     // while it is still current.
-    let expected: Option<scheduling::Schedule> = arguments
+    let expected: Option<vendetta_scheduler::Schedule> = arguments
         .as_object_mut()
         .and_then(|args| args.remove("expected"))
         .map(serde_json::from_value)
         .transpose()?;
     // Schedules that prompt the Master carry the owner's own
     // matters: only the owner sees or touches them.
-    let private: std::collections::HashSet<String> = scheduling::snapshot()?
+    let private: std::collections::HashSet<String> = vendetta_scheduler::snapshot()?
         .records
         .into_iter()
         .filter(|record| record.schedule.master)
@@ -126,8 +126,15 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
         }
     };
     let mut value = match &expected {
-        Some(expected) => scheduling::request_confirmed(control.host.socket(), command, expected)?,
-        None => scheduling::request(control.host.socket(), command)?,
+        Some(expected) => vendetta_scheduler::request_confirmed(
+            &crate::scheduling::Worker,
+            control.host.socket(),
+            command,
+            expected,
+        )?,
+        None => {
+            vendetta_scheduler::request(&crate::scheduling::Worker, control.host.socket(), command)?
+        }
     };
     // Personal task prompts never escape through generic worker schedule tools.
     match name {

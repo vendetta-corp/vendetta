@@ -1081,12 +1081,16 @@ fn serve(
                 "schedule_upsert" | "schedule_remove" => (|| -> Result<Value> {
                     let plugin = supervised(&method)?;
                     if method == "schedule_upsert" {
-                        crate::scheduling::plugin_upsert(&plugin, params["schedule"].clone())
+                        vendetta_scheduler::plugin_upsert(
+                            &crate::scheduling::Worker,
+                            &plugin,
+                            params["schedule"].clone(),
+                        )
                     } else {
                         let id = params["id"]
                             .as_str()
                             .context("schedule_remove names an id")?;
-                        Ok(json!({"removed": crate::scheduling::plugin_remove(&plugin, id)?}))
+                        Ok(json!({"removed": vendetta_scheduler::plugin_remove(&plugin, id)?}))
                     }
                 })(),
                 "provider_targets" => (|| -> Result<Value> {

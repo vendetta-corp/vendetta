@@ -4004,6 +4004,7 @@ dependencies = [
  "vendetta-media",
  "vendetta-protocol",
  "vendetta-schedule",
+ "vendetta-scheduler",
  "vendetta-secret-exec",
  "vendetta-secrets",
  "vendetta-tmux",
@@ -4587,6 +4588,24 @@ dependencies = [
  "serde",
  "serde_json",
  "vendetta-protocol",
+]
+
+[[package]]
+name = "vendetta-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+ "vendetta-schedule",
 ]
 
 [[package]]

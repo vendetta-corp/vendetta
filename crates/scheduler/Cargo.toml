@@ -1,0 +1,22 @@
+[package]
+name = "vendetta-scheduler"
+version = "0.1.0"
+edition = "2024"
+description = "The scheduler: schedules' store, the `vendetta schedule` commands, and the scheduler loop, over what the worker says of agents"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+vendetta-harness = { path = "../harness" }
+vendetta-protocol = { path = "../protocol" }
+vendetta-schedule = { path = "../schedule" }
+
+[dev-dependencies]
+chrono-tz.workspace = true
+tempfile.workspace = true

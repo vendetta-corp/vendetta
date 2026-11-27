@@ -244,19 +244,6 @@ struct Named {
     waited: bool,
 }
 
-/// Text a prompt may carry: not blank, at most `limit` bytes, and no
-/// control characters but newlines and tabs.
-pub(crate) fn text_ok(text: &str, limit: usize) -> bool {
-    !text.trim().is_empty() && text.len() <= limit && plain(text)
-}
-
-/// No control characters but newlines and tabs.
-pub(crate) fn plain(text: &str) -> bool {
-    !text
-        .chars()
-        .any(|c| c.is_control() && c != '\n' && c != '\t')
-}
-
 /// An image as sent, checked to be the type it says.
 pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media::Image> {
     let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
