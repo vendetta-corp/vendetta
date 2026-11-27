@@ -1,33 +1,112 @@
-//! Projects as records (docs/protocol.md, "Projects"). Until the worker
-//! keeps them, it lists none and knows no id.
+//! Projects as records (docs/protocol.md, "Projects"): `list_projects` and
+//! `project_set` over `crate::projects::registry`. A launch by record or place
+//! is still refused.
 
 use super::*;
-use vendetta_protocol::rpc::projects::{ListProjects, ProjectSet, Projects, refusals};
+use std::collections::BTreeMap;
+use vendetta_protocol::rpc::projects::{
+    CheckoutState, HOST, ListProjects, ListedProject, PlaceChoice, ProjectRecord, ProjectSet,
+    Projects, refusals,
+};
 
 pub(super) const METHODS: &[Method] = &[
     ("list_projects", list_projects),
     ("project_set", project_set),
 ];
 
-fn list_projects(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let _: ListProjects = serde_json::from_value(arguments)?;
-    Ok(serde_json::to_value(Projects::default())?)
+    let records = crate::projects::registry::records()?;
+    // Live agents by project, as `list_agents` files them.
+    let listed = control.call("list_agents", json!({}))?;
+    let mut agents: BTreeMap<String, u32> = BTreeMap::new();
+    for agent in listed["agents"].as_array().into_iter().flatten() {
+        if let Some(id) = agent["project_id"].as_str() {
+            *agents.entry(id.to_owned()).or_default() += 1;
+        }
+    }
+    let names: Vec<String> = records.iter().map(|record| record.name.clone()).collect();
+    let colors = crate::projects::colors::colors(&names, chrono::Utc::now().timestamp_millis())?;
+    let color_of = |name: &str| {
+        colors
+            .iter()
+            .find(|c| c["project"] == name && c.get("person").is_none())
+            .and_then(|c| c["color"].as_u64())
+            .unwrap_or(0) as u32
+    };
+    let projects = records
+        .into_iter()
+        .map(|mut record| {
+            record.color = color_of(&record.name);
+            ListedProject {
+                agents: agents.get(&record.id).copied().unwrap_or(0),
+                places: vec![host_place(&record)],
+                record,
+            }
+        })
+        .collect();
+    Ok(serde_json::to_value(Projects { projects })?)
+}
+
+/// Whether and where a project's agent could start on this worker.
+fn host_place(record: &ProjectRecord) -> PlaceChoice {
+    let checkout = record
+        .checkouts
+        .iter()
+        .filter(|c| c.place == HOST && c.state == CheckoutState::Present)
+        .max_by_key(|c| c.seen_ms)
+        .map(|c| c.path.clone());
+    let remote = record.id.starts_with("git:");
+    let reason = (checkout.is_none() && !remote && !record.chats)
+        .then(|| format!("{}: it has no remote to clone", refusals::NO_CHECKOUT));
+    PlaceChoice {
+        place: HOST.into(),
+        os: std::env::consts::OS.into(),
+        tags: Vec::new(),
+        clonable: checkout.is_none() && remote,
+        checkout,
+        reason,
+    }
 }
 
 fn project_set(control: &mut Control, name: &str, arguments: Value) -> Result<Value> {
     control.require_owner(name)?;
     let args: ProjectSet = serde_json::from_value(arguments)?;
-    bail!("{}: no project has the id {}", refusals::UNKNOWN, args.id)
+    if let Some(place) = &args.default_place {
+        crate::projects::registry::check_place(place)?;
+    }
+    let before = crate::projects::registry::records()?
+        .into_iter()
+        .find(|record| record.id == args.id);
+    let record = crate::projects::registry::set(
+        &args.id,
+        &crate::projects::registry::Change {
+            name: args.name.as_deref(),
+            default_place: args.default_place.as_deref(),
+        },
+    )?;
+    let now = chrono::Utc::now().timestamp_millis();
+    // Its colour is kept by name: a renamed project keeps its own.
+    if let Some(before) = before.filter(|before| before.name != record.name) {
+        let kept = crate::projects::colors::colors(std::slice::from_ref(&before.name), now)?
+            .into_iter()
+            .find(|c| c["project"] == before.name.as_str() && c.get("person").is_none())
+            .and_then(|c| c["color"].as_u64());
+        if let Some(color) = kept {
+            crate::projects::colors::recolor(&record.name, color as u32, now)?;
+        }
+    }
+    if let Some(color) = args.color {
+        crate::projects::colors::recolor(&record.name, color, now)?;
+    }
+    Ok(serde_json::to_value(record)?)
 }
 
-/// A launch by record or place, refused while the worker keeps no records.
+/// A launch by record or place, refused until launches use records.
 pub(super) fn refuse_unplaced(args: &vendetta_protocol::rpc::launch::CreateAgent) -> Result<()> {
-    use vendetta_protocol::rpc::projects::HOST;
     ensure!(
         args.project_id.is_empty(),
-        "{}: no project has the id {}",
-        refusals::UNKNOWN,
-        args.project_id
+        "A launch by project_id is not served yet: give its cwd"
     );
     if let Some(place) = args.place.as_deref().filter(|place| *place != HOST) {
         bail!("{}: no place is named {place}", refusals::PLACE_UNKNOWN);
@@ -55,10 +134,10 @@ mod tests {
         for (args, code) in [
             (
                 CreateAgent {
-                    project_id: "git:https://git.example.dev/o/r".into(),
+                    project_id: "git:git.example.dev/o/r".into(),
                     ..CreateAgent::default()
                 },
-                refusals::UNKNOWN,
+                "A launch by project_id",
             ),
             (
                 CreateAgent {
