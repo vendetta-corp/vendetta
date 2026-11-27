@@ -2,7 +2,16 @@
 
 Rules for projects as records across places (Forgejo #40): `crates/protocol/src/rpc/projects.rs`
 (the wire types), `src/control/methods/projects.rs` (`list_projects`, `project_set`), and
-what joins agents, checkouts, and the project file to a record. The contract is
+what joins agents, checkouts, and the project file to a record.
+
+- `src/projects/identity.rs`: the checkout a folder is in and its repository's id, read
+  from `.git`, `commondir`, and `config`, never by running git. A remote naming another
+  repository on this computer takes that one's id.
+- `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
+  `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
+  `list_history` call), the sweep of gone checkouts, and `project_set`'s names and places.
+  Colours stay `colors.rs`'s, by name.
+- Tests: unit, and `tests/projects.py` on an owned worker. The contract is
 docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.md`.
 
 ## Behavior to preserve

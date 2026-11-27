@@ -2256,6 +2256,11 @@ impl Control {
         if let Some(at) = agent.bridge_stale_ms {
             described["bridge_stale_ms"] = json!(at);
         }
+        let located = crate::projects::registry::locate(&agent.cwd);
+        described["project_id"] = json!(located.id);
+        if let Some(checkout) = located.checkout {
+            described["checkout"] = json!(checkout);
+        }
         if let Some(pane) = pane {
             for (key, value) in [
                 ("project", json!(pane.project())),

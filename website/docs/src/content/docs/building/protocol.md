@@ -508,8 +508,9 @@ repository with no remote is `local:PLACE:DIGEST`: it stays on its place and is 
 | `project_set {id, name?, color?, default_place?}` | Sets each field given. Owner only. |
 
 Agent and history entries carry `project_id` and `checkout: {place, path}`, the checkout
-their cwd is in, by which surfaces group a project's agents (absent in Chats); `project`
-is the record's name.
+or worktree their cwd is in, by which surfaces group a project's agents (absent in Chats);
+`project` is still the name of their terminal session or folder, and `list_projects` the
+record's.
 
 `create_agent` also takes `project_id`, `place`, and `subdir`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
