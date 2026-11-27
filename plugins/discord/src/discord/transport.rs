@@ -4,6 +4,23 @@ use super::attachments::gallery_attachment;
 use super::payload::{has_any_controls, prepare_edit};
 use super::*;
 
+/// A REST request with its credential, if any, and what is left of its deadline.
+fn prepare<B>(
+    request: ureq::RequestBuilder<B>,
+    authorization: Option<&str>,
+    remaining: Duration,
+) -> ureq::RequestBuilder<B> {
+    let request = match authorization {
+        Some(authorization) => request.header("Authorization", authorization),
+        None => request,
+    };
+    request
+        .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
+        .config()
+        .timeout_global(Some(remaining))
+        .build()
+}
+
 impl Discord {
     fn endpoint(&self) -> &str {
         #[cfg(test)]
@@ -74,22 +91,7 @@ impl Discord {
                 } else {
                     self.agent.delete(&url)
                 };
-                let request = if authenticated {
-                    request.header("Authorization", &authorization)
-                } else {
-                    request
-                };
-                let request = request
-                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
-                    .config()
-                    .timeout_global(Some(remaining));
-                #[cfg(test)]
-                let request = if self.endpoint.is_some() {
-                    request.https_only(false).proxy(None)
-                } else {
-                    request
-                };
-                request.build().call()
+                prepare(request, authenticated.then_some(&*authorization), remaining).call()
             } else {
                 ensure!(
                     matches!(method, "POST" | "PATCH" | "PUT"),
@@ -102,22 +104,8 @@ impl Discord {
                 } else {
                     self.agent.patch(&url)
                 };
-                let request = if authenticated {
-                    request.header("Authorization", &authorization)
-                } else {
-                    request
-                };
-                let request = request
-                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
-                    .config()
-                    .timeout_global(Some(remaining));
-                #[cfg(test)]
-                let request = if self.endpoint.is_some() {
-                    request.https_only(false).proxy(None)
-                } else {
-                    request
-                };
-                request.build().send_json(payload.unwrap_or(&Value::Null))
+                prepare(request, authenticated.then_some(&*authorization), remaining)
+                    .send_json(payload.unwrap_or(&Value::Null))
             };
             if self.status_mode.get() {
                 // Successful rate headers describe only that route's bucket,
@@ -560,12 +548,6 @@ impl Transport for Discord {
                 )
                 .config()
                 .timeout_global(Some(remaining));
-            #[cfg(test)]
-            let request = if self.endpoint.is_some() {
-                request.https_only(false).proxy(None)
-            } else {
-                request
-            };
             // Rebuild only borrowed readers, and only after an explicit confirmed 429.
             let mut body = prefix
                 .as_bytes()
