@@ -16,7 +16,6 @@ pub mod fold;
 #[rustfmt::skip]
 mod fold_tables;
 pub mod harnesses;
-mod json;
 pub mod live;
 pub mod markdown;
 pub mod marks;
