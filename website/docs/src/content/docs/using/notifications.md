@@ -2,7 +2,7 @@
 title: "Notifications"
 description: "The notification worker alerts you when an agent finishes a turn, asks a question, requests approval, or fails."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/notifications.md"
-lastUpdated: 2026-11-18
+lastUpdated: 2026-11-27
 lead: false
 ---
 
