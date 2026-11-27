@@ -1761,11 +1761,10 @@ fn assign_team(
     manager: TeamAgent,
     members: Vec<TeamAgent>,
 ) -> mpsc::Receiver<TeamOutcome> {
-    let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let keys: Vec<String> = members.iter().map(|member| member.key.clone()).collect();
-        let result = crate::server::shared(&socket)
+        crate::server::shared(&socket)
             .and_then(|server| {
                 server.request(&AssignAgents {
                     manager: Some(manager.key.clone()),
@@ -1787,10 +1786,8 @@ fn assign_team(
             })
             .map_err(|error| {
                 format!("Team change failed: {error:#}. Check the tree before trying again.")
-            });
-        let _ = sender.send(result);
-    });
-    receiver
+            })
+    })
 }
 
 fn mark_agents(
@@ -1799,10 +1796,9 @@ fn mark_agents(
     keys: Vec<String>,
     on: bool,
 ) -> mpsc::Receiver<MarkOutcome> {
-    let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(&socket)
+    crate::background(move || {
+        crate::server::shared(&socket)
             .and_then(|server| match mark {
                 Mark::Mute => server
                     .request(&MuteAgents {
@@ -1817,18 +1813,15 @@ fn mark_agents(
                     })
                     .map(|value| (value.agents, value.kept)),
             })
-            .map_err(|error| format!("{}: {error:#}", mark.words().failed));
-        let _ = sender.send(result);
-    });
-    receiver
+            .map_err(|error| format!("{}: {error:#}", mark.words().failed))
+    })
 }
 
 fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Receiver<TeamOutcome> {
-    let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let keys: Vec<String> = agents.iter().map(|agent| agent.key.clone()).collect();
-        let result = crate::server::shared(&socket)
+        crate::server::shared(&socket)
             .and_then(|server| {
                 server.request(&ReleaseAgents {
                     agents: keys,
@@ -1857,8 +1850,6 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
             })
             .map_err(|error| {
                 format!("Team change failed: {error:#}. Check the tree before trying again.")
-            });
-        let _ = sender.send(result);
-    });
-    receiver
+            })
+    })
 }

@@ -70,13 +70,10 @@ pub(super) fn targets(listed: &Value) -> Vec<Target> {
 impl Forward {
     pub(super) fn open(worker: &Worker, draft: String) -> Self {
         let worker = worker.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(
-                worker
-                    .call("list_agents", json!({}))
-                    .map(|listed| targets(&listed)),
-            );
+        let receiver = crate::background(move || {
+            worker
+                .call("list_agents", json!({}))
+                .map(|listed| targets(&listed))
         });
         Self {
             draft,

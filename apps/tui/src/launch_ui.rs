@@ -1014,15 +1014,12 @@ fn call(
     method: &'static str,
     arguments: serde_json::Value,
 ) -> mpsc::Receiver<Reply> {
-    let (sender, receiver) = mpsc::channel();
     let hosts = hosts.clone();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(hosts.socket())
+    crate::background(move || {
+        crate::server::shared(hosts.socket())
             .and_then(|server| server.call(method, arguments))
-            .map_err(|error| error.to_string());
-        let _ = sender.send(result);
-    });
-    receiver
+            .map_err(|error| error.to_string())
+    })
 }
 
 impl TeamDialog {

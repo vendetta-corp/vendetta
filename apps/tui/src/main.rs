@@ -39,6 +39,18 @@ pub(crate) mod test_support {
     }
 }
 
+/// Runs `work` on a thread of its own; its answer arrives on the receiver,
+/// which reports disconnected if the work panicked.
+pub(crate) fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> std::sync::mpsc::Receiver<T> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver
+}
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
