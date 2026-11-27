@@ -726,6 +726,11 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
         };
         let mut value = serde_json::to_value(&entry)?;
         value["id"] = json!(id);
+        let located = crate::projects::registry::locate(&entry.cwd);
+        value["project_id"] = json!(located.id);
+        if let Some(checkout) = located.checkout {
+            value["checkout"] = json!(checkout);
+        }
         value["exited"] = json!(entry.exited);
         value["starting"] =
             json!(!entry.exited && discovery::starting(entry.updated_ms, &entry.process_start));
