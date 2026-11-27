@@ -147,13 +147,7 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
     Ok(merged(&known) != before)
 }
 
-/// Milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+pub use vendetta_protocol::now_ms;
 
 /// How long ago `then` was at `now`, both in milliseconds: "5m ago".
 pub fn ago(now: u64, then: u64) -> String {

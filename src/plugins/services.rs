@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, SyncSender},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_protocol::{
     Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, ServiceCall,
@@ -391,11 +391,7 @@ pub(crate) fn raises(connection: u64, event: &str) -> bool {
         })
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
+use vendetta_protocol::now_ms;
 
 /// Starts a call, already authorized as `caller`: its number, for the event,
 /// where its answer comes, and how long to wait, the method's deadline or the

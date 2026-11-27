@@ -99,10 +99,10 @@ fn linked_page(target: &str) -> Option<String> {
     let lower = target.to_ascii_lowercase();
     let name = if lower.starts_with("http://") || lower.starts_with("https://") {
         let (_, query) = target.split_once("/?page=")?;
-        decode(query.split(['&', '#']).next()?)?
+        vendetta_protocol::percent_decode(query.split(['&', '#']).next()?)?
     } else {
         let path = target.strip_prefix("file://").unwrap_or(target);
-        let path = decode(path)?;
+        let path = vendetta_protocol::percent_decode(path)?;
         let file = Path::new(&path).file_name()?.to_str()?;
         file.strip_suffix(".html")?.to_owned()
     };
@@ -111,23 +111,6 @@ fn linked_page(target: &str) -> Option<String> {
         && !name.starts_with('.')
         && !name.chars().any(|ch| ch == '/' || ch.is_control()))
     .then_some(name)
-}
-
-fn decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// Each page link in Markdown, outside code: link targets, and bare web

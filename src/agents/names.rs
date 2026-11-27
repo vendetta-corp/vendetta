@@ -6,12 +6,10 @@
 //! provider cannot be renamed natively: from the owner's request. One shows
 //! only while the owner has given that conversation no name, and any rename
 //! by the owner, an empty one too, removes it for good.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -215,24 +213,13 @@ fn read(dir: &Path) -> Result<Names> {
 }
 
 fn read_file(dir: &Path, name: &str) -> Result<Names> {
-    let file = match vendetta_protocol::open_state_file(dir, name, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Names::new());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "Saved names exceed their size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid saved names")
+    vendetta_protocol::load_state(
+        dir,
+        name,
+        MAX_BYTES,
+        "Saved names exceed their size limit",
+        "Invalid saved names",
+    )
 }
 
 fn write(dir: &Path, names: &Names) -> Result<()> {
@@ -240,25 +227,8 @@ fn write(dir: &Path, names: &Names) -> Result<()> {
 }
 
 fn write_file(dir: &Path, name: &str, names: &Names) -> Result<()> {
-    let raw = serde_json::to_vec(names)?;
-    let temporary = dir.join(format!("{}.names.tmp", vendetta_protocol::process::uuid()?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(name))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    let temporary = format!("{}.names.tmp", vendetta_protocol::process::uuid()?);
+    vendetta_protocol::write_state(dir, name, &temporary, &serde_json::to_vec(names)?)
 }
 
 #[cfg(test)]

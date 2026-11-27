@@ -2,23 +2,14 @@
 //! in the state directory, kept like mutes. A share is the whole project, in
 //! full; the sharer's worker checks every call a peer makes against these.
 
-use anyhow::{Context, Result, ensure};
+use crate::agents::kept::Store;
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::sync::Arc;
 use vendetta_protocol::machine_identity;
 
-const FILE: &str = "shares.json";
-const LOCK: &str = "shares.lock";
 /// The most shares the store keeps.
 const LIMIT: usize = 1024;
-const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,99 +94,20 @@ pub fn new_id() -> Result<String> {
     ))
 }
 
-fn directory() -> PathBuf {
-    vendetta_protocol::state_directory()
-}
+static SHARES: Store<Shares> = Store::new("shares.json", "shares.lock", "shares")
+    .max_bytes(1024 * 1024)
+    .pretty();
 
 /// Every share, reread only when the file changes. Unreadable is none: a
 /// share that cannot be read lets nobody see anything.
 pub fn current() -> Arc<Shares> {
-    current_in(&directory())
-}
-
-fn current_in(dir: &Path) -> Arc<Shares> {
-    type Cache = Option<(PathBuf, Option<(SystemTime, u64)>, Arc<Shares>)>;
-    static CACHE: Mutex<Cache> = Mutex::new(None);
-    let stamp = fs::metadata(dir.join(FILE))
-        .ok()
-        .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached_dir, cached, shares)) = cache.as_ref()
-        && cached_dir == dir
-        && *cached == stamp
-    {
-        return shares.clone();
-    }
-    let shares = Arc::new(read(dir).unwrap_or_default());
-    *cache = Some((dir.to_owned(), stamp, shares.clone()));
-    shares
+    SHARES.current()
 }
 
 /// Changes the saved shares under their lock; saves only what `change`
 /// accepted, and only when it changed something.
 pub fn update<T>(change: impl FnOnce(&mut Shares) -> Result<T>) -> Result<T> {
-    update_in(&directory(), change)
-}
-
-fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Shares) -> Result<T>) -> Result<T> {
-    vendetta_protocol::private_state_directory(dir)?;
-    let lock = vendetta_protocol::open_state_file(dir, LOCK, true)?;
-    lock.lock()?;
-    let before = read(dir)?;
-    let mut shares = before.clone();
-    let result = change(&mut shares)?;
-    if shares != before {
-        write(dir, &shares)?;
-    }
-    Ok(result)
-}
-
-fn read(dir: &Path) -> Result<Shares> {
-    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Shares::default());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "Saved shares exceed their size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid saved shares")
-}
-
-fn write(dir: &Path, shares: &Shares) -> Result<()> {
-    let raw = serde_json::to_vec_pretty(shares)?;
-    let temporary = dir.join(format!(
-        "{}.shares.tmp",
-        vendetta_protocol::process::uuid()?
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(FILE))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    SHARES.update(change)
 }
 
 #[cfg(test)]
@@ -244,11 +156,22 @@ mod tests {
     fn the_store_is_private() {
         let temp = tempfile::tempdir().unwrap();
         let dir = &temp.path().join("state");
-        update_in(dir, |shares| shares.add(share("s1", "groceries"))).unwrap();
+        SHARES
+            .update_in(dir, |shares| shares.add(share("s1", "groceries")))
+            .unwrap();
         let named = conversation("groceries", "x");
-        assert!(current_in(dir).covering("ana", &[&named]).is_some());
+        assert!(
+            SHARES
+                .checked_in(dir)
+                .unwrap()
+                .covering("ana", &[&named])
+                .is_some()
+        );
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(dir.join("shares.json"))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0);
     }
 }

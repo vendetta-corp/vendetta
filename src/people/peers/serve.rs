@@ -30,7 +30,7 @@ use std::{
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 /// What a peer may subscribe to.
-const TOPICS: [Topic; 8] = [
+pub(super) const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
     Topic::Teams,
@@ -369,25 +369,7 @@ impl Admitted {
 type Writer = Arc<Mutex<UnixStream>>;
 
 fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
-    let mut frame = match result {
-        Ok(result) => Frame::Response {
-            id,
-            result: Some(result),
-            error: None,
-        },
-        Err(error) => Frame::Response {
-            id,
-            result: None,
-            error: Some(format!("{error:#}")),
-        },
-    };
-    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= vendetta_protocol::MAX_FRAME) {
-        frame = Frame::Response {
-            id,
-            result: None,
-            error: Some("Response exceeds the frame limit".into()),
-        };
-    }
+    let frame = Frame::response(id, result, "Response exceeds the frame limit");
     vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 

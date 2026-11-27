@@ -7,15 +7,7 @@ pub mod git;
 pub mod http;
 pub mod listen;
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+pub use vendetta_protocol::now_ms;
 
 /// This program's name, which its log lines start with.
 pub fn program() -> &'static str {

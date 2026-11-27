@@ -229,6 +229,34 @@ pub struct Subscribe {
     pub topics: Vec<Topic>,
 }
 
+impl Frame {
+    /// The response to request `id`: its result, or its error with every
+    /// cause. One over the frame limit is the error `too_large` instead, so
+    /// the caller gets an answer rather than a dropped connection.
+    pub fn response(id: u64, result: Result<Value>, too_large: &str) -> Self {
+        let frame = match result {
+            Ok(result) => Self::Response {
+                id,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => Self::Response {
+                id,
+                result: None,
+                error: Some(format!("{error:#}")),
+            },
+        };
+        if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= MAX_FRAME) {
+            return Self::Response {
+                id,
+                result: None,
+                error: Some(too_large.into()),
+            };
+        }
+        frame
+    }
+}
+
 /// Write one frame followed by a newline.
 pub fn write_frame(writer: &mut impl Write, frame: &Frame) -> Result<()> {
     let mut line = serde_json::to_vec(frame)?;

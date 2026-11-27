@@ -671,3 +671,22 @@ fn slow_backend_cannot_block_desktop_and_queues_are_bounded() {
     slow.thread.join().unwrap();
     fast.thread.join().unwrap();
 }
+
+#[test]
+fn startup_ids_from_start_pass_the_check_in_run() {
+    for _ in 0..64 {
+        let id = vendetta_protocol::process::uuid().unwrap();
+        assert!(valid_id(&id), "{id}");
+    }
+    for bad in [
+        "",
+        "0123456789abcdef0123456789abcdef",
+        "0123456789ABCDEF-0123-4567-89ab-0123456789ab",
+        "01234567-89AB-4def-8123-456789abcdef",
+        "01234567-89ab-4def-8123-456789abcdef-",
+        "01234567-89ab-4def-8123-456789abcdeg",
+        "../../../../-89ab-4def-8123-456789abcdef",
+    ] {
+        assert!(!valid_id(bad), "{bad}");
+    }
+}

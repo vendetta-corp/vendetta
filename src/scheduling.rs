@@ -10,7 +10,7 @@ use chrono::{Local, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
@@ -331,23 +331,8 @@ impl Paths {
             raw.len() as u64 <= MAX_BYTES,
             "Schedule state exceeds size limit"
         );
-        let temp = self.dir.join(format!(".{}.tmp", nonce()?));
-        let result = (|| -> Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temp)?;
-            file.write_all(&raw)?;
-            file.sync_all()?;
-            fs::rename(&temp, self.dir.join(name))?;
-            File::open(&self.dir)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result
+        let temp = format!(".{}.tmp", nonce()?);
+        vendetta_protocol::write_state(&self.dir, name, &temp, &raw)
     }
 
     fn state(&self) -> Result<State> {

@@ -175,6 +175,15 @@ def main():
             if stopped.returncode != 0:
                 print(log_path.read_text(), file=sys.stderr)
 
+        # `notify start` hands the worker its id and waits until it reports ready under it.
+        begun = vendetta('notify', 'start')
+        try:
+            assert begun.returncode == 0 and 'Notification worker started' in begun.stdout, begun
+            print('PASS notify start runs a worker under the id it chose')
+        finally:
+            ended = vendetta('notify', 'stop')
+            assert ended.returncode == 0, ended
+
 
 if __name__ == '__main__':
     main()

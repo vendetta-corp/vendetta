@@ -5,23 +5,13 @@
 //! across restarts and resumes. An agent may have several managers, each
 //! hearing its events. Teams nest: a manager may be a member of other
 //! managers' teams, to any depth, never in a cycle.
+use crate::agents::kept::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc, time::SystemTime};
 
-const FILE: &str = "teams.json";
-const LOCK: &str = "teams.lock";
 /// The most agents, managers and members together, the store keeps.
 const LIMIT: usize = 4096;
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Every manager by its key, with its members in the order they joined.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,102 +321,28 @@ impl Teams {
     }
 }
 
-fn directory() -> PathBuf {
-    vendetta_protocol::state_directory()
-}
+static TEAMS: Store<Teams> = Store::new("teams.json", "teams.lock", "teams");
 
 /// When the saved teams last changed, as far as the file tells.
 pub(crate) fn stamp() -> Option<(SystemTime, u64)> {
-    let meta = fs::metadata(directory().join(FILE)).ok()?;
-    Some((meta.modified().ok()?, meta.len()))
+    TEAMS.stamp()
 }
 
 /// Every team, reread only when the file changes. Unreadable is empty:
 /// for showing only; auto-delete reads `checked`.
 pub(crate) fn current() -> Arc<Teams> {
-    checked().unwrap_or_default()
+    TEAMS.current()
 }
 
 /// Every team, or why the saved teams cannot be read.
 pub(super) fn checked() -> Result<Arc<Teams>, String> {
-    type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Teams>, String>)>;
-    static CACHE: Mutex<Cache> = Mutex::new(None);
-    let stamp = stamp();
-    let mut cache = CACHE
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some((cached, teams)) = cache.as_ref()
-        && *cached == stamp
-    {
-        return teams.clone();
-    }
-    let teams = read(&directory())
-        .map(Arc::new)
-        .map_err(|error| format!("{error:#}"));
-    *cache = Some((stamp, teams.clone()));
-    teams
+    TEAMS.checked()
 }
 
 /// Changes the saved teams under their lock; saves only what `change`
 /// accepted, and only when it changed something.
 pub(crate) fn update<T>(change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
-    update_in(&directory(), change)
-}
-
-fn update_in<T>(dir: &Path, change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
-    vendetta_protocol::private_state_directory(dir)?;
-    let lock = vendetta_protocol::open_state_file(dir, LOCK, true)?;
-    lock.lock()?;
-    let before = read(dir)?;
-    let mut teams = before.clone();
-    let result = change(&mut teams)?;
-    if teams != before {
-        write(dir, &teams)?;
-    }
-    Ok(result)
-}
-
-fn read(dir: &Path) -> Result<Teams> {
-    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Teams::default());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "Saved teams exceed their size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid saved teams")
-}
-
-fn write(dir: &Path, teams: &Teams) -> Result<()> {
-    let raw = serde_json::to_vec(teams)?;
-    let temporary = dir.join(format!("{}.teams.tmp", vendetta_protocol::process::uuid()?));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(FILE))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    TEAMS.update(change)
 }
 
 /// The manager's standing instructions: the owner's
@@ -960,11 +876,20 @@ mod tests {
     fn the_store_is_private_and_saves_only_accepted_changes() {
         let temp = tempfile::tempdir().unwrap();
         let dir = &temp.path().join("state");
-        update_in(dir, |teams| teams.assign("m", &keys(&["a"]))).unwrap();
-        assert!(update_in(dir, |teams| teams.assign("a", &keys(&["m"]))).is_err());
-        assert_eq!(read(dir).unwrap().members("m"), keys(&["a"]));
+        TEAMS
+            .update_in(dir, |teams| teams.assign("m", &keys(&["a"])))
+            .unwrap();
+        assert!(
+            TEAMS
+                .update_in(dir, |teams| teams.assign("a", &keys(&["m"])))
+                .is_err()
+        );
+        assert_eq!(TEAMS.read(dir).unwrap().members("m"), keys(&["a"]));
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
+        let mode = fs::metadata(dir.join("teams.json"))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0);
     }
 

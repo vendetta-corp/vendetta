@@ -64,7 +64,7 @@ pub use messages::{
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{linked_page, page_link, web_base};
+pub use pages::{linked_page, page_link, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
@@ -77,8 +77,9 @@ pub use services::{
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
-    launch_lock, lock_state_file, notifications_directory, open_state_file,
-    private_state_directory, runtime_directory, state_directory, state_directory_of,
+    Atomic, launch_lock, load_state, lock_state_file, notifications_directory, open_state_file,
+    private_state_directory, read_state, runtime_directory, state_directory, state_directory_of,
+    write_atomic, write_state,
 };
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
@@ -94,4 +95,18 @@ pub fn exit_on_panic() {
         report(info);
         std::process::exit(101);
     }));
+}
+
+/// Milliseconds since the Unix epoch; 0 before it.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// [`now_ms`] as an `i64`, for fields stored signed.
+pub fn now_ms_i64() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
 }
