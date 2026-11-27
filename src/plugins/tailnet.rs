@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 use vendetta_protocol::services::{ENDPOINT, Endpoint};
 
@@ -201,10 +201,7 @@ pub(crate) fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
-fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    REPORT.get_or_init(Mutex::default)
-}
+static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 const NODE_FIELDS: &[&str] = &["host", "tags", "ports", "error"];
 const TARGET_FIELDS: &[&str] = &[
@@ -239,7 +236,7 @@ fn valid(report: &Value) -> bool {
 /// The plugin's report, kept until the next.
 pub(crate) fn report(report: Value) -> Result<()> {
     ensure!(valid(&report), "expose_report takes {{node, targets}}");
-    *reports().lock().unwrap() = Some(report.clone());
+    REPORT.keep(report.clone());
     std::thread::Builder::new()
         .name("tailnet-follow".into())
         .spawn(move || {
@@ -252,13 +249,13 @@ pub(crate) fn report(report: Value) -> Result<()> {
 
 /// The plugin ended: its report goes with it.
 pub(crate) fn forget() {
-    reports().lock().unwrap().take();
+    REPORT.forget();
 }
 
 /// `tailnet`: the latest report, each target with its addresses and a
 /// sentence for the owner, or that the plugin is not running.
 pub(crate) fn status() -> Value {
-    let Some(mut report) = reports().lock().unwrap().clone() else {
+    let Some(mut report) = REPORT.get() else {
         return json!({"plugin": "unavailable", "node": null, "targets": []});
     };
     let node = report["node"].clone();

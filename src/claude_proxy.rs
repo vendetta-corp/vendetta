@@ -17,10 +17,7 @@ pub(crate) mod shared_tools;
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-};
+use std::path::{Path, PathBuf};
 
 /// The admin's name as this person's directory has it; inside a machine, or
 /// unknown, "the admin": what a shared server's bridge calls them.
@@ -277,10 +274,7 @@ pub fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
-fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    REPORT.get_or_init(Mutex::default)
-}
+static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 /// A report's shape, checked before it is kept: the source and the targets,
 /// with nothing beside the fields the status shows.
@@ -328,22 +322,19 @@ fn valid(report: &Value) -> bool {
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub fn report(report: Value) -> Result<bool> {
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
-    let mut kept = reports().lock().unwrap();
-    let changed = kept.as_ref() != Some(&report);
-    *kept = Some(report);
-    Ok(changed)
+    Ok(REPORT.keep(report))
 }
 
 /// The plugin ended: its report goes with it.
 pub fn forget() {
-    reports().lock().unwrap().take();
+    REPORT.forget();
 }
 
 /// Every target's in-use counts, to tell when sharing lists should hear of them.
 pub fn mcp_in_use_all() -> Value {
-    let report = reports().lock().unwrap();
     json!(
-        report
+        REPORT
+            .get()
             .as_ref()
             .and_then(|report| report["targets"].as_array())
             .into_iter()
@@ -355,29 +346,12 @@ pub fn mcp_in_use_all() -> Value {
 
 /// `claude_login`: the latest report, or that the plugin is not running.
 pub fn status() -> Value {
-    match reports().lock().unwrap().clone() {
-        Some(mut report) => {
-            report["plugin"] = json!("running");
-            report
-        }
-        None => json!({"source": null, "targets": [], "plugin": "unavailable"}),
-    }
+    REPORT.status()
 }
 
 /// `vendetta claude-proxy status [--json]`.
 pub fn status_command(json_output: bool) -> Result<()> {
-    let client = vendetta_protocol::Client::connect(
-        &vendetta_protocol::socket_path()?,
-        "claude-proxy-status",
-    )
-    .context("The worker is not running: vendetta notify start")?;
-    let status = client.call("claude_login", json!({}))?;
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&status)?);
-        return Ok(());
-    }
-    print!("{}", describe(&status, crate::proxies::now_ms()));
-    Ok(())
+    crate::proxies::status_command("claude-proxy-status", "claude_login", json_output, describe)
 }
 
 /// The status as text: the login, then one line per target.

@@ -8,6 +8,63 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+/// A plugin's latest report, kept until the next or until the plugin ends.
+pub struct Report(Mutex<Option<serde_json::Value>>);
+
+impl Report {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Keeps `report`; whether it differs from the last.
+    pub fn keep(&self, report: serde_json::Value) -> bool {
+        let mut kept = self.0.lock().unwrap();
+        let changed = kept.as_ref() != Some(&report);
+        *kept = Some(report);
+        changed
+    }
+
+    /// The plugin ended: its report goes with it. Whether there was one.
+    pub fn forget(&self) -> bool {
+        self.0.lock().unwrap().take().is_some()
+    }
+
+    pub fn get(&self) -> Option<serde_json::Value> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// The latest report marked running, or that the plugin is not running.
+    pub fn status(&self) -> serde_json::Value {
+        match self.get() {
+            Some(mut report) => {
+                report["plugin"] = serde_json::json!("running");
+                report
+            }
+            None => serde_json::json!({"source": null, "targets": [], "plugin": "unavailable"}),
+        }
+    }
+}
+
+/// `vendetta claude-proxy status` and `git-proxy status [--json]`: the
+/// worker's answer to `method`, as JSON or in `describe`'s words.
+pub fn status_command(
+    client: &str,
+    method: &str,
+    json_output: bool,
+    describe: fn(&serde_json::Value, u64) -> String,
+) -> Result<()> {
+    use anyhow::Context;
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, client)
+        .context("The worker is not running: vendetta notify start")?;
+    let status = client.call(method, serde_json::json!({}))?;
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&status)?);
+    } else {
+        print!("{}", describe(&status, now_ms()));
+    }
+    Ok(())
+}
+
 /// Each person's machines, as their link last reported them.
 pub type Reported = BTreeMap<String, Vec<String>>;
 
