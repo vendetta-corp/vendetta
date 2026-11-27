@@ -64,7 +64,7 @@ pub use messages::{
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{linked_page, page_link, web_base};
+pub use pages::{linked_page, page_link, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
