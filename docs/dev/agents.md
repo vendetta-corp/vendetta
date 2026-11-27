@@ -91,14 +91,8 @@ controls an owned agent in a plain terminal outside every tmux server, and
 tmux server through an owned worker.
 Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
 plugin killed, its agent stays listed and its records still update it until it restarts.
-Auto-delete or keep changes also run `python3 tests/auto_delete.py`, which has an owned
-worker judge fixture conversations with backdated activity on an owned tmux server: the
-dry run, a pass deleting the due ones with their topic and chat requests, every exclusion
-staying, an agent refused keeping, and the chooser's keep key and "deletes in".
-Ephemeral changes also run `python3 tests/ephemeral.py`, which has an owned worker, with
-auto-delete off, delete a stopped ephemeral fixture conversation and stop then delete an idle
-live one it created, leaving a busy one, and checks the refusals and that keeping and ephemeral
-clear each other.
+Auto-delete or keep changes also run `python3 tests/auto_delete.py`; ephemeral changes
+`python3 tests/ephemeral.py` (owned workers and fixture conversations).
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
@@ -115,6 +109,5 @@ Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmu
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
 traffic through new, reused, and exact-conversation runs.
 
-Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
-plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
-schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
+Webhook changes also run `python3 tests/webhooks.py` (the real plugin; real OMP on synthetic
+loopback model traffic).
