@@ -885,6 +885,7 @@ goes to the caller's. Nothing is retried.
 |---|---|---|
 | `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
 | `image_user` | | `{uid, gid}`, the image's user inside |
+| `describe` | | `{os, workstation}`: what its machines run, in Go's names (`linux`, `amd64`, `arm64`); a box answers for itself |
 | `containers` | `names` | `{NAME: {status, image, labels}}` for those that exist; `status` is `running`, `stopped`, or `busy` |
 | `create` | `spec` | `null`: makes and starts the container `spec` describes |
 | `start`, `stop` | `name` | `null` |

@@ -91,6 +91,8 @@ pub enum Request {
         person: bool,
     },
     ImageUser,
+    /// What the machines it makes run: their OS and architecture.
+    Describe,
     Containers {
         names: Vec<String>,
     },
@@ -178,6 +180,7 @@ impl Request {
         match self {
             Self::Setup { .. } => "setup",
             Self::ImageUser => "image_user",
+            Self::Describe => "describe",
             Self::Containers { .. } => "containers",
             Self::Create { .. } => "create",
             Self::Start { .. } => "start",
@@ -225,6 +228,24 @@ impl Call {
 pub struct ImageUser {
     pub uid: u32,
     pub gid: u32,
+}
+
+/// What a provisioner's machines run, in Go's names (`linux`, `amd64`, `arm64`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Description {
+    pub os: String,
+    pub arch: String,
+}
+
+/// An architecture in Go's names, as either runtime or `uname -m` writes it.
+pub fn arch_name(arch: &str) -> String {
+    match arch.trim() {
+        "x86_64" | "x86-64" | "amd64" => "amd64",
+        "aarch64" | "arm64" => "arm64",
+        "armv7l" | "armhf" | "arm" => "arm",
+        other => return other.to_ascii_lowercase(),
+    }
+    .to_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
