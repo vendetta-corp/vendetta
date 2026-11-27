@@ -199,7 +199,9 @@ prefix = "vendetta-test-gitproxy-"
 ''')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX', 'GIT_'))}
+        # Never the owner's config: the CLI reads --config or XDG_CONFIG_HOME's.
         env.update(XDG_STATE_HOME=str(state), XDG_RUNTIME_DIR=str(runtime), VENDETTA_CONFIG=str(config),
+                   XDG_CONFIG_HOME=str(root / 'xdg-config'),
                    # A refused token reloads after 1 s here, not 5 minutes.
                    VENDETTA_TEST_GIT_RELOAD_SECONDS='1')
         owned_worker.container_projects(env, {'fixture': repo})
@@ -342,10 +344,12 @@ prefix = "vendetta-test-gitproxy-"
                 control.call('git_login')), lambda: control.call('git_login'))
             assert status['targets'][0]['last_used_ms'], status
             assert sorted(status['source']['hosts']) == sorted([HOST, PUSHLESS]), status
-            described = subprocess.run([str(BINARY), 'git-proxy', 'status'], env=env, capture_output=True,
+            described = subprocess.run([str(BINARY), '--config', str(config), 'git-proxy', 'status'],
+                                       env=env, capture_output=True,
                                        text=True, timeout=30)
             assert described.stdout.startswith('Git login for ') and 'machine:fixture' in described.stdout \
-                and 'refused' in described.stdout, described.stdout
+                and 'refused' in described.stdout, \
+                f'git-proxy status exited {described.returncode}: {described.stdout!r} {described.stderr!r}'
             print('PASS the status counts the target\'s git requests and refusals')
 
             owned_worker.container_projects(env, {})
