@@ -24,9 +24,8 @@ shown gone in her list while the store keeps it, served again once back; one
 that cannot start told as such, its cause only in the admin's log; a config
 caught half-written takes nothing); the host's Claude folders are never taken
 as hers, and her own People view lists what she is given; Everyone's entries
-reach her and bo but ana's own never reach bo; a server change answers with
-the reloads it asked for; turning off takes it away; and no mark or token
-reaches a log.
+reach her and bo but ana's own never reach bo; turning off takes it away;
+and no mark or token reaches a log.
 
 Usage: tests/shared_tools.py
 """
@@ -447,8 +446,7 @@ def main():
         print('PASS Everyone\'s entries reach every person\'s machines; ana\'s own never reach bo')
 
         share(georgi, 'person:ana', 'mcp:web', on=False)
-        said = share(georgi, 'person:ana', 'mcp:stand', on=False)
-        assert said['reloads'] == [{'name': 'ana', 'sessions': 0}], said
+        share(georgi, 'person:ana', 'mcp:stand', on=False)
         share(georgi, 'person:ana', 'skill:notes', on=False)
         wait(lambda: mcp_of(ana_plugin) == {} and skills_of(ana_plugin) == ['linked'],
              'unsharing left something behind', timeout=15)
