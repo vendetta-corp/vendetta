@@ -470,12 +470,7 @@ fn send_message(control: &mut Control, _name: &str, arguments: Value) -> Result<
         return Ok(json!({"id":args.id,"submitted":false,"rejected":true,
                 "reason":"declared: its project's vendetta.toml keeps it running; only the owner stops it"}));
     }
-    let valid_text = !args.text.trim().is_empty()
-        && args.text.len() <= 64 * 1024
-        && !args
-            .text
-            .chars()
-            .any(|c| c.is_control() && c != '\n' && c != '\t');
+    let valid_text = crate::control::methods::text_ok(&args.text, 64 * 1024);
     let ready = if valid_text {
         control.prompt_preflight(
             &args.id,

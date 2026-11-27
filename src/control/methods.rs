@@ -244,6 +244,32 @@ struct Named {
     waited: bool,
 }
 
+/// Text a prompt may carry: not blank, at most `limit` bytes, and no
+/// control characters but newlines and tabs.
+pub(crate) fn text_ok(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit && plain(text)
+}
+
+/// No control characters but newlines and tabs.
+pub(crate) fn plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// An image as sent, checked to be the type it says.
+pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media::Image> {
+    let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        data,
+    )?)?;
+    ensure!(
+        decoded.mime() == mime_type,
+        "Image type does not match its bytes"
+    );
+    Ok(decoded)
+}
+
 /// Who may say they sent a prompt in the owner's place, and what they may
 /// call themselves: a schedule or dictation, a short single-line name.
 /// A harness command that ends the session: `/exit` and `/quit`, as the
@@ -3080,7 +3106,7 @@ impl Control {
     pub(super) fn send_image(
         &mut self,
         id: &str,
-        images: &[crate::media::Image],
+        images: &[vendetta_media::Image],
         text: &str,
     ) -> Result<Value> {
         let (_, agent) = match self.writable(id, true) {
