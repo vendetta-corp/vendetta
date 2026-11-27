@@ -651,9 +651,9 @@ struct App {
     /// A team change's outcome arrives here.
     team_change: Option<mpsc::Receiver<TeamOutcome>>,
     /// A mute's outcome arrives here.
-    muting: Option<mpsc::Receiver<MuteOutcome>>,
+    muting: Option<mpsc::Receiver<MarkOutcome>>,
     /// A keep's outcome arrives here.
-    keeping: Option<mpsc::Receiver<KeepOutcome>>,
+    keeping: Option<mpsc::Receiver<MarkOutcome>>,
     /// A completed action's outcome, shown in the footer until the next key.
     notice: String,
     /// A completed action's caveat, such as a manager that was not told.
@@ -1748,8 +1748,8 @@ impl App {
             }
             Action::Schedule => self.open_schedules(socket),
             // Only this agent, whatever rows are tagged.
-            Action::Mute => self.toggle_mute(socket, false),
-            Action::Keep => self.toggle_keep(socket, false),
+            Action::Mute => self.toggle_mark(Mark::Mute, socket, false),
+            Action::Keep => self.toggle_mark(Mark::Keep, socket, false),
             // The agent's own name, which every app shows.
             Action::Rename => match self.name_subject() {
                 Some((key, input)) => self.mode = Mode::Name { key, input },
@@ -2047,29 +2047,22 @@ impl App {
 
     /// What the mute key does to the selection, for the footer.
     fn mute_hint(&self) -> &'static str {
-        let agents = self.selected_team_agents();
-        if !agents.is_empty()
-            && agents
-                .iter()
-                .all(|agent| self.teams.muted.contains(&agent.key))
-        {
-            "unmute"
-        } else {
-            "mute"
-        }
+        self.mark_hint(Mark::Mute)
     }
 
     /// What the keep key does to the selection, for the footer.
     fn keep_hint(&self) -> &'static str {
+        self.mark_hint(Mark::Keep)
+    }
+
+    fn mark_hint(&self, mark: Mark) -> &'static str {
         let agents = self.selected_team_agents();
-        if !agents.is_empty()
-            && agents
-                .iter()
-                .all(|agent| self.teams.kept.contains(&agent.key))
-        {
-            "unkeep"
+        let set = mark.set(&self.teams);
+        let (on, off) = mark.words().hints;
+        if !agents.is_empty() && agents.iter().all(|agent| set.contains(&agent.key)) {
+            off
         } else {
-            "keep"
+            on
         }
     }
 
@@ -2692,51 +2685,19 @@ impl App {
 
     /// Asks to release the tagged agents, or else the selection's, from
     /// their teams; a manager among them stops managing.
-    /// Whether a row's agent, or any of a tab's, is muted.
-    fn row_muted(&self, row: &Row) -> bool {
+    /// Whether a row's conversation, or any of a tab's, is in `set`: the
+    /// muted, kept, or ephemeral ones.
+    fn row_in(&self, row: &Row, set: &HashSet<String>) -> bool {
         if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
-            return self.teams.muted.contains(&self.conversation(entry));
+            return self.entry_in(entry, set);
         }
         row.kind != Kind::Session
-            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
-                self.teams
-                    .key(agent)
-                    .is_some_and(|key| self.teams.muted.contains(key))
-            })
+            && row_agents(row, &self.panes, &self.unplaced)
+                .any(|agent| self.teams.key(agent).is_some_and(|key| set.contains(key)))
     }
 
-    /// Whether a row's conversation, or any of a tab's, is kept.
-    fn row_kept(&self, row: &Row) -> bool {
-        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
-            return self.entry_kept(entry);
-        }
-        row.kind != Kind::Session
-            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
-                self.teams
-                    .key(agent)
-                    .is_some_and(|key| self.teams.kept.contains(key))
-            })
-    }
-
-    fn entry_kept(&self, entry: &vendetta_protocol::history::Entry) -> bool {
-        self.teams.kept.contains(&self.conversation(entry))
-    }
-
-    /// Whether a row's conversation, or any of a tab's, goes once idle.
-    fn row_ephemeral(&self, row: &Row) -> bool {
-        if let Some(entry) = row.archive.and_then(|index| self.history.get(index)) {
-            return self.entry_ephemeral(entry);
-        }
-        row.kind != Kind::Session
-            && row_agents(row, &self.panes, &self.unplaced).any(|agent| {
-                self.teams
-                    .key(agent)
-                    .is_some_and(|key| self.teams.ephemeral.contains(key))
-            })
-    }
-
-    fn entry_ephemeral(&self, entry: &vendetta_protocol::history::Entry) -> bool {
-        self.teams.ephemeral.contains(&self.conversation(entry))
+    fn entry_in(&self, entry: &vendetta_protocol::history::Entry, set: &HashSet<String>) -> bool {
+        set.contains(&self.conversation(entry))
     }
 
     /// When auto-delete deletes an exited conversation, as "deletes in 2d".
@@ -2759,10 +2720,10 @@ impl App {
         Some(words.replacen("Status", "status", 1))
     }
 
-    /// The conversations the keep key changes, the tagged agents' or else
-    /// the selection's, and whether it keeps them: not when every one is
-    /// kept already. `tagged` false takes the selection alone.
-    fn keep_targets(&self, tagged: bool) -> Result<(Vec<String>, bool), String> {
+    /// The conversations a mark's key changes, the tagged agents' or else
+    /// the selection's, and whether it marks them: not when every one is
+    /// marked already. `tagged` false takes the selection alone.
+    fn mark_targets(&self, mark: Mark, tagged: bool) -> Result<(Vec<String>, bool), String> {
         let tagged = tagged && !self.tags.is_empty();
         let agents = if tagged {
             self.tagged_team_agents()
@@ -2770,41 +2731,96 @@ impl App {
             self.selected_team_agents()
         };
         if agents.is_empty() {
-            return Err(if tagged {
-                "No tagged row has a conversation the worker lists."
-            } else {
-                "Select an agent or a conversation to keep."
-            }
-            .into());
+            let (none_tagged, none_selected) = mark.words().empty;
+            return Err(if tagged { none_tagged } else { none_selected }.into());
         }
-        let kept = !agents
-            .iter()
-            .all(|agent| self.teams.kept.contains(&agent.key));
-        Ok((agents.into_iter().map(|agent| agent.key).collect(), kept))
+        let set = mark.set(&self.teams);
+        let on = !agents.iter().all(|agent| set.contains(&agent.key));
+        Ok((agents.into_iter().map(|agent| agent.key).collect(), on))
     }
 
-    /// The conversations the mute key changes, the tagged agents' or else
-    /// the selection's, and whether it mutes them: not when every one is
-    /// muted already. `tagged` false takes the selection alone.
-    fn mute_targets(&self, tagged: bool) -> Result<(Vec<String>, bool), String> {
-        let tagged = tagged && !self.tags.is_empty();
-        let agents = if tagged {
-            self.tagged_team_agents()
-        } else {
-            self.selected_team_agents()
-        };
-        if agents.is_empty() {
-            return Err(if tagged {
-                "No tagged row has an agent the worker lists."
-            } else {
-                "Select an agent to mute."
-            }
-            .into());
+    /// Where `mark`'s change in flight reports.
+    fn marking(&mut self, mark: Mark) -> &mut Option<mpsc::Receiver<MarkOutcome>> {
+        match mark {
+            Mark::Mute => &mut self.muting,
+            Mark::Keep => &mut self.keeping,
         }
-        let muted = !agents
-            .iter()
-            .all(|agent| self.teams.muted.contains(&agent.key));
-        Ok((agents.into_iter().map(|agent| agent.key).collect(), muted))
+    }
+}
+
+/// The owner's marks the chooser toggles: muted agents and kept conversations.
+#[derive(Clone, Copy)]
+enum Mark {
+    Mute,
+    Keep,
+}
+
+/// What the chooser says of a mark.
+struct MarkWords {
+    /// The key's footer hint: to mark, to unmark.
+    hints: (&'static str, &'static str),
+    /// While a change is in flight: marking, unmarking.
+    progress: (&'static str, &'static str),
+    busy: &'static str,
+    /// Nothing to change: among the tagged rows, in the selection.
+    empty: (&'static str, &'static str),
+    failed: &'static str,
+}
+
+impl Mark {
+    fn set(self, teams: &Teams) -> &HashSet<String> {
+        match self {
+            Mark::Mute => &teams.muted,
+            Mark::Keep => &teams.kept,
+        }
+    }
+
+    fn set_mut(self, teams: &mut Teams) -> &mut HashSet<String> {
+        match self {
+            Mark::Mute => &mut teams.muted,
+            Mark::Keep => &mut teams.kept,
+        }
+    }
+
+    fn words(self) -> MarkWords {
+        match self {
+            Mark::Mute => MarkWords {
+                hints: ("mute", "unmute"),
+                progress: ("Muting…", "Unmuting…"),
+                busy: "A mute is still under way.",
+                empty: (
+                    "No tagged row has an agent the worker lists.",
+                    "Select an agent to mute.",
+                ),
+                failed: "Mute failed",
+            },
+            Mark::Keep => MarkWords {
+                hints: ("keep", "unkeep"),
+                progress: ("Keeping…", "Unkeeping…"),
+                busy: "A keep is still under way.",
+                empty: (
+                    "No tagged row has a conversation the worker lists.",
+                    "Select an agent or a conversation to keep.",
+                ),
+                failed: "Keep failed",
+            },
+        }
+    }
+
+    /// What a finished change says: `count` agents marked when `on`.
+    fn done(self, count: usize, on: bool) -> String {
+        let plural = if count == 1 { "" } else { "s" };
+        let them = if count == 1 { "it" } else { "them" };
+        match (self, on) {
+            (Mark::Mute, true) => {
+                format!("Muted {count} agent{plural}: only their own alerts and timers reach you.")
+            }
+            (Mark::Mute, false) => format!("Unmuted {count} agent{plural}."),
+            (Mark::Keep, true) => {
+                format!("Kept {count} conversation{plural}: auto-delete never deletes {them}.")
+            }
+            (Mark::Keep, false) => format!("Stopped keeping {count} conversation{plural}."),
+        }
     }
 }
 
@@ -3072,13 +3088,9 @@ fn restored(
 
 /// Releases `agents` from their teams through the worker, which tells each
 /// manager that keeps its team. Never retried.
-/// What a mute did: the conversations it changed and whether they are
-/// muted now, or why it failed.
-type MuteOutcome = Result<(Vec<String>, bool), String>;
-
-/// What a keep did: the conversations it changed and whether they are kept
-/// now, or why it failed.
-type KeepOutcome = Result<(Vec<String>, bool), String>;
+/// What a mute or keep did: the conversations it changed and whether they
+/// are marked now, or why it failed.
+type MarkOutcome = Result<(Vec<String>, bool), String>;
 
 /// "deletes in 2d": whole days, hours under a day, minutes under an hour,
 /// rounded down as the apps show it; "deletes soon" under a minute or once due.

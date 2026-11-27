@@ -713,8 +713,8 @@ pub(super) fn event(
         Some(Action::CloseTagged) => app.kill_mode(true),
         Some(Action::Stop) => app.stop_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
-        Some(Action::Mute) => app.toggle_mute(hosts.socket(), true),
-        Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
+        Some(Action::Mute) => app.toggle_mark(Mark::Mute, hosts.socket(), true),
+        Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
         Some(Action::Release) => app.release_mode(),
         Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
         Some(Action::OtherPlace) => app.go_other_place(),
@@ -1455,29 +1455,21 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_keep(&mut self, socket: &std::path::Path, tagged: bool) {
-        if self.keeping.is_some() {
-            self.error = "A keep is still under way.".into();
+    pub(super) fn toggle_mark(&mut self, mark: Mark, socket: &std::path::Path, tagged: bool) {
+        let words = mark.words();
+        if self.marking(mark).is_some() {
+            self.error = words.busy.into();
             return;
         }
-        match self.keep_targets(tagged) {
-            Ok((keys, kept)) => {
-                self.notice = if kept { "Keeping…" } else { "Unkeeping…" }.into();
-                self.keeping = Some(keep_agents(socket, keys, kept));
-            }
-            Err(error) => self.error = error,
-        }
-    }
-
-    pub(super) fn toggle_mute(&mut self, socket: &std::path::Path, tagged: bool) {
-        if self.muting.is_some() {
-            self.error = "A mute is still under way.".into();
-            return;
-        }
-        match self.mute_targets(tagged) {
-            Ok((keys, muted)) => {
-                self.notice = if muted { "Muting…" } else { "Unmuting…" }.into();
-                self.muting = Some(mute_agents(socket, keys, muted));
+        match self.mark_targets(mark, tagged) {
+            Ok((keys, on)) => {
+                self.notice = if on {
+                    words.progress.0
+                } else {
+                    words.progress.1
+                }
+                .into();
+                *self.marking(mark) = Some(mark_agents(socket, mark, keys, on));
             }
             Err(error) => self.error = error,
         }
@@ -1801,40 +1793,31 @@ fn assign_team(
     receiver
 }
 
-fn mute_agents(
+fn mark_agents(
     socket: &std::path::Path,
+    mark: Mark,
     keys: Vec<String>,
-    muted: bool,
-) -> mpsc::Receiver<MuteOutcome> {
+    on: bool,
+) -> mpsc::Receiver<MarkOutcome> {
     let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
     std::thread::spawn(move || {
         let result = crate::server::shared(&socket)
-            .and_then(|server| {
-                server.request(&MuteAgents {
-                    agents: keys,
-                    muted,
-                })
+            .and_then(|server| match mark {
+                Mark::Mute => server
+                    .request(&MuteAgents {
+                        agents: keys,
+                        muted: on,
+                    })
+                    .map(|value| (value.agents, value.muted)),
+                Mark::Keep => server
+                    .request(&KeepAgents {
+                        agents: keys,
+                        kept: on,
+                    })
+                    .map(|value| (value.agents, value.kept)),
             })
-            .map(|value| (value.agents, value.muted))
-            .map_err(|error| format!("Mute failed: {error:#}"));
-        let _ = sender.send(result);
-    });
-    receiver
-}
-
-fn keep_agents(
-    socket: &std::path::Path,
-    keys: Vec<String>,
-    kept: bool,
-) -> mpsc::Receiver<KeepOutcome> {
-    let (sender, receiver) = mpsc::channel();
-    let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(&socket)
-            .and_then(|server| server.request(&KeepAgents { agents: keys, kept }))
-            .map(|value| (value.agents, value.kept))
-            .map_err(|error| format!("Keep failed: {error:#}"));
+            .map_err(|error| format!("{}: {error:#}", mark.words().failed));
         let _ = sender.send(result);
     });
     receiver

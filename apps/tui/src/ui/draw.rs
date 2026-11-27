@@ -42,13 +42,13 @@ impl App {
                     MUTED,
                 ));
             }
-            if self.entry_kept(entry) {
+            if self.entry_in(entry, &self.teams.kept) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Kept)),
                     KEPT,
                 ));
             }
-            if self.entry_ephemeral(entry) {
+            if self.entry_in(entry, &self.teams.ephemeral) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Ephemeral)),
                     EPHEMERAL,
@@ -1256,14 +1256,14 @@ impl App {
             }
             if let Some(archive) = row.archive {
                 let (provider, _) = self.icons.badge(&self.history[archive].provider);
-                let muted = if self.row_muted(row) {
+                let muted = if self.row_in(row, &self.teams.muted) {
                     format!(" {}", self.icons.get(Icon::Muted))
                 } else {
                     String::new()
                 };
-                let kept = if self.row_kept(row) {
+                let kept = if self.row_in(row, &self.teams.kept) {
                     format!(" {}", self.icons.get(Icon::Kept))
-                } else if self.row_ephemeral(row) {
+                } else if self.row_in(row, &self.teams.ephemeral) {
                     format!(" {}", self.icons.get(Icon::Ephemeral))
                 } else {
                     String::new()
@@ -1324,19 +1324,19 @@ impl App {
                         &self.large_icons
                     },
                 );
-                if self.row_muted(row) {
+                if self.row_in(row, &self.teams.muted) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Muted)),
                         MUTED,
                     ));
                 }
-                if self.row_kept(row) {
+                if self.row_in(row, &self.teams.kept) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Kept)),
                         KEPT,
                     ));
                 }
-                if self.row_ephemeral(row) {
+                if self.row_in(row, &self.teams.ephemeral) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Ephemeral)),
                         EPHEMERAL,
