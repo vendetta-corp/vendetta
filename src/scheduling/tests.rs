@@ -317,7 +317,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     assert!(!plugin_remove_in(&mut state, "hub", "hub-old").unwrap());
     paths.save("state.json", &state).unwrap();
     // Others may pause, run, and delete it, never change it.
-    let update = Command::Update {
+    let update = Command::Update(ScheduleArgs {
         id: "hub-a".into(),
         cron: None,
         at: Some(later.into()),
@@ -332,7 +332,7 @@ fn plugin_schedules_are_their_plugins_alone() {
         cwd: "/tmp".into(),
         tmux_session: "p".into(),
         prompt: "Changed".into(),
-    };
+    });
     let error = request_at(&paths, &socket, update, None).err();
     assert!(
         error.is_some_and(|error| format!("{error:#}").contains("read_only")),
@@ -378,7 +378,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         None,
     )
     .unwrap();
-    let add = Command::Add {
+    let add = Command::Add(ScheduleArgs {
         id,
         cron: Some("* * * * *".into()),
         at: None,
@@ -393,7 +393,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         cwd: "/tmp".into(),
         tmux_session: "shop".into(),
         prompt: "x".into(),
-    };
+    });
     let error = request_at(&paths, &socket, add, None).err().unwrap();
     assert!(
         format!("{error:#}").contains("belong to project files"),
@@ -450,21 +450,23 @@ fn setup() -> (tempfile::TempDir, Paths) {
 fn omitted_provider_uses_the_default_only_for_new_conversations() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    let add = |id: &str, session_id: Option<&str>| Command::Add {
-        id: id.into(),
-        cron: Some("0 9 * * *".into()),
-        at: None,
-        on_demand: false,
-        timezone: None,
-        provider: None,
-        session_id: session_id.map(str::to_owned),
-        new: session_id.is_none(),
-        reuse: false,
-        reuse_from: None,
-        session_file: None,
-        cwd: paths.dir.clone(),
-        tmux_session: "placement".into(),
-        prompt: "prompt".into(),
+    let add = |id: &str, session_id: Option<&str>| {
+        Command::Add(ScheduleArgs {
+            id: id.into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
+            on_demand: false,
+            timezone: None,
+            provider: None,
+            session_id: session_id.map(str::to_owned),
+            new: session_id.is_none(),
+            reuse: false,
+            reuse_from: None,
+            session_file: None,
+            cwd: paths.dir.clone(),
+            tmux_session: "placement".into(),
+            prompt: "prompt".into(),
+        })
     };
     request_at(&paths, &socket, add("fresh", None), None).unwrap();
     let saved = paths.state().unwrap();
@@ -485,7 +487,7 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
 }
 
 fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
-    Command::Add {
+    Command::Add(ScheduleArgs {
         id: id.into(),
         cron: Some("0 9 * * *".into()),
         at: None,
@@ -500,45 +502,14 @@ fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
         cwd: cwd.to_owned(),
         tmux_session: "placement".into(),
         prompt: "prompt".into(),
-    }
+    })
 }
 
 fn update(command: Command) -> Command {
-    let Command::Add {
-        id,
-        cron,
-        at,
-        on_demand,
-        timezone,
-        provider,
-        session_id,
-        new,
-        reuse,
-        reuse_from,
-        session_file,
-        cwd,
-        tmux_session,
-        prompt,
-    } = command
-    else {
+    let Command::Add(args) = command else {
         unreachable!()
     };
-    Command::Update {
-        id,
-        cron,
-        at,
-        on_demand,
-        timezone,
-        provider,
-        session_id,
-        new,
-        reuse,
-        reuse_from,
-        session_file,
-        cwd,
-        tmux_session,
-        prompt,
-    }
+    Command::Update(args)
 }
 
 #[test]
@@ -566,12 +537,12 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
         .is_err()
     );
     let mut both = reusing("both", "fixture", &paths.dir);
-    if let Command::Add { new, .. } = &mut both {
+    if let Command::Add(ScheduleArgs { new, .. }) = &mut both {
         *new = true;
     }
     assert!(request_at(&paths, &socket, both, None).is_err());
     let mut exact = reusing("exact", "fixture", &paths.dir);
-    if let Command::Add { session_id, .. } = &mut exact {
+    if let Command::Add(ScheduleArgs { session_id, .. }) = &mut exact {
         *session_id = Some("conversation".into());
     }
     assert!(request_at(&paths, &socket, exact, None).is_err());
@@ -792,7 +763,7 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     // Gone, the next newest is taken; none left, the next run starts one.
     fs::remove_file(&new).unwrap();
     let mut fresh = reusing("daily", "fixture", &cwd);
-    if let Command::Add { new, reuse, .. } = &mut fresh {
+    if let Command::Add(ScheduleArgs { new, reuse, .. }) = &mut fresh {
         (*new, *reuse) = (true, false);
     }
     request_at(&paths, &socket, update(fresh), None).unwrap();
@@ -823,12 +794,12 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
     let socket = paths.dir.join("absent.sock");
     let from = |provider: Option<&str>, key: String| {
         let mut command = reusing("daily", "fixture", &paths.dir);
-        if let Command::Add {
+        if let Command::Add(ScheduleArgs {
             provider: chosen,
             reuse,
             reuse_from,
             ..
-        } = &mut command
+        }) = &mut command
         {
             *chosen = provider.map(str::to_owned);
             *reuse = false;
@@ -858,16 +829,16 @@ fn on_demand_schedules_run_only_when_asked() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
     let mut demand = reusing("demand", "fixture", &paths.dir);
-    if let Command::Add {
+    if let Command::Add(ScheduleArgs {
         cron, on_demand, ..
-    } = &mut demand
+    }) = &mut demand
     {
         (*cron, *on_demand) = (None, true);
     }
     let saved = request_at(&paths, &socket, demand, None).unwrap();
     assert!(saved["cron"].is_null() && saved["at"].is_null());
     let mut both = reusing("both", "fixture", &paths.dir);
-    if let Command::Add { on_demand, .. } = &mut both {
+    if let Command::Add(ScheduleArgs { on_demand, .. }) = &mut both {
         *on_demand = true;
     }
     assert!(request_at(&paths, &socket, both, None).is_err());
@@ -1041,7 +1012,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     };
     remember();
     let mut retimed = reusing("daily", "fixture", &paths.dir);
-    if let Command::Add { cron, prompt, .. } = &mut retimed {
+    if let Command::Add(ScheduleArgs { cron, prompt, .. }) = &mut retimed {
         *cron = Some("0 10 * * *".into());
         *prompt = "another prompt".into();
     }
@@ -1057,7 +1028,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     }
     remember();
     let mut fresh = reusing("daily", "fixture", &paths.dir);
-    if let Command::Add { new, reuse, .. } = &mut fresh {
+    if let Command::Add(ScheduleArgs { new, reuse, .. }) = &mut fresh {
         (*new, *reuse) = (true, false);
     }
     request_at(&paths, &socket, update(fresh), None).unwrap();
@@ -1068,21 +1039,23 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
 fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
-    let add = |cron: Option<&str>, at: Option<&str>| Command::Add {
-        id: "one-off".into(),
-        cron: cron.map(str::to_owned),
-        at: at.map(str::to_owned),
-        on_demand: false,
-        timezone: None,
-        provider: Some("fixture".into()),
-        session_id: None,
-        new: true,
-        reuse: false,
-        reuse_from: None,
-        session_file: None,
-        cwd: paths.dir.clone(),
-        tmux_session: "placement".into(),
-        prompt: "one-time prompt".into(),
+    let add = |cron: Option<&str>, at: Option<&str>| {
+        Command::Add(ScheduleArgs {
+            id: "one-off".into(),
+            cron: cron.map(str::to_owned),
+            at: at.map(str::to_owned),
+            on_demand: false,
+            timezone: None,
+            provider: Some("fixture".into()),
+            session_id: None,
+            new: true,
+            reuse: false,
+            reuse_from: None,
+            session_file: None,
+            cwd: paths.dir.clone(),
+            tmux_session: "placement".into(),
+            prompt: "one-time prompt".into(),
+        })
     };
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
     for (cron, at) in [
@@ -1891,7 +1864,7 @@ fn socket_normalization_handles_missing_socket_and_symlink_parent() {
 }
 
 fn update_command(schedule: &Schedule) -> Command {
-    Command::Update {
+    Command::Update(ScheduleArgs {
         id: schedule.id.clone(),
         cron: schedule.cron.clone(),
         at: schedule.at.clone(),
@@ -1906,7 +1879,7 @@ fn update_command(schedule: &Schedule) -> Command {
         cwd: schedule.cwd.clone().into(),
         tmux_session: schedule.tmux_session.clone(),
         prompt: schedule.prompt.clone(),
-    }
+    })
 }
 
 #[test]

@@ -29,111 +29,89 @@ fn harness_id(id: &str) -> Result<String> {
     vendetta_protocol::ProviderId::new(id).map(|id| id.to_string())
 }
 
+// What `schedule add` and `update` take, and `create_schedule` and
+// `update_schedule` through [`ScheduleConfig`].
+#[derive(clap::Args)]
+#[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
+#[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
+pub struct ScheduleArgs {
+    /// The schedule's name, up to 256 bytes.
+    #[arg(long)]
+    pub id: String,
+    /// Five-field cron: minute, hour, day, month, weekday.
+    #[arg(long)]
+    pub cron: Option<String>,
+    /// One-time RFC3339 timestamp with explicit offset and whole seconds.
+    #[arg(long)]
+    pub at: Option<String>,
+    /// No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook.
+    #[arg(long)]
+    pub on_demand: bool,
+    /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
+    #[arg(long, requires = "cron")]
+    pub timezone: Option<String>,
+    /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
+    #[arg(long, value_parser = harness_id)]
+    pub provider: Option<String>,
+    /// Resume this exact conversation each time.
+    #[arg(long, requires = "provider")]
+    pub session_id: Option<String>,
+    /// Start a new agent each time.
+    #[arg(long)]
+    pub new: bool,
+    /// Start a new agent the first time, then prompt that same conversation
+    /// each time: in place while it runs, resumed once it exited, and a new
+    /// one only after it was deleted.
+    #[arg(long)]
+    pub reuse: bool,
+    /// Reuse, starting from this conversation key (`vendetta agent list`
+    /// shows them) instead of a new agent.
+    #[arg(long, value_name = "KEY")]
+    pub reuse_from: Option<String>,
+    /// The conversation's session file, for providers that resume by file.
+    #[arg(long, requires = "session_id")]
+    pub session_file: Option<String>,
+    /// The folder the agent works in.
+    #[arg(long)]
+    pub cwd: PathBuf,
+    /// The project (tmux session) whose Agents tab it opens in.
+    #[arg(long)]
+    pub tmux_session: String,
+    /// What the agent is told, sent literally.
+    #[arg(long)]
+    pub prompt: String,
+}
+
+impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
+    fn from(config: vendetta_protocol::rpc::schedules::ScheduleConfig) -> Self {
+        Self {
+            id: config.id,
+            cron: config.cron,
+            at: config.at,
+            on_demand: config.on_demand,
+            timezone: config.timezone,
+            provider: config.provider,
+            session_id: config.session_id,
+            new: config.new,
+            reuse: config.reuse,
+            reuse_from: config.reuse_from,
+            session_file: config.session_file,
+            cwd: config.cwd,
+            tmux_session: config.tmux_session,
+            prompt: config.prompt,
+        }
+    }
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Add a schedule. Numeric five-field cron (UTC unless --timezone) supports *, lists, ranges,
     /// and /steps; names, macros, seconds, L, W, # and ? are unsupported.
     /// Restricted day-of-month/day-of-week fields use standard OR semantics.
-    #[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
-    Add {
-        /// The schedule's name, up to 256 bytes.
-        #[arg(long)]
-        id: String,
-        /// Five-field cron: minute, hour, day, month, weekday.
-        #[arg(long)]
-        cron: Option<String>,
-        /// One-time RFC3339 timestamp with explicit offset and whole seconds.
-        #[arg(long)]
-        at: Option<String>,
-        /// No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook.
-        #[arg(long)]
-        on_demand: bool,
-        /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
-        #[arg(long, requires = "cron")]
-        timezone: Option<String>,
-        /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = harness_id)]
-        provider: Option<String>,
-        /// Resume this exact conversation each time.
-        #[arg(long, requires = "provider")]
-        session_id: Option<String>,
-        /// Start a new agent each time.
-        #[arg(long)]
-        new: bool,
-        /// Start a new agent the first time, then prompt that same conversation
-        /// each time: in place while it runs, resumed once it exited, and a new
-        /// one only after it was deleted.
-        #[arg(long)]
-        reuse: bool,
-        /// Reuse, starting from this conversation key (`vendetta agent list`
-        /// shows them) instead of a new agent.
-        #[arg(long, value_name = "KEY")]
-        reuse_from: Option<String>,
-        /// The conversation's session file, for providers that resume by file.
-        #[arg(long, requires = "session_id")]
-        session_file: Option<String>,
-        /// The folder the agent works in.
-        #[arg(long)]
-        cwd: PathBuf,
-        /// The project (tmux session) whose Agents tab it opens in.
-        #[arg(long)]
-        tmux_session: String,
-        /// What the agent is told, sent literally.
-        #[arg(long)]
-        prompt: String,
-    },
+    Add(ScheduleArgs),
     /// Replace configuration without changing enabled/recovery state or history.
     /// While recovery is needed, only timing/prompt may change until acknowledged.
-    #[command(group(clap::ArgGroup::new("when").args(["cron", "at", "on_demand"]).required(true)))]
-    #[command(group(clap::ArgGroup::new("conversation").args(["new", "reuse", "reuse_from", "session_id"]).required(true)))]
-    Update {
-        /// The schedule's name, up to 256 bytes.
-        #[arg(long)]
-        id: String,
-        /// Five-field cron: minute, hour, day, month, weekday.
-        #[arg(long)]
-        cron: Option<String>,
-        /// One-time RFC3339 timestamp with explicit offset and whole seconds.
-        #[arg(long)]
-        at: Option<String>,
-        /// No time of its own: it runs only when run now, or by a plugin's trigger, such as a webhook.
-        #[arg(long)]
-        on_demand: bool,
-        /// IANA time zone for --cron, such as Europe/Athens; defaults to UTC.
-        #[arg(long, requires = "cron")]
-        timezone: Option<String>,
-        /// Defaults to [harnesses].default for --new and --reuse; required for --session-id.
-        #[arg(long, value_parser = harness_id)]
-        provider: Option<String>,
-        /// Resume this exact conversation each time.
-        #[arg(long, requires = "provider")]
-        session_id: Option<String>,
-        /// Start a new agent each time.
-        #[arg(long)]
-        new: bool,
-        /// Start a new agent the first time, then prompt that same conversation
-        /// each time: in place while it runs, resumed once it exited, and a new
-        /// one only after it was deleted.
-        #[arg(long)]
-        reuse: bool,
-        /// Reuse, starting from this conversation key (`vendetta agent list`
-        /// shows them) instead of a new agent.
-        #[arg(long, value_name = "KEY")]
-        reuse_from: Option<String>,
-        /// The conversation's session file, for providers that resume by file.
-        #[arg(long, requires = "session_id")]
-        session_file: Option<String>,
-        /// The folder the agent works in.
-        #[arg(long)]
-        cwd: PathBuf,
-        /// The project (tmux session) whose Agents tab it opens in.
-        #[arg(long)]
-        tmux_session: String,
-        /// What the agent is told, sent literally.
-        #[arg(long)]
-        prompt: String,
-    },
+    Update(ScheduleArgs),
     /// List configurations and their last occurrence outcomes as JSON.
     List,
     /// Latest 1000 occurrences, oldest first; retained after schedule removal.
@@ -733,8 +711,8 @@ fn request_at(
     expected: Option<&Schedule>,
 ) -> Result<serde_json::Value> {
     let managed_id = match &command {
-        Command::Add { id, .. }
-        | Command::Update { id, .. }
+        Command::Add(ScheduleArgs { id, .. })
+        | Command::Update(ScheduleArgs { id, .. })
         | Command::Remove { id }
         | Command::Enable { id, .. }
         | Command::Disable { id }
@@ -748,13 +726,13 @@ fn request_at(
             .iter()
             .any(|record| record.schedule.id == *id && record.schedule.source.is_some());
         ensure!(
-            !(matches!(&command, Command::Add { .. })
+            !(matches!(&command, Command::Add(_))
                 && id.starts_with(crate::projects::file::SCHEDULE_PREFIX)),
             "Schedule IDs starting with {} belong to project files",
             crate::projects::file::SCHEDULE_PREFIX
         );
         ensure!(
-            !file || !matches!(&command, Command::Update { .. } | Command::Remove { .. }),
+            !file || !matches!(&command, Command::Update(_) | Command::Remove { .. }),
             "read_only: this schedule comes from its project's vendetta.toml; edit the file to change or remove it (pausing and running it now still work)"
         );
         let plugin = paths
@@ -765,14 +743,14 @@ fn request_at(
             .and_then(|record| record.schedule.plugin);
         if let Some(plugin) = plugin {
             ensure!(
-                !matches!(&command, Command::Update { .. }),
+                !matches!(&command, Command::Update(_)),
                 "read_only: the {plugin} plugin keeps this schedule; pausing, running it now, and deleting it still work"
             );
         }
     }
     if let Some(expected) = expected {
         let id = match &command {
-            Command::Update { id, .. }
+            Command::Update(ScheduleArgs { id, .. })
             | Command::Remove { id }
             | Command::Enable { id, .. }
             | Command::Disable { id }
@@ -836,40 +814,25 @@ fn request_at(
             let _lock = paths.lock("state.lock")?;
             let mut state = paths.state()?;
             check_expected(&state, expected)?;
-            let update = matches!(&command, Command::Update { .. });
+            let update = matches!(&command, Command::Update(_));
             match command {
-                Command::Add {
-                    id,
-                    cron,
-                    at,
-                    on_demand,
-                    timezone,
-                    provider,
-                    session_id,
-                    new,
-                    reuse,
-                    reuse_from,
-                    session_file,
-                    cwd,
-                    tmux_session,
-                    prompt,
-                }
-                | Command::Update {
-                    id,
-                    cron,
-                    at,
-                    on_demand,
-                    timezone,
-                    provider,
-                    session_id,
-                    new,
-                    reuse,
-                    reuse_from,
-                    session_file,
-                    cwd,
-                    tmux_session,
-                    prompt,
-                } => {
+                Command::Add(args) | Command::Update(args) => {
+                    let ScheduleArgs {
+                        id,
+                        cron,
+                        at,
+                        on_demand,
+                        timezone,
+                        provider,
+                        session_id,
+                        new,
+                        reuse,
+                        reuse_from,
+                        session_file,
+                        cwd,
+                        tmux_session,
+                        prompt,
+                    } = args;
                     // A conversation to reuse from implies reusing.
                     let from = reuse_from
                         .as_deref()
