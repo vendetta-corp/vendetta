@@ -155,7 +155,12 @@ fn project_creation_preserves_display_name_and_private_setup_permissions() {
     });
     let mut client = server.connect();
     assert!(client.capabilities().groups_projects);
-    assert_eq!(client.create_group("Project / 日本語").unwrap(), "250");
+    assert_eq!(
+        client
+            .create_group("Project / 日本語", "Project / 日本語")
+            .unwrap(),
+        "250"
+    );
     let mutations = server
         .requests()
         .into_iter()
@@ -170,7 +175,7 @@ fn project_creation_preserves_display_name_and_private_setup_permissions() {
         })
     );
     for invalid in ["", " \t ", "project\nname", "nul\0name"] {
-        assert!(client.create_group(invalid).is_err());
+        assert!(client.create_group(invalid, invalid).is_err());
     }
     assert!(server.requests().is_empty());
 }
@@ -191,8 +196,8 @@ fn colliding_project_display_names_never_adopt_an_existing_category() {
     });
     let mut client = server.connect();
     let prefix = "日".repeat(100);
-    let first = client.create_group(&format!("{prefix}a")).unwrap();
-    let second = client.create_group(&format!("{prefix}b")).unwrap();
+    let first = client.create_group("ka", &format!("{prefix}a")).unwrap();
+    let second = client.create_group("kb", &format!("{prefix}b")).unwrap();
     assert_eq!((first.as_str(), second.as_str()), ("250", "251"));
     let requests = server.requests();
     let creations = requests
@@ -239,7 +244,12 @@ fn project_creation_rejects_unconfirmed_identity_privacy_and_name_without_replay
             }
         });
         let mut client = server.connect();
-        assert!(client.create_group("Project / 日本語").is_err(), "{key}");
+        assert!(
+            client
+                .create_group("Project / 日本語", "Project / 日本語")
+                .is_err(),
+            "{key}"
+        );
         let mutations = server
             .requests()
             .into_iter()
@@ -273,7 +283,7 @@ fn uncertain_project_creation_is_not_replayed_or_deleted() {
         });
         let mut client = server.connect();
         let error = client
-            .create_group("Project / 日本語")
+            .create_group("Project / 日本語", "Project / 日本語")
             .unwrap_err()
             .to_string();
         assert!(!error.contains("private response"));
@@ -457,7 +467,7 @@ fn nonprivate_or_malformed_permissions_fail_closed_on_every_channel_boundary() {
                 assert!(client.create("private", Some("250")).is_err(), "{path}");
             }
             if matches!(path, "/channels/150" | "/channels/200") {
-                assert!(client.create_group("Project").is_err(), "{path}");
+                assert!(client.create_group("Project", "Project").is_err(), "{path}");
                 assert!(client.send(&root(), &rendered).is_err(), "{path}");
                 assert!(
                     Discord::connect_for_test(

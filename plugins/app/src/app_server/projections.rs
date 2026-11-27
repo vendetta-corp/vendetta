@@ -349,36 +349,87 @@ pub(super) fn project_colors(value: &Value) -> wire::ProjectColors {
     }
 }
 
-/// Projects a new agent can start in, once each and by name: the open
-/// sessions in the worker's order, most recently used first, then the
-/// projects whose folder the worker knows without one, which a launch opens.
-pub(super) fn projects(listed: &Value) -> Vec<wire::Project> {
-    let sessions = listed["sessions"]
-        .as_array()
+/// The projects a new agent can start in, from `list_projects`: each record
+/// with its places, `default_place` first, and a place's refusal split into
+/// its code and the words for people. Entries the app cannot read are left out.
+pub(super) fn projects(listed: &Value) -> wire::ProjectChoices {
+    let listed: vendetta_protocol::rpc::projects::Projects =
+        serde_json::from_value(listed.clone()).unwrap_or_default();
+    let projects = listed
+        .projects
         .into_iter()
-        .flatten()
-        .map(|session| {
+        .map(|project| {
+            let record = project.record;
+            let mut places: Vec<wire::ProjectPlace> =
+                project.places.into_iter().map(project_place).collect();
+            // A stable sort: the default first, the rest in the worker's order.
+            places.sort_by_key(|place| place.place != record.default_place);
+            wire::ProjectChoice {
+                id: record.id,
+                name: record.name,
+                color: record.color.min(11),
+                default_place: record.default_place,
+                chats: record.chats,
+                agents: project.agents,
+                places,
+                checkouts: record
+                    .checkouts
+                    .into_iter()
+                    .map(|checkout| wire::ProjectCheckout {
+                        name: crate::app_wire::folder_name(&checkout.path),
+                        gone: checkout.state
+                            == vendetta_protocol::rpc::projects::CheckoutState::Gone,
+                        place: checkout.place,
+                        path: checkout.path,
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    wire::ProjectChoices { projects }
+}
+
+fn project_place(place: vendetta_protocol::rpc::projects::PlaceChoice) -> wire::ProjectPlace {
+    let (refused, reason) = match place.reason.as_deref() {
+        Some(reason) => {
+            let (code, words) = reason.split_once(':').unwrap_or((reason, ""));
+            let refused = serde_json::from_value::<wire::ProjectRefusal>(json!(code.trim())).ok();
+            let words = if refused.is_some() {
+                words.trim()
+            } else {
+                reason.trim()
+            };
+            let words = if words.is_empty() {
+                refused.map(refusal_words).unwrap_or_default()
+            } else {
+                words
+            };
             (
-                session["tmux_session_name"].as_str(),
-                session["cwd"].as_str(),
+                refused,
+                Some(words.to_owned()).filter(|words| !words.is_empty()),
             )
-        });
-    let known = listed["projects"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|project| (project["name"].as_str(), project["cwd"].as_str()));
-    let mut projects: Vec<wire::Project> = Vec::new();
-    for (name, cwd) in sessions.chain(known) {
-        let (Some(name), Some(cwd)) = (name, cwd) else {
-            continue;
-        };
-        if !name.is_empty() && !projects.iter().any(|project| project.name == name) {
-            projects.push(wire::Project {
-                name: name.into(),
-                cwd: cwd.into(),
-            });
         }
+        None => (None, None),
+    };
+    wire::ProjectPlace {
+        place: place.place,
+        os: place.os,
+        tags: place.tags,
+        checkout: place.checkout,
+        clonable: place.clonable,
+        refused,
+        reason,
     }
-    projects
+}
+
+/// A refusal in the owner's words, for a worker that gave only its code.
+pub(super) fn refusal_words(refusal: wire::ProjectRefusal) -> &'static str {
+    match refusal {
+        wire::ProjectRefusal::ProjectUnknown => "This project is no longer known.",
+        wire::ProjectRefusal::PlaceUnknown => "This place is no longer known.",
+        wire::ProjectRefusal::ProjectNoCheckout => {
+            "It has no checkout there, and its repository cannot be cloned there."
+        }
+        wire::ProjectRefusal::ProjectUnreachable => "Its repository does not answer from there.",
+    }
 }

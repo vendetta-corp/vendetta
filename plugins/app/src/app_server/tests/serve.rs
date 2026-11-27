@@ -5,7 +5,7 @@ use super::*;
 fn long_frames_go_deflated() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     for index in 0..30 {
         app.create(&format!("✓ vendetta / Agent {index}"), Some(&group))
             .unwrap();

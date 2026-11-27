@@ -20,7 +20,8 @@ pub(super) fn client(shared: &Shared) -> Result<Arc<vendetta_protocol::Client>> 
 /// the projects' colours. History handles stay valid on this plugin's shared control connection.
 pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, Value)> {
     let method = match action {
-        "projects" => "list_tmux_sessions",
+        "projects" => "list_projects",
+        "project_set" => "project_set",
         "options" => "launch_options",
         "history" => "list_history",
         "create" => "create_agent",
@@ -38,6 +39,19 @@ pub(super) fn agents_call(action: &str, args: &Value) -> Result<(&'static str, V
         Value::Object(_) => args.clone(),
         _ => bail!("Agent arguments must be an object"),
     };
+    if action == "project_set" {
+        let id = args["id"].as_str().context("Missing project")?;
+        arguments = json!({ "id": id });
+        for field in ["name", "default_place"] {
+            if let Some(value) = args[field].as_str() {
+                arguments[field] = json!(value);
+            }
+        }
+        if let Some(color) = args["color"].as_u64() {
+            ensure!(color < 12, "A project colour is 0 to 11");
+            arguments["color"] = json!(color);
+        }
+    }
     if action == "canvas_color" {
         let project = args["project"].as_str().context("Missing canvas project")?;
         let color = args["color"].as_u64().context("Missing canvas color")?;

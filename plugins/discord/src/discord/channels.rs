@@ -228,8 +228,9 @@ impl Discord {
         Ok(message)
     }
 
+    /// A category named `project`, its project as people see it.
     pub(super) fn create_category(&mut self, project: &str) -> Result<String> {
-        let name = category_name(&crate::project_label(project))?;
+        let name = category_name(project)?;
         let (category, _) = self.pin_scope()?;
         let created = self.request(
             "POST",
@@ -278,7 +279,7 @@ impl Discord {
         let metadata = self.pin_group(id)?;
         let mut change = serde_json::Map::new();
         if rename {
-            let name = category_name(&crate::project_label(project))?;
+            let name = category_name(project)?;
             if metadata["name"] != name.as_str() {
                 change.insert("name".into(), json!(name));
             }

@@ -71,6 +71,7 @@ impl State {
                 .then(|| self.deletes.get(&topic.id).copied())
                 .flatten(),
             machine: self.machines.get(&topic.id).cloned(),
+            checkout: self.checkouts.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
@@ -99,7 +100,14 @@ impl State {
                 // A received project with no chats yet: its share says who.
                 .or_else(|| self.received.get(project).cloned())
         });
-        let name = shared.map_or(project, |(name, _)| name);
+        let name = match shared {
+            Some((name, _)) => name,
+            None => self
+                .persisted
+                .group_names
+                .get(id)
+                .map_or(project, String::as_str),
+        };
         let machine = chats
             .iter()
             .filter_map(|topic| self.machines.get(*topic))
@@ -110,7 +118,63 @@ impl State {
             name: name.to_owned(),
             shared_by,
             machine,
+            project_id: if project == vendetta_protocol::CHATS {
+                Some(vendetta_protocol::rpc::projects::CHATS_ID.to_owned())
+            } else {
+                (shared.is_none() && self.persisted.group_names.contains_key(id))
+                    .then(|| project.to_owned())
+            },
         }
+    }
+
+    /// Remembers the name of a group whose project is a record's id: one the
+    /// router names apart from its key. A name-keyed group keeps none.
+    pub(crate) fn set_group_name(&mut self, id: &str, project: &str, name: &str) -> bool {
+        let shown = crate::project_label(project);
+        if name.is_empty() || name == shown || crate::split_shared_project(project).is_some() {
+            return false;
+        }
+        self.persisted
+            .group_names
+            .insert(id.to_owned(), name.to_owned())
+            .as_deref()
+            != Some(name)
+    }
+
+    /// The projects as `list_projects` last listed them: each record's group
+    /// named as its record now is.
+    pub(crate) fn set_projects(&mut self, projects: &wire::ProjectChoices) -> Result<()> {
+        self.project_names = projects
+            .projects
+            .iter()
+            .filter(|project| !project.chats)
+            .map(|project| (project.id.clone(), project.name.clone()))
+            .collect();
+        let named: Vec<(String, String)> = self
+            .persisted
+            .groups
+            .iter()
+            .filter_map(|(id, project)| {
+                Some((id.clone(), self.project_names.get(project)?.clone()))
+            })
+            .collect();
+        for (id, name) in named {
+            self.name_group(&id, &name)?;
+        }
+        Ok(())
+    }
+
+    /// A group named again for its project, its devices told when it changed.
+    pub(crate) fn name_group(&mut self, id: &str, name: &str) -> Result<()> {
+        let Some(project) = self.persisted.groups.get(id).cloned() else {
+            return Ok(());
+        };
+        if self.set_group_name(id, &project, name) {
+            self.save()?;
+            let group = self.wire_group(id, &project);
+            self.emit(json!({"type": "group", "group": group}));
+        }
+        Ok(())
     }
 
     /// Every group the apps list, a project with no chats left included, so it
@@ -145,6 +209,7 @@ impl State {
         let mut deletes = HashMap::new();
         let mut stale = HashMap::new();
         let mut machines = HashMap::new();
+        let mut checkouts = HashMap::new();
         let mut declared = HashMap::new();
         let mut shared = HashMap::new();
         let mut shares = HashMap::new();
@@ -178,6 +243,9 @@ impl State {
             }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
+            }
+            if let Some(checkout) = chat.checkout {
+                checkouts.insert(chat.topic.clone(), checkout);
             }
             if let Some(file) = chat.declared {
                 declared.insert(chat.topic.clone(), file);
@@ -219,6 +287,14 @@ impl State {
                 .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.checkouts
+                .keys()
+                .chain(checkouts.keys())
+                .filter(|topic| self.checkouts.get(*topic) != checkouts.get(*topic))
+                .cloned(),
+        );
+        self.checkouts = checkouts;
         changed.extend(
             self.declared
                 .keys()

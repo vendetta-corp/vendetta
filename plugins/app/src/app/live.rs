@@ -298,7 +298,7 @@ mod tests {
             None,
             "nothing before the overview is read"
         );
-        let group = app.create_group("vendetta").unwrap();
+        let group = app.create_group("vendetta", "vendetta").unwrap();
         let asks = app.create("? vendetta / migration", Some(&group)).unwrap();
         // A chat's name says nothing to the status: the overview does.
         let stale = app
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn agents_own_activities_carry_their_chat() {
         let (_directory, hub, mut app) = app();
-        let group = app.create_group("vendetta").unwrap();
+        let group = app.create_group("vendetta", "vendetta").unwrap();
         let coach = app.create("✓ fit / coach", Some(&group)).unwrap();
         let listed = crate::router::LiveListed {
             id: "agent:coach".into(),
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn activities_name_their_source_an_agent_as_its_chat() {
         let (_directory, hub, mut app) = app();
-        let group = app.create_group("vendetta").unwrap();
+        let group = app.create_group("vendetta", "vendetta").unwrap();
         let coach = app.create("✓ fit / coach", Some(&group)).unwrap();
         let listed = |id: &str, origin: serde_json::Value| crate::router::LiveListed {
             id: id.into(),

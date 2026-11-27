@@ -321,7 +321,7 @@ impl Router {
                         .iter()
                         .find(|group| group.id.as_deref() == Some(id))
                 })
-                .map(|group| group.project.as_str())
+                .map(|group| group.shown())
                 .or_else(|| observed.map(|agent| agent.project.as_str()));
             let topic = &mut self.state.topics[index];
             if let Some(project) = project

@@ -5,7 +5,9 @@ use super::*;
 fn unpaired_devices_see_nothing() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("private-project").unwrap();
+    let group = app
+        .create_group("private-project", "private-project")
+        .unwrap();
     app.create("✓ private-project / secret", Some(&group))
         .unwrap();
     let mut socket = connect(&fixture);
@@ -25,7 +27,7 @@ fn unpaired_devices_see_nothing() {
 fn paired_devices_resume_send_and_receive() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let destination = app.create("✓ vendetta / tests", Some(&group)).unwrap();
     let topic = destination.thread.clone().unwrap();
     let (mut socket, token, snapshot) = pair(&fixture);
@@ -179,7 +181,9 @@ fn a_received_project_with_no_agents_is_a_group_named_for_its_sharer() {
 fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let chats = app.create_group(vendetta_protocol::CHATS).unwrap();
+    let chats = app
+        .create_group(vendetta_protocol::CHATS, vendetta_protocol::CHATS)
+        .unwrap();
     let master = app.create("✓ Master", Some(&chats)).unwrap();
     let chat = app.create("✓ Master", Some(&chats)).unwrap();
     let bound = |destination: &crate::Destination, key: &str, master: bool| crate::Chat {
@@ -190,6 +194,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         ephemeral: false,
         deletes_ms: None,
         machine: None,
+        checkout: None,
         declared: None,
         shared: None,
         shared_key: None,
@@ -245,13 +250,15 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
 fn a_project_with_no_chats_left_is_still_listed() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let calendar = app.create_group("shkolo-calendar").unwrap();
+    let calendar = app
+        .create_group("shkolo-calendar", "shkolo-calendar")
+        .unwrap();
     let only = app
         .create("✓ shkolo-calendar / calendar", Some(&calendar))
         .unwrap();
     app.delete_topic(&only).unwrap();
     let ended = crate::shared_project("ana", "groceries");
-    app.create_group(&ended).unwrap();
+    app.create_group(&ended, "").unwrap();
     let (_socket, _, snapshot) = pair(&fixture);
     let groups: Vec<(&str, &str)> = snapshot["groups"]
         .as_array()
