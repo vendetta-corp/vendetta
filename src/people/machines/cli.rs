@@ -328,10 +328,16 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Image {
             command: ImageCommand::Refresh,
         } => refresh(&context),
-        Command::Create { name } => create(&context, &context.machine(&name)?),
+        Command::Create { name } => {
+            let machine = context.machine(&name)?;
+            create(&context, &machine)?;
+            linked(&context, &machine);
+            Ok(())
+        }
         Command::Start { name, .. } => {
             let machine = context.machine(&name)?;
             start(&context, &machine)?;
+            linked(&context, &machine);
             println!("Started {name}");
             Ok(())
         }
@@ -342,7 +348,12 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Stopped {name}");
             Ok(())
         }
-        Command::Recreate { name, stop, .. } => recreate(&context, &context.machine(&name)?, stop),
+        Command::Recreate { name, stop, .. } => {
+            let machine = context.machine(&name)?;
+            recreate(&context, &machine, stop)?;
+            linked(&context, &machine);
+            Ok(())
+        }
         Command::Remove { name, purge, force } => {
             remove(&context, &context.machine(&name)?, purge, force)
         }
@@ -1035,6 +1046,50 @@ fn set_origin(machine: &Machine) -> Result<()> {
     set.args(["remote", "set-url", "origin", &url]);
     checked(set, "Setting the clone's origin")?;
     Ok(())
+}
+
+/// After a machine starts: waits briefly for the worker's link to it, which
+/// serves its proxy sockets inside, so git and Claude there work once this
+/// returns. Without a worker, or for a machine left stopped, at once.
+fn linked(context: &Machines, machine: &Machine) {
+    let running = context
+        .owned(machine)
+        .is_ok_and(|container| container.is_some_and(|c| c.status == Status::Running));
+    if !running {
+        return;
+    }
+    let name = machine.name.as_str();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let state = || -> Option<String> {
+        let socket = vendetta_protocol::socket_path().ok()?;
+        let listed = vendetta_protocol::Client::connect(&socket, "machines")
+            .ok()?
+            .call("list_machines", serde_json::json!({}))
+            .ok()?;
+        // Not listed yet: the worker reads the projects again within seconds.
+        Some(
+            listed["machines"]
+                .as_array()?
+                .iter()
+                .find(|machine| machine["name"] == name)
+                .and_then(|machine| machine["state"].as_str())
+                .unwrap_or("absent")
+                .to_owned(),
+        )
+    };
+    loop {
+        match state().as_deref() {
+            None | Some("running") => return,
+            Some(_) if std::time::Instant::now() > deadline => {
+                eprintln!(
+                    "{name}'s link to your worker is not up yet; its Claude and git wait for it. \
+                     See vendetta machine status {name}."
+                );
+                return;
+            }
+            Some(_) => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    }
 }
 
 /// The machine's providers folder exists before it runs (Docker would make a
