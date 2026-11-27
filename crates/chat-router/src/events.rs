@@ -168,6 +168,7 @@ impl Router {
                 Event::Tasks
                 | Event::Dictation
                 | Event::Notifications
+                | Event::Activity { .. }
                 | Event::Canvas
                 | Event::Teams
                 | Event::Actions

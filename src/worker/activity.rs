@@ -63,7 +63,10 @@ mod tests {
         assert!(!exact.lost);
         assert_eq!(exact.events.len(), ACTIVITY_ENTRIES);
         let newest = ring.after(ring.seq - 1);
-        assert_eq!((newest.events.len(), newest.seq, newest.lost), (1, ring.seq, false));
+        assert_eq!(
+            (newest.events.len(), newest.seq, newest.lost),
+            (1, ring.seq, false)
+        );
         let restarted = ring.after(ring.seq + 1);
         assert!(restarted.lost);
         assert_eq!(restarted.events.len(), ACTIVITY_ENTRIES);
