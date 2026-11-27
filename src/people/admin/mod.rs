@@ -460,6 +460,7 @@ fn create_job(
         make_git,
         memory.clone(),
         remote,
+        None,
     )?;
     let mut argv: Vec<OsString> = jobs::vendetta(&["machine", "project", "add"]);
     match &source {

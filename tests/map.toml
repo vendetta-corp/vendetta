@@ -820,6 +820,13 @@ before = ["itest", "machine"]
 needs = "Docker or Podman"
 
 [[test]]
+run = "python3 tests/machines_ssh.py"
+paths = ["src/people/machines/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-ssh/**", "src/people/remote.rs", "tests/machines_ssh.py"]
+before = ["itest", "machine"]
+needs = "Docker or Podman, and Podman and sshd for the owned box"
+exclusive = "container-runtime"  # the box's own Podman storage beside the runtime's
+
+[[test]]
 run = "python3 tests/tmux_machines.py"
 paths = ["src/people/machines/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "src/people/remote.rs"]
 before = ["itest", "machine"]

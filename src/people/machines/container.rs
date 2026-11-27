@@ -41,6 +41,8 @@ pub struct Plan {
     /// The folder is not a git repository yet, and the person said to make it one.
     pub make_git: bool,
     pub memory: Option<String>,
+    /// The box it runs on, else this computer.
+    pub on_box: Option<String>,
 }
 
 /// This person's home: a person's own folder under the admin's, else `HOME`.
@@ -148,6 +150,7 @@ pub fn resolve(
     make_git: bool,
     memory: Option<String>,
     remote: bool,
+    on_box: Option<String>,
 ) -> Result<Plan> {
     ensure!(
         std::env::var_os(super::INSIDE_ENV).is_none(),
@@ -253,6 +256,7 @@ pub fn resolve(
         super::Project {
             repo: repo.clone(),
             memory: memory.clone(),
+            on_box: on_box.clone(),
         },
     );
     super::validate(&settings)?;
@@ -290,6 +294,7 @@ pub fn resolve(
         source,
         make_git,
         memory,
+        on_box,
     })
 }
 
@@ -431,6 +436,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
                         created_ms: chrono::Utc::now().timestamp_millis(),
                         url,
                         creating: true,
+                        on_box: plan.on_box.clone(),
                     },
                 );
             }
@@ -516,7 +522,7 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     step(name, "create");
     cli::ensure_created(&context, &machine)?;
     step(name, "restart");
-    context.runtime.setup()?;
+    context.on(&machine)?.setup()?;
     step(name, "ready");
     println!("{name} runs in a container: start agents in it as usual");
     Ok(())
@@ -596,7 +602,13 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
         "Its volumes {}, {}, and {}: its Claude login, transcripts, history, and installed tools",
         machine.claude_volume, machine.state_volume, machine.tools_volume
     ));
-    lines.push(format!("Its clone, {}", machine.clone.display()));
+    match &machine.on_box {
+        Some((on, _)) => lines.push(format!(
+            "Its clone, the volume {} on the box {on}",
+            machine.clone_volume
+        )),
+        None => lines.push(format!("Its clone, {}", machine.clone.display())),
+    }
     let directory = crate::people::peers::identity::directory(&state, None).ok();
     for share in crate::people::peers::shares::current()
         .shares
@@ -625,7 +637,8 @@ pub fn removal(config: Option<PathBuf>, name: &str, delete_folder: bool) -> Resu
     } else {
         0
     };
-    let unfetched = cli::unfetched(&machine).unwrap_or_default();
+    let container = context.owned(&machine).ok().flatten();
+    let unfetched = cli::unfetched_in(&context, &machine, container.as_ref()).unwrap_or_default();
     if changed > 0 || !unfetched.is_empty() {
         warnings.push(clone_warning(changed, &unfetched));
     }
@@ -690,8 +703,10 @@ fn lost(changes: usize, commits: usize, place: &str) -> Option<String> {
 /// the clone's own git configuration runs here.
 fn clone_changes(context: &Machines, machine: &super::Machine) -> usize {
     let clone = machine.clone.display().to_string();
-    context
-        .runtime
+    let Ok(runtime) = context.on(machine) else {
+        return 0;
+    };
+    runtime
         .exec(
             &machine.container,
             None,
@@ -913,6 +928,7 @@ mod tests {
             super::super::Project {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
+                on_box: None,
             },
         );
         let machine = super::super::Machine::new(&settings, "groceries", &state).unwrap();

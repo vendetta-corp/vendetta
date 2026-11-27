@@ -38,7 +38,15 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   "Writing a provisioner"): its wire types, `Driver` (one run per call, its process group
   killed past the deadline), and `run`, a provisioner's `main`. `plugins/provision-docker`
   is Docker and rootless Podman both, through the CLI subset they share;
-  `plugins/provision-podman` is its Podman binary.
+  `plugins/provision-podman` is its Podman binary, and `plugins/provision-ssh` a box's, over
+  SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
+  the runtime folder, nothing written to `~/.ssh`).
+- `src/people/machines/boxes.rs`: machines on a box (`[machines.boxes]`, a project's `box`):
+  nothing of this computer is mounted there. The image is copied (`save` into the box's
+  `load`) and the box's id of it recorded (`machines/boxes.json`), the clone is a volume made
+  inside from a bundle, the folders a local machine mounts read-only are copied in as root
+  whenever their fingerprint changes (the link supervisor checks), and branches move as
+  bundles. Sockets never: the link carries them.
 - `src/people/machines/link.rs` and `report.rs`: a host's link to each machine, the provisioner's
   argv for `vendetta machine-report` inside, JSON lines (`LINK_PROTOCOL`): channels to its worker,
   tmux ops, and its proxy sockets (`sockets.rs`): the host scans each target folder's sockets (top
