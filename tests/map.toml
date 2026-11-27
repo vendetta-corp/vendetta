@@ -879,6 +879,11 @@ paths = ["src/worker/config_reload.rs", "src/config.rs", "crates/plugins/src/lib
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/annotations.py"
+paths = ["src/agents/annotations.rs", "src/control/server.rs", "src/control/methods/agents.rs", "tests/annotations.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/services.py"
 paths = ["crates/plugins/src/services.rs", "crates/scheduler/**", "src/scheduling.rs"]
 before = ["itest"]
