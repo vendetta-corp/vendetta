@@ -2,7 +2,8 @@
 //! names the targets (`expose_targets`: an id and a loopback port); this
 //! plugin serves each on its port (`tailscale serve --https=PORT`) and, on a
 //! tagged node, at its own name (`--service=svc:NAME`, a Tailscale Service),
-//! checks whether that name answers, and reports both (`expose_report`).
+//! checks whether that name answers, and reports both (`expose_report`),
+//! with what the owner does to approve a waiting name (`wording.rs`).
 //! A name waits for a tailnet admin's approval until it answers; the worker
 //! switches an address to it only then, and the port entry stays.
 //!
@@ -10,6 +11,7 @@
 //! `tailscale/owned.json`; every other serve entry stays as it is.
 
 mod serve;
+mod wording;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -114,7 +116,8 @@ fn run() -> Result<()> {
         let listed = client.call("expose_targets", json!({}))?;
         let targets: Vec<serve::Target> =
             serde_json::from_value(listed["targets"].clone()).context("The worker's targets")?;
-        let report: Value = server.pass(&targets, &|| heartbeat.beat());
+        let mut report: Value = server.pass(&targets, &|| heartbeat.beat());
+        wording::annotate(&mut report);
         let text = report.to_string();
         if text != reported.0 || reported.1.elapsed() >= REPEAT {
             client.call("expose_report", report)?;

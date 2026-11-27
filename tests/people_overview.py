@@ -7,7 +7,7 @@ people are in the admin's registry; no worker of theirs runs. Ana and boris
 each have a stand-in worker on the socket the admin's link calls them on: it
 says hello, its build (ana's an older one), its projects, its own providers,
 and a pairing code. Ana's name answers on the tailnet; boris's waits for
-approval; cleo's endpoint is down; dana's add stopped at a step.
+approval, with the plugin's fix steps; cleo's endpoint is down; dana's add stopped at a step.
 
 Checks: every field of each person as the shared fixture has it (status,
 setup, outdated, master, the off confirmation, the one address and its state,
@@ -183,7 +183,8 @@ master = false
                 {'id': 'instance:ana', 'port': ports['ana'], 'port_state': 'served', 'service': 'svc:vendetta-ana',
                  'host': 'vendetta-ana.example.ts.net', 'state': 'answering'},
                 {'id': 'instance:boris', 'port': ports['boris'], 'port_state': 'served',
-                 'service': 'svc:vendetta-boris', 'host': 'vendetta-boris.example.ts.net', 'state': 'waiting'},
+                 'service': 'svc:vendetta-boris', 'host': 'vendetta-boris.example.ts.net', 'state': 'waiting',
+                 'fix_steps': fixture['overview']['people'][1]['fix']['steps']},
                 {'id': 'instance:cleo', 'port': ports['cleo'], 'port_state': 'served',
                  'service': 'svc:vendetta-cleo', 'host': 'vendetta-cleo.example.ts.net', 'state': 'answering'}]})
         owner = owned_worker.Control(env)
@@ -227,6 +228,7 @@ master = false
             'Define the service in Tailscale', 'Approve this computer as its host', 'Or approve every name at once']
         assert fix['steps'][0]['url'].endswith('/admin/services/new?name=vendetta-boris'), fix
         assert '"svc:vendetta-boris"' in fix['steps'][2]['copy'], fix
+        assert fix['steps'] == fixture['overview']['people'][1]['fix']['steps'], fix
         assert fix['note'] == f'Boris can use host.example.ts.net:{ports["boris"]} until then; ' \
             'Connect a device shows it.', fix
         assert boris['account'] is None, boris

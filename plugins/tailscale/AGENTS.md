@@ -4,7 +4,7 @@ Rules for `plugins/tailscale` and `src/plugins/tailnet.rs`.
 
 ## Files
 
-- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator; `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
+- `plugins/tailscale`: the `vendetta-tailscale` plugin, on the admin only: the app endpoints the worker names in `src/plugins/tailnet.rs` (the admin's, each person's), served by port and as Tailscale Services at their own names (`serve.rs`), each name checked and reported, as the tailnet's operator, a waiting name with its note and fix steps, the tailnet policy among them (`wording.rs`: the Tailscale wording is the plugin's; the core checks and shows it); `src/plugins/tailnet.rs` moves an endpoint's address in use to a name once it answers, kept in the worker's state (`app-address.json`; `instances::follow_address` writes a person's), never in a config, with the endpoint itself from the plugin serving `endpoint`.
 
 ## Behavior to preserve
 

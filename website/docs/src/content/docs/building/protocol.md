@@ -1567,15 +1567,24 @@ config; the endpoint's plugin asks for it with `app_address`.
 |---|---|---|
 | `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
-| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. |
+| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
-| `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
+| `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note` (the plugin's, else the state's, then "Until then: PORT ADDRESS" while waiting or unavailable); or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
 Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
-service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
-served but not answering, as before a tailnet admin defines its Service and approves its
-host. `note` is a sentence for the CLI, its one-time steps among them (the apps show
-`people_overview`'s `fix` instead): define `svc:NAME`
-with endpoint `tcp:443`, then approve this machine as its host or add the policy. `policy` (top level, and on each
-`waiting` target) is the tailnet policy that approves every current name at once.
+service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?, note?,
+fix_steps?}`. `waiting` is served but not answering, as before a tailnet admin defines
+its Service and approves its host. The plugin's words for the owner:
+
+- `note`: a sentence for the CLI, at most 500 characters, no control characters.
+- `fix_steps`: at most 4 `{label, detail?, url?, copy?}`: `label` at most 80
+  characters, `detail` 300, both without control characters; `url` `https://` only;
+  `copy` text to copy, at most 8 KiB, newlines and tabs allowed. People's Fix
+  (`people_overview`'s `fix`) shows them in order under "Fix NAME's address" and "NAME can
+  use PORT ADDRESS until then"; without them, a step saying the name is waiting, or why
+  it can't be served.
+
+Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with
+endpoint `tcp:443`, approve this machine as its host, or copy the tailnet policy that
+approves every current name at once.
