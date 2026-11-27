@@ -616,12 +616,16 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
-| Supervised plugins only | The activity feed, health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
+| Supervised plugins only | The activity feed, health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name, annotations on agents and notes for their chats; a harness plugin, its harness's declaration |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
 under `label` (else the plugin's name), never as yours, and the agent reads it as a
-prompt like any other. A plugin's own command, run by an agent (`vendetta NAME`),
+prompt like any other. A plugin that marks an agent, such as "reload pending", sets up to 4 keys on its
+conversation with `annotate_agents`; they show on its `list_agents` and `list_history`
+entries under the plugin's name until the plugin's connection ends. `agent_note` posts one
+line in the agent's chat. [Annotations and notes](protocol.md#annotations-and-notes) has
+the bounds. A plugin's own command, run by an agent (`vendetta NAME`),
 reaches it with `plugin_call`, which says which agent asks.
 
 ### Following what agents do

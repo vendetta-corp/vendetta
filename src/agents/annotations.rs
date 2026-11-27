@@ -82,7 +82,10 @@ pub(crate) fn set(connection: u64, plugin: &str, params: &Value) -> Result<bool>
     let Some(changes) = params["set"].as_array() else {
         bail!("annotate_agents takes {{set: [{{conversation_key, key, value}}]}}");
     };
-    ensure!(changes.len() <= SET, "annotate_agents takes at most {SET} changes");
+    ensure!(
+        changes.len() <= SET,
+        "annotate_agents takes at most {SET} changes"
+    );
     let mut parsed = Vec::with_capacity(changes.len());
     for change in changes {
         let conversation = change["conversation_key"].as_str().unwrap_or_default();
@@ -95,7 +98,9 @@ pub(crate) fn set(connection: u64, plugin: &str, params: &Value) -> Result<bool>
         parsed.push((conversation, name, value(&change["value"])?));
     }
     let mut held = HELD.lock().unwrap();
-    let mut mine = held.get(&connection).map_or_else(BTreeMap::new, |held| held.agents.clone());
+    let mut mine = held
+        .get(&connection)
+        .map_or_else(BTreeMap::new, |held| held.agents.clone());
     for (conversation, name, value) in parsed {
         match value {
             Some(value) => {
@@ -264,7 +269,10 @@ mod tests {
         assert_eq!(listed("c-merge")["alpha"], json!({"reload_pending": true}));
         assert!(forget(9002));
         assert!(!forget(9002));
-        assert_eq!(listed("c-merge"), json!({"alpha": {"reload_pending": true}}));
+        assert_eq!(
+            listed("c-merge"),
+            json!({"alpha": {"reload_pending": true}})
+        );
         assert!(forget(9001));
         assert_eq!(listed("c-merge"), Value::Null);
     }
@@ -300,7 +308,11 @@ mod tests {
 
     #[test]
     fn notes_keep_the_newest_and_name_the_plugin() {
-        plugin_note("delta", &json!({"conversation_key": "c-note", "text": "Reloaded"})).unwrap();
+        plugin_note(
+            "delta",
+            &json!({"conversation_key": "c-note", "text": "Reloaded"}),
+        )
+        .unwrap();
         assert!(plugin_note("delta", &json!({"conversation_key": "c-note", "text": ""})).is_err());
         assert!(
             plugin_note(
