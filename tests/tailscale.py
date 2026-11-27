@@ -215,11 +215,10 @@ def scenario(fixture, control, admin_port):
     check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:vendetta' in now['Services'], now)
     check(f'arch.test.ts.net:{blocked}' in now['Web'], 'another entry went')
     others_kept()
-    # Gone from the plugin's status and from the policy snippet, the admin's name kept.
+    # Gone from the plugin's status and from every step it sends.
     status = control.call('tailnet')
     check(not any(t['id'] == 'instance:ana' for t in status['targets']), status)
-    check('svc:vendetta-ana' not in (status.get('policy') or ''), status.get('policy'))
-    check('"svc:vendetta": ["tag:server"]' in (status.get('policy') or ''), status.get('policy'))
+    check('svc:vendetta-ana' not in json.dumps([t.get('fix_steps') for t in status['targets']]), status)
     owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'vendetta/tailscale/owned.json').read_text())
     check('svc:vendetta-ana' not in owned['services'] and port not in owned['ports'], owned)
     print('tailscale: ok')
