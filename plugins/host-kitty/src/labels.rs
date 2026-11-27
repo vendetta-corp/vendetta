@@ -126,6 +126,8 @@ mod tests {
             pid: 1,
             process_key: String::new(),
             project: "p".into(),
+            project_id: String::new(),
+            checkout: None,
             pane: pane.into(),
             window: window.into(),
             updated_ms: 0,

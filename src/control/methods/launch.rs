@@ -93,6 +93,7 @@ fn confirm_master_start(control: &mut Control, _name: &str, arguments: Value) ->
 
 fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let mut args: CreateAgent = serde_json::from_value(arguments)?;
+    super::projects::refuse_unplaced(&args)?;
     crate::people::person::refuse_host("an agent")?;
     crate::people::machines::refuse_clone(&args.cwd)?;
     let provider = match (args.provider.take(), args.session_profile.as_ref()) {
