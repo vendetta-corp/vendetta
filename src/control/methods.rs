@@ -3817,6 +3817,7 @@ mod deletions;
 mod desktop;
 mod launch;
 mod overview;
+mod projects;
 mod schedules;
 mod teams;
 
@@ -3831,6 +3832,7 @@ const METHODS: &[&[Method]] = &[
     desktop::METHODS,
     launch::METHODS,
     overview::METHODS,
+    projects::METHODS,
     schedules::METHODS,
     teams::METHODS,
 ];
