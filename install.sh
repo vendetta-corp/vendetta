@@ -205,6 +205,7 @@ main() {
     install_binary target/release/vendetta-host-kitty "$HOME/.local/bin/vendetta-host-kitty"
     install_binary target/release/vendetta-provision-docker "$HOME/.local/bin/vendetta-provision-docker"
     install_binary target/release/vendetta-provision-podman "$HOME/.local/bin/vendetta-provision-podman"
+    install_binary target/release/vendetta-provision-ssh "$HOME/.local/bin/vendetta-provision-ssh"
     install_binary target/release/vendetta-shortcuts "$HOME/.local/bin/vendetta-shortcuts"
     install_binary target/release/vendetta-dictation "$HOME/.local/bin/vendetta-dictation"
     install_binary target/release/vendetta-webhooks "$HOME/.local/bin/vendetta-webhooks"
