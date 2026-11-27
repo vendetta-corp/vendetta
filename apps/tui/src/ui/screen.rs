@@ -35,66 +35,40 @@ pub(crate) trait Screen {
 }
 
 impl App {
+    /// The dialogs that float over the tree, in the order they take keys.
+    fn dialogs(&self) -> [Option<&dyn Screen>; 3] {
+        [
+            self.session_dialog.as_ref().map(|d| d as &dyn Screen),
+            self.launch_dialog.as_ref().map(|d| d as &dyn Screen),
+            self.team_dialog.as_ref().map(|d| d as &dyn Screen),
+        ]
+    }
+
+    /// The screens drawn in place of the tree, in the order they take keys.
+    fn full_screens(&self) -> [Option<&dyn Screen>; 3] {
+        [
+            self.tasks_screen.as_ref().map(|s| s as &dyn Screen),
+            self.schedule_manager.as_ref().map(|s| s as &dyn Screen),
+            self.people_screen.as_ref().map(|s| s as &dyn Screen),
+        ]
+    }
+
     /// The dialog floating over the tree, if one is open.
     pub(super) fn dialog(&self) -> Option<&dyn Screen> {
-        (self
-            .session_dialog
-            .as_ref()
-            .map(|dialog| dialog as &dyn Screen))
-        .or_else(|| {
-            self.launch_dialog
-                .as_ref()
-                .map(|dialog| dialog as &dyn Screen)
-        })
-        .or_else(|| {
-            self.team_dialog
-                .as_ref()
-                .map(|dialog| dialog as &dyn Screen)
-        })
+        self.dialogs().into_iter().flatten().next()
     }
 
     /// The screen drawn in place of the tree, if one is open.
     pub(super) fn full_screen(&self) -> Option<&dyn Screen> {
-        (self
-            .tasks_screen
-            .as_ref()
-            .map(|screen| screen as &dyn Screen))
-        .or_else(|| {
-            self.schedule_manager
-                .as_ref()
-                .map(|screen| screen as &dyn Screen)
-        })
-        .or_else(|| {
-            self.people_screen
-                .as_ref()
-                .map(|screen| screen as &dyn Screen)
-        })
+        self.full_screens().into_iter().flatten().next()
     }
 
     /// Every open screen.
     pub(super) fn screens(&self) -> impl Iterator<Item = &dyn Screen> {
-        [
-            self.session_dialog
-                .as_ref()
-                .map(|dialog| dialog as &dyn Screen),
-            self.launch_dialog
-                .as_ref()
-                .map(|dialog| dialog as &dyn Screen),
-            self.team_dialog
-                .as_ref()
-                .map(|dialog| dialog as &dyn Screen),
-            self.tasks_screen
-                .as_ref()
-                .map(|screen| screen as &dyn Screen),
-            self.schedule_manager
-                .as_ref()
-                .map(|screen| screen as &dyn Screen),
-            self.people_screen
-                .as_ref()
-                .map(|screen| screen as &dyn Screen),
-        ]
-        .into_iter()
-        .flatten()
+        self.dialogs()
+            .into_iter()
+            .chain(self.full_screens())
+            .flatten()
     }
 
     /// Polls the full screens; a dialog's outcome is the loop's to act on.
