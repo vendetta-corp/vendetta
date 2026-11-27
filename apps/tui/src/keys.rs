@@ -554,6 +554,11 @@ impl Keys {
             .join("/")
     }
 
+    /// Two actions' keys as one hint: the first's, a slash, the second's.
+    pub fn pair(&self, first: Action, second: Action) -> String {
+        format!("{}/{}", self.label(first), self.label(second))
+    }
+
     /// The first of `action`'s keys, for a hint with little room.
     pub fn first_label(&self, action: Action) -> String {
         self.bindings[&action]
