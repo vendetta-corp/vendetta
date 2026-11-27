@@ -56,24 +56,6 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-enum ClaudeProxyCommand {
-    /// The login's expiry and refresh, and each target's state and use; never a token.
-    Status {
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum GitProxyCommand {
-    /// The hosts it serves, and each target's state and use; never a token.
-    Status {
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
     /// Print a live snapshot as JSON.
@@ -136,7 +118,7 @@ enum Action {
     /// Manage native cron and one-time schedules and their Vendetta worker.
     Schedule {
         #[command(subcommand)]
-        command: Box<scheduling::Command>,
+        command: Box<vendetta_scheduler::Command>,
     },
     /// Tools for the pages agents write for the Vendetta app.
     Page {
@@ -176,16 +158,6 @@ enum Action {
         #[command(subcommand)]
         command: Option<people::connections::Command>,
     },
-    /// The Claude proxy: the admin's Claude login for machines and instances.
-    ClaudeProxy {
-        #[command(subcommand)]
-        command: ClaudeProxyCommand,
-    },
-    /// The git proxy: the admin's git login for machines and instances.
-    GitProxy {
-        #[command(subcommand)]
-        command: GitProxyCommand,
-    },
     /// Inside a machine in token mode: relay a loopback port to the Claude proxy's socket.
     #[command(hide = true)]
     ClaudeForward {
@@ -202,7 +174,7 @@ enum Action {
     /// grants, the audit, and confirming the config's secrets.
     Secret {
         #[command(subcommand)]
-        command: secrets::cli::Command,
+        command: vendetta_secrets::cli::Command,
     },
     /// Check config.toml, or have the worker apply it now.
     Config {
@@ -321,9 +293,9 @@ fn own_config(arguments: &[String]) -> Option<PathBuf> {
 }
 
 /// The commands enabled plugins register, from the config on disk.
-fn plugin_commands(config: Option<PathBuf>) -> Result<plugins::commands::Commands> {
+fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands::Commands> {
     let config = config::Config::load(config)?;
-    plugins::commands::resolve(&config, &builtin_commands())
+    vendetta_plugins::commands::resolve(&config.plugins, &builtin_commands())
 }
 
 fn main() -> Result<()> {
@@ -332,7 +304,10 @@ fn main() -> Result<()> {
     let (config_path, listing) = plugin_listing();
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
     let mut command = Cli::command();
-    if let Some(help) = listed.as_ref().and_then(plugins::commands::Commands::help) {
+    if let Some(help) = listed
+        .as_ref()
+        .and_then(vendetta_plugins::commands::Commands::help)
+    {
         command = command.after_help(help);
     }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
@@ -375,7 +350,7 @@ fn main() -> Result<()> {
                 globals.extend([flag.to_owned(), value]);
             }
         }
-        return plugins::commands::exec(registered, &globals, rest);
+        return vendetta_plugins::commands::exec(registered, &globals, rest);
     }
     if let Some(Action::MigrateChats(args)) = cli.command {
         return migrate_chats::command(cli.config, args);
@@ -428,7 +403,7 @@ fn main() -> Result<()> {
         return people::machines::cli::command(cli.config, command);
     }
     if let Some(Action::Secret { command }) = cli.command {
-        return secrets::cli::command(command);
+        return vendetta_secrets::cli::command(command);
     }
     if let Some(Action::Share(args)) = cli.command {
         return people::sharing::cli::share(args);
@@ -437,18 +412,6 @@ fn main() -> Result<()> {
         return people::connections::command(
             command.unwrap_or(people::connections::Command::List { json: false }),
         );
-    }
-    if let Some(Action::ClaudeProxy {
-        command: ClaudeProxyCommand::Status { json },
-    }) = cli.command
-    {
-        return claude_proxy::status_command(json);
-    }
-    if let Some(Action::GitProxy {
-        command: GitProxyCommand::Status { json },
-    }) = cli.command
-    {
-        return git_proxy::status_command(json);
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
         return claude_proxy::forward(listen, socket);
@@ -485,7 +448,7 @@ fn main() -> Result<()> {
     agents::relay::configure(&config.teams);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
-        let argv = plugins::pairing(&config, cli.config.as_deref(), json)?;
+        let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;
         let error = std::process::Command::new(&argv[0]).args(&argv[1..]).exec();
         return Err(error).with_context(|| format!("Run {}", argv[0]));
     }
@@ -495,7 +458,7 @@ fn main() -> Result<()> {
     if let Some(Action::Schedule { command }) = cli.command {
         plugins::identify_kept_harnesses(&config);
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
-        return scheduling::command(Some(socket), *command);
+        return vendetta_scheduler::command(&scheduling::Worker, Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
         return worker::notifications::command(cli.config, command);

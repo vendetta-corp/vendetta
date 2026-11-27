@@ -40,6 +40,8 @@ pub fn fitted(note: &str) -> &str {
 
 /// As Vendetta refuses them: control characters (category Cc) but newline.
 /// Joiners and other format characters, as in joined emoji, are fine.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_has_control"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = markHasControl))]
 pub fn has_control(note: &str) -> bool {
     note.chars().any(|c| c != '\n' && c.is_control())
 }
@@ -107,6 +109,8 @@ pub fn stroke_bounds(width: f64, points: &[MarkPoint], aspect: f64) -> MarkRect 
 }
 
 /// A stroke's width as sent: within bounds.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_stroke_width"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = markStrokeWidth))]
 pub fn stroke_width(width: f64) -> f64 {
     width.clamp(0.001, MAX_STROKE_WIDTH)
 }
@@ -212,12 +216,14 @@ fn clock(seconds: i64) -> String {
 }
 
 /// `0:03.2`, `1:02:03.5`: tenths are enough to read.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_format_time"))]
 pub fn format_time(ms: i64) -> String {
     let tenths = ms.max(0) / 100;
     format!("{}.{}", clock(tenths / 10), tenths % 10)
 }
 
 /// `0:42`: a video's length on its tile.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mark_format_duration"))]
 pub fn format_duration(ms: i64) -> String {
     clock((ms.max(0) as f64 / 1000.0).round() as i64)
 }

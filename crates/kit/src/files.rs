@@ -381,6 +381,7 @@ fn weekdays(field: &str) -> Option<String> {
 
 /// A five-field cron in words for the common patterns ("Daily at 10:30",
 /// "Every 15 minutes"), others as "On cron".
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn cron_words(cron: &str) -> String {
     let on_cron = || "On cron".to_owned();
     let fields: Vec<&str> = cron.split_whitespace().collect();

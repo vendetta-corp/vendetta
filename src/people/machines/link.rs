@@ -963,12 +963,12 @@ fn serve_host_call(link: &Link, links: &Links, call: u64) {
         }
         let caller = host_caller(&link.machine, &payload["caller"])?;
         let params = json!({"plugin": payload["plugin"], "action": payload["action"], "args": payload["args"]});
-        let (inner, plugin, answer) = crate::plugins::ui::begin_command(&params, caller)?;
+        let (inner, plugin, answer) = vendetta_plugins::ui::begin_command(&params, caller)?;
         (links.publish)(&Event::UiCall {
             call: inner,
             plugin,
         });
-        crate::plugins::ui::wait(inner, &answer, crate::plugins::ui::COMMAND_TIME)
+        vendetta_plugins::ui::wait(inner, &answer, vendetta_plugins::ui::COMMAND_TIME)
     })();
     let reply = match result {
         Ok(result) => json!({"call": call, "result": result}),

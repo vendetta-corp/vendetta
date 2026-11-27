@@ -5,7 +5,6 @@
 use crate::{
     control::methods::Control,
     hosts::host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
-    scheduling::Schedule,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -17,41 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
+use vendetta_scheduler::{DispatchUncertain, Schedule, uncertain, validate_prompt};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Persist this context with a failed occurrence. It is not proof of delivery.
-#[derive(Debug)]
-pub(crate) struct DispatchUncertain {
-    pub(super) receipt: Value,
-    source: anyhow::Error,
-}
-
-impl std::fmt::Display for DispatchUncertain {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "Scheduled dispatch is uncertain or blocked; do not replay: {:#}",
-            self.source
-        )
-    }
-}
-
-impl std::error::Error for DispatchUncertain {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.source.as_ref())
-    }
-}
-
-pub(crate) fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
-    if source.is::<DispatchUncertain>() {
-        source
-    } else {
-        DispatchUncertain { receipt, source }.into()
-    }
-}
 
 fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     Ok(json!({
@@ -301,18 +270,6 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     Ok(result)
 }
 
-pub(super) fn validate_prompt(prompt: &str) -> Result<()> {
-    ensure!(
-        !prompt.trim().is_empty()
-            && prompt.len() <= 64 * 1024
-            && !prompt
-                .chars()
-                .any(|c| c.is_control() && c != '\n' && c != '\t'),
-        "Scheduled prompt must be nonempty, at most 65536 bytes, and contain no terminal control characters"
-    );
-    Ok(())
-}
-
 fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
@@ -368,7 +325,7 @@ fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<
 /// The transcript of a conversation a reusing schedule may take on: one the
 /// owner has not deleted, whose transcript is where it was (`hint`) or where
 /// its provider keeps them, and which ran in the schedule's folder.
-pub(super) fn reusable(
+pub(crate) fn reusable(
     schedule: &Schedule,
     session_id: &str,
     hint: Option<&Path>,
@@ -391,7 +348,7 @@ pub(super) fn reusable(
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
-pub(super) fn dispatch(
+pub(crate) fn dispatch(
     host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
 ) -> Result<Value> {
@@ -463,12 +420,7 @@ fn dispatch_declared(
     folder: &str,
     id: &str,
 ) -> Result<Value> {
-    validate_prompt(&schedule.prompt)?;
-    let declared = crate::projects::file::store()?
-        .agents
-        .into_iter()
-        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
-        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let declared = declared_agent(schedule, folder, id)?;
     let session = declared
         .session_id
         .as_deref()
@@ -480,19 +432,37 @@ fn dispatch_declared(
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
         return wake_declared(&mut control, schedule, &declared, session, &listed);
     }
-    let agent = found.with_context(|| {
-        format!(
-            "declared_not_running: {id} is {}",
-            if declared.paused {
-                "paused"
-            } else if declared.failed.is_some() {
-                "failed"
-            } else {
-                "not running"
-            }
-        )
-    })?;
+    let agent = found.with_context(|| not_running(&declared))?;
     submit(&mut control, schedule, agent, "live")
+}
+
+/// Declared agent `id` of `folder`, once the schedule's prompt is checked.
+fn declared_agent(
+    schedule: &Schedule,
+    folder: &str,
+    id: &str,
+) -> Result<crate::projects::file::Declared> {
+    validate_prompt(&schedule.prompt)?;
+    crate::projects::file::store()?
+        .agents
+        .into_iter()
+        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
+        .with_context(|| format!("declared_not_running: {id} has not started yet"))
+}
+
+/// Why a declared agent's run found nothing running it.
+fn not_running(declared: &crate::projects::file::Declared) -> String {
+    format!(
+        "declared_not_running: {} is {}",
+        declared.id,
+        if declared.paused {
+            "paused"
+        } else if declared.failed.is_some() {
+            "failed"
+        } else {
+            "not running"
+        }
+    )
 }
 
 /// A declared agent stopped while idle: its conversation resumed, as anyone
@@ -600,13 +570,12 @@ fn send_in_machine(
                 "origin": {"kind": "schedule", "name": schedule.id}}),
         )
         .map_err(|error| uncertain(error, receipt.clone()))?;
-    ensure!(
-        sent["rejected"] != true,
-        DispatchUncertain {
-            receipt: receipt.clone(),
-            source: anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
-        }
-    );
+    if sent["rejected"] == true {
+        return Err(uncertain(
+            anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
+            receipt.clone(),
+        ));
+    }
     receipt["submitted"] = json!(true);
     receipt["send"] = sent;
     Ok(receipt)
@@ -778,12 +747,7 @@ fn dispatch_declared_machine(
     folder: &str,
     id: &str,
 ) -> Result<Value> {
-    validate_prompt(&schedule.prompt)?;
-    let declared = crate::projects::file::store()?
-        .agents
-        .into_iter()
-        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
-        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let declared = declared_agent(schedule, folder, id)?;
     let keys = declared.keys();
     ensure!(
         !keys.is_empty(),
@@ -797,18 +761,7 @@ fn dispatch_declared_machine(
                 .iter()
                 .any(|field| keys.iter().any(|key| agent[*field] == key.as_str()))
         })
-        .with_context(|| {
-            format!(
-                "declared_not_running: {id} is {}",
-                if declared.paused {
-                    "paused"
-                } else if declared.failed.is_some() {
-                    "failed"
-                } else {
-                    "not running"
-                }
-            )
-        })?;
+        .with_context(|| not_running(&declared))?;
     let receipt = json!({"provider": schedule.provider, "action": "live", "mode": "live",
         "requested_tmux_session": schedule.tmux_session, "machine": machine});
     send_in_machine(&client, schedule, &agent, receipt)

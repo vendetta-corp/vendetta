@@ -268,21 +268,8 @@ pub fn share(args: Share) -> Result<()> {
             SLOW,
         ) {
             Ok(said) => {
-                let reloads: Vec<String> = said["reloads"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|reload| reload["sessions"].as_u64().unwrap_or(0) > 0)
-                    .map(|reload| {
-                        format!(
-                            "{} ({} reload once idle)",
-                            reload["name"].as_str().unwrap_or_default(),
-                            reload["sessions"]
-                        )
-                    })
-                    .collect();
                 println!(
-                    "{} {} for {}{}",
+                    "{} {} for {}",
                     if args.off {
                         "Stopped sharing"
                     } else {
@@ -290,11 +277,6 @@ pub fn share(args: Share) -> Result<()> {
                     },
                     said["entry"]["what"].as_str().unwrap_or(&what),
                     to,
-                    if reloads.is_empty() {
-                        String::new()
-                    } else {
-                        format!("; {}", reloads.join(", "))
-                    }
                 );
             }
             Err(error) => refused(&error),

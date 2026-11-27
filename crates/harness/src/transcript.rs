@@ -40,6 +40,47 @@ pub const MAX_IMAGE_BASE64_BYTES: usize = MAX_IMAGE_BYTES.div_ceil(3) * 4;
 /// The most images one message carries.
 pub const MAX_IMAGES: usize = 10;
 
+/// A provider's parse error for a record not fully written yet (an image blob it names,
+/// say): the read fails and the same cursor retries, where any other parse error has its
+/// record said in its place and passed.
+#[derive(Debug)]
+pub struct NotYet;
+
+impl std::fmt::Display for NotYet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The record is not fully written yet; cursor was not advanced")
+    }
+}
+
+/// A reply's images it could not attach, said at the end of its text: the ones past
+/// [`MAX_IMAGES`] and the ones that could not be read. A reply is never refused for its
+/// images, so its text and every later reply still reach the owner.
+pub fn note_images_left_out(text: &mut String, past_limit: usize, unreadable: usize) {
+    let count = |n: usize| {
+        if n == 1 {
+            "1 image".to_owned()
+        } else {
+            format!("{n} images")
+        }
+    };
+    let said = match (past_limit, unreadable) {
+        (0, 0) => return,
+        (past, 0) => format!(
+            "{} not attached: a reply attaches at most ten.",
+            count(past)
+        ),
+        (0, bad) => format!("{} not attached: could not be read.", count(bad)),
+        (past, bad) => format!(
+            "{} not attached: {past} past the ten a reply attaches, {bad} could not be read.",
+            count(past + bad)
+        ),
+    };
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(&format!("_{said}_"));
+}
+
 /// The FNV-1a hash identifying one transcript record.
 pub fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;

@@ -604,70 +604,21 @@ fn app_links_name_the_conversation_by_hash_alone() {
     );
 }
 
-fn job(deadline: Instant) -> Job {
-    Job {
-        message: Arc::new(Message {
-            title: "Test".into(),
-            body: "Test".into(),
-            chat: None,
-        }),
-        deadline,
-        completion: None,
-    }
-}
-
 #[test]
-fn retries_have_a_finite_attempt_budget_and_never_send_expired_jobs() {
-    let stop = AtomicBool::new(false);
-    let mut calls = 0;
-    assert!(!retry(&job(Instant::now() + EXPIRY), &stop, |_, _, _| {
-        calls += 1;
-        false
-    }));
-    assert_eq!(calls, 3);
-    assert!(!retry(&job(Instant::now()), &stop, |_, _, _| panic!(
-        "expired delivery attempted"
-    )));
-    stop.store(true, Ordering::Relaxed);
-    assert!(!retry(
-        &job(Instant::now() + EXPIRY),
-        &stop,
-        |_, _, _| panic!("cancelled delivery attempted")
-    ));
-}
-
-#[test]
-fn slow_backend_cannot_block_desktop_and_queues_are_bounded() {
-    let stop = Arc::new(AtomicBool::new(false));
-    let (entered, enter) = mpsc::channel();
-    let (release, blocked) = mpsc::channel();
-    let slow = spawn_lane("slow-test", stop.clone(), move |_, _, _| {
-        entered.send(()).unwrap();
-        blocked.recv().unwrap();
-        true
-    })
-    .unwrap();
-    slow.sender.send(job(Instant::now() + EXPIRY)).unwrap();
-    enter.recv_timeout(Duration::from_secs(30)).unwrap();
-    for _ in 0..QUEUE_LIMIT {
-        assert!(slow.sender.try_send(job(Instant::now())).is_ok());
+fn startup_ids_from_start_pass_the_check_in_run() {
+    for _ in 0..64 {
+        let id = vendetta_protocol::process::uuid().unwrap();
+        assert!(valid_id(&id), "{id}");
     }
-    assert!(matches!(
-        slow.sender.try_send(job(Instant::now())),
-        Err(mpsc::TrySendError::Full(_))
-    ));
-    let (delivered, delivery) = mpsc::channel();
-    let fast = spawn_lane("desktop-test", stop.clone(), move |_, _, _| {
-        delivered.send(()).unwrap();
-        true
-    })
-    .unwrap();
-    fast.sender.send(job(Instant::now() + EXPIRY)).unwrap();
-    delivery.recv_timeout(Duration::from_secs(30)).unwrap();
-    stop.store(true, Ordering::Relaxed);
-    release.send(()).unwrap();
-    drop(slow.sender);
-    drop(fast.sender);
-    slow.thread.join().unwrap();
-    fast.thread.join().unwrap();
+    for bad in [
+        "",
+        "0123456789abcdef0123456789abcdef",
+        "0123456789ABCDEF-0123-4567-89ab-0123456789ab",
+        "01234567-89AB-4def-8123-456789abcdef",
+        "01234567-89ab-4def-8123-456789abcdef-",
+        "01234567-89ab-4def-8123-456789abcdeg",
+        "../../../../-89ab-4def-8123-456789abcdef",
+    ] {
+        assert!(!valid_id(bad), "{bad}");
+    }
 }

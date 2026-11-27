@@ -1534,9 +1534,6 @@ pub struct Connect {
 pub struct SharingSetResult {
     pub entry: SharingEntry,
     pub on: bool,
-    /// People whose chats reload once idle, and how many.
-    #[serde(default)]
-    pub reloads: Vec<SharingReload>,
 }
 
 /// One store entry: `to` gets `what`.
@@ -1545,13 +1542,6 @@ pub struct SharingSetResult {
 pub struct SharingEntry {
     pub to: String,
     pub what: String,
-}
-
-#[typeshare]
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SharingReload {
-    pub name: String,
-    pub sessions: u32,
 }
 
 #[typeshare]

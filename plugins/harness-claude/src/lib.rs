@@ -697,47 +697,23 @@ fn parse_content<'a>(
         .clone()
         .filter(|block| block["type"] == "image")
         .count();
-    ensure!(
-        image_count <= MAX_IMAGES,
-        "Claude message exceeds the ten-image limit"
-    );
     if text.trim().is_empty() && image_count == 0 {
         return Ok(None);
     }
+    let mut text = text;
     let mut images = Vec::new();
+    // Images go on the final fragment: the first ten that can be read, the rest said.
     if text_end != 0 && text.len() <= text_end {
+        let mut unreadable = 0;
+        let mut past_limit = 0;
         for block in content.filter(|block| block["type"] == "image") {
-            let source = &block["source"];
-            ensure!(
-                source["type"] == "base64",
-                "Unsupported Claude image source"
-            );
-            let mime = source["media_type"]
-                .as_str()
-                .context("Claude image has no media type")?;
-            ensure!(
-                matches!(mime, "image/png" | "image/jpeg" | "image/webp"),
-                "Claude image must be JPEG, PNG, or WebP"
-            );
-            let data = source["data"]
-                .as_str()
-                .context("Claude image has no data")?;
-            ensure!(
-                !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
-                "Claude image exceeds the 8 MiB limit or is empty"
-            );
-            let bytes = STANDARD
-                .decode(data)
-                .context("Invalid Claude image base64")?;
-            ensure!(
-                !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
-                "Claude image exceeds the 8 MiB limit or is empty"
-            );
-            images.push(MessageImage {
-                mime_type: mime.to_owned(),
-                data: data.to_owned(),
-            });
+            match read_image(block) {
+                Ok(_) if images.len() == MAX_IMAGES => past_limit += 1,
+                Ok(image) => images.push(image),
+                Err(_) => unreadable += 1,
+            }
         }
+        vendetta_harness::note_images_left_out(&mut text, past_limit, unreadable);
     }
     Ok(Some(Message {
         id: value["uuid"].as_str().unwrap().to_owned(),
@@ -747,6 +723,40 @@ fn parse_content<'a>(
         final_reference: None,
         schedule_run: None,
     }))
+}
+
+/// One image block, validated: base64 JPEG, PNG, or WebP within the size bound.
+fn read_image(block: &Value) -> Result<MessageImage> {
+    let source = &block["source"];
+    ensure!(
+        source["type"] == "base64",
+        "Unsupported Claude image source"
+    );
+    let mime = source["media_type"]
+        .as_str()
+        .context("Claude image has no media type")?;
+    ensure!(
+        matches!(mime, "image/png" | "image/jpeg" | "image/webp"),
+        "Claude image must be JPEG, PNG, or WebP"
+    );
+    let data = source["data"]
+        .as_str()
+        .context("Claude image has no data")?;
+    ensure!(
+        !data.is_empty() && data.len() <= MAX_IMAGE_BASE64_BYTES,
+        "Claude image exceeds the 8 MiB limit or is empty"
+    );
+    let bytes = STANDARD
+        .decode(data)
+        .context("Invalid Claude image base64")?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= MAX_IMAGE_BYTES,
+        "Claude image exceeds the 8 MiB limit or is empty"
+    );
+    Ok(MessageImage {
+        mime_type: mime.to_owned(),
+        data: data.to_owned(),
+    })
 }
 
 /// The user-input content of a record, for reminder association.

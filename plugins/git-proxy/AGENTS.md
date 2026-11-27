@@ -9,7 +9,8 @@ which the Claude proxy and the GitHub plugin also use.
   (each of the admin's machines and each machine of a person who takes the admin's git login) that
   the worker names in `src/git_proxy.rs` (`git_targets`), and the `gitconfig` beside it, written
   after the socket is served. It reports the hosts it serves and each target's counts
-  (`git_report`), which `vendetta git-proxy status` and `capabilities` read.
+  (`git_report`), which `capabilities` and `vendetta git-proxy status` read, the plugin's
+  command (`status.rs`), through the worker's `git_login`.
 - `crates/git-proxy`: `git.rs`, a SOCKS5 proxy git reaches by the target's `gitconfig`, forwarding
   only smart-HTTP clone, fetch, and push to `[plugins.git-proxy.hosts]` with a token from a
   `TokenSource` held in memory; `listen.rs`, the per-target sockets (private folder,

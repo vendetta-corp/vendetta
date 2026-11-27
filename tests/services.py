@@ -155,6 +155,13 @@ def wait(predicate, message, timeout=30):
     return waiting.wait(predicate, message, timeout, every=.1)
 
 
+def own_services(control):
+    """The services this test's plugins serve: the worker also runs the shipped
+    harness plugins beside its binary, which serve their own."""
+    return [service for service in control.call('services')['services']
+            if service['plugin'] in ('echo', 'caller')]
+
+
 def plugin_pid(script):
     for entry in Path('/proc').iterdir():
         if entry.name.isdigit():
@@ -232,7 +239,7 @@ command = ["{sys.executable}", "{root / 'caller.py'}", "{caller_log}", "{request
             for plugin_log in (echo_log, caller_log):
                 wait(lambda: plugin_log.exists() and 'ready' in plugin_log.read_text(),
                      lambda: f'A plugin did not start:\n{log.read_text()[-2000:]}')
-            listed = control.call('services')['services']
+            listed = own_services(control)
             assert [service['name'] for service in listed] == ['echo', 'tasks'], listed
             echo = listed[0]
             assert echo['plugin'] == 'echo' and echo['events'] == [], echo
@@ -331,7 +338,7 @@ command = ["{sys.executable}", "{root / 'caller.py'}", "{caller_log}", "{request
             os.kill(plugin_pid(root / 'echo.py'), 9)
             failed = waiting.receive(pending, timeout=15)
             assert 'service_gone' in (failed.get('error') or ''), failed
-            wait(lambda: control.call('services')['services'] == [], 'Services outlived their plugin',
+            wait(lambda: own_services(control) == [], 'Services outlived their plugin',
                  timeout=10)
             waiting.close()
             control.close()

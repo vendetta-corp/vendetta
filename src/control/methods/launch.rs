@@ -126,10 +126,9 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
             "A manager starts in its project's Agents tab, not a terminal window"
         );
         ensure!(
-            args.task.as_ref().is_none_or(|task| task.len() <= MAX_TASK
-                && !task
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+            args.task
+                .as_ref()
+                .is_none_or(|task| task.len() <= MAX_TASK && vendetta_protocol::plain(task)),
             "A manager's request is at most {MAX_TASK} bytes of text"
         );
         control.check_team_call(&args.members)?;
@@ -158,11 +157,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     ensure!(
         args.prompt
             .as_ref()
-            .is_none_or(|prompt| !prompt.trim().is_empty()
-                && prompt.len() <= MAX_TASK
-                && !prompt
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+            .is_none_or(|prompt| vendetta_protocol::text_ok(prompt, MAX_TASK)),
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
@@ -181,17 +176,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     let images = args
         .images
         .iter()
-        .map(|image| {
-            let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
-                &image.data,
-            )?)?;
-            ensure!(
-                decoded.mime() == image.mime_type,
-                "Image type does not match its bytes"
-            );
-            Ok(decoded)
-        })
+        .map(|image| decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
     ensure!(
         !args.ephemeral || args.placement != Placement::Terminal,
@@ -541,11 +526,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     ensure!(
         args.prompt
             .as_ref()
-            .is_none_or(|prompt| !prompt.trim().is_empty()
-                && prompt.len() <= MAX_TASK
-                && !prompt
-                    .chars()
-                    .any(|c| c.is_control() && c != '\n' && c != '\t')),
+            .is_none_or(|prompt| vendetta_protocol::text_ok(prompt, MAX_TASK)),
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
@@ -555,17 +536,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     let images = args
         .images
         .iter()
-        .map(|image| {
-            let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
-                &image.data,
-            )?)?;
-            ensure!(
-                decoded.mime() == image.mime_type,
-                "Image type does not match its bytes"
-            );
-            Ok(decoded)
-        })
+        .map(|image| decode_image(&image.mime_type, &image.data))
         .collect::<Result<Vec<_>>>()?;
     let pane = args.server_key.as_deref().zip(args.pane.as_deref());
     let delivered = control.deliver_first(

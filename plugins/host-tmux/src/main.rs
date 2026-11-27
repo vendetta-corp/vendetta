@@ -19,7 +19,7 @@ use vendetta_protocol::Heartbeat;
 use vendetta_tmux::Tmux;
 use vendetta_ui_common::{
     icons::{IconSet, Icons},
-    plugin::{load_config, terminating, watch_termination},
+    plugin::{load_config, terminating},
 };
 
 /// How often the config and the tmux server are checked for the shortcuts.
@@ -87,10 +87,7 @@ struct Plugins {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
@@ -101,8 +98,7 @@ fn run() -> Result<()> {
         (8..=200).contains(&settings.tab_label_width),
         "plugins.host-tmux.tab_label_width must be 8..200"
     );
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let client = vendetta_protocol::Client::from_env("host-tmux")?;
     // The worker's server, so every Vendetta process agrees on it.
     let socket = client.welcome().tmux_socket.clone();

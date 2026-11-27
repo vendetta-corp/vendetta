@@ -3,12 +3,11 @@
 //! and teams, by conversation key, the process key until the provider names
 //! one, across restarts and resumes. A key leaves only when the owner
 //! changes it, sets the other, or deletes its conversation by hand.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
+use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -54,7 +53,7 @@ pub(crate) fn rename(kept: &mut Kept, pairs: &[(String, String)]) -> bool {
 }
 
 /// Drops every key `gone` says is gone for good.
-pub(super) fn forget(kept: &mut Kept, gone: impl Fn(&str) -> bool) -> bool {
+pub(crate) fn forget(kept: &mut Kept, gone: impl Fn(&str) -> bool) -> bool {
     let before = kept.len();
     kept.retain(|key| !gone(key));
     kept.len() != before
@@ -64,135 +63,147 @@ fn directory() -> PathBuf {
     vendetta_protocol::state_directory()
 }
 
-type Cache = Option<(Option<(SystemTime, u64)>, Result<Arc<Kept>, String>)>;
+type Stamp = Option<(SystemTime, u64)>;
+type Cache<T> = Option<(PathBuf, Stamp, Result<Arc<T>, String>)>;
 
-/// A saved set of conversation keys in the state directory.
-pub(crate) struct Store {
+/// A saved value in the state directory, private, changed under its lock,
+/// and reread only when the file changes: kept and ephemeral conversations,
+/// mutes, teams, and shares.
+pub(crate) struct Store<T = Kept> {
     file: &'static str,
     lock: &'static str,
-    /// What the set holds, for errors.
+    /// What the file holds, for errors.
     what: &'static str,
-    cache: Mutex<Cache>,
+    max_bytes: u64,
+    pretty: bool,
+    cache: Mutex<Cache<T>>,
 }
 
 /// The owner's kept conversations, `kept.json`.
-pub(crate) static KEPT: Store = Store::new("kept.json", "kept.lock", "kept conversations");
+pub(crate) static KEPT: Store<Kept> = Store::new("kept.json", "kept.lock", "kept conversations");
 /// The owner's ephemeral conversations, `ephemeral.json`: each goes once
 /// idle for `[auto_delete] ephemeral_after`.
-pub(crate) static EPHEMERAL: Store = Store::new(
+pub(crate) static EPHEMERAL: Store<Kept> = Store::new(
     "ephemeral.json",
     "ephemeral.lock",
     "ephemeral conversations",
 );
 
-impl Store {
-    const fn new(file: &'static str, lock: &'static str, what: &'static str) -> Self {
+impl<T> Store<T>
+where
+    T: Clone + Default + PartialEq + Serialize + DeserializeOwned,
+{
+    /// `file`, changed under `lock`, of at most 2 MiB, saved compact.
+    pub(crate) const fn new(file: &'static str, lock: &'static str, what: &'static str) -> Self {
         Self {
             file,
             lock,
             what,
+            max_bytes: MAX_BYTES,
+            pretty: false,
             cache: Mutex::new(None),
         }
     }
 
-    /// When the saved set last changed, as far as the file tells.
-    pub(crate) fn stamp(&self) -> Option<(SystemTime, u64)> {
-        let meta = fs::metadata(directory().join(self.file)).ok()?;
+    /// At most `max_bytes`.
+    pub(crate) const fn max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Saved as indented JSON.
+    pub(crate) const fn pretty(mut self) -> Self {
+        self.pretty = true;
+        self
+    }
+
+    /// When the saved value last changed, as far as the file tells.
+    pub(crate) fn stamp(&self) -> Stamp {
+        Self::stamp_in(&directory().join(self.file))
+    }
+
+    fn stamp_in(path: &Path) -> Stamp {
+        let meta = fs::metadata(path).ok()?;
         Some((meta.modified().ok()?, meta.len()))
     }
 
-    /// Every key, reread only when the file changes. Unreadable is none:
-    /// for showing only; auto-delete reads `checked`.
-    pub(crate) fn current(&self) -> Arc<Kept> {
+    /// The value, reread only when the file changes. Unreadable is the
+    /// default: for showing only; auto-delete reads `checked`.
+    pub(crate) fn current(&self) -> Arc<T> {
         self.checked().unwrap_or_default()
     }
 
-    /// Every key, or why the saved ones cannot be read; auto-delete deletes
+    /// The value, or why the saved one cannot be read; auto-delete deletes
     /// nothing then.
-    pub(super) fn checked(&self) -> Result<Arc<Kept>, String> {
-        let stamp = self.stamp();
+    pub(crate) fn checked(&self) -> Result<Arc<T>, String> {
+        self.checked_in(&directory())
+    }
+
+    pub(crate) fn checked_in(&self, dir: &Path) -> Result<Arc<T>, String> {
+        let stamp = Self::stamp_in(&dir.join(self.file));
         let mut cache = self
             .cache
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((cached, kept)) = cache.as_ref()
+        if let Some((cached_dir, cached, value)) = cache.as_ref()
+            && cached_dir == dir
             && *cached == stamp
         {
-            return kept.clone();
+            return value.clone();
         }
-        let kept = self
-            .read(&directory())
+        let value = self
+            .read(dir)
             .map(Arc::new)
             .map_err(|error| format!("{error:#}"));
-        *cache = Some((stamp, kept.clone()));
-        kept
+        *cache = Some((dir.to_owned(), stamp, value.clone()));
+        value
     }
 
-    /// Changes the saved set under its lock; saves only what `change`
+    /// Changes the saved value under its lock; saves only what `change`
     /// accepted, and only when it changed something.
-    pub(crate) fn update<T>(&self, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+    pub(crate) fn update<R>(&self, change: impl FnOnce(&mut T) -> Result<R>) -> Result<R> {
         self.update_in(&directory(), change)
     }
 
-    fn update_in<T>(&self, dir: &Path, change: impl FnOnce(&mut Kept) -> Result<T>) -> Result<T> {
+    pub(crate) fn update_in<R>(
+        &self,
+        dir: &Path,
+        change: impl FnOnce(&mut T) -> Result<R>,
+    ) -> Result<R> {
         vendetta_protocol::private_state_directory(dir)?;
         let lock = vendetta_protocol::open_state_file(dir, self.lock, true)?;
         lock.lock()?;
         let before = self.read(dir)?;
-        let mut kept = before.clone();
-        let result = change(&mut kept)?;
-        if kept != before {
-            self.write(dir, &kept)?;
+        let mut value = before.clone();
+        let result = change(&mut value)?;
+        if value != before {
+            self.write(dir, &value)?;
         }
         Ok(result)
     }
 
-    fn read(&self, dir: &Path) -> Result<Kept> {
-        let file = match vendetta_protocol::open_state_file(dir, self.file, false) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(Kept::new());
-            }
-            Err(error) => return Err(error),
-        };
-        let mut raw = Vec::new();
-        file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-        ensure!(
-            raw.len() as u64 <= MAX_BYTES,
-            "Saved {} exceed their size limit",
-            self.what
-        );
-        serde_json::from_slice(&raw).with_context(|| format!("Invalid saved {}", self.what))
+    pub(crate) fn read(&self, dir: &Path) -> Result<T> {
+        vendetta_protocol::load_state(
+            dir,
+            self.file,
+            self.max_bytes,
+            format_args!("Saved {} exceed their size limit", self.what),
+            format_args!("Invalid saved {}", self.what),
+        )
     }
 
-    fn write(&self, dir: &Path, kept: &Kept) -> Result<()> {
-        let raw = serde_json::to_vec(kept)?;
-        let temporary = dir.join(format!(
+    fn write(&self, dir: &Path, value: &T) -> Result<()> {
+        let raw = if self.pretty {
+            serde_json::to_vec_pretty(value)?
+        } else {
+            serde_json::to_vec(value)?
+        };
+        let temporary = format!(
             "{}.{}.tmp",
             vendetta_protocol::process::uuid()?,
             self.lock.trim_end_matches(".lock")
-        ));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temporary)?;
-        let result = (|| -> Result<()> {
-            file.write_all(&raw)?;
-            file.sync_all()?;
-            fs::rename(&temporary, dir.join(self.file))?;
-            File::open(dir)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+        );
+        vendetta_protocol::write_state(dir, self.file, &temporary, &raw)
     }
 }
 

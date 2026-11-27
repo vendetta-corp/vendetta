@@ -2,7 +2,7 @@
 title: "Control protocol"
 description: "The reference for the notification worker's control socket, the only way plugins reach Vendetta."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/protocol.md"
-lastUpdated: 2026-11-25
+lastUpdated: 2026-11-26
 lead: false
 ---
 
@@ -114,6 +114,7 @@ connections always scan afresh.
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `harnesses` | A [harness](#harnesses) was declared, went down, or came back; reread `harnesses`. |
+| `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -228,6 +229,10 @@ sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
 window_index, window_name}` entry per session that shows the pane, ordered by
 session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 
+`list_agents` and `list_history` entries carry `annotations: {PLUGIN: {key: value}}` while a
+supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
+when none do.
+
 `team_working` is `true` on a manager whose own `state` is `idle` while an agent anywhere
 beneath it (its members, their members, any depth, by `teams`) is live with `state`
 `running`, `input`, or `approval`, `question_pending`, or `starting`; `false` on every other
@@ -235,6 +240,29 @@ entry. `state` stays the agent's own, so delivery and idle checks read it unchan
 show `team_working` as its own status, "Team working", wherever they show an agent's state.
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
+
+## Annotations and notes
+
+A supervised plugin marks agents with `annotate_agents {set: [{conversation_key, key,
+value}]}`: up to 512 changes a call, applied whole or refused whole. `key` is 1–32 of
+`a-z`, `0-9`, `_`, `-`; `value` a bool, a whole i64 (such as a time in ms), a text of one
+line and at most 120 characters, or `null`, which removes the key. A plugin uses at most 4
+distinct keys across all its connections and agents, and annotates at most 4096
+conversations; a call past either is refused. `list_agents` and `list_history` entries
+whose `conversation_key` is named carry them as `annotations.{PLUGIN}.{key}`. They live in
+the worker's memory and go when the connection that set them ends; a restarted plugin sets
+them again. A change publishes `agents` and `history`. One key has a meaning clients read
+from any plugin: `reload_pending: true` is a session that reloads for new tools once idle
+(the apps' chat `reload_pending`). Clients show no other: a plugin that annotates says what its
+keys mean to whichever client reads them.
+
+`agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note
+for that conversation's chat to the newest 64 the worker keeps in memory, with the worker's
+own (such as the [shared tools'](#shared-skills-and-mcp-servers) reloads), and publishes
+`notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
+plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
+written after they started, once, as a notice in the conversation's chat; a note whose
+conversation has no chat goes nowhere.
 
 ## Harnesses
 
@@ -434,6 +462,32 @@ Vendetta command feed, not yet told: your agents' events while the owner is in c
   > the reply's opening, 500 characters
 ```
 
+## Activity
+
+The activity feed lists what agents did that may alert, whether or not it alerted
+anyone, and where the worker sent it: for any supervised plugin, such as an
+overview, to show or act on. The worker keeps the newest 512 entries in memory,
+and only while a connection subscribes to `activity`; nothing is persisted or
+replayed. Entries are numbered from 1 in each worker, so a restart starts again
+from 1.
+
+| Method | Notes |
+|---|---|
+| `activity {after}` | `{events, lost, seq}`: the entries numbered above `after` (default 0), oldest first, and `seq` the newest entry's number, 0 before any. `lost` is true when entries after `after` are gone, or `after` is above `seq`, as a number from an earlier worker is; `events` then holds every entry left. Supervised plugins only. |
+
+Each entry: `{seq, at_ms, kind, conversation_key, process_key, provider, project,
+title, text, anchor, route}`. `kind` is `finished`, `question`, `approval`,
+`error`, or `exited`; `at_ms` when the agent's state changed. `text` is a finished
+turn's reply or what a question or error says, one plain paragraph of at most 400
+characters, empty when unknown; `anchor` the reply's anchor, as reply links take it.
+`route {owner, managers, muted, member, manager, master}`: whether the owner was
+alerted, the manager keys it was relayed to, whether the owner muted it, whether it
+is a team member, a manager, or the Master.
+
+Subscribe to `activity`, read `activity {after: 0}`, then on each `activity`
+event (or `resync`) read `activity {after: SEQ}` with the last answer's `seq`. On
+`lost`, reset what you show from `events`.
+
 ## Project files
 
 A project's `vendetta.toml` ([Project file](/running/project-file/)) declares agents the worker
@@ -587,6 +641,8 @@ Supervised plugins only:
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
+| `annotate_agents {set: [{conversation_key, key, value}]}` | [Annotations](#annotations-and-notes) on agents' conversations, held while this connection lasts. |
+| `agent_note {conversation_key, text}` | A one-line [note](#annotations-and-notes) for the conversation's chat. |
 
 Supervised plugins and the owner; `schedule_snapshot`, `overview`, `project_colors`,
 and `canvas_color` any caller no agent runs. They
@@ -598,7 +654,7 @@ neither list nor touch.
 | `delete_selection {plan}` | Carries out a deletion the owner confirmed in the chooser: terminals to close and conversations with their Telegram topics, Discord channels, and app chats. The worker rebuilds the plan from its own state and refuses if anything changed; the chooser and its ancestors are never closed. |
 | `plan_history_deletion {id}` | What deleting an exited `list_history` entry deletes, for the owner to confirm: `{plan, title, provider, project, conversation_key, topics:[{platform, name}]}`, each topic's `platform` `telegram`, `discord`, or `app` and its `name` without status symbols. Refuses a live agent. |
 | `plan_selection {targets, entries, scopes}` | The owner's: the deletion plan for what they selected, `{plan, places}`, built from the worker's own state as `delete_selection` rebuilds it: `targets` the terminals to close as `[kind, location]`, `entries` the `list_history` entries to delete, each with the topics and chats bound to it and where they live, and `scopes` the selection's projects, windows, and panes, whose members it lists; `places` is `[topic, {platform, name}]` for each topic and chat, for showing. The chooser shows it and hands `plan` back unchanged. |
-| `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. |
+| `delete_history {plan}` | Deletes the confirmed entry: only while it is still exited and its plan, topics included, is unchanged. Conversation files stay. The entry leaves the history at once; each router deletes its topic or chat once it runs, and never retries an uncertain one. These four refuse (`owner_only`) a plan holding a conversation the owner keeps to every supervised plugin but `app`, `telegram`, and `discord`, which relay the owner's own decisions. |
 | `schedule_snapshot` | `{records, running, runs}`: every schedule, whether the schedule worker runs, and the newest runs. |
 | `overview` | The dashboard every client renders: `{as_of_ms, attention, running, ready, ended, schedules, tasks, project_files}`. Agents are `{id, title, provider, project, state, detail, updated_ms, pane, pid, process_key, conversation_key, manager, managers, muted, kept}`, and `ended` ones `deletes_ms` as `list_history` has it; a live agent with an exact transcript (OMP, Codex, Claude) also has `peek`, its newest three prompts, replies, and in-between text, oldest first, as `{owner, response, text, ts_ms}` with `text` one plain paragraph of at most 400 characters. Agents have `state` `question`, `approval`, `running`, `starting` (listed with `running`), `team_working` (an idle manager whose tree works, as `list_agents` marks it; listed with `running`), `idle`, `unknown`, or `exited`, and agents of the configured Master project titled `Master`: `attention` the longest waiting first, `running` and `ready` the newest first, `ended` the conversations that exited in the last day, newest first, with a `list_history` `id`. `schedules` is `{available, worker_running, paused, next:[{id, provider, project, prompt, reminder, next_ms}], problems:[{…, status, at_ms}]}`, `status` `failed`, `uncertain`, or `recovery`. `tasks` is `{available, timezone, pending, message, items:[{id, title, project, due_ms, all_day, deadline, overdue}]}`: unfinished, unsnoozed tasks due or starting by the end of today, overdue first; never a partial list. |
 | `project_colors {}` | `{colors: [{project, person?, color}]}`: every project colour the worker keeps, live or not; a live project without one takes one first, from one read of the agents, Chats before the rest, those needing the owner first, then the busiest. Each project keeps the colour it was first given, 0 to 11 (hue `45 + 30 × color` degrees), the first in the order 0, 6, 3, 9, 1, 7, 4, 10, 2, 8, 5, 11 that no other live project has, or the least used. |
@@ -807,7 +863,7 @@ only these, with the caller's shares applied:
   ([Notes between people](#notes-between-people)), the note written as the caller;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
-  `jobs {}`, `reload_sessions {}`, `shared_status {names}`, and the
+  `jobs {}`, and the
   [container project](#container-projects) methods; to the admin only, from a person:
   `proxy_target {machine}`, which makes that machine a [Claude proxy](#claude-proxy) and
   [git proxy](#git-proxy) target of theirs before its container exists, `{claude, git,
@@ -979,7 +1035,7 @@ these. None needs root.
 | Method | Notes |
 |---|---|
 | `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle. `{entry: {to, what}, on, reloads: [{name, sessions}]}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_master` (a person's Master's project), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle ([shared skills](#shared-skills-and-mcp-servers)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_chats` (a person's Chats), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
 | `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
@@ -1105,14 +1161,15 @@ call to the plugin. Types are `vendetta-protocol`'s `services` module.
 | Method | Caller | Result |
 |---|---|---|
 | `set_services {services}` | supervised plugins | Replaces this plugin's services (at most 8); they end with its connection. Publishes `services`. |
-| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people, limits}]}]}`, by name. |
-| `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
+| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people, limits, remote}]}]}`, by name. |
+| `service_call {service, method, args?, deadline_ms?, at?}` | whoever the method's `callers` name; with `at`, supervised plugins and the owner | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. `at` calls another worker's copy ([Calls across workers](#calls-across-workers)). |
 | `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
 | `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
 | `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised, by the [`tasks`](#tasks) service. |
 
 A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
-max_result?, max_calls?, people?, limits?}`; `limits` names the method's own bounds on what
+max_result?, max_calls?, people?, limits?, remote?}`; `remote` lists the other workers
+whose calls it takes, `host` and `admin` ([Calls across workers](#calls-across-workers)); `limits` names the method's own bounds on what
 it takes, such as `{max_seconds: 1800}`, for callers to read: up to 8 whole numbers, each
 named in lowercase letters and `_`, listed by `services {}` and not checked otherwise.
 `people` `{each, all, max_args?, fill?}` lets people under
@@ -1151,6 +1208,26 @@ ends, the call is cancelled; either way the worker publishes `service_cancelled
 gets. When the plugin's connection ends, its calls fail with `service_gone` and its
 services go. Other errors: `service_unknown`, `service_refused` (not a caller the
 method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+
+### Calls across workers
+
+`service_call` with `at` calls another worker's copy of a method, one way only: a host
+into its [machines](/running/machines/) over their links, the admin into a person's worker over
+theirs. A machine calls out to no worker, and no person calls another.
+
+| `at` | Goes to | Result |
+|---|---|---|
+| `{machine: NAME}` | that machine | The plugin's `result` |
+| `{machines: "all"}` | every machine this worker links, at once | `{results: [{machine, result}` or `{machine, error}]}`, by name |
+| `{person: NAME}` | that person's worker, from the admin's | The plugin's `result` |
+
+The far worker runs only a method whose `remote` names the caller, `host` or `admin`
+(`service_refused` otherwise), as its own call: `caller` is `{kind: "worker", on_behalf:
+"host"}` or `{…, on_behalf: "admin"}`. `deadline_ms`, 10 000 when none, bounds it there
+as any call; the link waits 5 s longer. `args` are at most 23 MiB. A call is written
+once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
+may have run) and the far worker cancels it. Other errors: `machine_unknown`,
+`person_unknown`, `machine_unreachable`, `peer_unreachable`, and the far side's own.
 
 ### Methods the worker asks for
 
@@ -1543,28 +1620,35 @@ saves back for the admin's Claude.
 | Method | Callers | Result |
 |---|---|---|
 | `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
-| `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
-| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload, which the admin's worker asks after a `sharing_set` that changes the machine's servers; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
+| `share_clash_names {}` | the plugin that proxies | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
+| `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that proxies | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
 
-Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
-{skills, mcp}, machines: {NAME: {skills, mcp}}}`, how many of their sessions predate the shared
-servers or wait to reload, and which of the asked names they have their own of in each machine
-that answered within three seconds (`clashes` is empty for a person: the host's Claude is the
-admin's) (theirs win: left out for them there).
-The admin asks its own machines the same with `shared_reload_status {names}`.
-`reload_sessions {}` starts their reload; the admin's worker asks it after a `sharing_set`
-that changes any of their targets' servers, or at their next link when they were out of
-reach.
-
-Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
-the plugin (a person's, a machine's) watches it: when the skills change, each idle
-Claude session runs `/reload-plugins` (its conversation and cache stay); when the servers
-change, sessions that started before are stale until the reload the admin's worker starts runs
-`/reload-plugins --force` in each, once idle (`reload_pending` on `list_agents` until
-then), never in a session working, asking, or awaiting approval, and never again for the
-same change. Done is the Mod registering again; then `agent_notes` gets the chat's note. A
-changed server definition needs no reload: the bridge connects again and tells Claude
+Each target's `shared/state.json` is `{skills, mcp}` digests. In each machine, the Claude
+harness plugin (`harness-claude`) watches it: when the skills change, each idle Claude session
+runs `/reload-plugins` (its conversation and cache stay). When the servers change, sessions that
+started before are stale until the admin's reload runs `/reload-plugins --force` in each, once
+idle, never in a session working, asking, or awaiting approval, and never again for the same
+change, across a restart of the plugin too. Done is the Mod registering again; then the chat
+gets the note "Reloaded to pick up new tools from NAME" ([`agent_note`](#annotations-and-notes)),
+or once, for a session the reload could not reach, "Restart this conversation to use the new
+tools from NAME". A session waiting for it carries the `reload_pending` annotation. A changed
+server definition needs no reload: the bridge connects again and tells Claude
 `notifications/tools/list_changed`.
+
+The admin's reload: once the proxy delivered a change to the servers a target offers, it calls
+`claude-shared` `reload {from}` on the worker of that target's machines, the admin's own or the
+person's (`at: {person}`), which hands it to every machine it links (`at: {machines: "all"}`)
+and follows their notes into its own chats for a day. A person it cannot reach is asked again at
+the next look; a call that may have run is never sent again. Every 15 s the proxy asks each
+person and the admin's own worker `status {names}` with `share_clash_names`'s names, and reports
+the answers with `share_clashes_report`.
+
+The `claude-shared` service (`remote` host and admin; in a machine any caller of its own, on a host only plugins and the admin's worker):
+
+| Method | Inside a machine | On a host |
+|---|---|---|
+| `reload {from?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [machine]}`, each machine's sessions keyed as this worker names them. |
+| `status {after?, names?}` | `{stale, pending, notes}`, its notes after `after`, and with `names` `{skills, mcp}` its own of them (`clashes`). | `{stale, pending, clashes, machines: {NAME: {skills, mcp}}}`: counts as followed, `clashes` empty (a host's Claude folders are the admin's), and each machine's own names that answered within three seconds. |
 
 ## Tailscale
 
@@ -1580,15 +1664,24 @@ config; the endpoint's plugin asks for it with `app_address`.
 |---|---|---|
 | `expose_targets {}` | the plugin that exposes | `{targets: [{id: "admin"\|"instance:NAME", instance?, port}]}`: the port of the app [`endpoint`](#methods-the-worker-asks-for), and every instance not being removed. |
 | `expose_sync {}` | any | Publishes `expose`, so the plugin passes now; `people add` and `remove` call it, then poll `tailnet`. `{}`. |
-| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. |
+| `expose_report {node, targets}` | the plugin that exposes | Its status, whole; kept until the next report or until its connection ends. A report over the limits below is refused. |
 | `app_address {}` | any | `{url, port}`: this worker's app endpoint's address in use (where the worker moved it, else the endpoint's own `public_url`) and its listen port; each `null` without an endpoint. The endpoint's plugin uses `url` for pairing and links; `vendetta page link` and `people add` read it. |
-| `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note`; or `{plugin: "unavailable", node: null, targets: []}`. |
+| `tailnet {}` | any | The latest report with `plugin: "running"`, each target with `port_url`, `service_url`, `url` (the address in use), and `note` (the plugin's, else the state's, then "Until then: PORT ADDRESS" while waiting or unavailable); or `{plugin: "unavailable", node: null, targets: []}`. |
 
 `node`: `{host, tags, ports}` (every port tailscale serves, anything's), or `{error}`.
 Each target: `{id, port, port_state: "served"|"taken"|"failed"|"unknown", port_error?,
-service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?}`. `waiting` is
-served but not answering, as before a tailnet admin defines its Service and approves its
-host. `note` is a sentence for the CLI, its one-time steps among them (the apps show
-`people_overview`'s `fix` instead): define `svc:NAME`
-with endpoint `tcp:443`, then approve this machine as its host or add the policy. `policy` (top level, and on each
-`waiting` target) is the tailnet policy that approves every current name at once.
+service?, host?, state: "off"|"waiting"|"answering"|"unavailable", error?, note?,
+fix_steps?}`. `waiting` is served but not answering, as before a tailnet admin defines
+its Service and approves its host. The plugin's words for the owner:
+
+- `note`: a sentence for the CLI, at most 500 characters, no control characters.
+- `fix_steps`: at most 4 `{label, detail?, url?, copy?}`: `label` at most 80
+  characters, `detail` 300, both without control characters; `url` `https://` only;
+  `copy` text to copy, at most 8 KiB, newlines and tabs allowed. People's Fix
+  (`people_overview`'s `fix`) shows them in order under "Fix NAME's address" and "NAME can
+  use PORT ADDRESS until then"; without them, a step saying the name is waiting, or why
+  it can't be served.
+
+Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with
+endpoint `tcp:443`, approve this machine as its host, or copy the tailnet policy that
+approves every current name at once.

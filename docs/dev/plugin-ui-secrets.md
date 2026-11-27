@@ -2,7 +2,7 @@
 
 The Secrets settings ([Secrets](plans/secrets.md#surfaces)), a [settings
 page](plugin-ui-settings.md) the worker publishes as plugin `vendetta`
-(`src/secrets/page.rs`).
+(`crates/secrets/src/page.rs`).
 
 Contribution `secrets` (`settings`, "Secrets", `icon: key`, `badge` 1 while a config
 change waits for the owner, `on: {page: "secrets"}`). Page `secrets`, built from the

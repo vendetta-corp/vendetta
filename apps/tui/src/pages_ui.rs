@@ -1230,10 +1230,7 @@ impl Screen {
             return;
         };
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(read_answers(&worker, &agent));
-        });
+        let receiver = crate::background(move || read_answers(&worker, &agent));
         self.reading = Some((key, receiver));
     }
 
@@ -1271,11 +1268,8 @@ impl Screen {
             return;
         }
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
         let key = agent.key.clone();
-        std::thread::spawn(move || {
-            let _ = sender.send((key, send_answer(&worker, &agent, &answers, n)));
-        });
+        let receiver = crate::background(move || (key, send_answer(&worker, &agent, &answers, n)));
         self.answering = Some(receiver);
     }
 
@@ -1382,11 +1376,10 @@ impl Screen {
         let id = request.id.clone();
         let picked = self.vaults.get(&id).cloned();
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
+        let receiver = crate::background(move || {
             let call = |method: &str, params: Value| worker.call(method, params);
             let result = crate::secrets_ui::decide(&call, &request, choice, picked.as_ref());
-            let _ = sender.send((id, result));
+            (id, result)
         });
         self.deciding = Some(receiver);
     }
@@ -1521,9 +1514,7 @@ impl Screen {
         }
         // A card's answers, by their number.
         if let KeyCode::Char(digit @ '1'..='9') = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
             && action.is_none()
         {
             self.answer(usize::from(digit as u8 - b'1'));
@@ -1620,9 +1611,7 @@ impl Screen {
         };
         let mut filter = view.filter.clone();
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             filter.query.push(character);
         } else {
@@ -1823,9 +1812,7 @@ impl Screen {
         // In a field, keys type (Space flips a switch); the arrows, Tab, and
         // Enter move between the fields and on to the choices.
         if let Some(at) = asking.typing {
-            let plain = !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let plain = crate::keys::plain(&key);
             let toggle = asking.ask.fields[at].toggle;
             match key.code {
                 KeyCode::Esc => self.asking = None,
@@ -1863,11 +1850,7 @@ impl Screen {
             return;
         }
         let picked = match (key.code, action) {
-            (KeyCode::Char(digit @ '1'..='9'), _)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            (KeyCode::Char(digit @ '1'..='9'), _) if crate::keys::plain(&key) => {
                 Some(usize::from(digit as u8 - b'1'))
             }
             (_, Some(Action::Confirm)) => asking.selected,
@@ -2019,10 +2002,7 @@ impl Screen {
             Some(key)
         });
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(worker.call("ui_call", params));
-        });
+        let receiver = crate::background(move || worker.call("ui_call", params));
         self.calls.push((plugin.to_owned(), switch, receiver));
     }
 
@@ -2081,11 +2061,8 @@ impl Screen {
             return;
         };
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
         self.status = Some(("Finding that chat's agent…".into(), false));
-        std::thread::spawn(move || {
-            let _ = sender.send(links::conversation_agent(&worker, &key));
-        });
+        let receiver = crate::background(move || links::conversation_agent(&worker, &key));
         self.routing = Some(receiver);
     }
 
@@ -2110,31 +2087,24 @@ impl Screen {
         };
         let chat = chat.then(|| self.chat_key_label.clone());
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
         self.status = Some((format!("Opening {title}…"), false));
-        std::thread::spawn(move || {
-            let said = match links::page_link(&worker, &page) {
-                Ok((link, web)) => {
-                    let opened = worker.open(&link);
-                    (
-                        links::said(&title, &link, web, opened, chat.as_deref()),
-                        false,
-                    )
-                }
-                Err(error) => (error, true),
-            };
-            let _ = sender.send(said);
+        let receiver = crate::background(move || match links::page_link(&worker, &page) {
+            Ok((link, web)) => {
+                let opened = worker.open(&link);
+                (
+                    links::said(&title, &link, web, opened, chat.as_deref()),
+                    false,
+                )
+            }
+            Err(error) => (error, true),
         });
         self.linking = Some(receiver);
     }
 
     fn find_chat(&mut self, topic: String) {
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
         self.status = Some(("Finding that chat's agent…".into(), false));
-        std::thread::spawn(move || {
-            let _ = sender.send(chat_agent(&worker, &topic));
-        });
+        let receiver = crate::background(move || chat_agent(&worker, &topic));
         self.routing = Some(receiver);
     }
 
@@ -2344,9 +2314,7 @@ impl Screen {
             return;
         };
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             if composer.text.chars().count() < page_marks::MAX_NOTE {
                 composer.text.push(character);
@@ -2446,9 +2414,7 @@ impl Screen {
         // The message is row `count`, after the marks.
         let on_message = sending.selected >= count;
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             sending.selected = count;
             sending.text.push(character);
@@ -2502,15 +2468,8 @@ impl Screen {
             return;
         };
         let (shown, message) = (sending.shown.clone(), sending.text.clone());
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(deliver_marks(
-                &worker,
-                &shown.plugin,
-                &shown.page,
-                &drafts,
-                &message,
-            ));
+        let receiver = crate::background(move || {
+            deliver_marks(&worker, &shown.plugin, &shown.page, &drafts, &message)
         });
         sending.sending = Some(receiver);
     }
@@ -2778,15 +2737,9 @@ impl Screen {
             return;
         }
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
         self.status = Some((format!("Interrupting {}…", agent.title), false));
-        std::thread::spawn(move || {
-            let _ = sender.send(interrupt(
-                &worker,
-                &agent.process_key,
-                agent.pid,
-                &agent.title,
-            ));
+        let receiver = crate::background(move || {
+            interrupt(&worker, &agent.process_key, agent.pid, &agent.title)
         });
         self.interrupting = Some(receiver);
     }
@@ -2799,9 +2752,7 @@ impl Screen {
             return;
         }
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             prompt.text.push(character);
             return;
@@ -2827,10 +2778,7 @@ impl Screen {
             return;
         }
         let (process, pid, title) = (prompt.process_key.clone(), prompt.pid, prompt.title.clone());
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(deliver(&worker, &process, pid, &title, &text));
-        });
+        let receiver = crate::background(move || deliver(&worker, &process, pid, &title, &text));
         prompt.sending = Some(receiver);
     }
 
@@ -2871,14 +2819,11 @@ impl Screen {
         self.colors
             .insert((picker.project, picker.person), picker.selected);
         let worker = self.worker.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = sender.send(
-                worker
-                    .call("canvas_color", arguments)
-                    .map(|_| json!({}))
-                    .map_err(|error| format!("The color was not saved: {error}")),
-            );
+        let receiver = crate::background(move || {
+            worker
+                .call("canvas_color", arguments)
+                .map(|_| json!({}))
+                .map_err(|error| format!("The color was not saved: {error}"))
         });
         self.calls.push((String::new(), None, receiver));
         let _ = self.refresh.try_send(());

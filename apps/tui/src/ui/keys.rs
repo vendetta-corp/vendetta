@@ -134,9 +134,7 @@ pub(super) fn event(
             // Printable search input remains text, including rebound letters.
             if !matches!(app.mode, Mode::Search)
                 || !matches!(key.code, KeyCode::Char(_))
-                || key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                || !crate::keys::plain(&key)
             {
                 app.move_project(direction);
                 return Ok(Flow::Stay);
@@ -146,10 +144,7 @@ pub(super) fn event(
     match &mut app.mode {
         Mode::Switcher(switcher) => {
             let mut switcher = std::mem::take(switcher);
-            let typed = matches!(key.code, KeyCode::Char(_))
-                && !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let typed = matches!(key.code, KeyCode::Char(_)) && crate::keys::plain(&key);
             let count = app.switcher_shown(&switcher.query).len();
             match action {
                 Some(Action::Cancel | Action::Switcher) => {
@@ -203,10 +198,7 @@ pub(super) fn event(
         Mode::Search => {
             match action {
                 Some(Action::Switcher)
-                    if key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        || !matches!(key.code, KeyCode::Char(_)) =>
+                    if !crate::keys::plain(&key) || !matches!(key.code, KeyCode::Char(_)) =>
                 {
                     app.mode = Mode::Switcher(Default::default());
                     return Ok(Flow::Stay);
@@ -232,26 +224,18 @@ pub(super) fn event(
                 }
 
                 Some(Action::Down)
-                    if !matches!(key.code, KeyCode::Char(_))
-                        || key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    if !matches!(key.code, KeyCode::Char(_)) || !crate::keys::plain(&key) =>
                 {
                     app.move_by(1)
                 }
                 Some(Action::Up)
-                    if !matches!(key.code, KeyCode::Char(_))
-                        || key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    if !matches!(key.code, KeyCode::Char(_)) || !crate::keys::plain(&key) =>
                 {
                     app.move_by(-1)
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         app.query.push(c);
                         app.rebuild();
@@ -264,14 +248,10 @@ pub(super) fn event(
         }
         Mode::Help => {
             match action {
-                Some(Action::Down) => {
-                    app.help_scroll = app.help_scroll.saturating_add(1).min(app.help_max_scroll)
-                }
-                Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll)
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::Down) => app.scroll_help(true, 1),
+                Some(Action::Up) => app.scroll_help(false, 1),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::First) => app.help_scroll = 0,
                 Some(Action::Last) => app.help_scroll = app.help_max_scroll,
                 _ => {}
@@ -288,9 +268,7 @@ pub(super) fn event(
                     input.pop();
                 }
                 _ if matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric())
-                    && !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    && crate::keys::plain(&key) =>
                 {
                     let KeyCode::Char(c) = key.code else {
                         unreachable!()
@@ -348,9 +326,7 @@ pub(super) fn event(
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         input.push(c);
                     }
@@ -383,9 +359,7 @@ pub(super) fn event(
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         input.push(c);
                     }
@@ -399,10 +373,8 @@ pub(super) fn event(
         } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     // The worker rebuilds the plan from its own state and
                     // carries it out only if it is what was confirmed.
@@ -430,10 +402,8 @@ pub(super) fn event(
         Mode::Stop(targets) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     let targets = std::mem::take(targets);
                     app.notice = format!(
@@ -454,14 +424,10 @@ pub(super) fn event(
             match action {
                 Some(Action::Cancel | Action::Confirm | Action::Quit) => app.mode = Mode::Normal,
                 Some(Action::Trust) => app.decide_file(&folder),
-                Some(Action::Down) => {
-                    app.help_scroll = app.help_scroll.saturating_add(1).min(app.help_max_scroll);
-                }
-                Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::Down) => app.scroll_help(true, 1),
+                Some(Action::Up) => app.scroll_help(false, 1),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 _ => {}
             }
             return Ok(Flow::Stay);
@@ -469,10 +435,8 @@ pub(super) fn event(
         Mode::ProjectFile(_) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
                         // Sent once with the hash shown; never retried.
@@ -492,10 +456,8 @@ pub(super) fn event(
         Mode::Absorb { .. } | Mode::Release(_) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     // One call each; an unknown outcome is never retried.
                     match std::mem::take(&mut app.mode) {
@@ -713,8 +675,8 @@ pub(super) fn event(
         Some(Action::CloseTagged) => app.kill_mode(true),
         Some(Action::Stop) => app.stop_mode(),
         Some(Action::Absorb) => app.absorb_mode(),
-        Some(Action::Mute) => app.toggle_mute(hosts.socket(), true),
-        Some(Action::Keep) => app.toggle_keep(hosts.socket(), true),
+        Some(Action::Mute) => app.toggle_mark(Mark::Mute, hosts.socket(), true),
+        Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
         Some(Action::Release) => app.release_mode(),
         Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
         Some(Action::OtherPlace) => app.go_other_place(),
@@ -747,10 +709,7 @@ pub(super) fn event(
                 return Ok(Flow::Exit(Some(target)));
             }
         }
-        None if !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-        {
+        None if crate::keys::plain(&key) => {
             if let KeyCode::Char(c) = key.code {
                 let input = c.to_string();
                 let hints = app.jump_hints();
@@ -1459,29 +1418,32 @@ impl App {
         }
     }
 
-    pub(super) fn toggle_keep(&mut self, socket: &std::path::Path, tagged: bool) {
-        if self.keeping.is_some() {
-            self.error = "A keep is still under way.".into();
-            return;
-        }
-        match self.keep_targets(tagged) {
-            Ok((keys, kept)) => {
-                self.notice = if kept { "Keeping…" } else { "Unkeeping…" }.into();
-                self.keeping = Some(keep_agents(socket, keys, kept));
-            }
-            Err(error) => self.error = error,
-        }
+    /// Scrolls the open help or confirmation `lines` down or up, within its text.
+    pub(super) fn scroll_help(&mut self, down: bool, lines: u16) {
+        self.help_scroll = if down {
+            self.help_scroll
+                .saturating_add(lines)
+                .min(self.help_max_scroll)
+        } else {
+            self.help_scroll.saturating_sub(lines)
+        };
     }
 
-    pub(super) fn toggle_mute(&mut self, socket: &std::path::Path, tagged: bool) {
-        if self.muting.is_some() {
-            self.error = "A mute is still under way.".into();
+    pub(super) fn toggle_mark(&mut self, mark: Mark, socket: &std::path::Path, tagged: bool) {
+        let words = mark.words();
+        if self.marking(mark).is_some() {
+            self.error = words.busy.into();
             return;
         }
-        match self.mute_targets(tagged) {
-            Ok((keys, muted)) => {
-                self.notice = if muted { "Muting…" } else { "Unmuting…" }.into();
-                self.muting = Some(mute_agents(socket, keys, muted));
+        match self.mark_targets(mark, tagged) {
+            Ok((keys, on)) => {
+                self.notice = if on {
+                    words.progress.0
+                } else {
+                    words.progress.1
+                }
+                .into();
+                *self.marking(mark) = Some(mark_agents(socket, mark, keys, on));
             }
             Err(error) => self.error = error,
         }
@@ -1800,11 +1762,10 @@ fn assign_team(
     manager: TeamAgent,
     members: Vec<TeamAgent>,
 ) -> mpsc::Receiver<TeamOutcome> {
-    let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let keys: Vec<String> = members.iter().map(|member| member.key.clone()).collect();
-        let result = crate::server::shared(&socket)
+        crate::server::shared(&socket)
             .and_then(|server| {
                 server.request(&AssignAgents {
                     manager: Some(manager.key.clone()),
@@ -1826,57 +1787,42 @@ fn assign_team(
             })
             .map_err(|error| {
                 format!("Team change failed: {error:#}. Check the tree before trying again.")
-            });
-        let _ = sender.send(result);
-    });
-    receiver
-}
-
-fn mute_agents(
-    socket: &std::path::Path,
-    keys: Vec<String>,
-    muted: bool,
-) -> mpsc::Receiver<MuteOutcome> {
-    let (sender, receiver) = mpsc::channel();
-    let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(&socket)
-            .and_then(|server| {
-                server.request(&MuteAgents {
-                    agents: keys,
-                    muted,
-                })
             })
-            .map(|value| (value.agents, value.muted))
-            .map_err(|error| format!("Mute failed: {error:#}"));
-        let _ = sender.send(result);
-    });
-    receiver
+    })
 }
 
-fn keep_agents(
+fn mark_agents(
     socket: &std::path::Path,
+    mark: Mark,
     keys: Vec<String>,
-    kept: bool,
-) -> mpsc::Receiver<KeepOutcome> {
-    let (sender, receiver) = mpsc::channel();
+    on: bool,
+) -> mpsc::Receiver<MarkOutcome> {
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(&socket)
-            .and_then(|server| server.request(&KeepAgents { agents: keys, kept }))
-            .map(|value| (value.agents, value.kept))
-            .map_err(|error| format!("Keep failed: {error:#}"));
-        let _ = sender.send(result);
-    });
-    receiver
+    crate::background(move || {
+        crate::server::shared(&socket)
+            .and_then(|server| match mark {
+                Mark::Mute => server
+                    .request(&MuteAgents {
+                        agents: keys,
+                        muted: on,
+                    })
+                    .map(|value| (value.agents, value.muted)),
+                Mark::Keep => server
+                    .request(&KeepAgents {
+                        agents: keys,
+                        kept: on,
+                    })
+                    .map(|value| (value.agents, value.kept)),
+            })
+            .map_err(|error| format!("{}: {error:#}", mark.words().failed))
+    })
 }
 
 fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Receiver<TeamOutcome> {
-    let (sender, receiver) = mpsc::channel();
     let socket = socket.to_path_buf();
-    std::thread::spawn(move || {
+    crate::background(move || {
         let keys: Vec<String> = agents.iter().map(|agent| agent.key.clone()).collect();
-        let result = crate::server::shared(&socket)
+        crate::server::shared(&socket)
             .and_then(|server| {
                 server.request(&ReleaseAgents {
                     agents: keys,
@@ -1905,8 +1851,6 @@ fn release_team(socket: &std::path::Path, agents: Vec<TeamAgent>) -> mpsc::Recei
             })
             .map_err(|error| {
                 format!("Team change failed: {error:#}. Check the tree before trying again.")
-            });
-        let _ = sender.send(result);
-    });
-    receiver
+            })
+    })
 }

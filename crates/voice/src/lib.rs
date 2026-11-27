@@ -4,7 +4,6 @@
 //! come from their source at the start of each reading, are held only while
 //! it lasts, and never stored.
 mod command;
-pub mod mp3;
 
 pub use command::{Command, CommandSettings, OUTPUT};
 
@@ -125,13 +124,9 @@ pub struct ElevenLabs(Arc<Inner>);
 
 impl ElevenLabs {
     pub fn new(settings: &ElevenLabsSettings, endpoint: &str) -> Self {
-        let config = ureq::Agent::config_builder()
+        let config = vendetta_http::strict(Duration::from_secs(settings.timeout_seconds))
             .https_only(endpoint.starts_with("https://"))
             .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .max_response_header_size(16 * 1024)
-            .timeout_global(Some(Duration::from_secs(settings.timeout_seconds)))
             .build();
         Self(Arc::new(Inner {
             settings: settings.clone(),

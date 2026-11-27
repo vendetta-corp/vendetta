@@ -10,11 +10,11 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// The most recordings kept; the oldest go first.
@@ -443,11 +443,7 @@ pub fn valid_id(id: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 fn private_directory(dir: &Path) -> Result<()> {
     fs::DirBuilder::new()
@@ -473,16 +469,15 @@ fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> Result<()> {
         Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
         _ => {}
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&temporary, dir.join(name))?;
-    Ok(())
+    vendetta_protocol::write_atomic(
+        &temporary,
+        &dir.join(name),
+        bytes,
+        vendetta_protocol::Atomic {
+            sync_folder: false,
+            ..vendetta_protocol::Atomic::PRIVATE
+        },
+    )
 }
 
 fn read_private(dir: &Path, name: &str, limit: u64) -> Result<Vec<u8>> {

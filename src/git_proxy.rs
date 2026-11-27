@@ -4,13 +4,10 @@
 //! status it reports, read by `vendetta git-proxy status` and the sharing
 //! catalogue. Never a token: the plugin alone holds the login.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-};
+use std::path::{Path, PathBuf};
 
 /// Where a machine sees its git proxy folder: `git.sock` and the
 /// `gitconfig` the image's `/etc/gitconfig` includes.
@@ -113,10 +110,7 @@ pub fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
-fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    REPORT.get_or_init(Mutex::default)
-}
+static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 /// A report's shape, checked before it is kept: the hosts it serves and the
 /// targets, with nothing beside the fields the status shows.
@@ -161,26 +155,17 @@ fn valid(report: &Value) -> bool {
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub fn report(report: Value) -> Result<bool> {
     anyhow::ensure!(valid(&report), "git_report takes {{source, targets}}");
-    let mut kept = reports().lock().unwrap();
-    let changed = kept.as_ref() != Some(&report);
-    *kept = Some(report);
-    Ok(changed)
+    Ok(REPORT.keep(report))
 }
 
 /// The plugin ended: its report goes with it.
 pub fn forget() -> bool {
-    reports().lock().unwrap().take().is_some()
+    REPORT.forget()
 }
 
 /// `git_login`: the latest report, or that the plugin is not running.
 pub fn status() -> Value {
-    match reports().lock().unwrap().clone() {
-        Some(mut report) => {
-            report["plugin"] = json!("running");
-            report
-        }
-        None => json!({"source": null, "targets": [], "plugin": "unavailable"}),
-    }
+    REPORT.status()
 }
 
 /// Whether the git proxy serves a host now: what people may take.
@@ -189,66 +174,6 @@ pub fn serving(status: &Value) -> bool {
         && status["source"]["hosts"]
             .as_array()
             .is_some_and(|hosts| !hosts.is_empty())
-}
-
-/// `vendetta git-proxy status [--json]`.
-pub fn status_command(json_output: bool) -> Result<()> {
-    let client =
-        vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "git-proxy-status")
-            .context("The worker is not running: vendetta notify start")?;
-    let status = client.call("git_login", json!({}))?;
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&status)?);
-        return Ok(());
-    }
-    print!("{}", describe(&status, crate::proxies::now_ms()));
-    Ok(())
-}
-
-/// The status as text: the hosts, then one line per target.
-pub fn describe(status: &Value, now: u64) -> String {
-    let mut out = String::new();
-    if status["plugin"] == "unavailable" {
-        out.push_str(
-            "The git proxy is not running: add [plugins.git-proxy.hosts.\"HOST\"] and restart the worker.\n",
-        );
-        return out;
-    }
-    let hosts: Vec<&str> = status["source"]["hosts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    if hosts.is_empty() {
-        out.push_str("Git login: no hosts configured\n");
-    } else {
-        out.push_str(&format!("Git login for {}\n", hosts.join(", ")));
-    }
-    let targets = status["targets"].as_array().cloned().unwrap_or_default();
-    if targets.is_empty() {
-        out.push_str("No targets: no machines or instances use it yet.\n");
-    }
-    for target in targets {
-        let used = target["last_used_ms"]
-            .as_u64()
-            .map_or("never used".to_owned(), |at| {
-                format!("used {}", crate::proxies::ago(now, at))
-            });
-        out.push_str(&format!(
-            "  {:<40} {:<8} {}, {} requests, {} refused{}\n",
-            target["id"].as_str().unwrap_or("?"),
-            target["state"].as_str().unwrap_or("?"),
-            used,
-            target["requests"].as_u64().unwrap_or(0),
-            target["refused"].as_u64().unwrap_or(0),
-            target["error"]
-                .as_str()
-                .map(|e| format!(" ({e})"))
-                .unwrap_or_default(),
-        ));
-    }
-    out
 }
 
 #[cfg(test)]
@@ -311,23 +236,5 @@ mod tests {
         assert!(serving(
             &json!({"plugin": "running", "source": {"hosts": ["git.example.dev"]}})
         ));
-    }
-
-    #[test]
-    fn the_status_reads_as_text() {
-        let now = 10_000_000;
-        let status = json!({"plugin": "running", "source": {"hosts": ["git.example.dev"]},
-            "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 60_000,
-                         "requests": 4, "refused": 1, "error": null}]});
-        let text = describe(&status, now);
-        assert!(
-            text.starts_with("Git login for git.example.dev\n"),
-            "{text}"
-        );
-        assert!(
-            text.contains("active   used 1m ago, 4 requests, 1 refused"),
-            "{text}"
-        );
-        assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));
     }
 }

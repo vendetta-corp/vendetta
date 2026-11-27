@@ -222,6 +222,14 @@ pub fn sync(place: &Place, skills: &[&Skill], servers: &[&Server]) -> Result<(St
     Ok((skill_digest, server_digest))
 }
 
+/// The servers a target's folder offers now, as last delivered: `None`
+/// before a first delivery.
+pub fn delivered_servers(dir: &Path) -> Option<std::collections::BTreeSet<String>> {
+    let path = dir.join(DIR).join("plugin/.mcp.json");
+    let mcp: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some(mcp["mcpServers"].as_object()?.keys().cloned().collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::inventory::{File, Server, State, Transport};

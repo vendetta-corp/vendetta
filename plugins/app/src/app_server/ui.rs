@@ -7,7 +7,7 @@
 // Unit tests run no watcher: their stand-in workers record every call.
 #![cfg_attr(test, allow(dead_code))]
 
-use super::{CALL_TIMEOUT, Shared, chats, client, overview_agent, spawn_reply};
+use super::{CALL_TIMEOUT, Shared, chats, client, overview_agent, resubscribe, spawn_reply};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -507,20 +507,12 @@ pub(crate) fn watch(shared: Arc<Shared>) -> Result<()> {
             let mut relinked = Instant::now();
             while !shared.stop.load(Ordering::Acquire) {
                 heartbeat.beat();
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[vendetta_protocol::Topic::Ui])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
+                let Some(fresh) =
+                    resubscribe(&shared, &mut events, &[vendetta_protocol::Topic::Ui])
+                else {
+                    continue;
+                };
+                if fresh {
                     // A change while unsubscribed went unannounced.
                     all = true;
                 }

@@ -49,7 +49,7 @@ fn tasks_projection() -> Result<Value> {
     {
         return Ok(projection.clone());
     }
-    let projection = crate::plugins::services::call_as_worker(
+    let projection = vendetta_plugins::services::call_as_worker(
         vendetta_protocol::tasks::SERVICE,
         vendetta_protocol::tasks::PROJECTION,
         json!({}),
@@ -75,7 +75,7 @@ fn build_overview(control: &mut Control) -> Result<Value> {
             this.call("list_history", json!({}))?,
         ))
     })?;
-    let schedules = crate::scheduling::snapshot().ok();
+    let schedules = vendetta_scheduler::snapshot().ok();
     let now = chrono::Utc::now();
     // The tasks plugin's tasks, when one serves them.
     let tasks = match tasks_projection() {

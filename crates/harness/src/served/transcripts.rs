@@ -1424,10 +1424,25 @@ fn scan(
         let count = (&mut reader)
             .take((MAX_LINE_BYTES + 1) as u64)
             .read_until(b'\n', &mut line)?;
-        ensure!(
-            count <= MAX_LINE_BYTES,
-            "Transcript record exceeds the 16 MiB safety limit; cursor was not advanced"
-        );
+        if count > MAX_LINE_BYTES {
+            // Never parsed: past the bound it is skipped whole, and said, so the
+            // records after it still reach the owner.
+            ensure!(
+                result.text_offset == 0,
+                "Invalid message continuation cursor"
+            );
+            let Some(rest) = skip_line(&mut reader)? else {
+                // Not committed yet: keep its byte offset until it is.
+                return Ok(Some(result));
+            };
+            result.messages.push(unreadable_record(
+                result.offset,
+                "a transcript record over 16 MiB was skipped",
+                result.schedule_run.clone(),
+            ));
+            result.offset += (count + rest) as u64;
+            continue;
+        }
         if !line.ends_with(b"\n") {
             // A writer has not committed this record yet. Keep its byte offset.
             return Ok(if result.line_hash.is_some() {
@@ -1508,7 +1523,7 @@ fn scan(
             result.offset += count as u64;
             continue;
         }
-        if let Some(ParsedMessage { message, is_final }) = parse_message(
+        let parsed = match parse_message(
             provider,
             value.as_ref(),
             result.offset,
@@ -1517,7 +1532,31 @@ fn scan(
             result
                 .text_offset
                 .saturating_add(MAX_TEXT_BYTES - text_bytes),
-        )? {
+        ) {
+            Ok(parsed) => parsed,
+            // A record its provider cannot read is said once in its place and passed,
+            // never holding back the replies after it.
+            Err(error) if error.downcast_ref::<crate::NotYet>().is_some() => return Err(error),
+            Err(_) if result.text_offset == 0 => {
+                let tool = value
+                    .as_ref()
+                    .is_some_and(|value| provider.is_tool_result(value));
+                result.messages.push(unreadable_record(
+                    result.offset,
+                    if tool {
+                        "a tool's images could not be read"
+                    } else {
+                        "a reply could not be read"
+                    },
+                    result.schedule_run.clone(),
+                ));
+                result.offset += count as u64;
+                result.line_hash = None;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some(ParsedMessage { message, is_final }) = parsed {
             let message_len = message.text.len();
             ensure!(
                 (result.text_offset < message_len || (message_len == 0 && result.text_offset == 0))
@@ -1724,17 +1763,44 @@ fn parse_message(
     }))
 }
 
+/// What stands in for a record that cannot be read: one line saying so, under an id of
+/// its place in the transcript, so a reread never says it twice.
+fn unreadable_record(offset: u64, what: &str, schedule_run: Option<String>) -> Message {
+    Message {
+        id: format!("vendetta-unreadable:{offset}"),
+        text: format!("_Here {what}; see it in the agent's terminal._"),
+        images: Vec::new(),
+        image_refs: Vec::new(),
+        final_reference: None,
+        schedule_run,
+    }
+}
+
+/// Consume the rest of an over-long record up to and including its newline, in bounded
+/// chunks; `None` when the file ends first (the record is still being written).
+fn skip_line(reader: &mut impl BufRead) -> Result<Option<usize>> {
+    let mut skipped = 0;
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(None);
+        }
+        if let Some(at) = buffer.iter().position(|byte| *byte == b'\n') {
+            reader.consume(at + 1);
+            return Ok(Some(skipped + at + 1));
+        }
+        let len = buffer.len();
+        reader.consume(len);
+        skipped += len;
+    }
+}
+
 /// A final reply's images: past the bound, or with a malformed reference, it still reaches
 /// the owner with the images it can attach, its text saying how many it left out. Refused,
 /// it would hold back every later reply of its agent, whose cursor could never pass it.
 fn attach_images(text: &mut String) -> Vec<String> {
     let (references, left_out) = vendetta_media::image_references_within(text);
-    if left_out > 0 {
-        text.push_str(&format!(
-            "\n\n_{left_out} more {} not attached: a reply attaches at most ten._",
-            if left_out == 1 { "image" } else { "images" }
-        ));
-    }
+    crate::note_images_left_out(text, left_out, 0);
     references
 }
 
@@ -1849,6 +1915,136 @@ mod tests {
                 .into_iter()
                 .collect()
         }
+        /// `{"id", "final"}` is a final reply; `{"broken": true}` one it cannot read.
+        fn parse_final(
+            &self,
+            value: &Value,
+            _context: &crate::ParseContext<'_>,
+        ) -> Result<Option<Message>> {
+            ensure!(value["broken"] != true, "This reply cannot be parsed");
+            Ok(value["final"].as_str().map(|text| Message {
+                id: value["id"].as_str().unwrap().to_owned(),
+                text: text.to_owned(),
+                images: Vec::new(),
+                image_refs: Vec::new(),
+                final_reference: None,
+                schedule_run: None,
+            }))
+        }
+    }
+
+    fn cursor_at(scan: Option<&Scan>) -> Cursor {
+        Cursor {
+            v: 2,
+            conversation: "c".into(),
+            provider: "claude".into(),
+            session_id: "s".into(),
+            path_hash: 0,
+            device: 0,
+            inode: 0,
+            offset: scan.map_or(0, |scan| scan.offset),
+            anchor: 0,
+            text_offset: scan.map_or(0, |scan| scan.text_offset),
+            line_hash: scan.and_then(|scan| scan.line_hash),
+            awaiting_user_since_ms: None,
+            schedule_run: None,
+            claude_final: None,
+        }
+    }
+
+    /// One scan of `records` from `cursor`, as `read` makes it.
+    fn scan_records(path: &Path, cursor: &Cursor) -> Scan {
+        let mut file = File::open(path).unwrap();
+        let len = file.metadata().unwrap().len();
+        scan(&mut file, cursor, &kit(), len, None, path)
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn records_that_cannot_be_read_are_said_in_their_place_and_never_stop_the_replies_after_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let huge = format!("{{\"pad\":\"{}\"}}\n", "a".repeat(MAX_LINE_BYTES));
+        let records = format!(
+            "{}\n{}\n{huge}{}\n",
+            json!({"id": "a", "final": "first"}),
+            json!({"broken": true}),
+            json!({"id": "b", "final": "after"})
+        );
+        fs::write(&path, &records).unwrap();
+        // The skipped record spends the scan budget; the next read goes on after it.
+        let first = scan_records(&path, &cursor_at(None));
+        assert!(first.has_more);
+        let scan = scan_records(&path, &cursor_at(Some(&first)));
+        assert!(!scan.has_more);
+        let mut messages = first.messages;
+        messages.extend(scan.messages.iter().cloned());
+        let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "first",
+                "_Here a reply could not be read; see it in the agent's terminal._",
+                "_Here a transcript record over 16 MiB was skipped; see it in the agent's terminal._",
+                "after"
+            ]
+        );
+        assert_eq!(scan.offset, records.len() as u64);
+        // Its place names it: read again, it is the same message.
+        assert!(messages[1].id.starts_with("vendetta-unreadable:"));
+        assert_ne!(messages[1].id, messages[2].id);
+    }
+
+    #[test]
+    fn an_over_long_record_still_being_written_waits_where_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let first = format!("{}\n", json!({"id": "a", "final": "first"}));
+        fs::write(
+            &path,
+            format!("{first}{{\"pad\":\"{}", "a".repeat(MAX_LINE_BYTES + 8)),
+        )
+        .unwrap();
+        let scan = scan_records(&path, &cursor_at(None));
+        assert_eq!(scan.messages.len(), 1);
+        assert_eq!(scan.offset, first.len() as u64);
+    }
+
+    #[test]
+    fn a_reply_past_the_batch_text_bound_is_read_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.jsonl");
+        let long = "é".repeat(200 * 1024);
+        fs::write(
+            &path,
+            format!(
+                "{}\n{}\n",
+                json!({"id": "long", "final": long}),
+                json!({"id": "b", "final": "after"})
+            ),
+        )
+        .unwrap();
+        let mut cursor = cursor_at(None);
+        let mut text = String::new();
+        let mut after = false;
+        for _ in 0..4 {
+            let scan = scan_records(&path, &cursor);
+            for message in &scan.messages {
+                assert!(message.text.len() <= MAX_TEXT_BYTES);
+                if message.text == "after" {
+                    after = true;
+                } else {
+                    text.push_str(&message.text);
+                }
+            }
+            cursor = cursor_at(Some(&scan));
+            if !scan.has_more {
+                break;
+            }
+        }
+        assert_eq!(text, long);
+        assert!(after);
     }
 
     fn kit() -> Kit {
@@ -1918,7 +2114,7 @@ mod tests {
         let attached = attach_images(&mut text);
         assert_eq!(attached.len(), 10);
         assert!(
-            text.ends_with("_2 more images not attached: a reply attaches at most ten._"),
+            text.ends_with("_2 images not attached: a reply attaches at most ten._"),
             "{text}"
         );
         let mut plain = String::from("![one](/tmp/one.png)");

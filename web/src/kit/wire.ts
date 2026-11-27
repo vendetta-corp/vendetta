@@ -960,17 +960,10 @@ export interface SharingEntry {
 	what: string;
 }
 
-export interface SharingReload {
-	name: string;
-	sessions: number;
-}
-
 /** `sharing` `set`'s answer. */
 export interface SharingSetResult {
 	entry: SharingEntry;
 	on: boolean;
-	/** People whose chats reload once idle, and how many. */
-	reloads?: SharingReload[];
 }
 
 export type SourcesPlugin = "running" | "unavailable";

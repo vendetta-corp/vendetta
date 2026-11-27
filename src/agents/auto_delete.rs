@@ -383,7 +383,7 @@ impl Judge {
         master: Option<&str>,
         live: HashSet<String>,
     ) -> Self {
-        let schedules = crate::scheduling::records()
+        let schedules = vendetta_scheduler::records()
             .map(|records| {
                 records
                     .iter()

@@ -15,6 +15,11 @@ struct PagePreviewView: View {
     var icon: UiIcon? = nil
 
     @State private var phase: Phase = .waiting
+    /// Holding one of the turns previews take to open and draw their pages.
+    @State private var turn = false
+    /// Showing a picture taken before the page had its state: drawn again when it next appears.
+    @State private var blank = false
+    @State private var attempt = 0
 
     enum Phase: Equatable {
         case waiting
@@ -40,11 +45,12 @@ struct PagePreviewView: View {
                     if width > 0 {
                         drawing(page, width: width)
                     }
-                    PreviewSkeleton()
+                    PreviewSkeleton(lit: true)
                 case .failed:
                     fallback
                 case .waiting:
-                    PreviewSkeleton()
+                    // Still while it waits its turn: only the pages being drawn shimmer.
+                    PreviewSkeleton(lit: turn)
                 }
             }
         }
@@ -56,15 +62,26 @@ struct PagePreviewView: View {
         .accessibilityAddTraits(.isImage)
         .accessibilityIdentifier("page-preview-\(preview.page)")
         // Opened when it first shows; a picture already taken here is used at once.
-        .task(id: TaskKey(page: preview.page, dark: scheme == .dark, online: model.link == .online)) {
+        .task(id: TaskKey(page: preview.page, dark: scheme == .dark, online: model.link == .online, attempt: attempt)) {
             await open()
         }
+        .onAppear {
+            if blank { attempt += 1 }
+        }
+        .onDisappear { giveTurn() }
+    }
+
+    private func giveTurn() {
+        guard turn else { return }
+        turn = false
+        PreviewTurns.shared.give()
     }
 
     private struct TaskKey: Equatable {
         var page: String
         var dark: Bool
         var online: Bool
+        var attempt: Int
     }
 
     /// The picture taken here shows at once; the page is opened to check it is still the
@@ -73,18 +90,38 @@ struct PagePreviewView: View {
         let dark = scheme == .dark
         if let image = PreviewPictures.shared.image(page: preview.page, dark: dark) {
             phase = .drawn(image)
+            blank = false
         }
         guard model.link == .online else { return }
+        // Drawn blank too often this session, as on a slow phone: its icon, not another blank card.
+        if PreviewPictures.shared.givenUp(page: preview.page, dark: dark) {
+            if case .drawn = phase, !blank { return }
+            blank = false
+            phase = .failed
+            return
+        }
+        // A grid makes every cell at once: its previews open and draw a few at a time, from
+        // the top, so many pages neither time out together nor load side by side.
+        giveTurn()
+        await PreviewTurns.shared.take()
+        // Gone while it waited: the turn passes on at once.
+        guard !Task.isCancelled else { return PreviewTurns.shared.give() }
+        turn = true
         switch await model.openPage(named: preview.page) {
         case .success(let opened):
             let ref = PageRef(blob: opened.blob, title: opened.title, page: preview.page)
             if let image = PreviewPictures.shared.image(blob: ref.blob, dark: dark) {
                 phase = .drawn(image)
+                blank = false
+                giveTurn()
             } else {
+                // The turn is held until its picture is taken.
                 phase = .opened(ref)
             }
-        case .failure:
+        case .failure(let failure):
+            giveTurn()
             if case .drawn = phase { return }
+            NSLog("preview picture %@ failed: %@", preview.page, failure.message)
             phase = .failed
         }
     }
@@ -97,8 +134,10 @@ struct PagePreviewView: View {
             if let url, let html = try? String(contentsOf: url, encoding: .utf8) {
                 PageWebView(
                     html: html, topic: nil, page: page, preview: true,
-                    snapshot: (box: CGSize(width: width, height: width / preview.aspect), taken: { image in
-                        PreviewPictures.shared.keep(image, page: preview.page, blob: page.blob, dark: dark)
+                    snapshot: (box: CGSize(width: width, height: width / preview.aspect), taken: { image, complete in
+                        PreviewPictures.shared.took(image, page: preview.page, blob: page.blob, dark: dark, complete: complete)
+                        blank = !complete
+                        giveTurn()
                         withAnimation(.easeOut(duration: 0.2)) { phase = .drawn(image) }
                     }),
                     fixedSize: CGSize(width: UiPagePreview.width, height: preview.layoutHeight)
@@ -108,14 +147,26 @@ struct PagePreviewView: View {
                 .fixedSize()
                 .frame(width: UiPagePreview.width, height: preview.layoutHeight, alignment: .topLeading)
             } else if finished {
-                Color.clear.onAppear { phase = .failed }
+                Color.clear.onAppear {
+                    NSLog("preview picture %@ failed: its page did not load", preview.page)
+                    giveTurn()
+                    phase = .failed
+                }
             }
         }
     }
 
     @ViewBuilder
     private var fallback: some View {
-        if let icon {
+        if let symbol = icon?.symbol {
+            // The app's own symbol, as the plugin UI maps it, on a tile as the web's fallback.
+            Image(systemName: UiSymbol.system(symbol))
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(Quiet.ink2)
+                .frame(width: 56, height: 56)
+                .background(Quiet.paper, in: RoundedRectangle(cornerRadius: Quiet.Metrics.insetRadius, style: .continuous))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let icon {
             ConnectionIcon(icon: icon, size: 40)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -127,7 +178,9 @@ struct PagePreviewView: View {
 /// A preview's place while it loads: the box, quietly shimmering.
 private struct PreviewSkeleton: View {
     @Environment(\.accessibilityReduceMotion) private var still
-    @State private var lit = false
+    /// Shimmering, while its page is being drawn.
+    var lit = true
+    @State private var moving = false
 
     var body: some View {
         Quiet.paper2
@@ -135,12 +188,12 @@ private struct PreviewSkeleton: View {
                 LinearGradient(
                     colors: [.clear, Quiet.paper.opacity(0.55), .clear], startPoint: .leading, endPoint: .trailing
                 )
-                .offset(x: lit ? 240 : -240)
-                .opacity(still ? 0 : 1)
+                .offset(x: moving ? 240 : -240)
+                .opacity(still || !lit ? 0 : 1)
             )
-            .onAppear {
-                guard !still else { return }
-                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { lit = true }
+            .task(id: lit) {
+                guard lit, !still else { return }
+                withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { moving = true }
             }
     }
 }
@@ -148,6 +201,32 @@ private struct PreviewSkeleton: View {
 /// Pictures of previews taken here, by page and by the blob drawn, light and dark apart;
 /// the system lets them go under memory pressure.
 @MainActor
+/// The turns previews take to open and draw their pages: two at once, the rest waiting in
+/// the order they asked.
+final class PreviewTurns {
+    static let shared = PreviewTurns()
+    private let limit = 2
+    private var held = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func take() async {
+        if held < limit {
+            held += 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    /// A turn given back passes to the next waiting, or frees its place.
+    func give() {
+        if waiting.isEmpty {
+            held = max(0, held - 1)
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+}
+
 final class PreviewPictures {
     static let shared = PreviewPictures()
     private let pictures = NSCache<NSString, UIImage>()
@@ -169,9 +248,28 @@ final class PreviewPictures {
         pictures.object(forKey: key(blob, dark))
     }
 
-    func keep(_ image: UIImage, page: String, blob: String, dark: Bool) {
+    /// Pictures taken before their pages had their state, by page and mode, this session.
+    private var blanks: [String: Int] = [:]
+    /// Blank pictures a page may have before its card keeps its icon.
+    static let tries = 3
+
+    /// A picture just taken: kept when its page had what it draws. One taken before (the page
+    /// asked for its state and had not had it) shows once and is not kept, so the card draws
+    /// again the next time it appears.
+    func took(_ image: UIImage, page: String, blob: String, dark: Bool, complete: Bool) {
+        let mode = "\(page)|\(dark)"
+        guard complete else {
+            blanks[mode, default: 0] += 1
+            return
+        }
+        blanks[mode] = nil
         blobs[page] = blob
         pictures.setObject(image, forKey: key(blob, dark))
+    }
+
+    /// The page was drawn blank `tries` times this session: its card keeps the icon.
+    func givenUp(page: String, dark: Bool) -> Bool {
+        (blanks["\(page)|\(dark)"] ?? 0) >= Self.tries
     }
 }
 

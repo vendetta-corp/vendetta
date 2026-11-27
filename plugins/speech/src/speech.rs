@@ -118,6 +118,7 @@ impl Speech {
                 fill: false,
             }),
             limits: Default::default(),
+            remote: Vec::new(),
         };
         let configured = self.transcriber.is_some() || self.narration.is_some();
         let mut methods = vec![MethodDeclaration {

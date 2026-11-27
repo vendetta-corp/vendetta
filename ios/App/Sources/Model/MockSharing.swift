@@ -1081,7 +1081,7 @@ final class MockPeople: @unchecked Sendable {
             }
         }
         resolve()
-        ok(["entry": ["to": .string(to), "what": .string(what)], "on": .bool(on), "reloads": []])
+        ok(["entry": ["to": .string(to), "what": .string(what)], "on": .bool(on)])
         announce(socket)
     }
 

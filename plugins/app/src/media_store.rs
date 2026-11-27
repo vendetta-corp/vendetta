@@ -212,9 +212,7 @@ fn extension(mime: &str) -> &'static str {
     }
 }
 
-fn now_ms() -> i64 {
-    crate::app_devices::now_ms()
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 fn hex(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -286,22 +284,17 @@ fn save(directory: &Path, index: &Index) -> Result<()> {
     {
         let temporary = directory.join(format!(".index-{}.tmp", std::process::id()));
         let _ = fs::remove_file(&temporary);
-        let result = (|| -> Result<()> {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&temporary)?;
-            file.write_all(&serde_json::to_vec(index)?)?;
-            file.sync_all()?;
-            fs::rename(&temporary, directory.join(INDEX))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result.context("Cannot save the media index")
+        let raw = serde_json::to_vec(index).context("Cannot save the media index")?;
+        vendetta_protocol::write_atomic(
+            &temporary,
+            &directory.join(INDEX),
+            &raw,
+            vendetta_protocol::Atomic {
+                sync_folder: false,
+                ..vendetta_protocol::Atomic::PRIVATE
+            },
+        )
+        .context("Cannot save the media index")
     }
 }
 

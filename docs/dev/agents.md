@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods.rs` and `src/control/methods/`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`src/scheduling.rs`, `src/scheduling/`), and webhooks. Teams, mutes, and the manager relay: `docs/dev/teams.md`.
+Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods.rs` and `src/control/methods/`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`crates/scheduler`; its `Agents` and dispatch: `src/scheduling*`), and webhooks. Teams, mutes, and the manager relay: `docs/dev/teams.md`.
 
 ## Files
 
@@ -25,6 +25,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/interactive.rs` and `crates/harness/integrations/interactive.ts`: exact-process native question/image IPC.
 - `src/agents/dialogs.rs`: `answer_agent_dialog`, typed into the tmux pane (keys: `Dialog::keys`); rules in `plugins/harness-claude/AGENTS.md`.
 - `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
+- `src/agents/annotations.rs`: plugins' annotations on conversations (`annotate_agents`, merged into `list_agents`/`list_history`, gone with the connection) and the 64-note ring `agent_notes` reads (`agent_note`, the shared tools' reloads); memory only.
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
 ## Providers
@@ -62,7 +63,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   session), Master, or member-holding manager conversation, nor a member while any of
   its managers runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
-  refused. The dry run deletes nothing.
+  refused. Of plugins, only `approves_secrets` ones delete a kept one by hand. The dry run deletes nothing.
 - An ephemeral conversation (`src/agents/kept.rs`'s `EPHEMERAL`, `ephemeral.json`) goes once
   idle for `[auto_delete] ephemeral_after`, auto-delete enabled or not and whatever its
   project filters say: a live one only when idle (state `idle`, no question, not
@@ -91,14 +92,8 @@ controls an owned agent in a plain terminal outside every tmux server, and
 tmux server through an owned worker.
 Harness plugin changes also run `python3 tests/harness_down.py`: an owned worker's harness
 plugin killed, its agent stays listed and its records still update it until it restarts.
-Auto-delete or keep changes also run `python3 tests/auto_delete.py`, which has an owned
-worker judge fixture conversations with backdated activity on an owned tmux server: the
-dry run, a pass deleting the due ones with their topic and chat requests, every exclusion
-staying, an agent refused keeping, and the chooser's keep key and "deletes in".
-Ephemeral changes also run `python3 tests/ephemeral.py`, which has an owned worker, with
-auto-delete off, delete a stopped ephemeral fixture conversation and stop then delete an idle
-live one it created, leaving a busy one, and checks the refusals and that keeping and ephemeral
-clear each other.
+Auto-delete or keep changes also run `python3 tests/auto_delete.py`; ephemeral changes
+`python3 tests/ephemeral.py` (owned workers and fixture conversations).
 Project file changes also run `python3 tests/project_file.py`, idle-stop and wake changes
 `python3 tests/project_file_idle.py`, and chooser changes to
 them `python3 tests/tmux_project_file.py`, which trusts a file through the chooser on an
@@ -108,11 +103,12 @@ with the CLI, answering its native questions, using an isolated model configurat
 synthetic loopback model traffic.
 
 Plan changes (Progress: `docs/dev/plans/progress.md`) also run `python3 tests/agent_plan.py`.
+Annotation or note changes also run `python3 tests/annotations.py`: a scripted plugin
+annotates a fixture conversation, writes a note, and leaves.
 
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model
 traffic through new, reused, and exact-conversation runs.
 
-Webhook changes also run `python3 tests/webhooks.py`, which has an owned worker supervise the real
-plugin, refuses wrong secrets and signatures and a body over its bound, and runs on-demand
-schedules, new and reused, with real OMP on synthetic loopback model traffic on an owned tmux server.
+Webhook changes also run `python3 tests/webhooks.py` (the real plugin; real OMP on synthetic
+loopback model traffic).

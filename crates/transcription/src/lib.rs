@@ -17,7 +17,7 @@ use std::{
     time::Instant,
 };
 
-pub use audio::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS};
+pub use audio::{Audio, MAX_AUDIO_BYTES, MAX_AUDIO_SECONDS, wav_file};
 pub use long::TOTAL_TIME;
 pub use worker::{Worker, provider as offered_provider};
 

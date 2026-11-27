@@ -144,21 +144,28 @@ pub(crate) fn parse_content(
     if text.trim().is_empty() && image_count == 0 {
         return Ok(None);
     }
-    ensure!(
-        image_count <= MAX_IMAGES,
-        "OMP message exceeds the ten-image limit; cursor was not advanced"
-    );
     // Resolve only on the final text fragment. Earlier continuations neither
-    // read blobs nor emit images; v2 text-only cursors remain compatible.
-    let images = if text_end != 0 && text.len() <= text_end {
-        content
-            .iter()
-            .filter(|block| block["type"] == "image")
-            .map(|block| read_image(block, blob_root))
-            .collect::<Result<Vec<_>>>()?
-    } else {
-        Vec::new()
-    };
+    // read blobs nor emit images; v2 text-only cursors remain compatible. The first
+    // ten images that can be read go; the rest are said, never refusing the reply.
+    let mut text = text;
+    let mut images = Vec::new();
+    if text_end != 0 && text.len() <= text_end {
+        let mut unreadable = 0;
+        let mut past_limit = 0;
+        for block in content.iter().filter(|block| block["type"] == "image") {
+            match read_image(block, blob_root) {
+                Ok(_) if images.len() == MAX_IMAGES => past_limit += 1,
+                Ok(image) => images.push(image),
+                // A blob not written yet is waited for while its record is recent; one
+                // still missing after that (deleted, say) is said like any other.
+                Err(error) if missing(&error) && recent(value) => {
+                    return Err(error.context(vendetta_harness::NotYet));
+                }
+                Err(_) => unreadable += 1,
+            }
+        }
+        vendetta_harness::note_images_left_out(&mut text, past_limit, unreadable);
+    }
     let id = value["id"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= MAX_MESSAGE_ID_BYTES)
@@ -172,6 +179,27 @@ pub(crate) fn parse_content(
         final_reference: None,
         schedule_run: None,
     }))
+}
+
+/// How long a reply waits for an image blob its record names but the store lacks.
+const BLOB_WAIT_MS: i64 = 2 * 60 * 1000;
+
+fn missing(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    })
+}
+
+/// Whether the record was written within [`BLOB_WAIT_MS`]; one without a time is not.
+fn recent(value: &Value) -> bool {
+    value["timestamp"]
+        .as_str()
+        .and_then(|timestamp| chrono::DateTime::parse_from_rfc3339(timestamp).ok())
+        .is_some_and(|written| {
+            chrono::Utc::now().timestamp_millis() - written.timestamp_millis() < BLOB_WAIT_MS
+        })
 }
 
 pub fn read_image(block: &Value, blob_root: Option<&Path>) -> Result<MessageImage> {

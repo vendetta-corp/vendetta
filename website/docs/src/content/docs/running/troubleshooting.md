@@ -149,7 +149,7 @@ It fails when ntfy does. Check the topic's URL and token. Alerts expire after 60
 
 ### No desktop notification
 
-`[notifications] desktop` is `false` by default. On Linux it also needs `notify-send`, a notification daemon, and a worker started from your graphical session so it reaches D-Bus.
+Desktop alerts are off until you add `[plugins.desktop-alerts]`. On Linux they also need `notify-send`, a notification daemon, and a worker started from your graphical session so it reaches D-Bus.
 
 ## Terminal
 

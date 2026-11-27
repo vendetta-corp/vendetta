@@ -1620,27 +1620,14 @@ public struct WireSharingEntry: Codable, Equatable, Sendable {
 	}
 }
 
-public struct WireSharingReload: Codable, Equatable, Sendable {
-	public let name: String
-	public let sessions: UInt32
-
-	public init(name: String, sessions: UInt32) {
-		self.name = name
-		self.sessions = sessions
-	}
-}
-
 /// `sharing` `set`'s answer.
 public struct WireSharingSetResult: Codable, Equatable, Sendable {
 	public let entry: WireSharingEntry
 	public let on: Bool
-	/// People whose chats reload once idle, and how many.
-	public let reloads: [WireSharingReload]?
 
-	public init(entry: WireSharingEntry, on: Bool, reloads: [WireSharingReload]?) {
+	public init(entry: WireSharingEntry, on: Bool) {
 		self.entry = entry
 		self.on = on
-		self.reloads = reloads
 	}
 }
 

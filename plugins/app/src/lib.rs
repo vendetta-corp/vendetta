@@ -170,23 +170,19 @@ pub fn start(
     // References that open nowhere else link to the web client there.
     let public_url = Some(settings.public_url.clone());
     Runtime::start(
-        vec![vendetta_chat_router::run::Platform {
+        serving,
+        vendetta_chat_router::run::Platform {
             name: PLUGIN,
             secret_approvals: true,
             progress: progress(settings.progress),
             connect: Box::new(move |stop| {
                 Ok(Box::new(app::App::connect(&app, &options, stop)?) as Box<dyn Transport>)
             }),
-        }],
-        vendetta_chat_router::run::Shared {
-            plugin: PLUGIN,
-            master,
-            directory: serving.directory.clone(),
-            control: serving.control.clone(),
-            idle_timeout: settings.idle_timeout,
-            voice: settings.voice,
-            public_url,
         },
+        master,
+        settings.idle_timeout,
+        settings.voice,
+        public_url,
     )
 }
 

@@ -8,7 +8,7 @@ use crate::{
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
@@ -333,9 +333,8 @@ impl Screen {
         }
         // The tasks plugin checks the change with the same validator as the app's.
         let socket = self.socket.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let result = crate::server::shared(&socket)
+        let receiver = crate::background(move || {
+            crate::server::shared(&socket)
                 .and_then(|server| {
                     server.call(
                         "service_call",
@@ -343,8 +342,7 @@ impl Screen {
                             "method": vendetta_protocol::tasks::TASK_MUTATE, "args": request}),
                     )
                 })
-                .map_err(|error| format!("{error:#}"));
-            let _ = sender.send(result);
+                .map_err(|error| format!("{error:#}"))
         });
         self.pending = Some(receiver);
         self.sent = Some((act, task.cloned()));
@@ -579,9 +577,7 @@ impl Screen {
             return false;
         }
         let action = keys.action(key);
-        let plain = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let plain = crate::keys::plain(&key);
         let Some(list) = hub.list() else {
             return matches!(action, Some(Action::Cancel | Action::Quit));
         };
@@ -1408,14 +1404,7 @@ impl Screen {
             (keys.label(Action::NextProject), "next field"),
         ];
         if matches!(editor.selected, 4 | 5) {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::Collapse),
-                    keys.label(Action::Expand)
-                ),
-                "change",
-            ));
+            hints.push((keys.pair(Action::Collapse, Action::Expand), "change"));
         }
         hints.push((keys.label(Action::Cancel), "back"));
         frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[6]);
@@ -1528,14 +1517,7 @@ impl Screen {
             .collect();
         let mut hints = vec![(keys.label(Action::Confirm), "all actions")];
         if self.view == View::Week {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::Collapse),
-                    keys.label(Action::Expand)
-                ),
-                "day",
-            ));
+            hints.push((keys.pair(Action::Collapse, Action::Expand), "day"));
         }
         hints.extend(letters.iter().map(|(k, l)| (k.clone(), l.as_str())));
         hints.push((keys.label(Action::Cancel), "close"));
@@ -1591,6 +1573,7 @@ impl crate::ui::Screen for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyModifiers;
 
     fn athens() -> Tz {
         "Europe/Athens".parse().unwrap()

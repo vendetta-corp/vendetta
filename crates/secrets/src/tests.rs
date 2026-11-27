@@ -1,0 +1,1408 @@
+//! The worker's secrets over a fixture provider and config, in process.
+//! Every value here is a fixture.
+use super::*;
+use std::sync::atomic::Ordering;
+use vendetta_protocol::secrets::{Vault, VaultName};
+
+const VALUE: &str = "fixture-value-0123";
+
+#[derive(Default)]
+struct Calls {
+    describe: Vec<String>,
+    search: Vec<Option<Vec<String>>>,
+    reveal: usize,
+    /// Each save's vault id and title.
+    saved: Vec<(String, String)>,
+}
+
+struct Fixture {
+    served: Arc<Mutex<Vec<(String, String)>>>,
+    /// A slow provider: each reveal takes 300 ms.
+    slow: Arc<std::sync::atomic::AtomicBool>,
+    state: Arc<Mutex<ProviderState>>,
+    calls: Arc<Mutex<Calls>>,
+}
+
+fn vault(id: &str, name: &str) -> Vault {
+    Vault {
+        id: id.into(),
+        name: name.into(),
+        writable: true,
+    }
+}
+
+fn item(id: &str, vault: (&str, &str), title: &str) -> Item {
+    Item {
+        id: id.into(),
+        vault: VaultName {
+            id: vault.0.into(),
+            name: vault.1.into(),
+        },
+        title: title.into(),
+        kind: "login".into(),
+        fields: vec!["password".into()],
+        username: None,
+        urls: Vec::new(),
+    }
+}
+
+/// Agents: GitHub PAT (i-gh); Private: Bank (i-bank).
+fn items() -> Vec<Item> {
+    vec![
+        item("i-gh", ("v-a", "Agents"), "GitHub PAT"),
+        item("i-bank", ("v-p", "Private"), "Bank"),
+        item("i-bank2", ("v-p", "Private"), "Bank"),
+        Item {
+            kind: "ssh_key".into(),
+            fields: vec!["private_key".into()],
+            ..item("i-key", ("v-a", "Agents"), "Deploy key")
+        },
+    ]
+}
+
+impl Providers for Fixture {
+    fn served(&self) -> Vec<(String, String)> {
+        self.served.lock().unwrap().clone()
+    }
+    fn status(&self, _: &str, _: &super::Asker, _: &AtomicBool) -> Result<ProviderStatus> {
+        Ok(ProviderStatus {
+            name: "Fixture".into(),
+            state: *self.state.lock().unwrap(),
+            account: Some("owner@example.test".into()),
+            vaults: vec![
+                vault("v-a", "Agents"),
+                vault("v-p", "Private"),
+                Vault {
+                    writable: false,
+                    ..vault("v-r", "Archive")
+                },
+                vault("v-b", "Builds"),
+            ],
+        })
+    }
+    fn search(
+        &self,
+        _: &str,
+        args: &SearchArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SearchResult> {
+        self.calls.lock().unwrap().search.push(args.vaults.clone());
+        Ok(SearchResult {
+            items: items()
+                .into_iter()
+                .filter(|item| {
+                    args.vaults
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&item.vault.id))
+                })
+                .collect(),
+        })
+    }
+    fn describe(
+        &self,
+        reference: &SecretRef,
+        _: Duration,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<Described> {
+        self.calls
+            .lock()
+            .unwrap()
+            .describe
+            .push(reference.to_string());
+        let found = items()
+            .into_iter()
+            .find(|item| {
+                (item.vault.id == reference.vault() || item.vault.name == reference.vault())
+                    && (item.id == reference.item() || item.title == reference.item())
+            })
+            .ok_or_else(|| error(ErrorCode::NotFound, ""))?;
+        Ok(Described {
+            item: found,
+            field: reference.field_or_default().to_owned(),
+        })
+    }
+    fn reveal(
+        &self,
+        _: &str,
+        _: &RevealArgs,
+        _: &super::Asker,
+        _: &AtomicBool,
+    ) -> Result<SecretValue> {
+        if self.slow.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        self.calls.lock().unwrap().reveal += 1;
+        Ok(SecretValue::new(VALUE.into()))
+    }
+    fn save(&self, _: &str, args: &SaveArgs, _: &super::Asker, _: &AtomicBool) -> Result<Item> {
+        assert!(args.fields.values().all(|value| value.expose() == VALUE));
+        self.calls
+            .lock()
+            .unwrap()
+            .saved
+            .push((args.vault.clone(), args.title.clone()));
+        Ok(Item {
+            fields: args.fields.keys().cloned().collect(),
+            ..item("i-new", (&args.vault, "?"), &args.title)
+        })
+    }
+}
+
+const CONFIG: &str = r#"
+[secrets]
+agent_vaults = ["test://Agents"]
+
+[plugins.telegram]
+token = { secret = "test://Agents/GitHub PAT" }
+"#;
+
+pub(crate) struct Setup {
+    pub(crate) secrets: Secrets,
+    calls: Arc<Mutex<Calls>>,
+    state: Arc<Mutex<ProviderState>>,
+    slow: Arc<std::sync::atomic::AtomicBool>,
+    served: Arc<Mutex<Vec<(String, String)>>>,
+    config: Arc<Mutex<String>>,
+    alerts: Arc<Mutex<Vec<String>>>,
+    notices: Arc<Mutex<Vec<(String, String)>>>,
+    dir: tempfile::TempDir,
+}
+
+/// A worker's secrets with the fixture serving `test`, the config confirmed.
+pub(crate) fn setup() -> Setup {
+    let unconfirmed = unconfirmed();
+    let hash = unconfirmed
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    unconfirmed.secrets.confirm(&Who::Owner, &hash).unwrap();
+    unconfirmed
+}
+
+fn unconfirmed() -> Setup {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = Arc::new(Mutex::new(Calls::default()));
+    let state = Arc::new(Mutex::new(ProviderState::Ready));
+    let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let served = Arc::new(Mutex::new(vec![("test".to_owned(), "fake".to_owned())]));
+    let config = Arc::new(Mutex::new(CONFIG.to_owned()));
+    let alerts = Arc::new(Mutex::new(Vec::new()));
+    let read = {
+        let config = config.clone();
+        Box::new(move || policy::parse_config(&config.lock().unwrap()))
+    };
+    let secrets = Secrets::new(
+        dir.path().join("secrets"),
+        Box::new(Fixture {
+            served: served.clone(),
+            calls: calls.clone(),
+            state: state.clone(),
+            slow: slow.clone(),
+        }),
+        read,
+        Box::new(|| std::path::PathBuf::from("/nonexistent/config.toml")),
+    );
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let told = notices.clone();
+    *secrets.notify.lock().unwrap() = Some(Box::new(move |key: &str, text: &str| {
+        told.lock().unwrap().push((key.to_owned(), text.to_owned()));
+    }));
+    let heard = alerts.clone();
+    *secrets.alert.lock().unwrap() = Some(Arc::new(move |title: &str, text: &str| {
+        heard.lock().unwrap().push(format!("{title}: {text}"));
+    }));
+    Setup {
+        secrets,
+        calls,
+        state,
+        slow,
+        served,
+        config,
+        alerts,
+        notices,
+        dir,
+    }
+}
+
+fn agent(key: &str) -> AgentRef {
+    AgentRef {
+        conversation_key: key.into(),
+        title: Some("Release".into()),
+        provider: Some("claude".into()),
+        project: Some("vendetta".into()),
+        machine: None,
+        person: None,
+    }
+}
+
+fn ask(reference: &str) -> Ask {
+    Ask {
+        references: vec![SecretRef::parse(reference).unwrap()],
+        reason: Some("publish v1.2".into()),
+        command: vec![
+            "/usr/bin/gh".into(),
+            "release".into(),
+            "--token-flag".into(),
+        ],
+        wait_ms: Some(0),
+        ..Ask::default()
+    }
+}
+
+fn code(result: Result<impl std::fmt::Debug>) -> Option<ErrorCode> {
+    ErrorCode::of(&format!("{:#}", result.unwrap_err()))
+}
+
+fn stop() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+fn decide(setup: &Setup, request: &str, allow: bool, scope: Option<Scope>) -> Option<String> {
+    setup
+        .secrets
+        .decide(
+            &Who::Owner,
+            &DecideArgs {
+                request: request.into(),
+                allow,
+                scope,
+                minutes: None,
+                vault: None,
+            },
+        )
+        .unwrap()
+}
+
+/// Every store file, read whole: never a value.
+fn stored(setup: &Setup) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(setup.dir.path().join("secrets")).unwrap() {
+        text.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap_or_default());
+    }
+    text
+}
+
+#[test]
+fn a_provider_that_is_not_vendettas_waits_for_the_owner() {
+    let setup = unconfirmed();
+    let pending = setup.secrets.policy_view().unwrap().config_pending.unwrap();
+    assert_eq!(pending.providers.len(), 1);
+    assert!(
+        setup
+            .secrets
+            .status(&Who::Owner, &stop())
+            .unwrap()
+            .providers
+            .is_empty()
+    );
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        ),
+        Some(ErrorCode::Unavailable)
+    );
+    assert!(setup.calls.lock().unwrap().describe.is_empty());
+    // A stale hash confirms nothing.
+    assert!(setup.secrets.confirm(&Who::Owner, "stale").is_err());
+    setup.secrets.confirm(&Who::Owner, &pending.hash).unwrap();
+    assert_eq!(
+        setup
+            .secrets
+            .status(&Who::Owner, &stop())
+            .unwrap()
+            .providers
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn agents_see_only_their_vaults_and_no_account() {
+    let setup = setup();
+    let status = setup
+        .secrets
+        .status(&Who::Agent(agent("c1")), &stop())
+        .unwrap();
+    let provider = &status.providers[0];
+    assert_eq!(provider.status.account, None);
+    assert_eq!(provider.status.vaults.len(), 1);
+    assert_eq!(provider.agent_vaults, ["v-a"]);
+    let owner = setup.secrets.status(&Who::Owner, &stop()).unwrap();
+    assert_eq!(owner.providers[0].status.vaults.len(), 4);
+    assert!(owner.providers[0].status.account.is_some());
+
+    let found = setup
+        .secrets
+        .search(&Who::Agent(agent("c1")), "a", None, None, &stop())
+        .unwrap();
+    let references: Vec<String> = found.iter().map(|f| f.reference.to_string()).collect();
+    // A key's reference names its main field, so it reads as written.
+    assert_eq!(
+        references,
+        [
+            "test://Agents/GitHub PAT",
+            "test://Agents/Deploy key/private_key"
+        ]
+    );
+    assert_eq!(
+        setup.calls.lock().unwrap().search,
+        [Some(vec!["v-a".to_owned()])]
+    );
+    // No vaults of a scheme seen: that provider is not asked at all.
+    *setup.config.lock().unwrap() = CONFIG.replace("test://Agents", "other://Agents");
+    let found = setup
+        .secrets
+        .search(&Who::Agent(agent("c1")), "a", None, None, &stop())
+        .unwrap();
+    assert!(found.is_empty());
+    assert_eq!(setup.calls.lock().unwrap().search.len(), 1);
+}
+
+#[test]
+fn a_hidden_vault_is_not_found_and_never_described() {
+    let setup = setup();
+    for reference in [
+        "test://Private/Bank",
+        "test://Private/Nothing",
+        "test://v-p/i-bank",
+    ] {
+        assert_eq!(
+            code(setup.secrets.ask(&agent("c1"), &ask(reference), &stop())),
+            Some(ErrorCode::NotFound),
+            "{reference}"
+        );
+    }
+    assert!(setup.calls.lock().unwrap().describe.is_empty());
+    assert!(setup.secrets.requests().is_empty());
+}
+
+#[test]
+fn a_request_waits_for_the_owner_and_a_session_grant_covers_the_next() {
+    let setup = setup();
+    let asked = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(asked.state, RequestState::Pending);
+    let id = asked.request.unwrap();
+    let card = &setup.secrets.requests()[0];
+    assert_eq!(card.reason.as_deref(), Some("publish v1.2"));
+    assert_eq!(
+        card.command.as_deref(),
+        Some("/usr/bin/gh release --token-flag")
+    );
+    assert!(setup.alerts.lock().unwrap()[0].contains("GitHub PAT"));
+    // Another agent cannot pick up this one's request.
+    let theirs = Ask {
+        request: Some(id.clone()),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    assert_eq!(
+        code(setup.secrets.ask(&agent("c2"), &theirs, &stop())),
+        Some(ErrorCode::NotFound)
+    );
+    let grant = decide(&setup, &id, true, None).unwrap();
+    let mine = setup.secrets.ask(&agent("c1"), &theirs, &stop()).unwrap();
+    assert_eq!(mine.state, RequestState::Granted);
+    // The session grant covers the next ask, with no card.
+    let (values, granted) = setup
+        .secrets
+        .reveal(
+            &Who::Agent(agent("c1")),
+            &ask("test://Agents/GitHub PAT"),
+            &stop(),
+        )
+        .unwrap();
+    assert_eq!(values[0].value.expose(), VALUE);
+    assert_eq!(
+        granted,
+        GrantedBy::Grant {
+            grant: grant.clone()
+        }
+    );
+    let grants = setup.secrets.grants(&Who::Owner).unwrap();
+    let end = grants[0].expires_ms.unwrap();
+    assert!(end > now_ms() && end <= now_ms() + SESSION_MS);
+    assert!(
+        setup
+            .secrets
+            .grants(&Who::Agent(agent("c2")))
+            .unwrap()
+            .is_empty()
+    );
+    // Another conversation is asked afresh.
+    let other = setup
+        .secrets
+        .ask(&agent("c2"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(other.state, RequestState::Pending);
+    // The audit names the program, never its arguments or the value.
+    let (entries, _) = setup.secrets.audit_page(None, None).unwrap();
+    let reveal = entries
+        .iter()
+        .find(|entry| entry.action == AuditAction::Reveal)
+        .unwrap();
+    assert_eq!(reveal.program.as_deref(), Some("gh"));
+    let files = stored(&setup);
+    assert!(!files.contains(VALUE));
+    assert!(!files.contains("--token-flag"));
+    // An agent revokes only its own; the owner any.
+    assert!(
+        setup
+            .secrets
+            .revoke(&Who::Agent(agent("c2")), &grant)
+            .is_err()
+    );
+    setup
+        .secrets
+        .revoke(&Who::Agent(agent("c1")), &grant)
+        .unwrap();
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_once_grant_ends_at_its_call_or_in_ten_minutes() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    let grant = &setup.secrets.grants(&Who::Owner).unwrap()[0];
+    assert!(grant.expires_ms.unwrap() <= now_ms() + REQUEST_LIFETIME_MS);
+    setup
+        .secrets
+        .reveal(
+            &Who::Agent(agent("c1")),
+            &ask("test://Agents/GitHub PAT"),
+            &stop(),
+        )
+        .unwrap();
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+    // An unused one goes at upkeep after its time.
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    setup.secrets.upkeep(now_ms() + REQUEST_LIFETIME_MS + 1);
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_denied_or_expired_request_reveals_nothing() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, false, None);
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .reveal(&Who::Agent(agent("c1")), &again, &stop())
+        ),
+        Some(ErrorCode::Denied)
+    );
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    setup.secrets.upkeep(now_ms() + REQUEST_LIFETIME_MS + 1);
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .reveal(&Who::Agent(agent("c1")), &again, &stop())
+        ),
+        Some(ErrorCode::Expired)
+    );
+    assert_eq!(setup.calls.lock().unwrap().reveal, 0);
+}
+
+#[test]
+fn allow_entries_and_yolo_grant_without_a_card_inside_the_vaults_agents_see() {
+    let setup = setup();
+    setup
+        .secrets
+        .set_app_policy(
+            &Who::Owner,
+            toml::from_str(
+                r#"
+[[allow]]
+item = "test://Agents/GitHub PAT"
+projects = ["vendetta"]
+"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let asked = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(asked.granted, Some(GrantedBy::Allow));
+    let mut elsewhere = agent("c2");
+    elsewhere.project = Some("site".into());
+    let asked = setup
+        .secrets
+        .ask(&elsewhere, &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(asked.state, RequestState::Pending);
+    // YOLO widens no visibility.
+    setup
+        .secrets
+        .set_app_policy(&Who::Owner, toml::from_str("yolo = true").unwrap())
+        .unwrap();
+    let asked = setup
+        .secrets
+        .ask(&elsewhere, &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(asked.granted, Some(GrantedBy::Yolo));
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .ask(&elsewhere, &ask("test://Private/Bank"), &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+}
+
+#[test]
+fn the_owners_terminal_reads_visible_vaults_at_once_and_others_after_a_card_or_the_flag() {
+    let setup = setup();
+    // A vault agents see: no card, and the apps hear of it.
+    let (values, granted) = setup
+        .secrets
+        .reveal(&Who::Owner, &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!((values.len(), granted), (1, GrantedBy::Owner));
+    assert!(setup.secrets.requests().is_empty());
+    let alert = setup.alerts.lock().unwrap().last().unwrap().clone();
+    assert!(
+        alert.contains("Your terminal read GitHub PAT (Agents) for gh"),
+        "{alert}"
+    );
+
+    // Another vault: a card first.
+    let pending = setup
+        .secrets
+        .reveal(&Who::Owner, &ask("test://Private/Bank"), &stop())
+        .unwrap_err()
+        .to_string();
+    assert!(pending.starts_with("secrets_pending"), "{pending}");
+    let card = setup.secrets.requests()[0].clone();
+    assert_eq!(card.requester, Actor::Owner);
+    assert_eq!(card.scopes, [Scope::Once]);
+    assert_eq!(setup.calls.lock().unwrap().reveal, 1);
+    decide(&setup, &card.id, true, None);
+    let again = Ask {
+        request: Some(card.id.clone()),
+        ..ask("test://Private/Bank")
+    };
+    let (_, granted) = setup.secrets.reveal(&Who::Owner, &again, &stop()).unwrap();
+    assert_eq!(granted, GrantedBy::Owner);
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+    assert!(
+        setup
+            .alerts
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("Bank (Private)")
+    );
+
+    // With the flag: no card, audited as any_vault, alerted.
+    let flagged = Ask {
+        any_vault: true,
+        ..ask("test://Private/Bank")
+    };
+    let alerts_before = setup.alerts.lock().unwrap().len();
+    let (_, granted) = setup
+        .secrets
+        .reveal(&Who::Owner, &flagged, &stop())
+        .unwrap();
+    assert_eq!(granted, GrantedBy::AnyVault);
+    assert!(setup.secrets.requests().is_empty());
+    assert_eq!(setup.alerts.lock().unwrap().len(), alerts_before + 1);
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].granted, Some(GrantedBy::AnyVault));
+    assert_eq!(entries[0].actor, Actor::Owner);
+}
+
+#[test]
+fn config_secrets_are_read_once_confirmed_at_their_path_and_command() {
+    let setup = setup();
+    let reference = SecretRef::parse("test://Agents/GitHub PAT").unwrap();
+    let value = setup
+        .secrets
+        .config_value("telegram", &reference, Duration::ZERO, &stop())
+        .unwrap();
+    assert_eq!(value.expose(), VALUE);
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].granted, Some(GrantedBy::Config));
+    assert_eq!(
+        entries[0].actor,
+        Actor::Plugin {
+            name: "telegram".into(),
+            path: vec!["token".into()]
+        }
+    );
+    // Not its table's: refused.
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("discord", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+    // Its table now runs another program: pending until confirmed again.
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[plugins.telegram]\n",
+        "[plugins.telegram]\ncommand = [\"/tmp/x\"]\n",
+    );
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("telegram", &reference, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::Pending)
+    );
+    assert!(
+        setup
+            .alerts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|a| a.contains("confirm"))
+    );
+    // A reference pointed elsewhere is pending too.
+    *setup.config.lock().unwrap() = CONFIG.replace("GitHub PAT", "Bank");
+    let elsewhere = SecretRef::parse("test://Agents/Bank").unwrap();
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .config_value("telegram", &elsewhere, Duration::ZERO, &stop())
+        ),
+        Some(ErrorCode::Pending)
+    );
+    assert!(!stored(&setup).contains(VALUE));
+}
+
+#[test]
+fn grants_follow_a_renamed_conversation_and_end_with_its_deletion() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("process"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, None);
+    setup
+        .secrets
+        .with_store(|store| Ok(store.rename(&[("process".into(), "conv".into())])))
+        .unwrap();
+    let asked = setup
+        .secrets
+        .ask(&agent("conv"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap();
+    assert_eq!(asked.state, RequestState::Granted);
+    // A new conversation in the same process (`/clear`) gets none.
+    let asked = setup
+        .secrets
+        .ask(
+            &agent("process-cleared"),
+            &ask("test://Agents/GitHub PAT"),
+            &stop(),
+        )
+        .unwrap();
+    assert_eq!(asked.state, RequestState::Pending);
+    setup
+        .secrets
+        .with_store(|store| Ok(store.prune(now_ms(), |key| key == "conv")))
+        .unwrap();
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_stopped_caller_stops_waiting() {
+    let setup = setup();
+    let stopped = AtomicBool::new(true);
+    let long = Ask {
+        wait_ms: Some(60_000),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    let started = Instant::now();
+    let asked = setup.secrets.ask(&agent("c1"), &long, &stopped).unwrap();
+    assert_eq!(asked.state, RequestState::Pending);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    stopped.store(false, Ordering::Release);
+}
+
+#[test]
+fn the_apps_part_is_edited_in_place_by_the_owner_or_the_app_plugin() {
+    let setup = setup();
+    let app = Who::Plugin {
+        name: "app".into(),
+        approves: true,
+        apps: true,
+    };
+    setup
+        .secrets
+        .edit_app_policy(&app, |policy| {
+            policy.approvals.insert("telegram".into(), false);
+            Ok(())
+        })
+        .unwrap();
+    let both = setup
+        .secrets
+        .edit_app_policy(&Who::Owner, |policy| {
+            policy.yolo = true;
+            Ok(())
+        })
+        .unwrap();
+    assert!(both.yolo && !both.approvals["telegram"]);
+    assert!(!setup.secrets.approvals_on("telegram"));
+    let telegram = Who::Plugin {
+        name: "telegram".into(),
+        approves: true,
+        apps: false,
+    };
+    assert!(
+        setup
+            .secrets
+            .edit_app_policy(&telegram, |_| Ok(()))
+            .is_err()
+    );
+    assert!(
+        setup
+            .secrets
+            .edit_app_policy(&Who::Agent(agent("c1")), |_| Ok(()))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_locked_provider_says_so_and_a_forgotten_request_expired() {
+    let setup = setup();
+    *setup.state.lock().unwrap() = ProviderState::Locked;
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        ),
+        Some(ErrorCode::Locked)
+    );
+    *setup.state.lock().unwrap() = ProviderState::Ready;
+    // A request the worker no longer knows, as after a restart.
+    let forgotten = Ask {
+        request: Some("r-unknown".into()),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    assert_eq!(
+        code(setup.secrets.ask(&agent("c1"), &forgotten, &stop())),
+        Some(ErrorCode::Expired)
+    );
+}
+
+#[test]
+fn a_grant_that_runs_out_is_audited() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    setup.secrets.upkeep(now_ms() + SESSION_MS + 1);
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].action, AuditAction::Expire);
+    assert_eq!(entries[0].granted, Some(GrantedBy::Grant { grant }));
+    assert_eq!(entries[0].items[0].title, "GitHub PAT");
+}
+
+fn save(vault: &str, title: &str) -> SaveAsk {
+    SaveAsk {
+        scheme: "test".into(),
+        vault: vault.into(),
+        title: title.into(),
+        held: Held {
+            fields: [("password".to_owned(), SecretValue::new(VALUE.into()))].into(),
+            ..Held::default()
+        },
+        reason: Some("new deploy token".into()),
+        wait_ms: Some(0),
+        request: None,
+    }
+}
+
+#[test]
+fn the_owners_terminal_saves_at_once_and_agents_only_where_they_see() {
+    let setup = setup();
+    let (reference, _, granted) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Mine"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), "test://Private/Mine");
+    assert_eq!(granted, GrantedBy::Owner);
+    let (entries, _) = setup.secrets.audit_page(None, Some(1)).unwrap();
+    assert_eq!(entries[0].action, AuditAction::Save);
+    assert_eq!(entries[0].items[0].vault, "Private");
+    // An agent: a vault it does not see is not found, a read-only one is
+    // refused, YOLO or not.
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[\"test://Agents\"]",
+        "[\"test://Agents\", \"test://Archive\"]\nyolo = true",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let me = Who::Agent(agent("c1"));
+    assert_eq!(
+        code(setup.secrets.save(&me, save("Private", "X"), &stop())),
+        Some(ErrorCode::NotFound)
+    );
+    assert_eq!(
+        code(setup.secrets.save(&me, save("Archive", "X"), &stop())),
+        Some(ErrorCode::ReadOnly)
+    );
+    // YOLO saves at once in a vault it sees.
+    let (_, _, granted) = setup
+        .secrets
+        .save(&me, save("Agents", "Y"), &stop())
+        .unwrap();
+    assert_eq!(granted, GrantedBy::Yolo);
+    assert_eq!(setup.calls.lock().unwrap().saved.len(), 2);
+    assert!(setup.secrets.requests().is_empty());
+    assert!(!stored(&setup).contains(VALUE));
+}
+
+#[test]
+fn save_vaults_save_at_once() {
+    let setup = setup();
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "agent_vaults = [\"test://Agents\"]",
+        "agent_vaults = [\"test://Agents\"]\nsave_vaults = [\"test://Agents\"]",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let (_, _, granted) = setup
+        .secrets
+        .save(
+            &Who::Agent(agent("c1")),
+            save("Agents", "CI token"),
+            &stop(),
+        )
+        .unwrap();
+    assert_eq!(granted, GrantedBy::Allow);
+}
+
+#[test]
+fn a_save_waits_for_the_owner_who_picks_the_vault() {
+    let setup = setup();
+    *setup.config.lock().unwrap() = CONFIG.replace(
+        "[\"test://Agents\"]",
+        "[\"test://Agents\", \"test://Builds\", \"test://Archive\"]",
+    );
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap_or_else(|| panic!("{pending}"))
+        .to_owned();
+    let card = setup.secrets.requests()[0].clone();
+    assert_eq!(card.access, Access::Save);
+    assert_eq!(card.scopes, [Scope::Once]);
+    let offered = card.save.as_ref().unwrap();
+    // The agent's vault first, then the others agents see and the session writes.
+    assert_eq!(
+        offered
+            .vaults
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Agents", "Builds"]
+    );
+    assert_eq!(offered.fields, ["password"]);
+    assert!(!serde_json::to_string(&card).unwrap().contains(VALUE));
+    // Another agent cannot take it up.
+    let theirs = SaveAsk {
+        request: Some(id.clone()),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(
+            setup
+                .secrets
+                .save(&Who::Agent(agent("c2")), theirs.clone(), &stop())
+        ),
+        Some(ErrorCode::NotFound)
+    );
+    setup
+        .secrets
+        .decide(
+            &Who::Owner,
+            &DecideArgs {
+                request: id.clone(),
+                allow: true,
+                scope: None,
+                minutes: None,
+                vault: Some("v-b".into()),
+            },
+        )
+        .unwrap();
+    // No call waited: the agent hears of it.
+    let notices = setup.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].0, "c1");
+    assert!(
+        notices[0].1.contains(&format!("--request {id}")),
+        "{}",
+        notices[0].1
+    );
+    // Asked again with the id and no values: the held ones, in the owner's pick.
+    let (reference, _, granted) = setup.secrets.save(&me, theirs.clone(), &stop()).unwrap();
+    assert_eq!(reference.to_string(), "test://Builds/Deploy");
+    assert!(matches!(granted, GrantedBy::Grant { .. }));
+    assert_eq!(
+        setup.calls.lock().unwrap().saved,
+        [("v-b".to_owned(), "Deploy".to_owned())]
+    );
+    // Saved once: the values are gone and the grant used up.
+    assert_eq!(
+        code(setup.secrets.save(&me, theirs, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_denied_save_drops_its_values_and_tells_the_agent() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    decide(&setup, &id, false, None);
+    assert!(setup.secrets.requests.get(&id).unwrap().held.is_none());
+    assert!(setup.notices.lock().unwrap()[0].1.contains("denied"));
+    let again = SaveAsk {
+        request: Some(id),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(setup.secrets.save(&me, again, &stop())),
+        Some(ErrorCode::Denied)
+    );
+    assert!(setup.calls.lock().unwrap().saved.is_empty());
+}
+
+#[test]
+fn a_waiting_call_gets_the_decision_and_no_notice() {
+    let setup = Arc::new(setup());
+    let waiter = {
+        let setup = setup.clone();
+        std::thread::spawn(move || {
+            let long = Ask {
+                wait_ms: Some(5_000),
+                ..ask("test://Agents/GitHub PAT")
+            };
+            setup.secrets.ask(&agent("c1"), &long, &stop()).unwrap()
+        })
+    };
+    let started = Instant::now();
+    let id = loop {
+        if let Some(card) = setup.secrets.requests().first() {
+            break card.id.clone();
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    decide(&setup, &id, true, None);
+    assert_eq!(waiter.join().unwrap().state, RequestState::Granted);
+    assert!(setup.notices.lock().unwrap().is_empty());
+}
+
+#[test]
+fn search_prints_ids_where_names_repeat() {
+    let setup = setup();
+    let found = setup
+        .secrets
+        .search(&Who::Owner, "x", None, None, &stop())
+        .unwrap();
+    let references: Vec<String> = found.iter().map(|f| f.reference.to_string()).collect();
+    assert!(references.contains(&"test://Agents/GitHub PAT".to_owned()));
+    // Two items titled alike in one vault: ids keep the references apart.
+    assert!(
+        references.contains(&"test://Private/i-bank".to_owned()),
+        "{references:?}"
+    );
+    assert!(references.contains(&"test://Private/i-bank2".to_owned()));
+}
+
+#[test]
+fn a_request_id_reads_only_while_its_grant_stands() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    // Once: one read, then the request id reads no more.
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    setup.secrets.reveal(&me, &again, &stop()).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&me, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    // Session, revoked: the request id reads no more at once.
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Agents/GitHub PAT")
+    };
+    setup.secrets.reveal(&me, &again, &stop()).unwrap();
+    setup.secrets.revoke(&Who::Owner, &grant).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&me, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert_eq!(setup.calls.lock().unwrap().reveal, 2);
+    // The owner's card allows one read.
+    let pending = setup
+        .secrets
+        .reveal(&Who::Owner, &ask("test://Private/Bank"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    decide(&setup, &id, true, None);
+    let again = Ask {
+        request: Some(id),
+        ..ask("test://Private/Bank")
+    };
+    setup.secrets.reveal(&Who::Owner, &again, &stop()).unwrap();
+    assert_eq!(
+        code(setup.secrets.reveal(&Who::Owner, &again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+}
+
+#[test]
+fn a_request_id_reads_only_the_references_it_was_for() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let both = |first: &str, second: &str| Ask {
+        references: vec![
+            SecretRef::parse(first).unwrap(),
+            SecretRef::parse(second).unwrap(),
+        ],
+        ..ask(first)
+    };
+    let (gh, key) = (
+        "test://Agents/GitHub PAT",
+        "test://Agents/Deploy key/private_key",
+    );
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &both(gh, key), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, None);
+    let with = |ask: Ask| Ask {
+        request: Some(id.clone()),
+        ..ask
+    };
+    // Another reference, or one more or fewer: refused, nothing read.
+    for other in [
+        with(both(gh, "test://Private/Bank")),
+        with(ask(gh)),
+        with(both("test://Agents/GitHub PAT/username", key)),
+    ] {
+        assert_eq!(
+            code(setup.secrets.reveal(&me, &other, &stop())),
+            Some(ErrorCode::NotFound)
+        );
+        assert_eq!(
+            code(setup.secrets.ask(&agent("c1"), &other, &stop())),
+            Some(ErrorCode::NotFound)
+        );
+    }
+    assert_eq!(setup.calls.lock().unwrap().reveal, 0);
+    // The same ones in another order, or the default field written out: read, each
+    // answered under its own reference.
+    let (values, _) = setup
+        .secrets
+        .reveal(
+            &me,
+            &with(both(key, "test://Agents/GitHub PAT/password")),
+            &stop(),
+        )
+        .unwrap();
+    let answered: Vec<String> = values
+        .iter()
+        .map(|value| value.reference.to_string())
+        .collect();
+    assert_eq!(answered, [gh, key]);
+}
+
+#[test]
+fn two_surfaces_deciding_one_card_leave_one_outcome() {
+    let setup = Arc::new(setup());
+    for _ in 0..20 {
+        let id = setup
+            .secrets
+            .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+            .unwrap()
+            .request
+            .unwrap();
+        let deciders: Vec<_> = [true, false, true]
+            .into_iter()
+            .map(|allow| {
+                let (setup, id) = (setup.clone(), id.clone());
+                std::thread::spawn(move || {
+                    setup.secrets.decide(
+                        &Who::Owner,
+                        &DecideArgs {
+                            request: id,
+                            allow,
+                            scope: Some(Scope::Project),
+                            minutes: None,
+                            vault: None,
+                        },
+                    )
+                })
+            })
+            .collect();
+        let decided = deciders
+            .into_iter()
+            .map(|decider| decider.join().unwrap())
+            .filter(Result::is_ok)
+            .count();
+        assert_eq!(decided, 1);
+        let open = setup.secrets.requests.get(&id).unwrap();
+        let grants = setup.secrets.grants(&Who::Owner).unwrap();
+        match open.decision {
+            Some(Decision::Allowed(_)) => assert_eq!(grants.len(), 1),
+            _ => assert!(grants.is_empty()),
+        }
+        for grant in grants {
+            setup.secrets.revoke(&Who::Owner, &grant.id).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_saves_reference_uses_the_id_where_its_title_repeats() {
+    let setup = setup();
+    let (reference, item, _) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Bank"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), format!("test://Private/{}", item.id));
+    let (reference, _, _) = setup
+        .secrets
+        .save(&Who::Owner, save("Private", "Fresh"), &stop())
+        .unwrap();
+    assert_eq!(reference.to_string(), "test://Private/Fresh");
+}
+
+#[test]
+fn two_calls_at_once_read_a_once_grant_once() {
+    let setup = Arc::new(setup());
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    decide(&setup, &id, true, Some(Scope::Once));
+    setup.slow.store(true, Ordering::Release);
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let (setup, id) = (setup.clone(), id.clone());
+            std::thread::spawn(move || {
+                let again = Ask {
+                    request: Some(id),
+                    ..ask("test://Agents/GitHub PAT")
+                };
+                setup
+                    .secrets
+                    .reveal(&Who::Agent(agent("c1")), &again, &stop())
+            })
+        })
+        .collect();
+    let read = calls
+        .into_iter()
+        .map(|call| call.join().unwrap())
+        .filter(Result::is_ok)
+        .count();
+    assert_eq!(read, 1);
+    assert_eq!(setup.calls.lock().unwrap().reveal, 1);
+}
+
+#[test]
+fn a_revoked_save_grant_saves_nothing() {
+    let setup = setup();
+    let me = Who::Agent(agent("c1"));
+    let pending = setup
+        .secrets
+        .save(&me, save("Agents", "Deploy"), &stop())
+        .unwrap_err()
+        .to_string();
+    let id = pending
+        .strip_prefix("secrets_pending: request ")
+        .unwrap()
+        .to_owned();
+    let grant = decide(&setup, &id, true, None).unwrap();
+    setup.secrets.revoke(&Who::Owner, &grant).unwrap();
+    let again = SaveAsk {
+        request: Some(id.clone()),
+        held: Held::default(),
+        ..save("Agents", "Deploy")
+    };
+    assert_eq!(
+        code(setup.secrets.save(&me, again, &stop())),
+        Some(ErrorCode::Expired)
+    );
+    assert!(setup.calls.lock().unwrap().saved.is_empty());
+    assert!(setup.secrets.requests.get(&id).unwrap().held.is_none());
+}
+
+#[test]
+fn deciding_an_expired_request_writes_nothing() {
+    let setup = setup();
+    let id = setup
+        .secrets
+        .ask(&agent("c1"), &ask("test://Agents/GitHub PAT"), &stop())
+        .unwrap()
+        .request
+        .unwrap();
+    let mut open = setup.secrets.requests.get(&id).unwrap();
+    open.request.expires_ms = 1;
+    setup.secrets.requests.add(open);
+    assert!(
+        setup
+            .secrets
+            .decide(
+                &Who::Owner,
+                &DecideArgs {
+                    request: id,
+                    allow: true,
+                    scope: Some(Scope::Always),
+                    minutes: None,
+                    vault: None,
+                },
+            )
+            .is_err()
+    );
+    assert!(setup.secrets.policy_view().unwrap().app.allow.is_empty());
+    assert!(setup.secrets.grants(&Who::Owner).unwrap().is_empty());
+}
+
+#[test]
+fn a_confirmed_provider_stays_confirmed_while_it_restarts() {
+    let setup = setup();
+    // `test` was confirmed; while it is down, a config change is confirmed.
+    *setup.served.lock().unwrap() = Vec::new();
+    *setup.config.lock().unwrap() = CONFIG.replace("GitHub PAT", "Other");
+    let hash = setup
+        .secrets
+        .policy_view()
+        .unwrap()
+        .config_pending
+        .unwrap()
+        .hash;
+    setup.secrets.confirm(&Who::Owner, &hash).unwrap();
+    // Back up: still trusted, nothing pending.
+    *setup.served.lock().unwrap() = vec![("test".into(), "fake".into())];
+    assert_eq!(setup.secrets.trusted_providers().len(), 1);
+    assert!(
+        setup
+            .secrets
+            .policy_view()
+            .unwrap()
+            .config_pending
+            .is_none()
+    );
+}

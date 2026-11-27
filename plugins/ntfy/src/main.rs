@@ -17,11 +17,11 @@ use std::{
         mpsc::{self, Receiver, RecvTimeoutError, TrySendError},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// Alerts waiting for delivery; more are dropped.
 const QUEUE: usize = 32;
@@ -66,20 +66,6 @@ struct Settings {
     /// Tapping an alert opens its chat in the Vendetta app.
     #[serde(default)]
     app_links: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    ntfy: Option<Settings>,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 /// One of the worker's notifications; only those with `push` are due.
@@ -212,13 +198,7 @@ fn valid_chat(chat: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// Why one attempt failed, without the token, topic, or alert.
 #[derive(Debug, PartialEq)]
@@ -400,21 +380,14 @@ fn read(client: &Client) -> Result<Vec<Notice>> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-ntfy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-ntfy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config
-        .plugins
-        .ntfy
-        .context("Configure [plugins.ntfy] url")?;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "ntfy")?;
+    let settings = config.settings.context("Configure [plugins.ntfy] url")?;
     validate(
         &settings,
         std::env::var_os(LOCAL_HTTP_ENV).is_some_and(|value| value == "1"),
@@ -527,15 +500,15 @@ mod tests {
 
     #[test]
     fn settings_take_a_token_source_and_refuse_unknown_keys() {
-        let config: Config = toml::from_str(
-            "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken = { env = \"NTFY_TOKEN\" }\napp_links = true\n[plugins.hud]\nx = 1\n",
-        )
+        let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+            "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken = { env = \"NTFY_TOKEN\" }\napp_links = true\n[plugins.hud]\nx = 1\n", "ntfy")
         .unwrap();
-        let settings = config.plugins.ntfy.unwrap();
+        let settings = config.settings.unwrap();
         assert!(settings.app_links && settings.token.is_some());
         assert!(
-            toml::from_str::<Config>(
-                "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken_env = \"X\"\n"
+            vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+                "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken_env = \"X\"\n",
+                "ntfy"
             )
             .is_err()
         );

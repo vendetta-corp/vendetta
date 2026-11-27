@@ -2,7 +2,7 @@
 //! bringing a window forward, and what the terminals in a window show.
 //! Callers never ask a host or the desktop themselves.
 
-use super::Request;
+use super::request;
 use serde::{Deserialize, Serialize};
 
 /// Open a live agent where the owner is: an agent in a host's pane in
@@ -21,10 +21,7 @@ pub struct FocusAgent {
     pub viewport: Option<String>,
 }
 
-impl Request for FocusAgent {
-    const METHOD: &'static str = "focus_agent";
-    type Reply = Focused;
-}
+request!(FocusAgent = "focus_agent" => Focused);
 
 /// Where [`FocusAgent`] opened the agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -45,10 +42,7 @@ pub struct FocusWindow {
     pub pid: u32,
 }
 
-impl Request for FocusWindow {
-    const METHOD: &'static str = "focus_window";
-    type Reply = serde_json::Value;
-}
+request!(FocusWindow = "focus_window");
 
 /// The viewports of every host inside the desktop window of process `pid`,
 /// and whether a full chooser shows in each.
@@ -58,10 +52,7 @@ pub struct WindowViewports {
     pub pid: u32,
 }
 
-impl Request for WindowViewports {
-    const METHOD: &'static str = "window_viewports";
-    type Reply = Viewports;
-}
+request!(WindowViewports = "window_viewports" => Viewports);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Viewports {
@@ -93,10 +84,7 @@ pub struct ChooserShown {
     pub client: Option<String>,
 }
 
-impl Request for ChooserShown {
-    const METHOD: &'static str = "chooser_shown";
-    type Reply = serde_json::Value;
-}
+request!(ChooserShown = "chooser_shown");
 
 /// The Master key in `viewport`: the chooser in its active pane, if one
 /// shows there, is told to select the Master (`focus_master`).
@@ -106,10 +94,7 @@ pub struct ChooserFocusMaster {
     pub viewport: String,
 }
 
-impl Request for ChooserFocusMaster {
-    const METHOD: &'static str = "chooser_focus_master";
-    type Reply = Forwarded;
-}
+request!(ChooserFocusMaster = "chooser_focus_master" => Forwarded);
 
 /// Whether a chooser took the Master key.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -133,10 +118,7 @@ pub const FOCUSED_WINDOW: &str = "focused_window";
 #[serde(deny_unknown_fields)]
 pub struct MasterLocation {}
 
-impl Request for MasterLocation {
-    const METHOD: &'static str = "master_location";
-    type Reply = Location;
-}
+request!(MasterLocation = "master_location" => Location);
 
 /// Where the live agent in exactly `pane` is; a pane without one is refused.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -145,10 +127,7 @@ pub struct AgentLocation {
     pub pane: String,
 }
 
-impl Request for AgentLocation {
-    const METHOD: &'static str = "agent_location";
-    type Reply = Location;
-}
+request!(AgentLocation = "agent_location" => Location);
 
 /// The most recently focused live agent other than the one `viewport` shows,
 /// else the first other in the HUD's order; none when no other runs.
@@ -159,10 +138,7 @@ pub struct PreviousAgent {
     pub viewport: Option<String>,
 }
 
-impl Request for PreviousAgent {
-    const METHOD: &'static str = "previous_agent";
-    type Reply = Location;
-}
+request!(PreviousAgent = "previous_agent" => Location);
 
 /// A project's session for its header in the chooser: the existing one, or a
 /// new ordinary shell session in the directory `entry` recorded. It never
@@ -173,10 +149,7 @@ pub struct OpenProject {
     pub entry: crate::history::Entry,
 }
 
-impl Request for OpenProject {
-    const METHOD: &'static str = "open_project";
-    type Reply = Location;
-}
+request!(OpenProject = "open_project" => Location);
 
 /// A pane or session a navigation shows, for the caller to show it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

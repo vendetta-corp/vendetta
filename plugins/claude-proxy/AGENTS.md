@@ -1,17 +1,22 @@
 # Claude proxy, shared tools
 
-Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `src/claude_proxy/shared_reload.rs`, `plugins/claude-proxy/src/mcp_bridge.rs`).
+Rules for `plugins/claude-proxy` (the admin's Claude login), `src/claude_proxy.rs`, and the admin's shared skills and MCP servers (`src/claude_proxy/shared_tools.rs`, `plugins/claude-proxy/src/share/`, `plugins/claude-proxy/src/mcp_bridge.rs`, and the reloads in `plugins/harness-claude/src/shared.rs`).
 
 ## Files
 
-- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it; `login.rs` draws its report as Settings' Claude Login page (`claude-login`). Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
+- `plugins/claude-proxy`: the `vendetta-claude-proxy` plugin, on the admin only: one Unix socket per target (each of the admin's machines and each person's) that the worker names in `src/claude_proxy.rs`; `forward.rs` checks the allow list, swaps in the admin's token, and streams to the API; `token.rs` reads the login from Claude's credentials file and runs the admin's `claude auth status` to refresh it; `login.rs` draws its report as Settings' Claude Login page (`claude-login`). `status.rs` is `vendetta claude-proxy status`, the plugin's command, reading the worker's `claude_login`; it and `vendetta git-proxy status` share `crates/git-proxy`'s `status.rs`. Its sockets (`listen.rs`) and HTTP relay (`http.rs`) are `crates/git-proxy`'s, shared with the git proxy (`plugins/git-proxy/AGENTS.md`), which serves the admin's git login on its own. `src/people/machines/proxy_check.rs` is the image build's check of Claude's socket mode.
 - `src/claude_proxy/shared_tools.rs`: the plugin's report of the admin's skills and MCP servers, and what
   of them each target may take; who gets which is the sharing store's (`src/people/sharing/`,
   `docs/dev/people.md`), each target's from its resolver. `plugins/claude-proxy/src/share/` reads them
   as the admin (`inventory.rs`), refuses secret-shaped skills (`scan.rs`), keeps each target's sideloaded
   plugin (`deliver.rs`), the admin's own sign-in to a shared HTTP server (`oauth.rs`), and runs shared servers as the admin for `vendetta mcp-bridge` (`bridge.rs`,
-  and `plugins/claude-proxy/src/mcp_bridge.rs` on the target's side, which `vendetta mcp-bridge` runs since machines carry only `vendetta`). `src/claude_proxy/shared_reload.rs` is a person's (or machine's) side:
-  plugin reloads, the admin's reload request, own names that win, and `agent_notes`.
+  and `plugins/claude-proxy/src/mcp_bridge.rs` on the target's side, which `vendetta mcp-bridge` runs since machines carry only `vendetta`). `share/reload.rs` asks for the reload after a
+  target's servers change and looks every 15 s at own names (`share_clash_names`,
+  `share_clashes_report`), both through the `claude-shared` service. That service is
+  `plugins/harness-claude/src/shared.rs`: in a machine, its sessions' reloads
+  (`shared/reloader.rs`, kept in `harness-claude/shared-reload.json`) and own names
+  (`shared/clashes.rs`); on a host, the hand-off to every machine and their notes.
+  `reload_pending` is its annotation (`docs/protocol.md`, "Annotations and notes").
 
 ## Behavior to preserve
 
@@ -49,7 +54,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   as a row the model reads (`$.session.append`), never the owner's input, before its next
   Vendetta prompt, unless Claude listed them first. An item the admin deleted serves nothing and shows gone;
   the store keeps it until turned off; a config caught half-written reads as it last parsed, never as empty. A newly shared server reaches a running session only by the
-  admin's reload, which the admin's worker asks on its own after a `sharing_set` changes a target's servers: `/reload-plugins --force` in that person's sessions that predate
+  admin's reload, which the admin's Claude proxy asks on its own once it delivered a change to a target's servers: `/reload-plugins --force` in that person's sessions that predate
   it, each once idle, never one working, asking, or awaiting approval, confirmed by the Mod
   registering again, then one note in its chat; never sent again on its own, and never
   another person's session. A session it cannot reach (no Mod connection, refused, or never

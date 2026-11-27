@@ -19,7 +19,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
-use vendetta_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{control_socket, plugin_table, terminating};
 
 #[derive(Parser)]
 #[command(
@@ -71,20 +71,6 @@ struct ElevenLabsTable {
     timeout_seconds: u64,
     /// Tests only: a stand-in voice service at an `http://` loopback address.
     endpoint: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    speech: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 fn build(settings: Settings) -> Result<speech::Speech> {
@@ -146,18 +132,14 @@ fn serve(client: &Client, speech: &speech::Speech, call: u64, stop: &AtomicBool)
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-speech: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-speech", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let speech = Arc::new(build(config.plugins.speech)?);
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "speech")?;
+    let speech = Arc::new(build(config.settings.unwrap_or_default())?);
     let client = Arc::new(Client::connect(&control_socket()?, "speech")?);
     // Subscribed before declaring, so no call is missed.
     client.subscribe(&[Topic::ServiceCalls])?;
@@ -206,8 +188,8 @@ mod tests {
     use super::*;
 
     fn parse(text: &str) -> Result<speech::Speech> {
-        let config: Config = toml::from_str(text)?;
-        build(config.plugins.speech)
+        let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "speech")?;
+        build(config.settings.unwrap_or_default())
     }
 
     #[test]

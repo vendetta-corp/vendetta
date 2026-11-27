@@ -2,10 +2,10 @@
 //! ended, what is scheduled next, and today's tasks, in one snapshot that the
 //! chooser and the apps render alike.
 
-use crate::scheduling::{self, Record};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use vendetta_scheduler::Record;
 
 /// How far back ended conversations are shown.
 const ENDED_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
@@ -19,7 +19,7 @@ const SCHEDULE_LIMIT: usize = 6;
 pub(crate) fn build(
     agents: &Value,
     history: &Value,
-    schedules: Option<&scheduling::Snapshot>,
+    schedules: Option<&vendetta_scheduler::Snapshot>,
     tasks: Value,
     now: DateTime<Utc>,
 ) -> Value {
@@ -217,7 +217,7 @@ fn projects(live: &[Value]) -> Vec<String> {
 
 /// The next runs, soonest first, and schedules whose last run failed, was
 /// uncertain, or that wait for recovery.
-fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Value {
+fn schedule_summary(snapshot: &vendetta_scheduler::Snapshot, now: DateTime<Utc>) -> Value {
     let describe = |record: &Record| {
         let schedule = &record.schedule;
         let project = if schedule.tmux_session.is_empty() {
@@ -247,7 +247,7 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
     let mut next: Vec<(DateTime<Utc>, &Record)> = snapshot
         .records
         .iter()
-        .filter_map(|record| Some((scheduling::next_run(record, now)?, record)))
+        .filter_map(|record| Some((vendetta_scheduler::next_run(record, now)?, record)))
         .collect();
     next.sort_by_key(|(at, record)| (*at, record.schedule.id.clone()));
     let problems: Vec<Value> = snapshot
@@ -273,7 +273,7 @@ fn schedule_summary(snapshot: &scheduling::Snapshot, now: DateTime<Utc>) -> Valu
     let paused = snapshot
         .records
         .iter()
-        .filter(|record| !record.schedule.enabled && !crate::scheduling::finished(record, now))
+        .filter(|record| !record.schedule.enabled && !vendetta_scheduler::finished(record, now))
         .count();
     json!({
         "available": true,
@@ -379,13 +379,13 @@ mod tests {
         };
         let mut failed = record("failed", "2099-01-01T07:00:00Z", false);
         failed.last_claimed_at = failed.schedule.at.clone();
-        failed.last_outcome = Some(scheduling::Outcome {
+        failed.last_outcome = Some(vendetta_scheduler::Outcome {
             at_ms: 7,
             occurrence: String::new(),
             status: "failed".into(),
             finished: true,
         });
-        let snapshot = scheduling::Snapshot {
+        let snapshot = vendetta_scheduler::Snapshot {
             records: vec![
                 record("later", "2099-01-02T09:00:00Z", true),
                 record("sooner", "2099-01-01T09:00:00Z", true),

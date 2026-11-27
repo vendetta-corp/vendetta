@@ -213,7 +213,7 @@ impl Router {
                         .iter()
                         .map(crate::app_wire::share_from_given)
                         .collect(),
-                    reload_pending: agent.reload_pending,
+                    reload_pending: agent.reload_pending(),
                     stale_ms: agent.bridge_stale_ms,
                     master: self.is_master(agent),
                 },
@@ -324,7 +324,7 @@ impl Router {
     /// Text with its references pointed where this transport can open them;
     /// unchanged for one whose clients open them themselves.
     pub(super) fn outbound_references<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if self.transport.native_references() || !text.contains("://") {
+        if self.transport.capabilities().native_references || !text.contains("://") {
             return Cow::Borrowed(text);
         }
         crate::references::rewrite(text, |reference| self.reference_target(reference))

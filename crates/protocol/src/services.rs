@@ -119,6 +119,44 @@ pub struct MethodDeclaration {
     /// checks only their shape (at most `MAX_LIMITS`, names in snake_case).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub limits: std::collections::BTreeMap<String, u64>,
+    /// Which other workers may call this worker's copy (`service_call` `at`);
+    /// none means no other worker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote: Vec<Remote>,
+}
+
+/// A worker that may call another's copy of a method, one way only: a host
+/// into its machines, the admin into a person's worker. Never sideways.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remote {
+    /// The host worker of the machine this worker runs in; the plugin sees
+    /// the call as the worker's, `on_behalf` [`ON_BEHALF_HOST`].
+    Host,
+    /// The admin's worker, calling a person's; `on_behalf` [`ON_BEHALF_ADMIN`].
+    Admin,
+}
+
+/// `on_behalf` of a call a machine's host made.
+pub const ON_BEHALF_HOST: &str = "host";
+/// `on_behalf` of a call the admin's worker made into a person's.
+pub const ON_BEHALF_ADMIN: &str = "admin";
+
+/// Where a `service_call` goes when not to this worker's own plugins:
+/// `{"machine": NAME}`, `{"machines": "all"}`, or `{"person": NAME}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum At {
+    Machine(String),
+    Machines(Every),
+    Person(String),
+}
+
+/// `"all"`: every machine this worker links.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Every {
+    All,
 }
 
 /// How people under the admin's account use the admin's copy of a method

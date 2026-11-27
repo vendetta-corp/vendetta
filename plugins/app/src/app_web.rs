@@ -225,7 +225,7 @@ fn compressed(file: &Path) -> Result<Arc<Vec<u8>>> {
 /// after every symlink is resolved.
 pub(crate) fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
     let path = target.split(['?', '#']).next()?;
-    let decoded = percent_decode(path)?;
+    let decoded = vendetta_protocol::percent_decode(path)?;
     if !decoded.starts_with('/') {
         return None;
     }
@@ -249,23 +249,6 @@ pub(crate) fn resolve(root: &Path, target: &str) -> Option<PathBuf> {
     let metadata = candidate.metadata().ok()?;
     (candidate.starts_with(root) && metadata.is_file() && metadata.len() <= MAX_FILE)
         .then_some(candidate)
-}
-
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(index + 1..index + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        } else {
-            out.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 fn content_type(extension: &str) -> &'static str {

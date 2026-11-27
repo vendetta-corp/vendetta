@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use vendetta_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
-use vendetta_kit::subtitles::{self, Cue};
+use vendetta_kit::subtitles::{self, KitCue};
 
 fn fixture() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kit/subtitles.json");
@@ -56,14 +56,14 @@ fn tracks_read_as_on_ios() {
 fn hints_and_wording_as_on_ios() {
     let fixture = fixture();
     for case in fixture["hints"].as_array().unwrap() {
-        let cue: Cue = read(&case["cue"]);
+        let cue: KitCue = read(&case["cue"]);
         close(
             &hint(subtitles::hint(&cue, case["text"].as_str().unwrap())),
             &case["hint"],
         );
     }
     for case in fixture["added"].as_array().unwrap() {
-        let track: Vec<Cue> = read(&case["track"]);
+        let track: Vec<KitCue> = read(&case["track"]);
         close(
             &hint(subtitles::added_hint(
                 case["text"].as_str().unwrap(),
@@ -120,13 +120,13 @@ fn cue_marks_and_their_checks_as_on_ios() {
     for case in fixture["problems"].as_array().unwrap() {
         let mark: Mark = read(&case["mark"]);
         let blob: BlobRef = read(&case["blob"]);
-        let cues: Option<Vec<Cue>> = read(&case["cues"]);
+        let cues: Option<Vec<KitCue>> = read(&case["cues"]);
         let spoken = case["spoken"].as_bool().unwrap();
         let problem = subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken);
         assert_eq!(json!(problem), case["problem"], "{}", case["mark"]);
     }
     let media: Vec<BlobRef> = read(&fixture["media"]);
-    let table: BTreeMap<String, Vec<Cue>> = read(&fixture["table"]);
+    let table: BTreeMap<String, Vec<KitCue>> = read(&fixture["table"]);
     for case in fixture["sends"].as_array().unwrap() {
         let marks: Vec<Mark> = read(&case["marks"]);
         assert_eq!(

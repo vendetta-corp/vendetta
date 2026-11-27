@@ -2,7 +2,7 @@
 //! registry by name alone. The worker calls them as itself; they never hear
 //! of agents or grants.
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -13,6 +13,7 @@ use vendetta_protocol::secrets::{
     DESCRIBE, DescribeArgs, Described, ErrorCode, ProviderStatus, REVEAL, RevealArgs, Revealed,
     SEARCH, SERVICE_PREFIX, STATUS, SearchArgs, SearchResult, SecretRef, service_for,
 };
+use vendetta_secrets::coded;
 
 /// How often a call waiting for its provider looks again.
 const LOOK: Duration = Duration::from_millis(200);
@@ -21,7 +22,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 
 /// Each scheme served now, with its plugin, by scheme.
 pub(crate) fn served() -> Vec<(String, String)> {
-    let listing = crate::plugins::services::list();
+    let listing = vendetta_plugins::services::list();
     let mut found: Vec<(String, String)> = listing["services"]
         .as_array()
         .into_iter()
@@ -35,16 +36,6 @@ pub(crate) fn served() -> Vec<(String, String)> {
     found
 }
 
-/// The error text a failed call answers with: a code, then words that name
-/// no value and none of the provider's own output beyond its code.
-pub(crate) fn coded(code: ErrorCode, words: &str) -> anyhow::Error {
-    if words.is_empty() {
-        anyhow!("{}", code.as_str())
-    } else {
-        anyhow!("{}: {words}", code.as_str())
-    }
-}
-
 /// Calls `method` of `scheme`'s provider, waiting up to `wait` for one to
 /// declare it.
 fn call<A: Serialize, R: DeserializeOwned>(
@@ -56,7 +47,7 @@ fn call<A: Serialize, R: DeserializeOwned>(
 ) -> Result<R> {
     let service = service_for(scheme);
     let until = Instant::now() + wait;
-    while !crate::plugins::services::declares(&service, method) {
+    while !vendetta_plugins::services::declares(&service, method) {
         if stop.load(Ordering::Acquire) {
             bail!("secrets_failed: the caller went");
         }
@@ -69,7 +60,7 @@ fn call<A: Serialize, R: DeserializeOwned>(
         }
         std::thread::sleep(left.min(LOOK));
     }
-    let answer = crate::plugins::services::call_as_worker(
+    let answer = vendetta_plugins::services::call_as_worker(
         &service,
         method,
         serde_json::to_value(args)?,

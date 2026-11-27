@@ -202,6 +202,9 @@ pub(crate) struct Control {
     next: u64,
     namespace: String,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
+    /// Whether the supervised caller relays the owner's own decisions
+    /// (`approves_secrets`: the app, Telegram, Discord), checked per call.
+    relays_owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
     /// Who the owner is on this control (`crate::control::owner`).
     owner: Option<Owner>,
     /// The connected process, for a socket client.
@@ -242,6 +245,19 @@ struct Named {
     naming: vendetta_harness::native::Naming,
     /// The manager waited for this prompt to name it.
     waited: bool,
+}
+
+/// An image as sent, checked to be the type it says.
+pub(crate) fn decode_image(mime_type: &str, data: &str) -> Result<vendetta_media::Image> {
+    let decoded = vendetta_media::Image::from_bytes(base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        data,
+    )?)?;
+    ensure!(
+        decoded.mime() == mime_type,
+        "Image type does not match its bytes"
+    );
+    Ok(decoded)
 }
 
 /// Who may say they sent a prompt in the owner's place, and what they may
@@ -412,6 +428,7 @@ impl Control {
             next: 0,
             namespace,
             supervised: None,
+            relays_owner: None,
             owner: None,
             peer: None,
             relay: false,
@@ -578,6 +595,16 @@ impl Control {
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {
         self.supervised = Some(std::sync::Arc::new(check));
+        self
+    }
+
+    /// Which supervised callers relay the owner's own decisions, checked
+    /// on every call as `supervised` is.
+    pub(super) fn relays_owner(
+        mut self,
+        check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
+    ) -> Self {
+        self.relays_owner = Some(std::sync::Arc::new(check));
         self
     }
 
@@ -777,6 +804,25 @@ impl Control {
     pub(crate) fn require_not_agent(&self, name: &str) -> Result<()> {
         self.not_agent_check()
             .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))
+    }
+
+    /// A kept conversation is deleted only by the owner: at their terminal,
+    /// or through a plugin that relays their decisions (the app, Telegram,
+    /// Discord). Any other supervised plugin is refused.
+    fn require_kept_deletion(
+        &self,
+        name: &str,
+        plan: &crate::agents::deletion::Deletion,
+    ) -> Result<()> {
+        if !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check()) {
+            return Ok(());
+        }
+        ensure!(
+            !crate::agents::deletion::holds_kept(plan)?,
+            "owner_only: {name}: the owner keeps this conversation; only they delete it, \
+             from the chooser or the Vendetta app, Telegram, or Discord"
+        );
+        Ok(())
     }
 
     fn require_supervised(&self, name: &str) -> Result<()> {
@@ -2206,8 +2252,7 @@ impl Control {
             "tmux_session_name":"","managed":false,"launch_token":launch_token,
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start),
-            "reload_pending":crate::claude_proxy::shared_reload::pending(&process_key)});
+            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start)});
         if let Some(at) = agent.bridge_stale_ms {
             described["bridge_stale_ms"] = json!(at);
         }
@@ -3089,7 +3134,7 @@ impl Control {
     pub(super) fn send_image(
         &mut self,
         id: &str,
-        images: &[crate::media::Image],
+        images: &[vendetta_media::Image],
         text: &str,
     ) -> Result<Value> {
         let (_, agent) = match self.writable(id, true) {
@@ -3773,7 +3818,6 @@ mod desktop;
 mod launch;
 mod overview;
 mod schedules;
-pub(crate) mod secrets;
 mod teams;
 
 /// One worker method: its handler gets the method's name and arguments.

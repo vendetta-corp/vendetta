@@ -1,32 +1,28 @@
-//! The resident worker: desktop alerts, what each alert pushes, and plugin lifetime and status.
+//! The resident worker: what each alert pushes, and plugin lifetime and status.
 
 use crate::{
     agents::relay::{self, Relay},
     chooser::history::{self, Activity, Entry},
     config::Config,
-    control::server::{Server, Supervision},
-    plugins::Supervisor,
+    control::server::Server,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::{
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{MetadataExt, OpenOptionsExt},
         process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Command as Process, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender},
-    },
-    thread::{self, JoinHandle},
+    sync::{Arc, mpsc::Receiver},
+    thread,
     time::{Duration, Instant},
 };
+use vendetta_plugins::Supervisor;
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
@@ -41,7 +37,6 @@ const SHOWN_WAIT: Duration = Duration::from_secs(12);
 const SHOWN_POLL: Duration = Duration::from_millis(100);
 /// One alert per conversation within this window, whichever source saw it first.
 const REPEAT: Duration = Duration::from_secs(20);
-const QUEUE_LIMIT: usize = 32;
 const MAX_FILES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_ENTRY_BYTES: usize = 16 * 1024;
@@ -53,7 +48,6 @@ const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 #[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    pub(super) desktop: bool,
     pub(super) label: String,
     pub(super) include_title: bool,
     /// Finished-turn alerts show the start of the agent's final reply.
@@ -73,7 +67,7 @@ pub(crate) enum Command {
         #[arg(long, hide = true)]
         startup_id: Option<String>,
     },
-    /// Send a test alert to the desktop and every plugin that delivers alerts;
+    /// Send a test alert through every plugin that delivers alerts;
     /// fail if any of them fails.
     Test,
 }
@@ -114,17 +108,6 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             let settings = &config.notifications;
             validate(settings)?;
             let mut failed = Vec::new();
-            if settings.desktop
-                && Dispatcher::new(settings)?
-                    .test(Message {
-                        title: "Vendetta · Test notification".into(),
-                        body: "Notification delivery is working.".into(),
-                        chat: None,
-                    })
-                    .is_err()
-            {
-                failed.push("desktop".to_owned());
-            }
             // The HUD's alerts, and every plugin's that delivers them, come from the worker.
             let tested = vendetta_protocol::Client::connect(
                 &vendetta_protocol::socket_path()?,
@@ -144,7 +127,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 }
             }
             // An enabled plugin that delivers alerts but is not running fails too.
-            for (name, plugin) in crate::plugins::enabled_plugins(&config) {
+            for (name, plugin) in vendetta_plugins::enabled_plugins(&config.plugins) {
                 if plugin.manifest(name).delivers_alerts
                     && !deliveries
                         .iter()
@@ -217,55 +200,37 @@ impl Paths {
             raw.len() <= MAX_STATE_BYTES as usize,
             "Notification state exceeds size limit"
         );
-        let temporary = self.dir.join(format!(".{}.tmp", nonce()?));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(&raw)?;
-            fs::rename(&temporary, self.dir.join(name))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+        let temporary = format!(".{}.tmp", vendetta_protocol::process::uuid()?);
+        vendetta_protocol::write_atomic(
+            &self.dir.join(temporary),
+            &self.dir.join(name),
+            &raw,
+            vendetta_protocol::Atomic::UNSYNCED,
+        )
     }
 
     fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
-        let file = match self.open(name, false) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            file.metadata()?.len() <= MAX_STATE_BYTES,
-            "Notification state exceeds size limit"
-        );
-        let mut raw = Vec::new();
-        file.take(MAX_STATE_BYTES + 1).read_to_end(&mut raw)?;
-        ensure!(
-            raw.len() <= MAX_STATE_BYTES as usize,
-            "Notification state exceeds size limit"
-        );
-        Ok(Some(
-            serde_json::from_slice(&raw).context("Read notification worker state")?,
-        ))
+        let raw = vendetta_protocol::read_state(
+            &self.dir,
+            name,
+            MAX_STATE_BYTES,
+            "Notification state exceeds size limit",
+        )?;
+        raw.map(|raw| serde_json::from_slice(&raw).context("Read notification worker state"))
+            .transpose()
     }
 }
 
-fn nonce() -> Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+/// Whether `id` has the shape [`vendetta_protocol::process::uuid`] gives:
+/// lowercase hex in groups of 8-4-4-4-12.
+fn valid_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups.iter().all(|group| {
+            group
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -274,7 +239,6 @@ struct WorkerState {
     pid: u32,
     started_ms: i64,
     ready: bool,
-    desktop: bool,
     #[serde(default)]
     plugins: BTreeMap<String, String>,
 }
@@ -316,7 +280,7 @@ fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
         );
         return Ok(());
     }
-    let id = nonce()?;
+    let id = vendetta_protocol::process::uuid()?;
     let log = paths.open("worker.log", true)?;
     log.set_len(0)?;
     let mut process = Process::new(std::env::current_exe()?);
@@ -401,10 +365,9 @@ fn status(paths: &Paths) -> Result<()> {
         println!("Notification worker is stopped");
     } else if let Some(state) = paths.load::<WorkerState>("status.json")? {
         println!(
-            "Notification worker {} (PID {}; desktop: {}; plugins: {})",
+            "Notification worker {} (PID {}; plugins: {})",
             if state.ready { "running" } else { "starting" },
             state.pid,
-            state.desktop,
             if state.plugins.is_empty() {
                 "off".to_owned()
             } else {
@@ -455,11 +418,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     let lock = paths
         .worker_lock()?
         .context("Notification worker is already running")?;
-    let id = startup_id.map_or_else(nonce, Ok)?;
-    ensure!(
-        id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "Invalid notification startup identifier"
-    );
+    let id = startup_id.map_or_else(vendetta_protocol::process::uuid, Ok)?;
+    ensure!(valid_id(&id), "Invalid notification startup identifier");
     let guard = WorkerGuard {
         paths,
         id: id.clone(),
@@ -470,13 +430,13 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         pid: std::process::id(),
         started_ms: chrono::Utc::now().timestamp_millis(),
         ready: false,
-        desktop: config.notifications.desktop,
         plugins: BTreeMap::new(),
     };
     paths.save("status.json", &state)?;
-    let mut dispatcher = Dispatcher::new(&config.notifications)?;
-    let supervision = Supervision::default();
-    let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
+    let supervision = crate::plugins::supervision();
+    let plugins_enabled = vendetta_plugins::enabled_plugins(&config.plugins)
+        .next()
+        .is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::hosts::shortcut::actions(config_path.as_deref())?);
@@ -487,13 +447,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 crate::people::peers::start(server.peer_context(config.tmux_socket()));
                 // Jobs the apps start: instances and container projects.
                 crate::people::admin::start(server.publisher());
-                // What the admin shares: each person's counts and own names.
-                if crate::people::admin::is_admin() {
-                    crate::claude_proxy::shared_reload::start_admin(server.publisher());
-                }
             }
-            // This user's sessions kept in step with what the admin shares.
-            crate::claude_proxy::shared_reload::start(server.publisher());
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());
             crate::worker::serving();
@@ -514,11 +468,12 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Some(server) => Some({
             crate::plugins::configure_harnesses(&config);
             Supervisor::start(
-                &config,
+                &config.plugins,
                 &current.raw,
                 server.path(),
                 config_path.as_deref(),
                 &supervision,
+                crate::builtin_commands(),
             )?
         }),
         None => None,
@@ -550,7 +505,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     // The owner's `[auto_delete]`, reread each pass: a pass deletes nothing while it is off.
     crate::agents::auto_delete::start(config.tmux_socket())?;
     // Private folders `vendetta secret exec` left when killed.
-    crate::secrets::sweep::start()?;
+    vendetta_secrets::sweep::start()?;
     // Project files' declared agents and schedules, kept running and in step.
     if let Some(server) = &control {
         crate::projects::reconcile::start(
@@ -562,7 +517,7 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         // The Secrets settings page; a machine's agents use their host's.
         if std::env::var_os(crate::people::machines::INSIDE_ENV).is_none() {
             let supervision = supervision.clone();
-            crate::secrets::page::start(move || supervision.chat_approvers(), server.publisher());
+            crate::secrets::start_page(move || supervision.chat_approvers(), server.publisher());
         }
     }
     let directory = history::directory();
@@ -586,14 +541,13 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 crate::worker::config_reload::Trigger::Changed => None,
                 crate::worker::config_reload::Trigger::Asked(reply) => Some(reply),
             };
-            let result = reload(&watched, &mut current, &mut dispatcher, supervisor.as_mut());
+            let result = reload(&watched, &mut current, supervisor.as_mut());
             match &result {
                 Ok(outcome) => {
                     if asked.is_some() || !outcome.sections.is_empty() {
                         eprintln!("{}", outcome.summary());
                     }
                     reported = None;
-                    state.desktop = current.config.notifications.desktop;
                     if restart.is_none() {
                         restart.clone_from(&outcome.restart);
                     }
@@ -731,7 +685,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
             if let (Some(id), Some(control)) = (notice, &control) {
                 control.push(id, message.push(deadline));
             }
-            dispatcher.enqueue(message, deadline, None);
         }
         let plugins = supervisor
             .as_ref()
@@ -751,7 +704,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         stopping.watch(&state_dir);
         stopping.sleep(Instant::now(), Instant::now() + poll);
     }
-    drop(dispatcher);
     drop(supervisor);
     drop(control);
     drop(guard);
@@ -766,7 +718,6 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
 fn reload(
     watched: &Path,
     current: &mut crate::worker::config_reload::Loaded,
-    dispatcher: &mut Dispatcher,
     supervisor: Option<&mut Supervisor>,
 ) -> Result<crate::worker::config_reload::Outcome> {
     let new = crate::worker::config_reload::Loaded::read(watched)?;
@@ -780,10 +731,6 @@ fn reload(
         return Ok(outcome);
     }
     // What can fail comes first, so a failure leaves everything as it was.
-    let replacement = plan
-        .notifications
-        .then(|| Dispatcher::new(&new.config.notifications))
-        .transpose()?;
     if plan.master {
         crate::agents::master_start::configure(
             &new.config.master,
@@ -799,17 +746,14 @@ fn reload(
     if plan.launch {
         crate::agents::terminal::configure(&new.config.launch);
     }
-    if let Some(replacement) = replacement {
-        *dispatcher = replacement;
-    }
     if plan.shared || plan.sections.contains("plugins") {
         match supervisor {
             Some(supervisor) => {
                 crate::plugins::configure_harnesses(&new.config);
                 (outcome.plugins, outcome.errors) =
-                    supervisor.apply(&new.config, &new.raw, plan.shared);
+                    supervisor.apply(&new.config.plugins, &new.raw, plan.shared);
             }
-            None if crate::plugins::enabled_plugins(&new.config)
+            None if vendetta_plugins::enabled_plugins(&new.config.plugins)
                 .next()
                 .is_some() =>
             {
@@ -1435,25 +1379,6 @@ fn display_title(title: &str) -> String {
     name.trim().to_owned()
 }
 
-/// The desktop's notifier; plugins deliver everywhere else.
-struct Desktop {
-    executable: PathBuf,
-}
-
-fn executable(name: &str) -> Result<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|directory| directory.join(name))
-        .find(|path| {
-            fs::metadata(path)
-                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        })
-        .with_context(|| {
-            format!(
-                "Notification backend requires {name} on PATH; install it or disable that backend"
-            )
-        })
-}
-
 /// Characters of a final reply an alert shows; phones and lock screens show less.
 const REPLY_CHARS: usize = 400;
 /// How long an alert waits for its reply's text; past it, it goes without.
@@ -1594,7 +1519,7 @@ struct Happened<'a> {
 }
 
 /// An alert for the owner: what the HUD shows and what is held for the
-/// desktop and the plugins that push it.
+/// plugins that push it.
 struct Alert {
     key: String,
     updated_ms: i64,
@@ -1632,10 +1557,6 @@ impl Router<'_> {
         {
             return false;
         }
-        // A manager's reply to a team update alerts nobody unless it flagged it.
-        if happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key) {
-            return true;
-        }
         let mutes = crate::agents::mutes::current();
         let muted = crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
         let managers: Vec<String> = if muted {
@@ -1650,40 +1571,63 @@ impl Router<'_> {
         };
         let manager = (!managers.is_empty()).then_some(());
         let master = happened.master;
+        let activity = self.control.filter(|control| control.activity_wanted());
+        let devices = crate::agents::command_feed::devices() > 0;
+        let scope = (activity.is_some() || devices).then(|| {
+            let teams = crate::agents::teams::current();
+            let keys = [happened.key.as_str(), happened.process.as_str()];
+            crate::agents::command_feed::Scope {
+                master,
+                member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
+                manager: keys.iter().any(|key| teams.is_manager(key)),
+                muted,
+            }
+        });
         // While a device is in command mode, the Master hears of it too.
-        let feed = self
-            .feed
-            .filter(|_| crate::agents::command_feed::devices() > 0)
-            .filter(|_| {
-                let teams = crate::agents::teams::current();
-                let keys = [happened.key.as_str(), happened.process.as_str()];
-                let scope = crate::agents::command_feed::Scope {
-                    master,
-                    member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
-                    manager: keys.iter().any(|key| teams.is_manager(key)),
-                    muted,
-                };
-                crate::agents::command_feed::covered(kind, scope)
-            });
+        let feed = self.feed.filter(|_| devices).filter(|_| {
+            scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope))
+        });
+        // A manager's reply to a team update alerts nobody unless it flagged it.
+        let quiet =
+            happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key);
         // The owner hears of no exit, and of nothing a muted agent with no
         // manager does.
-        if muted && manager.is_none() || exited && manager.is_none() {
-            if let Some(feed) = feed {
-                feed.tell(self.feed_event(&happened, kind, String::new(), String::new()));
-            }
-            return true;
-        }
+        let silent = quiet || muted && manager.is_none() || exited && manager.is_none();
         let wanted = self.control.is_some_and(Server::notifications_wanted);
-        let reply = (happened.activity == Activity::Completed
-            && (self.settings.include_reply || wanted || manager.is_some() || feed.is_some()))
-        .then(|| last_final(happened.provider, happened.session, happened.session_file))
-        .flatten();
+        let read = if silent {
+            activity.is_some()
+        } else {
+            self.settings.include_reply
+                || wanted
+                || manager.is_some()
+                || feed.is_some()
+                || activity.is_some()
+        };
+        let reply = (happened.activity == Activity::Completed && read)
+            .then(|| last_final(happened.provider, happened.session, happened.session_file))
+            .flatten();
         let (reply, anchor) =
             reply.map_or((None, String::new()), |(text, anchor)| (Some(text), anchor));
         let text = match happened.activity {
             Activity::Completed => reply.clone().unwrap_or_default(),
             _ => asked(happened.detail).to_owned(),
         };
+        // Where it went is filled in once the owner and managers are told.
+        let recorded = activity.zip(scope).map(|(control, scope)| {
+            (
+                control,
+                activity_entry(&happened, kind, &text, &anchor, scope),
+            )
+        });
+        if silent {
+            if let Some(feed) = feed.filter(|_| !quiet) {
+                feed.tell(self.feed_event(&happened, kind, String::new(), String::new()));
+            }
+            if let Some((control, entry)) = recorded {
+                control.record_activity(entry);
+            }
+            return true;
+        }
         let alert = (!exited)
             .then(|| {
                 let excerpt = reply
@@ -1719,6 +1663,8 @@ impl Router<'_> {
         if let Some(feed) = feed {
             feed.tell(self.feed_event(&happened, kind, text.clone(), anchor.clone()));
         }
+        let mut owner_alerted = false;
+        let mut relayed = Vec::new();
         match (manager, self.relay) {
             (Some(()), Some(relay)) => {
                 // Only the owner answers an approval: it alerts them as well as the managers.
@@ -1729,7 +1675,9 @@ impl Router<'_> {
                 };
                 if let Some(owner) = owner {
                     self.alert_owner(owner, awaiting);
+                    owner_alerted = true;
                 }
+                relayed.clone_from(&managers);
                 let event = relay::Event {
                     managers,
                     member: happened.key.clone(),
@@ -1745,13 +1693,20 @@ impl Router<'_> {
                 };
                 if let Some(alert) = relay.relay(event) {
                     self.alert_owner(alert, awaiting);
+                    owner_alerted = true;
                 }
             }
             _ => {
                 if let Some(alert) = alert {
                     self.alert_owner(alert, awaiting);
+                    owner_alerted = true;
                 }
             }
+        }
+        if let Some((control, mut entry)) = recorded {
+            entry.route.owner = owner_alerted;
+            entry.route.managers = relayed;
+            control.record_activity(entry);
         }
         true
     }
@@ -1792,6 +1747,43 @@ impl Router<'_> {
             notice,
             now,
         );
+    }
+}
+
+/// The activity feed's entry for what happened and where it went.
+fn activity_entry(
+    happened: &Happened,
+    kind: relay::Kind,
+    text: &str,
+    anchor: &str,
+    scope: crate::agents::command_feed::Scope,
+) -> vendetta_protocol::rpc::activity::ActivityEntry {
+    use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind, ActivityRoute};
+    ActivityEntry {
+        seq: 0,
+        at_ms: happened.updated_ms,
+        kind: match kind {
+            relay::Kind::Finished => ActivityKind::Finished,
+            relay::Kind::Question => ActivityKind::Question,
+            relay::Kind::Approval => ActivityKind::Approval,
+            relay::Kind::Error => ActivityKind::Error,
+            relay::Kind::Exited => ActivityKind::Exited,
+        },
+        conversation_key: happened.key.clone(),
+        process_key: happened.process.clone(),
+        provider: happened.provider.to_owned(),
+        project: happened.project.to_owned(),
+        title: display_title(happened.title),
+        text: excerpt(text),
+        anchor: anchor.to_owned(),
+        route: ActivityRoute {
+            owner: false,
+            managers: Vec::new(),
+            muted: scope.muted,
+            member: scope.member,
+            manager: scope.manager,
+            master: scope.master,
+        },
     }
 }
 
@@ -1855,252 +1847,6 @@ pub(crate) fn excerpt(text: &str) -> String {
 /// A conversation's hash, as the app and reference links match it.
 fn chat_link(key: &str) -> String {
     vendetta_protocol::reference::conversation_hash(key)
-}
-
-/// The desktop's notifier: `notify-send` on Linux, AppleScript on macOS.
-#[cfg(not(target_os = "macos"))]
-const DESKTOP: &str = "notify-send";
-#[cfg(target_os = "macos")]
-const DESKTOP: &str = "osascript";
-
-#[cfg(not(target_os = "macos"))]
-fn desktop_arguments(process: &mut Process, message: &Message) {
-    let body = message
-        .body
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    process.args([
-        "--app-name=vendetta",
-        "--expire-time=10000",
-        "--",
-        &message.title,
-        &body,
-    ]);
-}
-
-/// The title and body reach the script as its arguments, never as its text.
-#[cfg(target_os = "macos")]
-fn desktop_arguments(process: &mut Process, message: &Message) {
-    process.args([
-        "-e",
-        "on run arguments",
-        "-e",
-        "display notification (item 2 of arguments) with title (item 1 of arguments)",
-        "-e",
-        "end run",
-        "--",
-        &message.title,
-        &message.body,
-    ]);
-}
-
-impl Desktop {
-    fn configured(settings: &Settings) -> Result<Option<Self>> {
-        if !settings.desktop {
-            return Ok(None);
-        }
-        Ok(Some(Self {
-            executable: executable(DESKTOP)?,
-        }))
-    }
-
-    fn deliver(&self, message: &Message, deadline: Instant, stop: &AtomicBool) -> bool {
-        let mut process = Process::new(&self.executable);
-        desktop_arguments(&mut process, message);
-        let deadline = deadline.min(Instant::now() + Duration::from_secs(3));
-        run_child(&mut process, deadline, stop)
-    }
-}
-
-fn run_child(process: &mut Process, deadline: Instant, stop: &AtomicBool) -> bool {
-    if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
-        return false;
-    }
-    process
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // On Linux, kill only this delivery child if its worker disappears, including
-    // SIGTERM from a service manager; macOS has no such signal. The parent check
-    // closes the fork/prctl race.
-    let parent = std::process::id() as i32;
-    unsafe {
-        process.pre_exec(move || {
-            #[cfg(target_os = "linux")]
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            if libc::getppid() != parent {
-                return Err(std::io::Error::other("Notification worker exited"));
-            }
-            Ok(())
-        });
-    }
-    let Ok(mut child) = process.spawn() else {
-        return false;
-    };
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-            Ok(None) => {}
-        }
-        if stop.load(Ordering::Relaxed) || Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return false;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-type Completion = mpsc::Sender<(&'static str, bool)>;
-struct Job {
-    message: Arc<Message>,
-    deadline: Instant,
-    completion: Option<Completion>,
-}
-struct Lane {
-    name: &'static str,
-    sender: SyncSender<Job>,
-    thread: JoinHandle<()>,
-    warned: AtomicBool,
-}
-struct Dispatcher {
-    lanes: Vec<Lane>,
-    stop: Arc<AtomicBool>,
-}
-
-fn retry(
-    job: &Job,
-    stop: &AtomicBool,
-    mut deliver: impl FnMut(&Message, Instant, &AtomicBool) -> bool,
-) -> bool {
-    for attempt in 0..3 {
-        if stop.load(Ordering::Relaxed) || Instant::now() >= job.deadline {
-            return false;
-        }
-        if deliver(&job.message, job.deadline, stop) {
-            return true;
-        }
-        if attempt < 2 {
-            let wake = job
-                .deadline
-                .min(Instant::now() + Duration::from_millis(250 << attempt));
-            while Instant::now() < wake && !stop.load(Ordering::Relaxed) {
-                thread::sleep(
-                    Duration::from_millis(25).min(wake.saturating_duration_since(Instant::now())),
-                );
-            }
-        }
-    }
-    false
-}
-
-fn spawn_lane(
-    name: &'static str,
-    stop: Arc<AtomicBool>,
-    deliver: impl Fn(&Message, Instant, &AtomicBool) -> bool + Send + 'static,
-) -> Result<Lane> {
-    let (sender, receiver): (SyncSender<Job>, Receiver<Job>) = mpsc::sync_channel(QUEUE_LIMIT);
-    let thread = thread::Builder::new().name(format!("notify-{name}")).spawn(move || {
-        let mut warned = false;
-        while !stop.load(Ordering::Relaxed) {
-            let job = match receiver.recv() {
-                Ok(job) => job,
-                Err(_) => break,
-            };
-            let success = retry(&job, &stop, &deliver);
-            if !success && !stop.load(Ordering::Relaxed) && !warned {
-                eprintln!("Notification {name} delivery failed or expired; attempts are bounded and further failures are silent");
-                warned = true;
-            }
-            if let Some(completion) = job.completion { let _ = completion.send((name, success)); }
-        }
-    }).context("Start notification delivery thread")?;
-    Ok(Lane {
-        name,
-        sender,
-        thread,
-        warned: AtomicBool::new(false),
-    })
-}
-
-impl Dispatcher {
-    fn new(settings: &Settings) -> Result<Self> {
-        let mut dispatcher = Self {
-            lanes: Vec::new(),
-            stop: Arc::new(AtomicBool::new(false)),
-        };
-        if let Some(desktop) = Desktop::configured(settings)? {
-            dispatcher.lanes.push(spawn_lane(
-                "desktop",
-                dispatcher.stop.clone(),
-                move |message, deadline, stop| desktop.deliver(message, deadline, stop),
-            )?);
-        }
-        Ok(dispatcher)
-    }
-
-    fn enqueue(&self, message: Arc<Message>, deadline: Instant, completion: Option<Completion>) {
-        for lane in &self.lanes {
-            if lane
-                .sender
-                .try_send(Job {
-                    message: message.clone(),
-                    deadline,
-                    completion: completion.clone(),
-                })
-                .is_err()
-            {
-                if !lane.warned.swap(true, Ordering::Relaxed) {
-                    eprintln!(
-                        "Notification {} queue full or unavailable; events dropped (further queue warnings are silent)",
-                        lane.name
-                    );
-                }
-                if let Some(completion) = &completion {
-                    let _ = completion.send((lane.name, false));
-                }
-            }
-        }
-    }
-
-    fn test(&self, message: Message) -> Result<()> {
-        let (sender, receiver) = mpsc::channel();
-        let deadline = Instant::now() + EXPIRY;
-        self.enqueue(Arc::new(message), deadline, Some(sender));
-        let mut failures = Vec::new();
-        for _ in &self.lanes {
-            let (name, success) = receiver
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                .context("Notification test timed out")?;
-            if !success {
-                failures.push(name);
-            }
-        }
-        ensure!(
-            failures.is_empty(),
-            "Notification test failed for {}; check backend connectivity and credentials (delivery after an uncertain response is not exactly-once)",
-            failures.join(", ")
-        );
-        Ok(())
-    }
-}
-
-impl Drop for Dispatcher {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        for lane in self.lanes.drain(..) {
-            drop(lane.sender);
-            let _ = lane.thread.join();
-        }
-    }
 }
 
 #[cfg(test)]

@@ -366,7 +366,7 @@ impl Router {
         if self.initial_session_update(update)? {
             return Ok(true);
         }
-        if !self.transport.owner_chat() {
+        if !self.transport.capabilities().owner_chat {
             return Ok(false);
         }
         let command = matches!(

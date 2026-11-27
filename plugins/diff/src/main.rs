@@ -14,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod build;
 mod cache;
@@ -78,40 +78,18 @@ fn yes() -> bool {
     true
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    diff: Option<Settings>,
-}
-
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `vendetta diff …` runs `vendetta-diff cli …`.
     if args.first().map(String::as_str) == Some("cli") {
         args.remove(0);
-        if let Err(error) = cli::run(args) {
-            eprintln!("vendetta diff: {error:#}");
-            std::process::exit(1);
-        }
+        vendetta_protocol::run_main("vendetta diff", || cli::run(args));
         return;
     }
-    if let Err(error) = run() {
-        eprintln!("vendetta-diff: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-diff", run);
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// A live agent as the listing showed it.
 #[derive(Clone, Debug)]
@@ -1118,10 +1096,9 @@ impl Plugin {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.diff.context("Configure [plugins.diff]")?;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "diff")?;
+    let settings = config.settings.context("Configure [plugins.diff]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
         Topic::Agents,

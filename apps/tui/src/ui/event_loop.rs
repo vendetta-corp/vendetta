@@ -306,55 +306,27 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 }
                 app.stopping = None;
             }
-            if let Some(outcome) = app.muting.as_ref().and_then(|r| r.try_recv().ok()) {
+            for mark in [Mark::Mute, Mark::Keep] {
+                let Some(outcome) = app.marking(mark).as_ref().and_then(|r| r.try_recv().ok())
+                else {
+                    continue;
+                };
                 match outcome {
-                    Ok((agents, muted)) => {
-                        let count = agents.len();
-                        let plural = if count == 1 { "" } else { "s" };
-                        app.notice = if muted {
-                            format!(
-                                "Muted {count} agent{plural}: only their own alerts and timers reach you."
-                            )
-                        } else {
-                            format!("Unmuted {count} agent{plural}.")
-                        };
+                    Ok((agents, on)) => {
+                        app.notice = mark.done(agents.len(), on);
                         // The worker's change event confirms it; show it now.
+                        let set = mark.set_mut(&mut app.teams);
                         for key in agents {
-                            if muted {
-                                app.teams.muted.insert(key);
+                            if on {
+                                set.insert(key);
                             } else {
-                                app.teams.muted.remove(&key);
+                                set.remove(&key);
                             }
                         }
                     }
                     Err(error) => app.error = error,
                 }
-                app.muting = None;
-            }
-            if let Some(outcome) = app.keeping.as_ref().and_then(|r| r.try_recv().ok()) {
-                match outcome {
-                    Ok((agents, kept)) => {
-                        let count = agents.len();
-                        let plural = if count == 1 { "" } else { "s" };
-                        let them = if count == 1 { "it" } else { "them" };
-                        app.notice = if kept {
-                            format!(
-                                "Kept {count} conversation{plural}: auto-delete never deletes {them}."
-                            )
-                        } else {
-                            format!("Stopped keeping {count} conversation{plural}.")
-                        };
-                        for key in agents {
-                            if kept {
-                                app.teams.kept.insert(key);
-                            } else {
-                                app.teams.kept.remove(&key);
-                            }
-                        }
-                    }
-                    Err(error) => app.error = error,
-                }
-                app.keeping = None;
+                *app.marking(mark) = None;
             }
             if let Some(changing) = &app.team_change {
                 let outcome = match changing.try_recv() {

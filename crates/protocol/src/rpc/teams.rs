@@ -1,18 +1,14 @@
 //! Managers and their teams, mutes, and kept conversations.
 
-use super::Request;
+use super::request;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 /// Every team: `{"teams": [{manager, members, choices}]}`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Teams {}
 
-impl Request for Teams {
-    const METHOD: &'static str = "teams";
-    type Reply = Value;
-}
+request!(Teams = "teams");
 
 /// A manager's team as `vendetta agent team` shows it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -23,10 +19,7 @@ pub struct Team {
     pub manager: Option<String>,
 }
 
-impl Request for Team {
-    const METHOD: &'static str = "team";
-    type Reply = Value;
-}
+request!(Team = "team");
 
 /// What a manager's agents run with.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -46,10 +39,7 @@ pub struct SetTeamChoice {
     pub effort: Option<String>,
 }
 
-impl Request for SetTeamChoice {
-    const METHOD: &'static str = "set_team_choice";
-    type Reply = Value;
-}
+request!(SetTeamChoice = "set_team_choice");
 
 /// Puts members under a manager.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -61,10 +51,7 @@ pub struct AssignAgents {
     pub members: Vec<String>,
 }
 
-impl Request for AssignAgents {
-    const METHOD: &'static str = "assign_agents";
-    type Reply = TeamChange;
-}
+request!(AssignAgents = "assign_agents" => TeamChange);
 
 /// Takes agents out of one manager's team, or, for the owner naming no
 /// manager, out of every team, dismissing managers among them in none.
@@ -77,10 +64,7 @@ pub struct ReleaseAgents {
     pub manager: Option<String>,
 }
 
-impl Request for ReleaseAgents {
-    const METHOD: &'static str = "release_agents";
-    type Reply = TeamChange;
-}
+request!(ReleaseAgents = "release_agents" => TeamChange);
 
 /// The owner sets an agent's managers to exactly these, oldest kept first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -90,10 +74,7 @@ pub struct SetManagers {
     pub managers: Vec<String>,
 }
 
-impl Request for SetManagers {
-    const METHOD: &'static str = "set_managers";
-    type Reply = ManagersSet;
-}
+request!(SetManagers = "set_managers" => ManagersSet);
 
 /// What `set_managers` changed, and who was told.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -142,10 +123,7 @@ pub struct MuteAgents {
     pub muted: bool,
 }
 
-impl Request for MuteAgents {
-    const METHOD: &'static str = "mute_agents";
-    type Reply = Muted;
-}
+request!(MuteAgents = "mute_agents" => Muted);
 
 /// The conversations muted or unmuted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -165,10 +143,7 @@ pub struct DeleteAgent {
     pub agent: String,
 }
 
-impl Request for DeleteAgent {
-    const METHOD: &'static str = "delete_agent";
-    type Reply = Value;
-}
+request!(DeleteAgent = "delete_agent");
 
 /// Keeps conversations from auto-delete, or stops keeping them.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -178,10 +153,7 @@ pub struct KeepAgents {
     pub kept: bool,
 }
 
-impl Request for KeepAgents {
-    const METHOD: &'static str = "keep_agents";
-    type Reply = Kept;
-}
+request!(KeepAgents = "keep_agents" => Kept);
 
 /// The conversations kept or no longer kept.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -201,10 +173,7 @@ pub struct EphemeralAgents {
     pub ephemeral: bool,
 }
 
-impl Request for EphemeralAgents {
-    const METHOD: &'static str = "ephemeral_agents";
-    type Reply = Ephemeral;
-}
+request!(EphemeralAgents = "ephemeral_agents" => Ephemeral);
 
 /// The conversations made ephemeral or no longer.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -219,6 +188,7 @@ pub struct Ephemeral {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::Request;
     use serde_json::json;
 
     #[test]

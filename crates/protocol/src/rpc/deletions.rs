@@ -2,7 +2,7 @@
 //! auto-delete plan. A plan is the worker's own: clients hand back the one it
 //! gave them, as `P` ([`Value`] unless they read it).
 
-use super::{Request, requests};
+use super::{Request, request, requests};
 use crate::DeletionState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,10 +24,7 @@ pub struct DeletionsTransition {
     pub next: DeletionState,
 }
 
-impl Request for DeletionsTransition {
-    const METHOD: &'static str = "deletions_transition";
-    type Reply = Value;
-}
+request!(DeletionsTransition = "deletions_transition");
 
 /// Carries out a plan the owner confirmed for what they selected.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,7 +73,4 @@ pub struct PlannedSelection {
     pub places: Vec<(crate::TopicRef, crate::deletion::Place)>,
 }
 
-impl Request for PlanSelection {
-    const METHOD: &'static str = "plan_selection";
-    type Reply = PlannedSelection;
-}
+request!(PlanSelection = "plan_selection" => PlannedSelection);

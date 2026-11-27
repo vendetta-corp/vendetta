@@ -251,7 +251,7 @@ pub(crate) fn chooser_command(
     config: Option<&std::path::Path>,
     view: ChooserView,
 ) -> Result<Vec<String>> {
-    let vendetta = crate::plugins::sibling("vendetta")?
+    let vendetta = vendetta_plugins::sibling("vendetta")?
         .to_string_lossy()
         .into_owned();
     let mut command = vec![vendetta, "tui".to_owned()];

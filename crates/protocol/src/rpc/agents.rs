@@ -1,7 +1,7 @@
 //! Listing, reading, naming, waiting on, and closing agents; history
 //! listings; project items.
 
-use super::{Request, requests};
+use super::{request, requests};
 use crate::{Profile, State};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -11,10 +11,7 @@ use serde_json::Value;
 #[serde(deny_unknown_fields)]
 pub struct ListAgents {}
 
-impl Request for ListAgents {
-    const METHOD: &'static str = "list_agents";
-    type Reply = AgentList;
-}
+request!(ListAgents = "list_agents" => AgentList);
 
 /// The live agents, each an entry this client can read; one it cannot, from
 /// a worker of another build or an unknown provider, is left out.
@@ -43,10 +40,7 @@ pub struct AgentInWindow {
     pub pid: u32,
 }
 
-impl Request for AgentInWindow {
-    const METHOD: &'static str = "agent_in_window";
-    type Reply = AgentShown;
-}
+request!(AgentInWindow = "agent_in_window" => AgentShown);
 
 /// What [`AgentInWindow`] found: no agent when none, or several, could be it.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -78,10 +72,7 @@ pub struct ProcessReplaced {
     pub current: String,
 }
 
-impl Request for ProcessReplaced {
-    const METHOD: &'static str = "process_replaced";
-    type Reply = Value;
-}
+request!(ProcessReplaced = "process_replaced");
 
 /// An agent's terminal text.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -94,10 +85,7 @@ pub struct ReadAgent {
     pub check_input: bool,
 }
 
-impl Request for ReadAgent {
-    const METHOD: &'static str = "read_agent";
-    type Reply = Value;
-}
+request!(ReadAgent = "read_agent");
 
 /// Names a conversation, by a live agent's handle or its key.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -110,10 +98,7 @@ pub struct RenameAgent {
     pub name: String,
 }
 
-impl Request for RenameAgent {
-    const METHOD: &'static str = "rename_agent";
-    type Reply = Value;
-}
+request!(RenameAgent = "rename_agent");
 
 /// A conversation, by a handle or its key: `agent_info` and `agent_commands`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -130,20 +115,14 @@ pub struct Conversation {
 #[serde(transparent)]
 pub struct AgentInfo(pub Conversation);
 
-impl Request for AgentInfo {
-    const METHOD: &'static str = "agent_info";
-    type Reply = Value;
-}
+request!(AgentInfo = "agent_info");
 
 /// The slash commands a conversation's provider offers.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct AgentCommands(pub Conversation);
 
-impl Request for AgentCommands {
-    const METHOD: &'static str = "agent_commands";
-    type Reply = Value;
-}
+request!(AgentCommands = "agent_commands");
 
 /// Closes an agent that has stayed idle since `activity_key`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -153,10 +132,7 @@ pub struct CloseIdleAgent {
     pub activity_key: String,
 }
 
-impl Request for CloseIdleAgent {
-    const METHOD: &'static str = "close_idle_agent";
-    type Reply = Value;
-}
+request!(CloseIdleAgent = "close_idle_agent");
 
 /// Stops an agent.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -167,10 +143,7 @@ pub struct CloseAgent {
     pub guard_state: bool,
 }
 
-impl Request for CloseAgent {
-    const METHOD: &'static str = "close_agent";
-    type Reply = Value;
-}
+request!(CloseAgent = "close_agent");
 
 /// Binds a session profile to the agent a launch started.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -182,10 +155,7 @@ pub struct BindSessionProfile {
     pub expected_server_key: String,
 }
 
-impl Request for BindSessionProfile {
-    const METHOD: &'static str = "bind_session_profile";
-    type Reply = Value;
-}
+request!(BindSessionProfile = "bind_session_profile");
 
 /// A project folder's file: `trust_project`, `start_declared`, and
 /// `approve_project_item`.
@@ -209,28 +179,19 @@ pub struct ProjectItem {
 #[serde(transparent)]
 pub struct TrustProject(pub ProjectItem);
 
-impl Request for TrustProject {
-    const METHOD: &'static str = "trust_project";
-    type Reply = Value;
-}
+request!(TrustProject = "trust_project");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct StartDeclared(pub ProjectItem);
 
-impl Request for StartDeclared {
-    const METHOD: &'static str = "start_declared";
-    type Reply = Value;
-}
+request!(StartDeclared = "start_declared");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ApproveProjectItem(pub ProjectItem);
 
-impl Request for ApproveProjectItem {
-    const METHOD: &'static str = "approve_project_item";
-    type Reply = Value;
-}
+request!(ApproveProjectItem = "approve_project_item");
 
 /// Waits for an agent to reach a state.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -243,10 +204,7 @@ pub struct WaitForAgent {
     pub timeout_seconds: Option<u64>,
 }
 
-impl Request for WaitForAgent {
-    const METHOD: &'static str = "wait_for_agent";
-    type Reply = Value;
-}
+request!(WaitForAgent = "wait_for_agent");
 
 /// The history's conversations, newest first.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -259,14 +217,12 @@ pub struct ListHistory {
     pub conversation_key: Option<String>,
 }
 
-impl Request for ListHistory {
-    const METHOD: &'static str = "list_history";
-    type Reply = Value;
-}
+request!(ListHistory = "list_history");
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::Request;
     use serde_json::json;
 
     #[test]
@@ -325,10 +281,7 @@ pub struct SetCommandMode {
     pub on: bool,
 }
 
-impl Request for SetCommandMode {
-    const METHOD: &'static str = "set_command_mode";
-    type Reply = CommandMode;
-}
+request!(SetCommandMode = "set_command_mode" => CommandMode);
 
 /// What [`SetCommandMode`] left: the device's mode, and how many devices are
 /// in command mode now.
@@ -347,10 +300,7 @@ pub struct CommandMode {
 #[serde(deny_unknown_fields)]
 pub struct CommandFeedTake {}
 
-impl Request for CommandFeedTake {
-    const METHOD: &'static str = "command_feed_take";
-    type Reply = CommandFeedNotice;
-}
+request!(CommandFeedTake = "command_feed_take" => CommandFeedNotice);
 
 /// What [`CommandFeedTake`] took: the notice, starting with
 /// [`COMMAND_FEED_PENDING`], absent when nothing waited.

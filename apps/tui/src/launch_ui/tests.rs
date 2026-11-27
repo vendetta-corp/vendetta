@@ -1,4 +1,5 @@
 use super::*;
+use crossterm::event::KeyModifiers;
 
 #[test]
 fn profiles_follow_provider_and_always_offer_inheritance() {

@@ -78,6 +78,8 @@ const LEAD: &str = "Vendetta team update: ";
 const CHAT: &str = ") [chat](";
 
 /// The update as Markdown for the apps; none when the text is not one.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "team_shown"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = teamShown))]
 pub fn shown(text: &str) -> Option<String> {
     let (lead, rest) = text.split_once('\n')?;
     if !lead.starts_with(LEAD) {
