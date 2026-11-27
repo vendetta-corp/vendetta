@@ -1,10 +1,10 @@
 # Worker, plugins, and services
 
-The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin supervision, commands, and services (`crates/plugins`, and the worker's side in `src/plugins.rs`), alerts, and the plugins with no rules of their own (ntfy, Personal Hub).
+The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin supervision, commands, and services (`crates/plugins`, and the worker's side in `src/plugins.rs`), alerts, and the plugins with no rules of their own (ntfy, desktop alerts, Personal Hub).
 
 ## Files
 
-- `src/worker/notifications.rs`: existing resident worker, desktop alerts, what each alert pushes, plugin lifetime and status. Turn ends come from listed states: an unknown state keeps the last known one, and the processes whose turn runs are kept in `running.json` (rewritten each minute), so a worker that restarts within five minutes tells of a turn that ended meanwhile.
+- `src/worker/notifications.rs`: existing resident worker, what each alert pushes, plugin lifetime and status. Turn ends come from listed states: an unknown state keeps the last known one, and the processes whose turn runs are kept in `running.json` (rewritten each minute), so a worker that restarts within five minutes tells of a turn that ended meanwhile.
 - `src/worker/mod.rs`'s `timer`: product timers an owned test worker shortens with `VENDETTA_TEST_<NAME>_MS` (`RELAY_WINDOW`, `COMMAND_URGENT`, `COMMAND_BATCH`, `ALERT_REPEAT`, `ALERT_HOLD`, `AUTO_DELETE_FIRST`, `AUTO_DELETE_CHECK`, `LINK_SILENCE`, `LINK_REFRESH`, `SHARED_TICK`, `SHARED_SETTLED`, `SHARED_STATUS`, `PROJECT_READ`, `PROJECT_STARTUP`, `PEER_RELOAD`, `CLOSE_EXIT`, and `AGENT_SCAN`, which the server bench lengthens to compare scan cadences); only tests set them, and unit tests keep the real durations.
 - `src/worker/config_reload.rs`: config reload: watches `config.toml` (inotify on its directory, compared at least every 5 s, applied once quiet for 1 s), reads it whole, and plans what changed; `notifications::run` applies the plan (dispatcher, `master_start`/`harnesses`/`terminal` settings, `Supervisor::apply`) or, for a tmux socket or `[person]` change, re-executes the worker in place. An invalid file changes nothing and alerts the owner once per error. `vendetta config check`/`reload`.
 - `src/control/server.rs`: the worker's private control socket, change events (agents are scanned every 2 s, and at once when a status record, name, team, or project file changes), and who may call: supervised plugins by pid and start time, the owner by `src/control/owner.rs`.
@@ -26,6 +26,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
   `vendetta-scheduler`'s `plugin_upsert`/`plugin_remove`.
 - `plugins/ntfy`: the `vendetta-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `vendetta-credentials`, and reports each delivery (`notification_delivered`) so `vendetta notify test` fails with it.
+- `plugins/desktop-alerts`: the `vendetta-desktop-alerts` plugin: shows each due alert with `notify-send` (Linux) or `osascript` (macOS), 3 s per attempt, its child killed with it (`PR_SET_PDEATHSIG`), and reports each delivery as ntfy does.
 - `plugins/personal-hub`: the `vendetta-personal-hub` plugin: the Personal Hub as the `tasks` service (the
   hub's snapshot normalized to `vendetta-protocol`'s `tasks` contract) and the `personal-hub` service
   (`adapter.rs` runs the hub's executable; `mutation.rs` checks an owner's task edit), its reminders and
@@ -58,7 +59,8 @@ plugin's end.
 
 ntfy or alert delivery changes also run `python3 tests/ntfy.py`, which has an owned worker supervise
 the real plugin against a loopback stand-in ntfy server: a post arrives with its token, a failing
-server fails `vendetta notify test`, and no token in any log.
+server fails `vendetta notify test`, and no token in any log. Desktop alert changes run
+`python3 tests/desktop_alerts.py`: a stand-in `notify-send` on PATH that succeeds, fails, or hangs.
 Personal Hub changes also run `python3 tests/tmux_hub.py`, which has an owned worker supervise the real
 plugin on a stand-in hub executable and checks only the configured Master's descendants reach its
 service, `python3 tests/hub_poll.py`, which checks quiet passes leave the hub unread while a scheduled

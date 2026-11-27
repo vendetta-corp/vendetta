@@ -19,7 +19,6 @@ anything.
 
 ```toml
 [notifications]
-desktop = false       # notify-send and a notification daemon; Notification Center on macOS
 include_title = false # opt in for desktop and phone: titles may contain private text
 include_reply = false # opt in for desktop and phone: the start of the reply
                       # (the HUD, on this machine only, always shows both)
@@ -37,10 +36,9 @@ vendetta notify run     # foreground, for a service manager
 With [`[plugins.hud]`](/using/hud/#desktop-hud) enabled, alerts go to its notifications
 card, at the bottom of its column, where each shows for a few seconds and the card
 keeps the recent ones; the worker keeps them in memory only, while the HUD or another
-plugin reads them. Without the HUD, turn on `desktop` or [ntfy](#ntfy). Desktop alerts
-cover the HUD, so they are off unless `desktop = true`.
+plugin reads them. Without the HUD, turn on [desktop alerts](#desktop-alerts) or
+[ntfy](#ntfy).
 
-Start the worker from your graphical session so desktop alerts reach D-Bus.
 It applies a changed config by itself ([Configuration](/running/configuration/));
 restart it after changing credentials.
 
@@ -53,6 +51,22 @@ already runs it through launchd.
 `~/.local/state/vendetta/notifications/worker.log`; under a service manager,
 `notify run` logs to standard error, such as the systemd journal
 (`journalctl --user -u <unit>`).
+
+## Desktop alerts
+
+The `desktop-alerts` plugin shows each alert as a desktop notification: `notify-send`
+and a notification daemon on Linux, Notification Center on macOS. They cover the HUD,
+so they are off until you add the table.
+
+```toml
+[plugins.desktop-alerts]
+```
+
+- Start the worker from your graphical session so `notify-send` reaches D-Bus.
+- Alerts carry the provider, the event, and your `label`, and the title and start of
+  the reply only when `[notifications]` enables them.
+- Each is tried three times, 3 s each, within its 60 s, and not replayed after
+  downtime. `vendetta notify test` fails when the notifier does.
 
 ## ntfy
 
