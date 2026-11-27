@@ -338,6 +338,8 @@ chooser, and agents. It declares them with `set_services`, naming who may call e
 (`plugin`, `owner`, `master`, `any`; the worker always may), a deadline, and size bounds;
 the worker checks every caller and carries each call as a `service_call` event the plugin
 reads with `service_take` and answers with `service_reply`. A call is never resent. A
+method that declares `remote: ["host"]` or `["admin"]` also takes calls from a machine's
+host or the admin's worker (`service_call` with `at`, [protocol](protocol.md#calls-across-workers)). A
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
 [protocol](protocol.md#services); `tests/services.py` runs a scripted one.
