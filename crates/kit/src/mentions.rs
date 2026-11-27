@@ -19,6 +19,8 @@ pub fn typing(text: &str) -> Option<&str> {
 }
 
 /// The text with the @ word being typed replaced by this name.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "mention_inserted"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = mentionInserted))]
 pub fn inserted(name: &str, text: &str) -> String {
     match typing(text).and(text.rfind('@')) {
         Some(at) => format!("{}@{name} ", &text[..at]),
@@ -133,6 +135,8 @@ const PHOTO: &str = "Photo ";
 const PHOTO_REFERENCE: &str = "photo attached to this message";
 
 /// The name of the message's Nth attachment, a photo.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = photoName))]
 pub fn photo_name(number: u32) -> String {
     format!("{PHOTO}{number}")
 }
@@ -193,6 +197,8 @@ pub fn photo_references(text: &str, photos: &[u32]) -> Vec<u32> {
 /// The text after attachment `removed` (from 1) left the message: each
 /// `@Photo` naming it goes, with the space after it, and those after it
 /// count one lower, as the agent will number them.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = photoRemoved))]
 pub fn photo_removed(text: &str, removed: u32) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -266,6 +272,7 @@ pub fn shown(text: &str) -> Option<(String, Vec<Link>)> {
 /// new text with the block's line for each `@Name` it still names, so the
 /// agent still gets the references. The edit alone when `queued` has no block
 /// or the edit names none of it.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = mentionEdited))]
 pub fn edited(queued: &str, edited: &str) -> String {
     let Some((_, block)) = block(queued) else {
         return edited.to_owned();

@@ -727,6 +727,8 @@ impl Message {
 /// The newest line of a message's newest response or text, as plain text:
 /// what a working agent is on. Quoted reasoning counts too, without its
 /// quote marks.
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = latestLine))]
 pub fn latest_line(text: &str) -> String {
     let line = lines(text)
         .map(|line| line.trim_start_matches(['>', ' ']))
@@ -762,6 +764,8 @@ pub fn is_audio_file(blob: &Blob) -> bool {
 }
 
 /// What marks can go on: a photo, a video, or an audio file, by its type and ID.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "blob_is_markable"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = blobIsMarkable))]
 pub fn is_markable(mime: &str, id: &str) -> bool {
     mime.starts_with("image/")
         || mime.starts_with("video/")
@@ -769,11 +773,15 @@ pub fn is_markable(mime: &str, id: &str) -> bool {
 }
 
 /// Listed but no longer kept by Vendetta: its size is 0.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "blob_is_gone"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = blobIsGone))]
 pub fn is_gone(size: u32) -> bool {
     size == 0
 }
 
 /// Width over height, when both are known.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "blob_aspect_ratio"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = blobAspectRatio))]
 pub fn aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
     match (width, height) {
         (Some(width), Some(height)) if width > 0 && height > 0 => {
@@ -817,6 +825,8 @@ pub fn turn_start(messages: &[Message], seen_ms: i64) -> i64 {
 }
 
 /// A running turn's elapsed time: "12s", "1m 20s", "1h 3m".
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = elapsedText))]
 pub fn elapsed_text(seconds: f64) -> String {
     let total = if seconds > 0.0 { seconds as i64 } else { 0 };
     let (hours, minutes, rest) = (total / 3600, total % 3600 / 60, total % 60);
@@ -830,6 +840,7 @@ pub fn elapsed_text(seconds: f64) -> String {
 }
 
 /// A timer's clock: `m:ss`, or `h:mm:ss` from an hour.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn timer_clock(seconds: i64) -> String {
     let seconds = seconds.max(0);
     let (hours, minutes, rest) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -841,6 +852,7 @@ pub fn timer_clock(seconds: i64) -> String {
 }
 
 /// The widest the clock gets counting down from `seconds`, in digits of one width.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn timer_widest(seconds: i64) -> String {
     timer_clock(seconds)
         .chars()
@@ -849,11 +861,13 @@ pub fn timer_widest(seconds: i64) -> String {
 }
 
 /// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn timer_remaining(ends_ms: i64, now_ms: i64) -> i64 {
     ((ends_ms - now_ms) as f64 / 1000.0).ceil().max(0.0) as i64
 }
 
 /// How much of a countdown that started at `start_ms` has passed, 0 to 1.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn timer_elapsed(ends_ms: i64, now_ms: i64, start_ms: i64) -> f64 {
     let total = (ends_ms - start_ms) as f64;
     if total <= 0.0 {

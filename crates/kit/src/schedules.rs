@@ -6,6 +6,8 @@ use serde_json::Value;
 use vendetta_app_wire::Harness;
 
 /// A run's outcome in words. A sent prompt is not the agent finishing the work.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "schedule_run_label"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = scheduleRunLabel))]
 pub fn run_label(status: &str) -> String {
     match status {
         "succeeded" | "submitted" => "Prompt sent".to_owned(),

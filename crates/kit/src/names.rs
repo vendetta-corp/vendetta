@@ -11,6 +11,8 @@ fn separator(c: char) -> bool {
 /// digits, `_`, `.`, and `-` kept; every run of anything else, spaces
 /// included, one `-`; trimmed of separators at either end; at most 63 bytes.
 /// `None` when nothing usable is left (`fixtures/machine-names.json`).
+#[cfg_attr(feature = "ffi", uniffi::export(name = "name_machine"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = machineName))]
 pub fn machine_name(typed: &str) -> Option<String> {
     let mut folded = String::new();
     for c in typed.chars() {
@@ -93,6 +95,8 @@ pub fn display_name_problem(name: &str) -> Option<&'static str> {
 }
 
 /// The project a clone makes: `https://host/me/groceries.git` is `groceries`.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "name_clone"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = cloneName))]
 pub fn clone_name(url: &str) -> String {
     let url = crate::text::trim_spaces(url).trim_end_matches('/');
     let last = url

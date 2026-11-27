@@ -2078,7 +2078,7 @@ public func FfiConverterTypeKitConstants_lower(_ value: KitConstants) -> RustBuf
 
 
 /**
- * One timed line of a subtitle track.
+ * One timed line of a track, numbered by its place in the file from 1.
  */
 public struct KitCue {
     public var number: UInt32
@@ -5632,21 +5632,56 @@ public func FfiConverterTypeKitSimpleChats_lower(_ value: KitSimpleChats) -> Rus
 
 
 /**
- * A project colour's name, as both apps show it.
- * A new agent's start as the chat shows it (`start::start_view`).
+ * What the chat shows of a start.
  */
 public struct KitStartView {
+    /**
+     * `launching`, `waiting`, `needs_you`, or `failed`.
+     */
     public var phase: String
+    /**
+     * The line beside the spinner or warning.
+     */
     public var title: String
+    /**
+     * The sentence under it, if any.
+     */
     public var detail: String?
+    /**
+     * `quiet` while starting, `attention` while it needs the owner, `error` once failed.
+     */
     public var tone: String
     public var spinner: Bool
+    /**
+     * Offer Retry (`agents retry {topic}`).
+     */
     public var retry: Bool
+    /**
+     * The composer adds to the chat's queue instead of sending.
+     */
     public var queues: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(phase: String, title: String, detail: String?, tone: String, spinner: Bool, retry: Bool, queues: Bool) {
+    public init(
+        /**
+         * `launching`, `waiting`, `needs_you`, or `failed`.
+         */phase: String, 
+        /**
+         * The line beside the spinner or warning.
+         */title: String, 
+        /**
+         * The sentence under it, if any.
+         */detail: String?, 
+        /**
+         * `quiet` while starting, `attention` while it needs the owner, `error` once failed.
+         */tone: String, spinner: Bool, 
+        /**
+         * Offer Retry (`agents retry {topic}`).
+         */retry: Bool, 
+        /**
+         * The composer adds to the chat's queue instead of sending.
+         */queues: Bool) {
         self.phase = phase
         self.title = title
         self.detail = detail
@@ -8757,6 +8792,9 @@ public func approvalGroupPlaces(approvals: [Bool]) -> [GroupPlace]  {
     )
 })
 }
+/**
+ * Width over height, when both are known.
+ */
 public func blobAspectRatio(width: UInt32?, height: UInt32?) -> Double?  {
     return try!  FfiConverterOptionDouble.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_blob_aspect_ratio(
@@ -8766,7 +8804,7 @@ public func blobAspectRatio(width: UInt32?, height: UInt32?) -> Double?  {
 })
 }
 /**
- * Listed but no longer kept by Vendetta.
+ * Listed but no longer kept by Vendetta: its size is 0.
  */
 public func blobIsGone(size: UInt32) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -8776,7 +8814,7 @@ public func blobIsGone(size: UInt32) -> Bool  {
 })
 }
 /**
- * What marks can go on: a photo, a video, or an audio file.
+ * What marks can go on: a photo, a video, or an audio file, by its type and ID.
  */
 public func blobIsMarkable(mime: String, id: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
@@ -8786,6 +8824,10 @@ public func blobIsMarkable(mime: String, id: String) -> Bool  {
     )
 })
 }
+/**
+ * A five-field cron in words for the common patterns ("Daily at 10:30",
+ * "Every 15 minutes"), others as "On cron".
+ */
 public func cronWords(cron: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_cron_words(
@@ -8834,7 +8876,7 @@ public func declaredStateLabel(state: String) -> String  {
 })
 }
 /**
- * "12s", "1m 20s", "1h 3m".
+ * A running turn's elapsed time: "12s", "1m 20s", "1h 3m".
  */
 public func elapsedText(seconds: Double) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -8903,7 +8945,7 @@ public func foldMatches(query: String, text: String) -> Bool  {
 })
 }
 /**
- * The text as a search compares it: without case or diacritics.
+ * Text as a search compares it.
  */
 public func foldText(text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -8912,6 +8954,10 @@ public func foldText(text: String) -> String  {
     )
 })
 }
+/**
+ * An RFC 3339 instant in milliseconds, with any number of fractional
+ * digits, which are dropped: `2026-11-13T09:30:00.123+02:00`.
+ */
 public func instantParse(text: String) -> Int64?  {
     return try!  FfiConverterOptionInt64.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_instant_parse(
@@ -8919,6 +8965,9 @@ public func instantParse(text: String) -> Int64?  {
     )
 })
 }
+/**
+ * Whole-second UTC, as the hub and scheduler expect: `2026-11-13T07:30:00Z`.
+ */
 public func instantStamp(ms: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_instant_stamp(
@@ -8939,8 +8988,9 @@ public func kitVersion() -> String  {
 })
 }
 /**
- * The newest line of a message's newest response, or else its text, as plain
- * text: what a working agent is on.
+ * The newest line of a message's newest response or text, as plain text:
+ * what a working agent is on. Quoted reasoning counts too, without its
+ * quote marks.
  */
 public func latestLine(text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -8956,6 +9006,10 @@ public func machineChangeLabel(change: String) -> String  {
     )
 })
 }
+/**
+ * Whether the listed state shows the change done. A machine being stopped
+ * reads unreachable first, as its link ends: still stopping.
+ */
 public func machineChangeSettled(change: String, state: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_machine_change_settled(
@@ -9024,6 +9078,9 @@ public func markFitted(note: String) -> String  {
     )
 })
 }
+/**
+ * `0:42`: a video's length on its tile.
+ */
 public func markFormatDuration(ms: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_format_duration(
@@ -9031,6 +9088,9 @@ public func markFormatDuration(ms: Int64) -> String  {
     )
 })
 }
+/**
+ * `0:03.2`, `1:02:03.5`: tenths are enough to read.
+ */
 public func markFormatTime(ms: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_format_time(
@@ -9038,6 +9098,10 @@ public func markFormatTime(ms: Int64) -> String  {
     )
 })
 }
+/**
+ * As Vendetta refuses them: control characters (category Cc) but newline.
+ * Joiners and other format characters, as in joined emoji, are fine.
+ */
 public func markHasControl(note: String) -> Bool  {
     return try!  FfiConverterBool.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_has_control(
@@ -9067,6 +9131,9 @@ public func markRectValid(rect: KitRect) -> Bool  {
     )
 })
 }
+/**
+ * A stroke's width as sent: within bounds.
+ */
 public func markStrokeWidth(width: Double) -> Double  {
     return try!  FfiConverterDouble.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mark_stroke_width(
@@ -9099,6 +9166,9 @@ public func markVoiceProblem(seconds: [Int64], bytes: [Int64], maxSeconds: Int64
     )
 })
 }
+/**
+ * The blocks of a message's Markdown.
+ */
 public func markdownBlocks(text: String) -> [Block]  {
     return try!  FfiConverterSequenceTypeBlock.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_markdown_blocks(
@@ -9107,6 +9177,7 @@ public func markdownBlocks(text: String) -> [Block]  {
 })
 }
 /**
+ * What the composer says while a message in a shared chat names a person.
  * A queued owner message with its shown text edited: the edit with the
  * references block's lines for the names it still has.
  */
@@ -9118,6 +9189,9 @@ public func mentionEdited(queued: String, edited: String) -> String  {
     )
 })
 }
+/**
+ * The text with the @ word being typed replaced by this name.
+ */
 public func mentionInserted(name: String, text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_mention_inserted(
@@ -9179,6 +9253,9 @@ public func messageLiveAlert(from: String, history: Bool, alert: String?, ts: In
     )
 })
 }
+/**
+ * The project a clone makes: `https://host/me/groceries.git` is `groceries`.
+ */
 public func nameClone(url: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_name_clone(
@@ -9200,6 +9277,12 @@ public func nameInstanceProblem(name: String) -> String?  {
     )
 })
 }
+/**
+ * The machine name a typed project name becomes: lowercase ASCII letters,
+ * digits, `_`, `.`, and `-` kept; every run of anything else, spaces
+ * included, one `-`; trimmed of separators at either end; at most 63 bytes.
+ * `None` when nothing usable is left (`fixtures/machine-names.json`).
+ */
 public func nameMachine(typed: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_name_machine(
@@ -9235,9 +9318,6 @@ public func notePeopleNamed(text: String, names: [String]) -> [UInt32]  {
     )
 })
 }
-/**
- * What the composer says while a message in a shared chat names a person.
- */
 public func noteWarning() -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_note_warning($0
@@ -9335,7 +9415,7 @@ public func photoEditWidths() -> [Double]  {
 })
 }
 /**
- * `Photo N`, the name `@` gives the message's Nth attachment, a photo.
+ * The name of the message's Nth attachment, a photo.
  */
 public func photoName(number: UInt32) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -9368,7 +9448,9 @@ public func photoReferences(text: String, photos: [UInt32]) -> [UInt32]  {
 })
 }
 /**
- * The text once attachment `removed` (from 1) left the message.
+ * The text after attachment `removed` (from 1) left the message: each
+ * `@Photo` naming it goes, with the space after it, and those after it
+ * count one lower, as the agent will number them.
  */
 public func photoRemoved(text: String, removed: UInt32) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -9422,6 +9504,9 @@ public func providerEntryStatus(status: String) -> String?  {
     )
 })
 }
+/**
+ * "Expires in 9 min", from `now_ms`; none without an expiry.
+ */
 public func providerExpiry(expiresMs: Int64?, nowMs: Double) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_provider_expiry(
@@ -9447,7 +9532,9 @@ public func providerStatusLine(status: String, account: String?, detail: String?
 })
 }
 /**
- * What the page viewer's Save as app puts in the page's chat.
+ * What the page viewer's Save as app puts in the page's chat's composer, never
+ * sent by itself: the agent is asked to make the page an app in the owner's
+ * own marketplace (docs/dev/plans/marketplace.md).
  */
 public func saveAsAppDraft(title: String, page: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -9457,6 +9544,9 @@ public func saveAsAppDraft(title: String, page: String) -> String  {
     )
 })
 }
+/**
+ * A run's outcome in words. A sent prompt is not the agent finishing the work.
+ */
 public func scheduleRunLabel(status: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_schedule_run_label(
@@ -9512,6 +9602,9 @@ public func sharingAccessibility(by: String, linked: Bool) -> String  {
     )
 })
 }
+/**
+ * A tailnet address's sentence, led by what to do while it waits for approval.
+ */
 public func sharingAddressShown(state: String, note: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sharing_address_shown(
@@ -9520,6 +9613,10 @@ public func sharingAddressShown(state: String, note: String) -> String  {
     )
 })
 }
+/**
+ * A shared chat's composer note while the sharer's Vendetta does not answer;
+ * none for one's own chat or a reachable sharer.
+ */
 public func sharingComposerNote(by: String, linked: Bool) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sharing_composer_note(
@@ -9548,6 +9645,9 @@ public func sharingJobSteps(steps: [String], labels: [String], step: String?, st
     )
 })
 }
+/**
+ * What a job does, as its row says: "Adding Ana", "Updating everyone".
+ */
 public func sharingJobTitle(kind: String, target: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sharing_job_title(
@@ -9579,6 +9679,9 @@ public func sharingPlainJobFailure(kind: String, error: String?) -> String  {
     )
 })
 }
+/**
+ * "Georgi's Vendetta is not reachable", while it is not.
+ */
 public func sharingStateNote(by: String, linked: Bool) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_sharing_state_note(
@@ -9624,6 +9727,7 @@ public func slashTyping(text: String) -> String?  {
 })
 }
 /**
+ * A project colour's name, as both apps show it.
  * `start` is a topic's `start` JSON; none when it cannot be read.
  */
 public func startView(start: String, nowMs: Int64) -> KitStartView?  {
@@ -9693,6 +9797,9 @@ public func subtitleHint(cue: KitCue, text: String) -> KitHint?  {
     )
 })
 }
+/**
+ * Wording as Vendetta compares it: each line trimmed, outer blank lines gone.
+ */
 public func subtitleNormalized(text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_subtitle_normalized(
@@ -9716,7 +9823,7 @@ public func subtitleRoleWords(role: String?) -> String  {
 }
 /**
  * Across the send: the marks and media as the wire has them, and the loaded
- * cues by track (`subtitles::Cue`s), in JSON.
+ * cues by track (`subtitles::KitCue`s), in JSON.
  */
 public func subtitleSendProblem(marks: String, media: String, cues: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
@@ -9792,7 +9899,7 @@ public func teamShortened(name: String, limit: UInt32) -> String  {
 })
 }
 /**
- * A team update as the apps show it, as Markdown; none when the text is not one.
+ * The update as Markdown for the apps; none when the text is not one.
  */
 public func teamShown(text: String) -> String?  {
     return try!  FfiConverterOptionString.lift(try! rustCall() {
@@ -9801,6 +9908,9 @@ public func teamShown(text: String) -> String?  {
     )
 })
 }
+/**
+ * A timer's clock: `m:ss`, or `h:mm:ss` from an hour.
+ */
 public func timerClock(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_timer_clock(
@@ -9831,6 +9941,9 @@ public func timerRemaining(endsMs: Int64, nowMs: Int64) -> Int64  {
     )
 })
 }
+/**
+ * The widest the clock gets counting down from `seconds`, in digits of one width.
+ */
 public func timerWidest(seconds: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_timer_widest(
@@ -9973,7 +10086,8 @@ public func treeTitleMatches(title: String, query: String) -> Bool  {
 })
 }
 /**
- * A plugin page with a patch applied, as JSON (`ui::Page`).
+ * [`apply`] over JSON, as the apps call it: the page back, or the page
+ * unchanged when either does not read.
  */
 public func uiApply(page: String, patch: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -10014,8 +10128,7 @@ public func uiPreviewWidth() -> UInt32  {
 })
 }
 /**
- * What a filter `{facets, query}` hides on a plugin page, and each counting
- * layout's visible children, as JSON (`ui::Visible`).
+ * [`visible`] over JSON, as the apps call it.
  */
 public func uiVisible(page: String, filter: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -10090,7 +10203,11 @@ public func videoFramePlayStart(time: Double, duration: Double, durationMs: Int6
 })
 }
 /**
- * The text without its tool-call lines; empty when it held only those.
+ * The blocks as JSON, as the web client reads them.
+ * The text without its tool-call lines (`⏺ Bash(cargo test)`), as a device
+ * that hides tool calls shows it: blank lines they leave collapse, code is
+ * kept as written, and text with no tool line comes back unchanged. Empty
+ * when only tool calls were there.
  */
 public func withoutToolCalls(text: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
@@ -10099,6 +10216,9 @@ public func withoutToolCalls(text: String) -> String  {
     )
 })
 }
+/**
+ * How long ago, briefly: "now", "5m", "3h", "2d"; nothing when the time is unknown.
+ */
 public func wordsAgo(ms: Int64, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_ago(
@@ -10107,6 +10227,9 @@ public func wordsAgo(ms: Int64, nowMs: Int64) -> String  {
     )
 })
 }
+/**
+ * How long until a time: "2h 14m", "3d 4h", "12m", or "now" within a minute.
+ */
 public func wordsCountdown(atMs: Int64, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_countdown(
@@ -10115,6 +10238,11 @@ public func wordsCountdown(atMs: Int64, nowMs: Int64) -> String  {
     )
 })
 }
+/**
+ * When auto-delete removes a stopped conversation, as its row says it: in
+ * days, hours under a day, minutes under an hour, each rounded down, and
+ * "Deletes soon" once due.
+ */
 public func wordsDeletesIn(deletesMs: Int64, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_deletes_in(
@@ -10123,6 +10251,9 @@ public func wordsDeletesIn(deletesMs: Int64, nowMs: Int64) -> String  {
     )
 })
 }
+/**
+ * A plan as people write it: "max 20x" is "Max 20x".
+ */
 public func wordsPlanName(plan: String) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_plan_name(
@@ -10141,6 +10272,10 @@ public func wordsProviderName(harnesses: String, provider: String) -> String  {
     )
 })
 }
+/**
+ * How long an agent's status has gone unreported, as its chat says it:
+ * "Status stale for 3h", from when it last was.
+ */
 public func wordsStaleFor(staleMs: Int64, nowMs: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_stale_for(
@@ -10149,6 +10284,9 @@ public func wordsStaleFor(staleMs: Int64, nowMs: Int64) -> String  {
     )
 })
 }
+/**
+ * A count of tokens as 950, 12.3k, or 4.5M.
+ */
 public func wordsTokens(count: Int64) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_words_tokens(
@@ -10184,16 +10322,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_approval_group_places() != 35574) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_blob_aspect_ratio() != 12460) {
+    if (uniffi_vendetta_kit_checksum_func_blob_aspect_ratio() != 2880) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_blob_is_gone() != 4139) {
+    if (uniffi_vendetta_kit_checksum_func_blob_is_gone() != 35704) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_blob_is_markable() != 20558) {
+    if (uniffi_vendetta_kit_checksum_func_blob_is_markable() != 23283) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_cron_words() != 34772) {
+    if (uniffi_vendetta_kit_checksum_func_cron_words() != 34353) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_declared_detail() != 43047) {
@@ -10208,7 +10346,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_declared_state_label() != 24059) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_elapsed_text() != 49071) {
+    if (uniffi_vendetta_kit_checksum_func_elapsed_text() != 27733) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_file_need_words() != 31858) {
@@ -10229,13 +10367,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_fold_matches() != 51260) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_fold_text() != 63337) {
+    if (uniffi_vendetta_kit_checksum_func_fold_text() != 35972) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_instant_parse() != 52051) {
+    if (uniffi_vendetta_kit_checksum_func_instant_parse() != 51158) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_instant_stamp() != 7923) {
+    if (uniffi_vendetta_kit_checksum_func_instant_stamp() != 48715) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_kit_constants() != 46355) {
@@ -10244,13 +10382,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_kit_version() != 1632) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_latest_line() != 51917) {
+    if (uniffi_vendetta_kit_checksum_func_latest_line() != 11857) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_machine_change_label() != 23813) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_machine_change_settled() != 50302) {
+    if (uniffi_vendetta_kit_checksum_func_machine_change_settled() != 15300) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_machine_folder_name() != 35016) {
@@ -10277,13 +10415,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_mark_fitted() != 40155) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mark_format_duration() != 35915) {
+    if (uniffi_vendetta_kit_checksum_func_mark_format_duration() != 33166) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mark_format_time() != 31166) {
+    if (uniffi_vendetta_kit_checksum_func_mark_format_time() != 32303) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mark_has_control() != 44637) {
+    if (uniffi_vendetta_kit_checksum_func_mark_has_control() != 53028) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mark_note_length() != 24306) {
@@ -10295,7 +10433,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_mark_rect_valid() != 1782) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mark_stroke_width() != 41878) {
+    if (uniffi_vendetta_kit_checksum_func_mark_stroke_width() != 35496) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mark_summary() != 48857) {
@@ -10304,13 +10442,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_mark_voice_problem() != 44798) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_markdown_blocks() != 33543) {
+    if (uniffi_vendetta_kit_checksum_func_markdown_blocks() != 27411) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_edited() != 48667) {
+    if (uniffi_vendetta_kit_checksum_func_mention_edited() != 61362) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_mention_inserted() != 62468) {
+    if (uniffi_vendetta_kit_checksum_func_mention_inserted() != 58949) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_mention_matches() != 11142) {
@@ -10328,7 +10466,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_message_live_alert() != 55382) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_name_clone() != 615) {
+    if (uniffi_vendetta_kit_checksum_func_name_clone() != 10077) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_name_display_problem() != 35308) {
@@ -10337,7 +10475,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_name_instance_problem() != 13344) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_name_machine() != 17883) {
+    if (uniffi_vendetta_kit_checksum_func_name_machine() != 50648) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_name_shared_with() != 63696) {
@@ -10349,7 +10487,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_note_people_named() != 3467) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_note_warning() != 21723) {
+    if (uniffi_vendetta_kit_checksum_func_note_warning() != 1351) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_origin_label() != 25858) {
@@ -10382,7 +10520,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_photo_edit_widths() != 35389) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_photo_name() != 17256) {
+    if (uniffi_vendetta_kit_checksum_func_photo_name() != 4030) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_photo_outgoing() != 9789) {
@@ -10391,7 +10529,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_photo_references() != 25802) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_photo_removed() != 5733) {
+    if (uniffi_vendetta_kit_checksum_func_photo_removed() != 862) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_project_color_name() != 33809) {
@@ -10409,7 +10547,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_provider_entry_status() != 1026) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_provider_expiry() != 50667) {
+    if (uniffi_vendetta_kit_checksum_func_provider_expiry() != 49790) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_provider_flow() != 49255) {
@@ -10418,10 +10556,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_provider_status_line() != 4241) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 38346) {
+    if (uniffi_vendetta_kit_checksum_func_save_as_app_draft() != 26834) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_schedule_run_label() != 22431) {
+    if (uniffi_vendetta_kit_checksum_func_schedule_run_label() != 20746) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_schedule_runs_read() != 48453) {
@@ -10439,10 +10577,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_sharing_accessibility() != 37079) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sharing_address_shown() != 26745) {
+    if (uniffi_vendetta_kit_checksum_func_sharing_address_shown() != 54738) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sharing_composer_note() != 17243) {
+    if (uniffi_vendetta_kit_checksum_func_sharing_composer_note() != 574) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sharing_instance_status() != 53152) {
@@ -10451,7 +10589,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_sharing_job_steps() != 56800) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sharing_job_title() != 24597) {
+    if (uniffi_vendetta_kit_checksum_func_sharing_job_title() != 29835) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_sharing_name_taken() != 25284) {
@@ -10463,7 +10601,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_sharing_plain_job_failure() != 891) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_sharing_state_note() != 36865) {
+    if (uniffi_vendetta_kit_checksum_func_sharing_state_note() != 4871) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_slash_matched() != 11615) {
@@ -10478,7 +10616,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_slash_typing() != 63512) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_start_view() != 24329) {
+    if (uniffi_vendetta_kit_checksum_func_start_view() != 63869) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_subtitle_added_hint() != 64159) {
@@ -10499,7 +10637,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_subtitle_hint() != 25073) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_subtitle_normalized() != 27303) {
+    if (uniffi_vendetta_kit_checksum_func_subtitle_normalized() != 36771) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_subtitle_parse() != 61243) {
@@ -10508,7 +10646,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_subtitle_role_words() != 54181) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_subtitle_send_problem() != 5466) {
+    if (uniffi_vendetta_kit_checksum_func_subtitle_send_problem() != 43161) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_subtitle_track_title() != 9804) {
@@ -10532,10 +10670,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_team_shortened() != 39976) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_team_shown() != 43739) {
+    if (uniffi_vendetta_kit_checksum_func_team_shown() != 33394) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_timer_clock() != 37635) {
+    if (uniffi_vendetta_kit_checksum_func_timer_clock() != 15421) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_timer_elapsed() != 63215) {
@@ -10544,7 +10682,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_timer_remaining() != 57556) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_timer_widest() != 56851) {
+    if (uniffi_vendetta_kit_checksum_func_timer_widest() != 10380) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_tool_call_line() != 45852) {
@@ -10580,7 +10718,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_tree_title_matches() != 45159) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_ui_apply() != 52112) {
+    if (uniffi_vendetta_kit_checksum_func_ui_apply() != 4790) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_ui_page_preview() != 49938) {
@@ -10592,7 +10730,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_ui_preview_width() != 24371) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_ui_visible() != 55566) {
+    if (uniffi_vendetta_kit_checksum_func_ui_visible() != 45154) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_video_frame_attempts() != 54450) {
@@ -10616,28 +10754,28 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_video_frame_play_start() != 9374) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_without_tool_calls() != 22707) {
+    if (uniffi_vendetta_kit_checksum_func_without_tool_calls() != 48362) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_ago() != 55255) {
+    if (uniffi_vendetta_kit_checksum_func_words_ago() != 16882) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_countdown() != 29826) {
+    if (uniffi_vendetta_kit_checksum_func_words_countdown() != 46240) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_deletes_in() != 14640) {
+    if (uniffi_vendetta_kit_checksum_func_words_deletes_in() != 20129) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_plan_name() != 20640) {
+    if (uniffi_vendetta_kit_checksum_func_words_plan_name() != 29863) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_func_words_provider_name() != 34606) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_stale_for() != 41693) {
+    if (uniffi_vendetta_kit_checksum_func_words_stale_for() != 26695) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_words_tokens() != 14606) {
+    if (uniffi_vendetta_kit_checksum_func_words_tokens() != 34967) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
