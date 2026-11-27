@@ -642,28 +642,10 @@ fn accept_loop(
 
 type Writer = Arc<Mutex<UnixStream>>;
 
+/// An oversized reply is an ordinary error; dropping the connection would
+/// make a read the caller can never complete look like a lost mutation.
 fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
-    let mut frame = match result {
-        Ok(result) => Frame::Response {
-            id,
-            result: Some(result),
-            error: None,
-        },
-        Err(error) => Frame::Response {
-            id,
-            result: None,
-            error: Some(format!("{error:#}")),
-        },
-    };
-    // An oversized reply is an ordinary error; dropping the connection would
-    // make a read the caller can never complete look like a lost mutation.
-    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= vendetta_protocol::MAX_FRAME) {
-        frame = Frame::Response {
-            id,
-            result: None,
-            error: Some("Control response exceeds the frame limit".into()),
-        };
-    }
+    let frame = Frame::response(id, result, "Control response exceeds the frame limit");
     vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
