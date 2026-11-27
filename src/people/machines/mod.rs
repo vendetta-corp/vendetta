@@ -215,10 +215,11 @@ fn valid_registry(registry: &str) -> bool {
 }
 
 /// Names of the host's own files beside machines' folders and clones.
-pub(super) const RESERVED: [&str; 7] = [
+pub(super) const RESERVED: [&str; 8] = [
     "inbox",
     "history.json",
     "history.tmp",
+    "boxes.json",
     "image.json",
     "image.tmp",
     "projects.json",

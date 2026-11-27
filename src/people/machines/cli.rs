@@ -330,7 +330,7 @@ impl Machines {
         machine.write_instructions(&self.settings.instructions)?;
         let runtime = self.on(&machine)?;
         if machine.remote() {
-            super::boxes::ensure_image(&self.runtime, &runtime, &built.tag)?;
+            super::boxes::ensure_image(&self.runtime, &runtime, &machine, &built.tag)?;
         }
         runtime.create(super::provisioner::spec(
             &machine,

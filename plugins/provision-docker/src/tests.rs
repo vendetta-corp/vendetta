@@ -261,6 +261,18 @@ fn inspect_output_is_normalized() {
 }
 
 #[test]
+fn podmans_warnings_are_not_errors() {
+    let said =
+        "time=\"x\" level=warning msg=\"no systemd user session\"\nError: no such container \"c\"";
+    assert!(
+        said.to_ascii_lowercase()
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !warning(line))
+            .all(missing)
+    );
+}
+
+#[test]
 fn runtime_calls_past_their_deadline_are_killed() {
     let sleeper = Runtime {
         kind: Kind::Docker,

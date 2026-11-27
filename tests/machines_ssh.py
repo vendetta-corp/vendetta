@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""A machine on a box over SSH, end to end, on an owned box.
+
+The box is this computer's own user behind an owned sshd on 127.0.0.1: its own
+host key, its own client key and known_hosts in an ssh_config the box's table
+names, and a ForceCommand that gives the box's rootless Podman its own storage,
+so its containers, volumes, and images are never the owner's. An owned host
+worker (on `--runtime`, docker by default) makes the machine there with the
+`ssh` provisioner: the image copied over, the clone made inside, nothing of
+this computer's mounted. It checks the link, the files copied in and copied
+again when they change, branches moved in and out, the machine's shell over
+`ssh -t`, stop and start, and remove --purge, and that ~/.ssh is untouched.
+
+Usage: tests/machines_ssh.py [--runtime docker|podman] [--keep]
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import owned_worker  # noqa: E402
+from machines import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
+
+SSHD = '/usr/bin/sshd'
+
+
+def free_port():
+    probe = socket.socket()
+    probe.bind(('127.0.0.1', 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    return port
+
+
+def ssh_tree():
+    """What ~/.ssh holds, with each file's size and change time."""
+    root = Path.home() / '.ssh'
+    if not root.exists():
+        return None
+    return sorted((str(path.relative_to(root)), path.stat().st_size, path.stat().st_mtime_ns)
+                  for path in root.rglob('*') if path.is_file())
+
+
+class Box:
+    """The owned box: an sshd as this user, and its rootless Podman's own storage."""
+
+    def __init__(self, root):
+        self.root = root
+        self.port = free_port()
+        storage = root / 'podman'
+        for folder in ('run', 'graph', 'tmp', 'xdg'):
+            (storage / folder).mkdir(parents=True, mode=0o700)
+        (root / 'storage.conf').write_text(
+            f'[storage]\ndriver = "overlay"\nrunroot = "{storage / "run"}"\ngraphroot = "{storage / "graph"}"\n')
+        self.env = {'CONTAINERS_STORAGE_CONF': str(root / 'storage.conf'), 'TMPDIR': str(storage / 'tmp'),
+                    'XDG_RUNTIME_DIR': str(storage / 'xdg')}
+        exports = ''.join(f'export {key}={value}\n' for key, value in self.env.items())
+        wrapper = root / 'box-shell'
+        wrapper.write_text(f'#!/bin/sh\n{exports}exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"\n')
+        wrapper.chmod(0o755)
+        for key in ('host_key', 'client_key'):
+            run(['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(root / key)])
+        (root / 'authorized_keys').write_text((root / 'client_key.pub').read_text())
+        (root / 'sshd_config').write_text(f'''Port {self.port}
+ListenAddress 127.0.0.1
+HostKey {root / "host_key"}
+AuthorizedKeysFile {root / "authorized_keys"}
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+PidFile {root / "sshd.pid"}
+ForceCommand {wrapper}
+''')
+        (root / 'known_hosts').write_text(f'[127.0.0.1]:{self.port} {(root / "host_key.pub").read_text()}')
+        self.config = root / 'ssh_config'
+        self.config.write_text(f'''Host box
+  HostName 127.0.0.1
+  Port {self.port}
+  User {os.environ.get("USER") or subprocess.check_output(["id", "-un"], text=True).strip()}
+  IdentityFile {root / "client_key"}
+  IdentitiesOnly yes
+  UserKnownHostsFile {root / "known_hosts"}
+  GlobalKnownHostsFile /dev/null
+''')
+        self.process = subprocess.Popen([SSHD, '-D', '-e', '-f', str(root / 'sshd_config')],
+                                        stdout=subprocess.DEVNULL, stderr=open(root / 'sshd.log', 'w'))
+        wait(lambda: subprocess.run(['ssh', '-F', str(self.config), '-o', 'BatchMode=yes', 'box', 'true'],
+                                    capture_output=True).returncode == 0, 'the box to answer over SSH', timeout=20)
+
+    def podman(self, *args, check=True):
+        return run(['podman', *args], env=dict(os.environ, **self.env), check=check)
+
+    def stop(self):
+        self.process.terminate()
+        try:
+            self.process.wait(10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--runtime', choices=['docker', 'podman'], default='docker')
+    parser.add_argument('--keep', action='store_true', help='keep the scratch folder')
+    options = parser.parse_args()
+    runtime = options.runtime
+    assert BINARY.is_file(), f'Build the test binaries first, then python3 tests/fixtures/machine_build.py: {BINARY}'
+    assert shutil.which(runtime) and shutil.which('podman'), 'The test needs its runtime and Podman for the box'
+    assert BINARY.with_name('vendetta-provision-ssh').is_file(), 'Build the test binaries first'
+    before = ssh_tree()
+    prefix = f'vendetta-test-{os.getpid()}-'
+    name = 'demo'
+    container = prefix + name
+    # Unix socket paths are short: the box and the runtime folder stay in /tmp.
+    short = Path(tempfile.mkdtemp(prefix='vtb-', dir='/tmp'))
+    scratch = Path(tempfile.mkdtemp(prefix='vendetta-machines-ssh-', dir=os.environ.get('VENDETTA_TEST_TMP')))
+    runtime_dir = short / 'run'
+    runtime_dir.mkdir(mode=0o700)
+    env = dict(os.environ)
+    for variable in ('TMUX', 'TMUX_PANE', 'VENDETTA_CONTROL_SOCKET', 'VENDETTA_CONFIG'):
+        env.pop(variable, None)
+    env.update(XDG_STATE_HOME=str(scratch / 'state'), XDG_CONFIG_HOME=str(scratch / 'config'),
+               XDG_RUNTIME_DIR=str(runtime_dir))
+    tmux_socket = runtime_dir / 'tmux.sock'
+    relay_socket = runtime_dir / 'relay.sock'
+    (scratch / 'relay.py').write_text(RELAY)
+    repo = scratch / name
+    config = scratch / 'config.toml'
+    box = None
+    model = None
+    tag = None
+
+    def write_config(instructions):
+        config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+[machines]
+runtime = "{runtime}"
+image = "{prefix}machine"
+registry = ""
+prefix = "{prefix}"
+memory = "1g"
+instructions = "{instructions}"
+
+[machines.boxes.lab]
+ssh = "box"
+ssh_config = "{box.config}"
+runtime = "podman"
+
+[plugins.relay]
+command = ["{sys.executable}", "{scratch / 'relay.py'}"]
+listen = "{relay_socket}"
+''')
+
+    cli = [str(BINARY), '--config', str(config), 'machine']
+    try:
+        box = Box(short / 'box')
+        model, proxy_table = proxy_fixture(scratch)
+        write_config('First instructions.')
+        run(['git', 'init', '-q', '-b', 'main', str(repo)])
+        run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+             '--allow-empty', '-m', 'init'])
+        run([*cli, 'image', 'build', '--local'], env=env, timeout=900)
+        tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
+        made = run([*cli, 'project', 'add', '--existing', str(repo), '--box', 'lab'], env=env, timeout=900)
+        projects = json.loads((scratch / 'state/vendetta/machines/projects.json').read_text())
+        assert projects[name].get('box') == 'lab', projects
+        assert run([runtime, 'container', 'inspect', container], check=False).returncode != 0, \
+            'the machine was made on this computer'
+        mounts = json.loads(box.podman('container', 'inspect', '--format', '{{json .Mounts}}', container).stdout)
+        assert mounts and all(mount['Type'] == 'volume' for mount in mounts), mounts
+        clone = scratch / 'state/vendetta/machines' / name / name
+        assert not clone.exists(), 'the clone was made on this computer'
+        print('PASS project add --box makes the machine on the box over SSH: the image copied, nothing of this computer mounted')
+
+        inside = ['podman', 'exec', container]
+        boxed = dict(os.environ, **box.env)
+        log = run([*inside, 'git', '-C', str(clone), 'log', '--format=%s'], env=boxed).stdout
+        assert log.strip() == 'init', log
+        owner = run([*inside, 'stat', '-c', '%U', str(clone)], env=boxed).stdout.strip()
+        assert owner == 'agent', owner
+        instructions = run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'], env=boxed).stdout
+        assert 'First instructions.' in instructions, instructions
+        assert run(['podman', 'exec', container, 'sh', '-c', 'echo x >> /etc/claude-code/CLAUDE.md'], env=boxed,
+                   check=False).returncode != 0, 'an agent could change its instructions'
+        print('PASS the clone is made inside from the owner\'s repo, and the instructions copied in, root\'s')
+
+        run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
+            env=env)
+        with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
+            control = Owner(relay_socket)
+
+            def listed():
+                return next((m for m in control.call('list_machines')['machines'] if m['name'] == name), {})
+            wait(lambda: listed().get('state') == 'running', lambda: f'the box\'s machine to link: {listed()}',
+                 timeout=60)
+            assert listed()['image_current'], listed()
+            print('PASS the worker links the box\'s machine through ssh and its image reads current')
+
+            write_config('Second instructions.')
+            wait(lambda: 'Second instructions.' in run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'],
+                                                     env=boxed, check=False).stdout,
+                 'changed instructions to reach the box', timeout=30)
+            print('PASS changed instructions are copied to the running box\'s machine')
+
+            # A branch of the owner's goes in; one made inside comes out.
+            run(['git', '-C', str(repo), 'checkout', '-q', '-b', 'feature'])
+            run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+                 '--allow-empty', '-m', 'feature'])
+            run([*cli, 'update', name, 'feature'], env=env)
+            sent = run([*inside, 'git', '-C', str(clone), 'rev-parse', 'refs/remotes/owner/feature'],
+                       env=boxed).stdout.strip()
+            assert sent == run(['git', '-C', str(repo), 'rev-parse', 'feature']).stdout.strip()
+            run(['podman', 'exec', container, 'sh', '-c',
+                 f'cd {clone} && git checkout -q -b work && git -c user.name=a -c user.email=a@x '
+                 'commit -q --allow-empty -m work'], env=boxed)
+            status = json.loads(run([*cli, 'status', name, '--json'], env=env).stdout)['machines'][0]
+            assert status['unfetched'] == ['work'], status
+            run([*cli, 'fetch', name], env=env)
+            fetched = run(['git', '-C', str(repo), 'log', '-1', '--format=%s', 'refs/remotes/machine/work']).stdout
+            assert fetched.strip() == 'work', fetched
+            status = json.loads(run([*cli, 'status', name, '--json'], env=env).stdout)['machines'][0]
+            assert status['unfetched'] == [], status
+            print('PASS update and fetch move branches in and out as bundles over SSH')
+
+            # The machine's shell, on a terminal over ssh -t, in an owned tmux server.
+            run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', 'shell', '-x', '120', '-y', '30',
+                 ' '.join([*cli, 'shell', name])], env=env)
+            pane = lambda: run(['tmux', '-S', str(tmux_socket), 'capture-pane', '-p', '-t', 'shell'], env=env,
+                               check=False).stdout
+            wait(lambda: '$' in pane(), lambda: f'the machine\'s prompt\n{pane()}', timeout=30)
+            run(['tmux', '-S', str(tmux_socket), 'send-keys', '-t', 'shell', 'echo "on-$(hostname)"', 'Enter'],
+                env=env)
+            wait(lambda: f'on-{container}' in pane(), lambda: f'the shell to run inside\n{pane()}', timeout=20)
+            run(['tmux', '-S', str(tmux_socket), 'kill-session', '-t', 'shell'], env=env, check=False)
+            print('PASS vendetta machine shell reaches the box\'s machine on a terminal')
+
+            run([*cli, 'stop', name], env=env)
+            wait(lambda: listed().get('state') == 'stopped', 'the machine to read stopped', timeout=60)
+            run([*cli, 'start', name], env=env, timeout=300)
+            wait(lambda: listed().get('state') == 'running', 'the machine to link again', timeout=60)
+            print('PASS stop and start over SSH, and the link comes back')
+
+            run(['podman', 'exec', container, 'sh', '-c',
+                 f'cd {clone} && git checkout -q -b more && git -c user.name=a -c user.email=a@x '
+                 'commit -q --allow-empty -m more'], env=boxed)
+            refused = run([*cli, 'remove', name, '--purge'], env=env, check=False)
+            assert refused.returncode != 0 and 'more' in refused.stderr, refused.stderr
+            run([*cli, 'remove', name, '--purge', '--force'], env=env, timeout=300)
+            assert box.podman('container', 'inspect', container, check=False).returncode != 0
+            volumes = box.podman('volume', 'ls', '--format', '{{.Name}}').stdout.split()
+            assert not [volume for volume in volumes if volume.startswith(prefix)], volumes
+            print('PASS remove --purge keeps unfetched work unless forced, then empties the box')
+        assert ssh_tree() == before, 'the test changed ~/.ssh'
+        print('PASS nothing was written to ~/.ssh')
+    finally:
+        if box is not None:
+            names = box.podman('ps', '-a', '--format', '{{.Names}}', check=False).stdout.split()
+            for owned in names:
+                if owned.startswith(prefix):
+                    box.podman('rm', '--force', owned, check=False)
+            box.podman('volume', 'prune', '--force', check=False)
+            box.podman('rmi', '--all', '--force', check=False)
+            box.stop()
+            # Its storage holds files of the user namespace's ids.
+            box.podman('unshare', 'rm', '-rf', str(box.root / 'podman'), check=False)
+        if model is not None:
+            model.kill()
+        run(['tmux', '-S', str(tmux_socket), 'kill-server'], check=False)
+        if tag:
+            run([runtime, 'image', 'rm', '--force', tag], check=False)
+        for folder in (short, scratch):
+            if options.keep:
+                print(f'Kept {folder}')
+            else:
+                shutil.rmtree(folder, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    main()
