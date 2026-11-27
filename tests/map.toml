@@ -921,6 +921,11 @@ paths = ["plugins/ntfy/**", "src/worker/alerts.rs", "src/worker/notifications.rs
 before = ["itest"]
 
 [[test]]
+run = "python3 tests/desktop_alerts.py"
+paths = ["plugins/desktop-alerts/**", "src/worker/alerts.rs", "src/worker/notifications.rs", "tests/desktop_alerts.py"]
+before = ["itest"]
+
+[[test]]
 run = "python3 tests/tmux_hub.py"
 paths = ["plugins/personal-hub/**", "src/scheduling/dispatch.rs"]
 before = ["itest"]
