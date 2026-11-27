@@ -166,6 +166,11 @@ pub struct AgentInfo {
     /// It reloads for the admin's new tools once idle.
     #[serde(default)]
     pub reload_pending: bool,
+    /// Supervised plugins' annotations (`annotate_agents`), by plugin, then key:
+    /// a bool, an i64, or a text.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub annotations:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
     /// When auto-delete will remove its stopped conversation.
     #[serde(default)]
     pub deletes_ms: Option<i64>,

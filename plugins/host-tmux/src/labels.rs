@@ -202,6 +202,7 @@ mod tests {
             kept: false,
             ephemeral: false,
             reload_pending: false,
+            annotations: Default::default(),
             deletes_ms: None,
             quiet: false,
             declared: None,
