@@ -250,7 +250,8 @@ fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["reload_pending"], false);
     let cursor = hub.lock().seq;
-    harness.lock().agents[0]["reload_pending"] = json!(true);
+    // Any plugin's mark: the core names none.
+    harness.lock().agents[0]["annotations"] = json!({"some-plugin": {"reload_pending": true}});
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["reload_pending"], true);
     assert!(
@@ -260,7 +261,7 @@ fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
         }),
         "every device hears of it"
     );
-    harness.lock().agents[0]["reload_pending"] = json!(false);
+    harness.lock().agents[0]["annotations"] = json!({});
     router.tick().unwrap();
     assert_eq!(app_topic(&hub)["reload_pending"], false);
 }

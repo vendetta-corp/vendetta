@@ -2247,8 +2247,7 @@ impl Control {
             "tmux_session_name":"","managed":false,"launch_token":launch_token,
             "server_key":identity.server,"source":agent.source,
             "question_pending":agent.question_pending,"pane_index":0,"window_index":0,
-            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start),
-            "reload_pending":crate::claude_proxy::shared_reload::pending(&process_key)});
+            "window_name":"","starting":discovery::starting(agent.updated_ms, &identity.start)});
         if let Some(at) = agent.bridge_stale_ms {
             described["bridge_stale_ms"] = json!(at);
         }

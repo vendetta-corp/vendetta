@@ -5,7 +5,7 @@
 //! shared now and what the target has its own of. The `claude-proxy` plugin
 //! reports names, descriptions, and states (`share_items_report`); a
 //! definition (command, env, URL, headers) never reaches here.
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-/// The admin's own container projects, in clash keys and reloads.
+/// The admin's own container projects, in clash keys.
 pub(crate) const MACHINES: &str = "_machines";
 /// Report bounds: the admin may have many skills.
 const MAX_ITEMS: usize = 2000;
@@ -152,7 +152,7 @@ fn clashes() -> &'static Mutex<BTreeMap<String, Set>> {
 }
 
 /// Returns whether it changed.
-pub(super) fn set_clashes(key: &str, set: Set) -> bool {
+fn set_clashes(key: &str, set: Set) -> bool {
     let mut known = clashes().lock().unwrap();
     known.insert(key.to_owned(), set.clone()) != Some(set)
 }
@@ -188,7 +188,7 @@ pub(super) fn without_machine_clashes(set: &Set, person: &str, machine: &str) ->
 
 /// Every skill and server any target of `person` (or of [`MACHINES`]) gets:
 /// the names their worker is asked whether they have their own of.
-pub(super) fn requested_for(person: &str) -> Set {
+fn requested_for(person: &str) -> Set {
     use crate::people::sharing::{To, What, resolve::resolve_in, store};
     let Ok(store) = store::read(&vendetta_protocol::state_directory()) else {
         return Set::default();
@@ -229,10 +229,105 @@ pub(super) fn requested_for(person: &str) -> Set {
     set
 }
 
+/// `share_clash_names {}`: the names each person's worker, and the admin's
+/// machines, are asked whether they have their own of.
+pub(crate) fn clash_names() -> serde_json::Value {
+    let people: BTreeMap<String, Set> = crate::people::peers::peers()
+        .map(|peers| peers.directory().people)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|person| {
+            let names = requested_for(&person.name);
+            (person.name, names)
+        })
+        .collect();
+    serde_json::json!({"people": people, "machines": requested_for(MACHINES)})
+}
+
+/// `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` from
+/// the plugin that proxies: each person's own names (`machine` null), each
+/// of their machines', and the admin's machines' (`person` null). Entries
+/// not named keep what they last said. Returns whether any changed.
+pub(crate) fn clashes_report(params: &serde_json::Value) -> Result<bool> {
+    let entries = params["clashes"]
+        .as_array()
+        .filter(|entries| entries.len() <= MAX_ITEMS)
+        .context("share_clashes_report takes {clashes: [{person, machine, skills, mcp}]}")?;
+    let name = |value: &serde_json::Value| -> Result<Option<String>> {
+        match value {
+            serde_json::Value::Null => Ok(None),
+            serde_json::Value::String(text) if !text.is_empty() && text.len() <= 128 => {
+                Ok(Some(text.clone()))
+            }
+            _ => bail!("a clash's person and machine are names or null"),
+        }
+    };
+    let names = |value: &serde_json::Value| -> Result<BTreeSet<String>> {
+        let items = value
+            .as_array()
+            .filter(|items| items.len() <= MAX_ITEMS)
+            .context("a clash's skills and mcp are lists of names")?;
+        items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|text| !text.is_empty() && text.len() <= 256)
+                    .map(str::to_owned)
+                    .context("a clash's skills and mcp are lists of names")
+            })
+            .collect()
+    };
+    let mut parsed = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let key = match (name(&entry["person"])?, name(&entry["machine"])?) {
+            (Some(person), None) => person,
+            (Some(person), Some(machine)) => machine_key(&person, &machine),
+            (None, Some(machine)) => machine_key(MACHINES, &machine),
+            (None, None) => bail!("a clash names a person, a machine, or both"),
+        };
+        let set = Set {
+            skills: names(&entry["skills"])?,
+            mcp: names(&entry["mcp"])?,
+        };
+        parsed.push((key, set));
+    }
+    let mut changed = false;
+    for (key, set) in parsed {
+        changed |= set_clashes(&key, set);
+    }
+    Ok(changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_clashes_report_keys_people_and_machines_and_refuses_whole() {
+        let report = json!({"clashes": [
+            {"person": "ana", "machine": null, "skills": [], "mcp": []},
+            {"person": "ana", "machine": "shop", "skills": ["notes"], "mcp": []},
+            {"person": null, "machine": "lab", "skills": [], "mcp": ["stand"]},
+        ]});
+        assert!(clashes_report(&report).unwrap());
+        assert!(!clashes_report(&report).unwrap(), "unchanged");
+        assert!(has_own("ana/shop", "skill", "notes"));
+        assert!(has_own(&machine_key(MACHINES, "lab"), "mcp", "stand"));
+        for bad in [
+            json!({"clashes": [{"person": "ana", "machine": "shop", "skills": [1], "mcp": []}]}),
+            json!({"clashes": "no"}),
+        ] {
+            assert!(clashes_report(&bad).is_err(), "{bad}");
+        }
+        // Nothing of a refused report applied.
+        let refused = json!({"clashes": [
+            {"person": "ana", "machine": "shop", "skills": [], "mcp": []},
+            {"person": null, "machine": null, "skills": [], "mcp": []},
+        ]});
+        assert!(clashes_report(&refused).is_err());
+        assert!(has_own("ana/shop", "skill", "notes"));
+    }
 
     #[test]
     fn a_report_with_anything_beside_names_and_states_is_refused() {

@@ -6,12 +6,11 @@
 //!
 //! Beneath it, what the admin shares besides the login
 //! (plugins/claude-proxy/AGENTS.md): skills and MCP servers picked one by one
-//! (`shared_tools`), and a person's or machine's side of them (`shared_reload`).
+//! (`shared_tools`).
 //! The MCP server a target's Claude starts for a shared server is the
 //! plugin's library (`vendetta_claude_proxy::mcp_bridge`), run by
 //! `vendetta mcp-bridge` since machines carry only `vendetta`.
 
-pub(crate) mod shared_reload;
 pub(crate) mod shared_tools;
 
 use anyhow::{Context, Result};

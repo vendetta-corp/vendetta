@@ -406,7 +406,6 @@ fn linked(
     set_state(peers, link, State::Linked);
     let person = link.name();
     *link.build.lock().unwrap() = hello["build"].as_str().map(str::to_owned);
-    crate::people::sharing::reload::linked(&person);
     let mut last = Instant::now() - REFRESH_EVERY;
     let mut last_full = last;
     // Their prompts as last read, and whether an event asked to read them

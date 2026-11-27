@@ -7,6 +7,7 @@ pub mod bridge;
 pub mod deliver;
 pub mod inventory;
 pub mod oauth;
+pub mod reload;
 pub mod scan;
 
 use crate::listen::{Handler, Limits, Listener, Slots, Spot, listen, remove_stale, stop_listener};
@@ -86,6 +87,8 @@ struct Bridged {
 #[derive(Default)]
 pub struct Served {
     delivered: Option<(Vec<String>, String, String)>,
+    /// The servers its folder offers, as last delivered.
+    offered: Option<std::collections::BTreeSet<String>>,
     servers: BTreeMap<String, Bridged>,
     pub error: Option<String>,
 }
@@ -192,7 +195,17 @@ impl Sharing {
     }
 
     /// Brings one target's folder and bridges to what is picked for it.
-    pub fn sync(&self, served: &mut Served, spot: &Spot, picked: &Picked, bridge_path: &Path) {
+    /// Returns whether the servers it offers changed from what it offered
+    /// before, this plugin's first delivery judged by what is on disk: its
+    /// sessions that predate them reload once idle.
+    pub fn sync(
+        &self,
+        served: &mut Served,
+        spot: &Spot,
+        picked: &Picked,
+        bridge_path: &Path,
+    ) -> bool {
+        let mut changed = false;
         let inventory = self.inventory.read().unwrap();
         let skills: Vec<&inventory::Skill> = picked
             .skills
@@ -215,15 +228,22 @@ impl Sharing {
                 inside: &spot.inside,
                 bridge: bridge_path,
             };
+            let before = served
+                .offered
+                .clone()
+                .or_else(|| deliver::delivered_servers(&spot.dir));
             match deliver::sync(&place, &skills, &servers) {
                 Ok(_) => {
+                    let now: std::collections::BTreeSet<String> = key.0.iter().cloned().collect();
+                    changed = before.is_some_and(|before| before != now);
+                    served.offered = Some(now);
                     served.delivered = Some(key);
                     served.error = None;
                 }
                 Err(error) => {
                     eprintln!("vendetta-claude-proxy: {}: shared: {error:#}", spot.id);
                     served.error = Some(format!("shared: {error:#}"));
-                    return;
+                    return false;
                 }
             }
         }
@@ -268,6 +288,7 @@ impl Sharing {
                 }
             }
         }
+        changed
     }
 
     fn bridge(&self, spot: &Spot, name: &str, open: &Arc<AtomicUsize>) -> Result<Listener> {

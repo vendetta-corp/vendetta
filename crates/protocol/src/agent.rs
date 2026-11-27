@@ -163,11 +163,8 @@ pub struct AgentInfo {
     /// Its conversation goes once idle for `[auto_delete] ephemeral_after`.
     #[serde(default)]
     pub ephemeral: bool,
-    /// It reloads for the admin's new tools once idle.
-    #[serde(default)]
-    pub reload_pending: bool,
     /// Supervised plugins' annotations (`annotate_agents`), by plugin, then key:
-    /// a bool, an i64, or a text.
+    /// a bool, an i64, or a text. [`RELOAD_PENDING`] is read from any plugin.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub annotations:
         std::collections::BTreeMap<String, std::collections::BTreeMap<String, serde_json::Value>>,
@@ -288,7 +285,19 @@ fn unknown_unreachable<'de, D: serde::Deserializer<'de>>(
     Ok(serde_json::from_value(value).unwrap_or(MachineState::Unreachable))
 }
 
+/// The annotation key, from any plugin, that says a session reloads for new
+/// tools once idle: `true` in any plugin's annotations is pending.
+pub const RELOAD_PENDING: &str = "reload_pending";
+
 impl AgentInfo {
+    /// It reloads for new tools once idle: some plugin annotates it
+    /// [`RELOAD_PENDING`].
+    pub fn reload_pending(&self) -> bool {
+        self.annotations
+            .values()
+            .any(|keys| keys.get(RELOAD_PENDING) == Some(&serde_json::Value::Bool(true)))
+    }
+
     /// The placements to rank: each linked session, or the entry's own.
     pub fn placements(&self) -> Vec<Placement> {
         if self.sessions.is_empty() {
@@ -349,5 +358,27 @@ mod tests {
             serde_json::to_value(&agent).unwrap()["machine"]["state"],
             "unreachable"
         );
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::AgentInfo;
+    use serde_json::json;
+
+    fn agent(annotations: serde_json::Value) -> AgentInfo {
+        serde_json::from_value(json!({"provider": "claude", "title": "t", "state": "idle",
+            "pid": 1, "project": "p", "pane": "", "window": "", "updated_ms": 0,
+            "tmux_session_id": "", "annotations": annotations}))
+        .unwrap()
+    }
+
+    #[test]
+    fn reload_pending_is_any_plugins_true_mark() {
+        assert!(!agent(json!({})).reload_pending());
+        assert!(
+            agent(json!({"x": {"label": "a"}, "y": {"reload_pending": true}})).reload_pending()
+        );
+        assert!(!agent(json!({"y": {"reload_pending": 1}})).reload_pending());
     }
 }
