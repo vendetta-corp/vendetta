@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_credentials::{SecretSource, TokenSource};
 use vendetta_forge::{
@@ -136,11 +136,7 @@ struct Plugins {
     forges: Option<Settings>,
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as u64)
-}
+use vendetta_protocol::now_ms;
 
 /// What the fetch thread and the main loop share.
 #[derive(Default)]

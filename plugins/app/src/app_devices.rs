@@ -11,7 +11,7 @@ use std::{
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const FILE: &str = "app-devices.json";
@@ -118,11 +118,7 @@ pub(crate) struct Pairing {
     pub failures: u32,
 }
 
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
-}
+pub(crate) use vendetta_protocol::now_ms_i64 as now_ms;
 
 pub(crate) fn digest(value: &str) -> String {
     Sha256::digest(value.as_bytes())

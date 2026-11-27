@@ -5,7 +5,7 @@
 
 use anyhow::{Result, bail};
 use serde::de::DeserializeOwned;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use vendetta_forge::{ForgeError, Item, ItemState, ListQuery};
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -255,11 +255,7 @@ fn transport(error: &ureq::Error) -> String {
     }
 }
 
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as u64)
-}
+pub use vendetta_protocol::now_ms;
 
 /// A 403 or 429's rate-limit headers.
 #[derive(Default)]

@@ -803,9 +803,4 @@ fn connect(client: &vendetta_protocol::Client, id: &str, no_wait: bool) -> Resul
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use vendetta_protocol::now_ms;

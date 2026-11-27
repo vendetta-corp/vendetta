@@ -95,3 +95,17 @@ pub fn exit_on_panic() {
         std::process::exit(101);
     }));
 }
+
+/// Milliseconds since the Unix epoch; 0 before it.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// [`now_ms`] as an `i64`, for fields stored signed.
+pub fn now_ms_i64() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
+}
