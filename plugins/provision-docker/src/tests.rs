@@ -261,6 +261,22 @@ fn inspect_output_is_normalized() {
 }
 
 #[test]
+fn both_runtimes_describe_their_platform_in_gos_names() {
+    assert_eq!(
+        parse_description("linux\tx86_64\n"),
+        Some(Description {
+            os: "linux".into(),
+            arch: "amd64".into()
+        })
+    );
+    assert_eq!(
+        parse_description("linux\tarm64").map(|d| d.arch),
+        Some("arm64".into())
+    );
+    assert_eq!(parse_description("linux"), None);
+}
+
+#[test]
 fn podmans_warnings_are_not_errors() {
     let said =
         "time=\"x\" level=warning msg=\"no systemd user session\"\nError: no such container \"c\"";
