@@ -95,7 +95,7 @@ fn project_colours_reach_the_app_and_drop_what_it_cannot_draw() {
 fn mentions_add_a_references_block_for_names_still_in_the_text() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let other = app.create("✓ vendetta / ✳ Helper", Some(&group)).unwrap();
     let helper = other.thread.clone().unwrap();
     let destination = app.create("✓ vendetta / tests", Some(&group)).unwrap();
@@ -295,7 +295,7 @@ fn machine_agents_carry_their_machine() {
 fn a_send_in_command_mode_takes_the_marker_only_to_the_master() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let topic = app
         .create("✓ vendetta / tests", Some(&group))
         .unwrap()

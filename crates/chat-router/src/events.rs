@@ -70,6 +70,7 @@ pub(super) struct History {
     deletes: HashMap<String, i64>,
     /// The project machine of each conversation that ran in one.
     machines: HashMap<String, crate::app_wire::AgentMachine>,
+    checkouts: HashMap<String, crate::app_wire::TopicCheckout>,
     /// The project file that declares each declared conversation.
     declared: HashMap<String, crate::app_wire::Declared>,
     /// Each conversation another person shares with this one, and the
@@ -233,6 +234,7 @@ impl Router {
             .chain(&history.ephemeral)
             .chain(history.deletes.keys())
             .chain(history.machines.keys())
+            .chain(history.checkouts.keys())
             .chain(history.declared.keys())
             .chain(history.shared.keys())
             .chain(history.shares.keys())
@@ -245,6 +247,7 @@ impl Router {
                     ephemeral: history.ephemeral.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
+                    checkout: history.checkouts.get(key).cloned(),
                     declared: history.declared.get(key).cloned(),
                     shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
                     shared_key: history.shared.get(key).map(|(_, key)| key.clone()),
@@ -297,6 +300,12 @@ impl Router {
                     .iter()
                     .filter_map(|entry| {
                         Some((key(entry)?, crate::app_wire::machine_from_entry(entry)?))
+                    })
+                    .collect(),
+                checkouts: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        Some((key(entry)?, crate::app_wire::checkout_from_entry(entry)?))
                     })
                     .collect(),
                 declared: entries

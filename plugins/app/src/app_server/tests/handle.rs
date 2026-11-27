@@ -5,7 +5,7 @@ use super::*;
 fn uploads_round_trip_and_invalid_media_is_rejected() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let topic = app
         .create("✓ vendetta / tests", Some(&group))
         .unwrap()
@@ -39,7 +39,7 @@ fn uploads_round_trip_and_invalid_media_is_rejected() {
 fn a_voice_note_is_as_long_as_the_server_measures_it() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let topic = app
         .create("✓ vendetta / tests", Some(&group))
         .unwrap()
@@ -74,7 +74,7 @@ fn a_voice_note_is_as_long_as_the_server_measures_it() {
 fn chat_pictures_are_set_shown_to_every_device_and_fetched() {
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let topic = app
         .create("✓ vendetta / tests", Some(&group))
         .unwrap()
@@ -333,7 +333,7 @@ fn videos_and_large_documents_upload_in_pieces_and_send_as_kept_files() {
     use std::io::{Read, Write};
     let fixture = fixture();
     let mut app = crate::app::App::with_hub(fixture.hub.clone(), fixture.stop.clone());
-    let group = app.create_group("vendetta").unwrap();
+    let group = app.create_group("vendetta", "vendetta").unwrap();
     let topic = app
         .create("✓ vendetta / tests", Some(&group))
         .unwrap()

@@ -500,7 +500,13 @@ fn auto_delete_never_counts_down_or_deletes_a_chat_with_a_start() {
     let topic = fixture
         .hub
         .lock()
-        .open_chat("p", "Claude", record, crate::app::LaunchRecord::default())
+        .open_chat(
+            "p",
+            None,
+            "Claude",
+            record,
+            crate::app::LaunchRecord::default(),
+        )
         .unwrap();
     // The router bound it, and auto-delete would remove its stopped conversation.
     fixture.hub.lock().set_chats(vec![crate::app::BoundChat {
@@ -658,5 +664,81 @@ fn a_create_with_no_project_starts_a_chat_in_chats() {
     for params in creates {
         assert!(params.get("project").is_none(), "{params}");
         assert!(params.get("cwd").is_none(), "{params}");
+    }
+}
+
+/// A create by a project's record opens its chat in the record's group, named
+/// as `projects` listed it, and starts it on the place chosen; a place
+/// without a record is refused.
+#[test]
+fn a_create_by_project_id_opens_in_its_records_group() {
+    const ID: &str = "git:https://git.example.dev/o/api";
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let calls = fake_control(socket_path.clone(), move |method, params| match method {
+        "list_projects" => Some(Ok(json!({"projects": [{"id": ID, "name": "api",
+            "places": [{"place": "lab", "os": "linux", "clonable": true}]}]}))),
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-1","provider":"omp",
+                "server_key":"server","pane":"%9","target":"api:@1.%9"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-1"}))),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"p","action":"projects"}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], true);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"f","action":"create","args":{"project":"api",
+            "place":"lab","provider":"omp"}}),
+    );
+    assert_eq!(next_of(&mut socket, "agents_result")["ok"], false);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"project_id":ID,
+            "place":"lab","subdir":"web","provider":"omp","prompt":"Fix the build"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let created: wire::CreatedAgent = serde_json::from_value(reply["value"].clone()).unwrap();
+    let group = fixture
+        .hub
+        .lock()
+        .topic(&created.topic)
+        .cloned()
+        .unwrap()
+        .group
+        .unwrap();
+    assert_eq!(fixture.hub.lock().group(&group), Some(ID));
+    let shown = fixture.hub.lock().wire_group(&group, ID);
+    assert_eq!(
+        (shown.name.as_str(), shown.project_id.as_deref()),
+        ("api", Some(ID))
+    );
+    wait_until("the start's end", || {
+        start(&fixture, &created.topic).is_none()
+    });
+    let calls = calls.lock().unwrap().clone();
+    let creates: Vec<&Value> = calls
+        .iter()
+        .filter(|(method, _)| method == "create_agent")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(creates.len(), 2, "{calls:?}");
+    for params in creates {
+        assert_eq!(
+            (params["project_id"].as_str(), params["place"].as_str()),
+            (Some(ID), Some("lab"))
+        );
+        assert_eq!(params["subdir"], "web");
+        assert!(
+            params.get("project").is_none() && params.get("cwd").is_none(),
+            "{params}"
+        );
     }
 }

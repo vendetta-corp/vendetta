@@ -876,8 +876,11 @@ pub(super) fn spawn_call(
                 |entry| &entry["conversation_key"],
             );
             value = json!({"entries": history_entries(&value["entries"])});
-        } else if method == "list_tmux_sessions" {
-            value = json!({"sessions": projects(&value)});
+        } else if method == "list_projects" {
+            let projects = projects(&value);
+            worker.hub.lock().set_projects(&projects)?;
+            worker.hub.changed.notify_all();
+            value = json!(projects);
         } else if method == "launch_options" {
             value = json!(
                 serde_json::from_value::<wire::LaunchOptions>(value)

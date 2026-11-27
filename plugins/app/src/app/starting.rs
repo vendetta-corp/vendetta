@@ -148,6 +148,7 @@ impl State {
     pub(crate) fn open_chat(
         &mut self,
         project: &str,
+        name: Option<&str>,
         title: &str,
         record: StartRecord,
         launch: LaunchRecord,
@@ -160,11 +161,17 @@ impl State {
             self.persisted.topics.len() < MAX_TOPICS,
             "App topic limit reached"
         );
+        let name = name
+            .map(str::to_owned)
+            .or_else(|| self.project_names.get(project).cloned());
         let group = match self.group_of(project) {
             Some(group) => group,
             None => {
                 let id = format!("g{}", self.next_id());
                 self.persisted.groups.insert(id.clone(), project.into());
+                if let Some(name) = &name {
+                    self.set_group_name(&id, project, name);
+                }
                 let group = self.wire_group(&id, project);
                 self.emit(json!({"type": "group", "group": group}));
                 id
@@ -204,7 +211,7 @@ impl State {
                 continue;
             }
             if launch.in_flight {
-                hold |= launch.project == agent.project;
+                hold |= launch.project == crate::project_key(agent);
                 continue;
             }
             let by_key = launch.process_key.as_deref() == Some(agent.process_key.as_str())

@@ -6,6 +6,7 @@
 use super::*;
 use crate::app::{FirstMessage, LaunchRecord, Prepared, StartRecord};
 use vendetta_app_wire::StartPhase;
+use vendetta_protocol::rpc::projects::CHATS_ID;
 
 /// How long one `deliver_first` waits in the worker.
 const DELIVER_WAIT_MS: u64 = 10_000;
@@ -54,7 +55,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
         });
         (arguments, first)
     };
-    let project = chat_project(&mut arguments)?;
+    let (project, project_name) = chat_project(&mut arguments)?;
     let provider = arguments["provider"]
         .as_str()
         .unwrap_or_default()
@@ -122,7 +123,7 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     };
     let topic = {
         let mut state = shared.hub.lock();
-        let topic = state.open_chat(&project, &title, record, launch)?;
+        let topic = state.open_chat(&project, project_name.as_deref(), &title, record, launch)?;
         let run = state.run_mut(&topic);
         run.first = Some(prepared);
         run.voice = voice;
@@ -143,23 +144,45 @@ pub(super) fn create(shared: &Arc<Shared>, device: &str, args: &Value) -> Result
     Ok(json!(wire::CreatedAgent { topic }))
 }
 
-/// The project the new chat opens in. Neither project nor folder is a new
-/// chat: in Chats, in a folder the worker makes, so neither goes to it.
-fn chat_project(arguments: &mut Value) -> Result<String> {
+/// The project the new chat opens in, as the router keys its group, and its
+/// name when that is a record's id: `project_id` names the record, and the
+/// worker finds its checkout on `place`, so `project` does not go with it.
+/// Neither project nor folder is a new chat: in Chats, in a folder the worker
+/// makes, so neither goes to it.
+fn chat_project(arguments: &mut Value) -> Result<(String, Option<String>)> {
     let given = |name: &str| {
         arguments[name]
             .as_str()
-            .is_some_and(|value| !value.is_empty())
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
     };
-    if given("project") {
-        return Ok(arguments["project"].as_str().unwrap_or_default().to_owned());
+    let id = given("project_id").filter(|id| id != CHATS_ID);
+    if let Some(id) = id {
+        ensure!(
+            given("cwd").is_none(),
+            "A project's agent starts in its checkout"
+        );
+        let name = given("project");
+        if let Some(fields) = arguments.as_object_mut() {
+            fields.remove("project");
+            fields.remove("cwd");
+        }
+        return Ok((id, name));
     }
-    ensure!(!given("cwd"), "Missing project");
+    if let Some(project) = given("project") {
+        ensure!(
+            given("place").is_none() && given("subdir").is_none(),
+            "A place needs the project's id"
+        );
+        return Ok((project, None));
+    }
+    ensure!(given("cwd").is_none(), "Missing project");
     if let Some(fields) = arguments.as_object_mut() {
-        fields.remove("project");
-        fields.remove("cwd");
+        for field in ["project", "project_id", "cwd", "place", "subdir"] {
+            fields.remove(field);
+        }
     }
-    Ok(vendetta_protocol::CHATS.to_owned())
+    Ok((vendetta_protocol::CHATS.to_owned(), None))
 }
 
 /// Documents and videos as a chat's send gives them: private files in the

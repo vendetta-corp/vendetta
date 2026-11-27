@@ -691,12 +691,30 @@ pub struct NoticeIntent {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectGroup {
+    /// Its key: the project's record id, or a project name (a
+    /// [`crate::shared_project`] for another person's).
     project: String,
+    /// The project's name as its agents last reported it; empty while the
+    /// key is the name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    name: String,
     id: Option<String>,
     /// Its group was checked to carry the project's name: created so, or
     /// renamed once, as after the record's project was renamed.
     #[serde(default)]
     named: bool,
+}
+
+impl ProjectGroup {
+    /// The project as status cards and the dashboard name it: its record's
+    /// name, or its key when that is a name.
+    fn shown(&self) -> &str {
+        if self.name.is_empty() || crate::split_shared_project(&self.project).is_some() {
+            &self.project
+        } else {
+            &self.name
+        }
+    }
 }
 
 /// Versioned metadata, including immutable launch profiles; never prompts or opaque Control handles.
@@ -1064,6 +1082,7 @@ impl State {
         for group in &self.projects {
             ensure!(
                 bounded(&group.project, 8192)
+                    && group.name.len() <= 8192
                     && projects.insert(&group.project)
                     && group
                         .id

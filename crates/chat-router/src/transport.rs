@@ -672,6 +672,20 @@ pub fn project_label(project: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// The project an agent's group is keyed by: its record's id; for another
+/// person's shared agent, or from a worker that keeps no records, its
+/// project as the router reads it (a [`shared_project`]); and Chats, one
+/// project either way, by its name.
+pub fn project_key(agent: &crate::router::Agent) -> &str {
+    if agent.shared.is_some() || agent.project_id.is_empty() {
+        &agent.project
+    } else if agent.project_id == vendetta_protocol::rpc::projects::CHATS_ID {
+        vendetta_protocol::CHATS
+    } else {
+        &agent.project_id
+    }
+}
+
 /// One bound agent chat, as the router last read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chat {
@@ -688,6 +702,8 @@ pub struct Chat {
     pub deletes_ms: Option<i64>,
     /// The project machine its agent runs in.
     pub machine: Option<crate::app_wire::AgentMachine>,
+    /// The checkout its agent works in.
+    pub checkout: Option<crate::app_wire::TopicCheckout>,
     /// The project file that declares its agent.
     pub declared: Option<crate::app_wire::Declared>,
     /// Another person shares it with this one.
@@ -898,15 +914,17 @@ pub trait Transport: Send {
     fn topic_word(&self) -> &'static str {
         "topic"
     }
-    fn create_group(&mut self, project: &str) -> Result<String>;
-    /// Keeps an existing group in place: named for its project when `rename`
-    /// (checked once per record, as after its project's record was renamed),
-    /// and first among the groups when `first` (Chats). Each call is bounded
-    /// and never replayed in the same run.
+    /// A group for `project`, the key the router keeps it by
+    /// ([`project_key`]), named `name` for people.
+    fn create_group(&mut self, project: &str, name: &str) -> Result<String>;
+    /// Keeps an existing group in place: named `name`, its project's as
+    /// people see it, when `rename` (checked once per record, and again after
+    /// its project's record was renamed), and first among the groups when
+    /// `first` (Chats). Each call is bounded and never replayed in the same run.
     fn arrange_group(
         &mut self,
         _group: &str,
-        _project: &str,
+        _name: &str,
         _rename: bool,
         _first: bool,
     ) -> Result<()> {

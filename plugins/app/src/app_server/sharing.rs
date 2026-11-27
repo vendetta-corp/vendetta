@@ -379,7 +379,8 @@ fn shares(shared: &Shared, value: &Value) -> Value {
 
 /// Sends every device the worker's `people`, `shares`, and `jobs` changes,
 /// and `people_overview` after any of them, `sharing`, or `machines`; keeps
-/// the admin flag current.
+/// the admin flag current. A `projects` change renames the groups of
+/// renamed records and tells devices to read `agents projects` again.
 #[cfg_attr(test, allow(dead_code))]
 pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
     use vendetta_protocol::{Event, Topic};
@@ -401,6 +402,7 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                         Topic::Jobs,
                         Topic::Machines,
                         Topic::Sharing,
+                        Topic::Projects,
                     ],
                 ) else {
                     continue;
@@ -471,7 +473,17 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 }
                 // A machine changed state: devices read their container projects again.
                 let machines = changed.contains(&Event::Machines);
-                if (frames.is_empty() && !machines) || shared.active.load(Ordering::Acquire) == 0 {
+                let projects = changed.contains(&Event::Projects)
+                    && client
+                        .call_timeout("list_projects", json!({}), CALL_TIMEOUT)
+                        .is_ok_and(|value| {
+                            let listed = super::projections::projects(&value);
+                            let _ = shared.hub.lock().set_projects(&listed);
+                            true
+                        });
+                if (frames.is_empty() && !machines && !projects)
+                    || shared.active.load(Ordering::Acquire) == 0
+                {
                     // Nobody to tell; a device asks for each list when it connects.
                     last = [None, None, None, None];
                     continue;
@@ -486,6 +498,9 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
                 }
                 if machines {
                     hub.emit(json!({"type": "machines"}));
+                }
+                if projects {
+                    hub.emit(json!({"type": "projects"}));
                 }
                 drop(hub);
                 shared.hub.changed.notify_all();
