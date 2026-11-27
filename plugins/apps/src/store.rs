@@ -186,27 +186,18 @@ fn write_atomic_mode(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
         path.file_name().unwrap_or_default().to_string_lossy(),
         std::process::id()
     ));
-    let written = (|| -> Result<()> {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        // A leftover from a crash is replaced, never written through.
-        let _ = std::fs::remove_file(&temporary);
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        // On disk before it replaces the old: a crash leaves one or the other whole.
-        file.sync_all()?;
-        std::fs::rename(&temporary, path)?;
-        std::fs::File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    written
+    // A leftover from a crash is replaced, never written through.
+    let _ = std::fs::remove_file(&temporary);
+    // On disk before it replaces the old: a crash leaves one or the other whole.
+    vendetta_protocol::write_atomic(
+        &temporary,
+        path,
+        bytes,
+        vendetta_protocol::Atomic {
+            mode,
+            ..vendetta_protocol::Atomic::PRIVATE
+        },
+    )
 }
 
 /// [`write_file`], readable by this user alone.

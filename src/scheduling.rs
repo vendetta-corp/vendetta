@@ -354,15 +354,7 @@ impl Paths {
             "Schedule state exceeds size limit"
         );
         let temp = format!(".{}.tmp", nonce()?);
-        vendetta_protocol::write_atomic(
-            &self.dir.join(temp),
-            &self.dir.join(name),
-            &raw,
-            vendetta_protocol::Atomic {
-                nofollow: false,
-                ..vendetta_protocol::Atomic::PRIVATE
-            },
-        )
+        vendetta_protocol::write_state(&self.dir, name, &temp, &raw)
     }
 
     fn state(&self) -> Result<State> {

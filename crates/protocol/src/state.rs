@@ -144,37 +144,44 @@ pub fn load_state<T: DeserializeOwned + Default>(
 pub struct Atomic {
     /// The new file's mode.
     pub mode: u32,
-    /// Refuse a temporary that is a symlink.
-    pub nofollow: bool,
-    /// Sync the file before it replaces the old one, and its folder after.
+    /// Sync the file before it replaces the old one.
     pub sync: bool,
+    /// Sync its folder after.
+    pub sync_folder: bool,
 }
 
 impl Atomic {
-    /// Mode 0600, no symlink, synced: for state files.
+    /// Mode 0600, synced: for state files.
     pub const PRIVATE: Self = Self {
         mode: 0o600,
-        nofollow: true,
         sync: true,
+        sync_folder: true,
+    };
+    /// Mode 0600, not synced: for files whose loss on a crash is harmless.
+    pub const UNSYNCED: Self = Self {
+        mode: 0o600,
+        sync: false,
+        sync_folder: false,
     };
 }
 
 /// Writes `raw` to `temporary`, a new file, and renames it over
 /// `destination`, in the same folder; removes `temporary` when any step fails.
+/// The temporary is created new, so never through a link.
 pub fn write_atomic(temporary: &Path, destination: &Path, raw: &[u8], how: Atomic) -> Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true).mode(how.mode);
-    if how.nofollow {
-        options.custom_flags(NOFOLLOW);
-    }
-    let mut file = options.open(temporary)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(how.mode)
+        .custom_flags(NOFOLLOW)
+        .open(temporary)?;
     let result = (|| -> Result<()> {
         file.write_all(raw)?;
         if how.sync {
             file.sync_all()?;
         }
         fs::rename(temporary, destination)?;
-        if how.sync {
+        if how.sync_folder {
             File::open(destination.parent().unwrap_or(Path::new(".")))?.sync_all()?;
         }
         Ok(())
