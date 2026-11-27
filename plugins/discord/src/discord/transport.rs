@@ -3,6 +3,7 @@
 use super::attachments::gallery_attachment;
 use super::payload::{has_any_controls, prepare_edit};
 use super::*;
+use vendetta_chat_router::Capabilities;
 
 /// A REST request with its credential, if any, and what is left of its deadline.
 fn prepare<B>(
@@ -228,17 +229,17 @@ impl Discord {
 }
 
 impl Transport for Discord {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            groups_projects: true,
+            deletes_unconfirmed: true,
+            stop_guards_state: false,
+            retries_voice: true,
+            ..Capabilities::default()
+        }
+    }
     fn status_drawing(&self) -> Option<std::sync::Arc<dyn crate::StatusDrawing>> {
         Some(std::sync::Arc::new(crate::presentation::Drawing))
-    }
-    fn deletes_unconfirmed(&self) -> bool {
-        true
-    }
-    fn stop_guards_state(&self) -> bool {
-        false
-    }
-    fn retries_voice(&self) -> bool {
-        true
     }
     fn status_root(&self) -> Option<Destination> {
         Some(Destination {
@@ -345,10 +346,6 @@ impl Transport for Discord {
             destination: destination.clone(),
             message_id: id.parse().ok()?,
         })
-    }
-
-    fn groups_projects(&self) -> bool {
-        true
     }
 
     fn create_group(&mut self, project: &str) -> Result<String> {

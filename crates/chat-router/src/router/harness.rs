@@ -1,6 +1,7 @@
 //! The shared harness: a scripted worker (`Harness`), the fake transport and transcribers, and fixtures every stage uses.
 
 use super::*;
+use crate::Capabilities;
 use parking_lot::Mutex;
 use std::os::unix::fs::PermissionsExt;
 use tempfile::TempDir;
@@ -388,6 +389,24 @@ fn plain_entry(entry: &crate::StatusEntry) -> Value {
 }
 
 impl Transport for FakeTransport {
+    fn capabilities(&self) -> Capabilities {
+        // Read before the lock below: `platform` takes it too.
+        let platform = self.platform();
+        let state = self.0.lock();
+        Capabilities {
+            groups_projects: state.groups_projects,
+            owner_chat: crate::owner_chat(platform),
+            deletes_unconfirmed: platform == "discord",
+            settles_unbound_deletions: platform == "telegram",
+            stop_guards_state: platform != "discord",
+            retries_voice: matches!(platform, "telegram" | "discord"),
+            silent_renames: state.silent_renames,
+            question_cards: state.question_cards,
+            holds_input_behind_questions: state.holds_behind_questions,
+            approval_buttons: state.approval_buttons,
+            ..Capabilities::default()
+        }
+    }
     fn status_drawing(&self) -> Option<Arc<dyn crate::StatusDrawing>> {
         let harness = self.0.lock();
         harness.status_enabled.then(|| {
@@ -397,27 +416,12 @@ impl Transport for FakeTransport {
                 .unwrap_or_else(|| Arc::new(PlainDrawing))
         })
     }
-    fn owner_chat(&self) -> bool {
-        crate::owner_chat(self.platform())
-    }
     fn topic_word(&self) -> &'static str {
         if self.0.lock().telegram {
             "Telegram topic"
         } else {
             "topic"
         }
-    }
-    fn deletes_unconfirmed(&self) -> bool {
-        self.platform() == "discord"
-    }
-    fn settles_unbound_deletions(&self) -> bool {
-        self.platform() == "telegram"
-    }
-    fn stop_guards_state(&self) -> bool {
-        self.platform() != "discord"
-    }
-    fn retries_voice(&self) -> bool {
-        matches!(self.platform(), "telegram" | "discord")
     }
     fn acknowledge_input(
         &mut self,
@@ -458,9 +462,6 @@ impl Transport for FakeTransport {
     }
     fn set_alerting(&mut self, alerting: bool) {
         self.0.lock().alerting = alerting;
-    }
-    fn silent_renames(&self) -> bool {
-        self.0.lock().silent_renames
     }
     fn status_link(&self, destination: &Destination, message_id: Option<&str>) -> Option<String> {
         self.0.lock().status_enabled.then(|| {
@@ -584,9 +585,6 @@ impl Transport for FakeTransport {
     }
     fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
         None
-    }
-    fn groups_projects(&self) -> bool {
-        self.0.lock().groups_projects
     }
     fn create_group(&mut self, project: &str) -> Result<String> {
         let mut harness = self.0.lock();
@@ -740,15 +738,6 @@ impl Transport for FakeTransport {
             .lock()
             .strips
             .push((destination.clone(), serde_json::to_value(progress).unwrap()));
-    }
-    fn approval_buttons(&self) -> bool {
-        self.0.lock().approval_buttons
-    }
-    fn question_cards(&self) -> bool {
-        self.0.lock().question_cards
-    }
-    fn holds_input_behind_questions(&self) -> bool {
-        self.0.lock().holds_behind_questions
     }
     fn input_delivery(
         &mut self,

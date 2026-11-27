@@ -76,7 +76,7 @@ impl Runtime {
                     heartbeat.beat();
                     let connected = (|| -> Result<(router::Router, Backend, Arc<vendetta_protocol::Client>)> {
                         let transport = (platform.connect)(shutdown.clone())?;
-                        let holds_alerts = transport.holds_alerts();
+                        let holds_alerts = transport.capabilities().holds_alerts;
                         let path = directory.join(format!(
                             "messaging-{}-{}-{}.json",
                             transport.platform(), transport.account(), transport.owner()

@@ -197,7 +197,8 @@ impl Router {
         {
             return Ok(());
         }
-        let footer = (personal && !self.transport.shows_tasks()).then(|| self.personal_footer());
+        let footer = (personal && !self.transport.capabilities().shows_tasks)
+            .then(|| self.personal_footer());
         let tail = crate::utf16_tail(&live.text, self.transport.progress_pages().unwrap_or(4000));
         let commentary = if footer.is_none() {
             tail.as_ref()
@@ -398,7 +399,7 @@ impl Router {
             .text
             .as_deref()
             .is_none_or(|text| !text.trim_start().starts_with('/'));
-        if !prompt || !self.transport.progress_follows_input() {
+        if !prompt || !self.transport.capabilities().progress_follows_input {
             return;
         }
         let Some(topic) = self
