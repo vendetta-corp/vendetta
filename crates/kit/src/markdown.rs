@@ -391,14 +391,5 @@ pub fn without_tool_calls(text: &str) -> String {
 }
 
 pub fn blocks_json(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 64);
-    out.push('[');
-    for (index, block) in blocks(text).iter().enumerate() {
-        if index > 0 {
-            out.push(',');
-        }
-        crate::json::block(&mut out, block);
-    }
-    out.push(']');
-    out
+    serde_json::to_string(&blocks(text)).unwrap_or_default()
 }
