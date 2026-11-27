@@ -58,7 +58,7 @@ loginctl enable-linger
 With linger, your user manager starts at boot and stays after you log out, and the worker and scheduler with it. People's Vendettas need this too.
 
 :::note
-Desktop notifications need the worker to reach your session's D-Bus. If you use `[notifications] desktop = true`, start the worker from your graphical session.
+Desktop notifications need the worker to reach your session's D-Bus. If you use `[plugins.desktop-alerts]`, start the worker from your graphical session.
 :::
 
 ### Without systemd

@@ -178,7 +178,9 @@ fn deliver(notifier: &Path, push: &Push) -> bool {
         }
         if attempt + 1 < ATTEMPTS {
             let left = push.expires_ms.saturating_sub(now_ms()).max(0);
-            thread::sleep(Duration::from_millis(250 << attempt).min(Duration::from_millis(left as u64)));
+            thread::sleep(
+                Duration::from_millis(250 << attempt).min(Duration::from_millis(left as u64)),
+            );
         }
     }
     false
@@ -322,7 +324,10 @@ mod tests {
     fn the_body_is_escaped_and_both_follow_the_end_of_options() {
         let mut process = Command::new("notify-send");
         arguments(&mut process, &push(0));
-        let args: Vec<_> = process.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        let args: Vec<_> = process
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
         assert_eq!(
             args[2..],
             ["--", "Vendetta · Codex finished", "a &lt;b&gt; &amp; c"]
@@ -343,7 +348,10 @@ mod tests {
         let started = Instant::now();
         let mut process = Command::new("sleep");
         process.arg("30");
-        assert!(!run_child(&mut process, Instant::now() + Duration::from_millis(200)));
+        assert!(!run_child(
+            &mut process,
+            Instant::now() + Duration::from_millis(200)
+        ));
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 }
