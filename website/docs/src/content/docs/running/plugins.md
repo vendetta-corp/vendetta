@@ -97,7 +97,8 @@ refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until t
 Change the command to change the token; the plugin restarts with it.
 
 Each target (a container project, yours or a person's) gets `git.sock` and a `gitconfig` in a
-folder of its own, which the machine sees at `/run/vendetta-git`. The `gitconfig` sends each listed host's `https://`,
+folder of its own: the machine sees the `gitconfig` at `/run/vendetta-git`, and its link
+serves `git.sock` at `/run/vendetta-link/git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
 git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,

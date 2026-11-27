@@ -17,7 +17,8 @@ which the Claude proxy and the GitHub plugin also use.
   `SO_PEERCRED`, per-target and per-person limits) all three plugins serve on; `http.rs`, the
   HTTP relay under both proxies. The GitHub plugin serves each person's own login with it.
 - A target's folder: `machines/NAME/git` for the admin's machines, `people/NAME/targets/git/M` for
-  a person's, mounted at `/run/vendetta-git` in that machine alone; the image's `/etc/gitconfig`
+  a person's, mounted at `/run/vendetta-git` in that machine alone, its `git.sock` served by the
+  machine's link at `/run/vendetta-link/git`; the image's `/etc/gitconfig`
   includes `/run/vendetta-git/gitconfig`. `src/people/machines/cli.rs` (`proxies_ready`) makes it
   before the container starts, and the peer method `proxy_target` asks the admin for a person's.
 
@@ -28,7 +29,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - The admin's git login never leaves `vendetta-git-proxy`: its token comes from the configured
   `TokenSource` (run as the admin, with the host's `env` and the session bus), is held in memory
   only, never written or logged, and goes only to `https://HOST` for a configured host. A target
-  reaches it only through its own `git.sock`, in a private folder mounted into that machine alone,
+  reaches it only through its own `git.sock`, in a private folder, served into that machine alone
+  by its link (at `/run/vendetta-link/git`),
   accepting only this account (`SO_PEERCRED`), connections limited per target and per person. It
   forwards only git's smart-HTTP clone, fetch, and push for `OWNER/REPO` (no push with
   `push = false`), drops the client's credentials and the host's cookies, and never answers
