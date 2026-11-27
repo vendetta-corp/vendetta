@@ -3,7 +3,7 @@
 //! reply. It needs no runtime network and no credentials. A Claude version
 //! whose socket mode changed fails here, not in a machine.
 
-use super::{ProxyMode, runtime::Runtime};
+use super::{ProxyMode, provisioner::Runtime};
 use anyhow::{Context, Result, ensure};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -202,17 +202,27 @@ impl Stand {
         mode: ProxyMode,
         scratch: &Path,
     ) -> Result<()> {
-        let output = runtime.output(
-            &runtime.check_arguments(tag, scratch, mode),
+        use super::provisioner::{CLAUDE, VENDETTA, check_binds};
+        let forward = format!("{VENDETTA} claude-forward & sleep 1; exec {CLAUDE} -p ok");
+        let (entrypoint, args): (&str, Vec<&str>) = match mode {
+            ProxyMode::Socket => (CLAUDE, vec!["-p", "ok"]),
+            ProxyMode::Token => ("/bin/sh", vec!["-c", &forward]),
+        };
+        let output = runtime.run_once(
+            tag,
+            entrypoint,
+            &args,
+            check_binds(scratch),
+            false,
             Duration::from_secs(120),
         )?;
         let text = format!("{}{}", output.stdout, output.stderr);
         let seen = self.seen.lock().unwrap().clone();
         let judged = judge(mode, &seen, &output.stdout);
         ensure!(
-            output.status.success() || judged.is_ok(),
-            "Claude exited with {} in the check: {}",
-            output.status,
+            output.success() || judged.is_ok(),
+            "Claude exited with code {} in the check: {}",
+            output.code,
             text.trim().chars().take(400).collect::<String>()
         );
         judged

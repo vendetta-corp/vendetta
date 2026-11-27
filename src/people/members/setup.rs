@@ -49,7 +49,7 @@ impl Person<'_> {
         };
         let mut machines = toml::Table::new();
         machines.insert("runtime".into(), "podman".into());
-        if self.machines.runtime == crate::people::machines::Kind::Podman
+        if self.machines.runtime == crate::people::machines::provisioner::PEOPLE
             && let Some(path) = &self.machines.runtime_path
         {
             machines.insert("runtime_path".into(), path.display().to_string().into());

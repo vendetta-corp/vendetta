@@ -5,9 +5,9 @@
 //! one a bundle the machine fetches itself.
 
 use super::{
-    LABEL_INSTANCE, LABEL_MACHINE, Machine, Settings,
+    Machine, Settings,
     container::run as checked,
-    runtime::{Runtime, Status, strings},
+    provisioner::{Runtime, Status},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -233,8 +233,8 @@ impl Machines {
     /// `people/image.json`, never the admin's own machines' image.
     pub fn for_people(config: Option<PathBuf>) -> Result<Self> {
         let mut settings = super::settings(config)?;
-        if settings.runtime != super::Kind::Podman {
-            settings.runtime = super::Kind::Podman;
+        if settings.runtime != super::provisioner::PEOPLE {
+            settings.runtime = super::provisioner::PEOPLE.into();
             settings.runtime_path = None;
         }
         settings.projects.clear();
@@ -265,7 +265,7 @@ impl Machines {
     }
 
     /// The container, refused unless this instance made it for this machine.
-    pub fn owned(&self, machine: &Machine) -> Result<Option<super::runtime::Container>> {
+    pub fn owned(&self, machine: &Machine) -> Result<Option<super::provisioner::Container>> {
         let Some(container) = self.runtime.inspect(&machine.container)? else {
             return Ok(None);
         };
@@ -298,12 +298,11 @@ impl Machines {
         let mut machine = machine.clone();
         machine.own_claude = proxies_ready(&machine)?;
         machine.write_instructions(&self.settings.instructions)?;
-        self.runtime.checked(
-            &self
-                .runtime
-                .run_arguments(&machine, &built.tag, &self.instance),
-            "Starting the container",
-        )?;
+        self.runtime.create(super::provisioner::spec(
+            &machine,
+            &built.tag,
+            &self.instance,
+        ))?;
         Ok(machine.own_claude)
     }
 }
@@ -339,9 +338,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Stop { name, .. } => {
             let machine = context.machine(&name)?;
             context.owned(&machine)?.context("No such machine")?;
-            context
-                .runtime
-                .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+            context.runtime.stop(&machine.container)?;
             println!("Stopped {name}");
             Ok(())
         }
@@ -352,11 +349,11 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Status { name, json } => status(&context, name.as_deref(), json),
         Command::Login { name } => {
             let machine = running(&context, &name)?;
-            interactive(&context, &machine, &[super::runtime::CLAUDE])
+            interactive(&context, &machine, &[super::provisioner::CLAUDE])
         }
         Command::Shell { name } => {
             let machine = running(&context, &name)?;
-            interactive(&context, &machine, &[super::runtime::BASH])
+            interactive(&context, &machine, &[super::provisioner::BASH])
         }
         Command::Fetch { name, .. } => {
             let machine = context.machine(&name)?;
@@ -488,11 +485,7 @@ fn running(context: &Machines, name: &str) -> Result<Machine> {
 fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Result<()> {
     let status = context
         .runtime
-        .command(
-            &context
-                .runtime
-                .exec_arguments(&machine.container, &machine.clone, true, command),
-        )
+        .interactive_command(&machine.container, &machine.clone, command)?
         .status()?;
     std::process::exit(status.code().unwrap_or(1));
 }
@@ -693,7 +686,10 @@ fn pulls(context: &Machines, claude: Option<&str>) -> bool {
     !context.settings.registry.is_empty()
         && claude.is_none()
         && context.settings.claude_proxy == super::ProxyMode::Socket
-        && super::runtime::image_uid(context.runtime.kind) == (1000, 1000)
+        && context
+            .runtime
+            .image_user()
+            .is_ok_and(|user| user == (1000, 1000))
 }
 
 /// This install's image: pulled from CI's registry when it is this install's
@@ -721,10 +717,7 @@ fn pull(context: &Machines) -> Result<()> {
         );
     };
     let latest = format!("{}:latest", context.settings.registry);
-    let status = context
-        .runtime
-        .command(&strings(&["pull", &latest]))
-        .status()?;
+    let status = context.runtime.pull_command(&latest)?.status()?;
     ensure!(
         status.success(),
         "Pulling {latest} failed: build it here with {local}"
@@ -750,9 +743,7 @@ fn pull(context: &Machines) -> Result<()> {
         short(revision)
     );
     let tag = format!("{}:{}", context.settings.image, short(sources));
-    context
-        .runtime
-        .checked(&strings(&["tag", &latest, &tag]), "Tagging the image")?;
+    context.runtime.image_tag(&latest, &tag)?;
     verify(context, &tag, None)?;
     record(context, &tag, Some((found.clone(), sources.to_owned())))?;
     println!("Pulled {latest} (commit {}) as {tag}", short(&found));
@@ -801,11 +792,11 @@ pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
         );
         let status = context
             .runtime
-            .command(
-                &context
-                    .runtime
-                    .build_arguments(&tag, &directory, claude, mode),
-            )
+            .build_command(
+                &tag,
+                &directory,
+                super::provisioner::build_args(claude, mode),
+            )?
             .status()?;
         ensure!(status.success(), "The image build failed");
         verify(context, &tag, claude)?;
@@ -819,9 +810,7 @@ pub fn build(context: &Machines, claude: Option<&str>) -> Result<()> {
 
 /// Removes an image that failed a check.
 fn reject(context: &Machines, tag: &str) {
-    let _ = context
-        .runtime
-        .output(&strings(&["image", "rm", tag]), Duration::from_secs(60));
+    let _ = context.runtime.image_remove(tag, Duration::from_secs(60));
 }
 
 /// Checks that vendetta runs in the image and that its Claude reaches the
@@ -829,18 +818,15 @@ fn reject(context: &Machines, tag: &str) {
 fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
     let mode = context.settings.claude_proxy;
     // A host glibc newer than the image's shows here, not in a machine.
-    let check = context.runtime.output(
-        &strings(&[
-            "run",
-            "--rm",
-            "--entrypoint",
-            super::runtime::VENDETTA,
-            tag,
-            "--version",
-        ]),
+    let check = context.runtime.run_once(
+        tag,
+        super::provisioner::VENDETTA,
+        &["--version"],
+        Vec::new(),
+        true,
         Duration::from_secs(60),
     )?;
-    if !check.status.success() {
+    if !check.success() {
         reject(context, tag);
         bail!(
             "vendetta does not run in the image: {}",
@@ -951,17 +937,9 @@ fn clone(machine: &Machine) -> Result<()> {
 }
 
 fn create_volume(context: &Machines, machine: &Machine, volume: &str) -> Result<()> {
-    context.runtime.checked(
-        &strings(&[
-            "volume",
-            "create",
-            &format!("--label={LABEL_MACHINE}={}", machine.name),
-            &format!("--label={LABEL_INSTANCE}={}", context.instance),
-            volume,
-        ]),
-        "Creating a volume",
-    )?;
-    Ok(())
+    context
+        .runtime
+        .volume_create(volume, &machine.name, &context.instance)
 }
 
 fn create(context: &Machines, machine: &Machine) -> Result<()> {
@@ -1214,9 +1192,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
     if let Some(container) = context.owned(machine)? {
         if container.status != Status::Running {
             proxies_ready(machine)?;
-            context
-                .runtime
-                .checked(&strings(&["start", &machine.container]), "Starting")?;
+            context.runtime.start(&machine.container)?;
         }
         return Ok(());
     }
@@ -1267,9 +1243,7 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
     })?;
     if container.status != Status::Running {
         proxies_ready(machine)?;
-        context
-            .runtime
-            .checked(&strings(&["start", &machine.container]), "Starting")?;
+        context.runtime.start(&machine.container)?;
     }
     Ok(())
 }
@@ -1280,14 +1254,9 @@ fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
     context.image()?;
     if container.status == Status::Running {
         ensure!(stop, "{} runs: stop it first, or pass --stop", machine.name);
-        context
-            .runtime
-            .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+        context.runtime.stop(&machine.container)?;
     }
-    context.runtime.checked(
-        &strings(&["rm", &machine.container]),
-        "Removing the container",
-    )?;
+    context.runtime.remove(&machine.container, false)?;
     context.run(machine)?;
     println!("Recreated {}", machine.name);
     Ok(())
@@ -1390,13 +1359,13 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
     let bundle_path = bundle.display().to_string();
     let clone = machine.clone.display().to_string();
     let refspec = format!("+refs/heads/{branch}:refs/remotes/owner/{branch}");
-    let result = context.runtime.checked(
-        &context.runtime.exec_arguments(
+    let result = context
+        .runtime
+        .exec(
             &machine.container,
-            &machine.clone,
-            false,
+            Some(&machine.clone),
             &[
-                super::runtime::GIT,
+                super::provisioner::GIT,
                 "-C",
                 &clone,
                 "fetch",
@@ -1405,9 +1374,8 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
                 &bundle_path,
                 &refspec,
             ],
-        ),
-        "The machine's fetch",
-    );
+        )
+        .and_then(|output| output.checked("The machine's fetch"));
     let _ = std::fs::remove_file(&bundle);
     result?;
     Ok(branch)
@@ -1421,9 +1389,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
             .as_ref()
             .is_some_and(|container| container.status != Status::Stopped)
         {
-            context
-                .runtime
-                .checked(&strings(&["stop", &machine.container]), "Stopping")?;
+            context.runtime.stop(&machine.container)?;
         }
         match unfetched(machine) {
             Ok(left) => ensure!(
@@ -1448,17 +1414,12 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
         }
     }
     if container.is_some() {
-        context.runtime.checked(
-            &strings(&["rm", "--force", &machine.container]),
-            "Removing the container",
-        )?;
+        context.runtime.remove(&machine.container, true)?;
     }
     if purge {
         for volume in machine.volumes() {
             if context.runtime.volume_owner(volume)?.is_some() {
-                context
-                    .runtime
-                    .checked(&strings(&["volume", "rm", volume]), "Removing a volume")?;
+                context.runtime.volume_remove(volume)?;
             }
         }
         if machine.directory.exists() {
@@ -1578,10 +1539,7 @@ mod tests {
     fn only_this_installs_tag_is_current_and_a_pin_carries_over() {
         let context = Machines {
             settings: Settings::default(),
-            runtime: Runtime {
-                kind: super::super::Kind::Docker,
-                program: "docker".into(),
-            },
+            runtime: Runtime::stand_in("docker", (1001, 1001)),
             state: PathBuf::from("/nonexistent"),
             instance: String::new(),
             built: PathBuf::from("/nonexistent/image.json"),
@@ -1623,10 +1581,7 @@ mod tests {
     fn a_pulled_image_is_current_only_for_its_own_sources() {
         let mut context = Machines {
             settings: Settings::default(),
-            runtime: Runtime {
-                kind: super::super::Kind::Podman,
-                program: "podman".into(),
-            },
+            runtime: Runtime::stand_in("podman", (1000, 1000)),
             state: PathBuf::from("/nonexistent"),
             instance: String::new(),
             built: PathBuf::from("/nonexistent/image.json"),

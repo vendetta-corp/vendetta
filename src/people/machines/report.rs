@@ -131,7 +131,7 @@ pub fn is_reporter(pid: u32) -> bool {
     let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
     let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
     info.is_some_and(|(parent, name)| parent == 0 && name == "vendetta")
-        && arguments.first() == Some(&super::runtime::VENDETTA.as_bytes())
+        && arguments.first() == Some(&super::provisioner::VENDETTA.as_bytes())
         && arguments.get(1) == Some(&b"machine-report".as_slice())
 }
 
@@ -298,11 +298,11 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Mutex<HashMap<u32, 
 }
 
 fn tmux(arguments: &[&str]) -> Result<String> {
-    let mut command = Command::new(super::runtime::TMUX);
+    let mut command = Command::new(super::provisioner::TMUX);
     command.arg("-L").arg(TMUX_NAME).args(arguments);
-    let output = super::runtime::bounded(command, Duration::from_secs(10))?;
+    let output = super::provisioner::bounded(command, Duration::from_secs(10))?;
     ensure!(
-        output.status.success(),
+        output.success(),
         "tmux {}: {}",
         arguments.first().copied().unwrap_or_default(),
         output.stderr.trim()

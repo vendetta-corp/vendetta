@@ -11,11 +11,11 @@ pub mod inside;
 pub mod link;
 pub mod project_file;
 pub mod projects;
+pub mod provisioner;
 pub mod proxy_check;
 pub mod remote;
 pub mod report;
 pub mod route;
-pub mod runtime;
 pub mod secrets;
 
 use anyhow::{Context, Result, ensure};
@@ -24,8 +24,6 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
-
-pub(super) use runtime::Kind;
 
 /// Inside a machine, the worker's environment says so: only there does a
 /// reporter exec'd from outside get the owner's rights.
@@ -47,7 +45,10 @@ pub(super) const LABEL_PERSON: &str = "dev.vendetta.person";
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct Settings {
-    pub(super) runtime: Kind,
+    /// The provisioner, `vendetta-provision-NAME`: `docker` or `podman`
+    /// ship with Vendetta.
+    pub(super) runtime: String,
+    /// The runtime's own program, passed to the provisioner.
     pub(super) runtime_path: Option<PathBuf>,
     pub(super) image: String,
     /// Where CI publishes the image (`:latest`); empty to build locally.
@@ -94,7 +95,7 @@ impl ProxyMode {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            runtime: Kind::Docker,
+            runtime: "docker".into(),
             runtime_path: None,
             image: "vendetta-machine".into(),
             registry: "registry.example.com/gngeorgiev/vendetta-machine".into(),
@@ -135,6 +136,15 @@ pub(super) fn memory_bytes(memory: &str) -> Option<u64> {
         _ => return None,
     };
     number.parse::<u64>().ok()?.checked_mul(scale)
+}
+
+/// A provisioner's name, as in `vendetta-provision-NAME`.
+fn valid_runtime(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 fn valid_prefix(prefix: &str) -> bool {
@@ -185,6 +195,10 @@ pub(super) const RESERVED: [&str; 7] = [
 ];
 
 pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> {
+    ensure!(
+        valid_runtime(&settings.runtime),
+        "machines.runtime must name a provisioner: lowercase letters, digits, and '-', starting with a letter"
+    );
     ensure!(
         valid_prefix(&settings.prefix),
         "machines.prefix must be lowercase letters, digits, '_', '.', or '-', starting with a letter"
@@ -408,7 +422,7 @@ mod tests {
         assert_eq!(settings(""), defaults);
         validate(&defaults, "master").unwrap();
         let good = settings("runtime = \"podman\"\nmemory = \"1g\"\n");
-        assert_eq!(good.runtime, Kind::Podman);
+        assert_eq!(good.runtime, "podman");
         validate(&good, "master").unwrap();
         for registry in ["", "127.0.0.1:5055/vendetta-machine", "git.example.dev/o/m"] {
             validate(&settings(&format!("registry = \"{registry}\"")), "master").unwrap();
@@ -451,7 +465,11 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(toml::from_str::<Settings>("runtime = \"lxc\"").is_err());
+        let runtime = Settings {
+            runtime: "Docker!".into(),
+            ..Settings::default()
+        };
+        assert!(validate(&runtime, "master").is_err());
         // The list lives in the worker's state: the configuration has none.
         assert!(toml::from_str::<Settings>("[projects.g]\nrepo = \"/r\"").is_err());
     }
