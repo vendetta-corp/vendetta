@@ -613,13 +613,34 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
+| Supervised plugins only | The activity feed, health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
 under `label` (else the plugin's name), never as yours, and the agent reads it as a
 prompt like any other. A plugin's own command, run by an agent (`vendetta NAME`),
 reaches it with `plugin_call`, which says which agent asks.
+
+### Following what agents do
+
+The activity feed lists each agent's finished turn, question, approval, error, and
+exit, with its text and where it went: to you, to its managers, or nowhere because
+you muted it. An overview, a log, or an automation reads it the same way:
+
+```python
+call("subscribe", {"topics": ["activity"]})
+seq = call("activity", {"after": 0})["seq"]   # a baseline: what was there is handled
+# on each `activity` or `resync` event:
+answer = call("activity", {"after": seq})
+seq = answer["seq"]
+for entry in answer["events"]:                # oldest first
+    handle(entry["kind"], entry["conversation_key"], entry["text"], entry["route"])
+# answer["lost"]: entries were dropped, or the worker restarted; start over from these
+```
+
+The worker keeps the newest 512 entries in memory, and only while a plugin
+subscribes; it numbers them from 1 again after a restart. The fields are in
+[the protocol](protocol.md#activity).
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.

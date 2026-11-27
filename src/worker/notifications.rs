@@ -1573,10 +1573,9 @@ impl Router<'_> {
             }
         });
         // While a device is in command mode, the Master hears of it too.
-        let feed = self
-            .feed
-            .filter(|_| devices)
-            .filter(|_| scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope)));
+        let feed = self.feed.filter(|_| devices).filter(|_| {
+            scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope))
+        });
         // A manager's reply to a team update alerts nobody unless it flagged it.
         let quiet =
             happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key);
@@ -1604,7 +1603,10 @@ impl Router<'_> {
         };
         // Where it went is filled in once the owner and managers are told.
         let recorded = activity.zip(scope).map(|(control, scope)| {
-            (control, activity_entry(&happened, kind, &text, &anchor, scope))
+            (
+                control,
+                activity_entry(&happened, kind, &text, &anchor, scope),
+            )
         });
         if silent {
             if let Some(feed) = feed.filter(|_| !quiet) {

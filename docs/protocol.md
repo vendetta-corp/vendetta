@@ -106,6 +106,7 @@ connections always scan afresh.
 | `service_cancelled {call}` | A service call's caller stopped waiting (topic `service_calls`). |
 | `secrets {changed}` | [Secrets](#secrets): requests, grants, the audit, the policy, or providers changed (topic `secrets`). |
 | `harnesses` | A [harness](#harnesses) was declared, went down, or came back; reread `harnesses`. |
+| `activity {seq}` | The [activity feed](#activity) grew to entry `seq`; read the new ones with `activity`. |
 | `resync` | Events were lost; reread everything. |
 
 Subscribe before the first full read. `seq` counts from 1 per connection; the
@@ -412,6 +413,32 @@ Vendetta command feed, not yet told: your agents' events while the owner is in c
 - "TITLE" (provider, project, key) [chat](vendetta://conversation/HASH) finished its turn: [reply](vendetta://conversation/HASH/reply/ANCHOR)
   > the reply's opening, 500 characters
 ```
+
+## Activity
+
+The activity feed lists what agents did that may alert, whether or not it alerted
+anyone, and where the worker sent it: for any supervised plugin, such as an
+overview, to show or act on. The worker keeps the newest 512 entries in memory,
+and only while a connection subscribes to `activity`; nothing is persisted or
+replayed. Entries are numbered from 1 in each worker, so a restart starts again
+from 1.
+
+| Method | Notes |
+|---|---|
+| `activity {after}` | `{events, lost, seq}`: the entries numbered above `after` (default 0), oldest first, and `seq` the newest entry's number, 0 before any. `lost` is true when entries after `after` are gone, or `after` is above `seq`, as a number from an earlier worker is; `events` then holds every entry left. Supervised plugins only. |
+
+Each entry: `{seq, at_ms, kind, conversation_key, process_key, provider, project,
+title, text, anchor, route}`. `kind` is `finished`, `question`, `approval`,
+`error`, or `exited`; `at_ms` when the agent's state changed. `text` is a finished
+turn's reply or what a question or error says, one plain paragraph of at most 400
+characters, empty when unknown; `anchor` the reply's anchor, as reply links take it.
+`route {owner, managers, muted, member, manager, master}`: whether the owner was
+alerted, the manager keys it was relayed to, whether the owner muted it, whether it
+is a team member, a manager, or the Master.
+
+Subscribe to `activity`, read `activity {after: 0}`, then on each `activity`
+event (or `resync`) read `activity {after: SEQ}` with the last answer's `seq`. On
+`lost`, reset what you show from `events`.
 
 ## Project files
 
