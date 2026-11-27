@@ -580,6 +580,9 @@ ephemeral_after = "30m" # 1m to 6d
 # instructions = """  # every container project's agents, people's too (their CLAUDE.md)
 # Each machine works on its own clone: git pull before you start, git push when done.
 # """
+# [machines.boxes.lab]  # another computer, over SSH: `machine project add --box lab`
+# ssh = "me@lab.example"
+# runtime = "podman"
 
 # People on this computer (docs/people.md): each a Vendetta under your account, their
 # agents only in their container projects, in your rootless Podman.
