@@ -140,6 +140,9 @@ pub enum Request {
     },
     Exec {
         name: String,
+        /// The image's user unless named: `root` for what agents must not change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
         workdir: Option<PathBuf>,
         command: Vec<String>,
     },
@@ -151,8 +154,16 @@ pub enum Request {
     PullCommand {
         reference: String,
     },
+    /// An image as a tar stream on stdout, for another runtime's `load_command`.
+    SaveCommand {
+        reference: String,
+    },
+    /// Loads the image tar stream read on stdin.
+    LoadCommand,
     ExecCommand {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        user: Option<String>,
         workdir: Option<PathBuf>,
         command: Vec<String>,
         terminal: Option<Terminal>,
@@ -180,6 +191,8 @@ impl Request {
             Self::Exec { .. } => "exec",
             Self::BuildCommand { .. } => "build_command",
             Self::PullCommand { .. } => "pull_command",
+            Self::SaveCommand { .. } => "save_command",
+            Self::LoadCommand => "load_command",
             Self::ExecCommand { .. } => "exec_command",
         }
     }
@@ -193,6 +206,9 @@ pub struct Call {
     #[serde(flatten)]
     pub request: Request,
     pub program: Option<PathBuf>,
+    /// The provisioner's own settings: a box's `[machines.boxes.NAME]` table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
     pub deadline_ms: u64,
 }
 
@@ -276,6 +292,8 @@ pub struct Driver {
     pub program: Option<PathBuf>,
     /// Variables set (`Some`) or removed (`None`) on everything the driver runs.
     pub env: Vec<(OsString, Option<OsString>)>,
+    /// Passed on in each call: a box's settings.
+    pub settings: Option<Value>,
 }
 
 impl Driver {
@@ -293,6 +311,7 @@ impl Driver {
             path,
             program,
             env: Vec::new(),
+            settings: None,
         })
     }
 
@@ -313,6 +332,7 @@ impl Driver {
         let call = Call {
             request,
             program: self.program.clone(),
+            settings: self.settings.clone(),
             deadline_ms: deadline.as_millis().try_into().unwrap_or(u64::MAX),
         };
         let mut command = Command::new(&self.path);
@@ -463,6 +483,7 @@ mod tests {
                 name: "vendetta-groceries".into(),
             },
             program: None,
+            settings: None,
             deadline_ms: 30_000,
         };
         let text = serde_json::to_string(&call).unwrap();

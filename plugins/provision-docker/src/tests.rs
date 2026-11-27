@@ -5,6 +5,7 @@ fn runtime(kind: Kind) -> Runtime {
     Runtime {
         kind,
         program: kind.program().into(),
+        ssh: None,
     }
 }
 
@@ -143,7 +144,7 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
         "-t",
         "g",
     ]);
-    let attach = runtime(Kind::Docker).exec_arguments("c", None, Some(&env), &command);
+    let attach = runtime(Kind::Docker).exec_arguments("c", None, None, Some(&env), &command);
     assert_eq!(
         attach,
         [
@@ -161,10 +162,11 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
             "g"
         ]
     );
-    let podman = runtime(Kind::Podman).exec_arguments("c", None, Some(&[]), &command);
+    let podman = runtime(Kind::Podman).exec_arguments("c", None, None, Some(&[]), &command);
     assert!(podman.contains(&"--detach-keys=".to_owned()));
     let reporter = runtime(Kind::Podman).exec_arguments(
         "c",
+        None,
         None,
         None,
         &strings(&["/usr/local/bin/vendetta", "machine-report"]),
@@ -183,6 +185,7 @@ fn terminals_reach_ctrl_p_and_pipes_have_none() {
         .call(
             Request::ExecCommand {
                 name: "c".into(),
+                user: None,
                 workdir: Some("/w".into()),
                 command: strings(&["/bin/bash"]),
                 terminal: Some(Terminal {
@@ -260,6 +263,7 @@ fn runtime_calls_past_their_deadline_are_killed() {
     let sleeper = Runtime {
         kind: Kind::Docker,
         program: "/bin/sleep".into(),
+        ssh: None,
     };
     let started = std::time::Instant::now();
     assert!(
