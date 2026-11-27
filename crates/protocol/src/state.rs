@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, ensure};
+use serde::de::DeserializeOwned;
 use std::{
     env,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions, TryLockError},
+    io::{Read, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -95,6 +97,98 @@ pub fn open_state_file(dir: &Path, name: &str, create: bool) -> Result<File> {
         "Notification state files must be private regular files owned by you"
     );
     Ok(file)
+}
+
+/// The bytes of private state file `name` in `dir` (see [`open_state_file`]),
+/// `None` when it is missing; `too_large` when it holds more than `max_bytes`.
+pub fn read_state(
+    dir: &Path,
+    name: &str,
+    max_bytes: u64,
+    too_large: impl std::fmt::Display,
+) -> Result<Option<Vec<u8>>> {
+    let file = match open_state_file(dir, name, false) {
+        Ok(file) => file,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut raw = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut raw)?;
+    ensure!(raw.len() as u64 <= max_bytes, "{too_large}");
+    Ok(Some(raw))
+}
+
+/// [`read_state`] parsed as JSON, `invalid` when it does not parse; the
+/// default when the file is missing.
+pub fn load_state<T: DeserializeOwned + Default>(
+    dir: &Path,
+    name: &str,
+    max_bytes: u64,
+    too_large: impl std::fmt::Display,
+    invalid: impl std::fmt::Display,
+) -> Result<T> {
+    match read_state(dir, name, max_bytes, too_large)? {
+        Some(raw) => serde_json::from_slice(&raw).with_context(|| invalid.to_string()),
+        None => Ok(T::default()),
+    }
+}
+
+/// How [`write_atomic`] writes.
+#[derive(Clone, Copy, Debug)]
+pub struct Atomic {
+    /// The new file's mode.
+    pub mode: u32,
+    /// Refuse a temporary that is a symlink.
+    pub nofollow: bool,
+    /// Sync the file before it replaces the old one, and its folder after.
+    pub sync: bool,
+}
+
+impl Atomic {
+    /// Mode 0600, no symlink, synced: for state files.
+    pub const PRIVATE: Self = Self {
+        mode: 0o600,
+        nofollow: true,
+        sync: true,
+    };
+}
+
+/// Writes `raw` to `temporary`, a new file, and renames it over
+/// `destination`, in the same folder; removes `temporary` when any step fails.
+pub fn write_atomic(temporary: &Path, destination: &Path, raw: &[u8], how: Atomic) -> Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(how.mode);
+    if how.nofollow {
+        options.custom_flags(NOFOLLOW);
+    }
+    let mut file = options.open(temporary)?;
+    let result = (|| -> Result<()> {
+        file.write_all(raw)?;
+        if how.sync {
+            file.sync_all()?;
+        }
+        fs::rename(temporary, destination)?;
+        if how.sync {
+            File::open(destination.parent().unwrap_or(Path::new(".")))?.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+/// [`write_atomic`] with [`Atomic::PRIVATE`] into `dir`: `name`, through
+/// the temporary `temporary` beside it.
+pub fn write_state(dir: &Path, name: &str, temporary: &str, raw: &[u8]) -> Result<()> {
+    write_atomic(&dir.join(temporary), &dir.join(name), raw, Atomic::PRIVATE)
 }
 
 /// Try to take an exclusive lock on a state file. `None` means it is held.
