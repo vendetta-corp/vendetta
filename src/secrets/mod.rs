@@ -644,19 +644,7 @@ impl Secrets {
             let mut status = self
                 .providers
                 .status(&scheme, &asker, stop)
-                .unwrap_or_else(|error| {
-                    let state = match ErrorCode::of(&format!("{error:#}")) {
-                        Some(ErrorCode::Locked) => ProviderState::Locked,
-                        Some(ErrorCode::SignedOut) => ProviderState::SignedOut,
-                        _ => ProviderState::Error,
-                    };
-                    ProviderStatus {
-                        name: plugin.clone(),
-                        state,
-                        account: None,
-                        vaults: Vec::new(),
-                    }
-                });
+                .unwrap_or_else(|error| ProviderStatus::failed(plugin.clone(), &error));
             let visible = |vault: &vendetta_protocol::secrets::Vault| {
                 sight.vault(
                     &scheme,

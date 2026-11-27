@@ -910,17 +910,7 @@ pub(crate) fn read_status(secrets: &Secrets, deadline: Duration) -> Result<Statu
                 .status(&scheme, &super::Asker::default(), stop)
         })
         .unwrap_or_else(|error| {
-            let state = match vendetta_protocol::secrets::ErrorCode::of(&format!("{error:#}")) {
-                Some(vendetta_protocol::secrets::ErrorCode::Locked) => ProviderState::Locked,
-                Some(vendetta_protocol::secrets::ErrorCode::SignedOut) => ProviderState::SignedOut,
-                _ => ProviderState::Error,
-            };
-            vendetta_protocol::secrets::ProviderStatus {
-                name: plugin.clone(),
-                state,
-                account: None,
-                vaults: Vec::new(),
-            }
+            vendetta_protocol::secrets::ProviderStatus::failed(plugin.clone(), &error)
         });
         let agent_vaults = status
             .vaults

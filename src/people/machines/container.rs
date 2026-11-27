@@ -72,7 +72,8 @@ fn git() -> Process {
     command
 }
 
-fn run(mut command: Process, what: &str) -> Result<String> {
+/// Runs git, its stdout on success, else its stderr as the error.
+pub(super) fn run(mut command: Process, what: &str) -> Result<String> {
     let output = command
         .output()
         .with_context(|| format!("Run git for {what}"))?;

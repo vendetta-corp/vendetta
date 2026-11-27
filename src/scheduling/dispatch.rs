@@ -451,12 +451,7 @@ fn dispatch_declared(
     folder: &str,
     id: &str,
 ) -> Result<Value> {
-    validate_prompt(&schedule.prompt)?;
-    let declared = crate::projects::file::store()?
-        .agents
-        .into_iter()
-        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
-        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let declared = declared_agent(schedule, folder, id)?;
     let session = declared
         .session_id
         .as_deref()
@@ -468,19 +463,37 @@ fn dispatch_declared(
     if found.is_none() && declared.idle_stopped && !declared.paused && declared.failed.is_none() {
         return wake_declared(&mut control, schedule, &declared, session, &listed);
     }
-    let agent = found.with_context(|| {
-        format!(
-            "declared_not_running: {id} is {}",
-            if declared.paused {
-                "paused"
-            } else if declared.failed.is_some() {
-                "failed"
-            } else {
-                "not running"
-            }
-        )
-    })?;
+    let agent = found.with_context(|| not_running(&declared))?;
     submit(&mut control, schedule, agent, "live")
+}
+
+/// Declared agent `id` of `folder`, once the schedule's prompt is checked.
+fn declared_agent(
+    schedule: &Schedule,
+    folder: &str,
+    id: &str,
+) -> Result<crate::projects::file::Declared> {
+    validate_prompt(&schedule.prompt)?;
+    crate::projects::file::store()?
+        .agents
+        .into_iter()
+        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
+        .with_context(|| format!("declared_not_running: {id} has not started yet"))
+}
+
+/// Why a declared agent's run found nothing running it.
+fn not_running(declared: &crate::projects::file::Declared) -> String {
+    format!(
+        "declared_not_running: {} is {}",
+        declared.id,
+        if declared.paused {
+            "paused"
+        } else if declared.failed.is_some() {
+            "failed"
+        } else {
+            "not running"
+        }
+    )
 }
 
 /// A declared agent stopped while idle: its conversation resumed, as anyone
@@ -766,12 +779,7 @@ fn dispatch_declared_machine(
     folder: &str,
     id: &str,
 ) -> Result<Value> {
-    validate_prompt(&schedule.prompt)?;
-    let declared = crate::projects::file::store()?
-        .agents
-        .into_iter()
-        .find(|agent| agent.folder == folder && agent.id == id && agent.active())
-        .with_context(|| format!("declared_not_running: {id} has not started yet"))?;
+    let declared = declared_agent(schedule, folder, id)?;
     let keys = declared.keys();
     ensure!(
         !keys.is_empty(),
@@ -785,18 +793,7 @@ fn dispatch_declared_machine(
                 .iter()
                 .any(|field| keys.iter().any(|key| agent[*field] == key.as_str()))
         })
-        .with_context(|| {
-            format!(
-                "declared_not_running: {id} is {}",
-                if declared.paused {
-                    "paused"
-                } else if declared.failed.is_some() {
-                    "failed"
-                } else {
-                    "not running"
-                }
-            )
-        })?;
+        .with_context(|| not_running(&declared))?;
     let receipt = json!({"provider": schedule.provider, "action": "live", "mode": "live",
         "requested_tmux_session": schedule.tmux_session, "machine": machine});
     send_in_machine(&client, schedule, &agent, receipt)
