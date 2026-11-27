@@ -1,7 +1,7 @@
 use super::{
-    Callback, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES, RemoteDocument,
-    RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto, ReplyText,
-    TelegramSettings, Transport, inbox::Inbox,
+    Callback, Capabilities, Destination, Format, Incoming, InputOutcome, MAX_DOCUMENT_BYTES,
+    RemoteDocument, RemotePhoto, RemoteVoice, RenameOutcome, Rendered, ReplyDocument, ReplyPhoto,
+    ReplyText, TelegramSettings, Transport, inbox::Inbox,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use vendetta_media::{Image, MAX_IMAGE_BYTES};
@@ -578,17 +578,17 @@ impl Telegram {
 }
 
 impl Transport for Telegram {
-    fn owner_chat(&self) -> bool {
-        true
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            groups_projects: false,
+            owner_chat: true,
+            settles_unbound_deletions: true,
+            retries_voice: true,
+            ..Capabilities::default()
+        }
     }
     fn topic_word(&self) -> &'static str {
         "Telegram topic"
-    }
-    fn settles_unbound_deletions(&self) -> bool {
-        true
-    }
-    fn retries_voice(&self) -> bool {
-        true
     }
     fn bot_username(&self) -> Option<&str> {
         self.username.as_deref()
@@ -687,10 +687,6 @@ impl Transport for Telegram {
 
     fn created_cursor(&self, _destination: &Destination) -> Option<super::HistoryCursor> {
         None
-    }
-
-    fn groups_projects(&self) -> bool {
-        false
     }
 
     fn create_group(&mut self, _project: &str) -> Result<String> {

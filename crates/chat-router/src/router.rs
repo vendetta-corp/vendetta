@@ -963,8 +963,8 @@ impl State {
             transport.platform(),
             transport.account(),
             transport.owner(),
-            transport.groups_projects(),
-            transport.opens_chats(),
+            transport.capabilities().groups_projects,
+            transport.capabilities().opens_chats,
             transport.status_root().as_ref(),
         )
     }
@@ -1716,7 +1716,7 @@ impl Router {
     /// The owner's chat with the configured Master, whose schedule runs a
     /// plugin may hold back or acknowledge.
     pub(crate) fn master_destination(&self, destination: &Destination) -> bool {
-        if !self.transport.owner_chat() || self.master_project.is_empty() {
+        if !self.transport.capabilities().owner_chat || self.master_project.is_empty() {
             return false;
         }
         let Some((conversation, process)) = &self.personal_master else {
@@ -1737,7 +1737,7 @@ impl Router {
     /// Whether Master's messages carry the personal task list. The app shows
     /// tasks on their own screen, so its messages do not.
     fn lists_tasks(&self, destination: &Destination) -> bool {
-        !self.transport.shows_tasks() && self.personal_destination(destination)
+        !self.transport.capabilities().shows_tasks && self.personal_destination(destination)
     }
 
     fn personal_footer(&self) -> super::StyledText {
@@ -1825,7 +1825,7 @@ impl Router {
 
     fn valid_incoming_destination(&self, destination: &Destination) -> bool {
         valid_destination(destination)
-            && if self.transport.groups_projects() && destination.thread.is_some() {
+            && if self.transport.capabilities().groups_projects && destination.thread.is_some() {
                 destination.group.is_some()
                     && self
                         .state
@@ -1988,7 +1988,7 @@ impl Router {
     /// A notice that only reports the agent's state, left out where the
     /// client shows that state itself.
     fn status_notice(&mut self, destination: &Destination, text: &str) -> Result<()> {
-        if !self.transport.shows_status_notices() {
+        if !self.transport.capabilities().shows_status_notices {
             return Ok(());
         }
         self.notice(destination, text)
@@ -2979,7 +2979,7 @@ impl Router {
         parts: &mut Vec<super::Rendered>,
     ) -> Result<Vec<super::Attached>> {
         use vendetta_media::video::{Linked, MAX_AUDIO, MAX_VIDEOS, Refusal};
-        if !self.transport.takes_media() {
+        if !self.transport.capabilities().takes_media {
             return Ok(Vec::new());
         }
         let mut attached = Vec::new();

@@ -1,6 +1,7 @@
 //! The router's `Transport` on the app: connecting to the hub, rendering,
 //! delivering, and editing messages, and polling owner input.
 use super::*;
+use vendetta_chat_router::Capabilities;
 
 impl App {
     pub(crate) fn connect(
@@ -365,11 +366,29 @@ pub(super) fn chunks(text: &str, limit: usize) -> Vec<String> {
 }
 
 impl Transport for App {
-    fn owner_chat(&self) -> bool {
-        true
-    }
-    fn shows_tasks(&self) -> bool {
-        true
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            explains_rejections: true,
+            shows_status_notices: false,
+            groups_projects: true,
+            owner_chat: true,
+            shows_tasks: true,
+            opens_chats: true,
+            // Chats are ordered by their messages, and the app shows exited agents apart.
+            silent_renames: true,
+            question_cards: true,
+            holds_input_behind_questions: true,
+            holds_alerts: true,
+            // The owner's own paired devices answer permission dialogs, and the
+            // dialogs a terminal shows that its bridge did not raise.
+            approval_buttons: true,
+            secret_cards: true,
+            native_references: true,
+            takes_media: true,
+            progress_follows_input: true,
+            wants_history: true,
+            ..Capabilities::default()
+        }
     }
     fn topic_word(&self) -> &'static str {
         "chat"
@@ -384,33 +403,6 @@ impl Transport for App {
 
     fn live_status(&mut self, source: &crate::router::StatusSource) {
         self.set_lanes(source);
-    }
-
-    /// Chats are ordered by their messages, and the app shows exited agents apart.
-    fn silent_renames(&self) -> bool {
-        true
-    }
-
-    fn question_cards(&self) -> bool {
-        true
-    }
-
-    fn holds_input_behind_questions(&self) -> bool {
-        true
-    }
-
-    fn holds_alerts(&self) -> bool {
-        true
-    }
-
-    /// The owner's own paired devices answer permission dialogs, and the
-    /// dialogs a terminal shows that its bridge did not raise.
-    fn approval_buttons(&self) -> bool {
-        true
-    }
-
-    fn secret_cards(&self) -> bool {
-        true
     }
 
     fn root_chat(&self) -> Option<Destination> {
@@ -526,10 +518,6 @@ impl Transport for App {
         Ok(())
     }
 
-    fn explains_rejections(&self) -> bool {
-        true
-    }
-
     fn explain_rejection(
         &mut self,
         destination: &Destination,
@@ -558,24 +546,12 @@ impl Transport for App {
         Ok(())
     }
 
-    fn shows_status_notices(&self) -> bool {
-        false
-    }
-
     fn created_cursor(&self, _destination: &Destination) -> Option<HistoryCursor> {
         None
     }
 
-    fn groups_projects(&self) -> bool {
-        true
-    }
-
     fn create_group(&mut self, project: &str) -> Result<String> {
         self.create_group(project)
-    }
-
-    fn opens_chats(&self) -> bool {
-        true
     }
 
     fn opened_for(&mut self, agent: &crate::router::Agent) -> crate::Opened {
@@ -633,10 +609,6 @@ impl Transport for App {
             first.payload["anchor"] = json!(anchor);
         }
         Ok(parts)
-    }
-
-    fn native_references(&self) -> bool {
-        true
     }
 
     fn set_quiet(&mut self, quiet: bool) {
@@ -864,10 +836,6 @@ impl Transport for App {
         self.send_image(destination, image, caption)
     }
 
-    fn takes_media(&self) -> bool {
-        true
-    }
-
     fn new_tick(&mut self) {
         self.backfilled = Backfilled::default();
     }
@@ -913,14 +881,6 @@ impl Transport for App {
         drop(state);
         self.hub.changed.notify_all();
         Ok(())
-    }
-
-    fn wants_history(&self) -> bool {
-        true
-    }
-
-    fn progress_follows_input(&self) -> bool {
-        true
     }
 
     fn progress_pages(&self) -> Option<usize> {
