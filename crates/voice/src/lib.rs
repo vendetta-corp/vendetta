@@ -4,7 +4,6 @@
 //! come from their source at the start of each reading, are held only while
 //! it lasts, and never stored.
 mod command;
-pub mod mp3;
 
 pub use command::{Command, CommandSettings, OUTPUT};
 

@@ -2,11 +2,11 @@
 //! stdin and writes MP3 audio to stdout, or to the file its `{output}`
 //! argument names. Its stderr is discarded; each piece runs it once, within
 //! the time and audio bounds.
-use crate::{Audio, MAX_AUDIO_BYTES, Reading, Voice, mp3};
+use crate::{Audio, MAX_AUDIO_BYTES, Reading, Voice};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{
-    io::{ErrorKind, Read, Write},
+    io::{Cursor, ErrorKind, Read, Write},
     os::fd::AsRawFd,
     process::Stdio,
     sync::{
@@ -193,11 +193,15 @@ impl Reading for Command {
             );
         }
         ensure!(!audio.is_empty(), "The narration command wrote no audio");
-        let seconds = mp3::seconds(&audio).context("The narration command's audio is not MP3")?;
+        let seconds = vendetta_media::audio::probe(&mut Cursor::new(&audio), audio.len() as u64)
+            .ok()
+            .filter(|info| info.mime == "audio/mpeg")
+            .context("The narration command's audio is not MP3")?
+            .duration_ms;
         Ok(Audio {
             mime: "audio/mpeg",
             bytes: audio,
-            seconds,
+            seconds: f64::from(seconds) / 1000.0,
         })
     }
 }
@@ -236,7 +240,14 @@ fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mp3::tests::silence;
+
+    /// `frames` MPEG-1 Layer III frames at 128 kbit/s and 44.1 kHz, unpadded:
+    /// 417 bytes and 1,152 samples each.
+    fn silence(frames: usize) -> Vec<u8> {
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        frame.repeat(frames)
+    }
 
     fn voice(command: &[&str], timeout_seconds: u64) -> Command {
         let settings = CommandSettings {
@@ -271,7 +282,7 @@ mod tests {
         assert_eq!(read.mime, "audio/mpeg");
         assert_eq!(read.bytes, std::fs::read(&audio).unwrap());
         // 38 frames of 1,152 samples at 44.1 kHz.
-        assert!((read.seconds - 38.0 * 1152.0 / 44_100.0).abs() < 1e-6);
+        assert_eq!(read.seconds, 0.992);
         let file = format!("test \"$(cat)\" = 'Again.' && cp {audio} \"$1\"");
         let mut command = sh(&file);
         command.extend(["piper", "{output}"]);
