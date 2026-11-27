@@ -657,7 +657,7 @@ fn finish_pcm(mut samples: Vec<u8>, decoded: usize, keep: bool, cut: bool) -> Re
 }
 
 /// A canonical 16-bit mono WAV file of `samples` at `rate`.
-pub(crate) fn wav_file(rate: u32, samples: &[u8]) -> Vec<u8> {
+pub fn wav_file(rate: u32, samples: &[u8]) -> Vec<u8> {
     let size = samples.len() as u32;
     let mut wav = Vec::with_capacity(44 + samples.len());
     wav.extend_from_slice(b"RIFF");
