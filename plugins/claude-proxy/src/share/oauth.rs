@@ -13,7 +13,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 /// A token this close to its expiry is refreshed first, as Claude does.
@@ -59,12 +59,7 @@ pub fn key(name: &str, definition: &Value) -> String {
     format!("{name}|{}", &digest[..16])
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use vendetta_protocol::now_ms;
 
 fn read(path: &Path) -> Result<Value> {
     match std::fs::read(path) {

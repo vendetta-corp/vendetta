@@ -86,22 +86,13 @@ pub(super) fn store_avatar(directory: &Path, bytes: &[u8]) -> Result<String> {
     vendetta_protocol::private_state_directory(&folder)?;
     let temporary = folder.join(format!(".{hash}-{}.tmp", std::process::id()));
     let _ = fs::remove_file(&temporary);
-    let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&temporary, folder.join(&hash))?;
-        File::open(&folder)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.map(|()| format!("{AVATAR_PREFIX}{hash}"))
+    vendetta_protocol::write_atomic(
+        &temporary,
+        &folder.join(&hash),
+        bytes,
+        vendetta_protocol::Atomic::PRIVATE,
+    )
+    .map(|()| format!("{AVATAR_PREFIX}{hash}"))
 }
 
 /// Removes picture files no chat shows, left by a failed save or an

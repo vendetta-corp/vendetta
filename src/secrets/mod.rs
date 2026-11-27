@@ -316,11 +316,7 @@ pub(crate) fn forget(gone: impl Fn(&str) -> bool) {
     }
 }
 
-pub(crate) fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
+pub(crate) use vendetta_protocol::now_ms;
 
 /// A new id: `prefix` and 16 random hex digits.
 fn new_id(prefix: &str) -> String {

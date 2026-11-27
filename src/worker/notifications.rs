@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
@@ -217,55 +217,37 @@ impl Paths {
             raw.len() <= MAX_STATE_BYTES as usize,
             "Notification state exceeds size limit"
         );
-        let temporary = self.dir.join(format!(".{}.tmp", nonce()?));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(&raw)?;
-            fs::rename(&temporary, self.dir.join(name))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+        let temporary = format!(".{}.tmp", vendetta_protocol::process::uuid()?);
+        vendetta_protocol::write_atomic(
+            &self.dir.join(temporary),
+            &self.dir.join(name),
+            &raw,
+            vendetta_protocol::Atomic::UNSYNCED,
+        )
     }
 
     fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
-        let file = match self.open(name, false) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            file.metadata()?.len() <= MAX_STATE_BYTES,
-            "Notification state exceeds size limit"
-        );
-        let mut raw = Vec::new();
-        file.take(MAX_STATE_BYTES + 1).read_to_end(&mut raw)?;
-        ensure!(
-            raw.len() <= MAX_STATE_BYTES as usize,
-            "Notification state exceeds size limit"
-        );
-        Ok(Some(
-            serde_json::from_slice(&raw).context("Read notification worker state")?,
-        ))
+        let raw = vendetta_protocol::read_state(
+            &self.dir,
+            name,
+            MAX_STATE_BYTES,
+            "Notification state exceeds size limit",
+        )?;
+        raw.map(|raw| serde_json::from_slice(&raw).context("Read notification worker state"))
+            .transpose()
     }
 }
 
-fn nonce() -> Result<String> {
-    let mut bytes = [0; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+/// Whether `id` has the shape [`vendetta_protocol::process::uuid`] gives:
+/// lowercase hex in groups of 8-4-4-4-12.
+fn valid_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.iter().map(|group| group.len()).eq([8, 4, 4, 4, 12])
+        && groups.iter().all(|group| {
+            group
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -316,7 +298,7 @@ fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
         );
         return Ok(());
     }
-    let id = nonce()?;
+    let id = vendetta_protocol::process::uuid()?;
     let log = paths.open("worker.log", true)?;
     log.set_len(0)?;
     let mut process = Process::new(std::env::current_exe()?);
@@ -455,11 +437,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     let lock = paths
         .worker_lock()?
         .context("Notification worker is already running")?;
-    let id = startup_id.map_or_else(nonce, Ok)?;
-    ensure!(
-        id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()),
-        "Invalid notification startup identifier"
-    );
+    let id = startup_id.map_or_else(vendetta_protocol::process::uuid, Ok)?;
+    ensure!(valid_id(&id), "Invalid notification startup identifier");
     let guard = WorkerGuard {
         paths,
         id: id.clone(),

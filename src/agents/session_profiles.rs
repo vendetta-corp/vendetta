@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -192,25 +192,8 @@ impl Store {
             raw.len() as u64 <= MAX_BYTES,
             "Session profile metadata capacity reached"
         );
-        let nonce = vendetta_protocol::process::uuid()?;
-        let temporary = self.dir.join(format!("{nonce}.tmp"));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temporary)?;
-        let result = (|| -> Result<()> {
-            file.write_all(&raw)?;
-            file.sync_all()?;
-            fs::rename(&temporary, self.dir.join("snapshots.json"))?;
-            File::open(&self.dir)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+        let temporary = format!("{}.tmp", vendetta_protocol::process::uuid()?);
+        vendetta_protocol::write_state(&self.dir, "snapshots.json", &temporary, &raw)
     }
 
     fn prepare(&mut self, profile: &Profile) -> Result<String> {

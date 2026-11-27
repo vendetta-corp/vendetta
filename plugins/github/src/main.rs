@@ -104,12 +104,7 @@ struct Stored {
     connected_ms: u64,
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use vendetta_protocol::now_ms;
 
 fn store_path() -> PathBuf {
     vendetta_protocol::state_directory().join(STORE)
@@ -151,7 +146,7 @@ fn read_store() -> Option<Stored> {
 }
 
 fn write_store(stored: &Stored) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let path = store_path();
     if let Some(folder) = path.parent() {
         std::fs::DirBuilder::new()
@@ -161,15 +156,12 @@ fn write_store(stored: &Stored) -> Result<()> {
     }
     let temporary = path.with_extension("json.tmp");
     let _ = std::fs::remove_file(&temporary);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    std::io::Write::write_all(&mut file, &serde_json::to_vec(stored)?)?;
-    drop(file);
-    std::fs::rename(&temporary, &path)?;
-    Ok(())
+    vendetta_protocol::write_atomic(
+        &temporary,
+        &path,
+        &serde_json::to_vec(stored)?,
+        vendetta_protocol::Atomic::UNSYNCED,
+    )
 }
 
 /// What the provider shows: its status, and a code while connecting.

@@ -31,7 +31,7 @@ pub fn linked_page(link: &str, public_url: &str) -> Option<String> {
     if encoded.contains(['&', '#', '?', '/']) {
         return None;
     }
-    decode(encoded).filter(|page| {
+    percent_decode(encoded).filter(|page| {
         !page.is_empty()
             && !page.starts_with('.')
             && !page.chars().any(|ch| ch == '/' || ch.is_control())
@@ -52,7 +52,7 @@ fn encode(text: &str) -> String {
 }
 
 /// Percent-decodes to UTF-8; `+` stays a plus.
-fn decode(text: &str) -> Option<String> {
+pub fn percent_decode(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;

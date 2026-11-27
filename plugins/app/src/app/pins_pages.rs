@@ -539,22 +539,13 @@ pub(crate) fn save_page_state(directory: &Path, blob: &str, data: &Value) -> Res
         std::process::id(),
         PAGE_SAVES.fetch_add(1, Ordering::Relaxed)
     ));
-    let result = (|| -> Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, root.join(format!("{page}.state.json")))?;
-        File::open(&root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    result.context("The page's state could not be saved")
+    vendetta_protocol::write_atomic(
+        &temporary,
+        &root.join(format!("{page}.state.json")),
+        &raw,
+        vendetta_protocol::Atomic::PRIVATE,
+    )
+    .context("The page's state could not be saved")
 }
 
 /// The line before what the owner sent from a page: which page, and its file.
