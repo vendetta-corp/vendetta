@@ -37,6 +37,18 @@ pub(crate) fn exited(server: &str, entry: crate::chooser::history::Entry) -> Res
     planned(server, Vec::new(), &[], vec![entry])
 }
 
+/// Whether the plan deletes a conversation the owner keeps.
+pub(crate) fn holds_kept(plan: &Deletion) -> Result<bool> {
+    let kept = crate::agents::kept::checked().map_err(anyhow::Error::msg)?;
+    Ok(plan.entries.iter().any(|(entry, _)| {
+        crate::agents::kept::is_kept(
+            &kept,
+            &crate::agents::lifecycle::conversation(entry),
+            &crate::agents::lifecycle::process(entry),
+        )
+    }))
+}
+
 /// What only the worker does with a plan: check it against the live state
 /// and carry it out.
 trait Carry {

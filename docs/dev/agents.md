@@ -61,7 +61,7 @@ These rules are the owner's: change them only when asked, and add new ones here,
   session), Master, or member-holding manager conversation, nor a member while any of
   its managers runs, and nothing while the kept,
   team, or schedule state cannot be read. Keeping is the owner's alone; agents are
-  refused. The dry run deletes nothing.
+  refused. Of plugins, only `approves_secrets` ones delete a kept one by hand. The dry run deletes nothing.
 - An ephemeral conversation (`src/agents/kept.rs`'s `EPHEMERAL`, `ephemeral.json`) goes once
   idle for `[auto_delete] ephemeral_after`, auto-delete enabled or not and whatever its
   project filters say: a live one only when idle (state `idle`, no question, not
