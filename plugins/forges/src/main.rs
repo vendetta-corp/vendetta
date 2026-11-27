@@ -21,7 +21,7 @@ use vendetta_forge::{
     parse_remote, poll, web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 mod cache;
 mod forgejo;
@@ -574,16 +574,12 @@ fn save(state: &Mutex<State>, path: &std::path::Path) {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-forges: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-forges", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config
         .plugins

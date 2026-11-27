@@ -26,11 +26,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -352,16 +351,12 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-claude-proxy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-claude-proxy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     raise_open_files();
     let config: Config = load_config(cli.config.as_deref())?;
     let person = config.person.is_some();
@@ -370,13 +365,11 @@ fn run() -> Result<()> {
     let client = Arc::new(Client::from_env("claude-proxy")?);
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));
     if person {
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-claude-proxy: people use the admin's proxy; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-claude-proxy: people use the admin's proxy; idle",
+        );
     }
     let upstream = vendetta_git_proxy::http::Upstream::parse(
         settings
