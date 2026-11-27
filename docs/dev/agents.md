@@ -25,6 +25,7 @@ Rules for discovering, launching, and controlling agents (`src/agents/`, the wor
 - `src/agents/interactive.rs` and `crates/harness/integrations/interactive.ts`: exact-process native question/image IPC.
 - `src/agents/dialogs.rs`: `answer_agent_dialog`, typed into the tmux pane (keys: `Dialog::keys`); rules in `plugins/harness-claude/AGENTS.md`.
 - `src/agents/plans.rs`: plans agents set themselves (`vendetta agent plan`).
+- `src/agents/annotations.rs`: plugins' annotations on conversations (`annotate_agents`, merged into `list_agents`/`list_history`, gone with the connection) and the 64-note ring `agent_notes` reads (`agent_note`, the shared tools' reloads); memory only.
 - `plugins/webhooks`: the `vendetta-webhooks` plugin: an HTTP server on a loopback address whose hooks (`[plugins.webhooks.hooks.NAME]`, at `/hooks/NAME`) each run one schedule through the worker's `trigger_schedule`, proven by a bearer secret or an HMAC-SHA256 body signature (`auth.rs`), one bounded request per connection (`http.rs`). `docs/webhooks.md` is its guide.
 
 ## Providers
@@ -107,6 +108,8 @@ with the CLI, answering its native questions, using an isolated model configurat
 synthetic loopback model traffic.
 
 Plan changes (Progress: `docs/dev/plans/progress.md`) also run `python3 tests/agent_plan.py`.
+Annotation or note changes also run `python3 tests/annotations.py`: a scripted plugin
+annotates a fixture conversation, writes a note, and leaves.
 
 Scheduling changes also run `python3 tests/tmux_schedule.py`, `python3 tests/tmux_schedule_control.py`,
 and `python3 tests/tmux_schedule_ui.py`; the first drives real OMP on synthetic loopback model

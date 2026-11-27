@@ -208,6 +208,10 @@ sessions lists the agent once; `sessions` has one `{tmux_session_id, project,
 window_index, window_name}` entry per session that shows the pane, ordered by
 session ID. `vendetta-protocol` exposes the presentation subset as `AgentInfo`.
 
+`list_agents` and `list_history` entries carry `annotations: {PLUGIN: {key: value}}` while a
+supervised plugin's [annotations](#annotations-and-notes) name their conversation; absent
+when none do.
+
 `team_working` is `true` on a manager whose own `state` is `idle` while an agent anywhere
 beneath it (its members, their members, any depth, by `teams`) is live with `state`
 `running`, `input`, or `approval`, `question_pending`, or `starting`; `false` on every other
@@ -215,6 +219,27 @@ entry. `state` stays the agent's own, so delivery and idle checks read it unchan
 show `team_working` as its own status, "Team working", wherever they show an agent's state.
 A manager is done only when it and its whole tree are idle. `list_history` marks live entries
 the same way. A member's change is an `agents` event, so its managers' marks change with it.
+
+## Annotations and notes
+
+A supervised plugin marks agents with `annotate_agents {set: [{conversation_key, key,
+value}]}`: up to 512 changes a call, applied whole or refused whole. `key` is 1–32 of
+`a-z`, `0-9`, `_`, `-`; `value` a bool, a whole i64 (such as a time in ms), a text of one
+line and at most 120 characters, or `null`, which removes the key. A plugin uses at most 4
+distinct keys across all its connections and agents, and annotates at most 4096
+conversations; a call past either is refused. `list_agents` and `list_history` entries
+whose `conversation_key` is named carry them as `annotations.{PLUGIN}.{key}`. They live in
+the worker's memory and go when the connection that set them ends; a restarted plugin sets
+them again. A change publishes `agents` and `history`. Clients do not show them: a plugin
+that annotates says what its keys mean to whichever client reads them.
+
+`agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note
+for that conversation's chat to the newest 64 the worker keeps in memory, with the worker's
+own (such as the [shared tools'](#shared-skills-and-mcp-servers) reloads), and publishes
+`notes`. `agent_notes {}` lists them, oldest first, as `{id, conversation_key, text,
+plugin?}`, `plugin` absent for the worker's own. The messaging plugins post each note
+written after they started, once, as a notice in the conversation's chat; a note whose
+conversation has no chat goes nowhere.
 
 ## Harnesses
 
@@ -593,6 +618,8 @@ Supervised plugins only:
 | `hold_alerts` | This plugin shows agents' replies, as the app does: while its connection lasts, the worker holds each agent's alert until the plugin reports that agent's chat shown, at most 12 seconds past the alert's own hold, so a push never arrives before what it announces. |
 | `report_shown {conversation_key, updated_ms}` | This conversation's chat shows the agent as `list_agents` listed it at `updated_ms`, or later: its replies, question, or approval. Alerts from that listing or an earlier one go out. Report an agent only once it is no longer running and the chat has read all it wrote. |
 | `deletions_list`, `deletions_transition`, `deletions_recover_prepared` | Local deletion requests, one per topic or chat; each router settles its own. |
+| `annotate_agents {set: [{conversation_key, key, value}]}` | [Annotations](#annotations-and-notes) on agents' conversations, held while this connection lasts. |
+| `agent_note {conversation_key, text}` | A one-line [note](#annotations-and-notes) for the conversation's chat. |
 
 Supervised plugins and the owner; `schedule_snapshot`, `overview`, `project_colors`,
 and `canvas_color` any caller no agent runs. They
@@ -1549,7 +1576,7 @@ saves back for the admin's Claude.
 | Method | Callers | Result |
 |---|---|---|
 | `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
-| `agent_notes {}` | any | `{notes: [{id, conversation_key, text}]}`, the newest 64: one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
+| `agent_notes {}` | any | `{notes: [{id, conversation_key, text, plugin?}]}`, the newest 64 ([notes](#annotations-and-notes)): one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
 | `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload, which the admin's worker asks after a `sharing_set` that changes the machine's servers; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
 
 Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
