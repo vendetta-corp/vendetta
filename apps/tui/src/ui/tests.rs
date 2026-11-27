@@ -740,23 +740,26 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
     let glyph = app.icons.get(Icon::Muted);
     // Nothing muted: the key mutes the selection; tagged, the tagged agents.
     app.selected = row_of(&app, "Fix A");
-    assert_eq!(app.mute_targets(true), Ok((vec!["k-201".to_owned()], true)));
+    assert_eq!(
+        app.mark_targets(Mark::Mute, true),
+        Ok((vec!["k-201".to_owned()], true))
+    );
     app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
     app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
     assert_eq!(
-        app.mute_targets(true),
+        app.mark_targets(Mark::Mute, true),
         Ok((vec!["k-202".to_owned(), "k-200".to_owned()], true))
     );
     // An overview card's key takes its agent alone.
     assert_eq!(
-        app.mute_targets(false),
+        app.mark_targets(Mark::Mute, false),
         Ok((vec!["k-201".to_owned()], true))
     );
     app.tags.clear();
     // Muted, every view marks it beside its status, and the key unmutes.
     app.teams.muted.insert("k-201".into());
     assert_eq!(
-        app.mute_targets(true),
+        app.mark_targets(Mark::Mute, true),
         Ok((vec!["k-201".to_owned()], false))
     );
     // The list's column, left of the panels beside it.
@@ -814,7 +817,7 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
     // Nothing to mute on a project's header.
     app.focus = Focus::Tree;
     app.selected = 0;
-    assert!(app.mute_targets(true).is_err());
+    assert!(app.mark_targets(Mark::Mute, true).is_err());
 }
 
 #[test]
@@ -850,22 +853,25 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
     let mut app = team_fixture();
     let glyph = app.icons.get(Icon::Kept);
     app.selected = row_of(&app, "Fix A");
-    assert_eq!(app.keep_targets(true), Ok((vec!["k-201".to_owned()], true)));
+    assert_eq!(
+        app.mark_targets(Mark::Keep, true),
+        Ok((vec!["k-201".to_owned()], true))
+    );
     assert_eq!(app.keep_hint(), "keep");
     app.tags.insert(app.rows[row_of(&app, "Lead")].key.clone());
     app.tags.insert(app.rows[row_of(&app, "Fix B")].key.clone());
     assert_eq!(
-        app.keep_targets(true),
+        app.mark_targets(Mark::Keep, true),
         Ok((vec!["k-202".to_owned(), "k-200".to_owned()], true))
     );
     assert_eq!(
-        app.keep_targets(false),
+        app.mark_targets(Mark::Keep, false),
         Ok((vec!["k-201".to_owned()], true))
     );
     app.tags.clear();
     app.teams.kept.insert("k-201".into());
     assert_eq!(
-        app.keep_targets(true),
+        app.mark_targets(Mark::Keep, true),
         Ok((vec!["k-201".to_owned()], false))
     );
     assert_eq!(app.keep_hint(), "unkeep");
@@ -914,12 +920,12 @@ fn kept_conversations_show_the_pin_and_the_keep_key_toggles_them() {
         "{history}"
     );
     assert_eq!(
-        app.keep_targets(false),
+        app.mark_targets(Mark::Keep, false),
         Ok((vec![entry.conversation()], false))
     );
     app.focus = Focus::Tree;
     app.selected = 0;
-    assert!(app.keep_targets(true).is_err());
+    assert!(app.mark_targets(Mark::Keep, true).is_err());
 }
 
 #[test]
