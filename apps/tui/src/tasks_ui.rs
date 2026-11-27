@@ -333,9 +333,8 @@ impl Screen {
         }
         // The tasks plugin checks the change with the same validator as the app's.
         let socket = self.socket.clone();
-        let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
-            let result = crate::server::shared(&socket)
+        let receiver = crate::background(move || {
+            crate::server::shared(&socket)
                 .and_then(|server| {
                     server.call(
                         "service_call",
@@ -343,8 +342,7 @@ impl Screen {
                             "method": vendetta_protocol::tasks::TASK_MUTATE, "args": request}),
                     )
                 })
-                .map_err(|error| format!("{error:#}"));
-            let _ = sender.send(result);
+                .map_err(|error| format!("{error:#}"))
         });
         self.pending = Some(receiver);
         self.sent = Some((act, task.cloned()));
