@@ -27,6 +27,15 @@ pub(crate) fn machine_in(links: &Links, folder: &str) -> Option<Arc<Link>> {
     })
 }
 
+/// A machine's clone as agents' folders name it: canonical here, or as it
+/// is for a box's, whose clone is there only.
+fn root(machine: &super::Machine) -> Option<std::path::PathBuf> {
+    if machine.remote() {
+        return Some(machine.clone.clone());
+    }
+    std::fs::canonicalize(&machine.clone).ok()
+}
+
 /// Each linked machine's clone, as a project root: its canonical path and
 /// the machine's name, which its agents show under.
 pub(crate) fn roots() -> Vec<(String, String)> {
@@ -37,7 +46,7 @@ pub(crate) fn roots() -> Vec<(String, String)> {
         .all()
         .into_iter()
         .filter_map(|link| {
-            let clone = std::fs::canonicalize(&link.machine.clone).ok()?;
+            let clone = root(&link.machine)?;
             Some((clone.to_str()?.to_owned(), link.machine.name.clone()))
         })
         .collect()
@@ -121,9 +130,8 @@ impl View {
             return view;
         };
         for link in links.all() {
-            let Some(clone) = std::fs::canonicalize(&link.machine.clone)
-                .ok()
-                .and_then(|clone| clone.to_str().map(str::to_owned))
+            let Some(clone) =
+                root(&link.machine).and_then(|clone| clone.to_str().map(str::to_owned))
             else {
                 continue;
             };

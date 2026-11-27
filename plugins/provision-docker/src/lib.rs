@@ -1,5 +1,8 @@
 //! Docker and rootless Podman as machine provisioners, through the subset of
-//! their CLIs both share. Every difference between them is in this file.
+//! their CLIs both share, on this computer or over SSH (`ssh.rs`). Every
+//! difference between Docker and Podman is in this file.
+
+pub mod ssh;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -39,6 +42,8 @@ pub struct Oci {
 pub struct Runtime {
     pub kind: Kind,
     pub program: PathBuf,
+    /// The box it runs on, else this computer.
+    pub ssh: Option<ssh::Ssh>,
 }
 
 impl Oci {
@@ -55,6 +60,7 @@ impl Oci {
         Ok(Runtime {
             kind: self.kind,
             program,
+            ssh: None,
         })
     }
 }
@@ -111,12 +117,20 @@ fn missing(error: &str) -> bool {
     error.contains("no such") || error.contains("not found")
 }
 
+/// A line Podman warns on, such as a box with no systemd user session.
+fn warning(line: &str) -> bool {
+    line.contains("level=warning")
+}
+
 fn null() -> Value {
     Value::Null
 }
 
 impl Runtime {
     pub fn command(&self, arguments: &[String]) -> Command {
+        if let Some(ssh) = &self.ssh {
+            return ssh.command(&self.program, arguments);
+        }
         let mut command = Command::new(&self.program);
         command.args(arguments);
         if let Some(directory) = self.session_runtime() {
@@ -130,7 +144,7 @@ impl Runtime {
     /// says, or a container started from one environment is lost to another.
     fn session_runtime(&self) -> Option<PathBuf> {
         use std::os::unix::fs::MetadataExt;
-        if self.kind != Kind::Podman {
+        if self.kind != Kind::Podman || self.ssh.is_some() {
             return None;
         }
         // SAFETY: getuid has no failure mode and reads no memory.
@@ -143,7 +157,10 @@ impl Runtime {
 
     /// The whole argv of `arguments`, for a caller that runs it: a host
     /// terminal, the link, a build.
-    pub fn argv(&self, arguments: Vec<String>) -> Vec<String> {
+    pub fn argv(&self, arguments: Vec<String>, terminal: bool) -> Vec<String> {
+        if let Some(ssh) = &self.ssh {
+            return ssh.argv(&self.program, &arguments, terminal);
+        }
         let mut command = Vec::new();
         if let Some(directory) = self.session_runtime() {
             command.extend([
@@ -257,37 +274,56 @@ impl Runtime {
                 entrypoint,
                 args,
                 binds,
+                volumes,
                 network,
             } => json!(self.output(
-                &self.run_once_arguments(&image, &entrypoint, &args, &binds, network),
+                &self.run_once_arguments(&image, &entrypoint, &args, &binds, &volumes, network),
                 deadline
             )?),
             Request::Exec {
                 name,
+                user,
                 workdir,
                 command,
             } => json!(self.output(
-                &self.exec_arguments(&name, workdir.as_deref(), None, &command),
+                &self.exec_arguments(&name, user.as_deref(), workdir.as_deref(), None, &command),
                 deadline
             )?),
-            Request::BuildCommand { tag, context, args } => json!(Argv {
-                argv: self.argv(self.build_arguments(&tag, &context, &args))
-            }),
+            Request::BuildCommand { tag, context, args } => {
+                ensure!(
+                    self.ssh.is_none(),
+                    "A box's image is copied from this computer's, never built there"
+                );
+                json!(Argv {
+                    argv: self.argv(self.build_arguments(&tag, &context, &args), false)
+                })
+            }
             Request::PullCommand { reference } => json!(Argv {
-                argv: self.argv(strings(&["pull", &reference]))
+                argv: self.argv(strings(&["pull", &reference]), false)
+            }),
+            Request::SaveCommand { reference } => json!(Argv {
+                argv: self.argv(strings(&["save", &reference]), false)
+            }),
+            Request::LoadCommand => json!(Argv {
+                argv: self.argv(strings(&["load"]), false)
             }),
             Request::ExecCommand {
                 name,
+                user,
                 workdir,
                 command,
                 terminal,
             } => json!(Argv {
-                argv: self.argv(self.exec_arguments(
-                    &name,
-                    workdir.as_deref(),
-                    terminal.as_ref().map(|terminal| terminal.env.as_slice()),
-                    &command
-                ))
+                argv: self.argv(
+                    self.exec_arguments(
+                        &name,
+                        user.as_deref(),
+                        workdir.as_deref(),
+                        terminal.as_ref().map(|terminal| terminal.env.as_slice()),
+                        &command
+                    ),
+                    terminal.is_some()
+                )
             }),
         })
     }
@@ -315,7 +351,7 @@ impl Runtime {
             // Missing containers are not a failure; anything else is.
             let all_missing = error
                 .lines()
-                .filter(|line| !line.trim().is_empty())
+                .filter(|line| !line.trim().is_empty() && !warning(line))
                 .all(missing);
             ensure!(
                 all_missing,
@@ -411,6 +447,7 @@ impl Runtime {
         entrypoint: &str,
         args: &[String],
         binds: &[Bind],
+        volumes: &[vendetta_provision::Volume],
         network: bool,
     ) -> Vec<String> {
         let mut arguments = strings(&["run", "--rm"]);
@@ -418,6 +455,11 @@ impl Runtime {
             arguments.push("--network=none".into());
         }
         arguments.extend(binds.iter().map(bind));
+        arguments.extend(
+            volumes
+                .iter()
+                .map(|volume| format!("--volume={}:{}", volume.volume, volume.path)),
+        );
         self.user_namespace(&mut arguments);
         arguments.extend(["--entrypoint".into(), entrypoint.into(), image.into()]);
         arguments.extend(args.iter().cloned());
@@ -438,6 +480,7 @@ impl Runtime {
     pub fn exec_arguments(
         &self,
         container: &str,
+        user: Option<&str>,
         workdir: Option<&Path>,
         terminal: Option<&[(String, String)]>,
         command: &[String],
@@ -449,6 +492,9 @@ impl Runtime {
                 env.iter()
                     .map(|(name, value)| format!("--env={name}={value}")),
             );
+        }
+        if let Some(user) = user {
+            arguments.push(format!("--user={user}"));
         }
         if let Some(workdir) = workdir {
             arguments.push(format!("--workdir={}", workdir.display()));

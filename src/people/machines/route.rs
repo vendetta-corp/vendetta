@@ -593,7 +593,12 @@ fn list_machines(links: &Links) -> Result<Value> {
                 "name": link.machine.name, "state": state_name(known.state),
                 "project": link.machine.name, "repo": link.machine.repo,
                 "image": known.image,
-                "image_current": built.as_ref().is_some_and(|built| built.id == known.image),
+                "image_current": built.as_ref().is_some_and(|built| match &link.machine.on_box {
+                    // A box names its copy its own way.
+                    Some((on, _)) => super::boxes::recorded(&context.state, on, &built.tag)
+                        .is_some_and(|id| super::boxes::same_image(&id, &known.image)),
+                    None => built.id == known.image,
+                }),
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
             })
         })
@@ -663,7 +668,7 @@ fn ensure_attach(
     link.op(super::report::Op::Attach {
         session: name.clone(),
     })?;
-    let runtime = links.runtime()?;
+    let runtime = super::provisioner::Runtime::for_machine(&links.settings()?, &link.machine)?;
     // Unique, so the reaper tells this pane's client from a dead pane's.
     let pending = format!(
         "{}-{}",

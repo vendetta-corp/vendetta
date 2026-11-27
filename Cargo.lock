@@ -4625,6 +4625,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "libc",
+ "serde",
  "serde_json",
  "vendetta-provision",
 ]
@@ -4633,6 +4634,16 @@ dependencies = [
 name = "vendetta-provision-podman"
 version = "0.1.0"
 dependencies = [
+ "vendetta-provision",
+ "vendetta-provision-docker",
+]
+
+[[package]]
+name = "vendetta-provision-ssh"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
  "vendetta-provision",
  "vendetta-provision-docker",
 ]

@@ -124,6 +124,9 @@ pub enum ProjectCommand {
         /// The admin acts in this Vendetta: an existing folder must be in this home.
         #[arg(long, hide = true)]
         remote: bool,
+        /// Run it on this box of [machines.boxes], over SSH, not this computer.
+        #[arg(long = "box", value_name = "BOX")]
+        on_box: Option<String>,
         /// In this person's Vendetta (the admin only), done there by their worker.
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
@@ -266,7 +269,7 @@ impl Machines {
 
     /// The container, refused unless this instance made it for this machine.
     pub fn owned(&self, machine: &Machine) -> Result<Option<super::provisioner::Container>> {
-        let Some(container) = self.runtime.inspect(&machine.container)? else {
+        let Some(container) = self.on(machine)?.inspect(&machine.container)? else {
             return Ok(None);
         };
         ensure!(
@@ -276,6 +279,33 @@ impl Machines {
             machine.name
         );
         Ok(Some(container))
+    }
+
+    /// The runtime `machine` runs on: its box's, or this computer's.
+    pub fn on(&self, machine: &Machine) -> Result<Runtime> {
+        if machine.remote() {
+            Runtime::for_machine(&self.settings, machine)
+        } else {
+            Ok(self.runtime.clone())
+        }
+    }
+
+    /// Whether `container` runs the image last built: on a box, as the box
+    /// names its copy.
+    pub fn runs_built(
+        &self,
+        machine: &Machine,
+        container: &super::provisioner::Container,
+        built: &Built,
+    ) -> bool {
+        if !machine.remote() {
+            return container.image == built.id;
+        }
+        self.on(machine)
+            .and_then(|runtime| runtime.image_id(&built.tag))
+            .ok()
+            .flatten()
+            .is_some_and(|id| super::boxes::same_image(&id, &container.image))
     }
 
     /// The image new containers run, once it is known to exist.
@@ -298,11 +328,18 @@ impl Machines {
         let mut machine = machine.clone();
         machine.own_claude = proxies_ready(&machine)?;
         machine.write_instructions(&self.settings.instructions)?;
-        self.runtime.create(super::provisioner::spec(
+        let runtime = self.on(&machine)?;
+        if machine.remote() {
+            super::boxes::ensure_image(&self.runtime, &runtime, &machine, &built.tag)?;
+        }
+        runtime.create(super::provisioner::spec(
             &machine,
             &built.tag,
             &self.instance,
         ))?;
+        if machine.remote() {
+            finish_box(self, &machine)?;
+        }
         Ok(machine.own_claude)
     }
 }
@@ -344,7 +381,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Stop { name, .. } => {
             let machine = context.machine(&name)?;
             context.owned(&machine)?.context("No such machine")?;
-            context.runtime.stop(&machine.container)?;
+            context.on(&machine)?.stop(&machine.container)?;
             println!("Stopped {name}");
             Ok(())
         }
@@ -368,7 +405,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         }
         Command::Fetch { name, .. } => {
             let machine = context.machine(&name)?;
-            let fetched = fetch(&machine)?;
+            let fetched = fetch(&context, &machine)?;
             println!("Fetched {fetched} branches into refs/remotes/machine/");
             Ok(())
         }
@@ -395,6 +432,7 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
             make_git,
             memory,
             remote,
+            on_box,
             ..
         } => {
             let source = match (existing, new, clone) {
@@ -408,7 +446,8 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
                 },
                 _ => bail!("Say where the project comes from: --existing, --new, or --clone"),
             };
-            let plan = container::resolve(config.clone(), source, make_git, memory, remote)?;
+            let plan =
+                container::resolve(config.clone(), source, make_git, memory, remote, on_box)?;
             if let Some(name) = &name {
                 ensure!(
                     vendetta_protocol::machine_name(name).as_deref() == Some(plan.name.as_str()),
@@ -492,7 +531,7 @@ fn running(context: &Machines, name: &str) -> Result<Machine> {
 
 fn interactive(context: &Machines, machine: &Machine, command: &[&str]) -> Result<()> {
     let status = context
-        .runtime
+        .on(machine)?
         .interactive_command(&machine.container, &machine.clone, command)?
         .status()?;
     std::process::exit(status.code().unwrap_or(1));
@@ -668,7 +707,7 @@ fn refresh(context: &Machines) -> Result<()> {
                 continue;
             }
         };
-        if container.image == built.id {
+        if context.runs_built(&machine, &container, &built) {
             continue;
         }
         match container.status {
@@ -831,6 +870,7 @@ fn verify(context: &Machines, tag: &str, claude: Option<&str>) -> Result<()> {
         super::provisioner::VENDETTA,
         &["--version"],
         Vec::new(),
+        Vec::new(),
         true,
         Duration::from_secs(60),
     )?;
@@ -946,24 +986,34 @@ fn clone(machine: &Machine) -> Result<()> {
 
 fn create_volume(context: &Machines, machine: &Machine, volume: &str) -> Result<()> {
     context
-        .runtime
+        .on(machine)?
         .volume_create(volume, &machine.name, &context.instance)
+}
+
+/// What a box's machine needs once it runs: its clone, made inside the
+/// first time, and the folders a local one mounts, copied in.
+fn finish_box(context: &Machines, machine: &Machine) -> Result<()> {
+    let runtime = context.on(machine)?;
+    super::boxes::make_clone(&runtime, machine, origin_url(machine).as_deref())?;
+    super::boxes::sync(&runtime, machine)
 }
 
 fn create(context: &Machines, machine: &Machine) -> Result<()> {
     ensure!(
-        context.owned(machine)?.is_none() && context.runtime.inspect(&machine.container)?.is_none(),
+        context.owned(machine)?.is_none()
+            && context.on(machine)?.inspect(&machine.container)?.is_none(),
         "{} already exists",
         machine.container
     );
+    let runtime = context.on(machine)?;
     for volume in machine.volumes() {
         ensure!(
-            !context.runtime.volume_exists(volume)?,
+            !runtime.volume_exists(volume)?,
             "The volume {volume} already exists"
         );
     }
     ensure!(
-        !machine.clone.exists(),
+        machine.remote() || !machine.clone.exists(),
         "{} already exists",
         machine.clone.display()
     );
@@ -976,7 +1026,9 @@ fn create(context: &Machines, machine: &Machine) -> Result<()> {
     private_directory(&machine.inbox)?;
     // Its target first: the clone's origin comes from the target's gitconfig.
     proxies_ready(machine)?;
-    clone(machine)?;
+    if !machine.remote() {
+        clone(machine)?;
+    }
     for volume in machine.volumes() {
         create_volume(context, machine, volume)?;
     }
@@ -1009,6 +1061,18 @@ fn proxied_prefixes(gitconfig: &str) -> Vec<&str> {
 /// there; otherwise the repo's path stays, which the machine cannot reach.
 /// Run only on a clone just made, before the machine ever ran in it.
 fn set_origin(machine: &Machine) -> Result<()> {
+    let Some(url) = origin_url(machine) else {
+        return Ok(());
+    };
+    let mut set = git(&machine.clone);
+    set.args(["remote", "set-url", "origin", &url]);
+    checked(set, "Setting the clone's origin")?;
+    Ok(())
+}
+
+/// The owner's repo's own remote, when the machine's git reaches its host
+/// through a proxy.
+fn origin_url(machine: &Machine) -> Option<String> {
     // The admin's git proxy's, and each of the person's own providers'.
     let mut config = machine
         .git_dir
@@ -1024,25 +1088,17 @@ fn set_origin(machine: &Machine) -> Result<()> {
             .push_str(&std::fs::read_to_string(entry.path().join("gitconfig")).unwrap_or_default());
     }
     if config.is_empty() {
-        return Ok(());
+        return None;
     }
     let mut get = git(&machine.repo);
     get.args(["config", "--get", "remote.origin.url"]);
-    let Ok(output) = get.output() else {
-        return Ok(());
-    };
+    let output = get.output().ok()?;
     let url = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if url.is_empty()
-        || !proxied_prefixes(&config)
+    (!url.is_empty()
+        && proxied_prefixes(&config)
             .iter()
-            .any(|prefix| url.starts_with(prefix))
-    {
-        return Ok(());
-    }
-    let mut set = git(&machine.clone);
-    set.args(["remote", "set-url", "origin", &url]);
-    checked(set, "Setting the clone's origin")?;
-    Ok(())
+            .any(|prefix| url.starts_with(prefix)))
+    .then_some(url)
 }
 
 /// After a machine starts: waits briefly for the worker's link to it, which
@@ -1241,15 +1297,19 @@ pub fn proxies_ready(machine: &Machine) -> Result<bool> {
 /// `create`, finishing what an earlier run left: the clone, volumes, and
 /// container each made only when missing, the container started.
 pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
+    let runtime = context.on(machine)?;
     if let Some(container) = context.owned(machine)? {
         if container.status != Status::Running {
             proxies_ready(machine)?;
-            context.runtime.start(&machine.container)?;
+            runtime.start(&machine.container)?;
+        }
+        if machine.remote() {
+            finish_box(context, machine)?;
         }
         return Ok(());
     }
     ensure!(
-        context.runtime.inspect(&machine.container)?.is_none(),
+        runtime.inspect(&machine.container)?.is_none(),
         "{} already exists and is not this Vendetta's",
         machine.container
     );
@@ -1257,7 +1317,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
     super::projects::directory(&context.state)?;
     private_directory(&machine.directory)?;
     private_directory(&machine.inbox)?;
-    if !machine.clone.join(".git").exists() {
+    if !machine.remote() && !machine.clone.join(".git").exists() {
         ensure!(
             !machine.clone.exists(),
             "{} exists and is not a clone",
@@ -1267,7 +1327,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
         clone(machine)?;
     }
     for volume in machine.volumes() {
-        match context.runtime.volume_owner(volume)? {
+        match runtime.volume_owner(volume)? {
             Some((instance, owner)) => ensure!(
                 instance == context.instance && owner == machine.name,
                 "The volume {volume} was not made by this Vendetta for machine {}",
@@ -1275,7 +1335,7 @@ pub fn ensure_created(context: &Machines, machine: &Machine) -> Result<()> {
             ),
             None => {
                 ensure!(
-                    !context.runtime.volume_exists(volume)?,
+                    !runtime.volume_exists(volume)?,
                     "The volume {volume} already exists"
                 );
                 create_volume(context, machine, volume)?;
@@ -1295,7 +1355,10 @@ pub fn start(context: &Machines, machine: &Machine) -> Result<()> {
     })?;
     if container.status != Status::Running {
         proxies_ready(machine)?;
-        context.runtime.start(&machine.container)?;
+        context.on(machine)?.start(&machine.container)?;
+        if machine.remote() {
+            finish_box(context, machine)?;
+        }
     }
     Ok(())
 }
@@ -1306,9 +1369,9 @@ fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
     context.image()?;
     if container.status == Status::Running {
         ensure!(stop, "{} runs: stop it first, or pass --stop", machine.name);
-        context.runtime.stop(&machine.container)?;
+        context.on(machine)?.stop(&machine.container)?;
     }
-    context.runtime.remove(&machine.container, false)?;
+    context.on(machine)?.remove(&machine.container, false)?;
     context.run(machine)?;
     println!("Recreated {}", machine.name);
     Ok(())
@@ -1316,8 +1379,9 @@ fn recreate(context: &Machines, machine: &Machine, stop: bool) -> Result<()> {
 
 /// Branches in the clone whose commits the owner's repo does not have:
 /// work that removing the clone would lose.
+/// On a box nothing is read here: see `unfetched_in`.
 pub fn unfetched(machine: &Machine) -> Result<Vec<String>> {
-    if !machine.clone.exists() {
+    if machine.remote() || !machine.clone.exists() {
         return Ok(Vec::new());
     }
     let clone = format!("file://{}", machine.clone.display());
@@ -1330,6 +1394,29 @@ pub fn unfetched(machine: &Machine) -> Result<Vec<String>> {
         &clone,
     ]);
     let heads = checked(remote, "Listing the machine's branches")?;
+    unknown_heads(machine, &heads)
+}
+
+/// `unfetched`, on a box too: its clone's branches read in a throwaway run of
+/// its container's image, with no network.
+pub fn unfetched_in(
+    context: &Machines,
+    machine: &Machine,
+    container: Option<&super::provisioner::Container>,
+) -> Result<Vec<String>> {
+    if !machine.remote() {
+        return unfetched(machine);
+    }
+    let Some(container) = container else {
+        return Ok(Vec::new());
+    };
+    let heads = super::boxes::heads(&context.on(machine)?, machine, &container.image)?;
+    unknown_heads(machine, &heads)
+}
+
+/// The branches of `heads` (`SHA\trefs/heads/NAME` lines) whose commits the
+/// owner's repo lacks.
+fn unknown_heads(machine: &Machine, heads: &str) -> Result<Vec<String>> {
     let mut left = Vec::new();
     for line in heads.lines() {
         let Some((sha, name)) = line.split_once('\t') else {
@@ -1352,9 +1439,35 @@ pub fn unfetched(machine: &Machine) -> Result<Vec<String>> {
 
 /// Fetches every branch of the clone. Upload-pack runs in the clone, which
 /// git treats as safe: it ignores the clone's hooks and fsmonitor.
-pub fn fetch(machine: &Machine) -> Result<usize> {
-    ensure!(machine.clone.exists(), "{} has no clone", machine.name);
-    let clone = format!("file://{}", machine.clone.display());
+/// On a box the running machine bundles its branches and the owner's repo
+/// fetches from the bundle, which git reads as safely.
+pub fn fetch(context: &Machines, machine: &Machine) -> Result<usize> {
+    let bundle = machine.directory.join(".fetch.bundle");
+    let clone = if machine.remote() {
+        running(context, &machine.name)?;
+        private_directory(&machine.directory)?;
+        let any = super::boxes::bundle_out(&context.on(machine)?, machine, &bundle);
+        match any {
+            Ok(true) => bundle.display().to_string(),
+            Ok(false) => {
+                let _ = std::fs::remove_file(&bundle);
+                return Ok(0);
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(&bundle);
+                return Err(error);
+            }
+        }
+    } else {
+        ensure!(machine.clone.exists(), "{} has no clone", machine.name);
+        format!("file://{}", machine.clone.display())
+    };
+    let fetched = fetch_from(machine, &clone);
+    let _ = std::fs::remove_file(&bundle);
+    fetched
+}
+
+fn fetch_from(machine: &Machine, clone: &str) -> Result<usize> {
     let mut command = git(&machine.repo);
     command.args([
         "-c",
@@ -1364,7 +1477,7 @@ pub fn fetch(machine: &Machine) -> Result<usize> {
         "--no-tags",
         "--no-write-fetch-head",
         "--prune",
-        &clone,
+        clone,
         "+refs/heads/*:refs/remotes/machine/*",
     ]);
     checked(command, "Fetching")?;
@@ -1411,6 +1524,12 @@ fn update(context: &Machines, machine: &Machine, reference: Option<&str>) -> Res
     let bundle_path = bundle.display().to_string();
     let clone = machine.clone.display().to_string();
     let refspec = format!("+refs/heads/{branch}:refs/remotes/owner/{branch}");
+    if machine.remote() {
+        let result = super::boxes::bundle_in(&context.on(machine)?, machine, &bundle, &refspec);
+        let _ = std::fs::remove_file(&bundle);
+        result?;
+        return Ok(branch);
+    }
     let result = context
         .runtime
         .exec(
@@ -1441,9 +1560,9 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
             .as_ref()
             .is_some_and(|container| container.status != Status::Stopped)
         {
-            context.runtime.stop(&machine.container)?;
+            context.on(machine)?.stop(&machine.container)?;
         }
-        match unfetched(machine) {
+        match unfetched_in(context, machine, container.as_ref()) {
             Ok(left) => ensure!(
                 left.is_empty() || force,
                 "Not fetched yet: {}. Run vendetta machine fetch {}, or pass --force",
@@ -1456,7 +1575,7 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
             ),
         }
         for volume in machine.volumes() {
-            if let Some((instance, owner)) = context.runtime.volume_owner(volume)? {
+            if let Some((instance, owner)) = context.on(machine)?.volume_owner(volume)? {
                 ensure!(
                     instance == context.instance && owner == machine.name,
                     "The volume {volume} was not made by this Vendetta for machine {}; leaving everything alone",
@@ -1466,12 +1585,12 @@ pub fn remove(context: &Machines, machine: &Machine, purge: bool, force: bool) -
         }
     }
     if container.is_some() {
-        context.runtime.remove(&machine.container, true)?;
+        context.on(machine)?.remove(&machine.container, true)?;
     }
     if purge {
         for volume in machine.volumes() {
-            if context.runtime.volume_owner(volume)?.is_some() {
-                context.runtime.volume_remove(volume)?;
+            if context.on(machine)?.volume_owner(volume)?.is_some() {
+                context.on(machine)?.volume_remove(volume)?;
             }
         }
         if machine.directory.exists() {
@@ -1525,12 +1644,13 @@ fn status_entries(context: &Machines, name: Option<&str>) -> Result<Vec<serde_js
                 },
                 built
                     .as_ref()
-                    .is_some_and(|built| built.id == container.image),
+                    .is_some_and(|built| context.runs_built(&machine, &container, built)),
                 None,
             ),
             Err(error) => ("unavailable", false, Some(format!("{error:#}"))),
         };
-        let unfetched = unfetched(&machine).unwrap_or_default();
+        let container = context.owned(&machine).ok().flatten();
+        let unfetched = unfetched_in(context, &machine, container.as_ref()).unwrap_or_default();
         entries.push(json!({
             "name": name, "state": state, "image_current": current,
             "memory": machine.memory, "repo": machine.repo, "clone": machine.clone,

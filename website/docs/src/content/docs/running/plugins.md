@@ -54,8 +54,8 @@ and gtk4-layer-shell are installed.
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](https://github.com/vendetta-sh/vendetta/blob/main/plugins/dictation-macos/README.md), which you start
-yourself. Nor does it supervise `vendetta-provision-docker` and
-`vendetta-provision-podman`, which make [machines](/running/machines/) for `[machines]
+yourself. Nor does it supervise `vendetta-provision-docker`,
+`vendetta-provision-podman`, and `vendetta-provision-ssh`, which make [machines](/running/machines/) for `[machines]
 runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
@@ -860,7 +860,8 @@ A provisioner makes [machines](/running/machines/): it creates, starts, stops, a
 them, says what each is doing, and gives Vendetta the commands that reach inside one.
 `[machines] runtime = "NAME"` picks `vendetta-provision-NAME`, found beside `vendetta`
 or on `PATH`; `runtime_path` is passed to it as `program`. Vendetta ships `docker` and
-`podman`.
+`podman`, and `ssh` for machines on a [box](/running/machines/#on-another-computer), each of
+whose calls carries the box's `[machines.boxes.NAME]` table as `settings`.
 
 A provisioner is a program the core runs once per call, never a supervised process,
 so `vendetta machine` works while the worker is stopped, and a person's machines are
@@ -895,11 +896,13 @@ goes to the caller's. Nothing is retried.
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null` |
 | `image_remove` | `reference` | `null` |
-| `run_once` | `image`, `entrypoint`, `args`, `binds`, `network` | `{code, stdout, stderr}`: a throwaway container, removed after |
-| `exec` | `name`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal |
+| `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network` | `{code, stdout, stderr}`: a throwaway container, removed after |
+| `exec` | `name`, `user`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal; as `user` (`root`) when given |
 | `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image, adding the image user's `UID` and `GID` |
 | `pull_command` | `reference` | `{argv}` |
-| `exec_command` | `name`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
+| `save_command` | `reference` | `{argv}`: the image as a tar stream on stdout |
+| `load_command` | | `{argv}`: loads a tar stream from stdin |
+| `exec_command` | `name`, `user`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
 
 A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
 `volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
@@ -919,4 +922,7 @@ show a machine. A provisioner keeps nothing of its own between calls.
 
 Rust provisioners implement `Provisioner` in [crates/provision](https://github.com/vendetta-sh/vendetta/blob/main/crates/provision/src/lib.rs)
 and make `main` call `vendetta_provision::run`. [plugins/provision-docker](https://github.com/vendetta-sh/vendetta/blob/main/plugins/provision-docker/src/lib.rs)
-is Docker and Podman both; `provision-podman` is its rootless mode.
+is Docker and Podman both, here or over SSH (`ssh.rs`); `provision-podman` is its rootless
+mode and `provision-ssh` a box's runtime. A box's machine gets no `binds`: the core copies
+in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
+with `save_command` into the box's `load_command`.

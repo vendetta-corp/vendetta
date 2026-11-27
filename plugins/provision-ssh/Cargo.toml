@@ -1,0 +1,16 @@
+[package]
+name = "vendetta-provision-ssh"
+version = "0.1.0"
+edition = "2024"
+description = "Machines on a box reached over SSH, in its Docker or Podman"
+license = "AGPL-3.0-only"
+
+[[bin]]
+name = "vendetta-provision-ssh"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../../crates/provision" }
+vendetta-provision-docker = { path = "../provision-docker" }

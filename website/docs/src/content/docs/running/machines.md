@@ -72,6 +72,7 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 |---|---|---|
 | `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](/running/plugins/#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
 | `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
+| `[machines.boxes.NAME]` | none | A [box](#on-another-computer): `ssh`, `runtime`, `runtime_path`, `ssh_config`. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"git.example.dev/example/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
@@ -244,6 +245,42 @@ with the person; each person's Vendetta acts only on its own. `[people]` sets th
 machines' memory, CPUs, processes, and how many each may have
 ([people](/running/people/#what-add-makes)). A machine sees only its own clone, volumes, and
 Claude proxy socket: never another's, a worker's socket, or your files.
+
+## On another computer
+
+A project can run on a **box**: another computer whose Docker or Podman you reach over
+SSH. Name each box once, then add projects to it:
+
+```toml
+[machines.boxes.lab]
+ssh = "me@lab.example"        # an SSH destination, or a Host of ssh_config
+runtime = "podman"            # or "docker", on the box
+# runtime_path = "/usr/bin/podman"   # on the box; else its PATH's
+# ssh_config = "~/.config/vendetta/ssh_config"  # read instead of ~/.ssh/config
+```
+
+```sh
+vendetta machine project add --existing ~/projects/groceries --box lab
+```
+
+Everything else works as for a local machine: agents, the chooser (Enter opens an
+`ssh -t` pane on the machine's tmux), `start`, `stop`, `recreate`, `fetch`, `update`,
+`shell`, `login`, and `remove`. What differs:
+
+- SSH uses your agent, keys, and known hosts. The box's host key must already be known:
+  an unknown or changed one is refused, and Vendetta never writes to `~/.ssh`. One master
+  connection per box is kept under `$XDG_RUNTIME_DIR/vendetta/ssh`.
+- Nothing of this computer is mounted. The image is copied from your runtime to the box's
+  when it is missing there (built here, never on the box). The clone is a volume on the
+  box, made inside from a bundle of your branches. Your instructions and the proxies'
+  gitconfigs and shared files are copied in as root, read-only to agents, again whenever
+  they change. Claude, git, and your providers' sockets reach it over its link, as on
+  this computer: no token or key is ever on the box.
+- `fetch` and `update` move branches as bundles over SSH; `fetch` needs the machine
+  running. Each connection through the link carries about 5 MB/s at 50 ms.
+- On the box, enable its runtime's restart yourself (for Podman, linger and
+  `podman-restart.service`) if machines should come back after it reboots.
+- People's machines always run on this computer.
 
 ## What differs from local agents
 
