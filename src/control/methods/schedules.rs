@@ -88,41 +88,11 @@ fn schedule_command(control: &mut Control, name: &str, arguments: Value) -> Resu
     );
     let command = match name {
         "create_schedule" | "update_schedule" => {
-            let args: ScheduleConfig = serde_json::from_value(arguments)?;
+            let args = serde_json::from_value::<ScheduleConfig>(arguments)?.into();
             if name == "create_schedule" {
-                Command::Add {
-                    id: args.id,
-                    cron: args.cron,
-                    at: args.at,
-                    on_demand: args.on_demand,
-                    timezone: args.timezone,
-                    provider: args.provider,
-                    session_id: args.session_id,
-                    new: args.new,
-                    reuse: args.reuse,
-                    reuse_from: args.reuse_from,
-                    session_file: args.session_file,
-                    cwd: args.cwd,
-                    tmux_session: args.tmux_session,
-                    prompt: args.prompt,
-                }
+                Command::Add(args)
             } else {
-                Command::Update {
-                    id: args.id,
-                    cron: args.cron,
-                    at: args.at,
-                    on_demand: args.on_demand,
-                    timezone: args.timezone,
-                    provider: args.provider,
-                    session_id: args.session_id,
-                    new: args.new,
-                    reuse: args.reuse,
-                    reuse_from: args.reuse_from,
-                    session_file: args.session_file,
-                    cwd: args.cwd,
-                    tmux_session: args.tmux_session,
-                    prompt: args.prompt,
-                }
+                Command::Update(args)
             }
         }
         "enable_schedule" => {
