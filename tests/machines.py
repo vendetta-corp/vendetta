@@ -827,6 +827,9 @@ listen = "{relay_socket}"
                              check=False).stdout.strip() == '1'
                  and owner.call('list_machines')['machines'][0]['state'] == 'running',
                  'exactly one reporter inside', timeout=60)
+            # The new reporter serves the Claude socket again.
+            probe = [*inside, 'python3', '-c', INSIDE_PROBE, json.dumps(['/run/vendetta-link/claude/claude.sock'])]
+            wait(lambda: json.loads(run(probe).stdout) != [], 'the Claude socket served again', timeout=30)
             print('PASS a link that ends is restarted, and its reporter ended with it')
 
             owners = run([*inside, 'stat', '-c', '%U', '/usr/local/bin/vendetta', '/usr/local/bin/vendetta-host-tmux',
@@ -982,13 +985,39 @@ print(",".join(reached))
                            env=quiet).stdout.strip() == 'from the machine'
                 assert git_proxy.seen and all(seen['ok'] for seen in git_proxy.seen), git_proxy.seen
                 assert GIT_TOKEN not in run([*git_inside, 'env']).stdout + pushed.stdout + pushed.stderr
+                # git.sock comes over the machine's link: the reporter serves it,
+                # each connection a pipe the host joins to the proxy's socket.
+                assert run([*git_inside, 'ls', '/run/vendetta-link/git']).stdout.split() == ['git.sock']
+                assert 'socks5h://localhost/run/vendetta-link/git/git.sock' in \
+                    run([*git_inside, 'cat', '/run/vendetta-git/gitconfig']).stdout
+                many = run([*git_inside, 'sh', '-c', f'for i in 1 2 3 4 5 6; do git -C {git_clone} '
+                            'ls-remote origin > /tmp/ls.$i 2>&1 & done; wait; cat /tmp/ls.*']).stdout
+                assert many.count("refs/heads/from-machine") == 6, many
+                # Megabytes both ways through the pipes' windows, timed against
+                # the proxy's own socket in the mounted folder.
+                run([*git_inside, 'sh', '-c', f'cd {git_clone} && head -c 24000000 /dev/urandom > big && '
+                     'git add big && git -c user.name=a -c user.email=a@x commit -q -m big'])
+                run([*git_inside, *as_agent, 'push', '-q', 'origin', 'HEAD:refs/heads/big'])
+                timings = {'link': [], 'mount': []}
+                for round in range(2):
+                    for label in timings:
+                        extra = [] if label == 'link' else \
+                            ['-c', 'http.http://vendetta-git/.proxy=socks5h://localhost/run/vendetta-git/git.sock']
+                        started = time.monotonic()
+                        run([*git_inside, 'git', *extra, 'clone', '-q', '--branch', 'big', origin,
+                             f'/tmp/clone-{label}-{round}'])
+                        timings[label].append(time.monotonic() - started)
+                        size = run([*git_inside, 'stat', '-c', '%s', f'/tmp/clone-{label}-{round}/big']).stdout
+                        assert size.strip() == '24000000', size
+                print(f'# a 24 MB clone: link {min(timings["link"]):.2f}s, mounted socket {min(timings["mount"]):.2f}s')
             finally:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, check=False)
                 run([runtime, 'rm', '--force', git_container], check=False)
                 for volume in (f'{git_container}-claude', f'{git_container}-state', f'{git_container}-tools'):
                     run([runtime, 'volume', 'rm', volume], check=False)
                 owned_worker.container_projects(env, {name: repo})
-            print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy')
+            print('PASS a new machine\'s clone has its repo\'s remote as origin and pushes there through the git proxy, '
+                  'carried over its link: concurrent connections, and megabytes each way')
 
             # The person's own GitHub: connected here, used inside the machine,
             # its token never there.
