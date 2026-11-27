@@ -49,7 +49,7 @@ fn tasks_projection() -> Result<Value> {
     {
         return Ok(projection.clone());
     }
-    let projection = crate::plugins::services::call_as_worker(
+    let projection = vendetta_plugins::services::call_as_worker(
         vendetta_protocol::tasks::SERVICE,
         vendetta_protocol::tasks::PROJECTION,
         json!({}),

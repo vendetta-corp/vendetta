@@ -717,7 +717,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 
 1. Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`. Add it to
    `default-members` in `Cargo.toml` unless it needs system libraries.
-2. Add the name and its manifest to `SHIPPED` in `src/plugins.rs`, so that it needs no
+2. Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so that it needs no
    `command`.
 3. Install the binary from `install.sh`.
 4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
@@ -767,7 +767,7 @@ language implements the calls of `Harness` in
 4. Its integration files (hook settings, an extension, a launcher) live in the plugin;
    `install` writes them with `install_extension_file` or merges its hooks, and
    `vendetta install NAME` runs it.
-5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `src/plugins.rs` and its
+5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `crates/plugins/src/lib.rs` and its
    binary to `install.sh`. Otherwise run it as your own `[plugins.harness-NAME]` table
    with `command` and `harness = true`.
 6. Tests: `vendetta_harness::conformance::run` over its fixtures (the `conformance`

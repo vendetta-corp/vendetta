@@ -29,7 +29,7 @@ pub(super) use runtime::Kind;
 
 /// Inside a machine, the worker's environment says so: only there does a
 /// reporter exec'd from outside get the owner's rights.
-pub(crate) const INSIDE_ENV: &str = "VENDETTA_MACHINE";
+pub(crate) const INSIDE_ENV: &str = vendetta_protocol::MACHINE_ENV;
 /// What an attach pane's in-machine tmux client carries, so stale ones are reaped.
 pub(super) const ATTACH_ENV: &str = "VENDETTA_ATTACH";
 /// The in-machine tmux server.

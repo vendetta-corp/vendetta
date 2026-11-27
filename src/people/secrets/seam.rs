@@ -25,7 +25,7 @@ pub(crate) fn serve_agent(
 
 /// The schemes this worker's own plugins serve.
 pub(crate) fn local_schemes() -> Vec<String> {
-    crate::plugins::services::list()["services"]
+    vendetta_plugins::services::list()["services"]
         .as_array()
         .into_iter()
         .flatten()

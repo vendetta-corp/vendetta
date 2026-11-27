@@ -86,7 +86,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     let kept: Option<Served> = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let listed = crate::plugins::services::list();
+    let listed = vendetta_plugins::services::list();
     let serving = listed["services"]
         .as_array()
         .into_iter()
@@ -101,7 +101,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     if let Some(service) = serving {
         let name = service["name"].as_str().unwrap_or_default();
         let plugin = service["plugin"].as_str().unwrap_or_default().to_owned();
-        let answer = crate::plugins::services::call_as_worker(
+        let answer = vendetta_plugins::services::call_as_worker(
             name,
             ENDPOINT,
             json!({}),
@@ -141,7 +141,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     }
     let kept = kept?;
     let config = crate::config::load_current().ok()?;
-    crate::plugins::enabled_plugins(&config)
+    vendetta_plugins::enabled_plugins(&config.plugins)
         .any(|(name, _)| *name == kept.plugin)
         .then_some(kept.endpoint)
 }

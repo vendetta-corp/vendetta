@@ -54,7 +54,7 @@ pub(super) fn focused_window() -> Result<u32> {
 fn program(config: Option<&Path>) -> Result<Vec<String>> {
     // A worker outlives the binary an install replaces; name the file there now.
     let mut program = vec![
-        crate::plugins::sibling("vendetta")?
+        vendetta_plugins::sibling("vendetta")?
             .to_string_lossy()
             .into_owned(),
     ];

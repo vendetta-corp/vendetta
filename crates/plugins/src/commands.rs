@@ -2,7 +2,7 @@
 //! plugin's manifest names them, resolved from the config on disk, so they
 //! work while the worker is stopped. Built-in commands always win; a name two
 //! plugins claim, or a built-in's, registers nothing and is reported.
-use crate::{config::Config, plugins};
+use crate::Plugins;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -10,42 +10,42 @@ use std::collections::BTreeMap;
 /// A command as a plugin's table declares it (docs/plugins.md).
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Declared {
-    pub(super) name: String,
-    pub(super) description: String,
+pub struct Declared {
+    pub(crate) name: String,
+    pub(crate) description: String,
     /// Fixed arguments after the plugin's own argv.
     #[serde(default)]
-    pub(super) args: Vec<String>,
+    pub(crate) args: Vec<String>,
 }
 
 /// A command Vendetta's own plugins register, in its manifest: the name, its
 /// one-line description, and the fixed arguments after the plugin's argv.
-pub(super) type Shipped = (&'static str, &'static str, &'static [&'static str]);
+pub(crate) type Shipped = (&'static str, &'static str, &'static [&'static str]);
 
 /// A command `vendetta` runs for a plugin.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Registered {
-    pub(super) name: String,
-    pub(super) description: String,
-    pub(super) plugin: String,
+pub struct Registered {
+    pub(crate) name: String,
+    pub(crate) description: String,
+    pub(crate) plugin: String,
     /// What runs, before the global options and the rest of the arguments.
-    pub(super) argv: Vec<String>,
+    pub(crate) argv: Vec<String>,
 }
 
 /// The commands the config's enabled plugins register, and why any were not.
 #[derive(Debug, Default)]
-pub(crate) struct Commands {
-    pub(super) registered: Vec<Registered>,
-    pub(super) refused: Vec<String>,
+pub struct Commands {
+    pub(crate) registered: Vec<Registered>,
+    pub(crate) refused: Vec<String>,
 }
 
 impl Commands {
-    pub(crate) fn find(&self, name: &str) -> Option<&Registered> {
+    pub fn find(&self, name: &str) -> Option<&Registered> {
         self.registered.iter().find(|command| command.name == name)
     }
 
     /// The help's list of them, under its own heading.
-    pub(crate) fn help(&self) -> Option<String> {
+    pub fn help(&self) -> Option<String> {
         if self.registered.is_empty() {
             return None;
         }
@@ -73,9 +73,9 @@ impl Commands {
 
 /// Every command enabled plugins declare, before clashes are settled: the
 /// plugin, its argv, and the command.
-fn declared(config: &Config) -> Result<Vec<(String, Vec<String>, Declared)>> {
+fn declared(plugins: &Plugins) -> Result<Vec<(String, Vec<String>, Declared)>> {
     let mut found = Vec::new();
-    for plugin in plugins::with_commands(config)? {
+    for plugin in crate::with_commands(plugins)? {
         for command in plugin.commands {
             found.push((plugin.name.clone(), plugin.argv.clone(), command));
         }
@@ -84,10 +84,10 @@ fn declared(config: &Config) -> Result<Vec<(String, Vec<String>, Declared)>> {
 }
 
 /// The commands plugins register, given the built-in commands' names.
-pub(crate) fn resolve(config: &Config, builtins: &[String]) -> Result<Commands> {
+pub fn resolve(plugins: &Plugins, builtins: &[String]) -> Result<Commands> {
     let mut commands = Commands::default();
     let mut by_name: BTreeMap<String, Vec<(String, Vec<String>, Declared)>> = BTreeMap::new();
-    for (plugin, argv, command) in declared(config)? {
+    for (plugin, argv, command) in declared(plugins)? {
         by_name
             .entry(command.name.clone())
             .or_default()
@@ -123,8 +123,8 @@ pub(crate) fn resolve(config: &Config, builtins: &[String]) -> Result<Commands> 
 
 /// Each plugin command that clashes and is not registered, as a warning on
 /// stderr: from `vendetta config check`, and the worker as it loads plugins.
-pub(crate) fn report(config: &Config) {
-    match resolve(config, &crate::builtin_commands()) {
+pub fn report(plugins: &Plugins, builtins: &[String]) {
+    match resolve(plugins, builtins) {
         Ok(commands) => {
             for refused in commands.refused {
                 eprintln!("Plugin commands: {refused}");
@@ -136,7 +136,7 @@ pub(crate) fn report(config: &Config) {
 
 /// A command's name: lowercase letters, digits, and hyphens, starting with a
 /// letter, up to 64 characters.
-pub(super) fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -148,7 +148,7 @@ pub(super) fn valid_name(name: &str) -> bool {
 /// Runs `command` in place of this process: its argv, then the global
 /// options `vendetta` was given, then the rest of the arguments. The same
 /// terminal, stdin, stdout, and stderr; its exit code is the command's.
-pub(crate) fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result<()> {
+pub fn exec(command: &Registered, globals: &[String], rest: &[String]) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let (program, leading) = command
         .argv
@@ -166,8 +166,8 @@ pub(crate) fn exec(command: &Registered, globals: &[String], rest: &[String]) ->
 mod tests {
     use super::*;
 
-    fn config(text: &str) -> Config {
-        Config::parse(text, std::path::Path::new("config.toml")).unwrap()
+    fn config(text: &str) -> Plugins {
+        crate::parse_plugins(text).unwrap()
     }
 
     fn builtins() -> Vec<String> {
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn commands_are_checked_as_the_config_loads() {
-        let parse = |text: &str| Config::parse(text, std::path::Path::new("config.toml"));
+        let parse = crate::parse_plugins;
         // Vendetta's own plugins declare theirs; a config cannot.
         assert!(
             parse("[plugins.app]\n[[plugins.app.commands]]\nname = 'm'\ndescription = 'x'\n")

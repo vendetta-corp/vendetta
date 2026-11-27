@@ -300,9 +300,9 @@ fn plugin_listing() -> (Option<PathBuf>, bool) {
 }
 
 /// The commands enabled plugins register, from the config on disk.
-fn plugin_commands(config: Option<PathBuf>) -> Result<plugins::commands::Commands> {
+fn plugin_commands(config: Option<PathBuf>) -> Result<vendetta_plugins::commands::Commands> {
     let config = config::Config::load(config)?;
-    plugins::commands::resolve(&config, &builtin_commands())
+    vendetta_plugins::commands::resolve(&config.plugins, &builtin_commands())
 }
 
 fn main() -> Result<()> {
@@ -311,7 +311,10 @@ fn main() -> Result<()> {
     let (config_path, listing) = plugin_listing();
     let listed = listing.then(|| plugin_commands(config_path).ok()).flatten();
     let mut command = Cli::command();
-    if let Some(help) = listed.as_ref().and_then(plugins::commands::Commands::help) {
+    if let Some(help) = listed
+        .as_ref()
+        .and_then(vendetta_plugins::commands::Commands::help)
+    {
         command = command.after_help(help);
     }
     let cli = match Cli::from_arg_matches(&command.clone().get_matches()) {
@@ -353,7 +356,7 @@ fn main() -> Result<()> {
                 globals.extend([flag.to_owned(), value]);
             }
         }
-        return plugins::commands::exec(registered, &globals, rest);
+        return vendetta_plugins::commands::exec(registered, &globals, rest);
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
@@ -460,7 +463,7 @@ fn main() -> Result<()> {
     agents::relay::configure(&config.teams);
     if let Some(Action::Pair { json }) = cli.command {
         use std::os::unix::process::CommandExt;
-        let argv = plugins::pairing(&config, cli.config.as_deref(), json)?;
+        let argv = vendetta_plugins::pairing(&config.plugins, cli.config.as_deref(), json)?;
         let error = std::process::Command::new(&argv[0]).args(&argv[1..]).exec();
         return Err(error).with_context(|| format!("Run {}", argv[0]));
     }
