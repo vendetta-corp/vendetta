@@ -1123,7 +1123,7 @@ fn add(
     if tailnet.is_none() {
         println!(
             "Nothing serves their endpoint (127.0.0.1:{port}) beyond this computer: enable \
-             [plugins.tailscale], or serve it at {public_url} yourself."
+             the plugin that exposes (the `exposes` role), or serve it at {public_url} yourself."
         );
     }
     Ok(())
@@ -1273,7 +1273,7 @@ fn removal_lines(
         .as_ref()
         .and_then(|status| crate::plugins::tailnet::target(status, &format!("instance:{name}")));
     if let Some(served) = plugin {
-        let mut line = format!("tailscale serve https:{} → {target}", entry.port);
+        let mut line = format!("Exposed https:{} → {target}", entry.port);
         if let Some(service) = served["service"].as_str() {
             line.push_str(&format!(", and {service}"));
         }

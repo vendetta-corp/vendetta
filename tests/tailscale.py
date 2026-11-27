@@ -100,8 +100,9 @@ def scenario(fixture, control, admin_port):
                                    'Service: name vendetta, endpoint tcp:443). Then approve arch as its host '
                                    'there, or, once for every name, add the policy snippet'),
           admin['note'])
-    check('"svc:vendetta": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
-          admin)
+    # The plugin's steps, the policy among them.
+    copy = admin['fix_steps'][-1]['copy']
+    check('"svc:vendetta": ["tag:server"]' in copy and '"tcp:443"' in copy, admin)
     others_kept()
     check(serve()['Services']['svc:vendetta']['Web']['vendetta.test.ts.net:443']['Handlers']['/']
           ['Proxy'] == f'http://127.0.0.1:{admin_port}', serve())

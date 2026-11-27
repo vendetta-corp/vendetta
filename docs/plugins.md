@@ -195,6 +195,9 @@ says what to do:
 ]
 ```
 
+The plugin sends these steps and the snippet with its report; a plugin of your own that
+exposes sends its own (`note`, `fix_steps`, [protocol](protocol.md#tailscale)).
+
 The host must be a tagged machine (`tailscale up --advertise-tags=…`): Services are
 hosted only by tagged nodes, and the plugin serves names only there. People who reach
 this machine through a node share, not as members of the tailnet, may not reach its
