@@ -236,8 +236,8 @@ calls into the core.
 - The admin's worker audits each reveal and save with the person's name (`person`) and their agent
   as their worker described it, and passes the provider `Shared with NAME: REASON`. The
   admin's provider session never leaves the admin; a value crosses only in the answer.
-- Files: `src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `Given` in `mod.rs`),
-  `src/secrets/sight.rs` (what a caller sees, and who asks a provider).
+- Files: `src/people/secrets/` (`admin.rs`, `person.rs`, `seam.rs`, `given_of` in `mod.rs`),
+  `crates/secrets/src/sight.rs` (what a caller sees, and who asks a provider; `Given`).
 
 ## Proton Pass plugin
 
@@ -297,9 +297,9 @@ The owner's, 2026-11-18:
 
 ## Files
 
-`src/secrets/`: `mod.rs` (the methods' work, upkeep, hooks), `store.rs` (files),
+`crates/secrets/src/`: `lib.rs` (the methods' work, upkeep, hooks), `store.rs` (files),
 `policy.rs` (config, confirmation, visibility), `requests.rs` (approval requests in memory),
-`providers.rs` (routing to `secrets-SCHEME`), `cli.rs` (`vendetta secret`);
-`src/control/methods/secrets.rs` (who may call each method); `TokenSource::Secret` in
+`methods.rs` (who may call each method), `page.rs` (the Secrets page), `cli.rs` (`vendetta secret`);
+`src/secrets/` (the worker's `Secrets`, and `providers.rs`, routing to `secrets-SCHEME`); `TokenSource::Secret` in
 `crates/credentials/src/worker.rs`; `plugins/proton-pass`. Contract: `crates/protocol/src/secrets.rs`,
 `crates/credentials/src/secret_ref.rs`.

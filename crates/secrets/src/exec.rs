@@ -29,7 +29,7 @@ pub(crate) const PENDING_EXIT: i32 = 75;
 const SLACK: Duration = Duration::from_secs(60);
 
 #[derive(clap::Args)]
-pub(crate) struct ExecArgs {
+pub struct ExecArgs {
     /// NAME=REF: the variable NAME holds the value. Repeatable.
     #[arg(long = "env", value_name = "NAME=REF")]
     env: Vec<String>,
@@ -58,7 +58,7 @@ pub(crate) struct ExecArgs {
 }
 
 #[derive(clap::Args)]
-pub(crate) struct RequestArgs {
+pub struct RequestArgs {
     /// The values to ask for, as `vendetta secret search` prints them.
     #[arg(required = true, value_name = "REF")]
     references: Vec<String>,
@@ -76,7 +76,7 @@ pub(crate) struct RequestArgs {
 }
 
 #[derive(clap::Args)]
-pub(crate) struct SaveArgs {
+pub struct SaveArgs {
     /// The vault: its name or id, or SCHEME://VAULT when more than one manager runs.
     #[arg(long)]
     vault: String,

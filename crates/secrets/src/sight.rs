@@ -4,20 +4,100 @@
 //! or single items; and on a person's worker, everything the admin's
 //! provider lists for it, which the admin's side has already bounded.
 
-use super::{Who, actor_of, policy};
-use crate::people::secrets::{Context, Given, person, target_of};
-use vendetta_protocol::secrets::{GrantedBy, Policy, VaultName};
+use super::{Providers, Who, actor_of, policy};
+use serde::{Deserialize, Serialize};
+use vendetta_protocol::secrets::{Actor, AgentRef, GrantedBy, Policy, VaultName};
+
+/// What a person's worker says of a reveal or save, for the admin's audit:
+/// their word, shown as theirs, never trusted further.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Context {
+    /// Who asked on their side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Actor>,
+    /// What let it through there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted: Option<GrantedBy>,
+    /// The program `exec` runs, its file name alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<String>,
+}
+
+/// What the sharing store gives a target of the admin's passwords, by the
+/// provider's ids: whole vaults, and single items.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Given {
+    vaults: Vec<(String, String)>,
+    items: Vec<(String, String, String)>,
+}
+
+impl Given {
+    /// Gives a vault whole.
+    pub fn give_vault(&mut self, scheme: String, vault: String) {
+        self.vaults.push((scheme, vault));
+    }
+
+    /// Gives one item.
+    pub fn give_item(&mut self, scheme: String, vault: String, item: String) {
+        self.items.push((scheme, vault, item));
+    }
+
+    /// Each scheme it has a vault or item of.
+    pub fn schemes(&self) -> Vec<String> {
+        let mut schemes: Vec<String> = self
+            .vaults
+            .iter()
+            .map(|(scheme, _)| scheme.clone())
+            .chain(self.items.iter().map(|(scheme, _, _)| scheme.clone()))
+            .collect();
+        schemes.sort();
+        schemes.dedup();
+        schemes
+    }
+
+    /// Whether a vault shows: `Some(true)` given whole, `Some(false)` for
+    /// some of its items alone.
+    pub fn vault(&self, scheme: &str, vault: &str) -> Option<bool> {
+        if self.vaults.iter().any(|(s, v)| s == scheme && v == vault) {
+            Some(true)
+        } else {
+            self.items
+                .iter()
+                .any(|(s, v, _)| s == scheme && v == vault)
+                .then_some(false)
+        }
+    }
+
+    /// Whether an item is given, whole vault or itself.
+    pub fn item(&self, scheme: &str, vault: &str, item: &str) -> bool {
+        self.vault(scheme, vault) == Some(true)
+            || self
+                .items
+                .iter()
+                .any(|(s, v, i)| s == scheme && v == vault && i == item)
+    }
+}
+
+/// The container project an agent runs in, which the store's `project:`
+/// entries name: its machine's; none for an agent outside every container.
+pub fn target_of(agent: &AgentRef) -> Option<String> {
+    agent
+        .machine
+        .clone()
+        .filter(|machine| vendetta_protocol::valid_machine_name(machine))
+}
 
 /// Who asks a provider: what the admin's audit takes (`context`), and the
 /// container project the asking agent runs in, which the admin answers for.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Asker {
-    pub(crate) context: Context,
-    pub(crate) project: Option<String>,
+pub struct Asker {
+    pub context: Context,
+    pub project: Option<String>,
 }
 
 impl Asker {
-    pub(crate) fn of(who: &Who) -> Self {
+    pub fn of(who: &Who) -> Self {
         Self {
             context: Context {
                 actor: Some(actor_of(who)),
@@ -37,17 +117,6 @@ impl Asker {
         self.context.program = program;
         self
     }
-
-    /// Whether the admin's provider stands in for `scheme` for this asker:
-    /// on a person's worker, for a scheme none of its own plugins serves.
-    pub(crate) fn admin_serves(&self, scheme: &str) -> bool {
-        person::admin_serves(scheme, self.project.as_deref())
-    }
-
-    /// The schemes the admin's provider serves for this asker.
-    pub(crate) fn admin_schemes(&self) -> Vec<String> {
-        person::admin_schemes(self.project.as_deref())
-    }
 }
 
 /// What one caller sees without a card.
@@ -58,15 +127,15 @@ pub(crate) struct Sight<'a> {
 }
 
 impl<'a> Sight<'a> {
-    pub(crate) fn of(policy: &'a Policy, who: &Who) -> Self {
+    pub(crate) fn of(policy: &'a Policy, who: &Who, providers: &dyn Providers) -> Self {
         let given = match who {
-            Who::Agent(agent) => Given::for_agent(agent),
+            Who::Agent(agent) => providers.given(agent),
             _ => Given::default(),
         };
         Self {
             policy,
             given,
-            admin: Asker::of(who).admin_schemes(),
+            admin: providers.admin_schemes(Asker::of(who).project.as_deref()),
         }
     }
 
@@ -128,7 +197,6 @@ impl<'a> Sight<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::people::sharing::What;
     use vendetta_protocol::secrets::VaultSelector;
 
     fn name(id: &str, name: &str) -> VaultName {
@@ -144,17 +212,9 @@ mod tests {
             agent_vaults: vec![VaultSelector::parse("pass://Agents").unwrap()],
             ..Policy::default()
         };
-        let given = Given::from([
-            What::Vault {
-                scheme: "pass".into(),
-                vault: "v-team".into(),
-            },
-            What::Item {
-                scheme: "pass".into(),
-                vault: "v-home".into(),
-                item: "i-wifi".into(),
-            },
-        ]);
+        let mut given = Given::default();
+        given.give_vault("pass".into(), "v-team".into());
+        given.give_item("pass".into(), "v-home".into(), "i-wifi".into());
         let sight = Sight::with(&policy, given);
         assert!(sight.any("pass") && !sight.any("op"));
         assert!(sight.whole("pass", &name("v-agents", "Agents")));

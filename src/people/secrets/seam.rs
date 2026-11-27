@@ -14,10 +14,11 @@ pub(crate) fn serve_agent(
     agent: AgentRef,
     stop: &AtomicBool,
 ) -> Result<Value> {
-    crate::control::methods::secrets::serve_as(
+    vendetta_secrets::methods::serve_as(
+        crate::secrets::worker(),
         method,
         params,
-        &crate::secrets::Who::Agent(agent),
+        &vendetta_secrets::Who::Agent(agent),
         stop,
     )
 }
@@ -44,9 +45,7 @@ pub(crate) fn provider_call(
     let trusted = crate::secrets::worker()
         .trusted_providers()
         .into_iter()
-        .any(|(served, plugin)| {
-            served == scheme && plugin != crate::people::secrets::person::ADMIN_PLUGIN
-        });
+        .any(|(served, plugin)| served == scheme && plugin != vendetta_secrets::ADMIN_PLUGIN);
     if !trusted {
         return Err(anyhow!(
             "{}: no trusted provider serves {scheme} here",

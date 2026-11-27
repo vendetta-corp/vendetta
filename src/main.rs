@@ -198,7 +198,7 @@ enum Action {
     /// grants, the audit, and confirming the config's secrets.
     Secret {
         #[command(subcommand)]
-        command: secrets::cli::Command,
+        command: vendetta_secrets::cli::Command,
     },
     /// Check config.toml, or have the worker apply it now.
     Config {
@@ -403,7 +403,7 @@ fn main() -> Result<()> {
         return people::machines::cli::command(cli.config, command);
     }
     if let Some(Action::Secret { command }) = cli.command {
-        return secrets::cli::command(command);
+        return vendetta_secrets::cli::command(command);
     }
     if let Some(Action::Share(args)) = cli.command {
         return people::sharing::cli::share(args);

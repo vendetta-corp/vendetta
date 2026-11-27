@@ -76,7 +76,7 @@ pub(crate) fn serve(
 /// when the asking agent runs in one.
 fn given(person: &str, project: Option<&str>) -> Given {
     use crate::people::sharing::To;
-    Given::of(&match project {
+    super::given_of(&match project {
         Some(name) => To::Project {
             owner: Some(person.to_owned()),
             name: name.to_owned(),
@@ -418,7 +418,7 @@ mod tests {
 
     /// Team given whole, and one item of Drop.
     fn shared() -> Given {
-        Given::from([
+        crate::people::secrets::given_from([
             What::Vault {
                 scheme: "pass".into(),
                 vault: "v-team".into(),

@@ -132,7 +132,7 @@ final class MockSecrets: @unchecked Sendable {
     func sees(_ vault: Vault) -> Bool { configSee.contains(vault.id) || appSee.contains(vault.id) }
     func saves(_ vault: Vault) -> Bool { configSave.contains(vault.id) || appSave.contains(vault.id) }
 
-    /// The page as `src/secrets/page.rs` builds it now.
+    /// The page as `crates/secrets/src/page.rs` builds it now.
     func page(_ plugin: String, _ page: String) -> MockSocket.MockPage? {
         guard plugin == Self.plugin, page == Self.page else { return nil }
         var nodes: [String: JSON] = [:]

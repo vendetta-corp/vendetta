@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 const EVERY: Duration = Duration::from_secs(60);
 
-pub(crate) fn start() -> std::io::Result<()> {
-    let every = crate::worker::timer("SECRETS_SWEEP", EVERY);
+pub fn start() -> std::io::Result<()> {
+    let every = vendetta_protocol::timer("SECRETS_SWEEP", EVERY);
     std::thread::Builder::new()
         .name("secrets-sweep".into())
         .spawn(move || {

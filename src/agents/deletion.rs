@@ -299,7 +299,7 @@ pub(crate) fn carry_out(confirmed: &Deletion, hosts: &Hosts, chooser: u32) -> Re
         crate::people::peers::notes::forget(key);
     }
     // A deleted conversation's grants end with it.
-    crate::secrets::forget(|key| gone.iter().any(|deleted| deleted == key));
+    crate::secrets::worker().forget(|key| gone.iter().any(|deleted| deleted == key));
     let processes: Vec<String> = fresh
         .entries
         .iter()

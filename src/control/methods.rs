@@ -3782,7 +3782,6 @@ mod desktop;
 mod launch;
 mod overview;
 mod schedules;
-pub(crate) mod secrets;
 mod teams;
 
 /// One worker method: its handler gets the method's name and arguments.

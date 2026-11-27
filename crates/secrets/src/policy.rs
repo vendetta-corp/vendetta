@@ -18,7 +18,7 @@ pub(crate) const SHIPPED_PROVIDER: (&str, &str) = ("pass", "proton-pass");
 
 /// Config's secrets as the file reads now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FromConfig {
+pub struct FromConfig {
     pub policy: Policy,
     /// Every `{ secret = REF }` in a `[plugins.NAME]` table, `new` unset.
     pub references: Vec<ConfigReference>,
@@ -39,11 +39,8 @@ impl FromConfig {
 }
 
 /// The config file the worker runs with, read now: an absent file has none.
-pub(crate) fn read_config() -> Result<FromConfig> {
-    let path = crate::agents::master_start::config_path()
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(crate::config::default_path);
-    let raw = match std::fs::read_to_string(&path) {
+pub fn read_config(path: &std::path::Path) -> Result<FromConfig> {
+    let raw = match std::fs::read_to_string(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         other => other.with_context(|| format!("Read {}", path.display()))?,
     };
