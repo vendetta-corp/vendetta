@@ -3,16 +3,10 @@
 //! projects listed with it, and kept until the owner picks another; and its
 //! folder, once the worker has seen one, so a new agent can start there after
 //! its last agent and terminal session are gone.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::BTreeMap,
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 
 const FILE: &str = "canvas.json";
 /// The most projects kept.
@@ -225,49 +219,18 @@ fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Save
 }
 
 fn read(dir: &Path) -> Result<Saved> {
-    let file = match vendetta_protocol::open_state_file(dir, FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Saved::default());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "The saved project colors exceed their size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid saved project colors")
+    vendetta_protocol::load_state(
+        dir,
+        FILE,
+        MAX_BYTES,
+        "The saved project colors exceed their size limit",
+        "Invalid saved project colors",
+    )
 }
 
 fn write(dir: &Path, saved: &Saved) -> Result<()> {
-    let raw = serde_json::to_vec(saved)?;
-    let temporary = dir.join(format!(
-        "{}.canvas.tmp",
-        vendetta_protocol::process::uuid()?
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(FILE))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    let temporary = format!("{}.canvas.tmp", vendetta_protocol::process::uuid()?);
+    vendetta_protocol::write_state(dir, FILE, &temporary, &serde_json::to_vec(saved)?)
 }
 
 #[cfg(test)]
@@ -400,7 +363,10 @@ mod tests {
             }
         );
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(state.join(FILE)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(state.join(FILE))
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o077, 0);
     }
 

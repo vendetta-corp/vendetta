@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     os::unix::{
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         process::CommandExt,
@@ -217,50 +217,28 @@ impl Paths {
             raw.len() <= MAX_STATE_BYTES as usize,
             "Notification state exceeds size limit"
         );
-        let temporary = self
-            .dir
-            .join(format!(".{}.tmp", vendetta_protocol::process::uuid()?));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(&raw)?;
-            fs::rename(&temporary, self.dir.join(name))?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+        let temporary = format!(".{}.tmp", vendetta_protocol::process::uuid()?);
+        vendetta_protocol::write_atomic(
+            &self.dir.join(temporary),
+            &self.dir.join(name),
+            &raw,
+            vendetta_protocol::Atomic {
+                nofollow: false,
+                sync: false,
+                ..vendetta_protocol::Atomic::PRIVATE
+            },
+        )
     }
 
     fn load<T: serde::de::DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
-        let file = match self.open(name, false) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            file.metadata()?.len() <= MAX_STATE_BYTES,
-            "Notification state exceeds size limit"
-        );
-        let mut raw = Vec::new();
-        file.take(MAX_STATE_BYTES + 1).read_to_end(&mut raw)?;
-        ensure!(
-            raw.len() <= MAX_STATE_BYTES as usize,
-            "Notification state exceeds size limit"
-        );
-        Ok(Some(
-            serde_json::from_slice(&raw).context("Read notification worker state")?,
-        ))
+        let raw = vendetta_protocol::read_state(
+            &self.dir,
+            name,
+            MAX_STATE_BYTES,
+            "Notification state exceeds size limit",
+        )?;
+        raw.map(|raw| serde_json::from_slice(&raw).context("Read notification worker state"))
+            .transpose()
     }
 }
 

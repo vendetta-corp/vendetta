@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    fs::{self, OpenOptions},
+    io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{
@@ -638,24 +638,13 @@ fn directory() -> PathBuf {
 }
 
 fn load<T: serde::de::DeserializeOwned + Default>(dir: &Path, name: &str) -> Result<T> {
-    let file = match vendetta_protocol::open_state_file(dir, name, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(T::default());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_STATE + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_STATE,
-        "{name} exceeds its size limit"
-    );
-    serde_json::from_slice(&raw).with_context(|| format!("Invalid {name}"))
+    vendetta_protocol::load_state(
+        dir,
+        name,
+        MAX_STATE,
+        format!("{name} exceeds its size limit"),
+        format!("Invalid {name}"),
+    )
 }
 
 fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
@@ -664,27 +653,8 @@ fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
         raw.len() as u64 <= MAX_STATE,
         "{name} exceeds its size limit"
     );
-    let temporary = dir.join(format!(
-        ".{}.{name}.tmp",
-        vendetta_protocol::process::uuid()?
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        fs::rename(&temporary, dir.join(name))?;
-        File::open(dir)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
+    let temporary = format!(".{}.{name}.tmp", vendetta_protocol::process::uuid()?);
+    vendetta_protocol::write_state(dir, name, &temporary, &raw)
 }
 
 fn update_in<S, T>(
