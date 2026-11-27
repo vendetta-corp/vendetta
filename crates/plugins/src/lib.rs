@@ -120,7 +120,7 @@ const KEYS: Manifest = Manifest {
     ..HOST_ONLY
 };
 
-const SHIPPED: [(&str, Manifest); 29] = [
+const SHIPPED: [(&str, Manifest); 30] = [
     (
         APP,
         Manifest {
@@ -230,6 +230,13 @@ const SHIPPED: [(&str, Manifest); 29] = [
         Manifest {
             delivers_alerts: true,
             ..NONE
+        },
+    ),
+    (
+        "desktop-alerts",
+        Manifest {
+            delivers_alerts: true,
+            ..HOST_ONLY
         },
     ),
     (SPEECH, NONE),
@@ -1232,6 +1239,9 @@ mod tests {
         let config = load("[plugins.hud]\n[plugins.ntfy]\n[plugins.app]\n").unwrap();
         assert!(config["hud"].manifest("hud").host_only);
         assert!(config["ntfy"].manifest("ntfy").delivers_alerts);
+        let desktop = load("[plugins.desktop-alerts]\n").unwrap();
+        let desktop = desktop["desktop-alerts"].manifest("desktop-alerts");
+        assert!(desktop.delivers_alerts && desktop.host_only);
         let app = config["app"].manifest("app");
         assert!(app.serves_apps && !app.host_only && !app.delivers_alerts);
         assert!(load("[plugins.hud]\nhost_only = true\n").is_err());

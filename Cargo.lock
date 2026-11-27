@@ -4148,6 +4148,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-desktop-alerts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
 name = "vendetta-dictation"
 version = "0.1.0"
 dependencies = [
