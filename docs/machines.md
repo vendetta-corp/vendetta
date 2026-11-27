@@ -45,6 +45,7 @@ state directory, changed only through `vendetta machine project` and the apps:
 | `vendetta machine project add --new NAME` | An empty repository with one commit in `[machines] checkouts`/NAME. |
 | `vendetta machine project add --clone URL [NAME]` | `git clone URL` there, with your git credentials. |
 | `vendetta machine project remove NAME [--delete-folder]` | Lists what goes, then removes the container, its volumes, and its clone, and the project's folder when Vendetta made it (`--new` or `--clone`); a folder you brought (`--existing`) stays unless `--delete-folder`. Before you confirm it warns, plainly, of work that would be lost: uncommitted changes and commits on no remote in a folder that goes, and the machine's uncommitted changes and unfetched branches. Shares of it end first. From the apps, its conversations, each listed, go too, with their chats and topics. |
+| `vendetta machine project set NAME --tags a,b` | Its machine's tags, replacing what it had (`""` for none). |
 | `vendetta machine project list` | The container projects as JSON. |
 
 The admin adds `--person PERSON` to these and to `start`, `stop`, `recreate`, `fetch`, and
@@ -62,7 +63,8 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 |---|---|---|
 | `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
 | `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
-| `[machines.boxes.NAME]` | none | A [box](#on-another-computer): `ssh`, `runtime`, `runtime_path`, `ssh_config`. |
+| `[machines.boxes.NAME]` | none | A [box](#on-another-computer): `ssh`, `runtime`, `runtime_path`, `ssh_config`, and `tags`, its machines' tags. |
+| `[worker] tags` | `[]` | This computer's tags, as a place agents run. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"registry.example.com/gngeorgiev/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |

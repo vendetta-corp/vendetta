@@ -95,6 +95,35 @@ pub(crate) struct BoxSettings {
     /// An SSH config file read in place of `~/.ssh/config`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) ssh_config: Option<PathBuf>,
+    /// The owner's tags for its machines, which agents select by: the
+    /// core's, never the provisioner's.
+    #[serde(default, skip_serializing)]
+    pub(crate) tags: Vec<String>,
+}
+
+/// The most tags one place carries.
+const MAX_TAGS: usize = 16;
+
+/// A tag: 1 to 32 of a-z, 0-9, '.', '_', '-', starting with a letter or digit.
+pub(crate) fn valid_tag(tag: &str) -> bool {
+    (1..=32).contains(&tag.len())
+        && tag.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// `tags`, as `what` names them: valid, distinct, and at most 16.
+pub(crate) fn validate_tags(what: &str, tags: &[String]) -> Result<()> {
+    ensure!(tags.len() <= MAX_TAGS, "{what}: at most {MAX_TAGS} tags");
+    for (at, tag) in tags.iter().enumerate() {
+        ensure!(
+            valid_tag(tag),
+            "{what}: {tag:?} is not a tag: 1 to 32 of a-z, 0-9, '.', '_', '-', starting with a letter or digit"
+        );
+        ensure!(!tags[..at].contains(tag), "{what}: {tag} is given twice");
+    }
+    Ok(())
 }
 
 fn podman() -> String {
@@ -147,6 +176,8 @@ pub(crate) struct Project {
     pub(super) memory: Option<String>,
     /// The box it runs on, else this computer.
     pub(super) on_box: Option<String>,
+    /// The owner's tags for its machine.
+    pub(crate) tags: Vec<String>,
 }
 
 /// Bytes a memory limit such as `512m` or `2g` names.
@@ -300,8 +331,10 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
             matches!(settings.runtime.as_str(), "docker" | "podman"),
             "machines.boxes.{name}: runtime must be docker or podman"
         );
+        validate_tags(&format!("machines.boxes.{name}.tags"), &settings.tags)?;
     }
     for (name, project) in &settings.projects {
+        validate_tags(&format!("{name}: tags"), &project.tags)?;
         if let Some(on) = &project.on_box {
             ensure!(
                 settings.boxes.contains_key(on),
@@ -401,7 +434,14 @@ impl Machine {
             on_box: project
                 .on_box
                 .as_ref()
-                .and_then(|on| Some((on.clone(), settings.boxes.get(on)?.clone()))),
+                // Its box's tags are no part of the machine: a change relinks nothing.
+                .and_then(|on| {
+                    let on_box = BoxSettings {
+                        tags: Vec::new(),
+                        ..settings.boxes.get(on)?.clone()
+                    };
+                    Some((on.clone(), on_box))
+                }),
             container,
             repo: repo.clone(),
             clone: clone_of(state, name),
@@ -554,6 +594,7 @@ mod tests {
                     repo: repo.into(),
                     memory: memory.map(str::to_owned),
                     on_box: None,
+                    tags: Vec::new(),
                 },
             );
             settings
@@ -600,6 +641,7 @@ mod tests {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
                 on_box: None,
+                tags: Vec::new(),
             },
         );
         let machine = Machine::new(&settings, "groceries", folder.path()).unwrap();
@@ -631,6 +673,44 @@ mod tests {
     }
 
     #[test]
+    fn tags_are_plain_distinct_and_few_and_a_boxs_are_the_cores() {
+        assert!(validate_tags("t", &["gpu".into(), "eu-1".into(), "a.b_c".into()]).is_ok());
+        for bad in [
+            vec!["GPU".to_owned()],
+            vec!["-x".into()],
+            vec!["".into()],
+            vec!["a b".into()],
+            vec!["x".repeat(33)],
+            vec!["gpu".into(), "gpu".into()],
+        ] {
+            assert!(validate_tags("t", &bad).is_err(), "{bad:?}");
+        }
+        assert!(validate_tags("t", &(0..17).map(|i| format!("t{i}")).collect::<Vec<_>>()).is_err());
+        let mut settings = settings(
+            "[boxes.lab]\nssh = \"me@lab\"\ntags = [\"gpu\"]\n[boxes.bad]\nssh = \"me@bad\"\n",
+        );
+        assert_eq!(settings.boxes["lab"].tags, ["gpu"]);
+        // The provisioner is never given them.
+        let sent = serde_json::to_value(&settings.boxes["lab"]).unwrap();
+        assert!(sent.get("tags").is_none(), "{sent}");
+        settings.projects.insert(
+            "g".into(),
+            Project {
+                repo: "/r".into(),
+                memory: None,
+                on_box: Some("lab".into()),
+                tags: vec!["fast".into()],
+            },
+        );
+        assert!(validate(&settings).is_ok());
+        // Nor is the machine: a tag changed relinks nothing.
+        let machine = Machine::new(&settings, "g", Path::new("/s")).unwrap();
+        assert!(machine.on_box.unwrap().1.tags.is_empty());
+        settings.boxes.get_mut("bad").unwrap().tags = vec!["No".into()];
+        assert!(validate(&settings).is_err());
+    }
+
+    #[test]
     fn a_machine_names_its_container_volumes_and_clone() {
         let mut settings = Settings::default();
         settings.projects.insert(
@@ -639,6 +719,7 @@ mod tests {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
                 on_box: None,
+                tags: Vec::new(),
             },
         );
         let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();
