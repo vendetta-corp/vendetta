@@ -695,6 +695,24 @@ impl Session {
                 })
                 .expect("a method for people's services")
             }
+            // The admin's call of a service that takes it, run here on its behalf.
+            crate::people::remote_services::METHOD => {
+                ensure!(
+                    self.person.admin && !self.directory().me.admin,
+                    "admin_only: only the admin calls a person's services"
+                );
+                crate::control::server::while_connected(
+                    &self.watched,
+                    &AtomicBool::new(false),
+                    |stop| {
+                        crate::people::remote_services::serve(
+                            vendetta_protocol::Remote::Admin,
+                            params,
+                            stop,
+                        )
+                    },
+                )
+            }
             // A person's agents on vaults the admin shares with them.
             method if crate::people::secrets::METHODS.contains(&method) => {
                 ensure!(

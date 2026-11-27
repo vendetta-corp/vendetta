@@ -855,6 +855,18 @@ fn serve(
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
                     vendetta_plugins::ui::wait(call, &answer, vendetta_plugins::ui::COMMAND_TIME)
                 })(),
+                // In a machine, its host's link calls the services that take it.
+                crate::people::remote_services::METHOD => (|| -> Result<Value> {
+                    ensure!(reporter, "{method} is only for this machine's host");
+                    let peer = writer.lock().unwrap().try_clone()?;
+                    while_connected(&peer, stop, |stop| {
+                        crate::people::remote_services::serve(
+                            vendetta_protocol::Remote::Host,
+                            params,
+                            stop,
+                        )
+                    })
+                })(),
                 // In a machine, its host's link reads and answers plugin commands.
                 "host_take" | "host_reply" | "host_calls" => (|| -> Result<Value> {
                     ensure!(reporter, "{method} is only for this machine's host");
@@ -911,6 +923,26 @@ fn serve(
                 "service_call" => (|| -> Result<Value> {
                     let service = params["service"].as_str().unwrap_or_default();
                     let method = params["method"].as_str().unwrap_or_default();
+                    // Another worker's copy: a machine's, every machine's, or a person's.
+                    if let Some(at) = params.get("at").filter(|at| !at.is_null()) {
+                        let at: vendetta_protocol::At = serde_json::from_value(at.clone())
+                            .context(
+                                "at is {machine: NAME}, {machines: \"all\"}, or {person: NAME}",
+                            )?;
+                        control.owner_check().map_err(|why| {
+                            anyhow::anyhow!(
+                                "service_refused: only supervised plugins and the owner call another worker's services: {why}"
+                            )
+                        })?;
+                        let deadline = params["deadline_ms"].as_u64().map(Duration::from_millis);
+                        return crate::people::remote_services::call(
+                            &at,
+                            service,
+                            method,
+                            params["args"].clone(),
+                            deadline,
+                        );
+                    }
                     // A person's plugins may use the admin's copy.
                     if let Some(plugin) = supervision.plugin(peer_pid)
                         && let Some(route) = crate::people::shared_services::route(service, method)

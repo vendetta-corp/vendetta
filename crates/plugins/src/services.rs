@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{
-    Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, ServiceCall,
+    Caller, CallerKind, Event, MethodDeclaration, PeopleDeclaration, Remote, ServiceCall,
     ServiceDeclaration, valid_service_name,
 };
 
@@ -43,6 +43,8 @@ struct Method {
     people: Option<PeopleDeclaration>,
     /// The method's own bounds, listed for callers.
     limits: std::collections::BTreeMap<String, u64>,
+    /// Which other workers may call this worker's copy.
+    remote: Vec<Remote>,
 }
 
 #[derive(Clone, Debug)]
@@ -172,6 +174,12 @@ fn method(declared: &MethodDeclaration) -> Result<Method> {
         max_calls,
         people,
         limits: declared.limits.clone(),
+        remote: {
+            let mut remote = declared.remote.clone();
+            remote.sort_by_key(|from| *from as u8);
+            remote.dedup();
+            remote
+        },
     })
 }
 
@@ -306,6 +314,7 @@ pub fn list() -> Value {
                         "max_calls": method.max_calls,
                         "people": method.people,
                         "limits": method.limits,
+                        "remote": method.remote,
                     })).collect::<Vec<_>>(),
                 })
             })
@@ -320,6 +329,21 @@ pub fn callers(service: &str, method: &str) -> Result<Vec<CallerKind>> {
     let registry = registry().lock().unwrap();
     let (_, found) = find(&registry, service, method)?;
     Ok(found.callers.clone())
+}
+
+/// Refuses a call from another worker, `from`, unless the method takes it.
+pub fn takes_remote(service: &str, method: &str, from: Remote) -> Result<()> {
+    let registry = registry().lock().unwrap();
+    let (_, found) = find(&registry, service, method)?;
+    ensure!(
+        found.remote.contains(&from),
+        "service_refused: {service} {method} takes no call from {}",
+        match from {
+            Remote::Host => "the host",
+            Remote::Admin => "the admin",
+        }
+    );
+    Ok(())
 }
 
 /// Whether a plugin of this worker serves the method.
@@ -600,6 +624,53 @@ mod tests {
             plugin: Some("messaging".into()),
             on_behalf: None,
         }
+    }
+
+    #[test]
+    fn only_a_method_declaring_a_remote_takes_its_calls() {
+        let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let connection = 7101;
+        set(
+            connection,
+            "shared",
+            &json!([{"name": "remote-test", "methods": [
+                {"name": "reload", "remote": ["host", "admin", "host"]},
+                {"name": "status", "remote": ["host"]},
+                {"name": "local"},
+            ]}]),
+        )
+        .unwrap();
+        takes_remote("remote-test", "reload", Remote::Host).unwrap();
+        takes_remote("remote-test", "reload", Remote::Admin).unwrap();
+        takes_remote("remote-test", "status", Remote::Host).unwrap();
+        for (method, from) in [("status", Remote::Admin), ("local", Remote::Host)] {
+            let refused = takes_remote("remote-test", method, from)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.starts_with("service_refused"), "{refused}");
+        }
+        assert!(
+            takes_remote("remote-test", "missing", Remote::Host)
+                .unwrap_err()
+                .to_string()
+                .starts_with("service_unknown")
+        );
+        let bad = set(
+            connection,
+            "shared",
+            &json!([{"name": "remote-test", "methods": [{"name": "x", "remote": ["machine"]}]}]),
+        );
+        assert!(bad.is_err());
+        let listed = list();
+        let ours = listed["services"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "remote-test")
+            .unwrap();
+        assert_eq!(ours["methods"][0]["remote"], json!(["host", "admin"]));
+        assert_eq!(ours["methods"][2]["remote"], json!([]));
+        forget(connection);
     }
 
     #[test]
