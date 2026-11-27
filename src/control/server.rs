@@ -724,6 +724,21 @@ fn serve(
         .machine_link(reporter)
         .prompts(prompts)
         .sharing_scans(scans);
+    // The supervised plugin calling `method`, refused to any other caller.
+    let supervised = |method: &str| {
+        supervision
+            .plugin(peer_pid)
+            .with_context(|| format!("{method} is only available to supervised plugins"))
+    };
+    // A supervised plugin publishing UI, never in the worker's own name.
+    let ui_plugin = |method: &str| {
+        let plugin = supervised(method)?;
+        ensure!(
+            plugin != crate::plugins::ui::WORKER,
+            "{method}: the name {plugin} is the worker's own"
+        );
+        Ok::<_, anyhow::Error>(plugin)
+    };
     let mut subscription: Option<(u64, JoinHandle<()>)> = None;
     let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
     let mut proxy_reported = false;
@@ -790,9 +805,7 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "set_providers" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("set_providers is only available to supervised plugins")?;
+                    let plugin = supervised("set_providers")?;
                     crate::people::connections::set(connection, &plugin, &params["providers"])?;
                     declared_providers = true;
                     crate::people::connections::plumb(
@@ -802,13 +815,7 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_set_contributions" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("ui_set_contributions is only available to supervised plugins")?;
-                    ensure!(
-                        plugin != crate::plugins::ui::WORKER,
-                        "ui_set_contributions: the name {plugin} is the worker's own"
-                    );
+                    let plugin = ui_plugin("ui_set_contributions")?;
                     published_ui = true;
                     if crate::plugins::ui::set_contributions(
                         connection,
@@ -822,13 +829,7 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_set_page" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("ui_set_page is only available to supervised plugins")?;
-                    ensure!(
-                        plugin != crate::plugins::ui::WORKER,
-                        "ui_set_page: the name {plugin} is the worker's own"
-                    );
+                    let plugin = ui_plugin("ui_set_page")?;
                     published_ui = true;
                     if crate::plugins::ui::set_page(connection, &plugin, &params)? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
@@ -836,13 +837,7 @@ fn serve(
                     Ok(json!({}))
                 })(),
                 "ui_remove_page" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("ui_remove_page is only available to supervised plugins")?;
-                    ensure!(
-                        plugin != crate::plugins::ui::WORKER,
-                        "ui_remove_page: the name {plugin} is the worker's own"
-                    );
+                    let plugin = ui_plugin("ui_remove_page")?;
                     let page = params["page"].as_str().unwrap_or_default();
                     if crate::plugins::ui::remove_page(connection, &plugin, page) {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
@@ -865,29 +860,15 @@ fn serve(
                     if params["since"].is_null()
                         && let Some(sets) = crate::plugins::ui::fresh(plugin, page)
                     {
-                        hub.lock().unwrap().publish(&Event::UiWanted {
-                            plugin: plugin.to_owned(),
-                            page: page.to_owned(),
+                        want_page(hub, plugin, page, || {
+                            crate::plugins::ui::fresh(plugin, page).is_some_and(|now| now == sets)
                         });
-                        let start = std::time::Instant::now();
-                        while crate::plugins::ui::fresh(plugin, page).is_some_and(|now| now == sets)
-                            && start.elapsed() < crate::plugins::ui::WANTED_TIME
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(25));
-                        }
                     }
                     // A page its plugin builds on request: ask, and wait for it.
                     if crate::plugins::ui::wanted(plugin, page) {
-                        hub.lock().unwrap().publish(&Event::UiWanted {
-                            plugin: plugin.to_owned(),
-                            page: page.to_owned(),
+                        want_page(hub, plugin, page, || {
+                            crate::plugins::ui::wanted(plugin, page)
                         });
-                        let start = std::time::Instant::now();
-                        while crate::plugins::ui::wanted(plugin, page)
-                            && start.elapsed() < crate::plugins::ui::WANTED_TIME
-                        {
-                            std::thread::sleep(std::time::Duration::from_millis(25));
-                        }
                     }
                     crate::plugins::ui::read_page(plugin, page, params["since"].as_u64())
                 })(),
@@ -930,9 +911,7 @@ fn serve(
                 // A supervised plugin prompts an agent in its own name: the
                 // chat shows the prompt as its, never as the owner's.
                 "plugin_prompt" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("plugin_prompt is only available to supervised plugins")?;
+                    let plugin = supervised("plugin_prompt")?;
                     let id = params["id"]
                         .as_str()
                         .context("plugin_prompt names an agent id")?;
@@ -987,27 +966,17 @@ fn serve(
                     if method == "host_take" {
                         return crate::people::machines::host_calls::take(call);
                     }
-                    let result = match params["error"].as_str() {
-                        Some(error) => Err(error.chars().take(400).collect()),
-                        None => Ok(params["result"].clone()),
-                    };
+                    let result = reply_result(&params);
                     crate::people::machines::host_calls::reply(call, result)?;
                     Ok(json!({}))
                 })(),
                 "ui_take" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("ui_take is only available to supervised plugins")?;
+                    supervised("ui_take")?;
                     crate::plugins::ui::take(connection, params["call"].as_u64().unwrap_or(0))
                 })(),
                 "ui_reply" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("ui_reply is only available to supervised plugins")?;
-                    let result = match params["error"].as_str() {
-                        Some(error) => Err(error.chars().take(400).collect()),
-                        None => Ok(params["result"].clone()),
-                    };
+                    supervised("ui_reply")?;
+                    let result = reply_result(&params);
                     crate::plugins::ui::reply(
                         connection,
                         params["call"].as_u64().unwrap_or(0),
@@ -1017,9 +986,7 @@ fn serve(
                 })(),
                 "provider_inherits" => Ok(crate::people::connections::inherits()),
                 "set_services" => (|| -> Result<Value> {
-                    let plugin = supervision
-                        .plugin(peer_pid)
-                        .context("set_services is only available to supervised plugins")?;
+                    let plugin = supervised("set_services")?;
                     crate::plugins::services::set(connection, &plugin, &params["services"])?;
                     declared_services = true;
                     hub.lock().unwrap().publish(&Event::Services);
@@ -1092,19 +1059,12 @@ fn serve(
                     })
                 })(),
                 "service_take" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("service_take is only available to supervised plugins")?;
+                    supervised("service_take")?;
                     crate::plugins::services::take(connection, params["call"].as_u64().unwrap_or(0))
                 })(),
                 "service_reply" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("service_reply is only available to supervised plugins")?;
-                    let result = match params["error"].as_str() {
-                        Some(error) => Err(error.chars().take(400).collect()),
-                        None => Ok(params["result"].clone()),
-                    };
+                    supervised("service_reply")?;
+                    let result = reply_result(&params);
                     crate::plugins::services::reply(
                         connection,
                         params["call"].as_u64().unwrap_or(0),
@@ -1115,9 +1075,7 @@ fn serve(
                 // A change in what a plugin's service serves, for the events
                 // its declaration names.
                 "raise_event" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("raise_event is only available to supervised plugins")?;
+                    supervised("raise_event")?;
                     let kind = params["kind"].as_str().unwrap_or_default();
                     ensure!(
                         crate::plugins::services::raises(connection, kind),
@@ -1132,9 +1090,7 @@ fn serve(
                 })(),
                 // A plugin's own schedules, by its name as the id's prefix.
                 "schedule_upsert" | "schedule_remove" => (|| -> Result<Value> {
-                    let plugin = supervision.plugin(peer_pid).with_context(|| {
-                        format!("{method} is only available to supervised plugins")
-                    })?;
+                    let plugin = supervised(&method)?;
                     if method == "schedule_upsert" {
                         crate::scheduling::plugin_upsert(&plugin, params["schedule"].clone())
                     } else {
@@ -1145,9 +1101,7 @@ fn serve(
                     }
                 })(),
                 "provider_targets" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("provider_targets is only available to supervised plugins")?;
+                    supervised("provider_targets")?;
                     let provider = params["provider"].as_str().unwrap_or_default();
                     ensure!(
                         crate::people::connections::git_hosts()
@@ -1271,9 +1225,7 @@ fn serve(
                 }
                 // Held while this connection lasts; the plugin sets it again on its next.
                 "set_command_mode" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("set_command_mode is only available to supervised plugins")?;
+                    supervised("set_command_mode")?;
                     let args: vendetta_protocol::rpc::agents::SetCommandMode =
                         serde_json::from_value(params)?;
                     ensure!(
@@ -1293,9 +1245,7 @@ fn serve(
                 "command_mode" => Ok(json!({"devices": crate::agents::command_feed::devices()})),
                 // The owner speaks to the Master: what the feed holds goes with their words.
                 "command_feed_take" => (|| -> Result<Value> {
-                    supervision
-                        .plugin(peer_pid)
-                        .context("command_feed_take is only available to supervised plugins")?;
+                    supervised("command_feed_take")?;
                     let _: vendetta_protocol::rpc::agents::CommandFeedTake =
                         serde_json::from_value(params)?;
                     Ok(serde_json::to_value(
@@ -1429,6 +1379,27 @@ fn serve(
 /// Who calls a `secret_*` method: a supervised plugin by its live manifest,
 /// else the nearest agent, else the owner's terminal (never a plugin let
 /// through as the owner), or why none.
+/// A plugin's answer to a call: its error, cut to 400 characters, or its result.
+fn reply_result(params: &Value) -> std::result::Result<Value, String> {
+    match params["error"].as_str() {
+        Some(error) => Err(error.chars().take(400).collect()),
+        None => Ok(params["result"].clone()),
+    }
+}
+
+/// Asks `plugin` for `page` and waits, at most the UI's wanted time, while
+/// `waiting` holds.
+fn want_page(hub: &Arc<Mutex<Hub>>, plugin: &str, page: &str, waiting: impl Fn() -> bool) {
+    hub.lock().unwrap().publish(&Event::UiWanted {
+        plugin: plugin.to_owned(),
+        page: page.to_owned(),
+    });
+    let start = std::time::Instant::now();
+    while waiting() && start.elapsed() < crate::plugins::ui::WANTED_TIME {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
 fn secrets_caller(
     control: &mut Control,
     supervision: &Supervision,
