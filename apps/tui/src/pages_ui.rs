@@ -1514,9 +1514,7 @@ impl Screen {
         }
         // A card's answers, by their number.
         if let KeyCode::Char(digit @ '1'..='9') = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
             && action.is_none()
         {
             self.answer(usize::from(digit as u8 - b'1'));
@@ -1613,9 +1611,7 @@ impl Screen {
         };
         let mut filter = view.filter.clone();
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             filter.query.push(character);
         } else {
@@ -1816,9 +1812,7 @@ impl Screen {
         // In a field, keys type (Space flips a switch); the arrows, Tab, and
         // Enter move between the fields and on to the choices.
         if let Some(at) = asking.typing {
-            let plain = !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let plain = crate::keys::plain(&key);
             let toggle = asking.ask.fields[at].toggle;
             match key.code {
                 KeyCode::Esc => self.asking = None,
@@ -1856,11 +1850,7 @@ impl Screen {
             return;
         }
         let picked = match (key.code, action) {
-            (KeyCode::Char(digit @ '1'..='9'), _)
-                if !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            (KeyCode::Char(digit @ '1'..='9'), _) if crate::keys::plain(&key) => {
                 Some(usize::from(digit as u8 - b'1'))
             }
             (_, Some(Action::Confirm)) => asking.selected,
@@ -2324,9 +2314,7 @@ impl Screen {
             return;
         };
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             if composer.text.chars().count() < page_marks::MAX_NOTE {
                 composer.text.push(character);
@@ -2426,9 +2414,7 @@ impl Screen {
         // The message is row `count`, after the marks.
         let on_message = sending.selected >= count;
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             sending.selected = count;
             sending.text.push(character);
@@ -2766,9 +2752,7 @@ impl Screen {
             return;
         }
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             prompt.text.push(character);
             return;

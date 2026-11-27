@@ -1,7 +1,7 @@
 //! The chooser's shared modal look: a centered frame, labeled fields, action
 //! menus, and key hints. Screens keep their own state and key handling.
 use crate::keys::{Action, Keys};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
@@ -411,9 +411,7 @@ impl<T: Clone> Menu<T> {
             }
             _ => {
                 if let KeyCode::Char(c) = key.code
-                    && !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && crate::keys::plain(&key)
                     && let Some(item) = self.items.iter().find(|item| item.key == c)
                 {
                     return Pick::Chosen(item.value.clone());
@@ -500,6 +498,7 @@ pub fn confirm(frame: &mut Frame, keys: &Keys, title: &str, text: &str, scroll: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyModifiers;
 
     #[test]
     fn pasted_lines_join_into_one() {

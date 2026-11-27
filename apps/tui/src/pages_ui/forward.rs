@@ -6,7 +6,7 @@ use crate::{
     keys::{Action, Keys},
     plugin_page,
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use serde_json::{Value, json};
 use std::sync::mpsc;
@@ -110,9 +110,7 @@ impl Forward {
     /// Typing narrows, arrows choose, Enter picks, Escape leaves.
     pub(super) fn key(&mut self, key: KeyEvent, action: Option<Action>) -> Picked {
         if let KeyCode::Char(character) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.query.push(character);
             self.selected = 0;

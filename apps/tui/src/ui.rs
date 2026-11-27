@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use crossterm::{
-    event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEventKind},
+    event::{self, Event, KeyCode, KeyEventKind, MouseEventKind},
     execute,
 };
 use ratatui::{

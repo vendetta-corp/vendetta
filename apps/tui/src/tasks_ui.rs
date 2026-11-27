@@ -8,7 +8,7 @@ use crate::{
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, SecondsFormat, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     prelude::*,
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
@@ -577,9 +577,7 @@ impl Screen {
             return false;
         }
         let action = keys.action(key);
-        let plain = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let plain = crate::keys::plain(&key);
         let Some(list) = hub.list() else {
             return matches!(action, Some(Action::Cancel | Action::Quit));
         };
@@ -1589,6 +1587,7 @@ impl crate::ui::Screen for Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyModifiers;
 
     fn athens() -> Tz {
         "Europe/Athens".parse().unwrap()

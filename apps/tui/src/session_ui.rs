@@ -6,7 +6,7 @@ use crate::{
     host::TerminalRef,
     keys::{Action, Keys},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 
@@ -127,9 +127,7 @@ impl Dialog {
         }
         // Command letters are literal field input, including rebound navigation keys.
         if let KeyCode::Char(c) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.input().push(c);
             self.error.clear();
@@ -291,6 +289,7 @@ impl crate::ui::Screen for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crossterm::event::KeyModifiers;
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::empty())
