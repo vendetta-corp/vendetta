@@ -4004,6 +4004,7 @@ dependencies = [
  "vendetta-media",
  "vendetta-plugins",
  "vendetta-protocol",
+ "vendetta-provision",
  "vendetta-schedule",
  "vendetta-scheduler",
  "vendetta-secret-exec",
@@ -4606,6 +4607,34 @@ dependencies = [
  "vendetta-protocol",
  "vendetta-ui-common",
  "zeroize",
+]
+
+[[package]]
+name = "vendetta-provision"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "vendetta-provision-docker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde_json",
+ "vendetta-provision",
+]
+
+[[package]]
+name = "vendetta-provision-podman"
+version = "0.1.0"
+dependencies = [
+ "vendetta-provision",
+ "vendetta-provision-docker",
 ]
 
 [[package]]

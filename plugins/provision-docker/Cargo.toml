@@ -1,0 +1,19 @@
+[package]
+name = "vendetta-provision-docker"
+version = "0.1.0"
+edition = "2024"
+description = "Docker and rootless Podman as Vendetta machine provisioners"
+license = "AGPL-3.0-only"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "vendetta-provision-docker"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+vendetta-provision = { path = "../../crates/provision" }

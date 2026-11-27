@@ -6,8 +6,8 @@
 
 use super::{
     Machine, Settings,
+    provisioner::{Runtime, Status},
     report::{Down, Hello, LINK_PROTOCOL, MAX_CHANNELS, Op, Up, read_line},
-    runtime::{Runtime, Status},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
@@ -641,7 +641,7 @@ impl Link {
 }
 
 fn spawn(runtime: &Runtime, container: &str) -> Result<(Arc<Conn>, std::process::ChildStdout)> {
-    spawn_command(runtime.command(&runtime.reporter_arguments(container)))
+    spawn_command(runtime.reporter_command(container)?)
 }
 
 fn spawn_command(

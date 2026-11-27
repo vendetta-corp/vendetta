@@ -1,0 +1,499 @@
+//! Docker and rootless Podman as machine provisioners, through the subset of
+//! their CLIs both share. Every difference between them is in this file.
+
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+use vendetta_provision::{
+    Argv, Bind, Call, Container, ImageInfo, ImageUser, Provisioner, Ran, Request, Spec, Status,
+    VolumeInfo, bounded, find_on_path, strings,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Rootful Docker: the owner's, whose group is root-equivalent.
+    Docker,
+    /// Rootless Podman, for an instance under another Linux user.
+    Podman,
+}
+
+impl Kind {
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Docker => "docker",
+            Self::Podman => "podman",
+        }
+    }
+}
+
+pub struct Oci {
+    pub kind: Kind,
+}
+
+/// The runtime for one call.
+pub struct Runtime {
+    pub kind: Kind,
+    pub program: PathBuf,
+}
+
+impl Oci {
+    pub fn new(kind: Kind) -> Self {
+        Self { kind }
+    }
+
+    fn runtime(&self, program: Option<&Path>) -> Result<Runtime> {
+        let program = match program {
+            Some(path) => path.to_owned(),
+            None => find_on_path(self.kind.program())
+                .with_context(|| format!("{} is not on PATH", self.kind.program()))?,
+        };
+        Ok(Runtime {
+            kind: self.kind,
+            program,
+        })
+    }
+}
+
+impl Provisioner for Oci {
+    fn call(&self, call: Call) -> Result<Value> {
+        let deadline = call.deadline();
+        let runtime = self.runtime(call.program.as_deref())?;
+        runtime.call(call.request, deadline)
+    }
+}
+
+/// The image's user id inside. Docker has no user namespace here, so the
+/// image's user is the owner's own uid; Podman maps the owner to 1000.
+pub fn image_uid(kind: Kind) -> (u32, u32) {
+    match kind {
+        // SAFETY: getuid and getgid have no failure mode and read no memory.
+        Kind::Docker => unsafe { (libc::getuid(), libc::getgid()) },
+        Kind::Podman => (1000, 1000),
+    }
+}
+
+fn status(text: &str) -> Status {
+    match text {
+        "running" => Status::Running,
+        "created" | "exited" | "stopped" | "configured" | "dead" => Status::Stopped,
+        _ => Status::Busy,
+    }
+}
+
+const INSPECT_FORMAT: &str = "{{.Name}}\t{{.State.Status}}\t{{.Image}}\t{{json .Config.Labels}}";
+
+fn labels(text: &str) -> Option<BTreeMap<String, String>> {
+    match serde_json::from_str::<Option<BTreeMap<String, String>>>(text.trim()) {
+        Ok(labels) => Some(labels.unwrap_or_default()),
+        Err(_) => None,
+    }
+}
+
+/// One inspect line: the container's name (Docker writes it with a leading
+/// slash) and what it is doing.
+fn parse_inspect(text: &str) -> Option<(String, Container)> {
+    let mut fields = text.trim_end_matches('\n').splitn(4, '\t');
+    let name = fields.next()?.trim_start_matches('/').to_owned();
+    let container = Container {
+        status: status(fields.next()?),
+        image: fields.next()?.to_owned(),
+        labels: labels(fields.next()?)?,
+    };
+    Some((name, container))
+}
+
+fn missing(error: &str) -> bool {
+    error.contains("no such") || error.contains("not found")
+}
+
+fn null() -> Value {
+    Value::Null
+}
+
+impl Runtime {
+    pub fn command(&self, arguments: &[String]) -> Command {
+        let mut command = Command::new(&self.program);
+        command.args(arguments);
+        if let Some(directory) = self.session_runtime() {
+            command.env("XDG_RUNTIME_DIR", directory);
+        }
+        command
+    }
+
+    /// Rootless Podman keeps its containers' state (runc's included) under
+    /// `XDG_RUNTIME_DIR`: always the login session's, whatever the caller's
+    /// says, or a container started from one environment is lost to another.
+    fn session_runtime(&self) -> Option<PathBuf> {
+        use std::os::unix::fs::MetadataExt;
+        if self.kind != Kind::Podman {
+            return None;
+        }
+        // SAFETY: getuid has no failure mode and reads no memory.
+        let uid = unsafe { libc::getuid() };
+        let directory = PathBuf::from(format!("/run/user/{uid}"));
+        std::fs::metadata(&directory)
+            .is_ok_and(|meta| meta.is_dir() && meta.uid() == uid)
+            .then_some(directory)
+    }
+
+    /// The whole argv of `arguments`, for a caller that runs it: a host
+    /// terminal, the link, a build.
+    pub fn argv(&self, arguments: Vec<String>) -> Vec<String> {
+        let mut command = Vec::new();
+        if let Some(directory) = self.session_runtime() {
+            command.extend([
+                "/usr/bin/env".to_owned(),
+                format!("XDG_RUNTIME_DIR={}", directory.display()),
+            ]);
+        }
+        command.push(self.program.display().to_string());
+        command.extend(arguments);
+        command
+    }
+
+    /// Runs one runtime call, killing it past `deadline`.
+    pub fn output(&self, arguments: &[String], deadline: Duration) -> Result<Ran> {
+        bounded(self.command(arguments), deadline).with_context(|| {
+            format!(
+                "{} {}",
+                self.kind.program(),
+                arguments.first().map(String::as_str).unwrap_or("")
+            )
+        })
+    }
+
+    fn checked(&self, arguments: &[String], what: &str, deadline: Duration) -> Result<String> {
+        self.output(arguments, deadline)?.checked(what)
+    }
+
+    pub fn call(&self, request: Request, deadline: Duration) -> Result<Value> {
+        let unit = |result: Result<String>| result.map(|_| null());
+        Ok(match request {
+            Request::Setup { person } => {
+                enable_restart(self.kind, person)?;
+                null()
+            }
+            Request::ImageUser => {
+                let (uid, gid) = image_uid(self.kind);
+                json!(ImageUser { uid, gid })
+            }
+            Request::Containers { names } => json!(self.containers(&names, deadline)?),
+            Request::Create { spec } => unit(self.checked(
+                &self.run_arguments(&spec),
+                "Starting the container",
+                deadline,
+            ))?,
+            Request::Start { name } => {
+                unit(self.checked(&strings(&["start", &name]), "Starting", deadline))?
+            }
+            Request::Stop { name } => {
+                unit(self.checked(&strings(&["stop", &name]), "Stopping", deadline))?
+            }
+            Request::Remove { name, force } => {
+                let mut arguments = strings(&["rm"]);
+                if force {
+                    arguments.push("--force".into());
+                }
+                arguments.push(name);
+                unit(self.checked(&arguments, "Removing the container", deadline))?
+            }
+            Request::VolumeCreate { name, labels } => {
+                let mut arguments = strings(&["volume", "create"]);
+                arguments.extend(
+                    labels
+                        .iter()
+                        .map(|(key, value)| format!("--label={key}={value}")),
+                );
+                arguments.push(name);
+                unit(self.checked(&arguments, "Creating a volume", deadline))?
+            }
+            Request::Volume { name } => json!(self.volume(&name, deadline)?),
+            Request::VolumeRemove { name } => unit(self.checked(
+                &strings(&["volume", "rm", &name]),
+                "Removing a volume",
+                deadline,
+            ))?,
+            Request::Image { reference } => {
+                let output = self.output(
+                    &strings(&["image", "inspect", "--format", "{{.Id}}", &reference]),
+                    deadline,
+                )?;
+                json!(output.success().then(|| ImageInfo {
+                    id: output.stdout.trim().to_owned()
+                }))
+            }
+            Request::ImageLabel { reference, label } => json!(
+                self.checked(
+                    &strings(&[
+                        "image",
+                        "inspect",
+                        "--format",
+                        &format!("{{{{index .Config.Labels \"{label}\"}}}}"),
+                        &reference,
+                    ]),
+                    "Reading the image's labels",
+                    deadline,
+                )?
+                .trim()
+                .trim_start_matches("<no value>")
+            ),
+            Request::ImageTag { source, target } => unit(self.checked(
+                &strings(&["tag", &source, &target]),
+                "Tagging the image",
+                deadline,
+            ))?,
+            Request::ImageRemove { reference } => unit(self.checked(
+                &strings(&["image", "rm", &reference]),
+                "Removing the image",
+                deadline,
+            ))?,
+            Request::RunOnce {
+                image,
+                entrypoint,
+                args,
+                binds,
+                network,
+            } => json!(self.output(
+                &self.run_once_arguments(&image, &entrypoint, &args, &binds, network),
+                deadline
+            )?),
+            Request::Exec {
+                name,
+                workdir,
+                command,
+            } => json!(self.output(
+                &self.exec_arguments(&name, workdir.as_deref(), None, &command),
+                deadline
+            )?),
+            Request::BuildCommand { tag, context, args } => json!(Argv {
+                argv: self.argv(self.build_arguments(&tag, &context, &args))
+            }),
+            Request::PullCommand { reference } => json!(Argv {
+                argv: self.argv(strings(&["pull", &reference]))
+            }),
+            Request::ExecCommand {
+                name,
+                workdir,
+                command,
+                terminal,
+            } => json!(Argv {
+                argv: self.argv(self.exec_arguments(
+                    &name,
+                    workdir.as_deref(),
+                    terminal.as_ref().map(|terminal| terminal.env.as_slice()),
+                    &command
+                ))
+            }),
+        })
+    }
+
+    /// Every named container that exists, in one call.
+    pub fn containers(
+        &self,
+        names: &[String],
+        deadline: Duration,
+    ) -> Result<HashMap<String, Container>> {
+        if names.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut arguments = strings(&["container", "inspect", "--format", INSPECT_FORMAT]);
+        arguments.extend(names.iter().cloned());
+        let output = self.output(&arguments, deadline)?;
+        let found: HashMap<String, Container> = output
+            .stdout
+            .lines()
+            .filter_map(parse_inspect)
+            .filter(|(name, _)| names.contains(name))
+            .collect();
+        if !output.success() {
+            let error = output.stderr.to_ascii_lowercase();
+            // Missing containers are not a failure; anything else is.
+            let all_missing = error
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .all(missing);
+            ensure!(
+                all_missing,
+                "{} inspect failed: {}",
+                self.kind.program(),
+                output.stderr.trim()
+            );
+        }
+        Ok(found)
+    }
+
+    /// A volume's labels, or `None` when there is none.
+    fn volume(&self, volume: &str, deadline: Duration) -> Result<Option<VolumeInfo>> {
+        let output = self.output(
+            &strings(&["volume", "inspect", "--format", "{{json .Labels}}", volume]),
+            deadline,
+        )?;
+        if !output.success() {
+            return Ok(None);
+        }
+        let labels = labels(&output.stdout).context("Unexpected volume inspect output")?;
+        Ok(Some(VolumeInfo { labels }))
+    }
+
+    fn user_namespace(&self, arguments: &mut Vec<String>) {
+        if self.kind == Kind::Podman {
+            // The owner is uid 1000 inside, so binds' files stay theirs.
+            arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
+        }
+    }
+
+    pub fn build_arguments(
+        &self,
+        tag: &str,
+        context: &Path,
+        args: &[(String, String)],
+    ) -> Vec<String> {
+        let (uid, gid) = image_uid(self.kind);
+        let mut arguments = strings(&["build", "--tag", tag]);
+        let user = [
+            ("UID".to_owned(), uid.to_string()),
+            ("GID".into(), gid.to_string()),
+        ];
+        for (name, value) in user.iter().chain(args) {
+            arguments.extend(["--build-arg".into(), format!("{name}={value}")]);
+        }
+        arguments.push(context.display().to_string());
+        arguments
+    }
+
+    /// `run -d` for a machine's container: no ports, no extra networks.
+    pub fn run_arguments(&self, spec: &Spec) -> Vec<String> {
+        let mut arguments = strings(&["run", "--detach", "--init"]);
+        arguments.extend([
+            format!("--name={}", spec.name),
+            format!("--hostname={}", spec.name),
+            "--restart=unless-stopped".into(),
+            format!("--memory={}", spec.memory),
+            "--security-opt=no-new-privileges".into(),
+        ]);
+        arguments.extend(
+            spec.labels
+                .iter()
+                .map(|(key, value)| format!("--label={key}={value}")),
+        );
+        arguments.extend(
+            spec.volumes
+                .iter()
+                .map(|volume| format!("--volume={}:{}", volume.volume, volume.path)),
+        );
+        arguments.extend(spec.binds.iter().map(bind));
+        arguments.push(format!("--workdir={}", spec.workdir.display()));
+        arguments.extend(
+            spec.env
+                .iter()
+                .map(|(name, value)| format!("--env={name}={value}")),
+        );
+        if let Some(cpus) = spec.cpus {
+            arguments.push(format!("--cpus={cpus}"));
+        }
+        if let Some(pids) = spec.pids {
+            arguments.push(format!("--pids-limit={pids}"));
+        }
+        self.user_namespace(&mut arguments);
+        arguments.push(spec.image.clone());
+        arguments
+    }
+
+    /// A throwaway container from `image`, removed after.
+    pub fn run_once_arguments(
+        &self,
+        image: &str,
+        entrypoint: &str,
+        args: &[String],
+        binds: &[Bind],
+        network: bool,
+    ) -> Vec<String> {
+        let mut arguments = strings(&["run", "--rm"]);
+        if !network {
+            arguments.push("--network=none".into());
+        }
+        arguments.extend(binds.iter().map(bind));
+        self.user_namespace(&mut arguments);
+        arguments.extend(["--entrypoint".into(), entrypoint.into(), image.into()]);
+        arguments.extend(args.iter().cloned());
+        arguments
+    }
+
+    /// What Ctrl+P must reach: both runtimes take Ctrl+P Ctrl+Q to detach by default.
+    fn detach_keys(&self) -> &'static str {
+        match self.kind {
+            Kind::Podman => "--detach-keys=",
+            // Docker reads an empty value as its default; this one nobody types.
+            Kind::Docker => "--detach-keys=ctrl-@,ctrl-@,ctrl-@,ctrl-@",
+        }
+    }
+
+    /// A command inside: a binary-safe stdio pipe, or on a terminal with
+    /// `terminal`'s variables.
+    pub fn exec_arguments(
+        &self,
+        container: &str,
+        workdir: Option<&Path>,
+        terminal: Option<&[(String, String)]>,
+        command: &[String],
+    ) -> Vec<String> {
+        let mut arguments = strings(&["exec", "--interactive"]);
+        if let Some(env) = terminal {
+            arguments.extend(["--tty".into(), self.detach_keys().into()]);
+            arguments.extend(
+                env.iter()
+                    .map(|(name, value)| format!("--env={name}={value}")),
+            );
+        }
+        if let Some(workdir) = workdir {
+            arguments.push(format!("--workdir={}", workdir.display()));
+        }
+        arguments.push(container.into());
+        arguments.extend(command.iter().cloned());
+        arguments
+    }
+}
+
+fn bind(bind: &Bind) -> String {
+    format!(
+        "--volume={}:{}{}",
+        bind.source.display(),
+        bind.path.display(),
+        if bind.read_only { ":ro" } else { "" }
+    )
+}
+
+/// Podman restarts machines after a reboot only with this user's restart unit.
+fn enable_restart(kind: Kind, person: bool) -> Result<()> {
+    // A person's machines are the admin's Podman's: `people add` enables it.
+    if kind != Kind::Podman || person {
+        return Ok(());
+    }
+    let systemctl = |arguments: &[&str]| {
+        let mut command = Command::new("systemctl");
+        command.args(arguments);
+        bounded(command, Duration::from_secs(20))
+    };
+    let enabled = systemctl(&["--user", "is-enabled", "podman-restart.service"])
+        .is_ok_and(|ran| ran.stdout.trim() == "enabled");
+    if enabled {
+        return Ok(());
+    }
+    let ran =
+        systemctl(&["--user", "enable", "podman-restart.service"]).context("Run systemctl")?;
+    if !ran.success() {
+        bail!(
+            "Enabling podman-restart.service failed: {}",
+            ran.stderr.trim()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

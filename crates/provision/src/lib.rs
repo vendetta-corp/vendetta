@@ -1,0 +1,495 @@
+//! Machine provisioners: what makes a machine, in neutral terms
+//! (docs/plugins.md, "Writing a provisioner"). A provisioner is a program the
+//! core runs once per call (`vendetta-provision-NAME call REQUEST`), never a
+//! supervised process: [`Driver`] is the core's side, [`run`] a provisioner's
+//! `main`. Each call is bounded by its deadline, its process group killed past
+//! it; nothing retries.
+
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    io::Read,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    time::{Duration, Instant},
+};
+
+/// A provisioner's program for runtime `name`.
+pub fn program_name(name: &str) -> String {
+    format!("vendetta-provision-{name}")
+}
+
+/// What a container is doing, normalized across provisioners.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Running,
+    Stopped,
+    /// Starting, restarting, paused, or removing: not usable yet.
+    Busy,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Container {
+    pub status: Status,
+    pub image: String,
+    #[serde(default)]
+    pub labels: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Volume {
+    pub volume: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bind {
+    pub source: PathBuf,
+    pub path: PathBuf,
+    pub read_only: bool,
+}
+
+/// A machine's container: what `create` makes and starts.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Spec {
+    /// The container's name and hostname.
+    pub name: String,
+    pub image: String,
+    pub labels: Vec<(String, String)>,
+    pub memory: String,
+    pub cpus: Option<f64>,
+    pub pids: Option<u32>,
+    pub volumes: Vec<Volume>,
+    pub binds: Vec<Bind>,
+    pub env: Vec<(String, String)>,
+    pub workdir: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Terminal {
+    pub env: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "method",
+    content = "params",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Request {
+    Setup {
+        person: bool,
+    },
+    ImageUser,
+    Containers {
+        names: Vec<String>,
+    },
+    Create {
+        spec: Spec,
+    },
+    Start {
+        name: String,
+    },
+    Stop {
+        name: String,
+    },
+    Remove {
+        name: String,
+        force: bool,
+    },
+    VolumeCreate {
+        name: String,
+        labels: Vec<(String, String)>,
+    },
+    Volume {
+        name: String,
+    },
+    VolumeRemove {
+        name: String,
+    },
+    Image {
+        reference: String,
+    },
+    ImageLabel {
+        reference: String,
+        label: String,
+    },
+    ImageTag {
+        source: String,
+        target: String,
+    },
+    ImageRemove {
+        reference: String,
+    },
+    RunOnce {
+        image: String,
+        entrypoint: String,
+        args: Vec<String>,
+        binds: Vec<Bind>,
+        network: bool,
+    },
+    Exec {
+        name: String,
+        workdir: Option<PathBuf>,
+        command: Vec<String>,
+    },
+    BuildCommand {
+        tag: String,
+        context: PathBuf,
+        args: Vec<(String, String)>,
+    },
+    PullCommand {
+        reference: String,
+    },
+    ExecCommand {
+        name: String,
+        workdir: Option<PathBuf>,
+        command: Vec<String>,
+        terminal: Option<Terminal>,
+    },
+}
+
+impl Request {
+    pub fn method(&self) -> &'static str {
+        match self {
+            Self::Setup { .. } => "setup",
+            Self::ImageUser => "image_user",
+            Self::Containers { .. } => "containers",
+            Self::Create { .. } => "create",
+            Self::Start { .. } => "start",
+            Self::Stop { .. } => "stop",
+            Self::Remove { .. } => "remove",
+            Self::VolumeCreate { .. } => "volume_create",
+            Self::Volume { .. } => "volume",
+            Self::VolumeRemove { .. } => "volume_remove",
+            Self::Image { .. } => "image",
+            Self::ImageLabel { .. } => "image_label",
+            Self::ImageTag { .. } => "image_tag",
+            Self::ImageRemove { .. } => "image_remove",
+            Self::RunOnce { .. } => "run_once",
+            Self::Exec { .. } => "exec",
+            Self::BuildCommand { .. } => "build_command",
+            Self::PullCommand { .. } => "pull_command",
+            Self::ExecCommand { .. } => "exec_command",
+        }
+    }
+}
+
+/// One call: the request, the runtime's own program when configured, and how
+/// long the provisioner has.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    #[serde(flatten)]
+    pub request: Request,
+    pub program: Option<PathBuf>,
+    pub deadline_ms: u64,
+}
+
+impl Call {
+    pub fn deadline(&self) -> Duration {
+        Duration::from_millis(self.deadline_ms)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageUser {
+    pub uid: u32,
+    pub gid: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeInfo {
+    pub labels: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInfo {
+    pub id: String,
+}
+
+/// What a command printed and how it ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ran {
+    /// The exit code, or `-1` for a signal.
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Ran {
+    pub fn success(&self) -> bool {
+        self.code == 0
+    }
+
+    /// Its stdout, or an error naming `what` and its last line of stderr.
+    pub fn checked(self, what: &str) -> Result<String> {
+        ensure!(
+            self.success(),
+            "{what} failed: {}",
+            self.stderr
+                .trim()
+                .lines()
+                .last()
+                .unwrap_or("no error output")
+        );
+        Ok(self.stdout)
+    }
+}
+
+/// An argv the core runs itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Argv {
+    pub argv: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Answer {
+    Ok(Value),
+    Error(String),
+}
+
+/// The largest answer the core reads.
+const MAX_ANSWER: u64 = 16 << 20;
+/// Time a provisioner has past its deadline to say it ran out.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// A provisioner as the core calls it.
+#[derive(Clone, Debug)]
+pub struct Driver {
+    /// The provisioner's runtime name, `docker` for `vendetta-provision-docker`.
+    pub name: String,
+    /// The provisioner's own program.
+    pub path: PathBuf,
+    /// The runtime's program, passed on in each call.
+    pub program: Option<PathBuf>,
+    /// Variables set (`Some`) or removed (`None`) on everything the driver runs.
+    pub env: Vec<(OsString, Option<OsString>)>,
+}
+
+impl Driver {
+    /// The provisioner `name`, beside `beside` (the core's own executable's
+    /// folder) or on `PATH`.
+    pub fn find(name: &str, beside: Option<&Path>, program: Option<PathBuf>) -> Result<Self> {
+        let file = program_name(name);
+        let path = beside
+            .map(|folder| folder.join(&file))
+            .filter(|path| executable(path))
+            .or_else(|| find_on_path(&file))
+            .with_context(|| format!("No provisioner {name}: {file} is not installed"))?;
+        Ok(Self {
+            name: name.to_owned(),
+            path,
+            program,
+            env: Vec::new(),
+        })
+    }
+
+    /// `command`, with this driver's environment.
+    pub fn prepare(&self, mut command: Command) -> Command {
+        for (name, value) in &self.env {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command
+    }
+
+    /// Runs one call and reads its answer.
+    pub fn call<T: DeserializeOwned>(&self, request: Request, deadline: Duration) -> Result<T> {
+        let method = request.method();
+        let call = Call {
+            request,
+            program: self.program.clone(),
+            deadline_ms: deadline.as_millis().try_into().unwrap_or(u64::MAX),
+        };
+        let mut command = Command::new(&self.path);
+        command.arg("call").arg(serde_json::to_string(&call)?);
+        let command = self.prepare(command);
+        // Its stderr is the caller's: what it says reaches the log or terminal.
+        let ran = bounded_with(command, deadline + GRACE, false)
+            .with_context(|| format!("{} {method}", self.name))?;
+        let answer: Answer = serde_json::from_str(ran.stdout.trim()).with_context(|| {
+            format!("{} {method} gave no answer (exit {})", self.name, ran.code)
+        })?;
+        match answer {
+            Answer::Ok(value) => serde_json::from_value(value)
+                .with_context(|| format!("{} {method}: unexpected answer", self.name)),
+            Answer::Error(error) => Err(anyhow!(error)),
+        }
+    }
+
+    /// An argv the provisioner gives, as a command with this driver's environment.
+    pub fn command(&self, request: Request, deadline: Duration) -> Result<Command> {
+        let Argv { argv } = self.call(request, deadline)?;
+        let (program, arguments) = argv.split_first().context("An empty command")?;
+        let mut command = Command::new(program);
+        command.args(arguments);
+        Ok(self.prepare(command))
+    }
+
+    /// An argv the provisioner gives, whole, for a host terminal to run.
+    pub fn argv(&self, request: Request, deadline: Duration) -> Result<Vec<String>> {
+        let Argv { argv } = self.call(request, deadline)?;
+        ensure!(!argv.is_empty(), "An empty command");
+        Ok(argv)
+    }
+}
+
+/// What a provisioner does: one call, its answer as JSON.
+pub trait Provisioner {
+    fn call(&self, call: Call) -> Result<Value>;
+}
+
+/// A provisioner's `main`: `call REQUEST` answers one call on stdout.
+pub fn run(provisioner: &impl Provisioner) -> ! {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let answer = match arguments.as_slice() {
+        [verb, request] if verb == "call" => serde_json::from_str::<Call>(request)
+            .context("A malformed call")
+            .and_then(|call| provisioner.call(call)),
+        _ => {
+            eprintln!("Usage: {} call REQUEST", program_name("NAME"));
+            std::process::exit(2);
+        }
+    };
+    let (answer, code) = match answer {
+        Ok(value) => (Answer::Ok(value), 0),
+        Err(error) => (Answer::Error(format!("{error:#}")), 1),
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&answer).unwrap_or_else(|_| r#"{"error":"unserializable"}"#.into())
+    );
+    std::process::exit(code);
+}
+
+/// Runs `command` with no input, killing its process group past `deadline`;
+/// its output is bounded too.
+pub fn bounded(command: Command, deadline: Duration) -> Result<Ran> {
+    bounded_with(command, deadline, true)
+}
+
+fn bounded_with(mut command: Command, deadline: Duration, capture_err: bool) -> Result<Ran> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(if capture_err {
+            Stdio::piped()
+        } else {
+            Stdio::inherit()
+        })
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("Run {}", command.get_program().to_string_lossy()))?;
+    let group = child.id() as libc::pid_t;
+    let mut stdout = child.stdout.take().context("No stdout")?;
+    let out = std::thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = (&mut stdout).take(MAX_ANSWER).read_to_end(&mut text);
+        text
+    });
+    let err = child.stderr.take().map(|mut stderr| {
+        std::thread::spawn(move || {
+            let mut text = Vec::new();
+            let _ = (&mut stderr).take(1 << 20).read_to_end(&mut text);
+            text
+        })
+    });
+    let end = Instant::now() + deadline;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() > end {
+            // SAFETY: kill reads no memory; the group is the child's own.
+            unsafe { libc::kill(-group, libc::SIGKILL) };
+            let _ = child.wait();
+            bail!("timed out");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    Ok(Ran {
+        code: code(status),
+        stdout: String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned(),
+        stderr: err
+            .map(|err| String::from_utf8_lossy(&err.join().unwrap_or_default()).into_owned())
+            .unwrap_or_default(),
+    })
+}
+
+fn code(status: ExitStatus) -> i32 {
+    status.code().unwrap_or(-1)
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// `program` on `PATH`.
+pub fn find_on_path(program: &str) -> Option<PathBuf> {
+    let path: OsString = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|directory| directory.join(program))
+        .find(|candidate| executable(candidate))
+}
+
+pub fn strings(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|part| part.to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calls_carry_their_method_beside_the_program_and_deadline() {
+        let call = Call {
+            request: Request::Start {
+                name: "vendetta-groceries".into(),
+            },
+            program: None,
+            deadline_ms: 30_000,
+        };
+        let text = serde_json::to_string(&call).unwrap();
+        assert_eq!(
+            text,
+            r#"{"method":"start","params":{"name":"vendetta-groceries"},"program":null,"deadline_ms":30000}"#
+        );
+        assert_eq!(serde_json::from_str::<Call>(&text).unwrap(), call);
+        let unit = r#"{"method":"image_user","program":"/bin/podman","deadline_ms":1}"#;
+        assert_eq!(
+            serde_json::from_str::<Call>(unit).unwrap().request,
+            Request::ImageUser
+        );
+    }
+
+    #[test]
+    fn calls_past_their_deadline_are_killed_with_their_children() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 30 & sleep 30"]);
+        let started = Instant::now();
+        assert!(bounded(command, Duration::from_millis(100)).is_err());
+        // Unkilled, the call would last the sleeper's 30 s.
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let mut quick = Command::new("/bin/echo");
+        quick.arg("hi");
+        let ran = bounded(quick, Duration::from_secs(5)).unwrap();
+        assert!(ran.success());
+        assert_eq!(ran.stdout, "hi\n");
+    }
+}

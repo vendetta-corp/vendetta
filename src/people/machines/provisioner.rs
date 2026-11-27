@@ -1,0 +1,651 @@
+//! The machine's provisioner, `vendetta-provision-NAME` for `[machines]
+//! runtime = "NAME"` (docs/plugins.md, "Writing a provisioner"): the core
+//! decides what a machine is (its spec, labels, and ownership checks) and the
+//! provisioner how it is made. Each call runs the provisioner once.
+
+use super::{ATTACH_ENV, HOME, LABEL_INSTANCE, LABEL_MACHINE, LABEL_PERSON, Machine, TMUX_NAME};
+use anyhow::Result;
+use std::{
+    collections::HashMap,
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Mutex,
+    time::Duration,
+};
+use vendetta_provision::{
+    Bind, Driver, ImageInfo, ImageUser, Request, Spec, Terminal, Volume, VolumeInfo,
+};
+pub use vendetta_provision::{Ran as Output, Status, bounded, strings};
+
+/// The image's programs, by absolute path: root's, so nothing an agent
+/// wrote stands in for them in an exec from the host.
+pub const VENDETTA: &str = "/usr/local/bin/vendetta";
+pub const CLAUDE: &str = "/usr/local/bin/claude";
+pub const TMUX: &str = "/usr/bin/tmux";
+pub const GIT: &str = "/usr/bin/git";
+pub const BASH: &str = "/bin/bash";
+
+/// The provisioner people's machines always use: the admin's rootless Podman.
+pub const PEOPLE: &str = "podman";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    pub status: Status,
+    pub image: String,
+    pub instance: String,
+    pub machine: String,
+}
+
+impl From<vendetta_provision::Container> for Container {
+    fn from(container: vendetta_provision::Container) -> Self {
+        let label = |name: &str| container.labels.get(name).cloned().unwrap_or_default();
+        Self {
+            status: container.status,
+            instance: label(LABEL_INSTANCE),
+            machine: label(LABEL_MACHINE),
+            image: container.image,
+        }
+    }
+}
+
+/// How long a provisioner call may take before it is killed: below the
+/// worker's heartbeat limit, except image builds, which the CLI runs.
+pub const DEADLINE: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug)]
+pub struct Runtime {
+    pub driver: Driver,
+}
+
+type Users = HashMap<(String, Option<PathBuf>), (u32, u32)>;
+
+/// Each provisioner's image user, asked once per process.
+static USERS: Mutex<Option<Users>> = Mutex::new(None);
+
+impl Runtime {
+    pub fn new(settings: &super::Settings) -> Result<Self> {
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        let mut driver = Driver::find(
+            &settings.runtime,
+            beside.as_deref(),
+            settings.runtime_path.clone(),
+        )?;
+        driver.env = environment();
+        Ok(Self { driver })
+    }
+
+    /// A runtime whose provisioner is not installed: every call fails.
+    pub fn absent(settings: &super::Settings) -> Self {
+        Self {
+            driver: Driver {
+                name: settings.runtime.clone(),
+                path: PathBuf::from("/nonexistent")
+                    .join(vendetta_provision::program_name(&settings.runtime)),
+                program: settings.runtime_path.clone(),
+                env: Vec::new(),
+            },
+        }
+    }
+
+    /// A runtime whose provisioner is never run: its image user known.
+    #[cfg(test)]
+    pub fn stand_in(name: &str, user: (u32, u32)) -> Self {
+        let program = Some(PathBuf::from(format!("/nonexistent/stand-in-{name}")));
+        USERS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert((name.to_owned(), program.clone()), user);
+        Self {
+            driver: Driver {
+                name: name.into(),
+                path: "/nonexistent".into(),
+                program,
+                env: Vec::new(),
+            },
+        }
+    }
+
+    fn call<T: serde::de::DeserializeOwned>(&self, request: Request) -> Result<T> {
+        self.driver.call(request, DEADLINE)
+    }
+
+    fn unit(&self, request: Request) -> Result<()> {
+        self.call::<serde_json::Value>(request).map(|_| ())
+    }
+
+    /// What the runtime needs once per project.
+    pub fn setup(&self) -> Result<()> {
+        self.unit(Request::Setup {
+            person: crate::people::person::is_person(),
+        })
+    }
+
+    /// The image's user id inside.
+    pub fn image_user(&self) -> Result<(u32, u32)> {
+        let key = (self.driver.name.clone(), self.driver.program.clone());
+        if let Some(user) = USERS
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|users| users.get(&key))
+        {
+            return Ok(*user);
+        }
+        let ImageUser { uid, gid } = self.call(Request::ImageUser)?;
+        USERS
+            .lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert(key, (uid, gid));
+        Ok((uid, gid))
+    }
+
+    /// The container, or `None` when there is none by that name.
+    pub fn inspect(&self, container: &str) -> Result<Option<Container>> {
+        Ok(self.inspect_all(&[container.to_owned()])?.remove(container))
+    }
+
+    /// Every named container that exists, in one call.
+    pub fn inspect_all(&self, names: &[String]) -> Result<HashMap<String, Container>> {
+        if names.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let found: HashMap<String, vendetta_provision::Container> =
+            self.call(Request::Containers {
+                names: names.to_vec(),
+            })?;
+        Ok(found
+            .into_iter()
+            .filter(|(name, _)| names.contains(name))
+            .map(|(name, container)| (name, container.into()))
+            .collect())
+    }
+
+    pub fn create(&self, spec: Spec) -> Result<()> {
+        self.unit(Request::Create { spec })
+    }
+
+    pub fn start(&self, container: &str) -> Result<()> {
+        self.unit(Request::Start {
+            name: container.into(),
+        })
+    }
+
+    pub fn stop(&self, container: &str) -> Result<()> {
+        self.unit(Request::Stop {
+            name: container.into(),
+        })
+    }
+
+    pub fn remove(&self, container: &str, force: bool) -> Result<()> {
+        self.unit(Request::Remove {
+            name: container.into(),
+            force,
+        })
+    }
+
+    pub fn volume_create(&self, volume: &str, machine: &str, instance: &str) -> Result<()> {
+        self.unit(Request::VolumeCreate {
+            name: volume.into(),
+            labels: vec![
+                (LABEL_MACHINE.into(), machine.into()),
+                (LABEL_INSTANCE.into(), instance.into()),
+            ],
+        })
+    }
+
+    /// A volume's instance and machine labels, or `None` when there is none.
+    pub fn volume_owner(&self, volume: &str) -> Result<Option<(String, String)>> {
+        let found: Option<VolumeInfo> = self.call(Request::Volume {
+            name: volume.into(),
+        })?;
+        Ok(found.map(|info| {
+            let label = |name: &str| info.labels.get(name).cloned().unwrap_or_default();
+            (label(LABEL_INSTANCE), label(LABEL_MACHINE))
+        }))
+    }
+
+    pub fn volume_exists(&self, volume: &str) -> Result<bool> {
+        Ok(self.volume_owner(volume)?.is_some())
+    }
+
+    pub fn volume_remove(&self, volume: &str) -> Result<()> {
+        self.unit(Request::VolumeRemove {
+            name: volume.into(),
+        })
+    }
+
+    /// The image's id, or `None` when no image has that reference.
+    pub fn image_id(&self, reference: &str) -> Result<Option<String>> {
+        let found: Option<ImageInfo> = self.call(Request::Image {
+            reference: reference.into(),
+        })?;
+        Ok(found.map(|image| image.id))
+    }
+
+    /// An image's label, empty when it has none.
+    pub fn image_label(&self, reference: &str, label: &str) -> Result<String> {
+        self.call(Request::ImageLabel {
+            reference: reference.into(),
+            label: label.into(),
+        })
+    }
+
+    pub fn image_tag(&self, source: &str, target: &str) -> Result<()> {
+        self.unit(Request::ImageTag {
+            source: source.into(),
+            target: target.into(),
+        })
+    }
+
+    pub fn image_remove(&self, reference: &str, deadline: Duration) -> Result<()> {
+        self.driver
+            .call::<serde_json::Value>(
+                Request::ImageRemove {
+                    reference: reference.into(),
+                },
+                deadline,
+            )
+            .map(|_| ())
+    }
+
+    /// A throwaway container from `image`, removed after.
+    pub fn run_once(
+        &self,
+        image: &str,
+        entrypoint: &str,
+        args: &[&str],
+        binds: Vec<Bind>,
+        network: bool,
+        deadline: Duration,
+    ) -> Result<Output> {
+        self.driver.call(
+            Request::RunOnce {
+                image: image.into(),
+                entrypoint: entrypoint.into(),
+                args: strings(args),
+                binds,
+                network,
+            },
+            deadline,
+        )
+    }
+
+    /// A command in the machine, no terminal, its output read.
+    pub fn exec(
+        &self,
+        container: &str,
+        workdir: Option<&Path>,
+        command: &[&str],
+    ) -> Result<Output> {
+        self.call(Request::Exec {
+            name: container.into(),
+            workdir: workdir.map(Path::to_path_buf),
+            command: strings(command),
+        })
+    }
+
+    pub fn build_command(
+        &self,
+        tag: &str,
+        context: &Path,
+        args: Vec<(String, String)>,
+    ) -> Result<Command> {
+        self.driver.command(
+            Request::BuildCommand {
+                tag: tag.into(),
+                context: context.into(),
+                args,
+            },
+            DEADLINE,
+        )
+    }
+
+    pub fn pull_command(&self, reference: &str) -> Result<Command> {
+        self.driver.command(
+            Request::PullCommand {
+                reference: reference.into(),
+            },
+            DEADLINE,
+        )
+    }
+
+    /// The reporter: a long-lived, binary-safe stdio pipe, no terminal.
+    pub fn reporter_command(&self, container: &str) -> Result<Command> {
+        self.driver.command(
+            Request::ExecCommand {
+                name: container.into(),
+                workdir: None,
+                command: strings(&[VENDETTA, "machine-report"]),
+                terminal: None,
+            },
+            DEADLINE,
+        )
+    }
+
+    /// The whole argv of an attach pane, which runs in a host terminal: the
+    /// machine's tmux, tagged so the reporter can tell which in-machine
+    /// clients still have a pane.
+    pub fn attach_command(&self, container: &str, tag: &str, session: &str) -> Result<Vec<String>> {
+        self.driver.argv(
+            Request::ExecCommand {
+                name: container.into(),
+                workdir: None,
+                command: strings(&[TMUX, "-L", TMUX_NAME, "attach-session", "-t", session]),
+                terminal: Some(Terminal {
+                    env: attach_env(tag),
+                }),
+            },
+            DEADLINE,
+        )
+    }
+
+    /// A command in the clone, on this terminal.
+    pub fn interactive_command(
+        &self,
+        container: &str,
+        workdir: &Path,
+        command: &[&str],
+    ) -> Result<Command> {
+        self.driver.command(
+            Request::ExecCommand {
+                name: container.into(),
+                workdir: Some(workdir.into()),
+                command: strings(command),
+                terminal: Some(Terminal {
+                    env: vec![("LANG".into(), "C.UTF-8".into())],
+                }),
+            },
+            DEADLINE,
+        )
+    }
+}
+
+fn attach_env(tag: &str) -> Vec<(String, String)> {
+    [
+        ("LANG", "C.UTF-8"),
+        ("TERM", "tmux-256color"),
+        ("COLORTERM", "truecolor"),
+        (ATTACH_ENV, tag),
+    ]
+    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+    .to_vec()
+}
+
+/// A person's worker runs with their own `XDG_CONFIG_HOME`; the runtime is
+/// the admin's, with the admin's configuration and storage.
+fn environment() -> Vec<(OsString, Option<OsString>)> {
+    if !crate::people::person::is_person() {
+        return Vec::new();
+    }
+    match std::env::var_os(crate::people::person::ADMIN_CONFIG_HOME) {
+        Some(admin) if admin.is_empty() => vec![("XDG_CONFIG_HOME".into(), None)],
+        Some(admin) => vec![("XDG_CONFIG_HOME".into(), Some(admin))],
+        None => Vec::new(),
+    }
+}
+
+fn bind(source: &Path, path: &str, read_only: bool) -> Bind {
+    Bind {
+        source: source.into(),
+        path: path.into(),
+        read_only,
+    }
+}
+
+/// A machine's container: no ports, no extra networks, no secrets in its
+/// environment.
+pub fn spec(machine: &Machine, image: &str, instance: &str) -> Spec {
+    let mut labels = vec![
+        (LABEL_MACHINE.to_owned(), machine.name.clone()),
+        (LABEL_INSTANCE.to_owned(), instance.to_owned()),
+    ];
+    if let Some(person) = crate::people::person::current() {
+        labels.push((LABEL_PERSON.into(), person.name.clone()));
+    }
+    let volumes = [
+        (&machine.claude_volume, ".claude"),
+        (&machine.state_volume, ".local/state"),
+        (&machine.tools_volume, ".local/share"),
+    ]
+    .map(|(volume, path)| Volume {
+        volume: volume.clone(),
+        path: format!("{HOME}/{path}"),
+    })
+    .to_vec();
+    let clone = machine.clone.display().to_string();
+    let mut binds = vec![
+        bind(&machine.clone, &clone, false),
+        bind(&machine.inbox, &machine.inbox.display().to_string(), true),
+        bind(&machine.instructions_dir(), super::INSTRUCTIONS_MOUNT, true),
+        // Git through the person's own providers (GitHub and the like).
+        bind(
+            &machine.directory.join("providers"),
+            crate::people::connections::MOUNT,
+            true,
+        ),
+    ];
+    // Git to the admin's git hosts goes through the admin's git proxy.
+    if let Some(dir) = &machine.git_dir {
+        binds.push(bind(dir, crate::git_proxy::MOUNT, true));
+    }
+    // Claude's own traffic goes through the admin's proxy on this socket;
+    // without one, or for a person with their own login (the folder then
+    // carries only what the admin shares), Claude runs as the image would
+    // without the proxy.
+    if let Some(dir) = &machine.claude_dir {
+        binds.push(bind(dir, crate::claude_proxy::MOUNT, true));
+    }
+    let mut env = vec![
+        ("VENDETTA_PROJECT_DIR".to_owned(), clone),
+        (super::INSIDE_ENV.to_owned(), machine.name.clone()),
+    ];
+    match &machine.claude_dir {
+        Some(_) if !machine.own_claude => {}
+        _ => {
+            env.extend(
+                [
+                    "ANTHROPIC_UNIX_SOCKET",
+                    "ANTHROPIC_BASE_URL",
+                    "CLAUDE_CODE_OAUTH_TOKEN",
+                ]
+                .map(|name| (name.to_owned(), String::new())),
+            );
+            env.push(("VENDETTA_CLAUDE_PROXY".into(), "own".into()));
+        }
+    }
+    Spec {
+        name: machine.container.clone(),
+        image: image.into(),
+        labels,
+        memory: machine.memory.clone(),
+        cpus: machine.cpus,
+        pids: machine.pids,
+        volumes,
+        binds,
+        env,
+        workdir: machine.clone.clone(),
+    }
+}
+
+/// The Claude proxy check's mount: its socket folder `scratch` where a
+/// machine's is.
+pub fn check_binds(scratch: &Path) -> Vec<Bind> {
+    vec![bind(scratch, crate::claude_proxy::MOUNT, true)]
+}
+
+/// The image's build arguments beyond its user: a pinned Claude, and token mode.
+pub fn build_args(claude: Option<&str>, proxy: super::ProxyMode) -> Vec<(String, String)> {
+    let mut args = Vec::new();
+    if let Some(version) = claude {
+        args.push(("CLAUDE_VERSION".to_owned(), version.to_owned()));
+    }
+    if proxy == super::ProxyMode::Token {
+        args.extend([
+            ("CLAUDE_PROXY".to_owned(), "token".to_owned()),
+            ("CLAUDE_PROXY_SOCKET".into(), String::new()),
+            (
+                "CLAUDE_PROXY_BASE".into(),
+                format!("http://{}", crate::claude_proxy::FORWARD),
+            ),
+            (
+                "CLAUDE_PROXY_TOKEN".into(),
+                crate::claude_proxy::TOKEN_MODE_TOKEN.into(),
+            ),
+        ]);
+    }
+    args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn machine() -> Machine {
+        let mut settings = super::super::Settings::default();
+        settings.projects.insert(
+            "groceries".into(),
+            super::super::Project {
+                repo: "/r/groceries".into(),
+                memory: Some("1g".into()),
+            },
+        );
+        Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
+    }
+
+    fn binds(spec: &Spec) -> Vec<(String, String, bool)> {
+        spec.binds
+            .iter()
+            .map(|bind| {
+                (
+                    bind.source.display().to_string(),
+                    bind.path.display().to_string(),
+                    bind.read_only,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_machine_mounts_its_clone_volumes_and_target_folders_and_nothing_else() {
+        let mut machine = machine();
+        machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        machine.git_dir = Some(PathBuf::from("/state/machines/groceries/git"));
+        let spec = spec(&machine, "img:1", "abc");
+        assert_eq!(spec.name, "vendetta-groceries");
+        assert_eq!(spec.memory, "1g");
+        assert_eq!(
+            spec.labels,
+            [
+                ("dev.vendetta.machine".into(), "groceries".into()),
+                ("dev.vendetta.instance".into(), "abc".into())
+            ]
+        );
+        let volumes: Vec<_> = spec
+            .volumes
+            .iter()
+            .map(|volume| format!("{}:{}", volume.volume, volume.path))
+            .collect();
+        assert_eq!(
+            volumes,
+            [
+                "vendetta-groceries-claude:/home/agent/.claude",
+                "vendetta-groceries-state:/home/agent/.local/state",
+                "vendetta-groceries-tools:/home/agent/.local/share",
+            ]
+        );
+        let clone = "/state/machines/groceries/groceries".to_owned();
+        assert_eq!(
+            binds(&spec),
+            [
+                (clone.clone(), clone.clone(), false),
+                (
+                    "/state/machines/groceries/inbox".into(),
+                    "/state/machines/groceries/inbox".into(),
+                    true
+                ),
+                (
+                    "/state/machines/groceries/instructions".into(),
+                    "/etc/claude-code".into(),
+                    true
+                ),
+                (
+                    "/state/machines/groceries/providers".into(),
+                    "/run/vendetta-providers".into(),
+                    true
+                ),
+                (
+                    "/state/machines/groceries/git".into(),
+                    "/run/vendetta-git".into(),
+                    true
+                ),
+                (
+                    "/state/machines/groceries/claude".into(),
+                    "/run/vendetta-claude".into(),
+                    true
+                ),
+            ]
+        );
+        assert_eq!(spec.workdir.display().to_string(), clone);
+        assert_eq!(
+            spec.env,
+            [
+                ("VENDETTA_PROJECT_DIR".into(), clone),
+                ("VENDETTA_MACHINE".into(), "groceries".into())
+            ]
+        );
+        // An instance with its own Claude account: no proxy, its own /login.
+        machine.claude_dir = None;
+        let own = super::spec(&machine, "img:1", "abc");
+        assert!(
+            !binds(&own)
+                .iter()
+                .any(|(_, path, _)| path.contains("vendetta-claude"))
+        );
+        for blank in [
+            "ANTHROPIC_UNIX_SOCKET",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ] {
+            assert!(own.env.contains(&(blank.into(), String::new())), "{blank}");
+        }
+        assert!(
+            own.env
+                .contains(&("VENDETTA_CLAUDE_PROXY".into(), "own".into()))
+        );
+        // Git through the admin's git proxy needs no Claude proxy, nor Claude git.
+        assert!(
+            binds(&own)
+                .iter()
+                .any(|(_, path, _)| path == "/run/vendetta-git")
+        );
+        machine.git_dir = None;
+        machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        let claude_only = super::spec(&machine, "img:1", "abc");
+        assert!(
+            !binds(&claude_only)
+                .iter()
+                .any(|(_, path, _)| path.contains("vendetta-git"))
+        );
+    }
+
+    #[test]
+    fn token_mode_builds_with_the_forwarder() {
+        let args = build_args(Some("2.1.318"), super::super::ProxyMode::Token);
+        assert!(args.contains(&("CLAUDE_VERSION".into(), "2.1.318".into())));
+        assert!(args.contains(&("CLAUDE_PROXY".into(), "token".into())));
+        assert!(args.contains(&("CLAUDE_PROXY_BASE".into(), "http://127.0.0.1:47111".into())));
+        assert!(build_args(None, super::super::ProxyMode::Socket).is_empty());
+    }
+
+    #[test]
+    fn attach_panes_carry_their_tag_and_the_machines_terminal() {
+        let env = attach_env("%4:99");
+        assert!(env.contains(&("VENDETTA_ATTACH".into(), "%4:99".into())));
+        assert!(env.contains(&("TERM".into(), "tmux-256color".into())));
+    }
+}
