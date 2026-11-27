@@ -6,6 +6,77 @@ use std::sync::{
 };
 use vendetta_schedule::zone_of_link;
 
+/// The worker's test harnesses as the scheduler sees them: `fixture` and
+/// `strict` launch and keep transcripts, `{"type":"session","id","cwd"}` first in each.
+pub(crate) struct Fake;
+
+impl Agents for Fake {
+    fn knows_harness(&self, _provider: &str) -> bool {
+        true
+    }
+    fn capabilities(&self, provider: &str) -> Capabilities {
+        Capabilities {
+            launchable: ["fixture", "strict"].contains(&provider),
+            transcripts: ["fixture", "strict"].contains(&provider),
+            ..Capabilities::default()
+        }
+    }
+    fn while_starting(
+        &self,
+        _provider: &str,
+        attempt: &mut dyn FnMut() -> Result<Capabilities>,
+    ) -> Result<Capabilities> {
+        attempt()
+    }
+    fn default_provider(&self) -> Result<String> {
+        Ok("fixture".into())
+    }
+    fn session_file_of(&self, _provider: &str, _session_id: &str) -> Option<String> {
+        None
+    }
+    fn conversation_deleted(&self, _provider: &str, _session_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+    fn reusable(
+        &self,
+        schedule: &Schedule,
+        session_id: &str,
+        hint: Option<&Path>,
+    ) -> Result<Option<PathBuf>> {
+        ensure!(
+            self.capabilities(&schedule.provider).transcripts,
+            "Cannot reuse a {} conversation",
+            schedule.provider
+        );
+        let Some(file) = hint.filter(|file| file.is_file()) else {
+            return Ok(None);
+        };
+        let header = fs::read_to_string(file)?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find(|record| record["type"] == "session");
+        Ok(header
+            .filter(|header| {
+                header["id"] == session_id
+                    && Path::new(header["cwd"].as_str().unwrap_or_default())
+                        == Path::new(&schedule.cwd)
+            })
+            .map(|_| file.to_owned()))
+    }
+    fn dispatch(&self, _socket: &Path, _schedule: &Schedule) -> Result<serde_json::Value> {
+        bail!("no dispatch in the scheduler's tests")
+    }
+    fn resolve_socket(&self, socket: Option<PathBuf>) -> Result<PathBuf> {
+        Ok(socket.unwrap_or_else(|| PathBuf::from("/tmp/vendetta-scheduler-test.sock")))
+    }
+    fn config_path(&self) -> Option<PathBuf> {
+        None
+    }
+    fn keep_finished(&self) -> Result<usize> {
+        Ok(20)
+    }
+}
+
 #[test]
 fn previews_check_the_draft_and_describe_its_cron() {
     let daily = preview(Some("30 7 * * *"), None, Some("Europe/Athens")).unwrap();
@@ -168,7 +239,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
         .to_string_lossy()
         .into_owned();
     Schedule {
-        id: crate::projects::file::schedule_id("/srv/shop", id),
+        id: schedule_id("/srv/shop", id),
         cron: cron.map(str::to_owned),
         at: at.map(str::to_owned),
         timezone: None,
@@ -237,7 +308,7 @@ fn file_schedules_follow_their_file_and_keep_the_owners_pause() {
     assert!(!state.records[0].schedule.enabled);
     // Another folder's are left alone; none removes them all.
     // Another folder's retired schedule stays retired.
-    let other = crate::projects::file::schedule_id("/srv/other", "old");
+    let other = schedule_id("/srv/other", "old");
     state.retired.push(other.clone());
     sync_file_in(
         &mut state,
@@ -273,23 +344,25 @@ fn plugin_schedules_are_their_plugins_alone() {
     let now = 2_000_000_000;
     let later = "2033-05-18T05:00:00Z";
     let (changed, added) =
-        plugin_upsert_in(&mut state, "hub", schedule("hub-a", later), now).unwrap();
+        plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-a", later), now).unwrap();
     assert!(changed && added["schedule"]["plugin"] == "hub", "{added}");
     // Its own prefix only, and never another's id.
-    assert!(plugin_upsert_in(&mut state, "hub", schedule("other-a", later), now).is_err());
-    assert!(plugin_upsert_in(&mut state, "hub", schedule("hub-", later), now).is_err());
+    assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("other-a", later), now).is_err());
+    assert!(plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-", later), now).is_err());
     let mut forged = schedule("hub-b", later);
     forged["plugin"] = serde_json::json!("else");
-    assert!(plugin_upsert_in(&mut state, "hub", forged, now).is_err());
+    assert!(plugin_upsert_in(&Fake, &mut state, "hub", forged, now).is_err());
     let (_, taken) =
-        plugin_upsert_in(&mut state, "hub-a", schedule("hub-a-x", later), now).unwrap();
+        plugin_upsert_in(&Fake, &mut state, "hub-a", schedule("hub-a-x", later), now).unwrap();
     assert!(taken["schedule"]["plugin"] == "hub-a");
     assert!(plugin_remove_in(&mut state, "hub-a", "hub-a").is_err());
     // The same again changes nothing; a past one-off is added spent.
-    let (changed, _) = plugin_upsert_in(&mut state, "hub", schedule("hub-a", later), now).unwrap();
+    let (changed, _) =
+        plugin_upsert_in(&Fake, &mut state, "hub", schedule("hub-a", later), now).unwrap();
     assert!(!changed);
     // A one-off already due is the plugin's to run at once.
     let (_, due) = plugin_upsert_in(
+        &Fake,
         &mut state,
         "hub",
         schedule("hub-old", "2020-01-01T00:00:00Z"),
@@ -306,6 +379,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     record.last_claimed_at = record.schedule.at.clone();
     record.schedule.enabled = false;
     let (_, again) = plugin_upsert_in(
+        &Fake,
         &mut state,
         "hub",
         schedule("hub-old", "2020-01-01T00:00:00Z"),
@@ -333,12 +407,13 @@ fn plugin_schedules_are_their_plugins_alone() {
         tmux_session: "p".into(),
         prompt: "Changed".into(),
     });
-    let error = request_at(&paths, &socket, update, None).err();
+    let error = request_at(&Fake, &paths, &socket, update, None).err();
     assert!(
         error.is_some_and(|error| format!("{error:#}").contains("read_only")),
         "an update went through"
     );
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Disable { id: "hub-a".into() },
@@ -346,6 +421,7 @@ fn plugin_schedules_are_their_plugins_alone() {
     )
     .unwrap();
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Remove { id: "hub-a".into() },
@@ -363,12 +439,26 @@ fn file_schedules_are_read_only_but_pause_and_run() {
     let id = schedule.id.clone();
     sync_file_in(&mut state, "/srv/shop", Some(vec![schedule]), 2_000_000_000).unwrap();
     paths.save("state.json", &state).unwrap();
-    let error = request_at(&paths, &socket, Command::Remove { id: id.clone() }, None)
-        .err()
-        .unwrap();
+    let error = request_at(
+        &Fake,
+        &paths,
+        &socket,
+        Command::Remove { id: id.clone() },
+        None,
+    )
+    .err()
+    .unwrap();
     assert!(format!("{error:#}").contains("read_only"), "{error:#}");
-    request_at(&paths, &socket, Command::Disable { id: id.clone() }, None).unwrap();
     request_at(
+        &Fake,
+        &paths,
+        &socket,
+        Command::Disable { id: id.clone() },
+        None,
+    )
+    .unwrap();
+    request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Enable {
@@ -394,7 +484,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         tmux_session: "shop".into(),
         prompt: "x".into(),
     });
-    let error = request_at(&paths, &socket, add, None).err().unwrap();
+    let error = request_at(&Fake, &paths, &socket, add, None).err().unwrap();
     assert!(
         format!("{error:#}").contains("belong to project files"),
         "{error:#}"
@@ -402,7 +492,7 @@ fn file_schedules_are_read_only_but_pause_and_run() {
 }
 
 fn setup() -> (tempfile::TempDir, Paths) {
-    let root = crate::test_support::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
     let paths = Paths::at(root.path().join("schedules")).unwrap();
     let schedule = Schedule {
         id: "test".into(),
@@ -468,21 +558,25 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
             prompt: "prompt".into(),
         })
     };
-    request_at(&paths, &socket, add("fresh", None), None).unwrap();
+    request_at(&Fake, &paths, &socket, add("fresh", None), None).unwrap();
     let saved = paths.state().unwrap();
     let fresh = saved
         .records
         .iter()
         .find(|r| r.schedule.id == "fresh")
         .unwrap();
-    assert_eq!(
-        fresh.schedule.provider,
-        crate::agents::harnesses::default_provider()
-            .unwrap()
-            .as_str()
-    );
+    assert_eq!(fresh.schedule.provider, Fake.default_provider().unwrap());
     let before = fs::read(paths.dir.join("state.json")).unwrap();
-    assert!(request_at(&paths, &socket, add("resume", Some("conversation")), None).is_err());
+    assert!(
+        request_at(
+            &Fake,
+            &paths,
+            &socket,
+            add("resume", Some("conversation")),
+            None
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
 }
 
@@ -517,6 +611,7 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
     let saved = request_at(
+        &Fake,
         &paths,
         &socket,
         reusing("daily", "fixture", &paths.dir),
@@ -529,6 +624,7 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
     // OpenCode starts but cannot be resumed by its exact conversation.
     assert!(
         request_at(
+            &Fake,
             &paths,
             &socket,
             reusing("open", "opencode", &paths.dir),
@@ -540,12 +636,12 @@ fn reuse_is_one_of_three_conversation_choices_for_resumable_providers() {
     if let Command::Add(ScheduleArgs { new, .. }) = &mut both {
         *new = true;
     }
-    assert!(request_at(&paths, &socket, both, None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, both, None).is_err());
     let mut exact = reusing("exact", "fixture", &paths.dir);
     if let Command::Add(ScheduleArgs { session_id, .. }) = &mut exact {
         *session_id = Some("conversation".into());
     }
-    assert!(request_at(&paths, &socket, exact, None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, exact, None).is_err());
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
 }
 
@@ -554,6 +650,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     let (_root, paths) = setup();
     let socket = paths.dir.join("absent.sock");
     request_at(
+        &Fake,
         &paths,
         &socket,
         reusing("daily", "fixture", &paths.dir),
@@ -643,7 +740,7 @@ fn reusing_runs_remember_the_started_conversation_and_target_it() {
     other.schedule.id = "other".into();
     paths.save("state.json", &state).unwrap();
     let outcome = execute_with(&paths, Some("daily"), 104 * 60, None, |_| {
-        Err(crate::scheduling::dispatch::uncertain(
+        Err(uncertain(
             anyhow::anyhow!("no input"),
             receipt("new", "third-conversation"),
         ))
@@ -745,7 +842,14 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
         started("daily", 5, "resumed", &id("resumed"), &resumed),
     ];
     paths.save("state.json", &state).unwrap();
-    let saved = request_at(&paths, &socket, reusing("daily", "fixture", &cwd), None).unwrap();
+    let saved = request_at(
+        &Fake,
+        &paths,
+        &socket,
+        reusing("daily", "fixture", &cwd),
+        None,
+    )
+    .unwrap();
     assert_eq!(saved["conversation"]["session_id"], id("new"));
     assert_eq!(saved["conversation"]["since_ms"], 3);
     let remembered = |paths: &Paths| {
@@ -766,9 +870,10 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     if let Command::Add(ScheduleArgs { new, reuse, .. }) = &mut fresh {
         (*new, *reuse) = (true, false);
     }
-    request_at(&paths, &socket, update(fresh), None).unwrap();
+    request_at(&Fake, &paths, &socket, update(fresh), None).unwrap();
     assert_eq!(remembered(&paths), None);
     request_at(
+        &Fake,
         &paths,
         &socket,
         update(reusing("daily", "fixture", &cwd)),
@@ -779,6 +884,7 @@ fn switching_to_reuse_takes_the_newest_conversation_its_runs_started() {
     // Another harness's conversation is another conversation.
     fs::remove_file(&old).unwrap();
     request_at(
+        &Fake,
         &paths,
         &socket,
         update(reusing("daily", "strict", &cwd)),
@@ -819,7 +925,7 @@ fn reuse_from_refuses_a_key_of_another_provider_or_none() {
         ),
         from(None, "not a key".into()),
     ] {
-        assert!(request_at(&paths, &socket, refused, None).is_err());
+        assert!(request_at(&Fake, &paths, &socket, refused, None).is_err());
     }
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
 }
@@ -835,13 +941,13 @@ fn on_demand_schedules_run_only_when_asked() {
     {
         (*cron, *on_demand) = (None, true);
     }
-    let saved = request_at(&paths, &socket, demand, None).unwrap();
+    let saved = request_at(&Fake, &paths, &socket, demand, None).unwrap();
     assert!(saved["cron"].is_null() && saved["at"].is_null());
     let mut both = reusing("both", "fixture", &paths.dir);
     if let Command::Add(ScheduleArgs { on_demand, .. }) = &mut both {
         *on_demand = true;
     }
-    assert!(request_at(&paths, &socket, both, None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, both, None).is_err());
     let record = |paths: &Paths| {
         paths
             .state()
@@ -970,7 +1076,7 @@ fn webhook_bodies_stay_fenced_printable_and_within_the_prompt_limit() {
         "\n[It was cut to fit; it had {} bytes.]",
         long.len()
     )));
-    assert!(crate::scheduling::dispatch::validate_prompt(&cut).is_ok());
+    assert!(validate_prompt(&cut).is_ok());
     let whole = hooked_prompt("p", &hook(None), "small");
     assert!(!whole.contains("cut to fit"));
     let full = "p".repeat(MAX_PROMPT);
@@ -984,6 +1090,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     let other_cwd = paths.dir.join("other");
     fs::create_dir(&other_cwd).unwrap();
     request_at(
+        &Fake,
         &paths,
         &socket,
         reusing("daily", "fixture", &paths.dir),
@@ -1016,14 +1123,14 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
         *cron = Some("0 10 * * *".into());
         *prompt = "another prompt".into();
     }
-    request_at(&paths, &socket, update(retimed), None).unwrap();
+    request_at(&Fake, &paths, &socket, update(retimed), None).unwrap();
     assert_eq!(remembered().unwrap().session_id, "kept");
     for changed in [
         reusing("daily", "strict", &paths.dir),
         reusing("daily", "fixture", &other_cwd),
     ] {
         remember();
-        request_at(&paths, &socket, update(changed), None).unwrap();
+        request_at(&Fake, &paths, &socket, update(changed), None).unwrap();
         assert_eq!(remembered(), None);
     }
     remember();
@@ -1031,7 +1138,7 @@ fn updates_keep_the_remembered_conversation_only_for_the_same_agent() {
     if let Command::Add(ScheduleArgs { new, reuse, .. }) = &mut fresh {
         (*new, *reuse) = (true, false);
     }
-    request_at(&paths, &socket, update(fresh), None).unwrap();
+    request_at(&Fake, &paths, &socket, update(fresh), None).unwrap();
     assert_eq!(remembered(), None);
 }
 
@@ -1067,10 +1174,11 @@ fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
         (None, Some("")),
         (Some(""), None),
     ] {
-        assert!(request_at(&paths, &socket, add(cron, at), None).is_err());
+        assert!(request_at(&Fake, &paths, &socket, add(cron, at), None).is_err());
         assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
     }
     request_at(
+        &Fake,
         &paths,
         &socket,
         add(None, Some("9998-01-01T03:00:00+03:00")),
@@ -1108,7 +1216,7 @@ fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
     let (_root, paths, due) = one_off("1970-01-01T00:01:45Z");
     let receipt = serde_json::json!({"pane": "%42", "submitted": false});
     execute_with(&paths, None, due, None, |_| {
-        Err(crate::scheduling::dispatch::uncertain(
+        Err(uncertain(
             anyhow::anyhow!("uncertain delivery"),
             receipt.clone(),
         ))
@@ -1120,12 +1228,13 @@ fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
     assert_eq!(state.history[0].receipt.as_ref(), Some(&receipt));
     let mut edited = state.records[0].schedule.clone();
     edited.at = Some("9998-01-01T00:00:00Z".into());
-    request_at(&paths, &socket, update_command(&edited), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&edited), None).unwrap();
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
     edited.session_id = Some("another-conversation".into());
-    assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, update_command(&edited), None).is_err());
     assert!(
         request_at(
+            &Fake,
             &paths,
             &socket,
             Command::Enable {
@@ -1146,6 +1255,7 @@ fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
         "blocked_uncertain"
     );
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Enable {
@@ -1155,7 +1265,7 @@ fn one_off_uncertainty_keeps_receipt_and_target_pin_until_acknowledged() {
         None,
     )
     .unwrap();
-    request_at(&paths, &socket, update_command(&edited), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&edited), None).unwrap();
     assert_eq!(
         execute_with(&paths, None, next, None, |_| Ok(serde_json::json!({}))).unwrap()[0]["status"],
         "succeeded"
@@ -1318,6 +1428,7 @@ fn manual_one_off_consumes_early_even_when_disabled() {
     let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
     let socket = paths.dir.join("absent.sock");
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Disable { id: "test".into() },
@@ -1332,6 +1443,7 @@ fn manual_one_off_consumes_early_even_when_disabled() {
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
     assert!(
         request_at(
+            &Fake,
             &paths,
             &socket,
             Command::Enable {
@@ -1361,6 +1473,7 @@ fn disabled_unclaimed_one_off_runs_once_after_reenable() {
     let (_root, paths, due) = one_off("2026-09-27T12:34:45Z");
     let socket = paths.dir.join("absent.sock");
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Disable { id: "test".into() },
@@ -1373,6 +1486,7 @@ fn disabled_unclaimed_one_off_runs_once_after_reenable() {
             .is_empty()
     );
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Enable {
@@ -1424,6 +1538,7 @@ fn failed_and_interrupted_one_off_claims_stay_consumed() {
         );
         assert!(
             request_at(
+                &Fake,
                 &restarted,
                 &socket,
                 Command::Enable {
@@ -1436,6 +1551,7 @@ fn failed_and_interrupted_one_off_claims_stay_consumed() {
         );
         assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
         request_at(
+            &Fake,
             &restarted,
             &socket,
             Command::Enable {
@@ -1506,7 +1622,7 @@ fn one_off_update_preserves_claims_and_rearms_only_distinct_time_with_enable() {
     let mut edited = paths.state().unwrap().records[0].schedule.clone();
     edited.at = Some("1970-01-01T03:01:45+03:00".into());
     edited.prompt = "metadata edit".into();
-    request_at(&paths, &socket, update_command(&edited), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&edited), None).unwrap();
     let state = paths.state().unwrap();
     assert_eq!(
         state.records[0].schedule.at.as_deref(),
@@ -1519,10 +1635,10 @@ fn one_off_update_preserves_claims_and_rearms_only_distinct_time_with_enable() {
     assert!(!state.records[0].schedule.enabled);
     let before = fs::read(paths.dir.join("state.json")).unwrap();
     edited.at = Some("1970-01-01T00:01:46Z".into());
-    assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, update_command(&edited), None).is_err());
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
     edited.at = Some("9998-01-01T00:00:15Z".into());
-    request_at(&paths, &socket, update_command(&edited), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&edited), None).unwrap();
     let next = parse_at(edited.at.as_deref().unwrap()).unwrap().timestamp();
     assert!(
         execute_with(&paths, None, next, None, |_| panic!("still disabled"))
@@ -1530,6 +1646,7 @@ fn one_off_update_preserves_claims_and_rearms_only_distinct_time_with_enable() {
             .is_empty()
     );
     request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Enable {
@@ -1850,7 +1967,7 @@ fn rejected_state_never_dispatches_and_preserves_configuration() {
 
 #[test]
 fn socket_normalization_handles_missing_socket_and_symlink_parent() {
-    let root = crate::test_support::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("real")).unwrap();
     std::os::unix::fs::symlink(root.path().join("real"), root.path().join("alias")).unwrap();
     assert_eq!(
@@ -1890,7 +2007,7 @@ fn shared_update_preserves_recovery_and_rejects_retargeting_atomically() {
     let mut edited = before.records[0].schedule.clone();
     edited.prompt = "edited prompt".into();
     let socket = paths.dir.join("absent.sock");
-    request_at(&paths, &socket, update_command(&edited), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&edited), None).unwrap();
     let after = paths.state().unwrap();
     assert_eq!(after.records[0].last_claimed_minute, Some(101));
     assert!(after.records[0].recovery_needed);
@@ -1909,10 +2026,11 @@ fn shared_update_preserves_recovery_and_rejects_retargeting_atomically() {
     );
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
     edited.session_id = Some("different-conversation".into());
-    assert!(request_at(&paths, &socket, update_command(&edited), None).is_err());
+    assert!(request_at(&Fake, &paths, &socket, update_command(&edited), None).is_err());
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
     assert!(
         request_at(
+            &Fake,
             &paths,
             &socket,
             Command::Enable {
@@ -1943,7 +2061,7 @@ fn stale_confirmation_rejects_mutation_and_dispatch_before_claiming() {
         Command::RunNow { id: "test".into() },
         update_command(&expected),
     ] {
-        assert!(request_at(&paths, &socket, command, Some(&expected)).is_err());
+        assert!(request_at(&Fake, &paths, &socket, command, Some(&expected)).is_err());
         assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
     }
     assert!(
@@ -1955,6 +2073,7 @@ fn stale_confirmation_rejects_mutation_and_dispatch_before_claiming() {
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), saved);
     let current = paths.state().unwrap().records[0].schedule.clone();
     let result = request_at(
+        &Fake,
         &paths,
         &socket,
         Command::Disable { id: "test".into() },
@@ -2058,7 +2177,7 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
     let kept = paths.state().unwrap().records[0].schedule.clone();
     assert_eq!(kept.provider, "gemini");
     let socket = paths.dir.join("absent.sock");
-    let error = request_at(&paths, &socket, update_command(&kept), None).unwrap_err();
+    let error = request_at(&Fake, &paths, &socket, update_command(&kept), None).unwrap_err();
     assert!(
         error
             .to_string()
@@ -2067,5 +2186,5 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
     );
     let mut built_in = kept;
     built_in.provider = "fixture".into();
-    request_at(&paths, &socket, update_command(&built_in), None).unwrap();
+    request_at(&Fake, &paths, &socket, update_command(&built_in), None).unwrap();
 }

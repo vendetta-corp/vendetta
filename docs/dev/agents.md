@@ -1,6 +1,6 @@
 # Agents and launches
 
-Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods.rs` and `src/control/methods/`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`src/scheduling.rs`, `src/scheduling/`), and webhooks. Teams, mutes, and the manager relay: `docs/dev/teams.md`.
+Rules for discovering, launching, and controlling agents (`src/agents/`, the worker's methods in `src/control/methods.rs` and `src/control/methods/`, `integrations/`), auto-delete, project files (`src/projects/`), schedules (`crates/scheduler`, and the worker's side in `src/scheduling.rs` and `src/scheduling/dispatch.rs`), and webhooks. The scheduler asks the worker of agents only through `Agents`, which `src/scheduling.rs`'s `Worker` implements: the harnesses it knows and starts, conversations on disk, the default harness, the tmux socket, the config, and a due run's dispatch. Teams, mutes, and the manager relay: `docs/dev/teams.md`.
 
 ## Files
 

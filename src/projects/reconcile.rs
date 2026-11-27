@@ -147,7 +147,7 @@ struct Seen {
     /// The project the folder was known as when the file was last checked.
     known_as: Option<String>,
     /// The schedules last synced, so an unchanged file syncs nothing.
-    synced: Option<Vec<crate::scheduling::Schedule>>,
+    synced: Option<Vec<vendetta_scheduler::Schedule>>,
     /// The file is gone or empty, as a branch switch or an editor writing in
     /// place leaves it: no change to what it declared.
     missing: bool,
@@ -536,7 +536,7 @@ impl Reconciler {
             .iter()
             .map(|agent| agent.folder.clone())
             .collect();
-        if let Ok(records) = crate::scheduling::records() {
+        if let Ok(records) = vendetta_scheduler::records() {
             held.extend(
                 records
                     .into_iter()
@@ -588,7 +588,7 @@ impl Reconciler {
             let seen = self.files.entry(folder.clone()).or_default();
             if seen.synced.as_ref() != Some(&schedules) {
                 let desired = (!schedules.is_empty()).then(|| schedules.clone());
-                match crate::scheduling::sync_file(&folder, desired) {
+                match vendetta_scheduler::sync_file(&folder, desired) {
                     Ok(_) => seen.synced = Some(schedules),
                     Err(error) => eprintln!("Project files: {folder}: schedules: {error:#}"),
                 }
@@ -1126,7 +1126,7 @@ impl Reconciler {
         let session = found.session_id.clone().or_else(|| {
             receipt["conversation_key"]
                 .as_str()
-                .and_then(crate::scheduling::conversation_of)
+                .and_then(vendetta_scheduler::conversation_of)
                 .map(|(_, session)| session.to_owned())
         });
         let _ = record_found(
@@ -1175,7 +1175,7 @@ impl Reconciler {
             session,
         )
         .map_err(|error| {
-            if error.is::<crate::scheduling::dispatch::DispatchUncertain>() {
+            if error.is::<vendetta_scheduler::DispatchUncertain>() {
                 Failed::Uncertain(error)
             } else {
                 Failed::Certain(error)

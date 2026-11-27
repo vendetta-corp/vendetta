@@ -132,7 +132,7 @@ enum Action {
     /// Manage native cron and one-time schedules and their Vendetta worker.
     Schedule {
         #[command(subcommand)]
-        command: Box<scheduling::Command>,
+        command: Box<vendetta_scheduler::Command>,
     },
     /// Tools for the pages agents write for the Vendetta app.
     Page {
@@ -470,7 +470,7 @@ fn main() -> Result<()> {
     if let Some(Action::Schedule { command }) = cli.command {
         plugins::identify_kept_harnesses(&config);
         let socket = cli.socket.unwrap_or_else(|| config.tmux_socket());
-        return scheduling::command(Some(socket), *command);
+        return vendetta_scheduler::command(&scheduling::Worker, Some(socket), *command);
     }
     if let Some(Action::Notify { command }) = cli.command {
         return worker::notifications::command(cli.config, command);

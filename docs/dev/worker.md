@@ -24,7 +24,7 @@ The worker (`src/worker/`), its control socket (`src/control/server.rs`), plugin
 - `src/plugins/services.rs`: services (docs/protocol.md, "Services"): methods supervised plugins serve (`set_services`)
   and the worker, plugins, the chooser, and agents call (`service_call` → `service_take`/`service_reply`), who may
   call each checked in the core, deadlines and bounds, and cancellation; plugins' own schedules are
-  `src/scheduling.rs`'s `plugin_upsert`/`plugin_remove`.
+  `vendetta-scheduler`'s `plugin_upsert`/`plugin_remove`.
 - `plugins/ntfy`: the `vendetta-ntfy` plugin: posts each due alert from the worker's `notifications` to `[plugins.ntfy] url` with its token from `vendetta-credentials`, and reports each delivery (`notification_delivered`) so `vendetta notify test` fails with it.
 - `plugins/personal-hub`: the `vendetta-personal-hub` plugin: the Personal Hub as the `tasks` service (the
   hub's snapshot normalized to `vendetta-protocol`'s `tasks` contract) and the `personal-hub` service

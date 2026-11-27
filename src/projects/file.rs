@@ -101,7 +101,7 @@ pub(super) struct Checked {
     pub(super) note: Option<String>,
     /// Managers before their members.
     pub(super) agents: Vec<Agent>,
-    pub(super) schedules: Vec<crate::scheduling::Schedule>,
+    pub(super) schedules: Vec<vendetta_scheduler::Schedule>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,7 +200,7 @@ fn check_id(kind: &str, id: &str) -> Result<()> {
 
 fn check_text(what: &str, text: &str, limit: usize) -> Result<()> {
     ensure!(
-        crate::control::methods::text_ok(text, limit),
+        vendetta_protocol::text_ok(text, limit),
         "{what} must be 1–{limit} bytes of text"
     );
     Ok(())
@@ -511,11 +511,11 @@ pub(super) fn check(
         let at = schedule
             .at
             .as_deref()
-            .map(crate::scheduling::normalize_at)
+            .map(vendetta_scheduler::normalize_at)
             .transpose()
             .with_context(|| format!("{what}.at"))?;
-        let record = crate::scheduling::Schedule {
-            id: schedule_id(folder_text, id),
+        let record = vendetta_scheduler::Schedule {
+            id: vendetta_scheduler::schedule_id(folder_text, id),
             cron: schedule.cron.clone(),
             at,
             timezone: schedule.timezone.clone(),
@@ -529,7 +529,7 @@ pub(super) fn check(
             prompt: schedule.prompt.clone(),
             master: false,
             guard: None,
-            source: Some(crate::scheduling::Source {
+            source: Some(vendetta_scheduler::Source {
                 kind: "file".into(),
                 folder: folder_text.to_owned(),
                 id: id.clone(),
@@ -537,7 +537,7 @@ pub(super) fn check(
             }),
             plugin: None,
         };
-        crate::scheduling::validate(&record).with_context(|| what.clone())?;
+        vendetta_scheduler::validate(&record).with_context(|| what.clone())?;
         schedules.push(record);
     }
     Ok(Checked {
@@ -548,15 +548,6 @@ pub(super) fn check(
         schedules,
     })
 }
-
-/// A file schedule's id in the scheduler.
-pub(crate) fn schedule_id(folder: &str, id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = format!("{:x}", Sha256::digest(folder.as_bytes()));
-    format!("{}{}-{id}", SCHEDULE_PREFIX, &digest[..12])
-}
-
-pub(crate) const SCHEDULE_PREFIX: &str = "file-";
 
 /// What a folder's `vendetta.toml` holds: `None` when there is none.
 /// Refuses a file that is a link, not ours, or too big.
@@ -1614,7 +1605,7 @@ pub(super) use vendetta_protocol::project_file::{
 };
 
 /// A file schedule as the owner decides on it.
-pub(super) fn schedule_status(schedule: &crate::scheduling::Schedule) -> Option<ScheduleStatus> {
+pub(super) fn schedule_status(schedule: &vendetta_scheduler::Schedule) -> Option<ScheduleStatus> {
     let source = schedule.source.as_ref()?;
     Some(ScheduleStatus {
         id: source.id.clone(),
@@ -1919,7 +1910,7 @@ prompt = "Deps"
             .iter()
             .find(|s| s.id.ends_with("-nightly"))
             .unwrap();
-        assert!(nightly.id.starts_with(SCHEDULE_PREFIX));
+        assert!(nightly.id.starts_with(vendetta_scheduler::SCHEDULE_PREFIX));
         assert_eq!(nightly.provider, "fixture");
         assert_eq!(nightly.tmux_session, "shop");
         assert_eq!(

@@ -101,6 +101,19 @@ fn shortened(millis: Option<String>, real: std::time::Duration) -> std::time::Du
         .map_or(real, std::time::Duration::from_millis)
 }
 
+/// Text a prompt may carry: not blank, at most `limit` bytes, and no
+/// control characters but newlines and tabs.
+pub fn text_ok(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit && plain(text)
+}
+
+/// No control characters but newlines and tabs.
+pub fn plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.
 pub fn exit_on_panic() {

@@ -5,7 +5,6 @@
 use crate::{
     control::methods::Control,
     hosts::host::{Host, LaunchDestination, LaunchReceipt, TerminalRef},
-    scheduling::Schedule,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -17,41 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
+use vendetta_scheduler::{DispatchUncertain, Schedule, uncertain, validate_prompt};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// Persist this context with a failed occurrence. It is not proof of delivery.
-#[derive(Debug)]
-pub(crate) struct DispatchUncertain {
-    pub(super) receipt: Value,
-    source: anyhow::Error,
-}
-
-impl std::fmt::Display for DispatchUncertain {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "Scheduled dispatch is uncertain or blocked; do not replay: {:#}",
-            self.source
-        )
-    }
-}
-
-impl std::error::Error for DispatchUncertain {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.source.as_ref())
-    }
-}
-
-pub(crate) fn uncertain(source: anyhow::Error, receipt: Value) -> anyhow::Error {
-    if source.is::<DispatchUncertain>() {
-        source
-    } else {
-        DispatchUncertain { receipt, source }.into()
-    }
-}
 
 fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     Ok(json!({
@@ -289,14 +258,6 @@ fn submit(control: &mut Control, schedule: &Schedule, agent: &Value, mode: &str)
     Ok(result)
 }
 
-pub(super) fn validate_prompt(prompt: &str) -> Result<()> {
-    ensure!(
-        crate::control::methods::text_ok(prompt, 64 * 1024),
-        "Scheduled prompt must be nonempty, at most 65536 bytes, and contain no terminal control characters"
-    );
-    Ok(())
-}
-
 fn saved_session(schedule: &Schedule) -> Result<Option<std::path::PathBuf>> {
     let Some(id) = &schedule.session_id else {
         return Ok(None);
@@ -352,7 +313,7 @@ fn gone(provider: &str, session_id: &str, hint: Option<&Path>) -> Result<Option<
 /// The transcript of a conversation a reusing schedule may take on: one the
 /// owner has not deleted, whose transcript is where it was (`hint`) or where
 /// its provider keeps them, and which ran in the schedule's folder.
-pub(super) fn reusable(
+pub(crate) fn reusable(
     schedule: &Schedule,
     session_id: &str,
     hint: Option<&Path>,
@@ -375,7 +336,7 @@ pub(super) fn reusable(
 /// none before its first run. One that is live gets the prompt in place, one
 /// that exited is resumed, and one that is gone is replaced by a new agent; the
 /// receipt says which it replaced as `replaced: {session_id, reason}`.
-pub(super) fn dispatch(
+pub(crate) fn dispatch(
     host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
 ) -> Result<Value> {
@@ -597,13 +558,12 @@ fn send_in_machine(
                 "origin": {"kind": "schedule", "name": schedule.id}}),
         )
         .map_err(|error| uncertain(error, receipt.clone()))?;
-    ensure!(
-        sent["rejected"] != true,
-        DispatchUncertain {
-            receipt: receipt.clone(),
-            source: anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
-        }
-    );
+    if sent["rejected"] == true {
+        return Err(uncertain(
+            anyhow::anyhow!("The machine's agent refused the prompt: {sent}"),
+            receipt.clone(),
+        ));
+    }
     receipt["submitted"] = json!(true);
     receipt["send"] = sent;
     Ok(receipt)

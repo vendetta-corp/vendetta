@@ -128,7 +128,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
         ensure!(
             args.task
                 .as_ref()
-                .is_none_or(|task| task.len() <= MAX_TASK && plain(task)),
+                .is_none_or(|task| task.len() <= MAX_TASK && vendetta_protocol::plain(task)),
             "A manager's request is at most {MAX_TASK} bytes of text"
         );
         control.check_team_call(&args.members)?;
@@ -157,7 +157,7 @@ fn create_agent(control: &mut Control, _name: &str, arguments: Value) -> Result<
     ensure!(
         args.prompt
             .as_ref()
-            .is_none_or(|prompt| text_ok(prompt, MAX_TASK)),
+            .is_none_or(|prompt| vendetta_protocol::text_ok(prompt, MAX_TASK)),
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
@@ -505,7 +505,7 @@ fn deliver_first(control: &mut Control, _name: &str, arguments: Value) -> Result
     ensure!(
         args.prompt
             .as_ref()
-            .is_none_or(|prompt| text_ok(prompt, MAX_TASK)),
+            .is_none_or(|prompt| vendetta_protocol::text_ok(prompt, MAX_TASK)),
         "A first message is 1 to {MAX_TASK} bytes of text"
     );
     ensure!(
