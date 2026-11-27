@@ -1033,6 +1033,11 @@ pub struct Group {
     /// The project's machine, when it is a container project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// The project record this group is (`agents projects`' `id`), by which
+    /// groups are keyed; absent for another person's shared project, whose
+    /// ids are theirs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
 }
 
 /// Whether another person's worker answers.
@@ -2071,6 +2076,10 @@ pub struct Topic {
     /// The project machine the agent runs in; absent for the computer's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<AgentMachine>,
+    /// The checkout or worktree its agent works in, by which a project's
+    /// chats are grouped; absent in Chats and for another person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<TopicCheckout>,
     /// The project file that declares the agent; absent for any other.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declared: Option<Declared>,
@@ -2335,13 +2344,99 @@ pub struct HistoryEntry {
     pub shared: Option<SharedFrom>,
 }
 
-/// A project a new agent can start in. `projects` lists them most recently
-/// used first, as the chooser ranks them.
+/// `agents projects`' reply: every project, Chats among it, with the places
+/// a new agent of each can start on.
+#[typeshare]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectChoices {
+    pub projects: Vec<ProjectChoice>,
+}
+
+/// A project a new agent can start in: a record, one repository wherever
+/// its checkouts are. `create` takes its `id` as `project_id`, one of its
+/// `places` as `place`, and `project_set` its `name`, `color`, and
+/// `default_place`.
 #[typeshare]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Project {
+pub struct ProjectChoice {
+    pub id: String,
+    /// Unique among the projects.
     pub name: String,
-    pub cwd: String,
+    /// 0 to 11: hue `45 + 30 × color` degrees.
+    pub color: u32,
+    /// Where a launch with no `place` runs: `host` unless the owner set it.
+    pub default_place: String,
+    /// The built-in Chats project: agents outside any repository.
+    pub chats: bool,
+    /// Its live agents.
+    pub agents: u32,
+    /// Every place it could start on, `default_place` first.
+    pub places: Vec<ProjectPlace>,
+    /// Its checkouts and worktrees, by which a project's chats are grouped.
+    pub checkouts: Vec<ProjectCheckout>,
+}
+
+/// A place a new agent could start on: `host`, this computer, or a project
+/// machine's name. It starts in its `checkout`, or with none, in a clone
+/// when `clonable`; else it is refused, as `refused` and `reason` say.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectPlace {
+    pub place: String,
+    /// `linux` or `macos`; empty when the place did not say.
+    pub os: String,
+    pub tags: Vec<String>,
+    /// The project's checkout there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
+    /// With no checkout, whether a start there clones one first.
+    pub clonable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<ProjectRefusal>,
+    /// Why it cannot start there, for people.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Why a project's agent cannot start on a place (docs/protocol.md, "Projects").
+#[typeshare]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRefusal {
+    /// No project has that id.
+    ProjectUnknown,
+    /// No place has that name.
+    PlaceUnknown,
+    /// No checkout there and none can be cloned: the repository has no
+    /// remote, or the person's machine gets no git.
+    ProjectNoCheckout,
+    /// Its remote does not answer from there.
+    ProjectUnreachable,
+}
+
+/// One checkout or worktree of a project's repository on one place.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectCheckout {
+    pub place: String,
+    /// Its root, as the place sees it.
+    pub path: String,
+    /// Its folder's name, as lists show it.
+    pub name: String,
+    /// Its folder is gone; kept while history points at it.
+    pub gone: bool,
+}
+
+/// The checkout a chat's agent works in: its project's chats are grouped
+/// by it.
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicCheckout {
+    /// `host` or a project machine's name.
+    pub place: String,
+    pub path: String,
+    /// Its folder's name, as lists show it.
+    pub name: String,
 }
 
 /// A model and effort; `None` leaves the provider's own default.
