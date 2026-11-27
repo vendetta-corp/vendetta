@@ -911,7 +911,9 @@ A `*_command` answer is an argv the core runs itself, with its own stdio: a buil
 progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
 `vendetta machine shell`, and the link is `exec_command` of `vendetta machine-report`,
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
-and the machine. An attach pane's argv has `name` as one argument and ends one argument
+and the machine. The link also carries every connection to the proxies' sockets (Claude,
+git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a machine
+needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
 with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
 show a machine. A provisioner keeps nothing of its own between calls.
 
