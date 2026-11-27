@@ -72,8 +72,8 @@ pub use questions::{
     QuestionOption, SizeLimit, valid_nonce,
 };
 pub use services::{
-    Caller, CallerKind, MethodDeclaration, PeopleDeclaration, ServiceCall, ServiceDeclaration,
-    valid_service_name,
+    At, Caller, CallerKind, MethodDeclaration, PeopleDeclaration, Remote, ServiceCall,
+    ServiceDeclaration, valid_service_name,
 };
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};

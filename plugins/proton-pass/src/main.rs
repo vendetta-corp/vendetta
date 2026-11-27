@@ -154,6 +154,7 @@ fn declaration() -> ServiceDeclaration {
         max_calls: Some(4),
         people: None,
         limits: Default::default(),
+        remote: Vec::new(),
     };
     ServiceDeclaration {
         name: service_for(pass::SCHEME),
