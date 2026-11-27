@@ -35,7 +35,8 @@ mod watchdog;
 mod wire;
 
 pub use agent::{
-    AgentInfo, Declared, Machine, MachineState, Placement, ShareGiven, Shared, SharedState, State,
+    AgentInfo, Declared, Machine, MachineState, Placement, RELOAD_PENDING, ShareGiven, Shared,
+    SharedState, State,
 };
 
 /// Marks a provider process Vendetta itself runs for a utility task, such as

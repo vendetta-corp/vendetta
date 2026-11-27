@@ -6,7 +6,6 @@ pub(crate) mod catalog;
 pub mod cli;
 mod methods;
 pub(crate) mod overview;
-pub(crate) mod reload;
 pub(crate) mod resolve;
 pub(crate) mod store;
 

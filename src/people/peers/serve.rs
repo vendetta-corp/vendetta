@@ -652,38 +652,6 @@ impl Session {
                     _ => super::notes::add(key, &self.person.name, &params),
                 }
             }
-            // The admin's shared skills and servers: this person's sessions
-            // reload for them once idle, and which names are their own.
-            "reload_sessions" => {
-                ensure!(
-                    self.person.admin,
-                    "admin_only: only the admin reloads a person's sessions for what they share"
-                );
-                // The admin's name as the directory has it now: the link's
-                // record is from when it connected, before the admin's
-                // directory may have named them.
-                let from = self
-                    .directory()
-                    .people
-                    .into_iter()
-                    .find(|person| person.admin && person.name == self.person.name)
-                    .map_or_else(
-                        || self.person.display_name.clone(),
-                        |person| person.display_name,
-                    );
-                crate::claude_proxy::shared_reload::request(Some(&from))
-            }
-            "shared_status" => {
-                ensure!(
-                    self.person.admin,
-                    "admin_only: only the admin asks what is shared with a person"
-                );
-                let mut status = crate::claude_proxy::shared_reload::status();
-                status["clashes"] = crate::claude_proxy::shared_reload::clashes(&params["names"]);
-                status["machines"] =
-                    crate::claude_proxy::shared_reload::machine_clashes(&params["names"]);
-                Ok(status)
-            }
             "admin_services" | "admin_service_call" => {
                 ensure!(
                     self.directory().me.admin,

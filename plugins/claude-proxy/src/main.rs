@@ -413,6 +413,7 @@ fn run() -> Result<()> {
         "ui_set_contributions",
         json!({"contributions": [login::contribution()]}),
     )?;
+    let reloads = share::reload::Reloads::start(client.clone())?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -473,21 +474,25 @@ fn run() -> Result<()> {
         if let Some(items) = sharing.refresh() {
             client.call("share_items_report", items)?;
         }
+        let mut reload = std::collections::BTreeSet::new();
         for live in targets.values_mut() {
             let Some(bridge) = live.target.bridge.clone() else {
                 continue;
             };
             let before = live.share.error.clone();
-            sharing.sync(
+            if sharing.sync(
                 &mut live.share,
                 &live.target.spot(),
                 &live.target.shared,
                 &bridge,
-            );
+            ) {
+                reload.insert(live.target.instance.clone());
+            }
             if live.share.error != before {
                 report_at = Instant::now() - report_every;
             }
         }
+        reloads.ask(reload);
         if checked.elapsed() >= CHECK {
             checked = Instant::now();
             let now = token::now_ms();

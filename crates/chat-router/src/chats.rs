@@ -211,7 +211,7 @@ impl Router {
                         .iter()
                         .map(crate::app_wire::share_from_given)
                         .collect(),
-                    reload_pending: agent.reload_pending,
+                    reload_pending: agent.reload_pending(),
                     stale_ms: agent.bridge_stale_ms,
                 },
             );

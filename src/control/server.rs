@@ -1124,29 +1124,21 @@ fn serve(
                     }
                     Ok(json!({}))
                 })(),
-                // In a machine, from its host: its sessions reload for new tools.
-                "shared_reload" => {
-                    ensure!(
-                        std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
-                        "shared_reload is a machine's, asked by its host"
-                    );
-                    crate::claude_proxy::shared_reload::request(params["from"].as_str())
-                }
-                "shared_reload_status" => {
-                    ensure!(
-                        std::env::var_os(crate::people::machines::INSIDE_ENV).is_some(),
-                        "shared_reload_status is a machine's, asked by its host"
-                    );
-                    let mut status = crate::claude_proxy::shared_reload::notes_after(
-                        params["after"].as_u64().unwrap_or(0),
-                    );
-                    // The machine's own skills and servers win over the admin's.
-                    if !params["names"].is_null() {
-                        status["clashes"] =
-                            crate::claude_proxy::shared_reload::clashes(&params["names"]);
+                // Which of the admin's names each person and machine has of its own.
+                "share_clash_names" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "share_clash_names")?;
+                    Ok(crate::claude_proxy::shared_tools::clash_names())
+                })(),
+                "share_clashes_report" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "share_clashes_report")?;
+                    // A clash changes what a target gets and what its list shows.
+                    if crate::claude_proxy::shared_tools::clashes_report(&params)? {
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::ProxyTargets);
+                        hub.publish(&Event::Sharing);
                     }
-                    Ok(status)
-                }
+                    Ok(json!({}))
+                })(),
                 // A machine about to start: the proxies read their targets now,
                 // not at their next pass, so the sockets and gitconfig are there.
                 "proxy_sync" => {
