@@ -4758,6 +4758,7 @@ dependencies = [
  "tempfile",
  "ureq",
  "vendetta-credentials",
+ "vendetta-http",
  "vendetta-media",
  "vendetta-protocol",
 ]
