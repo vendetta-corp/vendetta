@@ -133,10 +133,7 @@ impl Journals {
             let journal = match previous.get(&path) {
                 Some((cached, journal)) if *cached == stamp => journal.clone(),
                 _ => {
-                    let Some(entries) = fs::read(&path)
-                        .ok()
-                        .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
-                    else {
+                    let Some(entries) = read_journal(&path) else {
                         continue;
                     };
                     std::sync::Arc::new(entries)
@@ -441,6 +438,21 @@ fn deleted(dir: &Path) -> Result<Vec<Deleted>> {
     Ok(serde_json::from_slice(&raw)?)
 }
 
+/// The history folder, made private when missing.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+/// A journal's entries; `None` when it cannot be read or parsed.
+fn read_journal(path: &Path) -> Option<Vec<Entry>> {
+    fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice(&raw).ok())
+}
+
 fn save(dir: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     let temporary = dir.join(format!(".{name}-{}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new()
@@ -464,10 +476,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         entry.exited && entry.process_exited(),
         "Only exited history can be deleted"
     );
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    private_dir(dir)?;
     // Writers hold the same directory inode shared; persist the tombstone before
     // removing any records so stale scans and delayed hooks cannot resurrect them.
     let lock = fs::File::open(dir)?;
@@ -494,10 +503,7 @@ pub(crate) fn delete_from(dir: &Path, entry: &Entry) -> Result<()> {
         {
             continue;
         }
-        let Some(mut entries) = fs::read(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
-        else {
+        let Some(mut entries) = read_journal(&path) else {
             continue;
         };
         let before = entries.len();
@@ -553,10 +559,7 @@ fn append(dir: &Path, source: &str, entry: &Entry) -> Result<bool> {
 }
 
 fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    private_dir(dir)?;
     // Coordinate expiry with writers, including writers waiting on a journal
     // lock. Lock the directory inode so cleanup cannot split a lock namespace.
     let directory_lock = fs::File::open(dir)?;
@@ -594,10 +597,7 @@ fn append_entry(dir: &Path, source: &str, entry: &Entry) -> Result<Appended> {
     }
     let _lock = Lock(lock);
     let destination = dir.join(format!("{name}.json"));
-    let mut entries = fs::read(&destination)
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<Vec<Entry>>(&raw).ok())
-        .unwrap_or_default();
+    let mut entries = read_journal(&destination).unwrap_or_default();
     let mut entry = entry.clone();
     if let Some(last) = entries.last_mut() {
         if last.same_process(&entry) {
@@ -961,10 +961,7 @@ pub(crate) fn save_before_idle_stop(entry: &Entry) -> Result<()> {
 }
 
 fn save_before_idle_stop_at(dir: &Path, entry: &Entry) -> Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(dir)?;
+    private_dir(dir)?;
     let lock = fs::File::open(dir)?;
     lock.try_lock_shared()?;
     let lock = Lock(lock);
