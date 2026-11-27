@@ -213,7 +213,11 @@ impl Accepting {
             if self.stop.load(Ordering::Acquire) {
                 return;
             }
-            let Ok(stream) = stream else { continue };
+            let Ok(stream) = stream else {
+                // Out of descriptors, say: tried again shortly, never spun on.
+                thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            };
             let s = self.next.fetch_add(1, Ordering::Relaxed);
             // Too many open: the client sees its connection end.
             if self.pipes.open(s).is_err() {
