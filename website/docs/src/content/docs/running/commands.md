@@ -7,7 +7,7 @@ description: Every vendetta command with its arguments and options, as the binar
 
 Every command of the `vendetta` binary, for whoever runs it or scripts it. This page is written from `vendetta 0.1.0`'s own `--help`; `vendetta COMMAND --help` prints the same for the version you have installed.
 
-`vt` is a short name for `vendetta`. `app`, `diff`, `telegram`, `tui` are plugin commands, each served by a plugin's binary installed beside it.
+`vt` is a short name for `vendetta`. `app`, `claude-proxy`, `diff`, `git-proxy`, `telegram`, `tui` are plugin commands, each served by a plugin's binary installed beside it.
 
 ## Options for every command
 
@@ -1684,27 +1684,6 @@ Options:
       --json             
 ```
 
-## `vendetta claude-proxy`
-
-The Claude proxy: the admin's Claude login for machines and instances
-
-```text
-vendetta claude-proxy [OPTIONS] <COMMAND>
-```
-
-### `vendetta claude-proxy status`
-
-The login's expiry and refresh, and each target's state and use; never a token
-
-```text
-vendetta claude-proxy status [OPTIONS]
-```
-
-```text
-Options:
-      --json             
-```
-
 ## `vendetta secret`
 
 Secrets from your password manager: providers, search, requests, grants, the audit, and confirming the config's secrets
@@ -2243,6 +2222,33 @@ Options:
       --without-replay           Required: the operation is never replayed
 ```
 
+## `vendetta claude-proxy`
+
+The admin's Claude login for machines and instances; started by the notification worker
+
+```text
+vendetta claude-proxy [OPTIONS] [COMMAND]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta claude-proxy status`
+
+The login's expiry and refresh, and each target's state and use; never a token
+
+```text
+vendetta claude-proxy status [OPTIONS]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+      --json             
+```
+
 ## `vendetta diff`
 
 Changes: your committed work on a branch, for the owner to read and mark in the apps
@@ -2384,6 +2390,33 @@ Arguments:
 ```text
 Options:
       --json  Print the plugin's answer as JSON
+```
+
+## `vendetta git-proxy`
+
+The admin's git login for machines and instances; started by the notification worker
+
+```text
+vendetta git-proxy [OPTIONS] [COMMAND]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+```
+
+### `vendetta git-proxy status`
+
+The hosts it serves, and each target's state and use; never a token
+
+```text
+vendetta git-proxy status [OPTIONS]
+```
+
+```text
+Options:
+      --config <CONFIG>  Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path
+      --json             
 ```
 
 ## `vendetta telegram`

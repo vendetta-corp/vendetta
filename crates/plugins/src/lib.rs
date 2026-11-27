@@ -169,6 +169,11 @@ const SHIPPED: [(&str, Manifest); 29] = [
         "claude-proxy",
         Manifest {
             proxies: true,
+            commands: &[(
+                "claude-proxy",
+                "The Claude proxy: the admin's Claude login for machines and instances (status)",
+                &[],
+            )],
             ..HOST_ONLY
         },
     ),
@@ -176,6 +181,11 @@ const SHIPPED: [(&str, Manifest); 29] = [
         "git-proxy",
         Manifest {
             proxies_git: true,
+            commands: &[(
+                "git-proxy",
+                "The git proxy: the admin's git login for machines and instances (status)",
+                &[],
+            )],
             ..HOST_ONLY
         },
     ),

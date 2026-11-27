@@ -2,10 +2,11 @@
 //! (`git`), the sockets it is served on, one per target (`listen`), and the
 //! HTTP/1.1 relay under it (`http`). The git proxy plugin serves the admin's
 //! git login with it, the GitHub plugin each person's own, and the Claude
-//! proxy its sockets and relay.
+//! proxy its sockets and relay; both proxies' `status` command is `status`.
 pub mod git;
 pub mod http;
 pub mod listen;
+pub mod status;
 
 pub use vendetta_protocol::now_ms;
 

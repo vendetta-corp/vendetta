@@ -4,6 +4,8 @@
 //! smart-HTTP requests to a host of `[plugins.git-proxy.hosts]` go on, with
 //! the admin's token from that host's `TokenSource`, held in memory only
 //! (`vendetta_git_proxy::git`).
+mod status;
+
 use anyhow::{Context, Result};
 use clap::Parser;
 use serde::Deserialize;
@@ -37,13 +39,31 @@ const ACTIVE: u64 = 2 * 60 * 1000;
 #[derive(Parser)]
 #[command(
     name = "vendetta-git-proxy",
+    bin_name = "vendetta git-proxy",
     version,
     about = "The admin's git login for machines and instances; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
+    #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// The tmux socket `vendetta` was given; unused.
+    #[arg(long, global = true, hide = true)]
+    socket: Option<String>,
+    /// The tmux client `vendetta` was given; unused.
+    #[arg(long, global = true, hide = true)]
+    client: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// The hosts it serves, and each target's state and use; never a token.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// `[plugins.git-proxy]`.
@@ -188,6 +208,9 @@ fn main() {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
+    if let Some(Command::Status { json }) = cli.command {
+        return status::command(json);
+    }
     vendetta_protocol::supervise()?;
     raise_open_files();
     let config = plugin_table::<Settings>(cli.config.as_deref(), "git-proxy")?;
