@@ -38,6 +38,9 @@ pub struct Entry {
     /// or failed. Still set with no create running, one was cut off.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub creating: bool,
+    /// The box it runs on (`[machines.boxes]`), else this computer.
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
 }
 
 pub type Projects = BTreeMap<String, Entry>;
@@ -99,6 +102,7 @@ pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
                 super::Project {
                     repo: entry.repo.clone(),
                     memory: entry.memory.clone(),
+                    on_box: entry.on_box.clone(),
                 },
             )
         })
@@ -133,6 +137,7 @@ mod tests {
                     created_ms: 1,
                     url: None,
                     creating: false,
+                    on_box: None,
                 },
             );
             Ok(())

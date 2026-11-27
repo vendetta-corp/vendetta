@@ -4,6 +4,7 @@
 //! about them there (`route`). `docs/machines.md` is the guide; the protocol's
 //! "Project machines" section is the contract.
 
+pub mod boxes;
 pub mod cli;
 pub mod container;
 pub mod host_calls;
@@ -21,7 +22,7 @@ pub mod secrets;
 pub mod sockets;
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -69,10 +70,35 @@ pub(crate) struct Settings {
     /// What every agent in these machines reads first, as Claude's managed
     /// `CLAUDE.md` (`/etc/claude-code`); empty for none.
     pub(super) instructions: String,
+    /// Other computers machines run on, reached over SSH: a project names
+    /// one when it is added (`--box`).
+    pub(super) boxes: BTreeMap<String, BoxSettings>,
     /// The container projects, from the worker's state (`projects.json`),
     /// never the configuration.
     #[serde(skip)]
     pub(crate) projects: BTreeMap<String, Project>,
+}
+
+/// A box: another computer whose Docker or Podman runs machines, made by
+/// the `ssh` provisioner, which is given this table as it is.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoxSettings {
+    /// The SSH destination: `user@host`, or a host in `ssh_config`.
+    pub(super) ssh: String,
+    /// `docker` or `podman` there.
+    #[serde(default = "podman")]
+    pub(super) runtime: String,
+    /// The runtime's program there, else found on its `PATH`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) runtime_path: Option<String>,
+    /// An SSH config file read in place of `~/.ssh/config`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) ssh_config: Option<PathBuf>,
+}
+
+fn podman() -> String {
+    "podman".into()
 }
 
 /// `socket`: Claude's native socket mode. `token`: a dummy token and a base
@@ -109,6 +135,7 @@ impl Default for Settings {
             claude_proxy: ProxyMode::Socket,
             checkouts: "~/projects".into(),
             instructions: String::new(),
+            boxes: BTreeMap::new(),
             projects: BTreeMap::new(),
         }
     }
@@ -118,6 +145,8 @@ impl Default for Settings {
 pub(crate) struct Project {
     pub(super) repo: PathBuf,
     pub(super) memory: Option<String>,
+    /// The box it runs on, else this computer.
+    pub(super) on_box: Option<String>,
 }
 
 /// Bytes a memory limit such as `512m` or `2g` names.
@@ -226,7 +255,31 @@ pub(crate) fn validate(settings: &Settings, master_project: &str) -> Result<()> 
             "{name}: memory must be at least 128m, as 512m or 2g"
         );
     }
+    for (name, settings) in &settings.boxes {
+        ensure!(
+            vendetta_protocol::valid_machine_name(name),
+            "machines.boxes.{name}: a box's name is 1 to 63 of a-z, 0-9, '_', '.', '-'"
+        );
+        ensure!(
+            !settings.ssh.is_empty() && !settings.ssh.starts_with('-'),
+            "machines.boxes.{name}: ssh must be a destination such as user@host"
+        );
+        ensure!(
+            matches!(settings.runtime.as_str(), "docker" | "podman"),
+            "machines.boxes.{name}: runtime must be docker or podman"
+        );
+    }
     for (name, project) in &settings.projects {
+        if let Some(on) = &project.on_box {
+            ensure!(
+                settings.boxes.contains_key(on),
+                "{name}: no box {on} in [machines.boxes]"
+            );
+            ensure!(
+                !crate::people::person::is_person(),
+                "{name}: a person's machines run on this computer"
+            );
+        }
         ensure!(
             vendetta_protocol::valid_machine_name(name),
             "{name}: a machine name is 1 to 63 of a-z, 0-9, '_', '.', '-', starting with a letter or digit"
@@ -258,6 +311,8 @@ pub(crate) struct Machine {
     /// `~/.local/share`: tools agents install for their own MCP servers,
     /// kept across `recreate` as their Claude config is.
     pub(super) tools_volume: String,
+    /// A box's machine's clone: a volume there, at `clone`.
+    pub(super) clone_volume: String,
     pub(crate) repo: PathBuf,
     pub(crate) clone: PathBuf,
     pub(super) inbox: PathBuf,
@@ -276,12 +331,24 @@ pub(crate) struct Machine {
     /// Its CPUs and processes, when limited.
     pub(super) cpus: Option<f64>,
     pub(super) pids: Option<u32>,
+    /// The box it runs on, by name, else this computer: its clone is then a
+    /// volume there, made inside, and nothing of this computer's is mounted.
+    pub(crate) on_box: Option<(String, BoxSettings)>,
 }
 
 impl Machine {
     /// Its volumes: Claude's config, Vendetta's state, and installed tools.
-    pub(super) fn volumes(&self) -> [&String; 3] {
-        [&self.claude_volume, &self.state_volume, &self.tools_volume]
+    pub(super) fn volumes(&self) -> Vec<&String> {
+        let mut volumes = vec![&self.claude_volume, &self.state_volume, &self.tools_volume];
+        if self.on_box.is_some() {
+            volumes.push(&self.clone_volume);
+        }
+        volumes
+    }
+
+    /// Whether it runs on a box.
+    pub(crate) fn remote(&self) -> bool {
+        self.on_box.is_some()
     }
 
     pub(crate) fn new(settings: &Settings, name: &str, state: &Path) -> Result<Self> {
@@ -297,6 +364,11 @@ impl Machine {
             claude_volume: format!("{container}-claude"),
             state_volume: format!("{container}-state"),
             tools_volume: format!("{container}-tools"),
+            clone_volume: format!("{container}-clone"),
+            on_box: project
+                .on_box
+                .as_ref()
+                .and_then(|on| Some((on.clone(), settings.boxes.get(on)?.clone()))),
             container,
             repo: repo.clone(),
             // Named after the machine, so the project inside is named as on the host.
@@ -447,6 +519,7 @@ mod tests {
                 Project {
                     repo: repo.into(),
                     memory: memory.map(str::to_owned),
+                    on_box: None,
                 },
             );
             settings
@@ -495,6 +568,7 @@ mod tests {
             Project {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
+                on_box: None,
             },
         );
         let machine = Machine::new(&settings, "groceries", folder.path()).unwrap();
@@ -533,6 +607,7 @@ mod tests {
             Project {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
+                on_box: None,
             },
         );
         let machine = Machine::new(&settings, "groceries", Path::new("/state")).unwrap();

@@ -269,9 +269,10 @@ impl Runtime {
                 entrypoint,
                 args,
                 binds,
+                volumes,
                 network,
             } => json!(self.output(
-                &self.run_once_arguments(&image, &entrypoint, &args, &binds, network),
+                &self.run_once_arguments(&image, &entrypoint, &args, &binds, &volumes, network),
                 deadline
             )?),
             Request::Exec {
@@ -441,6 +442,7 @@ impl Runtime {
         entrypoint: &str,
         args: &[String],
         binds: &[Bind],
+        volumes: &[vendetta_provision::Volume],
         network: bool,
     ) -> Vec<String> {
         let mut arguments = strings(&["run", "--rm"]);
@@ -448,6 +450,11 @@ impl Runtime {
             arguments.push("--network=none".into());
         }
         arguments.extend(binds.iter().map(bind));
+        arguments.extend(
+            volumes
+                .iter()
+                .map(|volume| format!("--volume={}:{}", volume.volume, volume.path)),
+        );
         self.user_namespace(&mut arguments);
         arguments.extend(["--entrypoint".into(), entrypoint.into(), image.into()]);
         arguments.extend(args.iter().cloned());

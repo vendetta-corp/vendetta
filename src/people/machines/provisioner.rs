@@ -28,6 +28,8 @@ pub const BASH: &str = "/bin/bash";
 
 /// The provisioner people's machines always use: the admin's rootless Podman.
 pub const PEOPLE: &str = "podman";
+/// The provisioner of machines on boxes.
+pub const BOXES: &str = "ssh";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
@@ -86,8 +88,31 @@ impl Runtime {
                     .join(vendetta_provision::program_name(&settings.runtime)),
                 program: settings.runtime_path.clone(),
                 env: Vec::new(),
+                settings: None,
             },
         }
+    }
+
+    /// The runtime `machine` runs on: a box's `ssh` provisioner, or this
+    /// computer's.
+    pub fn for_machine(settings: &super::Settings, machine: &Machine) -> Result<Self> {
+        let Some((_, on_box)) = &machine.on_box else {
+            return Self::new(settings);
+        };
+        let beside = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf));
+        let mut driver = Driver::find(BOXES, beside.as_deref(), None)?;
+        driver.env = environment();
+        driver.settings = Some(serde_json::to_value(on_box)?);
+        Ok(Self { driver })
+    }
+
+    /// Whether two runtimes are one: the same provisioner, program, and box.
+    pub fn same(&self, other: &Self) -> bool {
+        self.driver.name == other.driver.name
+            && self.driver.program == other.driver.program
+            && self.driver.settings == other.driver.settings
     }
 
     /// A runtime whose provisioner is never run: its image user known.
@@ -105,6 +130,7 @@ impl Runtime {
                 path: "/nonexistent".into(),
                 program,
                 env: Vec::new(),
+                settings: None,
             },
         }
     }
@@ -254,12 +280,14 @@ impl Runtime {
     }
 
     /// A throwaway container from `image`, removed after.
+    #[allow(clippy::too_many_arguments)]
     pub fn run_once(
         &self,
         image: &str,
         entrypoint: &str,
         args: &[&str],
         binds: Vec<Bind>,
+        volumes: Vec<Volume>,
         network: bool,
         deadline: Duration,
     ) -> Result<Output> {
@@ -269,6 +297,7 @@ impl Runtime {
                 entrypoint: entrypoint.into(),
                 args: strings(args),
                 binds,
+                volumes,
                 network,
             },
             deadline,
@@ -284,9 +313,50 @@ impl Runtime {
     ) -> Result<Output> {
         self.call(Request::Exec {
             name: container.into(),
+            user: None,
             workdir: workdir.map(Path::to_path_buf),
             command: strings(command),
         })
+    }
+
+    /// A command in the machine as root: for what its agents must not change.
+    pub fn exec_root(&self, container: &str, command: &[&str]) -> Result<Output> {
+        self.call(Request::Exec {
+            name: container.into(),
+            user: Some("root".into()),
+            workdir: None,
+            command: strings(command),
+        })
+    }
+
+    /// A command in the machine whose stdin and stdout the caller joins: a
+    /// binary-safe pipe, no terminal.
+    pub fn pipe_command(&self, container: &str, root: bool, command: &[&str]) -> Result<Command> {
+        self.driver.command(
+            Request::ExecCommand {
+                name: container.into(),
+                user: root.then(|| "root".to_owned()),
+                workdir: None,
+                command: strings(command),
+                terminal: None,
+            },
+            DEADLINE,
+        )
+    }
+
+    /// An image as a tar stream on stdout.
+    pub fn save_command(&self, reference: &str) -> Result<Command> {
+        self.driver.command(
+            Request::SaveCommand {
+                reference: reference.into(),
+            },
+            DEADLINE,
+        )
+    }
+
+    /// Loads an image's tar stream from stdin.
+    pub fn load_command(&self) -> Result<Command> {
+        self.driver.command(Request::LoadCommand, DEADLINE)
     }
 
     pub fn build_command(
@@ -319,6 +389,7 @@ impl Runtime {
         self.driver.command(
             Request::ExecCommand {
                 name: container.into(),
+                user: None,
                 workdir: None,
                 command: strings(&[VENDETTA, "machine-report"]),
                 terminal: None,
@@ -334,6 +405,7 @@ impl Runtime {
         self.driver.argv(
             Request::ExecCommand {
                 name: container.into(),
+                user: None,
                 workdir: None,
                 command: strings(&[TMUX, "-L", TMUX_NAME, "attach-session", "-t", session]),
                 terminal: Some(Terminal {
@@ -354,6 +426,7 @@ impl Runtime {
         self.driver.command(
             Request::ExecCommand {
                 name: container.into(),
+                user: None,
                 workdir: Some(workdir.into()),
                 command: strings(command),
                 terminal: Some(Terminal {
@@ -418,6 +491,45 @@ pub fn spec(machine: &Machine, image: &str, instance: &str) -> Spec {
     })
     .to_vec();
     let clone = machine.clone.display().to_string();
+    let mut env = vec![
+        ("VENDETTA_PROJECT_DIR".to_owned(), clone.clone()),
+        (super::INSIDE_ENV.to_owned(), machine.name.clone()),
+    ];
+    match &machine.claude_dir {
+        Some(_) if !machine.own_claude => {}
+        _ => {
+            env.extend(
+                [
+                    "ANTHROPIC_UNIX_SOCKET",
+                    "ANTHROPIC_BASE_URL",
+                    "CLAUDE_CODE_OAUTH_TOKEN",
+                ]
+                .map(|name| (name.to_owned(), String::new())),
+            );
+            env.push(("VENDETTA_CLAUDE_PROXY".into(), "own".into()));
+        }
+    }
+    // A box's machine has nothing of this computer's: its clone is a volume
+    // there, and what would be mounted is copied in (`boxes`).
+    if machine.remote() {
+        let mut volumes = volumes;
+        volumes.push(Volume {
+            volume: machine.clone_volume.clone(),
+            path: clone,
+        });
+        return Spec {
+            name: machine.container.clone(),
+            image: image.into(),
+            labels,
+            memory: machine.memory.clone(),
+            cpus: machine.cpus,
+            pids: machine.pids,
+            volumes,
+            binds: Vec::new(),
+            env,
+            workdir: machine.clone.clone(),
+        };
+    }
     let mut binds = vec![
         bind(&machine.clone, &clone, false),
         bind(&machine.inbox, &machine.inbox.display().to_string(), true),
@@ -439,24 +551,6 @@ pub fn spec(machine: &Machine, image: &str, instance: &str) -> Spec {
     // without the proxy.
     if let Some(dir) = &machine.claude_dir {
         binds.push(bind(dir, crate::claude_proxy::MOUNT, true));
-    }
-    let mut env = vec![
-        ("VENDETTA_PROJECT_DIR".to_owned(), clone),
-        (super::INSIDE_ENV.to_owned(), machine.name.clone()),
-    ];
-    match &machine.claude_dir {
-        Some(_) if !machine.own_claude => {}
-        _ => {
-            env.extend(
-                [
-                    "ANTHROPIC_UNIX_SOCKET",
-                    "ANTHROPIC_BASE_URL",
-                    "CLAUDE_CODE_OAUTH_TOKEN",
-                ]
-                .map(|name| (name.to_owned(), String::new())),
-            );
-            env.push(("VENDETTA_CLAUDE_PROXY".into(), "own".into()));
-        }
     }
     Spec {
         name: machine.container.clone(),
@@ -512,6 +606,7 @@ mod tests {
             super::super::Project {
                 repo: "/r/groceries".into(),
                 memory: Some("1g".into()),
+                on_box: None,
             },
         );
         Machine::new(&settings, "groceries", Path::new("/state")).unwrap()
@@ -639,6 +734,29 @@ mod tests {
                 .iter()
                 .any(|(_, path, _)| path.contains("vendetta-git"))
         );
+    }
+
+    #[test]
+    fn a_boxs_machine_mounts_nothing_of_this_computers() {
+        let mut machine = machine();
+        machine.claude_dir = Some(PathBuf::from("/state/machines/groceries/claude"));
+        machine.git_dir = Some(PathBuf::from("/state/machines/groceries/git"));
+        machine.on_box = Some((
+            "lab".into(),
+            super::super::BoxSettings {
+                ssh: "me@lab".into(),
+                runtime: "podman".into(),
+                runtime_path: None,
+                ssh_config: None,
+            },
+        ));
+        let spec = spec(&machine, "img:1", "abc");
+        assert!(spec.binds.is_empty());
+        let clone = spec.volumes.last().unwrap();
+        assert_eq!(clone.volume, "vendetta-groceries-clone");
+        assert_eq!(clone.path, "/state/machines/groceries/groceries");
+        assert_eq!(spec.workdir, machine.clone);
+        assert_eq!(machine.volumes().len(), 4);
     }
 
     #[test]

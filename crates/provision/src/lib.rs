@@ -136,6 +136,9 @@ pub enum Request {
         entrypoint: String,
         args: Vec<String>,
         binds: Vec<Bind>,
+        /// Volumes a machine has, such as a box's clone, read in a throwaway run.
+        #[serde(default)]
+        volumes: Vec<Volume>,
         network: bool,
     },
     Exec {

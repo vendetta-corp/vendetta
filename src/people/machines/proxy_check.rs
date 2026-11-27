@@ -213,6 +213,7 @@ impl Stand {
             entrypoint,
             &args,
             check_binds(scratch),
+            Vec::new(),
             false,
             Duration::from_secs(120),
         )?;
