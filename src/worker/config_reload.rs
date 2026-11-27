@@ -47,7 +47,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 None => crate::config::default_path(),
             };
             let loaded = Loaded::read(&path)?;
-            crate::plugins::commands::report(&loaded.config);
+            vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
             println!("{} is valid", path.display());
             Ok(())
         }
@@ -143,7 +143,7 @@ impl Plan {
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
     pub(super) sections: BTreeSet<String>,
-    pub(super) plugins: crate::plugins::Changes,
+    pub(super) plugins: vendetta_plugins::Changes,
     /// Plugins that could not be started or restarted.
     pub(super) errors: Vec<String>,
     /// Why the worker restarts to apply it.

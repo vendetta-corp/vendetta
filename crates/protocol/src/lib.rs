@@ -114,6 +114,9 @@ pub fn plain(text: &str) -> bool {
         .any(|c| c.is_control() && c != '\n' && c != '\t')
 }
 
+/// Set in a machine's container: the Vendetta there runs as a machine's.
+pub const MACHINE_ENV: &str = "VENDETTA_MACHINE";
+
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.
 pub fn exit_on_panic() {

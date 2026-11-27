@@ -383,7 +383,7 @@ pub(crate) fn republish() -> Result<bool> {
         contributions.push(contribution);
         pages.push(page);
     }
-    crate::plugins::ui::publish_worker(&Value::Array(contributions), &Value::Null, &pages)
+    vendetta_plugins::ui::publish_worker(&Value::Array(contributions), &Value::Null, &pages)
 }
 
 /// Keeps the worker's own UI current: built again every couple of seconds,
@@ -395,7 +395,7 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
             loop {
                 match republish() {
                     Ok(true) => publish(&vendetta_protocol::Event::Ui {
-                        plugin: crate::plugins::ui::WORKER.to_owned(),
+                        plugin: vendetta_plugins::ui::WORKER.to_owned(),
                     }),
                     Ok(false) => {}
                     Err(error) => eprintln!("The worker's own UI: {error:#}"),
@@ -408,7 +408,7 @@ pub(crate) fn start(publish: Box<dyn Fn(&vendetta_protocol::Event) + Send + Sync
 /// A person's own connections as the admin may see them: each plugin's
 /// `provider` node's name, icon, and state only, never a flow or an action.
 pub(super) fn summaries() -> Vec<Value> {
-    crate::plugins::ui::connected_providers()
+    vendetta_plugins::ui::connected_providers()
         .into_iter()
         .filter_map(|(id, node)| {
             checked_summary(&json!({

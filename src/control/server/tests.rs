@@ -1,5 +1,6 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use vendetta_plugins::Manifest;
 use vendetta_protocol::Client;
 
 fn server() -> (tempfile::TempDir, Server) {
@@ -184,7 +185,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
     // A pid with the wrong start time is a different process.
     supervision.trust(
         "messaging",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         format!("{start}0"),
     );
@@ -195,7 +196,7 @@ fn only_registered_live_processes_are_supervised_and_report_health() {
     );
     supervision.trust(
         "messaging",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         start.clone(),
     );
@@ -243,7 +244,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
     let pid = std::process::id();
     supervision.trust(
         "messaging",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );
@@ -267,7 +268,7 @@ fn plugins_reach_a_plugins_service_through_the_worker_and_a_caller_leaving_cance
     assert!(refused.to_string().contains("service_refused"), "{refused}");
     supervision.trust(
         "messaging",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );
@@ -343,7 +344,7 @@ fn plugins_offer_actions_that_end_with_them() {
     let pid = std::process::id();
     supervision.trust(
         "dictation",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );
@@ -397,7 +398,7 @@ fn alerts_wait_for_a_plugin_that_shows_replies_until_it_reports_the_chat() {
     let pid = std::process::id();
     supervision.trust(
         "messaging",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );
@@ -458,7 +459,7 @@ fn a_supervised_plugin_reports_the_dictation_any_display_reads() {
     let pid = std::process::id();
     supervision.trust(
         "dictation",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );
@@ -744,7 +745,7 @@ fn notifications_reach_the_hud_newest_first_and_bounded() {
     let pid = std::process::id();
     supervision.trust(
         "ntfy",
-        crate::plugins::Manifest::default(),
+        vendetta_plugins::Manifest::default(),
         pid,
         crate::agents::discovery::process_start(pid),
     );

@@ -4,8 +4,7 @@ use crate::{
     agents::relay::{self, Relay},
     chooser::history::{self, Activity, Entry},
     config::Config,
-    control::server::{Server, Supervision},
-    plugins::Supervisor,
+    control::server::Server,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -27,6 +26,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vendetta_plugins::Supervisor;
 
 const POLL: Duration = Duration::from_secs(1);
 const EXPIRY: Duration = Duration::from_secs(60);
@@ -144,7 +144,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 }
             }
             // An enabled plugin that delivers alerts but is not running fails too.
-            for (name, plugin) in crate::plugins::enabled_plugins(&config) {
+            for (name, plugin) in vendetta_plugins::enabled_plugins(&config.plugins) {
                 if plugin.manifest(name).delivers_alerts
                     && !deliveries
                         .iter()
@@ -454,8 +454,10 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
     };
     paths.save("status.json", &state)?;
     let mut dispatcher = Dispatcher::new(&config.notifications)?;
-    let supervision = Supervision::default();
-    let plugins_enabled = crate::plugins::enabled_plugins(&config).next().is_some();
+    let supervision = crate::plugins::supervision();
+    let plugins_enabled = vendetta_plugins::enabled_plugins(&config.plugins)
+        .next()
+        .is_some();
     let control = match Server::start(config.tmux_socket(), supervision.clone()) {
         Ok(server) => {
             server.offer_actions(crate::hosts::shortcut::actions(config_path.as_deref())?);
@@ -493,11 +495,12 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
         Some(server) => Some({
             crate::plugins::configure_harnesses(&config);
             Supervisor::start(
-                &config,
+                &config.plugins,
                 &current.raw,
                 server.path(),
                 config_path.as_deref(),
                 &supervision,
+                crate::builtin_commands(),
             )?
         }),
         None => None,
@@ -776,9 +779,9 @@ fn reload(
             Some(supervisor) => {
                 crate::plugins::configure_harnesses(&new.config);
                 (outcome.plugins, outcome.errors) =
-                    supervisor.apply(&new.config, &new.raw, plan.shared);
+                    supervisor.apply(&new.config.plugins, &new.raw, plan.shared);
             }
-            None if crate::plugins::enabled_plugins(&new.config)
+            None if vendetta_plugins::enabled_plugins(&new.config.plugins)
                 .next()
                 .is_some() =>
             {

@@ -5,7 +5,6 @@
 use crate::{
     control::methods::Control,
     hosts::host::{Host, Hosts},
-    plugins::Manifest,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -28,6 +27,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+use vendetta_plugins::Supervision;
 use vendetta_protocol::{
     Caller, CallerKind, Dictation, Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome,
 };
@@ -37,7 +37,6 @@ const QUEUE: usize = 256;
 const NOTIFICATIONS: usize = 100;
 /// Numbers each connection, so the one that reported a dictation owns it.
 static CONNECTIONS: AtomicU64 = AtomicU64::new(0);
-const HEALTH_STATES: [&str; 3] = ["starting", "running", "unavailable"];
 /// Files are stat'ed every tick, and as soon as a live agent's transcript is
 /// written (see [`crate::worker::file_wake`]), at most once per [`WAKE_GAP`]. Status
 /// records wait for the tick: native helpers rewrite theirs many times a
@@ -62,124 +61,6 @@ fn agent_scan() -> Duration {
 }
 /// Transcript lookups walk provider directories; retry misses slowly.
 const RESOLVE_RETRY: Duration = Duration::from_secs(10);
-
-/// A supervised plugin's name and manifest.
-type Supervised = (String, Manifest);
-
-/// Plugin processes the worker spawned, by pid and Linux process start time,
-/// with each one's name and manifest, and the health each reported. A pid
-/// alone is never trusted.
-#[derive(Clone, Default)]
-pub(crate) struct Supervision {
-    trusted: Arc<Mutex<HashMap<(u32, String), Supervised>>>,
-    health: Arc<Mutex<HashMap<String, String>>>,
-}
-
-impl Supervision {
-    pub(crate) fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {
-        self.trusted
-            .lock()
-            .unwrap()
-            .insert((pid, start), (plugin.to_owned(), manifest));
-        if manifest.harness {
-            crate::agents::harness_plugins::spawned(plugin);
-        }
-    }
-
-    pub(crate) fn revoke(&self, pid: u32, start: &str) {
-        let revoked = self
-            .trusted
-            .lock()
-            .unwrap()
-            .remove(&(pid, start.to_owned()));
-        if let Some((plugin, manifest)) = revoked
-            && manifest.harness
-        {
-            crate::agents::harness_plugins::exited(&plugin);
-        }
-    }
-
-    /// A live supervised peer that serves a harness: its name and start time.
-    fn harness_plugin(&self, pid: u32) -> Option<(String, String)> {
-        let start = crate::agents::discovery::process_start(pid);
-        let (name, manifest) = self.supervised(pid)?;
-        manifest.harness.then_some((name, start))
-    }
-
-    /// The plugin name for a live peer, or none for any other process. The
-    /// start time is read now, so a recycled pid is never trusted.
-    pub(crate) fn plugin(&self, pid: u32) -> Option<String> {
-        self.supervised(pid).map(|(name, _)| name)
-    }
-
-    /// The name and manifest of a live supervised peer.
-    fn supervised(&self, pid: u32) -> Option<Supervised> {
-        let start = crate::agents::discovery::process_start(pid);
-        if start.is_empty() {
-            return None;
-        }
-        self.trusted.lock().unwrap().get(&(pid, start)).cloned()
-    }
-
-    /// Refuses `method` unless the peer is a supervised plugin whose manifest
-    /// grants it the role `has` reads (docs/plugins.md, "Roles").
-    fn role(&self, pid: u32, method: &str, role: &str, has: fn(&Manifest) -> bool) -> Result<()> {
-        ensure!(
-            self.supervised(pid)
-                .is_some_and(|(_, manifest)| has(&manifest)),
-            "{method} is only available to the supervised plugin that {role}"
-        );
-        Ok(())
-    }
-
-    /// A live supervised peer as secrets' caller: its name, whether it
-    /// holds `approves_secrets`, and whether it is also the app plugin
-    /// (`serves_apps`), which alone changes the policy.
-    pub(crate) fn secrets_plugin(&self, pid: u32) -> Option<vendetta_secrets::Who> {
-        self.supervised(pid)
-            .map(|(name, manifest)| vendetta_secrets::Who::Plugin {
-                name,
-                approves: manifest.approves_secrets,
-                apps: manifest.approves_secrets && manifest.serves_apps,
-            })
-    }
-
-    /// The live plugins that show secrets' approval cards in chats
-    /// (Telegram, Discord): `approves_secrets`, the app plugin aside.
-    pub(crate) fn chat_approvers(&self) -> Vec<String> {
-        let mut names: Vec<String> = self
-            .trusted
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|(_, manifest)| manifest.approves_secrets && !manifest.serves_apps)
-            .map(|(name, _)| name.clone())
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-    }
-
-    pub(crate) fn report(&self, plugin: &str, state: &str) -> Result<()> {
-        ensure!(
-            HEALTH_STATES.contains(&state),
-            "Health must be starting, running, or unavailable"
-        );
-        self.health
-            .lock()
-            .unwrap()
-            .insert(plugin.to_owned(), state.to_owned());
-        Ok(())
-    }
-
-    pub(crate) fn health(&self, plugin: &str) -> Option<String> {
-        self.health.lock().unwrap().get(plugin).cloned()
-    }
-
-    pub(crate) fn forget_health(&self, plugin: &str) {
-        self.health.lock().unwrap().remove(plugin);
-    }
-}
 
 struct Subscriber {
     topics: HashSet<Topic>,
@@ -336,7 +217,7 @@ impl Server {
             .remember_in(vendetta_protocol::state_directory());
         crate::agents::prompts::install(prompts);
         // The worker's own service calls announce themselves here.
-        crate::plugins::services::install(server.publisher());
+        vendetta_plugins::services::install(server.publisher());
         crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
         Ok(server)
@@ -716,7 +597,7 @@ fn serve(
     let ui_plugin = |method: &str| {
         let plugin = supervised(method)?;
         ensure!(
-            plugin != crate::plugins::ui::WORKER,
+            plugin != vendetta_plugins::ui::WORKER,
             "{method}: the name {plugin} is the worker's own"
         );
         Ok::<_, anyhow::Error>(plugin)
@@ -799,7 +680,7 @@ fn serve(
                 "ui_set_contributions" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_set_contributions")?;
                     published_ui = true;
-                    if crate::plugins::ui::set_contributions(
+                    if vendetta_plugins::ui::set_contributions(
                         connection,
                         &plugin,
                         &params["contributions"],
@@ -813,7 +694,7 @@ fn serve(
                 "ui_set_page" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_set_page")?;
                     published_ui = true;
-                    if crate::plugins::ui::set_page(connection, &plugin, &params)? {
+                    if vendetta_plugins::ui::set_page(connection, &plugin, &params)? {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
                     Ok(json!({}))
@@ -821,18 +702,19 @@ fn serve(
                 "ui_remove_page" => (|| -> Result<Value> {
                     let plugin = ui_plugin("ui_remove_page")?;
                     let page = params["page"].as_str().unwrap_or_default();
-                    if crate::plugins::ui::remove_page(connection, &plugin, page) {
+                    if vendetta_plugins::ui::remove_page(connection, &plugin, page) {
                         hub.lock().unwrap().publish(&Event::Ui { plugin });
                     }
                     Ok(json!({}))
                 })(),
-                "ui_contributions" => Ok(crate::plugins::ui::contributions()),
+                "ui_contributions" => Ok(vendetta_plugins::ui::contributions()),
                 // A refusal answers the call; the connection keeps serving.
                 "ui_page" => (|| -> Result<Value> {
                     let plugin = params["plugin"].as_str().unwrap_or_default();
                     let page = params["page"].as_str().unwrap_or_default();
                     // The Secrets page: whom `secret_audit` serves alone.
-                    if plugin == crate::plugins::ui::WORKER && page == vendetta_secrets::page::PAGE
+                    if plugin == vendetta_plugins::ui::WORKER
+                        && page == vendetta_secrets::page::PAGE
                     {
                         let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
                             .map_err(|why| anyhow::anyhow!("owner_only: {why}"))?;
@@ -841,27 +723,27 @@ fn serve(
                     // A page built again on each whole read: ask, and wait for
                     // the plugin to set it once more.
                     if params["since"].is_null()
-                        && let Some(sets) = crate::plugins::ui::fresh(plugin, page)
+                        && let Some(sets) = vendetta_plugins::ui::fresh(plugin, page)
                     {
                         want_page(hub, plugin, page, || {
-                            crate::plugins::ui::fresh(plugin, page).is_some_and(|now| now == sets)
+                            vendetta_plugins::ui::fresh(plugin, page).is_some_and(|now| now == sets)
                         });
                     }
                     // A page its plugin builds on request: ask, and wait for it.
-                    if crate::plugins::ui::wanted(plugin, page) {
+                    if vendetta_plugins::ui::wanted(plugin, page) {
                         want_page(hub, plugin, page, || {
-                            crate::plugins::ui::wanted(plugin, page)
+                            vendetta_plugins::ui::wanted(plugin, page)
                         });
                     }
-                    crate::plugins::ui::read_page(plugin, page, params["since"].as_u64())
+                    vendetta_plugins::ui::read_page(plugin, page, params["since"].as_u64())
                 })(),
                 // Any caller of this user's, agents included: the apps act
                 // through the plugin serving them, which checks the device's context.
                 "ui_call" => (|| -> Result<Value> {
                     let caller = control.call("caller_identity", json!({}))?;
                     // The worker's own nodes: it answers them itself.
-                    if params["plugin"] == crate::plugins::ui::WORKER {
-                        let (page, action, args) = crate::plugins::ui::worker_action(&params)?;
+                    if params["plugin"] == vendetta_plugins::ui::WORKER {
+                        let (page, action, args) = vendetta_plugins::ui::worker_action(&params)?;
                         let answer = if page == vendetta_secrets::page::PAGE {
                             // As the caller the secret_* methods find, never the worker.
                             let who = secrets_caller(&mut control, supervision, peer_pid, reporter)
@@ -882,14 +764,15 @@ fn serve(
                         };
                         if crate::people::connections::republish()? {
                             hub.lock().unwrap().publish(&Event::Ui {
-                                plugin: crate::plugins::ui::WORKER.to_owned(),
+                                plugin: vendetta_plugins::ui::WORKER.to_owned(),
                             });
                         }
                         return Ok(answer);
                     }
-                    let (call, plugin, answer, time) = crate::plugins::ui::begin(&params, caller)?;
+                    let (call, plugin, answer, time) =
+                        vendetta_plugins::ui::begin(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-                    crate::plugins::ui::wait(call, &answer, time)
+                    vendetta_plugins::ui::wait(call, &answer, time)
                 })(),
                 // A supervised plugin prompts an agent in its own name: the
                 // chat shows the prompt as its, never as the owner's.
@@ -920,7 +803,9 @@ fn serve(
                     let caller = control.call("caller_identity", json!({}))?;
                     // Inside a machine, a plugin that runs on the host: its host answers.
                     if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
-                        && !crate::plugins::ui::runs(params["plugin"].as_str().unwrap_or_default())
+                        && !vendetta_plugins::ui::runs(
+                            params["plugin"].as_str().unwrap_or_default(),
+                        )
                     {
                         let payload = json!({"plugin": params["plugin"], "action": params["action"],
                             "args": params["args"], "caller": crate::people::machines::inside::with_place(caller)});
@@ -933,9 +818,9 @@ fn serve(
                         return crate::people::machines::host_calls::wait(call, &answer);
                     }
                     let (call, plugin, answer) =
-                        crate::plugins::ui::begin_command(&params, caller)?;
+                        vendetta_plugins::ui::begin_command(&params, caller)?;
                     hub.lock().unwrap().publish(&Event::UiCall { call, plugin });
-                    crate::plugins::ui::wait(call, &answer, crate::plugins::ui::COMMAND_TIME)
+                    vendetta_plugins::ui::wait(call, &answer, vendetta_plugins::ui::COMMAND_TIME)
                 })(),
                 // In a machine, its host's link reads and answers plugin commands.
                 "host_take" | "host_reply" | "host_calls" => (|| -> Result<Value> {
@@ -955,12 +840,12 @@ fn serve(
                 })(),
                 "ui_take" => (|| -> Result<Value> {
                     supervised("ui_take")?;
-                    crate::plugins::ui::take(connection, params["call"].as_u64().unwrap_or(0))
+                    vendetta_plugins::ui::take(connection, params["call"].as_u64().unwrap_or(0))
                 })(),
                 "ui_reply" => (|| -> Result<Value> {
                     supervised("ui_reply")?;
                     let result = reply_result(&params);
-                    crate::plugins::ui::reply(
+                    vendetta_plugins::ui::reply(
                         connection,
                         params["call"].as_u64().unwrap_or(0),
                         result,
@@ -970,12 +855,12 @@ fn serve(
                 "provider_inherits" => Ok(crate::people::connections::inherits()),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervised("set_services")?;
-                    crate::plugins::services::set(connection, &plugin, &params["services"])?;
+                    vendetta_plugins::services::set(connection, &plugin, &params["services"])?;
                     declared_services = true;
                     hub.lock().unwrap().publish(&Event::Services);
                     Ok(json!({}))
                 })(),
-                "services" => Ok(crate::plugins::services::list()),
+                "services" => Ok(vendetta_plugins::services::list()),
                 method if vendetta_secrets::methods::serves(method) => {
                     let who = secrets_caller(&mut control, supervision, peer_pid, reporter);
                     let peer = writer.lock().unwrap().try_clone()?;
@@ -1014,14 +899,14 @@ fn serve(
                                 deadline,
                                 stop,
                                 |args, stop| {
-                                    crate::plugins::services::call(
+                                    vendetta_plugins::services::call(
                                         &publish, service, method, args, caller, deadline, stop,
                                     )
                                 },
                             )
                         });
                     }
-                    let allowed = crate::plugins::services::callers(service, method)?;
+                    let allowed = vendetta_plugins::services::callers(service, method)?;
                     let caller = service_caller(
                         &mut control,
                         supervision.plugin(peer_pid),
@@ -1036,7 +921,7 @@ fn serve(
                     let publish = |event: &Event| hub.lock().unwrap().publish(event);
                     let peer = writer.lock().unwrap().try_clone()?;
                     while_connected(&peer, stop, |stop| {
-                        crate::plugins::services::call(
+                        vendetta_plugins::services::call(
                             &publish,
                             service,
                             method,
@@ -1049,12 +934,15 @@ fn serve(
                 })(),
                 "service_take" => (|| -> Result<Value> {
                     supervised("service_take")?;
-                    crate::plugins::services::take(connection, params["call"].as_u64().unwrap_or(0))
+                    vendetta_plugins::services::take(
+                        connection,
+                        params["call"].as_u64().unwrap_or(0),
+                    )
                 })(),
                 "service_reply" => (|| -> Result<Value> {
                     supervised("service_reply")?;
                     let result = reply_result(&params);
-                    crate::plugins::services::reply(
+                    vendetta_plugins::services::reply(
                         connection,
                         params["call"].as_u64().unwrap_or(0),
                         result,
@@ -1067,7 +955,7 @@ fn serve(
                     supervised("raise_event")?;
                     let kind = params["kind"].as_str().unwrap_or_default();
                     ensure!(
-                        crate::plugins::services::raises(connection, kind),
+                        vendetta_plugins::services::raises(connection, kind),
                         "raise_event: no service of this plugin's raises {kind:?}"
                     );
                     let event = match kind {
@@ -1339,10 +1227,10 @@ fn serve(
     if crate::chooser::choosers::hide(connection) {
         hub.publish(&Event::Choosers);
     }
-    if published_ui && let Some(plugin) = crate::plugins::ui::forget(connection) {
+    if published_ui && let Some(plugin) = vendetta_plugins::ui::forget(connection) {
         hub.publish(&Event::Ui { plugin });
     }
-    if declared_services && crate::plugins::services::forget(connection) {
+    if declared_services && vendetta_plugins::services::forget(connection) {
         hub.publish(&Event::Services);
     }
     if declared_harness && crate::agents::harness_plugins::disconnected(connection) {
@@ -1388,9 +1276,22 @@ fn want_page(hub: &Arc<Mutex<Hub>>, plugin: &str, page: &str, waiting: impl Fn()
         page: page.to_owned(),
     });
     let start = std::time::Instant::now();
-    while waiting() && start.elapsed() < crate::plugins::ui::WANTED_TIME {
+    while waiting() && start.elapsed() < vendetta_plugins::ui::WANTED_TIME {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
+}
+
+/// A live supervised peer as secrets' caller: its name, whether it
+/// holds `approves_secrets`, and whether it is also the app plugin
+/// (`serves_apps`), which alone changes the policy.
+fn secrets_plugin(supervision: &Supervision, pid: u32) -> Option<vendetta_secrets::Who> {
+    supervision
+        .supervised(pid)
+        .map(|(name, manifest)| vendetta_secrets::Who::Plugin {
+            name,
+            approves: manifest.approves_secrets,
+            apps: manifest.approves_secrets && manifest.serves_apps,
+        })
 }
 
 fn secrets_caller(
@@ -1402,7 +1303,7 @@ fn secrets_caller(
     if machine_link {
         return Err("a machine's link does not serve secrets yet".into());
     }
-    if let Some(plugin) = supervision.secrets_plugin(pid) {
+    if let Some(plugin) = secrets_plugin(supervision, pid) {
         return Ok(plugin);
     }
     if let Some(agent) = control.calling_agent() {

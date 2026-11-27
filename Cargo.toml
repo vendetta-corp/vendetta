@@ -60,6 +60,7 @@ vendetta-harness = { path = "crates/harness" }
 vendetta-host = { path = "crates/host" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
+vendetta-plugins = { path = "crates/plugins" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-schedule = { path = "crates/schedule" }
 vendetta-scheduler = { path = "crates/scheduler" }

@@ -124,7 +124,7 @@ impl Admin {
         );
         let inherited = inherited_settings();
         Ok(Admin {
-            apps: crate::plugins::apps_plugin(&loaded).to_owned(),
+            apps: vendetta_plugins::apps_plugin(&loaded.plugins).to_owned(),
             config,
             machines: loaded.machines,
             people: loaded.people,

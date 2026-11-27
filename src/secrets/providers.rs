@@ -22,7 +22,7 @@ const DEADLINE: Duration = Duration::from_secs(60);
 
 /// Each scheme served now, with its plugin, by scheme.
 pub(crate) fn served() -> Vec<(String, String)> {
-    let listing = crate::plugins::services::list();
+    let listing = vendetta_plugins::services::list();
     let mut found: Vec<(String, String)> = listing["services"]
         .as_array()
         .into_iter()
@@ -47,7 +47,7 @@ fn call<A: Serialize, R: DeserializeOwned>(
 ) -> Result<R> {
     let service = service_for(scheme);
     let until = Instant::now() + wait;
-    while !crate::plugins::services::declares(&service, method) {
+    while !vendetta_plugins::services::declares(&service, method) {
         if stop.load(Ordering::Acquire) {
             bail!("secrets_failed: the caller went");
         }
@@ -60,7 +60,7 @@ fn call<A: Serialize, R: DeserializeOwned>(
         }
         std::thread::sleep(left.min(LOOK));
     }
-    let answer = crate::plugins::services::call_as_worker(
+    let answer = vendetta_plugins::services::call_as_worker(
         &service,
         method,
         serde_json::to_value(args)?,

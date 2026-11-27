@@ -29,7 +29,7 @@ protocol's](../app-protocol.md#plugin-ui). What each side does:
   node by key, and keeps the last 64 patches by `rev`. `ui_call` looks the node up in
   what the plugin published and passes its `on.action` and `on.args` as published, so a
   caller names a node and can't forge an action or its arguments. Its call registry is
-  the provider calls' (`src/plugins/calls.rs`). Everything ends with the plugin's connection.
+  the provider calls' (`crates/plugins/src/calls.rs`). Everything ends with the plugin's connection.
 - **Messaging** keeps one copy of each page some device has open, its `agent` nodes made
   the app's, with its own `rev`; it diffs again on the worker's `ui` event and every 2 s
   for chats that changed (a todo, a chat linked), and queues each patch to the

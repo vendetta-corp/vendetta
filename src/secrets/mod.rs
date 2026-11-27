@@ -78,7 +78,7 @@ pub(crate) fn start_page(
     vendetta_secrets::page::start(worker(), chats, move || {
         match crate::people::connections::republish() {
             Ok(true) => publish(&Event::Ui {
-                plugin: crate::plugins::ui::WORKER.to_owned(),
+                plugin: vendetta_plugins::ui::WORKER.to_owned(),
             }),
             Ok(false) => {}
             Err(error) => eprintln!("The worker's own UI: {error:#}"),
@@ -201,8 +201,8 @@ mod tests {
         {
             page["page"] = json!(vendetta_secrets::page::PAGE);
             let plugin = format!("secrets-page-test-{connection}");
-            crate::plugins::ui::set_page(connection, &plugin, &page).expect("the page passes");
-            crate::plugins::ui::set_contributions(
+            vendetta_plugins::ui::set_page(connection, &plugin, &page).expect("the page passes");
+            vendetta_plugins::ui::set_contributions(
                 connection,
                 &plugin,
                 &json!([contribution]),
@@ -210,7 +210,7 @@ mod tests {
                 &Value::Null,
             )
             .expect("the contribution passes");
-            crate::plugins::ui::forget(connection);
+            vendetta_plugins::ui::forget(connection);
         }
     }
 }
