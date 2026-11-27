@@ -25,8 +25,10 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import git_proxy  # noqa: E402
 import owned_worker  # noqa: E402
-from machines import BINARY, RELAY, Owner, proxy_fixture, run, wait  # noqa: E402
+from machines import (BINARY, GIT_TOKEN, RELAY, Owner, git_fixture, machine_agents, proxy_fixture,  # noqa: E402
+                      run, wait)
 
 SSHD = '/usr/bin/sshd'
 
@@ -139,7 +141,7 @@ def main():
     tag = None
 
     def write_config(instructions):
-        config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + f'''
+        config.write_text(owned_worker.tmux_table(tmux_socket) + proxy_table + git_table + f'''
 [machines]
 runtime = "{runtime}"
 image = "{prefix}machine"
@@ -162,6 +164,7 @@ listen = "{relay_socket}"
     try:
         box = Box(short / 'box')
         model, proxy_table = proxy_fixture(scratch)
+        forge, git_table = git_fixture(scratch)
         write_config('First instructions.')
         run(['git', 'init', '-q', '-b', 'main', str(repo)])
         run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
@@ -193,6 +196,8 @@ listen = "{relay_socket}"
 
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', 'home', 'sleep 3600'],
             env=env)
+        run(['tmux', '-S', str(tmux_socket), 'new-session', '-d', '-s', name, '-x', '160', '-y', '45',
+             '-c', str(repo)], env=env)
         with owned_worker.worker(BINARY, tmux_socket, config, env, scratch / 'worker.log'):
             control = Owner(relay_socket)
 
@@ -202,6 +207,60 @@ listen = "{relay_socket}"
                  timeout=60)
             assert listed()['image_current'], listed()
             print('PASS the worker links the box\'s machine through ssh and its image reads current')
+
+            # An agent in it, its Claude through the Claude proxy over the link.
+            control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
+            agent = wait(lambda: next((a for a in machine_agents(control) if a['state'] == 'idle'), None),
+                         'the box\'s agent to idle', timeout=180)
+            cursor = control.call('read_agent_messages', {'id': agent['id']})['cursor']
+            control.call('send_message', {'id': agent['id'], 'text': 'hello box'})
+
+            def replied():
+                read = control.call('read_agent_messages', {'id': agent['id'], 'cursor': cursor})
+                return any('SYNTHETIC REPLY' in m.get('text', '') for m in read['messages'])
+            wait(replied, 'the box\'s agent\'s reply', timeout=120)
+            served = (scratch / 'model.log').read_text()
+            assert 'auth-prefix Bearer sk-ant-' in served, served[-2000:]
+            print('PASS an agent on the box answers through the Claude proxy, carried by the link')
+
+            # The chooser's Enter: the host's attach pane is ssh -t into the box's tmux.
+            focus = control.call('focus_machine_agent', {'process_key': agent['process_key']}, timeout=60)
+            pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],
+                            '#{pane_pid}'], env=env).stdout.strip()
+            argv = Path(f'/proc/{pane_pid}/cmdline').read_bytes().decode().split('\0')
+            assert argv[0] == 'ssh' and '-t' in argv and container in argv and 'attach-session' in argv, argv
+            wait(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], env=boxed,
+                             check=False).stdout.strip(), 'the attach pane\'s client in the box\'s tmux', timeout=20)
+            print('PASS focusing the agent opens an ssh -t attach pane on the box\'s tmux, no extra steps')
+
+            # Git through the git proxy, over the link: a project whose origin it serves.
+            bare = git_proxy.forge['root'] / 'owner/gitdemo.git'
+            quiet = {**env, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+            run(['git', 'init', '-q', '--bare', '-b', 'main', str(bare)], env=quiet)
+            second = scratch / 'gitdemo'
+            run(['git', 'clone', '-q', str(repo), str(second)], env=quiet)
+            run(['git', '-C', str(second), 'push', '-q', str(bare), 'HEAD:refs/heads/main'], env=quiet)
+            origin = f'https://{git_proxy.HOST}/owner/gitdemo.git'
+            run(['git', '-C', str(second), 'remote', 'set-url', 'origin', origin], env=quiet)
+            run([*cli, 'project', 'add', '--existing', str(second), '--box', 'lab'], env=env, timeout=600)
+            git_container = prefix + 'gitdemo'
+            git_clone = scratch / 'state/vendetta/machines/gitdemo/gitdemo'
+            git_inside = ['podman', 'exec', git_container]
+            assert run([*git_inside, 'git', '-C', str(git_clone), 'config', 'remote.origin.url'],
+                       env=boxed).stdout.strip() == origin
+            wait(lambda: run([*git_inside, 'ls', '/run/vendetta-link/git'], env=boxed, check=False).stdout.split()
+                 == ['git.sock'], 'the link to serve git.sock in the box\'s machine', timeout=30)
+            as_agent = ['git', '-C', str(git_clone), '-c', 'user.name=a', '-c', 'user.email=a@x']
+            run([*git_inside, *as_agent, 'commit', '-q', '--allow-empty', '-m', 'from the box'], env=boxed)
+            pushed = run([*git_inside, *as_agent, 'push', '-q', 'origin', 'HEAD:refs/heads/from-box'], env=boxed,
+                         check=False)
+            assert pushed.returncode == 0, (pushed.stdout, pushed.stderr, git_proxy.seen[-3:])
+            assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-box'],
+                       env=quiet).stdout.strip() == 'from the box'
+            assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
+            run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
+            forge.shutdown()
+            print('PASS git in the box\'s machine pushes through the git proxy over the link; its token never there')
 
             write_config('Second instructions.')
             wait(lambda: 'Second instructions.' in run([*inside, 'cat', '/etc/claude-code/CLAUDE.md'],
