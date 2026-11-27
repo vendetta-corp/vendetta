@@ -257,9 +257,9 @@ impl Conn {
         }
     }
 
-    /// Tells the reporter the sockets `dirs` hold now, when they changed.
-    fn serve(&self, claude: Option<&std::path::Path>, git: Option<&std::path::Path>) {
-        let found = super::sockets::scan(claude, git);
+    /// Tells the reporter the sockets `folders` hold now, when they changed.
+    fn serve(&self, folders: &super::sockets::Folders) {
+        let found = super::sockets::scan(folders);
         let mut served = self.served.lock().unwrap();
         if *served == found {
             return;
@@ -781,11 +781,12 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         *conn.hello.lock().unwrap() = Some(hello);
         // Its proxy sockets, before anything it is asked can need them, then
         // as they come and go.
-        let (claude, git) = (
-            link.machine.claude_dir.clone(),
-            link.machine.git_dir.clone(),
-        );
-        conn.serve(claude.as_deref(), git.as_deref());
+        let folders = super::sockets::Folders {
+            claude: link.machine.claude_dir.clone(),
+            git: link.machine.git_dir.clone(),
+            providers: Some(link.machine.directory.join("providers")),
+        };
+        conn.serve(&folders);
         {
             let conn = conn.clone();
             thread::Builder::new()
@@ -793,7 +794,7 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                 .spawn(move || {
                     while !conn.closed.load(Ordering::Acquire) {
                         thread::sleep(crate::worker::timer("LINK_SOCKETS", SOCKETS));
-                        conn.serve(claude.as_deref(), git.as_deref());
+                        conn.serve(&folders);
                     }
                 })
                 .context("Start the link's socket thread")?;
@@ -1446,7 +1447,10 @@ mod tests {
         let other = std::os::unix::net::UnixListener::bind(dir.path().join("other.sock")).unwrap();
         other.set_nonblocking(true).unwrap();
         let conn = deaf();
-        conn.serve(None, Some(&git));
+        conn.serve(&super::super::sockets::Folders {
+            git: Some(git.clone()),
+            ..Default::default()
+        });
         assert_eq!(
             conn.served.lock().unwrap().keys().collect::<Vec<_>>(),
             ["git/git.sock"]
