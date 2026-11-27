@@ -1,6 +1,6 @@
 //! What the admin's proxies (the Claude proxy and the git proxy) share: each
 //! person's machines they serve, as the person's link lists them and as the
-//! person asks before a container exists, and how their status words times.
+//! person asks before a container exists.
 
 use anyhow::Result;
 use std::{
@@ -43,26 +43,6 @@ impl Report {
             None => serde_json::json!({"source": null, "targets": [], "plugin": "unavailable"}),
         }
     }
-}
-
-/// `vendetta claude-proxy status` and `git-proxy status [--json]`: the
-/// worker's answer to `method`, as JSON or in `describe`'s words.
-pub fn status_command(
-    client: &str,
-    method: &str,
-    json_output: bool,
-    describe: fn(&serde_json::Value, u64) -> String,
-) -> Result<()> {
-    use anyhow::Context;
-    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, client)
-        .context("The worker is not running: vendetta notify start")?;
-    let status = client.call(method, serde_json::json!({}))?;
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&status)?);
-    } else {
-        print!("{}", describe(&status, now_ms()));
-    }
-    Ok(())
 }
 
 /// Each person's machines, as their link last reported them.
@@ -145,19 +125,6 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
             .push(machine.to_owned());
     }
     Ok(merged(&known) != before)
-}
-
-pub use vendetta_protocol::now_ms;
-
-/// How long ago `then` was at `now`, both in milliseconds: "5m ago".
-pub fn ago(now: u64, then: u64) -> String {
-    let seconds = now.saturating_sub(then) / 1000;
-    match seconds {
-        0..60 => format!("{seconds}s ago"),
-        60..3600 => format!("{}m ago", seconds / 60),
-        3600..86400 => format!("{}h ago", seconds / 3600),
-        _ => format!("{}d ago", seconds / 86400),
-    }
 }
 
 #[cfg(test)]

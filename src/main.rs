@@ -55,24 +55,6 @@ struct Cli {
 }
 
 #[derive(Subcommand)]
-enum ClaudeProxyCommand {
-    /// The login's expiry and refresh, and each target's state and use; never a token.
-    Status {
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum GitProxyCommand {
-    /// The hosts it serves, and each target's state and use; never a token.
-    Status {
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
 #[allow(clippy::large_enum_variant)]
 enum Action {
     /// Print a live snapshot as JSON.
@@ -171,16 +153,6 @@ enum Action {
     Providers {
         #[command(subcommand)]
         command: Option<people::connections::Command>,
-    },
-    /// The Claude proxy: the admin's Claude login for machines and instances.
-    ClaudeProxy {
-        #[command(subcommand)]
-        command: ClaudeProxyCommand,
-    },
-    /// The git proxy: the admin's git login for machines and instances.
-    GitProxy {
-        #[command(subcommand)]
-        command: GitProxyCommand,
     },
     /// Inside a machine in token mode: relay a loopback port to the Claude proxy's socket.
     #[command(hide = true)]
@@ -415,18 +387,6 @@ fn main() -> Result<()> {
         return people::connections::command(
             command.unwrap_or(people::connections::Command::List { json: false }),
         );
-    }
-    if let Some(Action::ClaudeProxy {
-        command: ClaudeProxyCommand::Status { json },
-    }) = cli.command
-    {
-        return claude_proxy::status_command(json);
-    }
-    if let Some(Action::GitProxy {
-        command: GitProxyCommand::Status { json },
-    }) = cli.command
-    {
-        return git_proxy::status_command(json);
     }
     if let Some(Action::ClaudeForward { listen, socket }) = &cli.command {
         return claude_proxy::forward(listen, socket);

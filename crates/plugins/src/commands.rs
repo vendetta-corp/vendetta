@@ -183,6 +183,29 @@ mod tests {
     }
 
     #[test]
+    fn each_proxy_registers_its_status_only_while_on() {
+        assert!(
+            resolve(&config(""), &builtins())
+                .unwrap()
+                .find("claude-proxy")
+                .is_none()
+        );
+        let both = resolve(
+            &config("[plugins.claude-proxy]\n[plugins.git-proxy]\n"),
+            &builtins(),
+        )
+        .unwrap();
+        assert!(both.find("claude-proxy").unwrap().argv[0].ends_with("/vendetta-claude-proxy"));
+        assert!(both.find("git-proxy").unwrap().argv[0].ends_with("/vendetta-git-proxy"));
+        let off = resolve(
+            &config("[plugins.git-proxy]\nenabled = false\n"),
+            &builtins(),
+        )
+        .unwrap();
+        assert!(off.find("git-proxy").is_none());
+    }
+
+    #[test]
     fn the_tui_is_on_until_turned_off_and_app_with_its_plugin() {
         let none = resolve(&config(""), &builtins()).unwrap();
         assert_eq!(names(&none), ["tui"]);
