@@ -46,7 +46,9 @@ and gtk4-layer-shell are installed.
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
-yourself.
+yourself. Nor does it supervise `vendetta-provision-docker` and
+`vendetta-provision-podman`, which make [machines](machines.md) for `[machines]
+runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See
@@ -900,9 +902,9 @@ A `*_command` answer is an argv the core runs itself, with its own stdio: a buil
 progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
 `vendetta machine shell`, and the link is `exec_command` of `vendetta machine-report`,
 a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
-and the machine. An attach pane's argv names `name` and keeps each `terminal.env`
-pair as one `NAME=VALUE` argument, by which the core finds the panes that show a
-machine.
+and the machine. An attach pane's argv has `name` as one argument and ends one argument
+with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
+show a machine. A provisioner keeps nothing of its own between calls.
 
 Rust provisioners implement `Provisioner` in [crates/provision](../crates/provision/src/lib.rs)
 and make `main` call `vendetta_provision::run`. [plugins/provision-docker](../plugins/provision-docker/src/lib.rs)

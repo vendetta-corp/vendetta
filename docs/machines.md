@@ -60,8 +60,8 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless). |
-| `[machines] runtime_path` | found on `PATH` | The runtime's CLI. |
+| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
+| `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"registry.example.com/gngeorgiev/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
