@@ -1,7 +1,8 @@
 //! The resident worker (docs/dev/worker.md): its main loop and what each alert
-//! pushes, config reload, file wakes, agents' alerts and timers, and Live
-//! Activities.
+//! pushes, config reload, file wakes, agents' alerts and timers, Live
+//! Activities, and the activity feed.
 
+pub(crate) mod activity;
 pub(crate) mod alerts;
 pub(crate) mod config_reload;
 pub(crate) mod file_wake;

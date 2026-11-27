@@ -99,6 +99,8 @@ struct Hub {
     prompts: Arc<Mutex<crate::agents::prompts::Prompts>>,
     /// The newest scan of any connection, which other connections' reads reuse.
     scans: crate::control::methods::SharedScan,
+    /// What agents did, kept in memory only while a connection subscribes to it.
+    activity: crate::worker::activity::Ring,
 }
 
 /// The connections of plugins that show agents' replies, holding alerts until
@@ -174,6 +176,13 @@ impl Hub {
         self.notifications.truncate(NOTIFICATIONS);
         self.publish(&Event::Notifications);
         Some(self.notified)
+    }
+
+    /// Whether any connection subscribes to `activity`.
+    fn activity_wanted(&self) -> bool {
+        self.subscribers
+            .values()
+            .any(|subscriber| subscriber.topics.contains(&Topic::Activity))
     }
 
     fn active(&self) -> bool {
@@ -283,6 +292,20 @@ impl Server {
     /// Whether any connection reads notifications, such as the HUD or ntfy.
     pub(crate) fn notifications_wanted(&self) -> bool {
         self.hub.lock().unwrap().notifications_wanted()
+    }
+
+    /// Whether any connection follows the activity feed.
+    pub(crate) fn activity_wanted(&self) -> bool {
+        self.hub.lock().unwrap().activity_wanted()
+    }
+
+    /// Adds what an agent did to the activity feed, while a connection follows it.
+    pub(crate) fn record_activity(&self, entry: vendetta_protocol::rpc::activity::ActivityEntry) {
+        let mut hub = self.hub.lock().unwrap();
+        if hub.activity_wanted() {
+            let seq = hub.activity.push(entry);
+            hub.publish(&Event::Activity { seq });
+        }
     }
 
     /// The alert of notification `id` is due: plugins that deliver alerts
@@ -1151,6 +1174,14 @@ fn serve(
                 "agent_key" => agent_key(&mut control, peer_pid, params),
                 "cancel_alert" => cancel_alert(hub, params),
                 "alerts" => Ok(json!({"alerts": hub.lock().unwrap().alerts.list()})),
+                "activity" => (|| -> Result<Value> {
+                    supervised("activity")?;
+                    let read: vendetta_protocol::rpc::activity::ActivityRead =
+                        serde_json::from_value(params)?;
+                    Ok(serde_json::to_value(
+                        hub.lock().unwrap().activity.after(read.after),
+                    )?)
+                })(),
                 "live_set" => live_set(hub, &mut control, supervision, peer_pid, params),
                 "live_end" => live_end(hub, &mut control, supervision, peer_pid, params),
                 "live" => Ok(json!({"activities": hub.lock().unwrap().live.list()})),

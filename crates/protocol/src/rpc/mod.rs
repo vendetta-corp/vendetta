@@ -3,6 +3,7 @@
 //! field it does not know; a client reads an answer leniently, so a field it
 //! cannot read, from a worker of another build, is left out.
 
+pub mod activity;
 pub mod agents;
 pub mod alerts;
 pub mod conversation;
