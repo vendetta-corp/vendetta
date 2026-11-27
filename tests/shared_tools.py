@@ -193,8 +193,9 @@ def machine_target(control, people, name, machine):
 
 
 def inside(target, path):
-    """A path as the target's machine sees it, on the host."""
-    return target / Path(path).relative_to('/run/vendetta-claude')
+    """A socket as the target's machine reaches it (its link serves the
+    target folder's sockets there), on the host."""
+    return target / Path(path).relative_to('/run/vendetta-link/claude')
 
 
 def main():

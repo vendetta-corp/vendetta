@@ -136,7 +136,8 @@ def pending(agent):
 
 def hold_namespace(target, binary, scratch):
     """The machine stand-in: a user and mount namespace of this user's own,
-    where `target` is /run/vendetta-claude and `binary` is
+    where `target` is /run/vendetta-claude, its sockets at /run/vendetta-link/claude
+    as a machine's link serves them, and `binary` is
     /usr/local/bin/vendetta; prints `ready`, then holds it until stdin ends."""
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
@@ -164,6 +165,9 @@ def hold_namespace(target, binary, scratch):
     overlay('/run')
     os.mkdir('/run/vendetta-claude', 0o700)
     mount(target, '/run/vendetta-claude', None, MS_BIND)
+    # Where a machine's link serves the folder's sockets; here, the folder itself.
+    os.makedirs('/run/vendetta-link/claude', 0o700)
+    mount(target, '/run/vendetta-link/claude', None, MS_BIND)
     overlay('/usr/local/bin')
     os.symlink(binary, '/usr/local/bin/vendetta')
     print('ready', flush=True)
