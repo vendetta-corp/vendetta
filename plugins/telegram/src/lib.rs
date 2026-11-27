@@ -115,7 +115,7 @@ mod tests {
             r#"
 view = "agents"
 [notifications]
-desktop = true
+include_title = true
 [master]
 project = "master"
 [[master.sessions.profiles]]

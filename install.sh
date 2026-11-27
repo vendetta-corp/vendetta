@@ -207,6 +207,7 @@ main() {
     install_binary target/release/vendetta-dictation "$HOME/.local/bin/vendetta-dictation"
     install_binary target/release/vendetta-webhooks "$HOME/.local/bin/vendetta-webhooks"
     install_binary target/release/vendetta-ntfy "$HOME/.local/bin/vendetta-ntfy"
+    install_binary target/release/vendetta-desktop-alerts "$HOME/.local/bin/vendetta-desktop-alerts"
     install_binary target/release/vendetta-speech "$HOME/.local/bin/vendetta-speech"
     install_binary target/release/vendetta-personal-hub "$HOME/.local/bin/vendetta-personal-hub"
     install_binary target/release/vendetta-claude-proxy "$HOME/.local/bin/vendetta-claude-proxy"

@@ -102,7 +102,6 @@ pub(super) struct Plan {
     pub(super) restart: Option<String>,
     /// A section every plugin reads changed: they all restart.
     pub(super) shared: bool,
-    pub(super) notifications: bool,
     pub(super) master: bool,
     pub(super) harnesses: bool,
     pub(super) launch: bool,
@@ -130,7 +129,6 @@ impl Plan {
         Self {
             restart,
             shared: SHARED.iter().any(|section| changed(section)),
-            notifications: changed("notifications"),
             master: changed("master"),
             harnesses: changed("harnesses"),
             launch: changed("launch"),
@@ -291,12 +289,12 @@ mod tests {
 
     #[test]
     fn a_plan_names_what_changed_and_what_needs_a_restart() {
-        let old = loaded("tui.view = 'all'\n[notifications]\ndesktop = true\n[plugins.hud]\n");
+        let old = loaded("tui.view = 'all'\n[notifications]\nlabel = 'a'\n[plugins.hud]\n");
         let same = Plan::new(&old, &old);
         assert_eq!(same, Plan::default());
 
         let new = loaded(
-            "tui.view = 'agents'\n[notifications]\ndesktop = false\n\
+            "tui.view = 'agents'\n[notifications]\nlabel = 'b'\n\
              [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'omp'\n",
         );
         let plan = Plan::new(&old, &new);
@@ -304,14 +302,14 @@ mod tests {
             plan.sections,
             BTreeSet::from(["harnesses", "notifications", "plugins", "tui"].map(str::to_owned))
         );
-        assert!(plan.notifications && plan.harnesses);
+        assert!(plan.harnesses);
         assert!(!plan.master && !plan.launch && !plan.shared);
         assert_eq!(plan.restart, None);
 
         let plan = Plan::new(
             &old,
             &loaded(
-                "tui.view = 'all'\n[master]\nproject = 'm'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
+                "tui.view = 'all'\n[master]\nproject = 'm'\n[notifications]\nlabel = 'a'\n[plugins.hud]\n",
             ),
         );
         assert!(plan.master && plan.shared);
