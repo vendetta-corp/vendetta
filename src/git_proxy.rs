@@ -9,9 +9,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-/// Where a machine sees its git proxy folder: `git.sock` and the
-/// `gitconfig` the image's `/etc/gitconfig` includes.
+/// Where a machine sees its git proxy folder: the `gitconfig` the image's
+/// `/etc/gitconfig` includes.
 pub const MOUNT: &str = "/run/vendetta-git";
+/// Where a machine reaches its `git.sock`: its link serves it there
+/// (`people::machines::sockets`).
+pub const LINK: &str = "/run/vendetta-link/git";
 pub const CONFIG: &str = "gitconfig";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -21,7 +24,8 @@ pub struct Target {
     pub instance: Option<String>,
     pub machine: Option<String>,
     pub dir: PathBuf,
-    /// `dir` as the target's processes see it: [`MOUNT`] in a machine.
+    /// Where the target's processes reach the sockets in `dir`: [`LINK`]
+    /// in a machine, whose link serves them there.
     pub inside: PathBuf,
 }
 
@@ -64,7 +68,7 @@ pub fn targets(
             instance: None,
             machine: Some(name.clone()),
             dir: machine_dir(directory),
-            inside: MOUNT.into(),
+            inside: LINK.into(),
         });
     }
     for person in people {
@@ -85,7 +89,7 @@ pub fn targets(
                 instance: Some(person.clone()),
                 machine: Some(machine.clone()),
                 dir: person_machine_dir(person, machine),
-                inside: MOUNT.into(),
+                inside: LINK.into(),
             });
         }
     }
@@ -205,7 +209,7 @@ mod tests {
             "{}",
             targets[1].dir.display()
         );
-        assert!(targets.iter().all(|t| t.inside == Path::new(MOUNT)));
+        assert!(targets.iter().all(|t| t.inside == Path::new(LINK)));
     }
 
     #[test]

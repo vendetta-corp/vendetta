@@ -33,8 +33,11 @@ pub(crate) fn admin_name() -> String {
         .unwrap_or_else(|| "the admin".into())
 }
 
-/// Where a machine sees its target's folder.
+/// Where a machine sees its target's folder: what the admin shares.
 pub const MOUNT: &str = "/run/vendetta-claude";
+/// Where a machine reaches the folder's sockets, `claude.sock` and each
+/// shared server's: its link serves them there (`people::machines::sockets`).
+pub const LINK: &str = "/run/vendetta-link/claude";
 /// The `vendetta` a machine's processes run, which runs the MCP bridge there.
 pub const MACHINE_BRIDGE: &str = "/usr/local/bin/vendetta";
 pub const SOCKET: &str = "claude.sock";
@@ -87,7 +90,8 @@ pub struct Target {
     pub instance: Option<String>,
     pub machine: Option<String>,
     pub dir: PathBuf,
-    /// `dir` as the target's processes see it: [`MOUNT`] in a machine.
+    /// Where the target's processes reach the sockets in `dir`: [`LINK`]
+    /// in a machine, whose link serves them there.
     pub inside: PathBuf,
     /// Whether it gets the admin's Claude login; without it, only what is shared.
     pub claude: bool,
@@ -188,7 +192,7 @@ pub fn targets(
             instance: None,
             machine: Some(name.clone()),
             dir: machine_dir(directory),
-            inside: MOUNT.into(),
+            inside: LINK.into(),
             claude: true,
             shared,
             bridge: Some(MACHINE_BRIDGE.into()),
@@ -209,7 +213,7 @@ pub fn targets(
                 instance: Some(person.clone()),
                 machine: Some(machine.clone()),
                 dir: person_machine_dir(person, machine),
-                inside: MOUNT.into(),
+                inside: LINK.into(),
                 claude,
                 shared,
                 bridge: Some(MACHINE_BRIDGE.into()),
@@ -376,11 +380,11 @@ mod tests {
         assert_eq!(
             ids,
             vec![
-                ("machine:groceries", MOUNT.into(), true),
-                ("instance:ana/machine:shop", MOUNT.into(), true),
+                ("machine:groceries", LINK.into(), true),
+                ("instance:ana/machine:shop", LINK.into(), true),
                 // No Claude for Eve: her folders come all the same, without it.
-                ("instance:eve/machine:x", MOUNT.into(), false),
-                ("instance:eve/machine:y", MOUNT.into(), false),
+                ("instance:eve/machine:x", LINK.into(), false),
+                ("instance:eve/machine:y", LINK.into(), false),
             ]
         );
         assert_eq!(targets[0].dir, Path::new("/s/machines/groceries/claude"));

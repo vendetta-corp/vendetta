@@ -9,6 +9,7 @@ pub mod container;
 pub mod host_calls;
 pub mod inside;
 pub mod link;
+pub mod pipes;
 pub mod project_file;
 pub mod projects;
 pub mod provisioner;
@@ -17,6 +18,7 @@ pub mod remote;
 pub mod report;
 pub mod route;
 pub mod secrets;
+pub mod sockets;
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
