@@ -4,29 +4,22 @@
 //! card is folded, each shows for a few seconds after it came, over a bar
 //! that runs out with it; hovering shows them all, scrolling past a few.
 use crate::{
-    config, markdown,
+    config,
+    feed::feed_on,
+    markdown,
     section::{Color, Row, Section, Span, Text, Timer},
 };
-use anyhow::{Result, ensure};
+use anyhow::Result;
 use serde::Deserialize;
 use serde_json::json;
-use std::{
-    sync::mpsc::{self, Receiver},
-    thread,
-    time::Duration,
-};
-use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::{
-    icons::{Icon, IconSet},
-    plugin::control_socket,
-};
+use std::{sync::mpsc::Receiver, time::Duration};
+use vendetta_protocol::{Client, Topic};
+use vendetta_ui_common::icons::{Icon, IconSet};
 
 pub const ID: &str = "notifications";
 pub const TITLE: &str = "Notifications";
 pub const ICON: Icon = Icon::Bell;
 const READ: Duration = Duration::from_secs(5);
-const WAIT: Duration = Duration::from_secs(1);
-const WATCHDOG: Duration = Duration::from_secs(120);
 
 /// One alert, as the worker keeps it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -54,38 +47,9 @@ fn event_color(event: &str) -> Color {
     }
 }
 
-/// The worker's alerts, reread on each new one on a thread of their own. A
-/// lost worker connection ends the feed, and with it the plugin.
+/// The worker's alerts, reread on each new one.
 pub fn feed() -> Result<Receiver<Result<Vec<Notice>, String>>> {
-    let client = Client::connect(&control_socket()?, "hud")?;
-    client.subscribe(&[Topic::Notifications, Topic::Resync])?;
-    let (sender, receiver) = mpsc::channel();
-    thread::Builder::new()
-        .name("hud-notifications".into())
-        .spawn(move || {
-            let heartbeat = Heartbeat::new("HUD notifications", WATCHDOG);
-            let result = (|| -> Result<()> {
-                loop {
-                    heartbeat.beat();
-                    if sender.send(Ok(read(&client)?)).is_err() {
-                        return Ok(());
-                    }
-                    loop {
-                        heartbeat.beat();
-                        ensure!(!client.closed(), "Control connection closed");
-                        if client.next_event(WAIT)?.is_some() {
-                            // Alerts that came together are read once.
-                            client.drain_events()?;
-                            break;
-                        }
-                    }
-                }
-            })();
-            if let Err(error) = result {
-                let _ = sender.send(Err(format!("{error:#}")));
-            }
-        })?;
-    Ok(receiver)
+    feed_on(Topic::Notifications, "notifications", read)
 }
 
 fn read(client: &Client) -> Result<Vec<Notice>> {
