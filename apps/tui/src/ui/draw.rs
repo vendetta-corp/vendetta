@@ -445,21 +445,7 @@ impl App {
             screen.draw(frame, &self.config.keys, &self.icons, status);
             // Its agents' close and stop confirm over it, and a rename asks
             // for the name there.
-            match &self.mode {
-                Mode::Kill {
-                    deletion,
-                    machine_plan: _,
-                } => {
-                    let deletion = deletion.clone();
-                    self.draw_deletion(frame, &deletion);
-                }
-                Mode::Stop(targets) => {
-                    let targets = targets.clone();
-                    self.draw_stop(frame, &targets);
-                }
-                Mode::Name { .. } => self.draw_name(frame),
-                _ => {}
-            }
+            self.draw_mode_overlay(frame);
             // A launch it opened, such as New agent, shows over it.
             if let Some(dialog) = self.dialog() {
                 dialog.draw(frame, &self.context());
@@ -877,21 +863,10 @@ impl App {
                 let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
-            Mode::Name { .. } => self.draw_name(frame),
+            Mode::Name { .. } | Mode::Kill { .. } | Mode::Stop(_) => self.draw_mode_overlay(frame),
             Mode::Switcher(switcher) => {
                 let switcher = switcher.clone();
                 self.draw_switcher(frame, &switcher);
-            }
-            Mode::Kill {
-                    deletion,
-                    machine_plan: _,
-                } => {
-                let deletion = deletion.clone();
-                self.draw_deletion(frame, &deletion);
-            }
-            Mode::Stop(targets) => {
-                let targets = targets.clone();
-                self.draw_stop(frame, &targets);
             }
             Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
             Mode::ProjectFile(_) => self.draw_project_file(frame),
@@ -1770,6 +1745,23 @@ impl App {
             hints.push((keys.pair(Action::PageUp, Action::PageDown), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+    }
+
+    /// The confirmations and name prompt that show over both the tree and
+    /// the overview: closing, stopping, and naming.
+    fn draw_mode_overlay(&mut self, frame: &mut Frame) {
+        match &self.mode {
+            Mode::Kill { deletion, .. } => {
+                let deletion = deletion.clone();
+                self.draw_deletion(frame, &deletion);
+            }
+            Mode::Stop(targets) => {
+                let targets = targets.clone();
+                self.draw_stop(frame, &targets);
+            }
+            Mode::Name { .. } => self.draw_name(frame),
+            _ => {}
+        }
     }
 
     pub(super) fn overlay_width(&self, area: Rect, max_width: u16) -> u16 {
