@@ -122,7 +122,8 @@ NAMESPACE_FLAG = '--machine-namespace'
 
 
 def reload(control):
-    """What her worker sends each of her machines for the admin's reload."""
+    """What her worker sends each of her machines for the admin's reload. The
+    test is no host: the name it gives is ignored, and the notes say "the admin"."""
     return control.call('service_call', {'service': 'claude-shared', 'method': 'reload',
                                          'args': {'from': 'Georgi'}}, timeout=90)
 
@@ -409,11 +410,11 @@ def main():
         reloaded = reload(inner)
         states = sorted(s['state'] for s in reloaded['sessions'])
         assert states == ['pending', 'reloading', 'restart'], reloaded
-        restart = 'Restart this conversation to use the new tools from Georgi'
+        restart = 'Restart this conversation to use the new tools from the admin'
         three_key = next(a for a in agents(inner) if a['pid'] == pid_three)['conversation_key']
         told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
         assert [n['conversation_key'] for n in told] == [three_key], told
-        wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from Georgi'
+        wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from the admin'
                          for n in inner.call('agent_notes')['notes'][notes_before:]),
              'ana\'s idle session never reloaded', timeout=60)
         held = next(a for a in agents(inner) if a['pid'] == pid_two)

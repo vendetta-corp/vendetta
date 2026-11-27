@@ -140,8 +140,11 @@ fn answer(shared: &Shared, call: u64) {
         _ if !shared.inside && !matches!(kind, "plugin" | "worker") => Err(anyhow::anyhow!(
             "service_refused: on a host, claude-shared serves its plugins and the admin's worker"
         )),
-        (Some("reload"), true) => reload_here(shared, args["from"].as_str()),
-        (Some("reload"), false) => Ok(reload_machines(shared, &args["from"])),
+        (Some("reload"), inside) => match from(&taken["caller"], &args["from"], inside) {
+            Ok(from) if inside => reload_here(shared, from.as_deref()),
+            Ok(from) => Ok(reload_machines(shared, &json!(from))),
+            Err(error) => Err(error),
+        },
         (Some("status"), true) => Ok(status_here(shared, args)),
         (Some("status"), false) => Ok(status_machines(shared, &args["names"])),
         _ => Err(anyhow::anyhow!("claude-shared has reload and status")),
@@ -153,6 +156,35 @@ fn answer(shared: &Shared, call: u64) {
     };
     // Never resent: a lost answer is the caller's to treat as uncertain.
     let _ = shared.client.call("service_reply", reply);
+}
+
+/// The longest name a reload's notes give.
+const FROM: usize = 64;
+
+/// Whom a reload's notes name: `from` only from the worker of the machine's
+/// host or the admin (on a host, also its own plugins: the admin's Claude
+/// proxy), one line of at most [`FROM`] characters, refused otherwise. Any
+/// other caller's `from` is ignored: the notes say "the admin".
+fn from(caller: &Value, from: &Value, inside: bool) -> Result<Option<String>> {
+    let on_behalf = caller["on_behalf"].as_str();
+    let trusted = match caller["kind"].as_str() {
+        Some("worker") => {
+            matches!(on_behalf, Some("host" | "admin")) || (!inside && on_behalf.is_none())
+        }
+        Some("plugin") => !inside,
+        _ => false,
+    };
+    if !trusted || from.is_null() {
+        return Ok(None);
+    }
+    let text = from.as_str().unwrap_or_default();
+    anyhow::ensure!(
+        !text.trim().is_empty()
+            && text.chars().count() <= FROM
+            && !text.chars().any(char::is_control),
+        "from is one line of at most {FROM} characters"
+    );
+    Ok(Some(text.to_owned()))
 }
 
 fn live(shared: &Shared) -> Result<Vec<Session>> {
@@ -522,6 +554,39 @@ mod tests {
         use vendetta_protocol::services::{CallerKind, Remote};
         assert_eq!(method.callers, [CallerKind::Plugin, CallerKind::Any]);
         assert_eq!(method.remote, [Remote::Host, Remote::Admin]);
+    }
+
+    #[test]
+    fn only_the_host_or_the_admin_names_who_shared() {
+        let host = json!({"kind": "worker", "on_behalf": "host"});
+        let admin = json!({"kind": "worker", "on_behalf": "admin"});
+        let agent = json!({"kind": "any"});
+        let plugin = json!({"kind": "plugin", "plugin": "claude-proxy"});
+        let name = json!("Georgi");
+        assert_eq!(from(&host, &name, true).unwrap().as_deref(), Some("Georgi"));
+        assert_eq!(
+            from(&admin, &name, true).unwrap().as_deref(),
+            Some("Georgi")
+        );
+        // Anyone else in the machine: ignored, the notes say "the admin".
+        assert_eq!(from(&agent, &name, true).unwrap(), None);
+        assert_eq!(from(&plugin, &name, true).unwrap(), None);
+        assert_eq!(from(&agent, &json!("x".repeat(500)), true).unwrap(), None);
+        // On a host, its own plugin (the admin's proxy) names the admin.
+        assert_eq!(
+            from(&plugin, &name, false).unwrap().as_deref(),
+            Some("Georgi")
+        );
+        assert_eq!(from(&host, &Value::Null, true).unwrap(), None);
+        for bad in [
+            json!("x".repeat(65)),
+            json!("two\nlines"),
+            json!(""),
+            json!(7),
+        ] {
+            assert!(from(&host, &bad, true).is_err(), "{bad}");
+        }
+        assert!(from(&host, &json!("x".repeat(64)), true).is_ok());
     }
 
     #[test]
