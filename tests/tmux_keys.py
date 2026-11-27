@@ -196,6 +196,8 @@ def main():
         temp = Path(temporary)
         env = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
         env['XDG_STATE_HOME'] = str(temp / 'state')
+        # The popup's chooser reads the default config path; never the owner's.
+        env['XDG_CONFIG_HOME'] = str(temp / 'config')
         # Agents launched here run the stand-in, never a real provider.
         fake_bin = temp / 'bin'
         fake_bin.mkdir()
