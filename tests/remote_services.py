@@ -145,22 +145,27 @@ listen = "{relay_socket}"
                          check=False).returncode == 0, 'the machine\'s tmux session')
         run(['tmux', '-S', str(tmux_socket), '-f', '/dev/null', 'new-session', '-d', '-s', name,
              '-x', '160', '-y', '45', '-c', str(scratch)], env=env)
-        # The scripted plugin, in the machine's own config, which its worker applies.
-        run([*inside, 'sh', '-c', f'cat > {SCRIPT}'], input=PLUGIN)
-        run([*inside, 'sh', '-c', 'cat >> "$HOME/.config/vendetta/config.toml"'],
-            input=f'\n[plugins.remote-echo]\ncommand = ["/usr/bin/python3", "{SCRIPT}", "{LOG}"]\n')
-
-        def said():
-            return run([*inside, 'cat', LOG], check=False).stdout
-
-        ready = wait(lambda: next((line for line in said().splitlines() if line.startswith('ready')), None),
-                     lambda: f'the machine\'s plugin to start: {said()}', timeout=60)
-        assert ready == 'ready null', ready
         log = scratch / 'worker.log'
         with owned_worker.worker(BINARY, tmux_socket, config, env, log):
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
                  'the machine to link', timeout=120)
+            # The scripted plugin, in the machine's own config, which its worker applies;
+            # after the container's restart, whose entrypoint writes that config afresh.
+            run([runtime, 'exec', '-i', container, 'sh', '-c', f'cat > {SCRIPT}'], input=PLUGIN)
+            run([runtime, 'exec', '-i', container, 'sh', '-c', 'cat >> "$HOME/.config/vendetta/config.toml"'],
+                input=f'\n[plugins.remote-echo]\ncommand = ["/usr/bin/python3", "{SCRIPT}", "{LOG}"]\n')
+
+            def said():
+                return run([*inside, 'cat', LOG], check=False).stdout
+
+            ready = wait(lambda: next((line for line in said().splitlines() if line.startswith('ready')), None),
+                         lambda: f'the machine\'s plugin to start: {said()}\n'
+                         + run([*inside, 'sh', '-c', 'cat "$HOME/.config/vendetta/config.toml"'], check=False).stdout
+                         + run([runtime, 'logs', '--tail', '60', container], check=False).stdout[-4000:]
+                         + run([runtime, 'logs', '--tail', '60', container], check=False).stderr[-4000:],
+                         timeout=60)
+            assert ready == 'ready null', ready
 
             def call(method, at=None, args=None, deadline_ms=None, through=owner):
                 """The call's result, or `{error}`."""
