@@ -1108,25 +1108,7 @@ impl Reconciler {
         crate::agents::harness::provider_executable(&spec.provider, Path::new(&spec.cwd))
             .map_err(Failed::Certain)?;
         let (control, _) = self.control().map_err(Failed::Certain)?;
-        let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
-        // A harness that names at launch takes it there; the names store names the rest.
-        if let Some(name) = spec.name.as_ref().filter(|_| {
-            crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
-        }) {
-            args["name"] = json!(name);
-        }
-        if let Some(model) = &choice.model {
-            args["model"] = json!(model);
-        }
-        if let Some(effort) = &choice.effort {
-            args["effort"] = json!(effort);
-        }
-        if spec.manager {
-            args["manager"] = json!(true);
-            if let Some(brief) = &spec.brief {
-                args["task"] = json!(brief);
-            }
-        }
+        let args = create_args(spec, project, choice);
         // In its manager's team from the start, so a sub-manager's brief names it.
         let created = match manager {
             Some(manager) => control.create_for(manager, args),
@@ -1164,35 +1146,14 @@ impl Reconciler {
             match await_agent(control, &receipt, &spec.provider, true, heartbeat) {
                 Ok(ready) => {
                     heartbeat.beat();
-                    match control.send_as_worker(&ready.id, brief, "Project brief") {
-                        Ok(sent) if sent["submitted"] == true || sent["prompt"].is_string() => {}
-                        Ok(sent) => {
-                            note = Some(format!(
-                                "its brief was not taken: {}",
-                                sent["reason"].as_str().unwrap_or("refused")
-                            ));
-                        }
-                        Err(error) => {
-                            note = Some(format!("its brief may not have been sent: {error:#}"))
-                        }
-                    }
+                    note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
                     heartbeat.beat();
-                    return Ok(Started {
-                        process_key: ready.process_key,
-                        conversation_key: ready.conversation_key,
-                        session_id: ready.session_id,
-                        note,
-                    });
+                    return Ok(ready.started(note));
                 }
                 Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
             }
         }
-        Ok(Started {
-            process_key: found.process_key,
-            conversation_key: found.conversation_key,
-            session_id: found.session_id,
-            note,
-        })
+        Ok(found.started(note))
     }
 
     fn resume(
@@ -1225,14 +1186,10 @@ impl Reconciler {
         let (_, pane) = rest.split_once('.').unwrap_or_default();
         let receipt = json!({"pane": pane, "server_key": receipt.server_key});
         heartbeat.beat();
-        let found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
+        let mut found = await_agent(control, &receipt, &spec.provider, false, heartbeat)
             .map_err(|error| never_showed(true, error))?;
-        Ok(Started {
-            process_key: found.process_key,
-            conversation_key: found.conversation_key,
-            session_id: found.session_id.or_else(|| Some(session.to_owned())),
-            note: None,
-        })
+        found.session_id = found.session_id.or_else(|| Some(session.to_owned()));
+        Ok(found.started(None))
     }
 
     /// A first start in a container project's machine, through its routing:
@@ -1246,26 +1203,8 @@ impl Reconciler {
         claim: &(String, String, i64),
     ) -> std::result::Result<Started, Failed> {
         let control = self.routed().map_err(Failed::Certain)?;
-        let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": machine});
-        if let Some(name) = spec.name.as_ref().filter(|_| {
-            crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch
-        }) {
-            args["name"] = json!(name);
-        }
-        if let Some(model) = &choice.model {
-            args["model"] = json!(model);
-        }
-        if let Some(effort) = &choice.effort {
-            args["effort"] = json!(effort);
-        }
-        if spec.manager {
-            args["manager"] = json!(true);
-            if let Some(brief) = &spec.brief {
-                args["task"] = json!(brief);
-            }
-        }
         let receipt = control
-            .call("create_agent", args)
+            .call("create_agent", create_args(spec, machine, choice))
             .map_err(machine_failure)?;
         heartbeat.beat();
         let pane = receipt["machine"]["pane"]
@@ -1303,22 +1242,12 @@ impl Reconciler {
                     heartbeat.beat();
                     note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
                     heartbeat.beat();
-                    return Ok(Started {
-                        process_key: ready.process_key,
-                        conversation_key: ready.conversation_key,
-                        session_id: ready.session_id,
-                        note,
-                    });
+                    return Ok(ready.started(note));
                 }
                 Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
             }
         }
-        Ok(Started {
-            process_key: found.process_key,
-            conversation_key: found.conversation_key,
-            session_id: found.session_id,
-            note,
-        })
+        Ok(found.started(note))
     }
 
     /// Resumes a declared agent's conversation in its machine, whose own
@@ -1365,7 +1294,7 @@ impl Reconciler {
             .map_err(machine_failure)?;
         heartbeat.beat();
         let provider = &spec.provider;
-        let found = await_listed(
+        let mut found = await_listed(
             control,
             &|agent| {
                 agent["conversation_key"] == conversation.as_str()
@@ -1377,12 +1306,8 @@ impl Reconciler {
             heartbeat,
         )
         .map_err(|error| never_showed(true, error))?;
-        Ok(Started {
-            process_key: found.process_key,
-            conversation_key: found.conversation_key,
-            session_id: found.session_id.or_else(|| declared.session_id.clone()),
-            note: None,
-        })
+        found.session_id = found.session_id.or_else(|| declared.session_id.clone());
+        Ok(found.started(None))
     }
 
     /// Members in their declared managers' teams, and names as the file gives them.
@@ -1852,6 +1777,47 @@ struct Found {
     process_key: String,
     conversation_key: String,
     session_id: Option<String>,
+}
+
+impl Found {
+    fn started(self, note: Option<String>) -> Started {
+        Started {
+            process_key: self.process_key,
+            conversation_key: self.conversation_key,
+            session_id: self.session_id,
+            note,
+        }
+    }
+}
+
+/// What `create_agent` takes to start `spec` in `project`.
+fn create_args(
+    spec: &file::Agent,
+    project: &str,
+    choice: &crate::agents::harnesses::Choice,
+) -> Value {
+    let mut args = json!({"provider": spec.provider, "cwd": spec.cwd, "project": project});
+    // A harness that names at launch takes it there; the names store names the rest.
+    if let Some(name) = spec
+        .name
+        .as_ref()
+        .filter(|_| crate::agents::harness::capabilities(spec.provider.as_str()).names_at_launch)
+    {
+        args["name"] = json!(name);
+    }
+    if let Some(model) = &choice.model {
+        args["model"] = json!(model);
+    }
+    if let Some(effort) = &choice.effort {
+        args["effort"] = json!(effort);
+    }
+    if spec.manager {
+        args["manager"] = json!(true);
+        if let Some(brief) = &spec.brief {
+            args["task"] = json!(brief);
+        }
+    }
+    args
 }
 
 fn listed(control: &mut Control) -> Vec<Value> {
