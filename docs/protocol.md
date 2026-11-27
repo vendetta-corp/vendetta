@@ -1138,14 +1138,15 @@ call to the plugin. Types are `vendetta-protocol`'s `services` module.
 | Method | Caller | Result |
 |---|---|---|
 | `set_services {services}` | supervised plugins | Replaces this plugin's services (at most 8); they end with its connection. Publishes `services`. |
-| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people, limits}]}]}`, by name. |
-| `service_call {service, method, args?, deadline_ms?}` | whoever the method's `callers` name | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. |
+| `services {}` | any | `{services: [{name, plugin, events, methods: [{name, callers, deadline_ms, max_args, max_result, max_calls, people, limits, remote}]}]}`, by name. |
+| `service_call {service, method, args?, deadline_ms?, at?}` | whoever the method's `callers` name; with `at`, supervised plugins and the owner | The plugin's `result`, or its `error`. `args` is an object; `deadline_ms` may shorten the method's, never lengthen it. `at` calls another worker's copy ([Calls across workers](#calls-across-workers)). |
 | `service_take {call}` | the serving plugin | `{call, service, method, args, caller, deadline_ms}`, once; `deadline_ms` is when the caller stops waiting, in ms since the epoch. |
 | `service_reply {call, result?, error?}` | the serving plugin | Answers a call it took. `error` reaches the caller, cut to 400 characters. |
 | `raise_event {kind}` | the plugin whose service declares `kind` in `events` | Publishes that event. Only `tasks` may be raised, by the [`tasks`](#tasks) service. |
 
 A service: `{name, methods, events?}`. A method: `{name, callers?, deadline_ms?, max_args?,
-max_result?, max_calls?, people?, limits?}`; `limits` names the method's own bounds on what
+max_result?, max_calls?, people?, limits?, remote?}`; `remote` lists the other workers
+whose calls it takes, `host` and `admin` ([Calls across workers](#calls-across-workers)); `limits` names the method's own bounds on what
 it takes, such as `{max_seconds: 1800}`, for callers to read: up to 8 whole numbers, each
 named in lowercase letters and `_`, listed by `services {}` and not checked otherwise.
 `people` `{each, all, max_args?, fill?}` lets people under
@@ -1184,6 +1185,26 @@ ends, the call is cancelled; either way the worker publishes `service_cancelled
 gets. When the plugin's connection ends, its calls fail with `service_gone` and its
 services go. Other errors: `service_unknown`, `service_refused` (not a caller the
 method names), `service_too_large` (args), and `service_busy` (`max_calls` under way).
+
+### Calls across workers
+
+`service_call` with `at` calls another worker's copy of a method, one way only: a host
+into its [machines](machines.md) over their links, the admin into a person's worker over
+theirs. A machine calls out to no worker, and no person calls another.
+
+| `at` | Goes to | Result |
+|---|---|---|
+| `{machine: NAME}` | that machine | The plugin's `result` |
+| `{machines: "all"}` | every machine this worker links, at once | `{results: [{machine, result}` or `{machine, error}]}`, by name |
+| `{person: NAME}` | that person's worker, from the admin's | The plugin's `result` |
+
+The far worker runs only a method whose `remote` names the caller, `host` or `admin`
+(`service_refused` otherwise), as its own call: `caller` is `{kind: "worker", on_behalf:
+"host"}` or `{…, on_behalf: "admin"}`. `deadline_ms`, 10 000 when none, bounds it there
+as any call; the link waits 5 s longer. `args` are at most 23 MiB. A call is written
+once and never resent: when a link ends after it, the caller gets `service_uncertain` (it
+may have run) and the far worker cancels it. Other errors: `machine_unknown`,
+`person_unknown`, `machine_unreachable`, `peer_unreachable`, and the far side's own.
 
 ### Methods the worker asks for
 
