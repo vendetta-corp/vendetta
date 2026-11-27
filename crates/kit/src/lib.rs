@@ -13,6 +13,7 @@ pub mod constants;
 pub mod diffs;
 pub mod files;
 pub mod fold;
+#[rustfmt::skip]
 mod fold_tables;
 pub mod harnesses;
 mod json;
