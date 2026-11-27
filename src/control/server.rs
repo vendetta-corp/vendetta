@@ -578,6 +578,15 @@ fn serve(
             let supervision = supervision.clone();
             move || reporter || supervision.plugin(peer_pid).is_some()
         })
+        .relays_owner({
+            let supervision = supervision.clone();
+            move || {
+                reporter
+                    || supervision
+                        .supervised(peer_pid)
+                        .is_some_and(|(_, manifest)| manifest.approves_secrets)
+            }
+        })
         .owner(if reporter {
             crate::control::owner::Owner::Always
         } else {

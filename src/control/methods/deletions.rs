@@ -71,6 +71,7 @@ fn delete_selection(control: &mut Control, name: &str, arguments: Value) -> Resu
     control.require_owner(name)?;
     let args: DeleteSelection<crate::agents::deletion::Deletion> =
         serde_json::from_value(arguments)?;
+    control.require_kept_deletion(name, &args.plan)?;
     crate::agents::deletion::carry_out(&args.plan, &control.host, control.caller())?;
     Ok(json!({}))
 }
@@ -87,6 +88,7 @@ fn plan_history_deletion(control: &mut Control, name: &str, arguments: Value) ->
         .clone();
     let entry = control.exited_history(&listed)?;
     let plan = crate::agents::deletion::exited(&control.host.server_key()?, entry.clone())?;
+    control.require_kept_deletion(name, &plan)?;
     let topics: Vec<_> = plan.entries[0]
         .1
         .iter()
@@ -120,6 +122,7 @@ fn plan_selection(control: &mut Control, name: &str, arguments: Value) -> Result
     )?;
     plan.scoped_members = crate::agents::deletion::Deletion::scope_members(&args.scopes, &panes);
     plan.scopes = args.scopes;
+    control.require_kept_deletion(name, &plan)?;
     let places = plan.places.clone();
     Ok(serde_json::to_value(PlannedSelection { plan, places })?)
 }
@@ -139,6 +142,7 @@ fn delete_history(control: &mut Control, name: &str, arguments: Value) -> Result
         serde_json::to_value(&fresh)? == serde_json::to_value(&args.plan)?,
         "This conversation or its chats changed; review the deletion again"
     );
+    control.require_kept_deletion(name, &fresh)?;
     crate::agents::deletion::carry_out(&fresh, &control.host, control.caller())?;
     Ok(json!({}))
 }

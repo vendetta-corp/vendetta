@@ -202,6 +202,9 @@ pub(crate) struct Control {
     next: u64,
     namespace: String,
     supervised: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
+    /// Whether the supervised caller relays the owner's own decisions
+    /// (`approves_secrets`: the app, Telegram, Discord), checked per call.
+    relays_owner: Option<std::sync::Arc<dyn Fn() -> bool + std::marker::Send + Sync>>,
     /// Who the owner is on this control (`crate::control::owner`).
     owner: Option<Owner>,
     /// The connected process, for a socket client.
@@ -425,6 +428,7 @@ impl Control {
             next: 0,
             namespace,
             supervised: None,
+            relays_owner: None,
             owner: None,
             peer: None,
             relay: false,
@@ -591,6 +595,16 @@ impl Control {
         check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
     ) -> Self {
         self.supervised = Some(std::sync::Arc::new(check));
+        self
+    }
+
+    /// Which supervised callers relay the owner's own decisions, checked
+    /// on every call as `supervised` is.
+    pub(super) fn relays_owner(
+        mut self,
+        check: impl Fn() -> bool + std::marker::Send + Sync + 'static,
+    ) -> Self {
+        self.relays_owner = Some(std::sync::Arc::new(check));
         self
     }
 
@@ -790,6 +804,25 @@ impl Control {
     pub(crate) fn require_not_agent(&self, name: &str) -> Result<()> {
         self.not_agent_check()
             .map_err(|why| anyhow::anyhow!("{name} is not for agents: {why}"))
+    }
+
+    /// A kept conversation is deleted only by the owner: at their terminal,
+    /// or through a plugin that relays their decisions (the app, Telegram,
+    /// Discord). Any other supervised plugin is refused.
+    fn require_kept_deletion(
+        &self,
+        name: &str,
+        plan: &crate::agents::deletion::Deletion,
+    ) -> Result<()> {
+        if !self.supervised_caller() || self.relays_owner.as_ref().is_some_and(|check| check()) {
+            return Ok(());
+        }
+        ensure!(
+            !crate::agents::deletion::holds_kept(plan)?,
+            "owner_only: {name}: the owner keeps this conversation; only they delete it, \
+             from the chooser or the Vendetta app, Telegram, or Discord"
+        );
+        Ok(())
     }
 
     fn require_supervised(&self, name: &str) -> Result<()> {
