@@ -600,14 +600,39 @@ fn list_machines(links: &Links) -> Result<Value> {
                     None => built.id == known.image,
                 }),
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
-                // Every machine image is Linux, on this box or another.
-                "os": "linux", "tags": Vec::<String>::new(),
+                // Every machine image is Linux; its runtime says, once asked.
+                "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),
+                "tags": machine_tags(&context.settings, &link.machine),
             })
         })
         .collect();
     // This worker itself, the place `host`.
-    let host = json!({"os": std::env::consts::OS, "tags": Vec::<String>::new()});
+    let tags = crate::config::load_current()
+        .map(|config| config.worker.tags)
+        .unwrap_or_default();
+    let host = json!({"os": std::env::consts::OS, "tags": tags});
     Ok(json!({"machines": machines, "host": host}))
+}
+
+/// A machine's owner tags: its box's, then its project's own.
+fn machine_tags(settings: &super::Settings, machine: &super::Machine) -> Vec<String> {
+    let mut tags: Vec<String> = machine
+        .on_box
+        .as_ref()
+        .and_then(|(on, _)| settings.boxes.get(on))
+        .map(|on_box| on_box.tags.clone())
+        .unwrap_or_default();
+    for tag in settings
+        .projects
+        .get(&machine.name)
+        .map(|project| project.tags.as_slice())
+        .unwrap_or_default()
+    {
+        if !tags.contains(tag) {
+            tags.push(tag.clone());
+        }
+    }
+    tags
 }
 
 /// The host panes attached to a machine's tmux, each with its attach tag:
@@ -772,6 +797,7 @@ fn agent_entry(
     entry["sessions"] = json!([]);
     entry["project"] = json!(name);
     entry["machine"] = machine;
+    super::places::place_entry(&name, &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }
@@ -949,6 +975,7 @@ fn history_entry(
     entry["tmux_session"] = json!("");
     entry["project"] = json!(name);
     entry["machine"] = machine;
+    super::places::place_entry(&name, &mut entry);
     chats_marks(&link.machine, &cwd, &mut entry);
     Some(entry)
 }

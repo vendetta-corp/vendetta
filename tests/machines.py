@@ -536,7 +536,10 @@ listen = "{relay_socket}"
             machines = wait(lambda: [m for m in owner.call('list_machines')['machines']
                                      if m['state'] == 'running'], 'the machine to link')
             assert machines[0]['name'] == name and machines[0]['image_current'], machines
-            print('PASS the worker links the running machine (list_machines)')
+            # Its runtime describes it, once asked: every machine is Linux.
+            assert machines[0]['os'] == 'linux' and machines[0]['tags'] == [], machines
+            assert owner.call('list_machines')['host']['os'] == 'linux'
+            print('PASS the worker links the running machine (list_machines), its os and the host\'s')
             # The worker writes changed instructions where the running machine reads them.
             config.write_text(config.read_text().replace('Pull before you start.', 'Push when done.'))
             wait(lambda: run(managed, check=False).stdout == 'Push when done.\n', 'the changed instructions',
