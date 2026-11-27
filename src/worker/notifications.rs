@@ -222,11 +222,7 @@ impl Paths {
             &self.dir.join(temporary),
             &self.dir.join(name),
             &raw,
-            vendetta_protocol::Atomic {
-                nofollow: false,
-                sync: false,
-                ..vendetta_protocol::Atomic::PRIVATE
-            },
+            vendetta_protocol::Atomic::UNSYNCED,
         )
     }
 

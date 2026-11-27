@@ -1,14 +1,12 @@
 //! Paired app devices. Only SHA-256 digests of pairing codes and device tokens
 //! are stored; the plaintext token is shown to the device exactly once.
 use crate::random_bytes;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs::File,
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -175,25 +173,13 @@ impl Store {
     }
 
     pub(crate) fn read(&self) -> Result<Devices> {
-        let file = match vendetta_protocol::open_state_file(&self.directory, FILE, false) {
-            Ok(file) => file,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-            {
-                return Ok(Devices::default());
-            }
-            Err(error) => return Err(error),
-        };
-        ensure!(
-            file.metadata()?.len() <= MAX_BYTES,
-            "App device registry is too large"
-        );
-        let mut raw = Vec::new();
-        file.take(MAX_BYTES).read_to_end(&mut raw)?;
-        let devices: Devices =
-            serde_json::from_slice(&raw).context("Invalid app device registry")?;
+        let devices: Devices = vendetta_protocol::load_state(
+            &self.directory,
+            FILE,
+            MAX_BYTES,
+            "App device registry is too large",
+            "Invalid app device registry",
+        )?;
         devices.validate()?;
         Ok(devices)
     }
@@ -206,22 +192,12 @@ impl Store {
             std::process::id(),
             now_ms()
         ));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(&raw)?;
-            file.sync_all()?;
-            fs::rename(&temporary, self.path())?;
-            File::open(&self.directory)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
+        vendetta_protocol::write_atomic(
+            &temporary,
+            &self.path(),
+            &raw,
+            vendetta_protocol::Atomic::PRIVATE,
+        )
     }
 
     /// Apply one locked read-modify-write.
@@ -416,7 +392,7 @@ pub mod pairing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use std::{fs, os::unix::fs::PermissionsExt};
 
     fn store() -> (tempfile::TempDir, Store) {
         let dir = tempfile::tempdir().unwrap();

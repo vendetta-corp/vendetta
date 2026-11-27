@@ -4,12 +4,7 @@
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::Write,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::Path,
-};
+use std::{fs, os::unix::fs::DirBuilderExt, path::Path};
 use vendetta_protocol::{State, history::Activity};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -52,17 +47,11 @@ impl HookRecord {
             .create(directory)?;
         let destination = directory.join(format!("{}-{}.json", self.pid, self.session_id));
         let temporary = directory.join(format!(".{}-{}.tmp", self.pid, std::process::id()));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        let written = file
-            .write_all(&serde_json::to_vec(self)?)
-            .and_then(|()| fs::rename(&temporary, destination));
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        Ok(written?)
+        vendetta_protocol::write_atomic(
+            &temporary,
+            &destination,
+            &serde_json::to_vec(self)?,
+            vendetta_protocol::Atomic::UNSYNCED,
+        )
     }
 }
