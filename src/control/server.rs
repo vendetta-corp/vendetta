@@ -644,6 +644,7 @@ fn serve(
     let mut declared_services = false;
     let mut declared_harness = false;
     let mut tailnet_reported = false;
+    let mut annotated = false;
     let result = (|| -> Result<()> {
         while let Some(frame) = vendetta_protocol::read_frame(&mut reader)? {
             let Frame::Request { id, method, params } = frame else {
@@ -1073,7 +1074,24 @@ fn serve(
                 // Hosts, states, and counts only; never a token.
                 "git_login" => Ok(crate::git_proxy::status()),
                 // One-line notes for agents' chats, such as a reload for new tools.
-                "agent_notes" => Ok(crate::claude_proxy::shared_reload::notes()),
+                "agent_notes" => Ok(crate::agents::annotations::notes()),
+                "agent_note" => (|| -> Result<Value> {
+                    let plugin = supervised("agent_note")?;
+                    crate::agents::annotations::plugin_note(&plugin, &params)?;
+                    hub.lock().unwrap().publish(&Event::Notes);
+                    Ok(json!({}))
+                })(),
+                // Held while this connection lasts.
+                "annotate_agents" => (|| -> Result<Value> {
+                    let plugin = supervised("annotate_agents")?;
+                    if crate::agents::annotations::set(connection, &plugin, &params)? {
+                        annotated = true;
+                        let mut hub = hub.lock().unwrap();
+                        hub.publish(&Event::Agents);
+                        hub.publish(&Event::History);
+                    }
+                    Ok(json!({}))
+                })(),
                 // In a machine, from its host: its sessions reload for new tools.
                 "shared_reload" => {
                     ensure!(
@@ -1261,6 +1279,10 @@ fn serve(
     }
     if tailnet_reported {
         crate::plugins::tailnet::forget();
+    }
+    if annotated && crate::agents::annotations::forget(connection) {
+        hub.publish(&Event::Agents);
+        hub.publish(&Event::History);
     }
     hub.shown.holders.remove(&connection);
     crate::agents::command_feed::forget(connection);

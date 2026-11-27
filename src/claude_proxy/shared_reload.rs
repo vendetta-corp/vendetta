@@ -444,6 +444,7 @@ fn note(state: &mut Reloader, conversation_key: &str, text: &str) {
     while state.notes.len() > NOTES {
         state.notes.pop_front();
     }
+    crate::agents::annotations::note(None, conversation_key, text);
 }
 
 /// `reload_sessions` (the admin's link), `shared_reload` (the host, in a
@@ -553,14 +554,6 @@ pub(crate) fn notes_after(after: u64) -> Value {
     let mut value = status();
     value["notes"] = json!(notes);
     value
-}
-
-/// `agent_notes`: one-line notes for agents' chats, newest last.
-pub(crate) fn notes() -> Value {
-    let state = reloader().lock().unwrap();
-    json!({"notes": state.notes.iter().map(|(id, key, text)| json!({
-        "id": id, "conversation_key": key, "text": text,
-    })).collect::<Vec<_>>()})
 }
 
 /// Whether a session waits to reload once idle.

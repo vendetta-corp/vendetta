@@ -52,7 +52,7 @@ impl Router {
             return;
         };
         for note in listed.iter().filter(|note| note.id > seen) {
-            if note.text.is_empty() || note.text.len() > 400 {
+            if note.text.is_empty() || note.text.chars().count() > 400 {
                 continue;
             }
             let destination = self

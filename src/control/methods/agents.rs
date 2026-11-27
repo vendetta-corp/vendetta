@@ -242,6 +242,7 @@ fn list_agents(control: &mut Control, _name: &str, arguments: Value) -> Result<V
     crate::agents::auto_delete::mark(&mut agents, control.master_project());
     crate::projects::file::mark(&mut agents);
     crate::agents::relay::observe_quiet(&mut agents, chrono::Utc::now().timestamp_millis());
+    crate::agents::annotations::mark(&mut agents);
     Ok(json!({"agents":agents}))
 }
 
@@ -746,6 +747,7 @@ fn list_history(control: &mut Control, _name: &str, arguments: Value) -> Result<
     );
     crate::agents::auto_delete::mark(&mut entries, master);
     crate::projects::file::mark(&mut entries);
+    crate::agents::annotations::mark(&mut entries);
     Ok(json!({"entries":entries}))
 }
 
