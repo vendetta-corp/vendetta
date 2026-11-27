@@ -2,11 +2,10 @@
 //! `{NAME: {repo, memory?, origin, created_ms}}`, written only by the worker's
 //! methods and `vendetta machine project`, under a lock.
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -62,25 +61,13 @@ pub fn directory(state: &Path) -> Result<PathBuf> {
 
 /// Every container project; none when the file does not exist yet.
 pub fn read(state: &Path) -> Result<Projects> {
-    let directory = state.join("machines");
-    let file = match vendetta_protocol::open_state_file(&directory, FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Projects::new());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut raw)?;
-    ensure!(
-        raw.len() as u64 <= MAX_BYTES,
-        "machines/projects.json exceeds its size limit"
-    );
-    serde_json::from_slice(&raw).context("Invalid machines/projects.json")
+    vendetta_protocol::load_state(
+        &state.join("machines"),
+        FILE,
+        MAX_BYTES,
+        "machines/projects.json exceeds its size limit",
+        "Invalid machines/projects.json",
+    )
 }
 
 /// Changes the list under its lock and saves it when it changed.
