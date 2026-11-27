@@ -1546,10 +1546,6 @@ impl Router<'_> {
         {
             return false;
         }
-        // A manager's reply to a team update alerts nobody unless it flagged it.
-        if happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key) {
-            return true;
-        }
         let mutes = crate::agents::mutes::current();
         let muted = crate::agents::mutes::muted(&mutes, &happened.key, &happened.process);
         let managers: Vec<String> = if muted {
@@ -1564,40 +1560,61 @@ impl Router<'_> {
         };
         let manager = (!managers.is_empty()).then_some(());
         let master = !self.master.is_empty() && happened.project == self.master;
+        let activity = self.control.filter(|control| control.activity_wanted());
+        let devices = crate::agents::command_feed::devices() > 0;
+        let scope = (activity.is_some() || devices).then(|| {
+            let teams = crate::agents::teams::current();
+            let keys = [happened.key.as_str(), happened.process.as_str()];
+            crate::agents::command_feed::Scope {
+                master,
+                member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
+                manager: keys.iter().any(|key| teams.is_manager(key)),
+                muted,
+            }
+        });
         // While a device is in command mode, the Master hears of it too.
         let feed = self
             .feed
-            .filter(|_| crate::agents::command_feed::devices() > 0)
-            .filter(|_| {
-                let teams = crate::agents::teams::current();
-                let keys = [happened.key.as_str(), happened.process.as_str()];
-                let scope = crate::agents::command_feed::Scope {
-                    master,
-                    member: keys.iter().any(|key| !teams.managers_of(key).is_empty()),
-                    manager: keys.iter().any(|key| teams.is_manager(key)),
-                    muted,
-                };
-                crate::agents::command_feed::covered(kind, scope)
-            });
+            .filter(|_| devices)
+            .filter(|_| scope.is_some_and(|scope| crate::agents::command_feed::covered(kind, scope)));
+        // A manager's reply to a team update alerts nobody unless it flagged it.
+        let quiet =
+            happened.activity == Activity::Completed && crate::agents::relay::quiet(&happened.key);
         // The owner hears of no exit, and of nothing a muted agent with no
         // manager does.
-        if muted && manager.is_none() || exited && manager.is_none() {
-            if let Some(feed) = feed {
-                feed.tell(self.feed_event(&happened, kind, String::new(), String::new()));
-            }
-            return true;
-        }
+        let silent = quiet || muted && manager.is_none() || exited && manager.is_none();
         let wanted = self.control.is_some_and(Server::notifications_wanted);
-        let reply = (happened.activity == Activity::Completed
-            && (self.settings.include_reply || wanted || manager.is_some() || feed.is_some()))
-        .then(|| last_final(happened.provider, happened.session, happened.session_file))
-        .flatten();
+        let read = if silent {
+            activity.is_some()
+        } else {
+            self.settings.include_reply
+                || wanted
+                || manager.is_some()
+                || feed.is_some()
+                || activity.is_some()
+        };
+        let reply = (happened.activity == Activity::Completed && read)
+            .then(|| last_final(happened.provider, happened.session, happened.session_file))
+            .flatten();
         let (reply, anchor) =
             reply.map_or((None, String::new()), |(text, anchor)| (Some(text), anchor));
         let text = match happened.activity {
             Activity::Completed => reply.clone().unwrap_or_default(),
             _ => asked(happened.detail).to_owned(),
         };
+        // Where it went is filled in once the owner and managers are told.
+        let recorded = activity.zip(scope).map(|(control, scope)| {
+            (control, activity_entry(&happened, kind, &text, &anchor, scope))
+        });
+        if silent {
+            if let Some(feed) = feed.filter(|_| !quiet) {
+                feed.tell(self.feed_event(&happened, kind, String::new(), String::new()));
+            }
+            if let Some((control, entry)) = recorded {
+                control.record_activity(entry);
+            }
+            return true;
+        }
         let alert = (!exited)
             .then(|| {
                 let excerpt = reply
@@ -1633,6 +1650,8 @@ impl Router<'_> {
         if let Some(feed) = feed {
             feed.tell(self.feed_event(&happened, kind, text.clone(), anchor.clone()));
         }
+        let mut owner_alerted = false;
+        let mut relayed = Vec::new();
         match (manager, self.relay) {
             (Some(()), Some(relay)) => {
                 // Only the owner answers an approval: it alerts them as well as the managers.
@@ -1643,7 +1662,9 @@ impl Router<'_> {
                 };
                 if let Some(owner) = owner {
                     self.alert_owner(owner, awaiting);
+                    owner_alerted = true;
                 }
+                relayed.clone_from(&managers);
                 let event = relay::Event {
                     managers,
                     member: happened.key.clone(),
@@ -1659,13 +1680,20 @@ impl Router<'_> {
                 };
                 if let Some(alert) = relay.relay(event) {
                     self.alert_owner(alert, awaiting);
+                    owner_alerted = true;
                 }
             }
             _ => {
                 if let Some(alert) = alert {
                     self.alert_owner(alert, awaiting);
+                    owner_alerted = true;
                 }
             }
+        }
+        if let Some((control, mut entry)) = recorded {
+            entry.route.owner = owner_alerted;
+            entry.route.managers = relayed;
+            control.record_activity(entry);
         }
         true
     }
@@ -1706,6 +1734,43 @@ impl Router<'_> {
             notice,
             now,
         );
+    }
+}
+
+/// The activity feed's entry for what happened and where it went.
+fn activity_entry(
+    happened: &Happened,
+    kind: relay::Kind,
+    text: &str,
+    anchor: &str,
+    scope: crate::agents::command_feed::Scope,
+) -> vendetta_protocol::rpc::activity::ActivityEntry {
+    use vendetta_protocol::rpc::activity::{ActivityEntry, ActivityKind, ActivityRoute};
+    ActivityEntry {
+        seq: 0,
+        at_ms: happened.updated_ms,
+        kind: match kind {
+            relay::Kind::Finished => ActivityKind::Finished,
+            relay::Kind::Question => ActivityKind::Question,
+            relay::Kind::Approval => ActivityKind::Approval,
+            relay::Kind::Error => ActivityKind::Error,
+            relay::Kind::Exited => ActivityKind::Exited,
+        },
+        conversation_key: happened.key.clone(),
+        process_key: happened.process.clone(),
+        provider: happened.provider.to_owned(),
+        project: happened.project.to_owned(),
+        title: display_title(happened.title),
+        text: excerpt(text),
+        anchor: anchor.to_owned(),
+        route: ActivityRoute {
+            owner: false,
+            managers: Vec::new(),
+            muted: scope.muted,
+            member: scope.member,
+            manager: scope.manager,
+            master: scope.master,
+        },
     }
 }
 

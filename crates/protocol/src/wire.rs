@@ -130,6 +130,9 @@ pub enum Event {
     /// The harnesses changed: one declared, went down, or came back; reread
     /// `harnesses`.
     Harnesses,
+    /// The activity feed grew to entry `seq`; read the new ones with
+    /// `activity`.
+    Activity { seq: u64 },
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -167,6 +170,7 @@ impl Event {
             Self::Choosers | Self::FocusMaster { .. } => Topic::Choosers,
             Self::Secrets { .. } => Topic::Secrets,
             Self::Harnesses => Topic::Harnesses,
+            Self::Activity { .. } => Topic::Activity,
             Self::Resync => Topic::Resync,
         }
     }
@@ -205,6 +209,7 @@ pub enum Topic {
     Choosers,
     Secrets,
     Harnesses,
+    Activity,
     Resync,
 }
 
