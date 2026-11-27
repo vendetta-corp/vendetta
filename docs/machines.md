@@ -60,8 +60,8 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless). |
-| `[machines] runtime_path` | found on `PATH` | The runtime's CLI. |
+| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](plugins.md#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
+| `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"registry.example.com/gngeorgiev/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
@@ -112,8 +112,10 @@ than 1000, and `registry = ""`.
 ## Your Claude login
 
 The `claude-proxy` plugin serves your Claude login to every machine without copying it.
-Each machine gets its own Unix socket, mounted at `/run/vendetta-claude` (from
-`~/.local/state/vendetta/machines/NAME/claude`). Claude inside runs its native socket
+Each machine gets its own Unix socket (in `~/.local/state/vendetta/machines/NAME/claude`),
+which the machine's link to your worker serves inside at `/run/vendetta-link/claude/claude.sock`:
+each connection is carried over the link, so a machine on another box reaches it the same
+way. What you share with it is mounted at `/run/vendetta-claude`. Claude inside runs its native socket
 mode (`ANTHROPIC_UNIX_SOCKET`, with `CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder` and
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, set in the image), sends no credential, and
 contacts nothing else. The proxy adds your current token and forwards only Claude's model
@@ -140,14 +142,15 @@ Anthropic, streamed. Everything else is refused.
 ## Your git login
 
 Git to github.com uses your own GitHub when you connect it ([plugins](plugins.md#github)):
-the machine's `/run/vendetta-providers` holds your providers' sockets and `gitconfig`,
-which the image's `/etc/gitconfig` includes; the token stays on the host.
+the machine's `/run/vendetta-providers` holds your providers' `gitconfig`, which the
+image's `/etc/gitconfig` includes, and the link serves their sockets at
+`/run/vendetta-link/providers`; the token stays on the host.
 
 With `[plugins.git-proxy]` (see [plugins](plugins.md#git-proxy)), the `git-proxy`
 plugin serves your git login for the hosts it lists. Each machine gets `git.sock` and a
-`gitconfig` in its own folder, mounted at `/run/vendetta-git` (from
-`~/.local/state/vendetta/machines/NAME/git`), which the image's `/etc/gitconfig`
-includes. It rewrites each host's
+`gitconfig` in its own folder (`~/.local/state/vendetta/machines/NAME/git`). The
+`gitconfig` is mounted at `/run/vendetta-git`, which the image's `/etc/gitconfig`
+includes; the link serves `git.sock` at `/run/vendetta-link/git/git.sock`. It rewrites each host's
 `https://HOST/`, `ssh://git@HOST/`, and `git@HOST:` remotes to `http://vendetta-git/HOST/`,
 reached through `git.sock` as a SOCKS proxy. The proxy adds your token and forwards only
 git's clone, fetch, and push (smart HTTP) to `https://HOST`. Everything else is refused,
@@ -263,4 +266,6 @@ Claude proxy socket: never another's, a worker's socket, or your files.
 - A stopped machine's conversations show as exited. Resuming one, or starting an agent in
   the project, starts the machine.
 - When its link is down, its agents keep their last state, marked unreachable, and refuse
-  input until it is back. Nothing is queued or repeated.
+  input until it is back. Nothing is queued or repeated. Its Claude and git reach your
+  proxies only through the link: requests in flight when it drops fail, and Claude and git
+  retry as they would on any network error.

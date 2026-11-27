@@ -319,9 +319,9 @@ fn follow(
 /// Runs `argv` to its end, for a quick command: its standard output, or
 /// an error with what it said.
 pub fn run_now(argv: &[OsString], limit: Duration) -> Result<String> {
-    let output = crate::people::machines::runtime::bounded(command(argv)?, limit)?;
+    let output = crate::people::machines::provisioner::bounded(command(argv)?, limit)?;
     let stdout = output.stdout.clone();
-    if output.status.success() {
+    if output.success() {
         return Ok(stdout);
     }
     let stderr = &output.stderr;

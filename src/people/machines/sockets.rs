@@ -1,0 +1,358 @@
+//! The admin's proxy sockets inside a machine, carried over its link. The
+//! host reads which sockets the machine's proxy targets have (`claude.sock`,
+//! each shared MCP server's, `git.sock`, each of the person's providers'
+//! `git.sock`) and tells the reporter; the reporter
+//! serves each under [`ROOT`] at the same name, and each connection is a pipe
+//! (`pipes.rs`) the host joins to that socket. Credentials stay on the host:
+//! only bytes cross. The same path serves a machine on this box and one
+//! elsewhere.
+
+use super::pipes::Pipes;
+use super::report::Up;
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::{BTreeMap, HashMap},
+    os::unix::{
+        fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    thread,
+};
+
+/// Where the reporter serves them inside a machine: `claude/…` is what the
+/// Claude proxy's target folder holds, `git/…` the git proxy's,
+/// `providers/ID/…` each provider's (`people::connections`).
+pub const ROOT: &str = "/run/vendetta-link";
+/// The most sockets one machine is served.
+pub const MAX_SOCKETS: usize = 64;
+
+/// A served socket's name: `claude/`, `git/`, or `providers/`, then plain path components,
+/// ending `.sock`, short enough for a socket path under [`ROOT`].
+pub fn valid_name(name: &str) -> bool {
+    let mut parts = name.split('/');
+    matches!(parts.next(), Some("claude" | "git" | "providers"))
+        && name.len() <= 80
+        && name.ends_with(".sock")
+        && parts.clone().count() >= 1
+        && parts.all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+}
+
+/// A machine's folders whose sockets its link serves.
+#[derive(Clone, Default)]
+pub struct Folders {
+    pub claude: Option<PathBuf>,
+    pub git: Option<PathBuf>,
+    /// Its providers' folder: one folder per provider.
+    pub providers: Option<PathBuf>,
+}
+
+/// The host's side: the sockets of a machine's proxy targets, by name. A
+/// target folder's sockets are at its top and in `shared/mcp`; a provider's
+/// at its top.
+pub fn scan(folders: &Folders) -> BTreeMap<String, PathBuf> {
+    let mut targets: Vec<(String, PathBuf)> = Vec::new();
+    for (kind, dir) in [("claude", &folders.claude), ("git", &folders.git)] {
+        if let Some(dir) = dir {
+            targets.push((kind.to_owned(), dir.clone()));
+        }
+    }
+    if let Some(providers) = &folders.providers {
+        for entry in std::fs::read_dir(providers)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(MAX_SOCKETS)
+        {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && let Some(id) = entry.file_name().to_str()
+            {
+                targets.push((format!("providers/{id}"), entry.path()));
+            }
+        }
+    }
+    let mut found = BTreeMap::new();
+    for (kind, dir) in &targets {
+        for sub in ["", "shared/mcp"] {
+            let folder = dir.join(sub);
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries.flatten().take(MAX_SOCKETS) {
+                let is_socket = entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_socket() && !kind.is_symlink());
+                let Some(file) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let name = if sub.is_empty() {
+                    format!("{kind}/{file}")
+                } else {
+                    format!("{kind}/{sub}/{file}")
+                };
+                if is_socket && valid_name(&name) && found.len() < MAX_SOCKETS {
+                    found.insert(name, entry.path());
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The reporter's side: what it serves now.
+pub struct Served {
+    root: PathBuf,
+    listening: HashMap<String, Listening>,
+    pipes: Arc<Pipes>,
+    up: Arc<dyn Fn(&Up) + Send + Sync>,
+    next: Arc<AtomicU32>,
+}
+
+struct Listening {
+    path: PathBuf,
+    stop: Arc<AtomicBool>,
+}
+
+impl Served {
+    pub fn new(root: PathBuf, pipes: Arc<Pipes>, up: Arc<dyn Fn(&Up) + Send + Sync>) -> Self {
+        Self {
+            root,
+            listening: HashMap::new(),
+            pipes,
+            up,
+            next: Arc::new(AtomicU32::new(1)),
+        }
+    }
+
+    /// Serves exactly `names`: new ones bound, gone ones removed. A name
+    /// that is no socket's, or fails to bind, is said on stderr and skipped.
+    pub fn serve(&mut self, names: &[String]) {
+        let gone: Vec<String> = self
+            .listening
+            .keys()
+            .filter(|name| !names.contains(name))
+            .cloned()
+            .collect();
+        for name in gone {
+            if let Some(listening) = self.listening.remove(&name) {
+                listening.stop.store(true, Ordering::Release);
+                // Wakes its accept, which then sees the stop.
+                let _ = UnixStream::connect(&listening.path);
+                let _ = std::fs::remove_file(&listening.path);
+            }
+        }
+        for name in names.iter().take(MAX_SOCKETS) {
+            if self.listening.contains_key(name) {
+                continue;
+            }
+            match self.bind(name) {
+                Ok(listening) => {
+                    self.listening.insert(name.clone(), listening);
+                }
+                Err(error) => eprintln!("machine-report: serving {name}: {error:#}"),
+            }
+        }
+    }
+
+    fn bind(&self, name: &str) -> Result<Listening> {
+        ensure!(valid_name(name), "Not a socket name");
+        let path = self.root.join(name);
+        let parent = path.parent().context("A socket has a folder")?;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)
+            .with_context(|| format!("Make {}", parent.display()))?;
+        std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700))?;
+        // A socket left by an earlier reporter, or anything else there.
+        if let Ok(metadata) = std::fs::symlink_metadata(&path) {
+            ensure!(!metadata.is_dir(), "{} is a folder", path.display());
+            std::fs::remove_file(&path)?;
+        }
+        let listener =
+            UnixListener::bind(&path).with_context(|| format!("Bind {}", path.display()))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let accepting = Accepting {
+            name: name.to_owned(),
+            listener,
+            stop: stop.clone(),
+            pipes: self.pipes.clone(),
+            up: self.up.clone(),
+            next: self.next.clone(),
+        };
+        thread::Builder::new()
+            .name(format!("serve {name}"))
+            .spawn(move || accepting.run())
+            .context("Start a socket's thread")?;
+        Ok(Listening { path, stop })
+    }
+}
+
+struct Accepting {
+    name: String,
+    listener: UnixListener,
+    stop: Arc<AtomicBool>,
+    pipes: Arc<Pipes>,
+    up: Arc<dyn Fn(&Up) + Send + Sync>,
+    next: Arc<AtomicU32>,
+}
+
+impl Accepting {
+    fn run(self) {
+        for stream in self.listener.incoming() {
+            if self.stop.load(Ordering::Acquire) {
+                return;
+            }
+            let Ok(stream) = stream else {
+                // Out of descriptors, say: tried again shortly, never spun on.
+                thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            };
+            let s = self.next.fetch_add(1, Ordering::Relaxed);
+            // Too many open: the client sees its connection end.
+            if self.pipes.open(s).is_err() {
+                continue;
+            }
+            (self.up)(&Up::Connect {
+                s,
+                socket: self.name.clone(),
+            });
+            self.pipes.start(s, stream);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_proxies_name_the_folders_served_here() {
+        assert_eq!(crate::claude_proxy::LINK, format!("{ROOT}/claude"));
+        assert_eq!(crate::git_proxy::LINK, format!("{ROOT}/git"));
+        assert_eq!(
+            crate::people::connections::LINK,
+            format!("{ROOT}/providers")
+        );
+    }
+
+    #[test]
+    fn names_are_plain_and_under_a_proxy() {
+        for good in [
+            "claude/claude.sock",
+            "claude/shared/mcp/0123abcd.sock",
+            "git/git.sock",
+            "providers/github/git.sock",
+        ] {
+            assert!(valid_name(good), "{good}");
+        }
+        for bad in [
+            "claude.sock",
+            "other/x.sock",
+            "claude/../git/git.sock",
+            "claude//x.sock",
+            "claude/.x.sock",
+            "claude/x",
+            "git/",
+            "claude/a b.sock",
+            &format!("claude/{}.sock", "a".repeat(80)),
+        ] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_host_finds_only_its_targets_sockets() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = dir.path().join("claude");
+        let git = dir.path().join("git");
+        std::fs::create_dir_all(claude.join("shared/mcp")).unwrap();
+        std::fs::create_dir_all(claude.join("shared/plugin")).unwrap();
+        std::fs::create_dir_all(&git).unwrap();
+        let _a = UnixListener::bind(claude.join("claude.sock")).unwrap();
+        let _b = UnixListener::bind(claude.join("shared/mcp/abc.sock")).unwrap();
+        let _c = UnixListener::bind(claude.join("shared/plugin/deep.sock")).unwrap();
+        let _d = UnixListener::bind(git.join("git.sock")).unwrap();
+        std::fs::write(git.join("gitconfig"), "").unwrap();
+        std::fs::write(claude.join("fake.sock"), "").unwrap();
+        std::os::unix::fs::symlink(git.join("git.sock"), claude.join("link.sock")).unwrap();
+        let found = scan(&Folders {
+            claude: Some(claude.clone()),
+            git: Some(git.clone()),
+            providers: None,
+        });
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            [
+                "claude/claude.sock",
+                "claude/shared/mcp/abc.sock",
+                "git/git.sock"
+            ]
+        );
+        assert_eq!(found["git/git.sock"], git.join("git.sock"));
+        assert!(scan(&Folders::default()).is_empty());
+        // A provider's own socket, one folder each.
+        let providers = dir.path().join("providers");
+        std::fs::create_dir_all(providers.join("github")).unwrap();
+        let _e = UnixListener::bind(providers.join("github/git.sock")).unwrap();
+        std::fs::write(providers.join("gitconfig"), "").unwrap();
+        let found = scan(&Folders {
+            providers: Some(providers.clone()),
+            ..Folders::default()
+        });
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            ["providers/github/git.sock"]
+        );
+    }
+
+    #[test]
+    fn the_reporter_serves_what_it_is_told_and_drops_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("link");
+        let pipes = Pipes::new(Box::new(|_| true));
+        let connects = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = connects.clone();
+        let mut served = Served::new(
+            root.clone(),
+            pipes.clone(),
+            Arc::new(move |up: &Up| {
+                if let Up::Connect { socket, .. } = up {
+                    seen.lock().unwrap().push(socket.clone());
+                }
+            }),
+        );
+        // A stale socket from an earlier reporter is replaced.
+        std::fs::create_dir_all(root.join("git")).unwrap();
+        drop(UnixListener::bind(root.join("git/git.sock")).unwrap());
+        served.serve(&[
+            "claude/claude.sock".into(),
+            "git/git.sock".into(),
+            "../x.sock".into(),
+        ]);
+        assert!(!dir.path().join("x.sock").exists());
+        let _client = UnixStream::connect(root.join("git/git.sock")).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while connects.lock().unwrap().is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(*connects.lock().unwrap(), ["git/git.sock"]);
+        assert_eq!(pipes.len(), 1);
+        served.serve(&["claude/claude.sock".into()]);
+        assert!(!root.join("git/git.sock").exists());
+        assert!(UnixStream::connect(root.join("claude/claude.sock")).is_ok());
+        let mode = std::fs::metadata(&root).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+}

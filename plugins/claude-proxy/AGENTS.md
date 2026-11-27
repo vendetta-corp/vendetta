@@ -25,7 +25,8 @@ These rules are the owner's: change them only when asked, and add new ones here,
 - The admin's Claude login never leaves `vendetta-claude-proxy`: it reads only the access
   token and expiry from Claude's credentials file, keeps it in memory, never writes the
   file, logs a header value or body, or sends the token anywhere but the API. Each target
-  has its own socket in a private folder mounted into that machine alone, accepting only
+  has its own socket in a private folder, served into that machine alone by its link
+  (`src/people/machines/sockets.rs`, at `/run/vendetta-link/claude`), accepting only
   this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
   list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`). Only Claude
   refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs

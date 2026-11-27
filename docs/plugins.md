@@ -46,7 +46,9 @@ and gtk4-layer-shell are installed.
 Two more programs in `plugins/` belong to dictation, and the worker does not supervise
 them: `vendetta-dictation-hyprland`, which the dictation plugin starts for each
 session, and [the macOS app](../plugins/dictation-macos/README.md), which you start
-yourself.
+yourself. Nor does it supervise `vendetta-provision-docker` and
+`vendetta-provision-podman`, which make [machines](machines.md) for `[machines]
+runtime` and which Vendetta runs once per call ([Writing a provisioner](#writing-a-provisioner)).
 
 Provider integrations, such as hooks, the omp extension, and Claude's Mod, are a
 different thing: they run inside an agent to report its status. See
@@ -87,7 +89,8 @@ refuses (`401`) is loaded again once it is 5 minutes old; git sees `403` until t
 Change the command to change the token; the plugin restarts with it.
 
 Each target (a container project, yours or a person's) gets `git.sock` and a `gitconfig` in a
-folder of its own, which the machine sees at `/run/vendetta-git`. The `gitconfig` sends each listed host's `https://`,
+folder of its own: the machine sees the `gitconfig` at `/run/vendetta-git`, and its link
+serves `git.sock` at `/run/vendetta-link/git`. The `gitconfig` sends each listed host's `https://`,
 `ssh://git@`, and `git@HOST:` remotes to `http://vendetta-git/HOST/` through `git.sock`
 as a SOCKS5 proxy (`socks5h://localhost/PATH`). The plugin accepts only that, only
 git's clone, fetch, and push requests (`info/refs`, `git-upload-pack`,
@@ -842,3 +845,70 @@ The rules:
   them again when the table changes, without a restart; `vendetta_host::keys::Applied`
   notices the change and writes the terminal's file in Vendetta's state directory. Forward
   a key only to a connection to another machine or to an open chooser.
+
+## Writing a provisioner
+
+A provisioner makes [machines](machines.md): it creates, starts, stops, and removes
+them, says what each is doing, and gives Vendetta the commands that reach inside one.
+`[machines] runtime = "NAME"` picks `vendetta-provision-NAME`, found beside `vendetta`
+or on `PATH`; `runtime_path` is passed to it as `program`. Vendetta ships `docker` and
+`podman`.
+
+A provisioner is a program the core runs once per call, never a supervised process,
+so `vendetta machine` works while the worker is stopped, and a person's machines are
+made before their worker exists. The core keeps everything else: the machine record,
+ownership labels and their checks, mounts and limits, images' tags, the link and its
+channels, routing, secrets, and sharing.
+
+`vendetta-provision-NAME call REQUEST` takes one JSON request as its argument and
+prints one JSON answer on stdout, then exits:
+
+```json
+{"method":"start","params":{"name":"vendetta-groceries"},"program":null,"deadline_ms":30000}
+{"ok":null}
+{"error":"Starting failed: no such container"}
+```
+
+It finishes within `deadline_ms`; past it, the core kills its process group. Its stderr
+goes to the caller's. Nothing is retried.
+
+| Method | Params | Answer |
+|---|---|---|
+| `setup` | `person` | `null`: what the runtime needs once per project, such as Podman's restart unit (never for a person) |
+| `image_user` | | `{uid, gid}`, the image's user inside |
+| `containers` | `names` | `{NAME: {status, image, labels}}` for those that exist; `status` is `running`, `stopped`, or `busy` |
+| `create` | `spec` | `null`: makes and starts the container `spec` describes |
+| `start`, `stop` | `name` | `null` |
+| `remove` | `name`, `force` | `null` |
+| `volume_create` | `name`, `labels` | `null` |
+| `volume` | `name` | `{labels}`, or `null` when there is none |
+| `volume_remove` | `name` | `null` |
+| `image` | `reference` | `{id}`, or `null` when there is none |
+| `image_label` | `reference`, `label` | the label's value, `""` when unset |
+| `image_tag` | `source`, `target` | `null` |
+| `image_remove` | `reference` | `null` |
+| `run_once` | `image`, `entrypoint`, `args`, `binds`, `network` | `{code, stdout, stderr}`: a throwaway container, removed after |
+| `exec` | `name`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal |
+| `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image, adding the image user's `UID` and `GID` |
+| `pull_command` | `reference` | `{argv}` |
+| `exec_command` | `name`, `workdir`, `command`, `terminal` | `{argv}`: a command inside; with `terminal: {env}`, on a terminal with those variables, and no key detaches it |
+
+A `spec` is `name` (also the hostname), `image`, `labels`, `memory`, `cpus`, `pids`,
+`volumes` (`[{volume, path}]`), `binds` (`[{source, path, read_only}]`), `env`
+(`[[NAME, VALUE]]`), and `workdir`. It restarts unless stopped, gains no privileges, and
+publishes no port. The image's user owns what it writes to a bind. Labels and volume
+names are the core's; a provisioner stores them and gives them back.
+
+A `*_command` answer is an argv the core runs itself, with its own stdio: a build's
+progress reaches the terminal, an `exec_command` with `terminal` is an attach pane or
+`vendetta machine shell`, and the link is `exec_command` of `vendetta machine-report`,
+a binary-safe stdio pipe the core reads directly, so nothing sits between the worker
+and the machine. The link also carries every connection to the proxies' sockets (Claude,
+git, providers, shared MCP servers), served inside at `/run/vendetta-link`: a machine
+needs no socket mounted, only that pipe. An attach pane's argv has `name` as one argument and ends one argument
+with each `terminal.env` pair, `NAME=VALUE`, by which the core finds the panes that
+show a machine. A provisioner keeps nothing of its own between calls.
+
+Rust provisioners implement `Provisioner` in [crates/provision](../crates/provision/src/lib.rs)
+and make `main` call `vendetta_provision::run`. [plugins/provision-docker](../plugins/provision-docker/src/lib.rs)
+is Docker and Podman both; `provision-podman` is its rootless mode.
