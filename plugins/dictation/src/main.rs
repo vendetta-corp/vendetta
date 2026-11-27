@@ -81,10 +81,7 @@ enum Command {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-dictation: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-dictation", run);
 }
 
 fn run() -> Result<()> {

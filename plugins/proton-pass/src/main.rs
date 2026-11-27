@@ -27,7 +27,7 @@ use vendetta_protocol::{
     Topic,
     secrets::{DESCRIBE, ErrorCode, REVEAL, SAVE, SEARCH, STATUS, service_for},
 };
-use vendetta_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{control_socket, load_config, terminating};
 
 /// How long the worker waits for each method, and the longest a call is worked on.
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -262,16 +262,12 @@ fn refuse_busy(client: &Client, call: u64) {
 type Stops = Arc<Mutex<HashMap<u64, Arc<AtomicBool>>>>;
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-proton-pass: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-proton-pass", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let provider = Arc::new(Mutex::new(build(config.plugins.proton_pass)?));
     let client = Arc::new(Client::connect(&control_socket()?, "proton-pass")?);

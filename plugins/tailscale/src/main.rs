@@ -17,11 +17,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 /// A pass runs on the worker's events and this often besides.
 const PASS: Duration = Duration::from_secs(30);
@@ -92,16 +91,12 @@ struct Plugins {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-tailscale: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-tailscale", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.tailscale;
     anyhow::ensure!(
@@ -112,13 +107,11 @@ fn run() -> Result<()> {
     let heartbeat = Heartbeat::new("Tailscale", Duration::from_secs(120));
     if config.person.is_some() {
         // The admin's plugin serves every person.
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-tailscale: the admin's plugin serves people; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-tailscale: the admin's plugin serves people; idle",
+        );
     }
     let owned_path = vendetta_protocol::state_directory().join("tailscale/owned.json");
     let mut server = serve::Server::new(&settings, owned_path);

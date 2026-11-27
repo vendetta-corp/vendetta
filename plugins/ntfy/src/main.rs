@@ -21,7 +21,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 /// Alerts waiting for delivery; more are dropped.
 const QUEUE: usize = 32;
@@ -400,16 +400,12 @@ fn read(client: &Client) -> Result<Vec<Notice>> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-ntfy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-ntfy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config
         .plugins

@@ -19,7 +19,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Event, Heartbeat, ServiceCall, Topic, services::SPEECH};
-use vendetta_ui_common::plugin::{control_socket, load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{control_socket, load_config, terminating};
 
 #[derive(Parser)]
 #[command(
@@ -146,16 +146,12 @@ fn serve(client: &Client, speech: &speech::Speech, call: u64, stop: &AtomicBool)
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-speech: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-speech", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let speech = Arc::new(build(config.plugins.speech)?);
     let client = Arc::new(Client::connect(&control_socket()?, "speech")?);

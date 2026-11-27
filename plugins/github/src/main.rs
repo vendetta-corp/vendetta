@@ -31,7 +31,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 const ID: &str = "github";
 /// The service the forges plugin takes the token from.
@@ -642,16 +642,12 @@ impl Git {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-github: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-github", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.github;
     let site = Site::new(&settings)?;

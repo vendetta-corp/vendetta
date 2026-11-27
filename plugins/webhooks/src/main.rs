@@ -27,7 +27,7 @@ use std::{
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::rpc::schedules::TriggerSchedule;
 use vendetta_protocol::{Client, Heartbeat};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 /// The largest request body; larger ones are refused unread.
 const MAX_BODY: usize = 64 * 1024;
@@ -447,16 +447,12 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-webhooks: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-webhooks", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     let settings = config.plugins.webhooks;
     validate(&settings)?;

@@ -23,7 +23,7 @@ use vendetta_protocol::{
     Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
     rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
 };
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 /// How often Hyprland hears that the binds are still wanted, and the config is
 /// checked for changes.
@@ -224,10 +224,7 @@ fn serve_call(client: &Client, desktop: &mut Desktop, call: u64) {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
@@ -240,8 +237,7 @@ fn run() -> Result<()> {
         .platform
         .unwrap_or(Platform::Auto)
         .resolve();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let mut desktop = Desktop::start(platform)?;
     let client = Client::from_env("shortcuts")?;
     client.subscribe(&[Topic::Actions, Topic::ServiceCalls, Topic::Resync])?;

@@ -12,7 +12,6 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_git_proxy::{
@@ -23,7 +22,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 const LIMITS: Limits = Limits {
     per_target: 8,
@@ -201,28 +200,22 @@ fn report(targets: &BTreeMap<String, Live>, hosts: &[git::Host]) -> Value {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-git-proxy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-git-proxy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     raise_open_files();
     let config: Config = load_config(cli.config.as_deref())?;
     let client = Client::from_env("git-proxy")?;
     let heartbeat = Heartbeat::new("Git proxy", Duration::from_secs(120));
     if config.person.is_some() {
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-git-proxy: people use the admin's proxy; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-git-proxy: people use the admin's proxy; idle",
+        );
     }
     let hosts = Arc::new(git::hosts(git::Settings {
         hosts: config.plugins.proxy.hosts,

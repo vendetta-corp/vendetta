@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 mod page;
 
@@ -59,10 +59,7 @@ struct Plugins {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-dashboard: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-dashboard", run);
 }
 
 /// Every chat's managers by conversation key, as `teams` lists them.
@@ -90,8 +87,7 @@ fn publish(client: &Client, badge: &mut Option<usize>) -> Result<()> {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config: Config = load_config(cli.config.as_deref())?;
     config
         .plugins

@@ -1,11 +1,12 @@
 //! What a process the worker supervises hears from it: its control socket,
 //! and the signals that end it.
-use crate::SOCKET_ENV;
+use crate::{Client, Heartbeat, SOCKET_ENV};
 use anyhow::{Context, Result};
 use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
     thread,
+    time::Duration,
 };
 
 static TERMINATE: AtomicBool = AtomicBool::new(false);
@@ -42,4 +43,31 @@ pub fn control_socket() -> Result<PathBuf> {
     std::env::var_os(SOCKET_ENV)
         .map(PathBuf::from)
         .with_context(|| format!("{SOCKET_ENV} is not set; this plugin is started by the worker"))
+}
+
+/// Runs `run` as a binary's `main`: an error is printed after `label` and
+/// exits with status 1.
+pub fn run_main(label: &str, run: impl FnOnce() -> Result<()>) {
+    if let Err(error) = run() {
+        eprintln!("{label}: {error:#}");
+        std::process::exit(1);
+    }
+}
+
+/// Exit on any panic and watch for the worker ending this plugin.
+pub fn supervise() -> Result<()> {
+    crate::exit_on_panic();
+    watch_termination()
+}
+
+/// A plugin another worker serves for this one: reported unavailable, it
+/// says why in `notice` and idles until the worker ends it.
+pub fn idle(client: &Client, heartbeat: &Heartbeat, notice: &str) -> Result<()> {
+    client.call("report_health", serde_json::json!({"state": "unavailable"}))?;
+    eprintln!("{notice}");
+    while !terminating() && !client.closed() {
+        heartbeat.beat();
+        thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
 }

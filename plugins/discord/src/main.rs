@@ -30,10 +30,7 @@ enum Command {
 
 fn main() {
     vendetta_protocol::few_arenas();
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {

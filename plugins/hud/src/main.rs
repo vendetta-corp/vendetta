@@ -75,10 +75,7 @@ enum Command {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-hud: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-hud", run);
 }
 
 fn run() -> Result<()> {
