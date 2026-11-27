@@ -5,12 +5,19 @@
 //! dies ends it.
 //!
 //! Host to reporter: `{"open":{"c":1}}`, `{"frame":{"c":1,"frame":FRAME}}`,
-//! `{"close":{"c":1}}`, `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`.
+//! `{"close":{"c":1}}`, `{"op":{"id":1,"op":{"focus":{"pane":"%3"}}}}`,
+//! `{"serve":{"sockets":["claude/claude.sock","git/git.sock"]}}`.
 //! Reporter to host: `{"hello":{…}}` first, `{"frame":{"c":1,"frame":FRAME}}`,
 //! `{"closed":{"c":1,"error":…}}`, `{"result":{"id":1,"ok":…}}` or
-//! `{"result":{"id":1,"error":"…"}}`. FRAME is the control protocol's, unchanged.
+//! `{"result":{"id":1,"error":"…"}}`, `{"connect":{"s":1,"socket":"git/git.sock"}}`.
+//! Both ways: `{"pipe":PIPE}`, one connection's bytes (`pipes.rs`). FRAME is
+//! the control protocol's, unchanged.
 
-use super::{ATTACH_ENV, INSIDE_ENV, TMUX_NAME};
+use super::{
+    ATTACH_ENV, INSIDE_ENV, TMUX_NAME,
+    pipes::{Pipe, Pipes},
+    sockets::Served,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,7 +32,7 @@ use std::{
 use vendetta_protocol::Frame;
 
 /// The link's own protocol version; the host refuses a reporter that speaks another.
-pub const LINK_PROTOCOL: u32 = 1;
+pub const LINK_PROTOCOL: u32 = 2;
 /// At most this many connections at once.
 pub const MAX_CHANNELS: u32 = 16;
 /// The longest line either side writes: a frame and its envelope. Far below
@@ -35,10 +42,25 @@ pub const MAX_LINE: usize = 48 * 1024 * 1024;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Down {
-    Open { c: u32 },
-    Frame { c: u32, frame: Frame },
-    Close { c: u32 },
-    Op { id: u64, op: Op },
+    Open {
+        c: u32,
+    },
+    Frame {
+        c: u32,
+        frame: Frame,
+    },
+    Close {
+        c: u32,
+    },
+    Op {
+        id: u64,
+        op: Op,
+    },
+    /// The proxy sockets to serve inside the machine, all of them (`sockets.rs`).
+    Serve {
+        sockets: Vec<String>,
+    },
+    Pipe(Pipe),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -83,6 +105,12 @@ pub enum Up {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
+    /// A process inside connected to served socket `socket`: pipe `s`.
+    Connect {
+        s: u32,
+        socket: String,
+    },
+    Pipe(Pipe),
 }
 
 /// Reads one line of at most [`MAX_LINE`] bytes; `None` at a clean end.
@@ -131,7 +159,7 @@ pub fn is_reporter(pid: u32) -> bool {
     let command_line = vendetta_protocol::process::command_line(pid).unwrap_or_default();
     let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
     info.is_some_and(|(parent, name)| parent == 0 && name == "vendetta")
-        && arguments.first() == Some(&super::runtime::VENDETTA.as_bytes())
+        && arguments.first() == Some(&super::provisioner::VENDETTA.as_bytes())
         && arguments.get(1) == Some(&b"machine-report".as_slice())
 }
 
@@ -192,6 +220,18 @@ pub fn run() -> Result<()> {
             providers: providers(),
         }),
     );
+    let up: Arc<dyn Fn(&Up) + Send + Sync> = {
+        let out = out.clone();
+        Arc::new(move |up: &Up| send_up(&out, up))
+    };
+    let pipes = {
+        let up = up.clone();
+        Pipes::new(Box::new(move |pipe| {
+            up(&Up::Pipe(pipe));
+            true
+        }))
+    };
+    let mut served = Served::new(super::sockets::ROOT.into(), pipes.clone(), up);
     let channels: Arc<Mutex<HashMap<u32, UnixStream>>> = Arc::default();
     let mut input = BufReader::new(std::io::stdin().lock());
     loop {
@@ -256,6 +296,8 @@ pub fn run() -> Result<()> {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
             }
+            Down::Serve { sockets } => served.serve(&sockets),
+            Down::Pipe(pipe) => pipes.receive(pipe),
             Down::Op { id, op } => {
                 let out = out.clone();
                 std::thread::spawn(move || {
@@ -298,11 +340,11 @@ fn forward(c: u32, stream: UnixStream, out: &Out, channels: &Mutex<HashMap<u32, 
 }
 
 fn tmux(arguments: &[&str]) -> Result<String> {
-    let mut command = Command::new(super::runtime::TMUX);
+    let mut command = Command::new(super::provisioner::TMUX);
     command.arg("-L").arg(TMUX_NAME).args(arguments);
-    let output = super::runtime::bounded(command, Duration::from_secs(10))?;
+    let output = super::provisioner::bounded(command, Duration::from_secs(10))?;
     ensure!(
-        output.status.success(),
+        output.success(),
         "tmux {}: {}",
         arguments.first().copied().unwrap_or_default(),
         output.stderr.trim()
@@ -404,6 +446,26 @@ mod tests {
         assert!(matches!(frame, Down::Frame { c: 1, .. }));
         assert!(serde_json::from_value::<Down>(json!({"open":{"c":1,"x":2}})).is_err());
         assert!(serde_json::from_value::<Down>(json!({"exec":{"c":1}})).is_err());
+        let serve: Down =
+            serde_json::from_value(json!({"serve":{"sockets":["git/git.sock"]}})).unwrap();
+        assert_eq!(
+            serve,
+            Down::Serve {
+                sockets: vec!["git/git.sock".into()]
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(Down::Pipe(Pipe::Eof { s: 4 })).unwrap(),
+            json!({"pipe":{"eof":{"s":4}}})
+        );
+        assert_eq!(
+            serde_json::to_value(Up::Connect {
+                s: 1,
+                socket: "claude/claude.sock".into()
+            })
+            .unwrap(),
+            json!({"connect":{"s":1,"socket":"claude/claude.sock"}})
+        );
         // The reporter writes frames verbatim; the host reads them as Up.
         let raw = br#"{"frame":{"c":3,"frame":{"type":"response","id":7,"result":{"agents":[]}}}}"#;
         assert!(matches!(

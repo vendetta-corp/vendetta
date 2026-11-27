@@ -25,8 +25,11 @@ const MAX_IMAGE: usize = 22 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(35);
 /// How often the worker's own connections are built again.
 const TICK: Duration = Duration::from_secs(2);
-/// Where a machine sees its providers' folders.
+/// Where a machine sees its providers' folders: their `gitconfig`s.
 pub(super) const MOUNT: &str = "/run/vendetta-providers";
+/// Where a machine reaches each provider's sockets: its link serves them
+/// there (`machines::sockets`).
+pub(crate) const LINK: &str = "/run/vendetta-link/providers";
 const GITCONFIG: &str = "gitconfig";
 
 fn text(value: &Value, field: &str, max: usize, required: bool) -> Result<Option<String>> {
@@ -278,7 +281,7 @@ pub(crate) fn targets(provider: &str, state: &Path, machines: &[(String, PathBuf
         targets.push(json!({
             "id": format!("machine:{name}"),
             "dir": directory.join("providers").join(provider),
-            "inside": Path::new(MOUNT).join(provider),
+            "inside": Path::new(LINK).join(provider),
             "uid": uid,
         }));
     }

@@ -6,7 +6,7 @@
 use super::{
     cli::{self, Machines},
     projects::{self, Entry, Origin},
-    runtime::{Kind, Status},
+    provisioner::Status,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -403,33 +403,6 @@ fn prepare(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-/// Podman restarts machines after a reboot only with this user's restart unit.
-fn enable_restart(kind: Kind) -> Result<()> {
-    // A person's machines are the admin's Podman's: `people add` enables it.
-    if kind != Kind::Podman || crate::people::person::is_person() {
-        return Ok(());
-    }
-    let enabled = Process::new("systemctl")
-        .args(["--user", "is-enabled", "podman-restart.service"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).trim() == "enabled");
-    if enabled {
-        return Ok(());
-    }
-    let output = Process::new("systemctl")
-        .args(["--user", "enable", "podman-restart.service"])
-        .stdin(std::process::Stdio::null())
-        .output()
-        .context("Run systemctl")?;
-    ensure!(
-        output.status.success(),
-        "Enabling podman-restart.service failed: {}",
-        String::from_utf8_lossy(&output.stderr).trim()
-    );
-    Ok(())
-}
-
 /// Makes the project a container project, step by step.
 pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     let name = &plan.name;
@@ -543,7 +516,7 @@ fn create_steps(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
     step(name, "create");
     cli::ensure_created(&context, &machine)?;
     step(name, "restart");
-    enable_restart(context.runtime.kind)?;
+    context.runtime.setup()?;
     step(name, "ready");
     println!("{name} runs in a container: start agents in it as usual");
     Ok(())
@@ -716,20 +689,15 @@ fn lost(changes: usize, commits: usize, place: &str) -> Option<String> {
 /// The clone's uncommitted changes, read inside its machine, so nothing of
 /// the clone's own git configuration runs here.
 fn clone_changes(context: &Machines, machine: &super::Machine) -> usize {
+    let clone = machine.clone.display().to_string();
     context
         .runtime
-        .checked(
-            &[
-                "exec".to_owned(),
-                machine.container.clone(),
-                "git".to_owned(),
-                "-C".to_owned(),
-                machine.clone.display().to_string(),
-                "status".to_owned(),
-                "--porcelain".to_owned(),
-            ],
-            "Reading the clone's changes",
+        .exec(
+            &machine.container,
+            None,
+            &["git", "-C", &clone, "status", "--porcelain"],
         )
+        .and_then(|output| output.checked("Reading the clone's changes"))
         .map(|out| out.lines().filter(|line| !line.trim().is_empty()).count())
         .unwrap_or(0)
 }

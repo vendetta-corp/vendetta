@@ -567,12 +567,12 @@ fn state_name(state: Option<MachineState>) -> &'static str {
 }
 
 fn list_machines(links: &Links) -> Result<Value> {
+    let settings = links.settings()?;
     let context = super::cli::Machines {
-        settings: links.settings()?,
-        runtime: super::runtime::Runtime {
-            kind: super::Kind::Docker,
-            program: "docker".into(),
-        },
+        // An image's currency needs no provisioner installed.
+        runtime: super::provisioner::Runtime::new(&settings)
+            .unwrap_or_else(|_| super::provisioner::Runtime::absent(&settings)),
+        settings,
         state: vendetta_protocol::state_directory(),
         instance: String::new(),
         built: super::cli::built_file(&vendetta_protocol::state_directory()),
@@ -605,7 +605,8 @@ fn list_machines(links: &Links) -> Result<Value> {
 /// panes whose process is the runtime's attach for that container.
 fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::hosts::host::Pane, String)> {
     let container = link.machine.container.as_bytes();
-    let marker = format!("--env={}=", super::ATTACH_ENV);
+    // The provisioner keeps the tag as the end of one argument (docs/plugins.md).
+    let marker = format!("{}=", super::ATTACH_ENV);
     let Ok(panes) = control.host_panes() else {
         return Vec::new();
     };
@@ -618,11 +619,19 @@ fn attach_panes(control: &mut Control, link: &Link) -> Vec<(crate::hosts::host::
             let arguments: Vec<&[u8]> = command_line.split(|byte| *byte == 0).collect();
             let tag = arguments
                 .iter()
-                .find_map(|argument| argument.strip_prefix(marker.as_bytes()))?;
+                .find_map(|argument| after(argument, marker.as_bytes()))?;
             (arguments.contains(&container) && arguments.contains(&b"attach-session".as_slice()))
                 .then(|| (pane.clone(), String::from_utf8_lossy(tag).into_owned()))
         })
         .collect()
+}
+
+/// What follows `marker` in `argument`.
+fn after<'a>(argument: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
+    argument
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .map(|at| &argument[at + marker.len()..])
 }
 
 fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::hosts::host::Pane> {
@@ -664,7 +673,7 @@ fn ensure_attach(
             .unwrap_or_default()
             .as_nanos()
     );
-    let command = runtime.attach_command(&link.machine.container, &pending, &name);
+    let command = runtime.attach_command(&link.machine.container, &pending, &name)?;
     let arguments: Vec<&str> = command.iter().map(String::as_str).collect();
     let state = vendetta_protocol::state_directory();
     control.place_attach(&state.display().to_string(), &name, &arguments)?;
