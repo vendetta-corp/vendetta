@@ -2,7 +2,7 @@
 title: "Project machines"
 description: "A project can run its agents in a machine: one container per project, on a private clone of the project, never your checkout."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/machines.md"
-lastUpdated: 2026-11-25
+lastUpdated: 2026-11-27
 lead: false
 ---
 
@@ -70,8 +70,8 @@ admin's proxy; it fails `claude_unavailable` with the proxy's reason. With Podma
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless). |
-| `[machines] runtime_path` | found on `PATH` | The runtime's CLI. |
+| `[machines] runtime` | `"docker"` | `docker` (rootful) or `podman` (rootless): the [provisioner](/running/plugins/#writing-a-provisioner) `vendetta-provision-NAME` that makes machines. |
+| `[machines] runtime_path` | found on `PATH` | The runtime's CLI, which the provisioner runs. |
 | `[machines] image` | `"vendetta-machine"` | Local image name; builds are tagged with the Vendetta version, pulls with the commit. |
 | `[machines] registry` | `"git.example.dev/example/vendetta-machine"` | Where CI publishes the image as `:latest`. `""` builds it locally. |
 | `[machines] memory` | `"2g"` | Each machine's memory limit. A machine is never unlimited. Each idle Claude takes about 200 MiB. |
