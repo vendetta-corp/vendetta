@@ -10,7 +10,6 @@ finds the Master. Read with the area file of what you touch.
 - `src/agents/chats.rs`: where an agent started without a project goes, and the folder
   made for each chat.
 - `src/agents/master_start.rs` `is_master`: the Master's identity.
-- `src/migrate_chats/`: the one-shot `vendetta migrate-chats`, deleted once it has run.
 
 ## Behavior to preserve
 
