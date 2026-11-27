@@ -1404,14 +1404,7 @@ impl Screen {
             (keys.label(Action::NextProject), "next field"),
         ];
         if matches!(editor.selected, 4 | 5) {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::Collapse),
-                    keys.label(Action::Expand)
-                ),
-                "change",
-            ));
+            hints.push((keys.pair(Action::Collapse, Action::Expand), "change"));
         }
         hints.push((keys.label(Action::Cancel), "back"));
         frame.render_widget(Paragraph::new(dialog::hints(&hints)), areas[6]);
@@ -1524,14 +1517,7 @@ impl Screen {
             .collect();
         let mut hints = vec![(keys.label(Action::Confirm), "all actions")];
         if self.view == View::Week {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::Collapse),
-                    keys.label(Action::Expand)
-                ),
-                "day",
-            ));
+            hints.push((keys.pair(Action::Collapse, Action::Expand), "day"));
         }
         hints.extend(letters.iter().map(|(k, l)| (k.clone(), l.as_str())));
         hints.push((keys.label(Action::Cancel), "close"));

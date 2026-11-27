@@ -365,10 +365,7 @@ impl App {
         }
         hints.push((keys.label(Action::Cancel), "close"));
         if self.help_max_scroll > 0 {
-            hints.push((
-                format!("{}/{}", keys.label(Action::Up), keys.label(Action::Down)),
-                "scroll",
-            ));
+            hints.push((keys.pair(Action::Up, Action::Down), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[1]);
     }
@@ -1770,14 +1767,7 @@ impl App {
             (keys.label(Action::Cancel), "cancel"),
         ];
         if self.help_max_scroll > 0 {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::PageUp),
-                    keys.label(Action::PageDown)
-                ),
-                "scroll",
-            ));
+            hints.push((keys.pair(Action::PageUp, Action::PageDown), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
     }

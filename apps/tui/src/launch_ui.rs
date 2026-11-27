@@ -959,11 +959,7 @@ impl Dialog {
                 &[(Action::Confirm, "launch"), (Action::Cancel, "cancel")],
             )
         } else {
-            let choices = format!(
-                "{}/{}",
-                keys.label(Action::Collapse),
-                keys.label(Action::Expand)
-            );
+            let choices = keys.pair(Action::Collapse, Action::Expand);
             dialog::hints(&[
                 (keys.label(Action::Confirm), "review"),
                 (keys.label(Action::Cancel), "cancel"),
@@ -1299,11 +1295,7 @@ impl TeamDialog {
         } else if !loaded {
             dialog::action_hints(keys, &[(Action::Cancel, "close")])
         } else {
-            let choices = format!(
-                "{}/{}",
-                keys.label(Action::Collapse),
-                keys.label(Action::Expand)
-            );
+            let choices = keys.pair(Action::Collapse, Action::Expand);
             dialog::hints(&[
                 (keys.label(Action::Confirm), "save"),
                 (keys.label(Action::Cancel), "cancel"),

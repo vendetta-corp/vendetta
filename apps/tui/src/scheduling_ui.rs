@@ -1445,11 +1445,7 @@ impl Manager {
                 ),
             );
         }
-        let choices = format!(
-            "{}/{}",
-            keys.label(Action::Collapse),
-            keys.label(Action::Expand)
-        );
+        let choices = keys.pair(Action::Collapse, Action::Expand);
         let mut hints = vec![
             (keys.label(Action::Confirm), "save"),
             (keys.label(Action::Cancel), "back"),
