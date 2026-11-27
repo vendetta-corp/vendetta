@@ -10,6 +10,7 @@ fn hint(index: usize, count: usize) -> String {
     crate::keys::Keys::default().hint(index, count)
 }
 use super::*;
+use crossterm::event::KeyModifiers;
 
 /// A manager in a tab beside a shell, a member in another tab of its
 /// project, and a member in another project.

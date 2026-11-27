@@ -6,7 +6,7 @@ use crate::{
     host::LaunchReceipt,
     keys::{Action, Keys},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 use vendetta_protocol::Profile;
@@ -668,9 +668,7 @@ impl Dialog {
         );
         if editing
             && let KeyCode::Char(c) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.paste(&c.to_string());
             return false;
@@ -1179,9 +1177,7 @@ impl TeamDialog {
         let input = self.input();
         if input == TeamInput::Model
             && let KeyCode::Char(c) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.paste(&c.to_string());
             return false;

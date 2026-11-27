@@ -134,9 +134,7 @@ pub(super) fn event(
             // Printable search input remains text, including rebound letters.
             if !matches!(app.mode, Mode::Search)
                 || !matches!(key.code, KeyCode::Char(_))
-                || key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                || !crate::keys::plain(&key)
             {
                 app.move_project(direction);
                 return Ok(Flow::Stay);
@@ -146,10 +144,7 @@ pub(super) fn event(
     match &mut app.mode {
         Mode::Switcher(switcher) => {
             let mut switcher = std::mem::take(switcher);
-            let typed = matches!(key.code, KeyCode::Char(_))
-                && !key
-                    .modifiers
-                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+            let typed = matches!(key.code, KeyCode::Char(_)) && crate::keys::plain(&key);
             let count = app.switcher_shown(&switcher.query).len();
             match action {
                 Some(Action::Cancel | Action::Switcher) => {
@@ -203,10 +198,7 @@ pub(super) fn event(
         Mode::Search => {
             match action {
                 Some(Action::Switcher)
-                    if key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        || !matches!(key.code, KeyCode::Char(_)) =>
+                    if !crate::keys::plain(&key) || !matches!(key.code, KeyCode::Char(_)) =>
                 {
                     app.mode = Mode::Switcher(Default::default());
                     return Ok(Flow::Stay);
@@ -232,26 +224,18 @@ pub(super) fn event(
                 }
 
                 Some(Action::Down)
-                    if !matches!(key.code, KeyCode::Char(_))
-                        || key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    if !matches!(key.code, KeyCode::Char(_)) || !crate::keys::plain(&key) =>
                 {
                     app.move_by(1)
                 }
                 Some(Action::Up)
-                    if !matches!(key.code, KeyCode::Char(_))
-                        || key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    if !matches!(key.code, KeyCode::Char(_)) || !crate::keys::plain(&key) =>
                 {
                     app.move_by(-1)
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         app.query.push(c);
                         app.rebuild();
@@ -288,9 +272,7 @@ pub(super) fn event(
                     input.pop();
                 }
                 _ if matches!(key.code, KeyCode::Char(c) if c.is_ascii_alphanumeric())
-                    && !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                    && crate::keys::plain(&key) =>
                 {
                     let KeyCode::Char(c) = key.code else {
                         unreachable!()
@@ -348,9 +330,7 @@ pub(super) fn event(
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         input.push(c);
                     }
@@ -383,9 +363,7 @@ pub(super) fn event(
                 }
                 _ => {
                     if let KeyCode::Char(c) = key.code
-                        && !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                        && crate::keys::plain(&key)
                     {
                         input.push(c);
                     }
@@ -747,10 +725,7 @@ pub(super) fn event(
                 return Ok(Flow::Exit(Some(target)));
             }
         }
-        None if !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-        {
+        None if crate::keys::plain(&key) => {
             if let KeyCode::Char(c) = key.code {
                 let input = c.to_string();
                 let hints = app.jump_hints();

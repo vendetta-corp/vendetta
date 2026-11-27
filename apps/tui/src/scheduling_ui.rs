@@ -5,7 +5,7 @@ use crate::{
     keys::{Action, Keys},
 };
 use chrono::{DateTime, Local, Utc};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     prelude::*,
     widgets::{Block, Borders, Paragraph, Wrap},
@@ -816,9 +816,7 @@ impl Manager {
             return false;
         }
         let action = keys.action(key);
-        let plain = !key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let plain = crate::keys::plain(&key);
         match self.page {
             Page::Edit => {
                 let field = self.selected;
