@@ -233,7 +233,10 @@ mod tests {
 
     #[test]
     fn the_worker_is_tagged_as_a_place() {
-        assert_eq!(parse("[worker]\ntags = [\"gpu\"]").unwrap().worker.tags, ["gpu"]);
+        assert_eq!(
+            parse("[worker]\ntags = [\"gpu\"]").unwrap().worker.tags,
+            ["gpu"]
+        );
         assert!(parse("[worker]\ntags = [\"GPU\"]").is_err());
         assert!(parse("[worker]\nname = \"x\"").is_err());
     }
