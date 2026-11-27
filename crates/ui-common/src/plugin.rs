@@ -2,42 +2,10 @@
 //! signals from the worker, and a feed of agent changes from the control socket.
 use anyhow::{Context, Result};
 use serde::de::DeserializeOwned;
-use std::{
-    path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
-    thread,
-    time::Duration,
-};
-use vendetta_protocol::{AgentInfo, Client, Event, SOCKET_ENV, Topic, config_path};
+use std::{path::Path, time::Duration};
+use vendetta_protocol::{AgentInfo, Client, Event, Topic, config_path};
 
-static TERMINATE: AtomicBool = AtomicBool::new(false);
-
-extern "C" fn on_terminate(_: i32) {
-    TERMINATE.store(true, Ordering::Release);
-}
-
-/// Whether the worker asked this plugin to end: SIGTERM, or its stdin closed.
-pub fn terminating() -> bool {
-    TERMINATE.load(Ordering::Acquire)
-}
-
-/// Watch for the worker's SIGTERM and for its stdin pipe reaching end of file.
-pub fn watch_termination() -> Result<()> {
-    // SAFETY: the handler only stores to an atomic flag.
-    unsafe {
-        unsafe extern "C" {
-            fn signal(signum: i32, handler: extern "C" fn(i32)) -> usize;
-        }
-        signal(15, on_terminate);
-    }
-    thread::Builder::new()
-        .name("supervisor-pipe".into())
-        .spawn(|| {
-            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
-            TERMINATE.store(true, Ordering::Release);
-        })?;
-    Ok(())
-}
+pub use vendetta_protocol::{control_socket, terminating, watch_termination};
 
 /// Parse the shared config file. A missing default file reads as empty.
 pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {
@@ -47,13 +15,6 @@ pub fn load_config<T: DeserializeOwned>(explicit: Option<&Path>) -> Result<T> {
     }
     let raw = std::fs::read_to_string(&path).with_context(|| format!("Read {}", path.display()))?;
     toml::from_str(&raw).with_context(|| format!("Parse {}", path.display()))
-}
-
-/// The control socket the worker passed to this plugin.
-pub fn control_socket() -> Result<PathBuf> {
-    std::env::var_os(SOCKET_ENV)
-        .map(PathBuf::from)
-        .with_context(|| format!("{SOCKET_ENV} is not set; this plugin is started by the worker"))
 }
 
 /// Core change hints, and the agent list they ask a plugin to reread.
