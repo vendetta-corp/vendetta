@@ -473,9 +473,9 @@ pub fn spec(machine: &Machine, image: &str, instance: &str) -> Spec {
 }
 
 /// The Claude proxy check's mount: its socket folder `scratch` where a
-/// machine's is.
+/// machine's link serves the Claude socket.
 pub fn check_binds(scratch: &Path) -> Vec<Bind> {
-    vec![bind(scratch, crate::claude_proxy::MOUNT, true)]
+    vec![bind(scratch, crate::claude_proxy::LINK, true)]
 }
 
 /// The image's build arguments beyond its user: a pinned Claude, and token mode.
@@ -528,6 +528,14 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn the_proxy_check_mounts_its_socket_where_a_machines_link_serves_it() {
+        let binds = check_binds(Path::new("/s/.check"));
+        assert_eq!(binds.len(), 1);
+        assert_eq!(binds[0].path, Path::new(crate::claude_proxy::LINK));
+        assert!(binds[0].read_only);
     }
 
     #[test]

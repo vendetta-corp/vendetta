@@ -32,7 +32,7 @@ ARG CLAUDE_VERSION=2.1.318
 # How Claude reaches the admin's Claude proxy (docs/machines.md): socket mode,
 # or a dummy token on a forwarder inside the machine.
 ARG CLAUDE_PROXY=socket
-ARG CLAUDE_PROXY_SOCKET=/run/vendetta-claude/claude.sock
+ARG CLAUDE_PROXY_SOCKET=/run/vendetta-link/claude/claude.sock
 ARG CLAUDE_PROXY_BASE=http://localhost
 ARG CLAUDE_PROXY_PLACEHOLDER=ssh-placeholder
 # No sudo, no setuid helpers: agents run with bypassPermissions and must not get root.
@@ -63,6 +63,8 @@ RUN git config --system include.path /run/vendetta-git/gitconfig \
 # Vendetta's own programs, root's: an agent cannot replace what the next start runs.
 COPY --from=binaries --chown=root:root --chmod=0755 /vendetta /vendetta-host-tmux /vendetta-diff /vendetta-apps /vendetta-harness-claude /usr/local/bin/
 COPY --chown=root:root --chmod=0755 integrations/machine/entrypoint.sh /usr/local/bin/vendetta-entrypoint
+# The admin's proxy sockets, which the host's link serves here (docs/machines.md).
+RUN install -d -o agent -g agent -m 0700 /run/vendetta-link
 USER agent
 WORKDIR /home/agent
 # ~/.local/share is a volume: tools agents install for their own MCP servers

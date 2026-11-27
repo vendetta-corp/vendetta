@@ -503,7 +503,7 @@ listen = "{relay_socket}"
              'the machine\'s tmux session')
         # Claude inside runs the proxy's socket mode and holds no login.
         environment = run([*inside, 'env']).stdout
-        for line in ('ANTHROPIC_UNIX_SOCKET=/run/vendetta-claude/claude.sock', 'ANTHROPIC_BASE_URL=http://localhost',
+        for line in ('ANTHROPIC_UNIX_SOCKET=/run/vendetta-link/claude/claude.sock', 'ANTHROPIC_BASE_URL=http://localhost',
                      'CLAUDE_CODE_OAUTH_TOKEN=ssh-placeholder', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1'):
             assert line in environment.splitlines(), (line, environment)
         assert TOKEN not in environment
@@ -1451,10 +1451,10 @@ listen = "{relay_socket}"
                                   json.dumps(paths)]).stdout)
         assert reached == [], f'reached from inside: {reached}'
         mine = json.loads(run([runtime, 'exec', f'vendetta.{ana}.demo', 'python3', '-c', INSIDE_PROBE,
-                               json.dumps(['/run/vendetta-claude/claude.sock'])]).stdout)
-        assert mine == ['/run/vendetta-claude/claude.sock'], mine
-        mounts = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-claude']).stdout.split()
-        assert 'claude.sock' in mounts, mounts
+                               json.dumps(['/run/vendetta-link/claude/claude.sock'])]).stdout)
+        assert mine == ['/run/vendetta-link/claude/claude.sock'], mine
+        served = run([runtime, 'exec', f'vendetta.{ana}.demo', 'ls', '/run/vendetta-link/claude']).stdout.split()
+        assert 'claude.sock' in served, served
         print('PASS inside a machine: its own proxy socket only; no link, control, or other person\'s socket')
         managed = run([runtime, 'exec', f'vendetta.{ana}.demo', 'cat', '/etc/claude-code/CLAUDE.md']).stdout
         assert managed == 'Pull before you start.\n', managed

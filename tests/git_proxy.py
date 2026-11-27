@@ -222,7 +222,7 @@ prefix = "vendetta-test-gitproxy-"
             text = gitconfig.read_text()
             for line in (f'[url "http://vendetta-git/{HOST}/"]', f'insteadOf = https://{HOST}/',
                          f'insteadOf = git@{HOST}:', f'insteadOf = ssh://git@{HOST}/',
-                         'proxy = "socks5h://localhost/run/vendetta-git/git.sock"'):
+                         'proxy = "socks5h://localhost/run/vendetta-link/git/git.sock"'):
                 assert line in text, (line, text)
             assert oct(target.stat().st_mode & 0o777) == '0o700', oct(target.stat().st_mode)
             # No Claude proxy: no Claude folder, and nothing of Claude's beside git.

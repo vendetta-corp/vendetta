@@ -1,18 +1,21 @@
 //! The host worker's links to its running machines: one `RUNTIME exec -i …
 //! machine-report` each, carrying connections to the machine's worker
 //! (`report.rs` is the far end). A supervisor polls the runtime, links each
-//! running machine of this instance, and relinks with backoff. Everything a
-//! link reads is untrusted input from that machine.
+//! running machine of this instance, and relinks with backoff. It also
+//! carries the machine's connections to the admin's proxy sockets
+//! (`sockets.rs`, `pipes.rs`). Everything a link reads is untrusted input
+//! from that machine.
 
 use super::{
     Machine, Settings,
+    pipes::{Pipe, Pipes},
     provisioner::{Runtime, Status},
     report::{Down, Hello, LINK_PROTOCOL, MAX_CHANNELS, Op, Up, read_line},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::{BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, Stdio},
@@ -32,6 +35,8 @@ const MAX_QUEUED: usize = 64 * 1024 * 1024;
 const WRITE_DEADLINE: Duration = Duration::from_secs(15);
 /// A link that reads nothing this long, pings included, is closed.
 const SILENCE: Duration = Duration::from_secs(30);
+/// The proxy sockets a machine has are read again this often.
+const SOCKETS: Duration = Duration::from_millis(500);
 /// Each listing refresh's calls take at most this long.
 const REFRESH_CALL: Duration = Duration::from_secs(10);
 /// A linked machine's snapshot is read again this often when nothing said it changed.
@@ -73,6 +78,10 @@ struct Conn {
     next_id: AtomicU64,
     closed: AtomicBool,
     hello: Mutex<Option<Hello>>,
+    /// Connections to the proxy sockets, from inside the machine.
+    pipes: Arc<Pipes>,
+    /// The sockets the reporter serves, by name, as last told.
+    served: Mutex<BTreeMap<String, PathBuf>>,
 }
 
 /// The event channel; call channels count from 1.
@@ -133,6 +142,7 @@ impl Conn {
             return;
         }
         let _ = self.child.lock().unwrap().kill();
+        self.pipes.shut_all();
         for (_, waiter) in self.pending.lock().unwrap().drain() {
             let _ = waiter.try_send(Reply::Uncertain("The machine's link ended".into()));
         }
@@ -244,6 +254,48 @@ impl Conn {
         let mut spare = self.spare.lock().unwrap();
         if c != EVENTS && !spare.contains(&c) && !self.free.lock().unwrap().contains(&c) {
             spare.push(c);
+        }
+    }
+
+    /// Tells the reporter the sockets `dirs` hold now, when they changed.
+    fn serve(&self, claude: Option<&std::path::Path>, git: Option<&std::path::Path>) {
+        let found = super::sockets::scan(claude, git);
+        let mut served = self.served.lock().unwrap();
+        if *served == found {
+            return;
+        }
+        let sockets = found.keys().cloned().collect();
+        *served = found;
+        let _ = self.write(&Down::Serve { sockets });
+    }
+
+    /// A process inside connected to served socket `socket`: joined to the
+    /// host's socket of that name, or refused.
+    fn connect(&self, s: u32, socket: &str) {
+        let path = self.served.lock().unwrap().get(socket).cloned();
+        let refuse = |error: &str| {
+            let _ = self.write(&Down::Pipe(Pipe::Shut {
+                s,
+                error: Some(error.into()),
+            }));
+        };
+        let Some(path) = path else {
+            return refuse("No such socket");
+        };
+        if let Err(error) = self.pipes.open(s) {
+            return refuse(&format!("{error:#}"));
+        }
+        let pipes = self.pipes.clone();
+        let spawned = thread::Builder::new()
+            .name("pipe connect".into())
+            .spawn(
+                move || match std::os::unix::net::UnixStream::connect(&path) {
+                    Ok(stream) => pipes.start(s, stream),
+                    Err(error) => pipes.shut(s, Some(error.to_string()), true),
+                },
+            );
+        if spawned.is_err() {
+            self.pipes.shut(s, Some("Could not connect".into()), true);
         }
     }
 
@@ -655,10 +707,11 @@ fn spawn_command(
         .context("Starting the machine's reporter")?;
     let stdin = child.stdin.take().context("No reporter stdin")?;
     let stdout = child.stdout.take().context("No reporter stdout")?;
-    let (queue, lines) = mpsc::sync_channel::<Vec<u8>>(1024);
+    // Room for every pipe's window of lines and their acks besides calls.
+    let (queue, lines) = mpsc::sync_channel::<Vec<u8>>(4096);
     let queued = Arc::new(AtomicUsize::new(0));
     let writing_since = Arc::new(Mutex::new(None));
-    let conn = Arc::new(Conn {
+    let conn = Arc::new_cyclic(|conn: &Weak<Conn>| Conn {
         child: Mutex::new(child),
         queue,
         queued: queued.clone(),
@@ -671,6 +724,14 @@ fn spawn_command(
         next_id: AtomicU64::new(1),
         closed: AtomicBool::new(false),
         hello: Mutex::new(None),
+        pipes: {
+            let conn = conn.clone();
+            Pipes::new(Box::new(move |pipe| {
+                conn.upgrade()
+                    .is_some_and(|conn| conn.write(&Down::Pipe(pipe)).is_ok())
+            }))
+        },
+        served: Mutex::default(),
     });
     let weak = Arc::downgrade(&conn);
     thread::spawn(move || write_lines(stdin, lines, queued, writing_since, weak));
@@ -718,6 +779,25 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
         );
         ensure!(hello.machine == name, "The reporter names another machine");
         *conn.hello.lock().unwrap() = Some(hello);
+        // Its proxy sockets, before anything it is asked can need them, then
+        // as they come and go.
+        let (claude, git) = (
+            link.machine.claude_dir.clone(),
+            link.machine.git_dir.clone(),
+        );
+        conn.serve(claude.as_deref(), git.as_deref());
+        {
+            let conn = conn.clone();
+            thread::Builder::new()
+                .name("link sockets".into())
+                .spawn(move || {
+                    while !conn.closed.load(Ordering::Acquire) {
+                        thread::sleep(crate::worker::timer("LINK_SOCKETS", SOCKETS));
+                        conn.serve(claude.as_deref(), git.as_deref());
+                    }
+                })
+                .context("Start the link's socket thread")?;
+        }
         // The event channel, then every topic a machine has.
         let events = {
             let conn = conn.clone();
@@ -790,6 +870,8 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
                         bail!("The machine's event channel closed");
                     }
                 }
+                Up::Connect { s, socket } => conn.connect(s, &socket),
+                Up::Pipe(pipe) => conn.pipes.receive(pipe),
                 Up::Result { id, ok, error } => {
                     if let Some(waiter) = conn.pending.lock().unwrap().remove(&(OPS, id)) {
                         let _ = waiter.try_send(match error {
@@ -1353,6 +1435,34 @@ mod tests {
             Uncertain("x".into()).into()
         )));
         conn.close();
+    }
+
+    #[test]
+    fn a_machine_reaches_only_the_sockets_it_was_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = dir.path().join("git");
+        std::fs::create_dir_all(&git).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(git.join("git.sock")).unwrap();
+        let other = std::os::unix::net::UnixListener::bind(dir.path().join("other.sock")).unwrap();
+        other.set_nonblocking(true).unwrap();
+        let conn = deaf();
+        conn.serve(None, Some(&git));
+        assert_eq!(
+            conn.served.lock().unwrap().keys().collect::<Vec<_>>(),
+            ["git/git.sock"]
+        );
+        // A name it was not served, or a path, joins nothing.
+        for name in ["claude/claude.sock", "git/../other.sock", "/tmp/x.sock"] {
+            conn.connect(1, name);
+            assert_eq!(conn.pipes.len(), 0, "{name}");
+        }
+        assert!(other.accept().is_err());
+        // The served one is joined to the host's socket.
+        conn.connect(2, "git/git.sock");
+        assert_eq!(conn.pipes.len(), 1);
+        listener.accept().unwrap();
+        conn.close();
+        assert_eq!(conn.pipes.len(), 0);
     }
 
     #[test]

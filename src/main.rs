@@ -159,7 +159,7 @@ enum Action {
     ClaudeForward {
         #[arg(long, default_value = claude_proxy::FORWARD)]
         listen: String,
-        #[arg(long, default_value = "/run/vendetta-claude/claude.sock")]
+        #[arg(long, default_value = "/run/vendetta-link/claude/claude.sock")]
         socket: PathBuf,
     },
     /// The MCP server Claude runs for one the admin shares: relays it to the
