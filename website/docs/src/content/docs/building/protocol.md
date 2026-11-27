@@ -238,8 +238,10 @@ distinct keys across all its connections and agents, and annotates at most 4096
 conversations; a call past either is refused. `list_agents` and `list_history` entries
 whose `conversation_key` is named carry them as `annotations.{PLUGIN}.{key}`. They live in
 the worker's memory and go when the connection that set them ends; a restarted plugin sets
-them again. A change publishes `agents` and `history`. Clients do not show them: a plugin
-that annotates says what its keys mean to whichever client reads them.
+them again. A change publishes `agents` and `history`. One key has a meaning clients read
+from any plugin: `reload_pending: true` is a session that reloads for new tools once idle
+(the apps' chat `reload_pending`). Clients show no other: a plugin that annotates says what its
+keys mean to whichever client reads them.
 
 `agent_note {conversation_key, text}`, text one line of at most 200 characters, adds a note
 for that conversation's chat to the newest 64 the worker keeps in memory, with the worker's
@@ -848,7 +850,7 @@ only these, with the caller's shares applied:
   ([Notes between people](#notes-between-people)), the note written as the caller;
 - from the admin only: `directory {people}` (to people), `projects {}` (project names
   and machine states, never chats), `pair {}` (a pairing code of this person's app),
-  `jobs {}`, `reload_sessions {}`, `shared_status {names}`, and the
+  `jobs {}`, and the
   [container project](#container-projects) methods; to the admin only, from a person:
   `proxy_target {machine}`, which makes that machine a [Claude proxy](#claude-proxy) and
   [git proxy](#git-proxy) target of theirs before its container exists, `{claude, git,
@@ -1020,7 +1022,7 @@ these. None needs root.
 | Method | Notes |
 |---|---|
 | `people_overview {}` | `{me, everyone, people, projects, available, jobs}`: `me` `{name, display_name, admin, line, projects: [{name, container, state?, folder?, shared_with: [{person, display_name, share}]}]}`; `everyone` `{sharing: [item], line}`; each person `{name, display_name, status, setup, outdated, master, master_off_confirm, address, fix, account, line, projects: [{name, owner, shared_with_me?, share?, state}], project_sharing: {PROJECT: [item]}, sharing: [item]}`; `projects` `{PROJECT: [item]}` for the admin's container projects; `available` `{claude, git, voice, skills, passwords}`; `jobs` as `jobs`. `status` `online`, `offline`, `setting_up`, or `removing`; `address` `{state: "live"\|"fix"\|"offline", url}`; `fix` `{title, steps: [{label, detail?, url?, copy?}], note?}` or `null`. An item: `{what, kind, title, detail, sources: ["everyone"\|"person"\|"project"], here, state: "ok"\|"own"\|"unavailable"\|"gone", restart: [PROJECT]}`. On a person's worker: `{me, admin: {name, display_name, sharing, project_sharing}, people: [{name, display_name, status, projects}]}`. |
-| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle. `{entry: {to, what}, on, reloads: [{name, sessions}]}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_master` (a person's Master's project), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
+| `sharing_set {to, what, on}` | `to` `everyone`, `person:NAME`, `project:NAME`, or `project:PERSON/NAME`; `what` `claude`, `git`, `voice`, `skill:NAME`, `mcp:NAME`, `vault:SCHEME://VAULT`, or `item:SCHEME://VAULT/ITEM` (names or ids; ids are kept). At once, no job; after an `mcp:` change the affected sessions reload on their own, once idle ([shared skills](#shared-skills-and-mcp-servers)). `{entry: {to, what}, on}`. Refuses `sharing_not_here` (Claude or Git on the admin's project, Voice on any project), `sharing_master` (a person's Master's project), `sharing_unknown`, `sharing_busy`, `secrets_ambiguous`, `not_container`. |
 | `sharing_sources {kind, to}` | `kind` `skill`, `mcp`, or `vault`: `{plugin: "running"\|"unavailable", items: [{what, title, detail, state: "ok"\|"refused"\|"failed"\|"own"\|"locked", reason?, on, sources}]}`. |
 | `sharing_search {query, to, limit?}` | `{items: [{what, title, detail, on}]}`: the admin's provider's items by title, at most 50 (20 by default), `what` `item:SCHEME://VAULT_ID/ITEM_ID`; never a value. |
 | `people_add {name, display_name?}` | A job (`people_add`): `vendetta people add`'s steps, Claude, Git, and Voice written for them first. `exists` when they are one already. Done once their Vendetta links (at most a minute after its steps), its `result` is `{name, connect}`, `connect` as `people_connect` gives it, or `null` when their Vendetta did not link in time. |
@@ -1605,28 +1607,35 @@ saves back for the admin's Claude.
 | Method | Callers | Result |
 |---|---|---|
 | `share_items_report {skills, mcp}` | the plugin that proxies | Names and states, whole: `skills: [{id, name, description, source, state: "ok"\|"refused", reason}]`, `mcp: [{id, name, transport: "stdio"\|"http"\|"sse", source, state: "ok"\|"refused"\|"failed", reason}]`, nothing else; `failed` is a server that would not start as the admin, or one the admin isn't signed in to or whose sign-in could not be renewed (reason "Needs sign-in on your side…"), still shared, shown unavailable until it starts or its definition changes. The target's bridge is told only `notifications/vendetta/start_failed {server}`, never the cause, and answers calls with "NAME couldn't start on ADMIN's side". Kept until the next report or its connection ends. Publishes `sharing` and `proxy`. |
-| `agent_notes {}` | any | `{notes: [{id, conversation_key, text, plugin?}]}`, the newest 64 ([notes](#annotations-and-notes)): one line each for an agent's chat, such as "Reloaded to pick up new tools from NAME", or, once, "Restart this conversation to use the new tools from NAME" for a session the reload could not reach. |
-| `shared_reload {force, from?}`, `shared_reload_status {after, names?}` | inside a machine, its host | The machine's half of a reload, which the admin's worker asks after a `sharing_set` that changes the machine's servers; the status carries `stale`, `pending`, and notes after `after`, and with `names` `{skills, mcp}` its `clashes`: which of them the machine has its own of. |
+| `share_clash_names {}` | the plugin that proxies | `{people: {NAME: {skills, mcp}}, machines: {skills, mcp}}`: the names shared with each person (their targets together) and with the admin's container projects, which they are asked whether they have of their own. |
+| `share_clashes_report {clashes: [{person, machine, skills, mcp}]}` | the plugin that proxies | Which of those names each has of its own: a person (`machine` null), one of their machines, or one of the admin's machines (`person` null). Theirs win: those names are left out of that target. Entries not named keep what they last said; a malformed report changes nothing. Publishes `proxy` and `sharing` on a change. |
 
-Over a link the admin asks a person `shared_status {names}`: `{stale, pending, clashes:
-{skills, mcp}, machines: {NAME: {skills, mcp}}}`, how many of their sessions predate the shared
-servers or wait to reload, and which of the asked names they have their own of in each machine
-that answered within three seconds (`clashes` is empty for a person: the host's Claude is the
-admin's) (theirs win: left out for them there).
-The admin asks its own machines the same with `shared_reload_status {names}`.
-`reload_sessions {}` starts their reload; the admin's worker asks it after a `sharing_set`
-that changes any of their targets' servers, or at their next link when they were out of
-reach.
-
-Each target's `shared/state.json` is `{skills, mcp}` digests. A worker whose Claude loads
-the plugin (a person's, a machine's) watches it: when the skills change, each idle
-Claude session runs `/reload-plugins` (its conversation and cache stay); when the servers
-change, sessions that started before are stale until the reload the admin's worker starts runs
-`/reload-plugins --force` in each, once idle (`reload_pending` on `list_agents` until
-then), never in a session working, asking, or awaiting approval, and never again for the
-same change. Done is the Mod registering again; then `agent_notes` gets the chat's note. A
-changed server definition needs no reload: the bridge connects again and tells Claude
+Each target's `shared/state.json` is `{skills, mcp}` digests. In each machine, the Claude
+harness plugin (`harness-claude`) watches it: when the skills change, each idle Claude session
+runs `/reload-plugins` (its conversation and cache stay). When the servers change, sessions that
+started before are stale until the admin's reload runs `/reload-plugins --force` in each, once
+idle, never in a session working, asking, or awaiting approval, and never again for the same
+change, across a restart of the plugin too. Done is the Mod registering again; then the chat
+gets the note "Reloaded to pick up new tools from NAME" ([`agent_note`](#annotations-and-notes)),
+or once, for a session the reload could not reach, "Restart this conversation to use the new
+tools from NAME". A session waiting for it carries the `reload_pending` annotation. A changed
+server definition needs no reload: the bridge connects again and tells Claude
 `notifications/tools/list_changed`.
+
+The admin's reload: once the proxy delivered a change to the servers a target offers, it calls
+`claude-shared` `reload {from}` on the worker of that target's machines, the admin's own or the
+person's (`at: {person}`), which hands it to every machine it links (`at: {machines: "all"}`)
+and follows their notes into its own chats for a day. A person it cannot reach is asked again at
+the next look; a call that may have run is never sent again. Every 15 s the proxy asks each
+person and the admin's own worker `status {names}` with `share_clash_names`'s names, and reports
+the answers with `share_clashes_report`.
+
+The `claude-shared` service (`remote` host and admin; in a machine any caller of its own, on a host only plugins and the admin's worker):
+
+| Method | Inside a machine | On a host |
+|---|---|---|
+| `reload {from?}` | `{sessions: [{conversation_key, state: "reloading"\|"pending"\|"restart"}]}`: each session that predates the servers waits to reload once idle; one with no Mod connection is told to restart. Finding none, it takes a server delivered within 30 s as this request's. | `{sessions, unreachable: [machine]}`, each machine's sessions keyed as this worker names them. |
+| `status {after?, names?}` | `{stale, pending, notes}`, its notes after `after`, and with `names` `{skills, mcp}` its own of them (`clashes`). | `{stale, pending, clashes, machines: {NAME: {skills, mcp}}}`: counts as followed, `clashes` empty (a host's Claude folders are the admin's), and each machine's own names that answered within three seconds. |
 
 ## Tailscale
 

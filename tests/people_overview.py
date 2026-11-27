@@ -112,7 +112,6 @@ def peer_answers(name, display, build, projects, providers, code):
         'pair': {'code': code, 'qr': f'https://port.example/#pair={code}', 'web_url': 'https://port.example/',
                  'expires_ms': 1_795_000_600_000},
         'directory': {},
-        'shared_status': {'stale': 0, 'pending': 0, 'clashes': {'skills': [], 'mcp': []}, 'machines': {}},
     }
 
 

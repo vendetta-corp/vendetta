@@ -76,7 +76,7 @@ pub fn start() {
 }
 
 fn method(name: &str) -> Value {
-    json!({"name": name, "callers": ["plugin", "owner"], "remote": ["host", "admin"],
+    json!({"name": name, "callers": ["plugin", "any"], "remote": ["host", "admin"],
            "deadline_ms": 60_000})
 }
 
@@ -133,7 +133,13 @@ fn answer(shared: &Shared, call: u64) {
         return;
     };
     let args = &taken["args"];
+    // In a machine anyone of its own may ask, as its host does; on a host only
+    // its plugins and the admin's worker, never an agent there.
+    let kind = taken["caller"]["kind"].as_str().unwrap_or_default();
     let result = match (taken["method"].as_str(), shared.inside) {
+        _ if !shared.inside && !matches!(kind, "plugin" | "worker") => Err(anyhow::anyhow!(
+            "service_refused: on a host, claude-shared serves its plugins and the admin's worker"
+        )),
         (Some("reload"), true) => reload_here(shared, args["from"].as_str()),
         (Some("reload"), false) => Ok(reload_machines(shared, &args["from"])),
         (Some("status"), true) => Ok(status_here(shared, args)),
@@ -510,11 +516,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn methods_take_the_host_and_the_admin_and_no_agent() {
+    fn methods_take_the_host_the_admin_and_plugins() {
         let method: vendetta_protocol::services::MethodDeclaration =
             serde_json::from_value(method("reload")).unwrap();
         use vendetta_protocol::services::{CallerKind, Remote};
-        assert_eq!(method.callers, [CallerKind::Plugin, CallerKind::Owner]);
+        assert_eq!(method.callers, [CallerKind::Plugin, CallerKind::Any]);
         assert_eq!(method.remote, [Remote::Host, Remote::Admin]);
     }
 

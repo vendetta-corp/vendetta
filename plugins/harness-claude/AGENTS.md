@@ -6,6 +6,7 @@ Rules for the Claude Mod (`plugins/harness-claude/integrations/`), its helper an
 
 - `plugins/harness-claude` (`vendetta-harness-claude`): `bridge` is the exact-root helper the Mod starts (`src/bridge.rs`), `install` installs the Mod (`src/install.rs`); a helper that fails writes why to the state folder's `native-failures.log` (`native::record_failure`), which the worker repeats in its log, since the Mod reads none of its output. `plugins/harness-claude/integrations/`: the native Claude Mod and its guarded prompt/question/task APIs.
 - `integrations/master`: the Master's launcher, Claude's native UI with no MCP servers; `master_command` writes it to Vendetta's state directory (`tests/claude_master.py`).
+- `plugins/harness-claude/src/shared.rs`: the `claude-shared` service beside the harness: sessions reloaded for what the admin shares, own names that win, and their notes (rules in `plugins/claude-proxy/AGENTS.md`).
 - `plugins/harness-claude/src/lib.rs`: Claude as a harness the worker runs as a plugin: transcripts, resume, usage and account limits (`usage.rs`, live limits merged from the Mod's readings), models, slash commands, workspace trust, and its composer as its terminal shows it (`composer.rs`).
 
 ## Behavior to preserve
