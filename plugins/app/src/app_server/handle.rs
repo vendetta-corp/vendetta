@@ -5,6 +5,14 @@ use super::*;
 /// The most chats one `read` marks.
 pub(super) const MAX_READS: usize = 2000;
 
+/// A request's short ID: a string of 1 to 64 bytes.
+fn short_field<'a>(value: &'a Value, missing: &'static str) -> Result<&'a str> {
+    value
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 64)
+        .context(missing)
+}
+
 pub(super) fn topic_arg(value: &Value) -> Result<Option<String>> {
     match &value["topic"] {
         Value::Null => Ok(None),
@@ -52,11 +60,8 @@ pub(super) fn handle(
                 Ok(Some(shared.hub.lock().older(request)))
             }
             "send" => {
-                let client_id = value["client_id"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing client message ID")?
-                    .to_owned();
+                let client_id =
+                    short_field(&value["client_id"], "Missing client message ID")?.to_owned();
                 let outcome = (|| -> Result<String> {
                     if let Some(topic) = topic_arg(value)?
                         && starting::starting_chat(shared, &topic)
@@ -260,10 +265,7 @@ pub(super) fn handle(
                 })))
             }
             "media" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|request| !request.is_empty() && request.len() <= 64)
-                    .context("Missing request")?;
+                let request = short_field(&value["request"], "Missing request")?;
                 let blob = value["blob"].as_str().unwrap_or_default();
                 let found = crate::media_store::is_pinned(blob)
                     .then(|| shared.hub.media().meta(blob).cloned())
@@ -425,11 +427,7 @@ pub(super) fn handle(
             }
             "tasks" => Ok(Some(tasks(shared))),
             "narrate" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let text = value["text"].as_str().context("Missing text")?;
                 let narrator = shared
                     .narrator()
@@ -453,11 +451,7 @@ pub(super) fn handle(
             }
             // Words only: no agent, chat, or store gets the recording or its text.
             "transcribe" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let data = value["voice"]["data"].as_str().unwrap_or_default();
                 let refused = (|| -> Result<Vec<u8>> {
                     ensure!(
@@ -536,11 +530,7 @@ pub(super) fn handle(
                 Ok(None)
             }
             "page" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let mut reply = json!({"type":"page_result","request":request});
                 match page_request(shared, connection, value["action"].as_str(), &value["args"]) {
                     Ok(data) => {
@@ -569,29 +559,17 @@ pub(super) fn handle(
                 Ok(None)
             }
             "people" | "sharing" | "projects" | "shares" | "jobs" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 sharing::request(shared, connection, kind, request, value)?;
                 Ok(None)
             }
             "notes" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 notes::request(shared, connection, request, value)?;
                 Ok(None)
             }
             "schedule" | "task" | "agents" => {
-                let request = value["request"]
-                    .as_str()
-                    .filter(|id| !id.is_empty() && id.len() <= 64)
-                    .context("Missing request ID")?
-                    .to_owned();
+                let request = short_field(&value["request"], "Missing request ID")?.to_owned();
                 let action = value["action"].as_str().unwrap_or_default();
                 if kind == "agents" && matches!(action, "stop" | "interrupt") {
                     let conversation = stop_args(shared, &value["args"], action)?;
@@ -1071,11 +1049,7 @@ pub(super) fn run_calls(shared: &Shared, connection: u64, call: Call) {
 /// alert, and the chat's `edit` follows from the router. One that rang or was
 /// cancelled is refused, as is one not shown in the chat a request names.
 pub(super) fn cancel_timer(shared: &Arc<Shared>, connection: u64, value: &Value) -> Result<()> {
-    let request = value["request"]
-        .as_str()
-        .filter(|id| !id.is_empty() && id.len() <= 64)
-        .context("Missing request ID")?
-        .to_owned();
+    let request = short_field(&value["request"], "Missing request ID")?.to_owned();
     let refuse = |message: String| {
         shared.hub.lock().reply(
             connection,
