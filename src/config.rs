@@ -31,7 +31,7 @@ pub struct Config {
     pub tui: toml::Table,
     pub notifications: crate::worker::notifications::Settings,
     pub master: vendetta_protocol::Master,
-    pub plugins: std::collections::BTreeMap<String, crate::plugins::Plugin>,
+    pub plugins: std::collections::BTreeMap<String, vendetta_plugins::Plugin>,
     pub schedules: Schedules,
     /// Deleting stopped conversations from Vendetta after a while.
     pub auto_delete: crate::agents::auto_delete::Settings,
@@ -153,7 +153,7 @@ impl Config {
             person.validate()?;
         }
         config.people.validate()?;
-        crate::plugins::validate(&config)?;
+        vendetta_plugins::validate(&config.plugins, config.person.is_some())?;
         crate::agents::harnesses::validate(
             &config.harnesses,
             &crate::plugins::harness_plugin_names(&config),

@@ -12,12 +12,10 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 use std::time::Duration;
 use vendetta_protocol::services::{ENDPOINT, Endpoint};
 
-/// Where the owner approves a service's host.
-pub(super) const ADMIN_CONSOLE: &str = "https://login.tailscale.com/admin/services";
 /// Where an app endpoint's address went, in a worker's state directory: the
 /// admin's worker writes its own and each person's.
 const MOVED: &str = "app-address.json";
@@ -86,7 +84,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     let kept: Option<Served> = std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-    let listed = crate::plugins::services::list();
+    let listed = vendetta_plugins::services::list();
     let serving = listed["services"]
         .as_array()
         .into_iter()
@@ -101,7 +99,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     if let Some(service) = serving {
         let name = service["name"].as_str().unwrap_or_default();
         let plugin = service["plugin"].as_str().unwrap_or_default().to_owned();
-        let answer = crate::plugins::services::call_as_worker(
+        let answer = vendetta_plugins::services::call_as_worker(
             name,
             ENDPOINT,
             json!({}),
@@ -141,7 +139,7 @@ pub(super) fn endpoint() -> Option<Endpoint> {
     }
     let kept = kept?;
     let config = crate::config::load_current().ok()?;
-    crate::plugins::enabled_plugins(&config)
+    vendetta_plugins::enabled_plugins(&config.plugins)
         .any(|(name, _)| *name == kept.plugin)
         .then_some(kept.endpoint)
 }
@@ -201,10 +199,7 @@ pub(crate) fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
-fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    REPORT.get_or_init(Mutex::default)
-}
+static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 const NODE_FIELDS: &[&str] = &["host", "tags", "ports", "error"];
 const TARGET_FIELDS: &[&str] = &[
@@ -216,7 +211,18 @@ const TARGET_FIELDS: &[&str] = &[
     "host",
     "state",
     "error",
+    "note",
+    "fix_steps",
 ];
+const STEP_FIELDS: &[&str] = &["label", "detail", "url", "copy"];
+/// The longest `note`, in characters.
+const NOTE_MAX: usize = 500;
+/// The most `fix_steps`.
+const STEPS_MAX: usize = 4;
+const LABEL_MAX: usize = 80;
+const DETAIL_MAX: usize = 300;
+/// The longest step's `copy`, in bytes.
+const COPY_MAX: usize = 8 * 1024;
 
 /// A report's shape: the node, and the targets, with only the fields the
 /// status shows.
@@ -236,10 +242,82 @@ fn valid(report: &Value) -> bool {
         })
 }
 
+/// Text of at most `max` characters, with no control characters but those
+/// `allowed`.
+fn text(value: &Value, max: usize, allowed: &[char]) -> bool {
+    value.as_str().is_some_and(|text| {
+        text.chars().count() <= max
+            && text
+                .chars()
+                .all(|c| !c.is_control() || allowed.contains(&c))
+    })
+}
+
+/// A target's `note` and `fix_steps`, the plugin's words for the owner.
+fn wording(target: &Value) -> Result<()> {
+    if let Some(note) = target.get("note") {
+        ensure!(
+            text(note, NOTE_MAX, &[]),
+            "expose_report: a note is text of at most {NOTE_MAX} characters, without control characters"
+        );
+    }
+    let Some(steps) = target.get("fix_steps") else {
+        return Ok(());
+    };
+    let steps = steps
+        .as_array()
+        .filter(|steps| steps.len() <= STEPS_MAX)
+        .ok_or_else(|| {
+            anyhow::anyhow!("expose_report: fix_steps is a list of at most {STEPS_MAX}")
+        })?;
+    for step in steps {
+        let fields = step.as_object().ok_or_else(|| {
+            anyhow::anyhow!("expose_report: a fix step is {{label, detail?, url?, copy?}}")
+        })?;
+        ensure!(
+            fields.keys().all(|key| STEP_FIELDS.contains(&key.as_str())),
+            "expose_report: a fix step is {{label, detail?, url?, copy?}}"
+        );
+        ensure!(
+            text(&step["label"], LABEL_MAX, &[]),
+            "expose_report: a fix step's label is text of at most {LABEL_MAX} characters"
+        );
+        if let Some(detail) = step.get("detail") {
+            ensure!(
+                text(detail, DETAIL_MAX, &[]),
+                "expose_report: a fix step's detail is text of at most {DETAIL_MAX} characters"
+            );
+        }
+        if let Some(url) = step.get("url") {
+            ensure!(
+                url.as_str().is_some_and(|url| {
+                    url.len() <= 2048
+                        && url
+                            .strip_prefix("https://")
+                            .is_some_and(|rest| !rest.is_empty())
+                        && !url.contains(|c: char| c.is_whitespace() || c.is_control())
+                }),
+                "expose_report: a fix step's url is an https:// URL"
+            );
+        }
+        if let Some(copy) = step.get("copy") {
+            ensure!(
+                copy.as_str().is_some_and(|copy| copy.len() <= COPY_MAX)
+                    && text(copy, COPY_MAX, &['\n', '\t']),
+                "expose_report: a fix step's copy is text of at most {COPY_MAX} bytes"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The plugin's report, kept until the next.
 pub(crate) fn report(report: Value) -> Result<()> {
     ensure!(valid(&report), "expose_report takes {{node, targets}}");
-    *reports().lock().unwrap() = Some(report.clone());
+    for target in report["targets"].as_array().into_iter().flatten() {
+        wording(target)?;
+    }
+    REPORT.keep(report.clone());
     std::thread::Builder::new()
         .name("tailnet-follow".into())
         .spawn(move || {
@@ -252,17 +330,16 @@ pub(crate) fn report(report: Value) -> Result<()> {
 
 /// The plugin ended: its report goes with it.
 pub(crate) fn forget() {
-    reports().lock().unwrap().take();
+    REPORT.forget();
 }
 
 /// `tailnet`: the latest report, each target with its addresses and a
 /// sentence for the owner, or that the plugin is not running.
 pub(crate) fn status() -> Value {
-    let Some(mut report) = reports().lock().unwrap().clone() else {
+    let Some(mut report) = REPORT.get() else {
         return json!({"plugin": "unavailable", "node": null, "targets": []});
     };
     let node = report["node"].clone();
-    let policy = policy(&report);
     if let Some(targets) = report["targets"].as_array_mut() {
         for target in targets {
             let address = address(&node, target);
@@ -270,46 +347,10 @@ pub(crate) fn status() -> Value {
             target["service_url"] = json!(address.service_url);
             target["url"] = json!(address.url);
             target["note"] = json!(address.note);
-            if target["state"] == "waiting" {
-                target["policy"] = json!(policy);
-            }
         }
     }
-    report["policy"] = json!(policy);
     report["plugin"] = json!("running");
     report
-}
-
-/// The tailnet policy that approves this machine as every current name's host
-/// and lets members reach them, to add once: `autoApprovers.services` for
-/// each, and one grant. `None` without names or a tag.
-pub(super) fn policy(report: &Value) -> Option<String> {
-    let tag = report["node"]["tags"]
-        .as_array()
-        .and_then(|tags| tags.first())
-        .and_then(Value::as_str)?;
-    let mut services: Vec<&str> = report["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|target| target["service"].as_str())
-        .collect();
-    services.sort_unstable();
-    services.dedup();
-    if services.is_empty() {
-        return None;
-    }
-    let quoted = |text: &str| serde_json::to_string(text).unwrap_or_default();
-    let approvers: Vec<String> = services
-        .iter()
-        .map(|service| format!("      {}: [{}]", quoted(service), quoted(tag)))
-        .collect();
-    let names: Vec<String> = services.iter().map(|service| quoted(service)).collect();
-    Some(format!(
-        "\"autoApprovers\": {{\n  \"services\": {{\n{}\n  }}\n}},\n\"grants\": [\n  {{\"src\": [\"autogroup:member\"], \"dst\": [{}], \"ip\": [\"tcp:443\"]}}\n]",
-        approvers.join(",\n").replace("      ", "    "),
-        names.join(", ")
-    ))
 }
 
 /// The status as a client reads it: from this worker, or `None` without
@@ -368,7 +409,13 @@ pub(super) fn address(node: &Value, target: &Value) -> Address {
         .unwrap_or_default();
     let service = target["service"].as_str().unwrap_or_default();
     let name = host.unwrap_or(service);
-    let note = match target["state"].as_str() {
+    let until = match target["state"].as_str() {
+        Some("waiting" | "unavailable") => until,
+        _ => String::new(),
+    };
+    // The plugin's words, else the state's.
+    let said = target["note"].as_str().map(str::to_owned);
+    let note = said.unwrap_or_else(|| match target["state"].as_str() {
         Some("answering") => format!(
             "Served at {}{}",
             service_url.as_deref().map(web).unwrap_or_default(),
@@ -377,20 +424,12 @@ pub(super) fn address(node: &Value, target: &Value) -> Address {
                 .map(|url| format!("; the port address {} keeps working.", web(url)))
                 .unwrap_or_else(|| ".".into())
         ),
-        // A Service is defined by an admin before any host's advertisement of it
-        // shows for approval (tailscale.com/kb/1552).
         Some("waiting") => format!(
-            "{name} is waiting for approval. First define {service} at {ADMIN_CONSOLE} \
-             (Advertise, then Define a Service: name {bare}, endpoint tcp:443). Then approve \
-             {machine} as its host there, or, once for every name, add the policy snippet to \
-             the tailnet policy.{until}",
-            bare = service.trim_start_matches("svc:"),
-            machine = node_host
-                .and_then(|host| host.split('.').next())
-                .unwrap_or("this machine"),
+            "{} is waiting for approval.",
+            if name.is_empty() { "Its name" } else { name }
         ),
         Some("unavailable") => format!(
-            "{} cannot be served: {}.{until}",
+            "{} cannot be served: {}.",
             if name.is_empty() { "Its name" } else { name },
             target["error"].as_str().unwrap_or("unknown error")
         ),
@@ -404,7 +443,8 @@ pub(super) fn address(node: &Value, target: &Value) -> Address {
                     .unwrap_or_default()
             ),
         },
-    };
+    });
+    let note = format!("{note}{until}");
     Address {
         port_url,
         service_url,
@@ -483,17 +523,10 @@ mod tests {
     fn a_name_is_used_only_once_it_answers() {
         let waiting = address(&node(), &target("waiting"));
         assert_eq!(waiting.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
-        assert!(
-            waiting.note.starts_with(&format!(
-                "vendetta-ana.t.ts.net is waiting for approval. First define svc:vendetta-ana at \
-             {ADMIN_CONSOLE} (Advertise, then Define a Service: name vendetta-ana, endpoint \
-             tcp:443). Then approve arch as its host there, or, once for every name, add the \
-             policy snippet to the tailnet policy."
-            )),
-            "{}",
-            waiting.note
+        assert_eq!(
+            waiting.note,
+            "vendetta-ana.t.ts.net is waiting for approval. Until then: https://arch.t.ts.net:8744/"
         );
-        assert!(waiting.note.contains("https://arch.t.ts.net:8744/"));
         let answering = address(&node(), &target("answering"));
         assert_eq!(
             answering.url.as_deref(),
@@ -506,6 +539,19 @@ mod tests {
         );
         let off = address(&node(), &target("unavailable"));
         assert_eq!(off.url.as_deref(), Some("wss://arch.t.ts.net:8744/v1"));
+    }
+
+    #[test]
+    fn the_plugins_note_replaces_the_states_sentence() {
+        let mut said = target("waiting");
+        said["note"] = json!("Define it first.");
+        assert_eq!(
+            address(&node(), &said).note,
+            "Define it first. Until then: https://arch.t.ts.net:8744/"
+        );
+        let mut answering = target("answering");
+        answering["note"] = json!("Live.");
+        assert_eq!(address(&node(), &answering).note, "Live.");
     }
 
     #[test]
@@ -529,25 +575,6 @@ mod tests {
             switch_to("wss://arch.example.ts.net:8743/v1", &address),
             None
         );
-    }
-
-    #[test]
-    fn one_policy_snippet_covers_every_name() {
-        let mut admin = target("answering");
-        admin["id"] = json!("admin");
-        admin["service"] = json!("svc:vendetta");
-        let report = json!({"node": node(), "targets": [target("waiting"), admin,
-            {"id": "instance:bo", "port": 8745, "state": "off"}]});
-        let snippet = policy(&report).unwrap();
-        assert_eq!(
-            snippet,
-            "\"autoApprovers\": {\n  \"services\": {\n    \"svc:vendetta\": [\"tag:server\"],\n    \"svc:vendetta-ana\": [\"tag:server\"]\n  }\n},\n\"grants\": [\n  {\"src\": [\"autogroup:member\"], \"dst\": [\"svc:vendetta\", \"svc:vendetta-ana\"], \"ip\": [\"tcp:443\"]}\n]"
-        );
-        let parsed: Value = serde_json::from_str(&format!("{{{snippet}}}")).unwrap();
-        assert_eq!(parsed["grants"][0]["dst"][1], "svc:vendetta-ana");
-        let mut untagged = report.clone();
-        untagged["node"]["tags"] = json!([]);
-        assert_eq!(policy(&untagged), None);
     }
 
     #[test]
@@ -587,6 +614,54 @@ mod tests {
         extra["token"] = json!("x");
         assert!(!valid(&json!({"node": node(), "targets": [extra]})));
         assert!(!valid(&json!({"node": node()})));
+    }
+
+    #[test]
+    fn notes_and_fix_steps_stay_within_their_limits() {
+        let mut said = target("waiting");
+        said["note"] = json!("Define it.");
+        said["fix_steps"] = json!([
+            {"label": "Define it", "detail": "Opens the console", "url": "https://example.com/new"},
+            {"label": "Or every name at once", "copy": "{\n\t\"a\": 1\n}"}
+        ]);
+        assert!(valid(&json!({"node": node(), "targets": [said]})));
+        assert!(wording(&said).is_ok());
+        let refused = |change: &dyn Fn(&mut Value)| {
+            let mut target = said.clone();
+            change(&mut target);
+            wording(&target).is_err()
+        };
+        assert!(refused(&|t| t["note"] = json!("x".repeat(NOTE_MAX + 1))));
+        assert!(!refused(&|t| t["note"] = json!("é".repeat(NOTE_MAX))));
+        assert!(refused(&|t| t["note"] = json!("two\nlines")));
+        assert!(refused(&|t| t["note"] = json!(1)));
+        assert!(refused(
+            &|t| t["fix_steps"] = Value::Array(vec![json!({"label": "a"}); 5])
+        ));
+        assert!(refused(&|t| t["fix_steps"] = json!({"label": "a"})));
+        assert!(refused(
+            &|t| t["fix_steps"] = json!([{"detail": "no label"}])
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][0]["label"] = json!("x".repeat(LABEL_MAX + 1))
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][0]["detail"] = json!("x".repeat(DETAIL_MAX + 1))
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][0]["url"] = json!("http://example.com/")
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][0]["url"] = json!("javascript:alert(1)")
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][0]["url"] = json!("https://a b/")
+        ));
+        assert!(refused(
+            &|t| t["fix_steps"][1]["copy"] = json!("x".repeat(COPY_MAX + 1))
+        ));
+        assert!(refused(&|t| t["fix_steps"][1]["copy"] = json!("bell\u{7}")));
+        assert!(refused(&|t| t["fix_steps"][0]["token"] = json!("x")));
     }
 
     #[test]

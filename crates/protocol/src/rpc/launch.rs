@@ -1,9 +1,8 @@
 //! Creating and resuming agents.
 
-use super::{Request, off, requests};
+use super::{off, request, requests};
 use crate::Profile;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::BTreeMap;
 
 requests! {
@@ -103,10 +102,7 @@ pub struct CreateAgent {
     pub check_only: bool,
 }
 
-impl Request for CreateAgent {
-    const METHOD: &'static str = "create_agent";
-    type Reply = Value;
-}
+request!(CreateAgent = "create_agent");
 
 /// One bounded wait for an agent `create_agent {defer_prompt}` started to
 /// take input, then its first message sent once, through `send_message`'s
@@ -132,10 +128,7 @@ pub struct DeliverFirst {
     pub wait_ms: u64,
 }
 
-impl Request for DeliverFirst {
-    const METHOD: &'static str = "deliver_first";
-    type Reply = Delivered;
-}
+request!(DeliverFirst = "deliver_first" => Delivered);
 
 /// What became of one [`DeliverFirst`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use vendetta_credentials::{SecretSource, TokenSource};
 use vendetta_forge::{
@@ -21,7 +21,7 @@ use vendetta_forge::{
     parse_remote, poll, web_link,
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod cache;
 mod forgejo;
@@ -124,23 +124,7 @@ impl HostSettings {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    forges: Option<Settings>,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_millis() as u64)
-}
+use vendetta_protocol::now_ms;
 
 /// What the fetch thread and the main loop share.
 #[derive(Default)]
@@ -574,21 +558,14 @@ fn save(state: &Mutex<State>, path: &std::path::Path) {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-forges: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-forges", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config
-        .plugins
-        .forges
-        .context("Configure [plugins.forges]")?;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "forges")?;
+    let settings = config.settings.context("Configure [plugins.forges]")?;
     let client = Arc::new(Client::from_env(ID)?);
     client.subscribe(&[Topic::UiCalls, Topic::Resync])?;
 

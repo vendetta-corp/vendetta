@@ -79,5 +79,3 @@ pub fn waiting_text(delivery: Option<&str>, reason: Option<&str>) -> String {
 
 /// What the viewer says of a turn that ended with no reply.
 pub const NO_REPLY: &str = "The agent finished without a reply";
-/// What the viewer says of a question waiting for the owner.
-pub const ASKED: &str = "The agent asked you a question";

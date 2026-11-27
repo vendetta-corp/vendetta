@@ -81,7 +81,7 @@ impl Router {
     }
 
     pub(super) fn project_group(&mut self, project: &str) -> Result<Option<String>> {
-        if !self.transport.groups_projects() {
+        if !self.transport.capabilities().groups_projects {
             return Ok(None);
         }
         ensure!(bounded(project, 8192), "Invalid agent project identity");
@@ -129,7 +129,7 @@ impl Router {
     /// a tick: each group named for its project (once) and Chats first; the
     /// Master's conversation first in Chats. A failure is left for the next run.
     pub(super) fn arrange_places(&mut self, agents: &[Agent]) -> Result<()> {
-        if !self.transport.groups_projects() {
+        if !self.transport.capabilities().groups_projects {
             return Ok(());
         }
         let mut budget = TOPICS_PER_TICK;
@@ -629,7 +629,7 @@ impl Router {
     /// Once per conversation and process, for transports without their own history.
     /// Failures only cost the backfill; routing never depends on it.
     pub(super) fn show_history(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.wants_history()
+        if !self.transport.capabilities().wants_history
             || !self.has(agent.provider.as_str(), Capability::Transcripts)
             || !self.history_shown.insert(agent.conversation_key.clone())
         {
@@ -649,7 +649,7 @@ impl Router {
             .and_then(|mut entries| {
                 self.label_prompts(&agent.conversation_key, &mut entries);
                 // A machine's files are inside it; its replies show as text.
-                if self.transport.takes_media() && agent.machine.is_none() {
+                if self.transport.capabilities().takes_media && agent.machine.is_none() {
                     for entry in entries
                         .iter_mut()
                         .filter(|entry| !entry.owner && !entry.response)
@@ -677,7 +677,7 @@ impl Router {
     /// a few chats a tick. Failures only cost the backfill; a machine that
     /// cannot answer now is asked again later.
     pub(super) fn show_exited_history(&mut self, agents: &[Agent]) {
-        if !self.transport.wants_history() {
+        if !self.transport.capabilities().wants_history {
             return;
         }
         let harnesses = self.harnesses().clone();
@@ -732,7 +732,7 @@ impl Router {
                 self.label_prompts(&key, &mut messages);
                 // A machine's files are inside it; its replies show as text.
                 let cwd = entry["cwd"].as_str().unwrap_or_default();
-                if self.transport.takes_media()
+                if self.transport.capabilities().takes_media
                     && entry.get("machine").is_none_or(Value::is_null)
                     && !cwd.is_empty()
                 {
@@ -762,7 +762,7 @@ impl Router {
     /// join a chat that shows history once their turn is seen; one the chat
     /// sent or already shows stays as it is.
     pub(super) fn show_prompts(&mut self, destination: &Destination, agent: &Agent) {
-        if !self.transport.wants_history()
+        if !self.transport.capabilities().wants_history
             || !self.has(agent.provider.as_str(), Capability::Transcripts)
         {
             return;
@@ -988,7 +988,7 @@ impl Router {
         let topic = &self.state.topics[index];
         if let Some(name) = named {
             self.rename_topic(index, name)?;
-        } else if self.transport.silent_renames()
+        } else if self.transport.capabilities().silent_renames
             // Where a rename bumps the topic, only a stale running marker is replaced.
             || (!self.idle_stop_requested(&topic.conversation_key, &topic.process_key)
                 && (topic.name.starts_with("▶ ") || topic.name.starts_with("▷ ")))

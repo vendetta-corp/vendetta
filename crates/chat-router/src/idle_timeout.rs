@@ -171,7 +171,7 @@ impl Router {
         if !self.idle_timeout.enabled {
             return Some("disabled");
         }
-        if !self.transport.owner_chat() {
+        if !self.transport.capabilities().owner_chat {
             return Some("excluded: only Telegram- and app-bound conversations are in scope");
         }
         if self.is_master(agent) {
@@ -308,7 +308,7 @@ impl Router {
         self.idle_timeout.validate()?;
         // Recovery observes only; even disabling the feature must not erase prior intent.
         self.confirm_idle_exits()?;
-        if !self.idle_timeout.enabled || !self.transport.owner_chat() {
+        if !self.idle_timeout.enabled || !self.transport.capabilities().owner_chat {
             return self.forget_idle_observations();
         }
         let agents = match self.discover_observed() {

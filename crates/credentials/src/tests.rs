@@ -3,6 +3,7 @@ use std::{
     fs,
     os::unix::{ffi::OsStringExt, fs::PermissionsExt},
     path::Path,
+    thread,
 };
 
 fn script(directory: &Path, body: &str, args: &[&str]) -> TokenSource {

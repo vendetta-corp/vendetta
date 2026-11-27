@@ -1,12 +1,49 @@
 //! What the admin's proxies (the Claude proxy and the git proxy) share: each
 //! person's machines they serve, as the person's link lists them and as the
-//! person asks before a container exists, and how their status words times.
+//! person asks before a container exists.
 
 use anyhow::Result;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock},
 };
+
+/// A plugin's latest report, kept until the next or until the plugin ends.
+pub struct Report(Mutex<Option<serde_json::Value>>);
+
+impl Report {
+    pub const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    /// Keeps `report`; whether it differs from the last.
+    pub fn keep(&self, report: serde_json::Value) -> bool {
+        let mut kept = self.0.lock().unwrap();
+        let changed = kept.as_ref() != Some(&report);
+        *kept = Some(report);
+        changed
+    }
+
+    /// The plugin ended: its report goes with it. Whether there was one.
+    pub fn forget(&self) -> bool {
+        self.0.lock().unwrap().take().is_some()
+    }
+
+    pub fn get(&self) -> Option<serde_json::Value> {
+        self.0.lock().unwrap().clone()
+    }
+
+    /// The latest report marked running, or that the plugin is not running.
+    pub fn status(&self) -> serde_json::Value {
+        match self.get() {
+            Some(mut report) => {
+                report["plugin"] = serde_json::json!("running");
+                report
+            }
+            None => serde_json::json!({"source": null, "targets": [], "plugin": "unavailable"}),
+        }
+    }
+}
 
 /// Each person's machines, as their link last reported them.
 pub type Reported = BTreeMap<String, Vec<String>>;
@@ -88,25 +125,6 @@ pub fn request_instance_machine(person: &str, machine: &str) -> Result<bool> {
             .push(machine.to_owned());
     }
     Ok(merged(&known) != before)
-}
-
-/// Milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-/// How long ago `then` was at `now`, both in milliseconds: "5m ago".
-pub fn ago(now: u64, then: u64) -> String {
-    let seconds = now.saturating_sub(then) / 1000;
-    match seconds {
-        0..60 => format!("{seconds}s ago"),
-        60..3600 => format!("{}m ago", seconds / 60),
-        3600..86400 => format!("{}h ago", seconds / 3600),
-        _ => format!("{}d ago", seconds / 86400),
-    }
 }
 
 #[cfg(test)]

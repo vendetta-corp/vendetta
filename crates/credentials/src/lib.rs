@@ -1,14 +1,14 @@
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, ensure};
+use child::{Failures, OwnedChild, Pace};
 use serde::Deserialize;
 use std::{
-    io::{ErrorKind, Read},
-    os::fd::AsRawFd,
+    ops::ControlFlow,
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    thread,
     time::{Duration, Instant},
 };
 
+pub mod child;
 mod secret_ref;
 mod worker;
 
@@ -138,78 +138,47 @@ fn load_command(
         .stderr(Stdio::null());
     // Inherit the environment, but never invoke an implicit shell or include
     // command arguments or output in diagnostics.
-    #[cfg(target_os = "linux")]
-    let parent = std::process::id() as i32;
-    #[cfg(target_os = "linux")]
-    unsafe {
-        use std::os::unix::process::CommandExt;
-        command.pre_exec(move || {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 || libc::getppid() != parent
-            {
-                return Err(std::io::Error::other("Credential worker exited"));
-            }
-            Ok(())
-        });
-    }
+    child::exit_with_parent(&mut command);
     check_lookup(stop, deadline)?;
-    let mut child = command
-        .spawn()
-        .map_err(|_| anyhow!("Could not start credential lookup"))?;
-    let result = (|| -> Result<String> {
-        let mut stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| anyhow!("Credential output unavailable"))?;
-        // Nonblocking pipe reads avoid both output-buffer deadlocks and leaked
-        // reader threads when a credential command stalls or inherits a pipe.
-        let fd = stdout.as_raw_fd();
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        ensure!(
-            flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
-            "Could not bound credential output"
-        );
-        let mut buffer = [0; 4096];
-        let mut output = Vec::with_capacity(max_bytes.min(buffer.len()));
-        let mut exited = false;
-        let mut eof = false;
-        loop {
-            check_lookup(stop, deadline)?;
-            let read_limit = buffer
-                .len()
-                .min((max_bytes - output.len()).saturating_add(1));
-            match stdout.read(&mut buffer[..read_limit]) {
-                Ok(0) => eof = true,
-                Ok(count) => {
-                    ensure!(
-                        count <= max_bytes - output.len(),
-                        "Credential output exceeds limit"
-                    );
-                    output.extend_from_slice(&buffer[..count]);
-                }
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-                Err(_) => bail!("Could not read credential output"),
-            }
-            if !exited
-                && let Some(status) = child
-                    .try_wait()
-                    .map_err(|_| anyhow!("Credential lookup failed"))?
-            {
-                ensure!(status.success(), "Credential lookup failed");
-                exited = true;
-            }
-            if exited && eof {
-                check_lookup(stop, deadline)?;
-                return String::from_utf8(output).map_err(|_| anyhow!("Credential is not UTF-8"));
-            }
-            thread::sleep(STOP_INTERVAL.min(deadline.saturating_duration_since(Instant::now())));
-        }
-    })();
-    if result.is_err() {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
-    result
+    let mut child = OwnedChild(
+        command
+            .spawn()
+            .map_err(|_| anyhow!("Could not start credential lookup"))?,
+    );
+    let mut stdout = child
+        .0
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("Credential output unavailable"))?;
+    // Nonblocking pipe reads avoid both output-buffer deadlocks and leaked
+    // reader threads when a credential command stalls or inherits a pipe.
+    child::nonblocking(&stdout, "Could not bound credential output")?;
+    let mut output = Vec::with_capacity(max_bytes.min(4096));
+    child::pump(
+        &mut child.0,
+        Some(&mut stdout),
+        Pace {
+            chunk: 4096,
+            idle: STOP_INTERVAL,
+        },
+        deadline,
+        Failures {
+            read: "Could not read credential output",
+            wait: "Credential lookup failed",
+            exit: "Credential lookup failed",
+        },
+        || check_lookup(stop, deadline),
+        |chunk| {
+            ensure!(
+                chunk.len() <= max_bytes - output.len(),
+                "Credential output exceeds limit"
+            );
+            output.extend_from_slice(chunk);
+            Ok(ControlFlow::<()>::Continue(()))
+        },
+    )?;
+    check_lookup(stop, deadline)?;
+    String::from_utf8(output).map_err(|_| anyhow!("Credential is not UTF-8"))
 }
 
 #[cfg(test)]

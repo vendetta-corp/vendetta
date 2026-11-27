@@ -31,7 +31,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 const ID: &str = "github";
 /// The service the forges plugin takes the token from.
@@ -76,20 +76,6 @@ struct Settings {
     git: Option<String>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    github: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
-}
-
 /// The connected account, as kept in `github.json`.
 #[derive(Clone, Serialize, Deserialize)]
 struct Stored {
@@ -104,12 +90,7 @@ struct Stored {
     connected_ms: u64,
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
+use vendetta_protocol::now_ms;
 
 fn store_path() -> PathBuf {
     vendetta_protocol::state_directory().join(STORE)
@@ -151,7 +132,7 @@ fn read_store() -> Option<Stored> {
 }
 
 fn write_store(stored: &Stored) -> Result<()> {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::DirBuilderExt;
     let path = store_path();
     if let Some(folder) = path.parent() {
         std::fs::DirBuilder::new()
@@ -161,15 +142,12 @@ fn write_store(stored: &Stored) -> Result<()> {
     }
     let temporary = path.with_extension("json.tmp");
     let _ = std::fs::remove_file(&temporary);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    std::io::Write::write_all(&mut file, &serde_json::to_vec(stored)?)?;
-    drop(file);
-    std::fs::rename(&temporary, &path)?;
-    Ok(())
+    vendetta_protocol::write_atomic(
+        &temporary,
+        &path,
+        &serde_json::to_vec(stored)?,
+        vendetta_protocol::Atomic::UNSYNCED,
+    )
 }
 
 /// What the provider shows: its status, and a code while connecting.
@@ -642,18 +620,14 @@ impl Git {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-github: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-github", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.github;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "github")?;
+    let settings = config.settings.unwrap_or_default();
     let site = Site::new(&settings)?;
     let api = match &settings.client_id {
         Some(client_id) => Some(api::Api::new(&site.web, &site.api, client_id)?),
@@ -878,8 +852,9 @@ mod tests {
     #[test]
     fn the_host_names_its_web_api_and_git() {
         let site = |text: &str| {
-            let config: Config = toml::from_str(text)?;
-            Site::new(&config.plugins.github)
+            let config =
+                vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "github")?;
+            Site::new(&config.settings.unwrap_or_default())
         };
         let public = site("").unwrap();
         assert_eq!(

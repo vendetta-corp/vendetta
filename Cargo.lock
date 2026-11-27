@@ -4002,9 +4002,12 @@ dependencies = [
  "vendetta-host",
  "vendetta-kit",
  "vendetta-media",
+ "vendetta-plugins",
  "vendetta-protocol",
  "vendetta-schedule",
+ "vendetta-scheduler",
  "vendetta-secret-exec",
+ "vendetta-secrets",
  "vendetta-tmux",
  "vendetta-ui-common",
  "vt100",
@@ -4110,7 +4113,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "ureq",
  "vendetta-credentials",
  "vendetta-git-proxy",
@@ -4141,6 +4143,19 @@ dependencies = [
  "serde_json",
  "vendetta-app-wire",
  "vendetta-kit",
+ "vendetta-protocol",
+ "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-desktop-alerts"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
@@ -4263,6 +4278,7 @@ dependencies = [
  "libc",
  "rustls",
  "serde",
+ "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "vendetta-credentials",
@@ -4295,7 +4311,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "toml 0.9.12+spec-1.1.0",
  "ureq",
  "vendetta-git-proxy",
  "vendetta-protocol",
@@ -4339,6 +4354,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "vendetta-harness",
  "vendetta-protocol",
@@ -4525,7 +4541,6 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
- "toml 0.9.12+spec-1.1.0",
  "ureq",
  "vendetta-credentials",
  "vendetta-protocol",
@@ -4546,6 +4561,20 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "vendetta-protocol",
  "vendetta-ui-common",
+]
+
+[[package]]
+name = "vendetta-plugins"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-kit",
+ "vendetta-protocol",
 ]
 
 [[package]]
@@ -4574,7 +4603,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "vendetta-protocol",
  "vendetta-ui-common",
  "zeroize",
@@ -4593,6 +4621,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vendetta-scheduler"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "chrono-tz",
+ "clap",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "vendetta-harness",
+ "vendetta-protocol",
+ "vendetta-schedule",
+]
+
+[[package]]
 name = "vendetta-secret-exec"
 version = "0.1.0"
 dependencies = [
@@ -4600,6 +4646,22 @@ dependencies = [
  "tempfile",
  "vendetta-protocol",
  "zeroize",
+]
+
+[[package]]
+name = "vendetta-secrets"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+ "vendetta-protocol",
+ "vendetta-secret-exec",
 ]
 
 [[package]]
@@ -4611,7 +4673,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "vendetta-host",
  "vendetta-protocol",
  "vendetta-ui-common",
@@ -4642,7 +4703,6 @@ dependencies = [
  "clap",
  "serde",
  "serde_json",
- "toml 0.9.12+spec-1.1.0",
  "vendetta-protocol",
  "vendetta-ui-common",
 ]
@@ -4690,7 +4750,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -4752,12 +4811,13 @@ name = "vendetta-voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
  "ureq",
  "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-media",
  "vendetta-protocol",
 ]
 
@@ -4772,7 +4832,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 0.9.12+spec-1.1.0",
  "vendetta-credentials",
  "vendetta-protocol",
  "vendetta-ui-common",

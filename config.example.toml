@@ -102,12 +102,14 @@ team = { effort = "high" }
 
 [notifications]
 # The worker: vendetta notify start. The chooser acts through it, and HUD alerts come from it.
-# Native Linux notifications require notify-send and a desktop notification daemon.
-desktop = false
 label = "" # Optional machine alias, shown below the conversation—not in the heading.
 include_title = false # Opt in to sending conversation titles, which may be private, to desktop and ntfy.
 include_reply = false # Opt in to the start of each final reply in desktop and ntfy alerts.
 # The HUD, on this machine only, always shows the title and all of the reply.
+
+# Optional desktop notifications: notify-send and a notification daemon on Linux,
+# Notification Center on macOS. They cover the HUD's alerts card.
+# [plugins.desktop-alerts]
 
 # Optional phone alerts: the vendetta-ntfy plugin. Use a protected topic, not a public name.
 # [plugins.ntfy]

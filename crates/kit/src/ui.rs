@@ -295,6 +295,8 @@ pub fn page_view(route: &Value) -> Option<PageView> {
 /// What the page viewer's Save as app puts in the page's chat's composer, never
 /// sent by itself: the agent is asked to make the page an app in the owner's
 /// own marketplace (docs/dev/plans/marketplace.md).
+#[cfg_attr(feature = "ffi", uniffi::export)]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = saveAsAppDraft))]
 pub fn save_as_app_draft(title: &str, page: &str) -> String {
     format!(
         "Save the page \"{title}\" ({page}) as an app in my marketplace: run \"vendetta apps add --from-page {page}\", fill its agent notes, and check it."
@@ -333,6 +335,7 @@ pub fn page_preview(node: &Value) -> Option<PagePreview> {
 }
 
 /// [`page_preview`] over JSON: the `PagePreview`, or `null`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiPagePreview))]
 pub fn page_preview_json(node: &str) -> String {
     let preview = serde_json::from_str::<Value>(node)
         .ok()
@@ -341,6 +344,7 @@ pub fn page_preview_json(node: &str) -> String {
 }
 
 /// [`page_view`] over JSON, as the apps call it: the `PageView`, or `null`.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiPageView))]
 pub fn page_view_json(route: &str) -> String {
     let view = serde_json::from_str::<Value>(route)
         .ok()
@@ -350,6 +354,8 @@ pub fn page_view_json(route: &str) -> String {
 
 /// [`apply`] over JSON, as the apps call it: the page back, or the page
 /// unchanged when either does not read.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "ui_apply"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiApply))]
 pub fn apply_json(page: &str, patch: &str) -> String {
     let (Ok(mut held), Ok(patch)) = (
         serde_json::from_str::<Page>(page),
@@ -362,6 +368,8 @@ pub fn apply_json(page: &str, patch: &str) -> String {
 }
 
 /// [`visible`] over JSON, as the apps call it.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "ui_visible"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = uiVisible))]
 pub fn visible_json(page: &str, filter: &str) -> String {
     let page: Page = serde_json::from_str(page).unwrap_or_default();
     let filter: Filter = serde_json::from_str(filter).unwrap_or_default();

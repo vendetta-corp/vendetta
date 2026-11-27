@@ -159,19 +159,11 @@ pub(super) fn set(control: &mut Control, args: &Value) -> Result<Value> {
         to: to.clone(),
         what: what.clone(),
     };
-    let before = resolve_in(&store::read(&super::admin_state())?, &to);
     let changed = store::change(&super::admin_state(), |store| store.set(entry, on))?;
-    let mut reloads = Vec::new();
     if changed {
         publish(&[Event::Sharing, Event::ProxyTargets, Event::People]);
-        if matches!(what, What::Mcp(_)) {
-            reloads = super::reload::after_change(&to, &before);
-        }
     }
-    Ok(
-        json!({"entry": {"to": to.to_string(), "what": what.to_string()}, "on": on,
-              "reloads": reloads}),
-    )
+    Ok(json!({"entry": {"to": to.to_string(), "what": what.to_string()}, "on": on}))
 }
 
 /// `sharing_sources {kind, to}`: every skill, server, or vault the admin

@@ -14,7 +14,7 @@ use std::{
 use vendetta_protocol::AgentInfo;
 use vendetta_ui_common::{
     desktop::{self as hyprland, Connection},
-    plugin::{Feed, terminating, watch_termination},
+    plugin::{Feed, terminating},
     runtime::runtime_file,
 };
 use view::{Display, Row};
@@ -50,10 +50,7 @@ enum Command {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
@@ -178,8 +175,7 @@ impl Active {
 }
 
 fn serve(explicit: Option<&Path>) -> Result<()> {
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let mut loaded = config::load(explicit)?;
     let socket = loaded.socket.clone();
     let mut feed = Feed::connect_with("hud-kitty", &[vendetta_protocol::Topic::Choosers])?;

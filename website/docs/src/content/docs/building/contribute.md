@@ -164,7 +164,7 @@ tests: claude_deploy checks a deploy never unlinks a running Claude session
 ## Adding a plugin to Vendetta
 
 - Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`.
-- Add the name and its manifest to `SHIPPED` in `src/plugins.rs`, so it needs no `command`.
+- Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so it needs no `command`.
 - Install the binary from `install.sh`.
 - Have its config reject unknown keys while accepting `command` and `enabled`.
 - Test it on owned state, and add it to `docs/plugins.md` and `config.example.toml`.

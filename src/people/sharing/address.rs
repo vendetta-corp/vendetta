@@ -1,11 +1,9 @@
 //! A person's one address and what makes it live (docs/dev/plans/sharing.md,
-//! "Address"), from the Tailscale plugin's report on `instance:NAME` and
-//! whether their endpoint answers.
+//! "Address"), from the exposing plugin's report on `instance:NAME` and
+//! whether their endpoint answers. The plugin says how to fix a name
+//! (`fix_steps`); without its steps, the state's own.
 
 use serde_json::{Value, json};
-
-/// Where the owner defines and approves a service.
-const CONSOLE: &str = "https://login.tailscale.com/admin/services";
 
 /// A person's address as the apps show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +26,7 @@ fn web(url: &str) -> String {
     crate::people::members::system::web_url(url)
 }
 
-/// `display`'s address: `public_url` their own, `target` the Tailscale
+/// `display`'s address: `public_url` their own, `target` the exposing
 /// plugin's on them (none without the plugin), `up` whether their endpoint
 /// answers.
 pub(crate) fn of(display: &str, public_url: &str, target: Option<&Value>, up: bool) -> Address {
@@ -67,34 +65,16 @@ pub(crate) fn of(display: &str, public_url: &str, target: Option<&Value>, up: bo
             fix: None,
             fallback: None,
         },
-        "waiting" => {
-            let service = target["service"].as_str().unwrap_or_default();
-            let bare = service.trim_start_matches("svc:");
-            let mut steps = vec![
-                json!({"label": "Define the service in Tailscale",
-                       "detail": "Opens the admin console with the name filled in",
-                       "url": format!("{CONSOLE}/new?name={bare}")}),
-                json!({"label": "Approve this computer as its host", "url": CONSOLE}),
-            ];
-            if let Some(policy) = target["policy"].as_str() {
-                steps.push(json!({"label": "Or approve every name at once",
-                                  "detail": "Copies a policy snippet", "copy": policy}));
-            }
+        "waiting" | "unavailable" => {
+            let steps = match target["fix_steps"].as_array() {
+                Some(steps) if !steps.is_empty() => steps.clone(),
+                _ if state == "waiting" => {
+                    vec![json!({"label": "Its name is waiting for approval"})]
+                }
+                _ => vec![json!({"label": "Its name can't be served",
+                    "detail": target["error"].as_str().unwrap_or("unknown error")})],
+            };
             let mut fix = json!({"title": format!("Fix {display}'s address"), "steps": steps});
-            if let Some(until) = until {
-                fix["note"] = json!(until);
-            }
-            Address {
-                state: "fix",
-                url: named,
-                fix: Some(fix),
-                fallback: port_url,
-            }
-        }
-        "unavailable" => {
-            let error = target["error"].as_str().unwrap_or("unknown error");
-            let mut fix = json!({"title": format!("Fix {display}'s address"),
-                "steps": [{"label": "Its name can't be served", "detail": error}]});
             if let Some(until) = until {
                 fix["note"] = json!(until);
             }
@@ -123,7 +103,7 @@ mod tests {
         json!({"id": "instance:boris", "service": "svc:vendetta-boris", "state": state,
                "service_url": "wss://vendetta-boris.example.ts.net/v1",
                "port_url": "wss://host.example.ts.net:8745/v1",
-               "policy": "{\"autoApprovers\": {}}", "error": "the name is taken"})
+               "error": "the name is taken"})
     }
 
     #[test]
@@ -141,21 +121,17 @@ mod tests {
 
     #[test]
     fn a_waiting_name_says_how_to_fix_it_as_a_list() {
-        let address = of(
-            "Boris",
-            "wss://host:8745/v1",
-            Some(&target("waiting")),
-            true,
-        );
+        let mut waiting = target("waiting");
+        let steps = json!([{"label": "Define it", "url": "https://example.com/new"},
+                           {"label": "Or every name at once", "copy": "{}"}]);
+        waiting["fix_steps"] = steps.clone();
+        let address = of("Boris", "wss://host:8745/v1", Some(&waiting), true);
         assert_eq!(address.state, "fix");
         assert_eq!(address.url, "https://vendetta-boris.example.ts.net/");
         let fix = address.fix.unwrap();
         assert_eq!(fix["title"], "Fix Boris's address");
-        assert_eq!(
-            fix["steps"][0]["url"],
-            "https://login.tailscale.com/admin/services/new?name=vendetta-boris"
-        );
-        assert_eq!(fix["steps"][2]["copy"], "{\"autoApprovers\": {}}");
+        // The plugin's steps, as it gave them.
+        assert_eq!(fix["steps"], steps);
         assert_eq!(
             fix["note"],
             "Boris can use host.example.ts.net:8745 until then; Connect a device shows it."
@@ -173,6 +149,17 @@ mod tests {
         assert_eq!(
             unavailable.fix.unwrap()["steps"][0]["detail"],
             "the name is taken"
+        );
+        // Without the plugin's steps, the state's own.
+        let plain = of(
+            "Boris",
+            "wss://host:8745/v1",
+            Some(&target("waiting")),
+            true,
+        );
+        assert_eq!(
+            plain.fix.unwrap()["steps"],
+            json!([{"label": "Its name is waiting for approval"}])
         );
     }
 

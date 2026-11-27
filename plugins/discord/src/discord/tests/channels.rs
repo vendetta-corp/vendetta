@@ -154,7 +154,7 @@ fn project_creation_preserves_display_name_and_private_setup_permissions() {
         }
     });
     let mut client = server.connect();
-    assert!(client.groups_projects());
+    assert!(client.capabilities().groups_projects);
     assert_eq!(client.create_group("Project / 日本語").unwrap(), "250");
     let mutations = server
         .requests()

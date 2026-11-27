@@ -364,7 +364,8 @@ struct PageWebView: UIViewRepresentable {
     var onSent: ((String) -> Void)? = nil
     /// A picture of the page once drawn, its top cut to `box` and scaled to it: the page
     /// then takes no input and follows no state, a preview's thumbnail (`PagePreviewView`).
-    var snapshot: (box: CGSize, taken: (UIImage) -> Void)? = nil
+    /// A preview's picture: `taken` hears it and whether the page had what it draws.
+    var snapshot: (box: CGSize, taken: (UIImage, _ complete: Bool) -> Void)? = nil
 
     static let world = WKContentWorld.world(name: "vendetta")
     static let gestureHandler = "vendettaGesture"
@@ -529,9 +530,11 @@ struct PageWebView: UIViewRepresentable {
         let bridge: PageBridge
         weak var webView: WKWebView?
         var loaded: String?
-        var snapshot: (box: CGSize, taken: (UIImage) -> Void)?
+        var snapshot: (box: CGSize, taken: (UIImage, _ complete: Bool) -> Void)?
         /// When the page read its saved state, which it draws from.
         private var stateRead: ContinuousClock.Instant?
+        /// The page asked for its state: until it has it, a picture of it is blank.
+        private var stateAsked = false
         /// After the page read its state, how long it has to draw it before its picture
         /// is taken; a page that never asks is taken `longest` after loading.
         static let settle: Duration = .milliseconds(300)
@@ -550,6 +553,8 @@ struct PageWebView: UIViewRepresentable {
                 guard let self, let webView else { return }
                 // Taken at the page's own size, then scaled to the box here: the page keeps
                 // its phone layout whatever the box.
+                // A page that asked for its state and has not had it is drawn without it.
+                let complete = !self.stateAsked || self.stateRead != nil
                 webView.takeSnapshot(with: WKSnapshotConfiguration()) { image, _ in
                     let picture = image.map { Self.cut($0, to: snapshot.box) }
                     #if DEBUG
@@ -557,7 +562,7 @@ struct PageWebView: UIViewRepresentable {
                         "preview picture %@ %@ after load %@, its state read %@", page, picture == nil ? "failed" : "taken",
                         "\(ContinuousClock.now - loaded)", self.stateRead.map { "\($0 - loaded)" } ?? "never")
                     #endif
-                    if let picture { snapshot.taken(picture) }
+                    if let picture { snapshot.taken(picture, complete) }
                 }
             }
         }
@@ -584,6 +589,7 @@ struct PageWebView: UIViewRepresentable {
             }
             let body = message.body
             let reads = (body as? [String: Any])?["vendetta"] as? String == "load"
+            if reads { stateAsked = true }
             Task { @MainActor [weak self] in
                 guard let self, let answer = await self.bridge.receive(body) else { return }
                 if reads, self.stateRead == nil { self.stateRead = .now }

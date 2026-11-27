@@ -27,7 +27,7 @@ use std::{
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::rpc::schedules::TriggerSchedule;
 use vendetta_protocol::{Client, Heartbeat};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// The largest request body; larger ones are refused unread.
 const MAX_BODY: usize = 64 * 1024;
@@ -107,20 +107,6 @@ struct HookSettings {
 
 fn default_per_minute() -> u32 {
     6
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    webhooks: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 fn valid_name(name: &str) -> bool {
@@ -447,18 +433,14 @@ fn runs(queue: Receiver<Job>) -> Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-webhooks: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-webhooks", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.webhooks;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "webhooks")?;
+    let settings = config.settings.unwrap_or_default();
     validate(&settings)?;
     let client = Client::from_env("webhooks")?;
     let now = Instant::now();
@@ -613,13 +595,12 @@ mod tests {
     fn a_secret_is_read_again_once_a_minute_after_it_failed_or_changed() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("secret");
-        let settings: Settings = toml::from_str::<Config>(&format!(
+        let settings: Settings = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(&format!(
             "[plugins.webhooks.hooks.deploy]\nschedule = 's'\nsecret = {{ command = ['cat', '{}'] }}\n",
             file.display()
-        ))
+        ), "webhooks")
         .unwrap()
-        .plugins
-        .webhooks;
+        .settings.unwrap_or_default();
         let start = Instant::now();
         let (jobs, queue) = mpsc::sync_channel(8);
         let shared = Shared {
@@ -705,9 +686,12 @@ mod tests {
     #[test]
     fn settings_need_loopback_named_hooks_and_bounded_rates() {
         let parse = |text: &str| -> Result<Settings> {
-            let config: Config = toml::from_str(text)?;
-            validate(&config.plugins.webhooks)?;
-            Ok(config.plugins.webhooks)
+            let settings =
+                vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "webhooks")?
+                    .settings
+                    .unwrap_or_default();
+            validate(&settings)?;
+            Ok(settings)
         };
         let settings = parse(
             "[plugins.webhooks]\n[plugins.webhooks.hooks.deploy]\nschedule = 'deploy-review'\n\

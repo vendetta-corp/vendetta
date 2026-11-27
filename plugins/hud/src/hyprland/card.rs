@@ -204,13 +204,7 @@ fn row(row: &Row, lines: usize, index: usize, theme: &Theme, clicks: &Clicks) ->
     cell
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| {
-            i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
-        })
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// A thin bar that runs out with `timer`, redrawn each frame until it does.
 fn bar(timer: Timer, theme: &Theme) -> gtk::DrawingArea {

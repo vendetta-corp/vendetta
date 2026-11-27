@@ -30,7 +30,7 @@ use std::{
 use vendetta_protocol::{Event, Frame, Hello, PROTOCOL, Subscribe, Topic, Welcome};
 
 /// What a peer may subscribe to.
-const TOPICS: [Topic; 8] = [
+pub(super) const TOPICS: [Topic; 8] = [
     Topic::Agents,
     Topic::History,
     Topic::Teams,
@@ -369,25 +369,7 @@ impl Admitted {
 type Writer = Arc<Mutex<UnixStream>>;
 
 fn respond(writer: &Writer, id: u64, result: Result<Value>) -> Result<()> {
-    let mut frame = match result {
-        Ok(result) => Frame::Response {
-            id,
-            result: Some(result),
-            error: None,
-        },
-        Err(error) => Frame::Response {
-            id,
-            result: None,
-            error: Some(format!("{error:#}")),
-        },
-    };
-    if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= vendetta_protocol::MAX_FRAME) {
-        frame = Frame::Response {
-            id,
-            result: None,
-            error: Some("Response exceeds the frame limit".into()),
-        };
-    }
+    let frame = Frame::response(id, result, "Response exceeds the frame limit");
     vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame)
 }
 
@@ -670,38 +652,6 @@ impl Session {
                     _ => super::notes::add(key, &self.person.name, &params),
                 }
             }
-            // The admin's shared skills and servers: this person's sessions
-            // reload for them once idle, and which names are their own.
-            "reload_sessions" => {
-                ensure!(
-                    self.person.admin,
-                    "admin_only: only the admin reloads a person's sessions for what they share"
-                );
-                // The admin's name as the directory has it now: the link's
-                // record is from when it connected, before the admin's
-                // directory may have named them.
-                let from = self
-                    .directory()
-                    .people
-                    .into_iter()
-                    .find(|person| person.admin && person.name == self.person.name)
-                    .map_or_else(
-                        || self.person.display_name.clone(),
-                        |person| person.display_name,
-                    );
-                crate::claude_proxy::shared_reload::request(Some(&from))
-            }
-            "shared_status" => {
-                ensure!(
-                    self.person.admin,
-                    "admin_only: only the admin asks what is shared with a person"
-                );
-                let mut status = crate::claude_proxy::shared_reload::status();
-                status["clashes"] = crate::claude_proxy::shared_reload::clashes(&params["names"]);
-                status["machines"] =
-                    crate::claude_proxy::shared_reload::machine_clashes(&params["names"]);
-                Ok(status)
-            }
             "admin_services" | "admin_service_call" => {
                 ensure!(
                     self.directory().me.admin,
@@ -712,6 +662,24 @@ impl Session {
                     crate::people::shared_services::serve(person, method, params, stop)
                 })
                 .expect("a method for people's services")
+            }
+            // The admin's call of a service that takes it, run here on its behalf.
+            crate::people::remote_services::METHOD => {
+                ensure!(
+                    self.person.admin && !self.directory().me.admin,
+                    "admin_only: only the admin calls a person's services"
+                );
+                crate::control::server::while_connected(
+                    &self.watched,
+                    &AtomicBool::new(false),
+                    |stop| {
+                        crate::people::remote_services::serve(
+                            vendetta_protocol::Remote::Admin,
+                            params,
+                            stop,
+                        )
+                    },
+                )
             }
             // A person's agents on vaults the admin shares with them.
             method if crate::people::secrets::METHODS.contains(&method) => {

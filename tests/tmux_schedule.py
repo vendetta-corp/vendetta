@@ -533,7 +533,7 @@ def main():
             wait_for(lambda: not Path(f'/proc/{recreated["pid"]}').exists(),
                      'Owned OMP did not exit before detached-worker restore')
             # A one-off a few seconds ahead: no real cron minute to wait for. Cron's own
-            # timing and claims are the scheduler's unit tests (src/scheduling/tests.rs).
+            # timing and claims are the scheduler's unit tests (crates/scheduler/src/tests.rs).
             clock_at = datetime.fromtimestamp(int(time.time()) + 4, timezone.utc)
             cron_prompt = 'Owned detached worker occurrence ' + uuid.uuid4().hex
             add('clock', cron_prompt, session_id, session_file, at=clock_at.isoformat(timespec='seconds'))
@@ -601,7 +601,7 @@ def main():
             print('PASS one-time worker todo: offset-aware exact time, rendered reply, completed once across restart')
 
             # An overdue one-off delivered once on the next worker start:
-            # src/scheduling/tests.rs overdue_one_off_catches_up_once_after_restart.
+            # crates/scheduler/src/tests.rs overdue_one_off_catches_up_once_after_restart.
 
             # All schedules were removed, and the worker restarted twice.
             # History must retain actual durable identities, not connection handles.

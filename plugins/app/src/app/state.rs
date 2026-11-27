@@ -204,22 +204,12 @@ impl State {
             std::process::id(),
             self.persisted.last_id
         ));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.write_all(&raw)?;
-            file.sync_all()?;
-            fs::rename(&temporary, self.directory.join(TOPICS_FILE))?;
-            File::open(&self.directory)?.sync_all()?;
-            Ok(())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        result
+        vendetta_protocol::write_atomic(
+            &temporary,
+            &self.directory.join(TOPICS_FILE),
+            &raw,
+            vendetta_protocol::Atomic::PRIVATE,
+        )
     }
 
     pub(crate) fn emit(&mut self, event: Value) {

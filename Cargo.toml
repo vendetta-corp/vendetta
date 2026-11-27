@@ -1,7 +1,7 @@
 [workspace]
 members = ["apps/*", "crates/*", "plugins/*"]
 exclude = ["plugins/dictation-macos"]
-default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp"]
+default-members = [".", "apps/tui", "plugins/app", "plugins/telegram", "plugins/discord", "plugins/hud-kitty", "plugins/host-kitty", "plugins/host-tmux", "plugins/shortcuts", "plugins/dictation", "plugins/webhooks", "plugins/ntfy", "plugins/desktop-alerts", "plugins/claude-proxy", "plugins/git-proxy", "plugins/tailscale", "plugins/github", "plugins/speech", "plugins/personal-hub", "plugins/dashboard", "plugins/diff", "plugins/apps", "plugins/forges", "plugins/proton-pass", "plugins/harness-gemini", "plugins/harness-aider", "plugins/harness-opencode", "plugins/harness-codex", "plugins/harness-claude", "plugins/harness-omp"]
 
 [workspace.dependencies]
 ab_glyph = "0.2"
@@ -60,9 +60,12 @@ vendetta-harness = { path = "crates/harness" }
 vendetta-host = { path = "crates/host" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
+vendetta-plugins = { path = "crates/plugins" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-schedule = { path = "crates/schedule" }
+vendetta-scheduler = { path = "crates/scheduler" }
 vendetta-secret-exec = { path = "crates/secret-exec" }
+vendetta-secrets = { path = "crates/secrets" }
 vendetta-ui-common = { path = "crates/ui-common" }
 png.workspace = true
 regex.workspace = true
@@ -74,6 +77,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
+vendetta-secrets = { path = "crates/secrets", features = ["samples"] }
 vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }
 tempfile.workspace = true

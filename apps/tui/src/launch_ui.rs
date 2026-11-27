@@ -6,7 +6,7 @@ use crate::{
     host::LaunchReceipt,
     keys::{Action, Keys},
 };
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{prelude::*, widgets::Paragraph};
 use std::sync::mpsc;
 use vendetta_protocol::Profile;
@@ -681,9 +681,7 @@ impl Dialog {
         );
         if editing
             && let KeyCode::Char(c) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.paste(&c.to_string());
             return false;
@@ -980,11 +978,7 @@ impl Dialog {
                 &[(Action::Confirm, "launch"), (Action::Cancel, "cancel")],
             )
         } else {
-            let choices = format!(
-                "{}/{}",
-                keys.label(Action::Collapse),
-                keys.label(Action::Expand)
-            );
+            let choices = keys.pair(Action::Collapse, Action::Expand);
             dialog::hints(&[
                 (keys.label(Action::Confirm), "review"),
                 (keys.label(Action::Cancel), "cancel"),
@@ -1033,15 +1027,12 @@ fn call(
     method: &'static str,
     arguments: serde_json::Value,
 ) -> mpsc::Receiver<Reply> {
-    let (sender, receiver) = mpsc::channel();
     let hosts = hosts.clone();
-    std::thread::spawn(move || {
-        let result = crate::server::shared(hosts.socket())
+    crate::background(move || {
+        crate::server::shared(hosts.socket())
             .and_then(|server| server.call(method, arguments))
-            .map_err(|error| error.to_string());
-        let _ = sender.send(result);
-    });
-    receiver
+            .map_err(|error| error.to_string())
+    })
 }
 
 impl TeamDialog {
@@ -1201,9 +1192,7 @@ impl TeamDialog {
         let input = self.input();
         if input == TeamInput::Model
             && let KeyCode::Char(c) = key.code
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && crate::keys::plain(&key)
         {
             self.paste(&c.to_string());
             return false;
@@ -1325,11 +1314,7 @@ impl TeamDialog {
         } else if !loaded {
             dialog::action_hints(keys, &[(Action::Cancel, "close")])
         } else {
-            let choices = format!(
-                "{}/{}",
-                keys.label(Action::Collapse),
-                keys.label(Action::Expand)
-            );
+            let choices = keys.pair(Action::Collapse, Action::Expand);
             dialog::hints(&[
                 (keys.label(Action::Confirm), "save"),
                 (keys.label(Action::Cancel), "cancel"),

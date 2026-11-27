@@ -47,7 +47,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
                 None => crate::config::default_path(),
             };
             let loaded = Loaded::read(&path)?;
-            crate::plugins::commands::report(&loaded.config);
+            vendetta_plugins::commands::report(&loaded.config.plugins, &crate::builtin_commands());
             println!("{} is valid", path.display());
             Ok(())
         }
@@ -102,7 +102,6 @@ pub(super) struct Plan {
     pub(super) restart: Option<String>,
     /// A section every plugin reads changed: they all restart.
     pub(super) shared: bool,
-    pub(super) notifications: bool,
     pub(super) master: bool,
     pub(super) harnesses: bool,
     pub(super) launch: bool,
@@ -130,7 +129,6 @@ impl Plan {
         Self {
             restart,
             shared: SHARED.iter().any(|section| changed(section)),
-            notifications: changed("notifications"),
             master: changed("master"),
             harnesses: changed("harnesses"),
             launch: changed("launch"),
@@ -143,7 +141,7 @@ impl Plan {
 #[derive(Debug, Default)]
 pub(super) struct Outcome {
     pub(super) sections: BTreeSet<String>,
-    pub(super) plugins: crate::plugins::Changes,
+    pub(super) plugins: vendetta_plugins::Changes,
     /// Plugins that could not be started or restarted.
     pub(super) errors: Vec<String>,
     /// Why the worker restarts to apply it.
@@ -291,12 +289,12 @@ mod tests {
 
     #[test]
     fn a_plan_names_what_changed_and_what_needs_a_restart() {
-        let old = loaded("tui.view = 'all'\n[notifications]\ndesktop = true\n[plugins.hud]\n");
+        let old = loaded("tui.view = 'all'\n[notifications]\nlabel = 'a'\n[plugins.hud]\n");
         let same = Plan::new(&old, &old);
         assert_eq!(same, Plan::default());
 
         let new = loaded(
-            "tui.view = 'agents'\n[notifications]\ndesktop = false\n\
+            "tui.view = 'agents'\n[notifications]\nlabel = 'b'\n\
              [plugins.hud]\nenabled = false\n[harnesses]\ndefault = 'omp'\n",
         );
         let plan = Plan::new(&old, &new);
@@ -304,14 +302,14 @@ mod tests {
             plan.sections,
             BTreeSet::from(["harnesses", "notifications", "plugins", "tui"].map(str::to_owned))
         );
-        assert!(plan.notifications && plan.harnesses);
+        assert!(plan.harnesses);
         assert!(!plan.master && !plan.launch && !plan.shared);
         assert_eq!(plan.restart, None);
 
         let plan = Plan::new(
             &old,
             &loaded(
-                "tui.view = 'all'\n[master.start]\nharness = 'claude'\n[notifications]\ndesktop = true\n[plugins.hud]\n",
+                "tui.view = 'all'\n[master.start]\nharness = 'claude'\n[notifications]\nlabel = 'a'\n[plugins.hud]\n",
             ),
         );
         assert!(plan.master && plan.shared);

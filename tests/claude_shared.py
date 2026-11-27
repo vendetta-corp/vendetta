@@ -14,18 +14,19 @@ holding the machine's own worker (`VENDETTA_MACHINE`, as a machine's runs) and
 its owned tmux. Its Claude sessions take an isolated CLAUDE_CONFIG_DIR with the
 Mod installed, `CLAUDE_CODE_PLUGIN_DIRS` at /run/vendetta-claude/shared/plugin,
 as a machine's do, and a synthetic loopback model. A `sharing_set` of a server
-has the admin's worker ask her worker to reload on its own (no Reload); her
-worker reaches a machine over its machine link, as `shared_reload`; with no
-container to link, the test calls the machine worker's `shared_reload` with
-what her worker sends, as soon as the server is delivered, before the
-machine's own pass may have seen it. A Claude session of the admin's own, on the host,
+has the admin's Claude proxy, once it delivered the server, ask her worker's
+`claude-shared` service to reload (no Reload); her worker hands it to each
+machine it links, the same service's `reload` there; with no container to
+link, the test calls the machine worker's `claude-shared` `reload` with what
+her worker sends, as soon as the server is delivered, before the machine's
+own pass may have seen it. A Claude session of the admin's own, on the host,
 stands for someone the share is not for.
 
 Checks: ana's session lists the shared skill and calls nothing it was not
 given; an edited skill reaches her idle session through a plain plugin reload,
 the same process; once a server is shared, the reload has her idle session load
 it in place (same process, same conversation, never a resent prompt) and her
-chat a one-line note, while a session mid-turn reads `reload_pending` and
+chat a one-line note, while a session mid-turn reads the `reload_pending` annotation and
 reloads only once its turn ends; a running session learns a newly shared skill,
 and one unshared, once, before its next Vendetta prompt; a session of hers
 with no Mod is told once, in its chat, to restart for the new tools, and never
@@ -118,6 +119,19 @@ class Model(http.server.BaseHTTPRequestHandler):
 
 
 NAMESPACE_FLAG = '--machine-namespace'
+
+
+def reload(control):
+    """What her worker sends each of her machines for the admin's reload. The
+    test is no host: the name it gives is ignored, and the notes say "the admin"."""
+    return control.call('service_call', {'service': 'claude-shared', 'method': 'reload',
+                                         'args': {'from': 'Georgi'}}, timeout=90)
+
+
+def pending(agent):
+    """Whether a session waits to reload: any plugin's `reload_pending` mark."""
+    return any(marks.get('reload_pending') is True
+               for marks in (agent.get('annotations') or {}).values())
 
 
 def hold_namespace(target, binary, scratch):
@@ -384,9 +398,7 @@ def main():
         time.sleep(2)
         state_json = shop / 'shared/state.json'
         mcp_before = json.loads(state_json.read_text())['mcp']
-        said = georgi.call('sharing_set', {'to': 'person:ana', 'what': 'mcp:stand', 'on': True}, timeout=90)
-        # The admin asked her worker on its own; with no machine link, none of hers reloaded there.
-        assert said['reloads'] == [{'name': 'ana', 'sessions': 0}], said
+        georgi.call('sharing_set', {'to': 'person:ana', 'what': 'mcp:stand', 'on': True}, timeout=90)
         # state.json is written last: the delivery is whole once its digest moves.
         deadline = time.monotonic() + 30
         while json.loads(state_json.read_text())['mcp'] == mcp_before:
@@ -395,18 +407,18 @@ def main():
         assert 'stand' in (ana_plugin / '.mcp.json').read_text()
         # What her worker sends each of her machines for the admin's reload, as
         # soon as the server is there: the machine's pass may not have seen it yet.
-        reloaded = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
+        reloaded = reload(inner)
         states = sorted(s['state'] for s in reloaded['sessions'])
         assert states == ['pending', 'reloading', 'restart'], reloaded
-        restart = 'Restart this conversation to use the new tools from Georgi'
+        restart = 'Restart this conversation to use the new tools from the admin'
         three_key = next(a for a in agents(inner) if a['pid'] == pid_three)['conversation_key']
         told = [n for n in inner.call('agent_notes')['notes'][notes_before:] if n['text'] == restart]
         assert [n['conversation_key'] for n in told] == [three_key], told
-        wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from Georgi'
+        wait(lambda: any(n['text'] == 'Reloaded to pick up new tools from the admin'
                          for n in inner.call('agent_notes')['notes'][notes_before:]),
              'ana\'s idle session never reloaded', timeout=60)
         held = next(a for a in agents(inner) if a['pid'] == pid_two)
-        assert held['state'] == 'running' and held['reload_pending'] is True, held
+        assert held['state'] == 'running' and pending(held), held
         wait(lambda: ready(inner, pid_one), 'ana\'s first session did not come back', timeout=60)
         request = prompt('one', 'THIRD PROMPT', 'mcp__plugin_shared_stand__ping')
         assert request, 'the shared server\'s tool did not reach her session'
@@ -420,11 +432,11 @@ def main():
                           if n['text'].startswith('Reloaded')]) == 2,
              'the held session never reloaded once its turn ended', timeout=90)
         assert all(a['pid'] in (pid_one, pid_two, pid_three) for a in agents(inner)), 'a session was replaced'
-        assert not any(a['reload_pending'] for a in agents(inner)), agents(inner)
+        assert not any(pending(a) for a in agents(inner)), agents(inner)
         print('PASS a session mid-turn waits, then reloads once idle, never interrupted')
 
         # Asked again: the Mod-less session is not told twice, the reloaded never.
-        again = inner.call('shared_reload', {'force': True, 'from': 'Georgi'}, timeout=90)
+        again = reload(inner)
         assert [s['state'] for s in again['sessions']] == ['restart'], again
         # Three of the reloader's passes.
         time.sleep(3 * TICK + 1)

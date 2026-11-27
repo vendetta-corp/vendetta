@@ -1,4 +1,5 @@
 use super::*;
+use crossterm::event::KeyModifiers;
 use serde_json::json;
 
 #[test]

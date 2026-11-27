@@ -46,10 +46,7 @@ enum Command {
 
 fn main() {
     vendetta_protocol::few_arenas();
-    if let Err(error) = run() {
-        eprintln!("Error: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("Error", run);
 }
 
 fn run() -> Result<()> {
@@ -59,16 +56,13 @@ fn run() -> Result<()> {
         Some(Command::Pair { json }) => app(cli.config, AppCommand::Pair { json }),
         Some(Command::Devices) => app(cli.config, AppCommand::Devices),
         Some(Command::Revoke { id }) => app(cli.config, AppCommand::Revoke { id }),
-        None => {
-            let loaded = plugin::load::<Settings>(cli.config, PLUGIN)?;
-            let settings = loaded
-                .settings
-                .context("Configure [plugins.app] before starting it")?;
-            vendetta_app::validate(&settings, &loaded.master)?;
-            plugin::serve(PLUGIN, Some(settings.endpoint()), |serving| {
-                vendetta_app::start(settings, loaded.master, serving).map(Some)
-            })
-        }
+        None => plugin::run(
+            PLUGIN,
+            cli.config,
+            vendetta_app::validate,
+            |settings| Some(settings.endpoint()),
+            vendetta_app::start,
+        ),
     }
 }
 

@@ -16,6 +16,7 @@ use vendetta_claude_proxy::{
 };
 
 mod login;
+mod status;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -26,11 +27,10 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -53,13 +53,31 @@ const ACTIVE: u64 = 2 * 60 * 1000;
 #[derive(Parser)]
 #[command(
     name = "vendetta-claude-proxy",
+    bin_name = "vendetta claude-proxy",
     version,
     about = "The admin's Claude login for machines and instances; started by the notification worker"
 )]
 struct Cli {
     /// Config file; defaults to $VENDETTA_CONFIG, then the Vendetta config path.
-    #[arg(long)]
+    #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// The tmux socket `vendetta` was given; unused.
+    #[arg(long, global = true, hide = true)]
+    socket: Option<String>,
+    /// The tmux client `vendetta` was given; unused.
+    #[arg(long, global = true, hide = true)]
+    client: Option<String>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    /// The login's expiry and refresh, and each target's state and use; never a token.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// `[plugins.claude-proxy]`.
@@ -79,23 +97,6 @@ struct Settings {
     upstream: Option<String>,
     /// Where the admin's skills and MCP servers are read: `[plugins.claude-proxy.share]`.
     share: share::Settings,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker: they use the admin's proxy and serve none.
-    person: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    #[serde(rename = "claude-proxy")]
-    proxy: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 fn expand(path: &Path, home: &Path) -> PathBuf {
@@ -352,31 +353,28 @@ fn write_last_used(targets: &BTreeMap<String, Live>) -> Result<()> {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-claude-proxy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-claude-proxy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    if let Some(Command::Status { json }) = cli.command {
+        return status::command(json);
+    }
+    vendetta_protocol::supervise()?;
     raise_open_files();
-    let config: Config = load_config(cli.config.as_deref())?;
-    let person = config.person.is_some();
-    let settings = config.plugins.proxy;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "claude-proxy")?;
+    let person = config.person;
+    let settings = config.settings.unwrap_or_default();
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let client = Arc::new(Client::from_env("claude-proxy")?);
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));
     if person {
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-claude-proxy: people use the admin's proxy; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-claude-proxy: people use the admin's proxy; idle",
+        );
     }
     let upstream = vendetta_git_proxy::http::Upstream::parse(
         settings
@@ -415,6 +413,7 @@ fn run() -> Result<()> {
         "ui_set_contributions",
         json!({"contributions": [login::contribution()]}),
     )?;
+    let reloads = share::reload::Reloads::start(client.clone())?;
     let mut targets: BTreeMap<String, Live> = BTreeMap::new();
     let mut last_used = read_last_used();
     let mut synced = Instant::now() - RESYNC;
@@ -475,21 +474,25 @@ fn run() -> Result<()> {
         if let Some(items) = sharing.refresh() {
             client.call("share_items_report", items)?;
         }
+        let mut reload = std::collections::BTreeSet::new();
         for live in targets.values_mut() {
             let Some(bridge) = live.target.bridge.clone() else {
                 continue;
             };
             let before = live.share.error.clone();
-            sharing.sync(
+            if sharing.sync(
                 &mut live.share,
                 &live.target.spot(),
                 &live.target.shared,
                 &bridge,
-            );
+            ) {
+                reload.insert(live.target.instance.clone());
+            }
             if live.share.error != before {
                 report_at = Instant::now() - report_every;
             }
         }
+        reloads.ask(reload);
         if checked.elapsed() >= CHECK {
             checked = Instant::now();
             let now = token::now_ms();

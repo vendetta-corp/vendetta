@@ -100,8 +100,9 @@ def scenario(fixture, control, admin_port):
                                    'Service: name vendetta, endpoint tcp:443). Then approve arch as its host '
                                    'there, or, once for every name, add the policy snippet'),
           admin['note'])
-    check('"svc:vendetta": ["tag:server"]' in admin['policy'] and '"tcp:443"' in admin['policy'],
-          admin)
+    # The plugin's steps, the policy among them.
+    copy = admin['fix_steps'][-1]['copy']
+    check('"svc:vendetta": ["tag:server"]' in copy and '"tcp:443"' in copy, admin)
     others_kept()
     check(serve()['Services']['svc:vendetta']['Web']['vendetta.test.ts.net:443']['Handlers']['/']
           ['Proxy'] == f'http://127.0.0.1:{admin_port}', serve())
@@ -214,11 +215,10 @@ def scenario(fixture, control, admin_port):
     check(f'arch.test.ts.net:{admin_port}' in now['Web'] and 'svc:vendetta' in now['Services'], now)
     check(f'arch.test.ts.net:{blocked}' in now['Web'], 'another entry went')
     others_kept()
-    # Gone from the plugin's status and from the policy snippet, the admin's name kept.
+    # Gone from the plugin's status and from every step it sends.
     status = control.call('tailnet')
     check(not any(t['id'] == 'instance:ana' for t in status['targets']), status)
-    check('svc:vendetta-ana' not in (status.get('policy') or ''), status.get('policy'))
-    check('"svc:vendetta": ["tag:server"]' in (status.get('policy') or ''), status.get('policy'))
+    check('svc:vendetta-ana' not in json.dumps([t.get('fix_steps') for t in status['targets']]), status)
     owned = json.loads((Path(fixture.env['XDG_STATE_HOME']) / 'vendetta/tailscale/owned.json').read_text())
     check('svc:vendetta-ana' not in owned['services'] and port not in owned['ports'], owned)
     print('tailscale: ok')

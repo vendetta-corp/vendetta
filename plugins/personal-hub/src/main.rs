@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Master, ServiceCall, Topic, tasks};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{load_config, terminating};
 
 /// How often the vault's tasks and inbox are looked at for a change.
 const VAULT_TICK: Duration = Duration::from_millis(500);
@@ -385,15 +385,11 @@ fn vault_stamp(vault: &Path) -> u64 {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-personal-hub: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-personal-hub", run);
 }
 
 fn run() -> Result<()> {
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let file: File = load_config(None)?;
     let settings = file.plugins.hub;
     validate(&settings, &file.master)?;

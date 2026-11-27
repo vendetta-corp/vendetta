@@ -197,7 +197,8 @@ impl Router {
         {
             return Ok(());
         }
-        let footer = (personal && !self.transport.shows_tasks()).then(|| self.personal_footer());
+        let footer = (personal && !self.transport.capabilities().shows_tasks)
+            .then(|| self.personal_footer());
         let tail = crate::utf16_tail(&live.text, self.transport.progress_pages().unwrap_or(4000));
         let commentary = if footer.is_none() {
             tail.as_ref()
@@ -398,7 +399,7 @@ impl Router {
             .text
             .as_deref()
             .is_none_or(|text| !text.trim_start().starts_with('/'));
-        if !prompt || !self.transport.progress_follows_input() {
+        if !prompt || !self.transport.capabilities().progress_follows_input {
             return;
         }
         let Some(topic) = self
@@ -468,8 +469,11 @@ impl Router {
                     return Err(error);
                 }
             };
-            let batch: Batch = serde_json::from_value(value)
+            let mut batch: Batch = serde_json::from_value(value)
                 .map_err(|_| anyhow::anyhow!("Invalid agent final reply batch"))?;
+            for message in &mut batch.messages {
+                cut_reply(&mut message.text);
+            }
             let mut ids = HashSet::new();
             ensure!(
                 batch.id == agent.id
@@ -479,9 +483,7 @@ impl Router {
                     && batch
                         .messages
                         .iter()
-                        .all(|message| bounded(&message.id, 256)
-                            && ids.insert(&message.id)
-                            && message.text.len() <= 256 * 1024),
+                        .all(|message| bounded(&message.id, 256) && ids.insert(&message.id)),
                 "Invalid agent final reply batch"
             );
             let support_changed = self.state.topics[index].supported != Some(batch.supported);
@@ -792,4 +794,26 @@ fn progress_failure(error: &anyhow::Error) -> (Option<Option<Duration>>, bool) {
         return (None, true);
     }
     (None, false)
+}
+
+/// The most text one reply carries; a worker splits longer replies into parts below it.
+pub(crate) const MAX_REPLY_TEXT: usize = 256 * 1024;
+
+/// A reply's text past [`MAX_REPLY_TEXT`], cut on a character boundary with one line
+/// saying so: delivered cut, never refusing its batch and every later reply of its agent.
+pub(crate) fn cut_reply(text: &mut String) {
+    if text.len() <= MAX_REPLY_TEXT {
+        return;
+    }
+    let said = format!(
+        "\n\n_Cut here: the reply was {} KiB, past the {} KiB a reply carries; the rest is in the agent's terminal._",
+        text.len().div_ceil(1024),
+        MAX_REPLY_TEXT / 1024
+    );
+    let mut end = MAX_REPLY_TEXT - said.len();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+    text.push_str(&said);
 }

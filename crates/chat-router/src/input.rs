@@ -505,7 +505,10 @@ impl Router {
         {
             return done(self.rejected_input(update, Refusal::LocalReset, &refusal));
         }
-        if initial.is_none() && self.transport.owner_chat() && commands::new_command(text) {
+        if initial.is_none()
+            && self.transport.capabilities().owner_chat
+            && commands::new_command(text)
+        {
             let agents = self.discover();
             let agents = self.input_preflight(update, agents)?;
             // The worker's flag selects the Master, never merging worker
@@ -537,12 +540,12 @@ impl Router {
             }
         }
         if command == Some("/delete") {
-            if self.transport.deletes_unconfirmed() {
+            if self.transport.capabilities().deletes_unconfirmed {
                 return done(self.delete_topic(index, update.sequence));
             }
             return done(self.confirm_delete(index, update.sequence));
         }
-        if command == Some("/stop") && self.transport.owner_chat() {
+        if command == Some("/stop") && self.transport.capabilities().owner_chat {
             if self.terminate_topic(index, update.sequence)? {
                 self.archive(index)?;
                 return done(self.notice(&update.destination, "Agent exit confirmed. The conversation and topic are preserved; send a new prompt here to restore it."));
@@ -1424,7 +1427,7 @@ impl Router {
             self.retire_lost_inputs(&update.destination);
             self.start_progress_below(update);
         }
-        if !self.transport.owner_chat() {
+        if !self.transport.capabilities().owner_chat {
             return self.save();
         }
         // The outcome is final even if displaying it fails. Commit consumption
@@ -1463,7 +1466,7 @@ impl Router {
                 // Shown refused: what this step tells the chat next is why.
                 Ok(())
                     if outcome == InputOutcome::Rejected
-                        && self.transport.explains_rejections() =>
+                        && self.transport.capabilities().explains_rejections =>
                 {
                     self.refused = Some((update.destination.clone(), message_id.to_owned()));
                 }

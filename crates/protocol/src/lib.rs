@@ -30,12 +30,14 @@ mod session;
 pub mod sharing;
 mod shortcuts;
 mod state;
+mod supervised;
 pub mod tasks;
 mod watchdog;
 mod wire;
 
 pub use agent::{
-    AgentInfo, Declared, Machine, MachineState, Placement, ShareGiven, Shared, SharedState, State,
+    AgentInfo, Declared, Machine, MachineState, Placement, RELOAD_PENDING, ShareGiven, Shared,
+    SharedState, State,
 };
 
 /// Marks a provider process Vendetta itself runs for a utility task, such as
@@ -68,27 +70,57 @@ pub use messages::{
     trim_progress,
 };
 pub use page_check::{MAX_PAGE_BYTES, page_problems};
-pub use pages::{linked_page, page_link, web_base};
+pub use pages::{linked_page, page_link, percent_decode, web_base};
 pub use photo::{PHOTO_FILE_LEAD, is_media_folder, media_folder, with_photo_file};
 pub use questions::{
     Answer, MAX_ANSWER_TEXT, MAX_ID_BYTES, MAX_QUESTION_BYTES, Question, QuestionItem,
     QuestionOption, SizeLimit, valid_nonce,
 };
 pub use services::{
-    Caller, CallerKind, MethodDeclaration, PeopleDeclaration, ServiceCall, ServiceDeclaration,
-    valid_service_name,
+    At, Caller, CallerKind, MethodDeclaration, PeopleDeclaration, Remote, ServiceCall,
+    ServiceDeclaration, valid_service_name,
 };
 pub use session::{Profile, SessionSettings};
 pub use shortcuts::{Action, KEY, MAX_ACTIONS, valid_key, valid_name};
 pub use state::{
-    launch_lock, lock_state_file, notifications_directory, open_state_file,
-    private_state_directory, runtime_directory, state_directory, state_directory_of,
+    Atomic, launch_lock, load_state, lock_state_file, notifications_directory, open_state_file,
+    private_state_directory, read_state, runtime_directory, state_directory, state_directory_of,
+    write_atomic, write_state,
 };
+pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,
     read_frame_within, socket_path, socket_path_in, write_frame,
 };
+
+/// A product timer, shortened for an owned test worker by `VENDETTA_TEST_<NAME>_MS`, which
+/// only tests set; `real` otherwise.
+pub fn timer(name: &str, real: std::time::Duration) -> std::time::Duration {
+    shortened(std::env::var(format!("VENDETTA_TEST_{name}_MS")).ok(), real)
+}
+
+fn shortened(millis: Option<String>, real: std::time::Duration) -> std::time::Duration {
+    millis
+        .and_then(|millis| millis.parse::<u64>().ok())
+        .map_or(real, std::time::Duration::from_millis)
+}
+
+/// Text a prompt may carry: not blank, at most `limit` bytes, and no
+/// control characters but newlines and tabs.
+pub fn text_ok(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit && plain(text)
+}
+
+/// No control characters but newlines and tabs.
+pub fn plain(text: &str) -> bool {
+    !text
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+}
+
+/// Set in a machine's container: the Vendetta there runs as a machine's.
+pub const MACHINE_ENV: &str = "VENDETTA_MACHINE";
 
 /// Exits on any panic, including one in a background thread, so the supervisor
 /// restarts the process instead of leaving it half-dead and reporting healthy.
@@ -98,4 +130,37 @@ pub fn exit_on_panic() {
         report(info);
         std::process::exit(101);
     }));
+}
+
+/// Milliseconds since the Unix epoch; 0 before it.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// [`now_ms`] as an `i64`, for fields stored signed.
+pub fn now_ms_i64() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod timer_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_test_timer_takes_whole_milliseconds_and_ignores_anything_else() {
+        let real = Duration::from_secs(20);
+        assert_eq!(shortened(None, real), real);
+        assert_eq!(
+            shortened(Some("1500".into()), real),
+            Duration::from_millis(1500)
+        );
+        assert_eq!(shortened(Some("1.5".into()), real), real);
+        assert_eq!(shortened(Some(String::new()), real), real);
+        assert_eq!(timer("UNSET_IN_ANY_TEST", real), real);
+    }
 }

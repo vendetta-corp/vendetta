@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::Read,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::Duration,
@@ -133,17 +133,14 @@ pub fn save(
         .create(folder)?;
     let temporary = path.with_extension("json.tmp");
     let _ = fs::remove_file(&temporary);
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
     // No fsync: it can stall for seconds on a busy disk, and a torn file
     // is ignored on load.
-    file.write_all(&bytes)?;
-    drop(file);
-    fs::rename(&temporary, path)?;
-    Ok(())
+    vendetta_protocol::write_atomic(
+        &temporary,
+        path,
+        &bytes,
+        vendetta_protocol::Atomic::UNSYNCED,
+    )
 }
 
 #[cfg(test)]

@@ -176,6 +176,10 @@ Git LFS included.
 
 ## Skills and MCP servers
 
+Each start writes the `vendetta`, `vendetta-pages`, and `vendetta-alerts` skills at the
+machine's Vendetta version into its `~/.claude/skills`, so a recreate onto a new image brings
+them up to date. A skill of one of those names that an agent wrote itself stays.
+
 A machine's Claude loads the plugin of the skills and servers on its project's
 [Sharing list](/running/people/#sharing), from `/run/vendetta-claude/shared`
 ([plugins](/running/plugins/#skills-and-mcp-servers-you-share)): shared servers run on the

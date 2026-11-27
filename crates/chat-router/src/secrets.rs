@@ -79,9 +79,7 @@ enum Read {
     Failed,
 }
 
-fn now_ms() -> u64 {
-    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
-}
+use vendetta_protocol::now_ms;
 
 impl Router {
     fn read_secret_requests(&mut self) -> Read {
@@ -299,7 +297,7 @@ impl Router {
                 [{"text": "Deny", "callback_data": card.deny}],
             ]});
         }
-        if self.transport.secret_cards() {
+        if self.transport.capabilities().secret_cards {
             last.payload["secret"] = serde_json::to_value(&card)?;
         }
         Ok(parts)

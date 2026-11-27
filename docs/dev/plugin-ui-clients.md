@@ -16,7 +16,23 @@ dialog. Settings → Connections opens every `connections` page while it shows; 
 lists each `new_project` source; People draws each `inline` `people` contribution's page
 in the person's card, opened while People shows, and links each other per person. iOS
 draws no `usage` yet. A page without lanes draws as a document (`plugin-ui-diffs.md`), a
-`stack` row of buttons wrapping where it has no room. `{copy}` sets `UIPasteboard` and toasts
+`stack` row of buttons wrapping where it has no room. A `row`'s `icon` is a symbol on a quiet tile before its words
+and its `text` a line under the title, two at most; its words carry `ui-row-open-KEY` beside
+the row's own identifier, since isim gives a page's first control the page's. A `grid` measures
+its room: tiles once two columns fit (`min_width`), else a ruled list; a grid whose tiles have
+`media` is a gallery of cards, two across under 500 points and as many 210-point cards as fit
+above, each card's `page_preview` on top (`PagePreviewView`, faded at its foot) and its words in
+one flat column beneath (no icon and smaller words on a phone); previews open and draw two at a
+time from the top (`PreviewTurns`), the rest still until their turn, since a grid makes every
+cell at once. A picture taken at the cut-off before its page had the state it asked
+for shows but is not kept (`PreviewPictures`), and is drawn again when the card next appears;
+after three such pictures a session the card keeps its icon. A grid or section with nothing left after filtering draws nothing; `collapsed: true`
+is a title with a chevron, opened on this device (a document keeps such a section one block). A
+`page_preview` alone is the app on a rounded frame; a `media` stack (`UiMediaStack`) puts it
+260 points wide beside the rest from 600 points of room, else centred above it. An `ask` with
+`fields` is a sheet (`UiAskSheet`) of text fields and switches (`kind: "toggle"`, sent as
+`"true"`/`"false"`), its choices, and Cancel; without fields it is a confirmation dialog, and
+a row action's `ask` is asked before it runs. `{copy}` sets `UIPasteboard` and toasts
 "Copied"; `new_agent.draft` fills New agent's first message; `forward` opens `ForwardSheet`, the
 live agents searchable, and the chat picked opens with the draft after its own
 (`AppModel.forward`, `UiOn.forwarded`). `page_view` (read by the kit's `ui_page_view`,

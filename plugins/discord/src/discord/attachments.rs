@@ -108,12 +108,6 @@ impl Discord {
             .get(url.as_str())
             .config()
             .timeout_global(Some(self.timeout()));
-        #[cfg(test)]
-        let request = if self.endpoint.is_some() {
-            request.https_only(false).proxy(None)
-        } else {
-            request
-        };
         let mut response = request
             .build()
             .call()

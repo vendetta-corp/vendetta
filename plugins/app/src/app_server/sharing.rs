@@ -6,7 +6,7 @@
 //! events reach every device as the app's own, and with `sharing` and
 //! `machines` they push `people_overview` again.
 
-use super::{CALL_TIMEOUT, Shared, client, spawn_request};
+use super::{CALL_TIMEOUT, Shared, client, resubscribe, spawn_request};
 use crate::app_wire as wire;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -392,26 +392,20 @@ pub(super) fn watch(shared: Arc<Shared>) -> Result<()> {
             let mut people_due = true;
             let mut last: [Option<String>; 4] = [None, None, None, None];
             while !shared.stop.load(Ordering::Acquire) {
-                if events
-                    .as_ref()
-                    .is_none_or(vendetta_protocol::Client::closed)
-                {
-                    events = vendetta_protocol::Client::connect(&shared.control, "messaging")
-                        .and_then(|client| {
-                            client.subscribe(&[
-                                Topic::People,
-                                Topic::Shares,
-                                Topic::Jobs,
-                                Topic::Machines,
-                                Topic::Sharing,
-                            ])?;
-                            Ok(client)
-                        })
-                        .ok();
-                    if events.is_none() {
-                        thread::sleep(Duration::from_secs(5));
-                        continue;
-                    }
+                let Some(fresh) = resubscribe(
+                    &shared,
+                    &mut events,
+                    &[
+                        Topic::People,
+                        Topic::Shares,
+                        Topic::Jobs,
+                        Topic::Machines,
+                        Topic::Sharing,
+                    ],
+                ) else {
+                    continue;
+                };
+                if fresh {
                     checked = None;
                     people_due = true;
                 }

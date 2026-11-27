@@ -10,14 +10,15 @@ use vendetta_app_wire::{BlobRef, CueEdit, Mark, SubtitleRole};
 /// One timed line of a track, numbered by its place in the file from 1.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Cue {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitCue {
     pub number: u32,
     pub start_ms: i64,
     pub end_ms: i64,
     pub text: String,
 }
 
-impl Cue {
+impl KitCue {
     pub fn duration_ms(&self) -> i64 {
         self.end_ms - self.start_ms
     }
@@ -47,7 +48,7 @@ pub fn trim_lines(text: &str) -> &str {
 /// then per cue its number, `hh:mm:ss.mmm --> hh:mm:ss.mmm`, and its text with
 /// `&`, `<`, `>` escaped. Read leniently: ids, settings and other blocks are
 /// skipped, and cues are numbered by their place. Not WebVTT is none.
-pub fn parse_vtt(text: &str) -> Option<Vec<Cue>> {
+pub fn parse_vtt(text: &str) -> Option<Vec<KitCue>> {
     let body = text.replace("\r\n", "\n").replace('\r', "\n");
     let body = body.strip_prefix('\u{FEFF}').unwrap_or(&body);
     if !body.starts_with("WEBVTT") {
@@ -78,7 +79,7 @@ pub fn parse_vtt(text: &str) -> Option<Vec<Cue>> {
             .iter()
             .map(|line| unescape(trim_spaces(&untagged(line))))
             .collect();
-        cues.push(Cue {
+        cues.push(KitCue {
             number: cues.len() as u32 + 1,
             start_ms: start,
             end_ms: end,
@@ -148,20 +149,20 @@ fn unescape(text: &str) -> String {
 }
 
 /// The cues showing at `ms`, in order.
-pub fn showing(cues: &[Cue], ms: i64) -> impl Iterator<Item = &Cue> {
+pub fn showing(cues: &[KitCue], ms: i64) -> impl Iterator<Item = &KitCue> {
     cues.iter()
         .filter(move |cue| cue.start_ms <= ms && ms < cue.end_ms)
 }
 
 /// What shows at `ms`: the cues there, a line each, or nothing.
-pub fn caption(cues: &[Cue], ms: i64) -> Option<String> {
+pub fn caption(cues: &[KitCue], ms: i64) -> Option<String> {
     let lines: Vec<&str> = showing(cues, ms).map(|cue| cue.text.as_str()).collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 /// The last cue starting at or before `ms`: what an added cue at the play
 /// head follows (0 for none).
-pub fn before(cues: &[Cue], ms: i64) -> u32 {
+pub fn before(cues: &[KitCue], ms: i64) -> u32 {
     cues.iter()
         .rev()
         .find(|cue| cue.start_ms <= ms)
@@ -201,13 +202,13 @@ fn scalars(text: &str) -> usize {
 }
 
 /// Scalars per second of a cue; none when it has no length or text.
-fn rate(cue: &Cue) -> Option<f64> {
+fn rate(cue: &KitCue) -> Option<f64> {
     let count = scalars(&cue.text);
     (cue.duration_ms() > 0 && count > 0).then(|| count as f64 / (cue.duration_ms() as f64 / 1000.0))
 }
 
 /// For a changed cue: its rate applied to the new text.
-pub fn hint(cue: &Cue, text: &str) -> Option<Hint> {
+pub fn hint(cue: &KitCue, text: &str) -> Option<Hint> {
     let rate = rate(cue)?;
     let own = cue.duration_ms() as f64 / 1000.0;
     let estimate = scalars(text) as f64 / rate;
@@ -219,7 +220,7 @@ pub fn hint(cue: &Cue, text: &str) -> Option<Hint> {
 }
 
 /// For an added cue: the track's median rate; never long.
-pub fn added_hint(text: &str, cues: &[Cue]) -> Option<Hint> {
+pub fn added_hint(text: &str, cues: &[KitCue]) -> Option<Hint> {
     let mut rates: Vec<f64> = cues.iter().filter_map(rate).collect();
     if rates.is_empty() {
         return None;
@@ -247,6 +248,8 @@ pub fn hint_text(hint: &Hint) -> String {
 }
 
 /// Wording as Vendetta compares it: each line trimmed, outer blank lines gone.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "subtitle_normalized"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = subtitleNormalized))]
 pub fn normalized(text: &str) -> String {
     let text = text.replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').map(trim_spaces).collect();
@@ -339,7 +342,7 @@ fn kept_track(blob: &BlobRef, track: &str) -> bool {
 pub fn cue_problem(
     mark: &Mark,
     blob: &BlobRef,
-    cues: Option<&[Cue]>,
+    cues: Option<&[KitCue]>,
     spoken: bool,
 ) -> Option<String> {
     let number = mark.number;
@@ -401,7 +404,7 @@ pub fn cue_problem(
 pub fn send_problem(
     marks: &[Mark],
     media: &[BlobRef],
-    cues: &BTreeMap<String, Vec<Cue>>,
+    cues: &BTreeMap<String, Vec<KitCue>>,
 ) -> Option<String> {
     let mut seen = HashSet::new();
     for mark in marks.iter().filter(|mark| is_cue_mark(mark)) {
@@ -440,7 +443,7 @@ fn quoted(text: &str) -> usize {
 pub fn rendered_bytes(
     marks: &[Mark],
     media: &[BlobRef],
-    cues: &BTreeMap<String, Vec<Cue>>,
+    cues: &BTreeMap<String, Vec<KitCue>>,
 ) -> usize {
     let subtitle = |id: &str| {
         media
@@ -539,7 +542,7 @@ pub fn cue_words(
 }
 
 /// A send's marks and media as the wire has them, and the loaded cues by track.
-pub type Send = (Vec<Mark>, Vec<BlobRef>, BTreeMap<String, Vec<Cue>>);
+pub type Send = (Vec<Mark>, Vec<BlobRef>, BTreeMap<String, Vec<KitCue>>);
 
 /// A send's marks and media as the wire has them, and the loaded cues by track, from JSON.
 pub fn read_send(marks: &str, media: &str, cues: &str) -> Option<Send> {

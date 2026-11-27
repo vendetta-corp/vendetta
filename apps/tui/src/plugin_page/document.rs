@@ -519,32 +519,14 @@ impl View {
         out: &mut Vec<Row>,
         depth: usize,
     ) {
-        let tabs: Vec<String> = self
-            .children(node, "children", look)
-            .into_iter()
-            .filter(|tab| self.page.nodes[tab]["kind"] == "tab")
-            .collect();
-        if tabs.is_empty() {
+        let Some((open, bar)) = self.tab_bar(key, node, look) else {
             return;
-        }
-        let open = self.tabs.get(key).copied().unwrap_or(0).min(tabs.len() - 1);
-        let spans: Vec<Span> = tabs
-            .iter()
-            .enumerate()
-            .map(|(index, tab)| {
-                let title = format!(" {} ", text(&self.page.nodes[tab]["title"]));
-                if index == open {
-                    Span::styled(title, Style::default().fg(BLUE).bold().underlined())
-                } else {
-                    Span::styled(title, Style::default().fg(MUTED))
-                }
-            })
-            .collect();
+        };
         out.push(Row {
-            line: Line::from(spans),
+            line: bar,
             ..Row::default()
         });
-        self.node_rows(&tabs[open], width, look, out, depth + 1);
+        self.node_rows(&open, width, look, out, depth + 1);
     }
 
     /// A list outside lanes: its title, then whole rows.

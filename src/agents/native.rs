@@ -20,7 +20,7 @@ const FRESH: Duration = Duration::from_secs(5);
 /// The program a harness's native helper runs: its harness plugin's binary,
 /// installed beside this one.
 fn helper_program(id: &str) -> Result<std::path::PathBuf> {
-    crate::plugins::sibling(&format!("vendetta-harness-{id}"))
+    vendetta_plugins::sibling(&format!("vendetta-harness-{id}"))
 }
 
 /// The installed path of a running executable: reinstalling replaces the

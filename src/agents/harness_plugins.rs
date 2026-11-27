@@ -8,8 +8,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
 };
@@ -220,28 +218,13 @@ fn forget_file(directory: &Path, id: &ProviderId) {
 /// Writes `kept` in place of the old file, whole or not at all.
 fn keep(directory: &Path, kept: &Kept) -> Result<()> {
     vendetta_protocol::private_state_directory(directory)?;
-    let bytes = serde_json::to_vec(kept)?;
-    let temporary = directory.join(format!(
-        "{}.harness.tmp",
-        vendetta_protocol::process::uuid()?
-    ));
-    let mut out = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        out.write_all(&bytes)?;
-        out.sync_all()?;
-        std::fs::rename(&temporary, file(directory, &kept.declaration.id))?;
-        std::fs::File::open(directory)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
+    let temporary = format!("{}.harness.tmp", vendetta_protocol::process::uuid()?);
+    vendetta_protocol::write_state(
+        directory,
+        &format!("{}.json", kept.declaration.id),
+        &temporary,
+        &serde_json::to_vec(kept)?,
+    )
 }
 
 /// What of `detect` another harness's `other` already claims, worded.

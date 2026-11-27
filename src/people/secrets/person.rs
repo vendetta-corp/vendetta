@@ -23,8 +23,6 @@ use vendetta_protocol::secrets::{
     DESCRIBE, ErrorCode, ProviderStatus, REVEAL, SAVE, SEARCH, STATUS,
 };
 
-/// The plugin a provider summary names for the admin's.
-pub(crate) const ADMIN_PLUGIN: &str = "admin";
 /// How long the admin's status is taken as known, and waited for.
 const STATUS_FRESH: Duration = Duration::from_secs(5);
 const STATUS_TIME: Duration = Duration::from_secs(5);

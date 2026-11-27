@@ -225,7 +225,7 @@ pub fn changes(all: &BTreeMap<String, Change>, context: &Context) -> Value {
     json!({"page": CHANGES, "title": "Changes", "root": "top", "nodes": nodes})
 }
 
-/// The worker's bound on one node's JSON (`src/plugins/ui.rs`), less room for the
+/// The worker's bound on one node's JSON (`crates/plugins/src/ui.rs`), less room for the
 /// filter bar's own fields.
 const FILTER_BYTES: usize = 16 * 1024 - 1024;
 /// Rows in one list node: each key is at most about 20 bytes, well within the bound.

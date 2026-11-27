@@ -36,11 +36,7 @@ const APPROVAL_CHARS: usize = 200;
 /// it happened while no device listened, and is never told.
 static SINCE: AtomicI64 = AtomicI64::new(0);
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as i64)
-}
+use vendetta_protocol::now_ms_i64 as now_ms;
 
 /// Devices in command mode, by the control connection that set each.
 static DEVICES: Mutex<BTreeSet<(u64, String)>> = Mutex::new(BTreeSet::new());

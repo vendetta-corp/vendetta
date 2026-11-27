@@ -1291,15 +1291,37 @@ impl View {
     }
 
     fn draw_tabs(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {
+        let Some((open, bar)) = self.tab_bar(key, node, look) else {
+            return;
+        };
+        render(buf, Paragraph::new(bar), Rect { height: 1, ..area });
+        let rest = Rect {
+            y: area.y + 1,
+            height: area.height.saturating_sub(1),
+            ..area
+        };
+        self.draw_node(buf, rest, &open, look);
+    }
+
+    /// A tabs node's open tab, and the bar of its tabs' titles, that one
+    /// marked; `None` without tabs.
+    pub(super) fn tab_bar(
+        &self,
+        key: &str,
+        node: &Value,
+        look: &Look,
+    ) -> Option<(String, Line<'static>)> {
         let tabs: Vec<String> = self
             .children(node, "children", look)
             .into_iter()
             .filter(|tab| self.page.nodes[tab]["kind"] == "tab")
             .collect();
-        if tabs.is_empty() {
-            return;
-        }
-        let open = self.tabs.get(key).copied().unwrap_or(0).min(tabs.len() - 1);
+        let open = self
+            .tabs
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+            .min(tabs.len().checked_sub(1)?);
         let spans: Vec<Span> = tabs
             .iter()
             .enumerate()
@@ -1312,17 +1334,7 @@ impl View {
                 }
             })
             .collect();
-        render(
-            buf,
-            Paragraph::new(Line::from(spans)),
-            Rect { height: 1, ..area },
-        );
-        let rest = Rect {
-            y: area.y + 1,
-            height: area.height.saturating_sub(1),
-            ..area
-        };
-        self.draw_node(buf, rest, &tabs[open], look);
+        Some((tabs[open].clone(), Line::from(spans)))
     }
 
     fn draw_lanes(&self, buf: &mut Buffer, area: Rect, key: &str, node: &Value, look: &Look) {

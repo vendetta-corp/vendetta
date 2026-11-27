@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, ensure};
+use serde::de::DeserializeOwned;
 use std::{
     env,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions, TryLockError},
+    io::{Read, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
@@ -97,6 +99,108 @@ pub fn open_state_file(dir: &Path, name: &str, create: bool) -> Result<File> {
     Ok(file)
 }
 
+/// The bytes of private state file `name` in `dir` (see [`open_state_file`]),
+/// `None` when it is missing; `too_large` when it holds more than `max_bytes`.
+pub fn read_state(
+    dir: &Path,
+    name: &str,
+    max_bytes: u64,
+    too_large: impl std::fmt::Display,
+) -> Result<Option<Vec<u8>>> {
+    let file = match open_state_file(dir, name, false) {
+        Ok(file) => file,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut raw = Vec::new();
+    file.take(max_bytes + 1).read_to_end(&mut raw)?;
+    ensure!(raw.len() as u64 <= max_bytes, "{too_large}");
+    Ok(Some(raw))
+}
+
+/// [`read_state`] parsed as JSON, `invalid` when it does not parse; the
+/// default when the file is missing.
+pub fn load_state<T: DeserializeOwned + Default>(
+    dir: &Path,
+    name: &str,
+    max_bytes: u64,
+    too_large: impl std::fmt::Display,
+    invalid: impl std::fmt::Display,
+) -> Result<T> {
+    match read_state(dir, name, max_bytes, too_large)? {
+        Some(raw) => serde_json::from_slice(&raw).with_context(|| invalid.to_string()),
+        None => Ok(T::default()),
+    }
+}
+
+/// How [`write_atomic`] writes.
+#[derive(Clone, Copy, Debug)]
+pub struct Atomic {
+    /// The new file's mode.
+    pub mode: u32,
+    /// Sync the file before it replaces the old one.
+    pub sync: bool,
+    /// Sync its folder after.
+    pub sync_folder: bool,
+}
+
+impl Atomic {
+    /// Mode 0600, synced: for state files.
+    pub const PRIVATE: Self = Self {
+        mode: 0o600,
+        sync: true,
+        sync_folder: true,
+    };
+    /// Mode 0600, not synced: for files whose loss on a crash is harmless.
+    pub const UNSYNCED: Self = Self {
+        mode: 0o600,
+        sync: false,
+        sync_folder: false,
+    };
+}
+
+/// Writes `raw` to `temporary`, a new file, and renames it over
+/// `destination`, in the same folder; removes `temporary` when any step fails.
+/// The temporary is created new, so never through a link.
+pub fn write_atomic(temporary: &Path, destination: &Path, raw: &[u8], how: Atomic) -> Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(how.mode)
+        .custom_flags(NOFOLLOW)
+        .open(temporary)?;
+    let result = (|| -> Result<()> {
+        file.write_all(raw)?;
+        if how.sync {
+            file.sync_all()?;
+        }
+        fs::rename(temporary, destination)?;
+        if how.sync_folder {
+            let folder = destination
+                .parent()
+                .filter(|folder| !folder.as_os_str().is_empty());
+            File::open(folder.unwrap_or(Path::new(".")))?.sync_all()?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+/// [`write_atomic`] with [`Atomic::PRIVATE`] into `dir`: `name`, through
+/// the temporary `temporary` beside it.
+pub fn write_state(dir: &Path, name: &str, temporary: &str, raw: &[u8]) -> Result<()> {
+    write_atomic(&dir.join(temporary), &dir.join(name), raw, Atomic::PRIVATE)
+}
+
 /// Try to take an exclusive lock on a state file. `None` means it is held.
 pub fn lock_state_file(dir: &Path, name: &str) -> Result<Option<File>> {
     let file = open_state_file(dir, name, true)?;
@@ -125,6 +229,41 @@ pub fn launch_lock(dir: &Path) -> Result<File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_files_are_written_whole_and_private_and_read_within_their_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = &temp.path().join("state");
+        private_state_directory(dir).unwrap();
+        let missing: Vec<u8> = load_state(dir, "a.json", 8, "big", "bad").unwrap();
+        assert!(missing.is_empty());
+        write_state(dir, "a.json", ".a.tmp", b"[1,2]").unwrap();
+        let mode = fs::metadata(dir.join("a.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert!(!dir.join(".a.tmp").exists());
+        assert_eq!(
+            load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap(),
+            [1, 2]
+        );
+        let error = load_state::<Vec<u8>>(dir, "a.json", 4, "big", "bad").unwrap_err();
+        assert_eq!(format!("{error:#}"), "big");
+        write_state(dir, "a.json", ".a.tmp", b"nope").unwrap();
+        let error = load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap_err();
+        assert!(format!("{error:#}").starts_with("bad: "), "{error:#}");
+        // A failed write leaves the old file and no temporary.
+        fs::create_dir(dir.join("b.json")).unwrap();
+        fs::write(dir.join("b.json/x"), "").unwrap();
+        assert!(write_state(dir, "b.json", ".b.tmp", b"[]").is_err());
+        assert!(!dir.join(".b.tmp").exists());
+        // A taken temporary is never written through.
+        std::os::unix::fs::symlink(dir.join("a.json"), dir.join(".c.tmp")).unwrap();
+        assert!(write_state(dir, "c.json", ".c.tmp", b"[]").is_err());
+        assert_eq!(fs::read(dir.join("a.json")).unwrap(), b"nope");
+    }
 
     #[test]
     fn a_process_state_root_resolves_from_its_environment_as_our_own_does() {

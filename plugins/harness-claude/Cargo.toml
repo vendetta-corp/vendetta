@@ -20,5 +20,6 @@ vendetta-harness = { path = "../../crates/harness" }
 vendetta-protocol = { path = "../../crates/protocol" }
 
 [dev-dependencies]
+sha2.workspace = true
 tempfile.workspace = true
 vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

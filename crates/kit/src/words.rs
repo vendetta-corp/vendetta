@@ -16,6 +16,7 @@ fn fixed(value: f64, decimals: usize) -> String {
 }
 
 /// A count of tokens as 950, 12.3k, or 4.5M.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_tokens"))]
 pub fn tokens(count: i64) -> String {
     let short = |value: f64, unit: &str| {
         let text = if value < 100.0 {
@@ -35,6 +36,7 @@ pub fn tokens(count: i64) -> String {
 }
 
 /// How long until a time: "2h 14m", "3d 4h", "12m", or "now" within a minute.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_countdown"))]
 pub fn countdown(at_ms: i64, now_ms: i64) -> String {
     let seconds = ((at_ms - now_ms) as f64 / 1000.0).round() as i64;
     if seconds <= 59 {
@@ -60,6 +62,7 @@ pub fn countdown(at_ms: i64, now_ms: i64) -> String {
 }
 
 /// How long ago, briefly: "now", "5m", "3h", "2d"; nothing when the time is unknown.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_ago"))]
 pub fn ago(ms: i64, now_ms: i64) -> String {
     if ms <= 0 {
         return String::new();
@@ -79,6 +82,7 @@ pub fn ago(ms: i64, now_ms: i64) -> String {
 /// When auto-delete removes a stopped conversation, as its row says it: in
 /// days, hours under a day, minutes under an hour, each rounded down, and
 /// "Deletes soon" once due.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_deletes_in"))]
 pub fn deletes_in(deletes_ms: i64, now_ms: i64) -> String {
     let whole = ((deletes_ms - now_ms) as f64 / 60_000.0).floor() as i64;
     if whole < 1 {
@@ -94,6 +98,7 @@ pub fn deletes_in(deletes_ms: i64, now_ms: i64) -> String {
 
 /// How long an agent's status has gone unreported, as its chat says it:
 /// "Status stale for 3h", from when it last was.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_stale_for"))]
 pub fn stale_for(stale_ms: i64, now_ms: i64) -> String {
     match ago(stale_ms, now_ms).as_str() {
         "" | "now" => "Status stale".to_owned(),
@@ -112,6 +117,8 @@ pub fn provider_name(harnesses: &[Harness], provider: &str) -> String {
 }
 
 /// A plan as people write it: "max 20x" is "Max 20x".
+#[cfg_attr(feature = "ffi", uniffi::export(name = "words_plan_name"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = wordsPlanName))]
 pub fn plan_name(plan: &str) -> String {
     plan.split(' ')
         .filter(|word| !word.is_empty())

@@ -30,7 +30,7 @@ Then follow [Install](/start/install/).
 | The desktop HUD | Hyprland with GTK 4.20 or newer and gtk4-layer-shell, or macOS with the Vendetta app. |
 | Desktop dictation | On Hyprland: the HUD's requirements, `hyprctl` with the Lua API, and `wl-copy`. On macOS: the Vendetta app. |
 | Desktop-wide shortcuts | Hyprland with its Lua config, or macOS with the Vendetta app. |
-| Desktop notifications | On Linux, `notify-send` and a notification daemon. On macOS, Notification Center. |
+| Desktop notifications | `[plugins.desktop-alerts]`. On Linux, `notify-send` and a notification daemon. On macOS, Notification Center. |
 | `vendetta://` links that open an agent | `xdg-mime`, on Linux. |
 | The scheduler from login | A systemd user manager on Linux; launchd on macOS. See [Run at login](/running/run-at-login/). |
 | Project machines | Docker or Podman. See [Project machines](/running/machines/). |

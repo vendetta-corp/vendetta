@@ -580,7 +580,7 @@ fn project_remove(control: &mut Control, args: &Value) -> Result<Value> {
 pub(super) fn pair_here() -> Result<Value> {
     let file = crate::agents::master_start::config_path();
     let config = crate::config::Config::load(file.map(Into::into))?;
-    let argv: Vec<OsString> = crate::plugins::pairing(&config, file, true)?
+    let argv: Vec<OsString> = vendetta_plugins::pairing(&config.plugins, file, true)?
         .into_iter()
         .map(Into::into)
         .collect();

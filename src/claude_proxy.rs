@@ -6,21 +6,17 @@
 //!
 //! Beneath it, what the admin shares besides the login
 //! (plugins/claude-proxy/AGENTS.md): skills and MCP servers picked one by one
-//! (`shared_tools`), and a person's or machine's side of them (`shared_reload`).
+//! (`shared_tools`).
 //! The MCP server a target's Claude starts for a shared server is the
 //! plugin's library (`vendetta_claude_proxy::mcp_bridge`), run by
 //! `vendetta mcp-bridge` since machines carry only `vendetta`.
 
-pub(crate) mod shared_reload;
 pub(crate) mod shared_tools;
 
 use anyhow::{Context, Result};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{
-    path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
-};
+use std::path::{Path, PathBuf};
 
 /// The admin's name as this person's directory has it; inside a machine, or
 /// unknown, "the admin": what a shared server's bridge calls them.
@@ -277,10 +273,7 @@ pub fn targets_value() -> Result<Value> {
     Ok(json!({ "targets": current_targets()? }))
 }
 
-fn reports() -> &'static Mutex<Option<Value>> {
-    static REPORT: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
-    REPORT.get_or_init(Mutex::default)
-}
+static REPORT: crate::proxies::Report = crate::proxies::Report::new();
 
 /// A report's shape, checked before it is kept: the source and the targets,
 /// with nothing beside the fields the status shows.
@@ -328,22 +321,19 @@ fn valid(report: &Value) -> bool {
 /// The plugin's report, kept until the next. Returns whether it changed.
 pub fn report(report: Value) -> Result<bool> {
     anyhow::ensure!(valid(&report), "proxy_report takes {{source, targets}}");
-    let mut kept = reports().lock().unwrap();
-    let changed = kept.as_ref() != Some(&report);
-    *kept = Some(report);
-    Ok(changed)
+    Ok(REPORT.keep(report))
 }
 
 /// The plugin ended: its report goes with it.
 pub fn forget() {
-    reports().lock().unwrap().take();
+    REPORT.forget();
 }
 
 /// Every target's in-use counts, to tell when sharing lists should hear of them.
 pub fn mcp_in_use_all() -> Value {
-    let report = reports().lock().unwrap();
     json!(
-        report
+        REPORT
+            .get()
             .as_ref()
             .and_then(|report| report["targets"].as_array())
             .into_iter()
@@ -355,85 +345,7 @@ pub fn mcp_in_use_all() -> Value {
 
 /// `claude_login`: the latest report, or that the plugin is not running.
 pub fn status() -> Value {
-    match reports().lock().unwrap().clone() {
-        Some(mut report) => {
-            report["plugin"] = json!("running");
-            report
-        }
-        None => json!({"source": null, "targets": [], "plugin": "unavailable"}),
-    }
-}
-
-/// `vendetta claude-proxy status [--json]`.
-pub fn status_command(json_output: bool) -> Result<()> {
-    let client = vendetta_protocol::Client::connect(
-        &vendetta_protocol::socket_path()?,
-        "claude-proxy-status",
-    )
-    .context("The worker is not running: vendetta notify start")?;
-    let status = client.call("claude_login", json!({}))?;
-    if json_output {
-        println!("{}", serde_json::to_string_pretty(&status)?);
-        return Ok(());
-    }
-    print!("{}", describe(&status, crate::proxies::now_ms()));
-    Ok(())
-}
-
-/// The status as text: the login, then one line per target.
-pub fn describe(status: &Value, now: u64) -> String {
-    let mut out = String::new();
-    if status["plugin"] == "unavailable" {
-        out.push_str(
-            "The Claude proxy is not running: add [plugins.claude-proxy] and restart the worker.\n",
-        );
-        return out;
-    }
-    let source = &status["source"];
-    if source["present"] == true {
-        match source["expires_ms"].as_u64() {
-            Some(expires) if expires > now => out.push_str(&format!(
-                "Claude login: present, expires in {}m",
-                (expires - now) / 60_000
-            )),
-            Some(_) => out.push_str("Claude login: present, expired"),
-            None => out.push_str("Claude login: present"),
-        }
-    } else {
-        out.push_str("Claude login: none (run /login in Claude)");
-    }
-    if let Some(refresh) = source["refresh"].as_str() {
-        out.push_str(&format!("; last refresh {refresh}"));
-        if let Some(at) = source["refreshed_ms"].as_u64() {
-            out.push_str(&format!(" {}", crate::proxies::ago(now, at)));
-        }
-    }
-    out.push('\n');
-    let targets = status["targets"].as_array().cloned().unwrap_or_default();
-    if targets.is_empty() {
-        out.push_str("No targets: no machines or instances use it yet.\n");
-    }
-    for target in targets {
-        let used = target["last_used_ms"]
-            .as_u64()
-            .map_or("never used".to_owned(), |at| {
-                format!("used {}", crate::proxies::ago(now, at))
-            });
-        out.push_str(&format!(
-            "  {:<40} {:<8} {}, {} requests, {} in / {} out tokens{}\n",
-            target["id"].as_str().unwrap_or("?"),
-            target["state"].as_str().unwrap_or("?"),
-            used,
-            target["requests"].as_u64().unwrap_or(0),
-            target["input_tokens"].as_u64().unwrap_or(0),
-            target["output_tokens"].as_u64().unwrap_or(0),
-            target["error"]
-                .as_str()
-                .map(|e| format!(" ({e})"))
-                .unwrap_or_default(),
-        ));
-    }
-    out
+    REPORT.status()
 }
 
 #[cfg(test)]
@@ -495,25 +407,5 @@ mod tests {
         extra["targets"][0]["authorization"] = json!("x");
         assert!(!valid(&extra));
         assert!(!valid(&json!({"source": {}, "targets": [], "more": 1})));
-    }
-
-    #[test]
-    fn the_status_reads_as_text() {
-        let now = 10_000_000;
-        let status = json!({"plugin": "running",
-            "source": {"present": true, "expires_ms": now + 3_600_000, "refreshed_ms": now - 120_000, "refresh": "ok"},
-            "targets": [{"id": "machine:groceries", "state": "active", "last_used_ms": now - 5000,
-                         "requests": 3, "input_tokens": 10, "output_tokens": 2, "error": null}]});
-        let text = describe(&status, now);
-        assert!(
-            text.starts_with("Claude login: present, expires in 60m; last refresh ok 2m ago\n"),
-            "{text}"
-        );
-        assert!(text.contains("machine:groceries"), "{text}");
-        assert!(
-            text.contains("active   used 5s ago, 3 requests, 10 in / 2 out tokens"),
-            "{text}"
-        );
-        assert!(describe(&json!({"plugin": "unavailable"}), now).contains("not running"));
     }
 }

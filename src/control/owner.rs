@@ -209,7 +209,7 @@ impl Gate {
     /// Whether the caller is the schedule worker of this state directory, as
     /// its record says.
     pub(crate) fn scheduler(&self) -> bool {
-        self.alive() && crate::scheduling::is_worker(self.pid)
+        self.alive() && vendetta_scheduler::is_worker(self.pid)
     }
 
     /// Rules 1 and 2.

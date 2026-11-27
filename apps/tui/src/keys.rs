@@ -167,6 +167,12 @@ struct Binding {
     modifiers: KeyModifiers,
 }
 
+/// A key without Ctrl or Alt: one that types, or a plain command key.
+pub(crate) fn plain(key: &KeyEvent) -> bool {
+    !key.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+}
+
 fn normalize(code: KeyCode, mut modifiers: KeyModifiers) -> Binding {
     let code = match code {
         KeyCode::Char(c) => {
@@ -546,6 +552,11 @@ impl Keys {
             .map(|(label, _)| label.as_str())
             .collect::<Vec<_>>()
             .join("/")
+    }
+
+    /// Two actions' keys as one hint: the first's, a slash, the second's.
+    pub fn pair(&self, first: Action, second: Action) -> String {
+        format!("{}/{}", self.label(first), self.label(second))
     }
 
     /// The first of `action`'s keys, for a hint with little room.

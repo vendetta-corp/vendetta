@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
-use std::io::Read;
 use std::path::PathBuf;
 
 /// Waiting prompts kept; the oldest past this is forgotten.
@@ -557,52 +556,23 @@ pub(crate) fn save(prompts: &std::sync::Mutex<Prompts>) {
 }
 
 fn read_remembered(directory: &std::path::Path) -> Result<Vec<Remembered>> {
-    let file = match vendetta_protocol::open_state_file(directory, REMEMBERED_FILE, false) {
-        Ok(file) => file,
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            return Ok(Vec::new());
-        }
-        Err(error) => return Err(error),
-    };
-    let mut raw = Vec::new();
-    file.take(MAX_REMEMBERED_BYTES + 1).read_to_end(&mut raw)?;
-    anyhow::ensure!(
-        raw.len() as u64 <= MAX_REMEMBERED_BYTES,
-        "Saved prompt origins exceed their size limit"
-    );
-    Ok(serde_json::from_slice(&raw)?)
+    let raw = vendetta_protocol::read_state(
+        directory,
+        REMEMBERED_FILE,
+        MAX_REMEMBERED_BYTES,
+        "Saved prompt origins exceed their size limit",
+    )?;
+    Ok(raw
+        .map(|raw| serde_json::from_slice(&raw))
+        .transpose()?
+        .unwrap_or_default())
 }
 
 fn write_remembered(directory: &std::path::Path, remembered: &VecDeque<Remembered>) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     vendetta_protocol::private_state_directory(directory)?;
     let raw = serde_json::to_vec(remembered)?;
-    let temporary = directory.join(format!(
-        "{}.prompt-origins.tmp",
-        vendetta_protocol::process::uuid()?
-    ));
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&raw)?;
-        file.sync_all()?;
-        std::fs::rename(&temporary, directory.join(REMEMBERED_FILE))?;
-        std::fs::File::open(directory)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
+    let temporary = format!("{}.prompt-origins.tmp", vendetta_protocol::process::uuid()?);
+    vendetta_protocol::write_state(directory, REMEMBERED_FILE, &temporary, &raw)
 }
 
 #[cfg(test)]

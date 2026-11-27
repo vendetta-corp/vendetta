@@ -64,7 +64,7 @@ impl Router {
     /// app's devices, and only one its terminal takes an answer to.
     fn dialog_question(&mut self, agent: &Agent) -> Result<Option<vendetta_protocol::Question>> {
         let key = &agent.conversation_key;
-        if !self.transport.approval_buttons()
+        if !self.transport.capabilities().approval_buttons
             || agent.state != AgentState::Input
             || agent.question_pending
         {
@@ -150,7 +150,7 @@ impl Router {
             .context("Question is no longer active")?;
         let (text, markup) = draft.render()?;
         self.unannounced.remove(key);
-        let card = if self.transport.question_cards() {
+        let card = if self.transport.capabilities().question_cards {
             Some(serde_json::to_value(draft.card()?)?)
         } else {
             None
@@ -187,7 +187,9 @@ impl Router {
         key: &str,
         destination: &Destination,
     ) -> Result<()> {
-        if self.transport.question_cards() && !self.state.topics[index].question_menus.is_empty() {
+        if self.transport.capabilities().question_cards
+            && !self.state.topics[index].question_menus.is_empty()
+        {
             return Ok(());
         }
         self.show_question(key, destination)
@@ -346,7 +348,7 @@ impl Router {
     /// Shows Allow/Deny for the agent's open permission dialog where the owner
     /// can answer it, and takes them away once it closes. True while shown.
     pub(super) fn sync_approval(&mut self, index: usize, agent: &Agent) -> Result<bool> {
-        if !self.transport.approval_buttons() {
+        if !self.transport.capabilities().approval_buttons {
             return Ok(false);
         }
         let open = if agent.state == AgentState::Approval {
@@ -455,7 +457,7 @@ impl Router {
             return Ok(());
         };
         // One the owner answers here is its question card instead.
-        if self.transport.approval_buttons() && open.answer.is_some() {
+        if self.transport.capabilities().approval_buttons && open.answer.is_some() {
             return Ok(());
         }
         let notice = DialogNotice {
@@ -564,7 +566,7 @@ impl Router {
         let pending = self.sync_question(index, agent, false);
         let pending = self.input_preflight(update, pending)?;
         let key = &agent.conversation_key;
-        let holds = self.transport.holds_input_behind_questions()
+        let holds = self.transport.capabilities().holds_input_behind_questions
             && update.callback.is_none()
             && update.reply_to.is_none()
             && update.voice.is_none()
@@ -660,7 +662,7 @@ impl Router {
                     None => update.reply_to.clone().filter(|_| to_menu),
                 };
                 let turned = match menu {
-                    Some(menu) if self.transport.question_cards() => {
+                    Some(menu) if self.transport.capabilities().question_cards => {
                         self.turn_question_page(key, &update.destination, &menu)
                     }
                     _ => false,
@@ -677,7 +679,7 @@ impl Router {
                     .message_id
                     .clone();
                 // A card's client replies to the card from its composer.
-                let id = if self.transport.question_cards() {
+                let id = if self.transport.capabilities().question_cards {
                     self.callback_notice(update, "Type your answer below.");
                     menu.clone()
                 } else {
@@ -776,7 +778,7 @@ impl Router {
         );
         // Clients that draw question cards show the answer as one too.
         let mut parts = self.transport.render(&summary, Format::Plain)?;
-        if self.transport.question_cards()
+        if self.transport.capabilities().question_cards
             && let (Some(answered), Some(last)) = (answered, parts.last_mut())
         {
             last.payload["answered"] = serde_json::to_value(answered)?;

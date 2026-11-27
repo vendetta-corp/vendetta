@@ -20,6 +20,7 @@ plugin can ask but never decide.
 | `shortcuts` | Desktop-wide keys on Hyprland and macOS, for actions Vendetta and its plugins offer by name; brings windows forward for the worker (`focus_window`) | `[plugins.shortcuts]` and its `keys` | [Anywhere on the desktop](terminals.md#anywhere-on-the-desktop) |
 | `speech` | Speech to text for voice notes and dictation, and the voice the apps read replies in | `[plugins.speech]`, with its `transcription` and `narration` tables | [Voice](voice.md) |
 | `dictation` | Push-to-talk into the focused agent or window | `[plugins.dictation]`, with keys for its actions in `[plugins.shortcuts]` | [Dictation](voice.md#dictation) |
+| `desktop-alerts` | Alerts as desktop notifications: `notify-send` on Linux, Notification Center on macOS | `[plugins.desktop-alerts]` | [Notifications](notifications.md#desktop-alerts) |
 | `ntfy` | Alerts on your phone through an [ntfy](https://ntfy.sh) topic | `[plugins.ntfy] url` | [Notifications](notifications.md#ntfy) |
 | `webhooks` | URLs that run a schedule when a service calls them | `[plugins.webhooks]` and its `hooks` | [Webhooks](webhooks.md) |
 | `claude-proxy` | Your Claude login for container projects, yours and people's, through Unix sockets of their own, never a copy, and the skills and MCP servers you share | `[plugins.claude-proxy]` | [Claude proxy](#claude-proxy), [machines](machines.md#your-claude-login) |
@@ -35,7 +36,7 @@ plugin can ask but never decide.
 | `harness-omp` | omp's agents: launched, resumed, and changed to another model live, their transcripts read, their questions, images, and reports answered through the extension `vendetta install omp` puts in `~/.omp/agent/extensions` | On when installed; `[plugins.harness-omp] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-opencode` | OpenCode's agents: launched and resumed, their questions and images answered through the plugin `vendetta install opencode` puts in its config folder | On when installed; `[plugins.harness-opencode] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-gemini` | Gemini CLI's agents and their state, from the hooks `vendetta install gemini` adds to its settings | On when installed; `[plugins.harness-gemini] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
-| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary | On when installed; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
+| `harness-claude` | Claude Code's agents: their transcripts, usage and limits, launches, and the Mod `vendetta install claude` puts in Claude's folder, whose helper is this plugin's binary; in machines, it reloads sessions for what the admin shares (`claude-shared`) | On when installed; `[plugins.harness-claude] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-codex` | Codex's agents, their state from their rollouts and the hooks `vendetta install codex` adds, their conversations, usage, and launches | On when installed; `[plugins.harness-codex] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 | `harness-aider` | Aider's agents and their state, run through the `vendetta-aider` launcher `vendetta install aider` writes | On when installed; `[plugins.harness-aider] enabled = false` turns it off | [Provider integrations](install.md#provider-integrations) |
 
@@ -194,6 +195,9 @@ says what to do:
 ]
 ```
 
+The plugin sends these steps and the snippet with its report; a plugin of your own that
+exposes sends its own (`note`, `fix_steps`, [protocol](protocol.md#tailscale)).
+
 The host must be a tagged machine (`tailscale up --advertise-tags=…`): Services are
 hosted only by tagged nodes, and the plugin serves names only there. People who reach
 this machine through a node share, not as members of the tailnet, may not reach its
@@ -334,6 +338,8 @@ chooser, and agents. It declares them with `set_services`, naming who may call e
 (`plugin`, `owner`, `master`, `any`; the worker always may), a deadline, and size bounds;
 the worker checks every caller and carries each call as a `service_call` event the plugin
 reads with `service_take` and answers with `service_reply`. A call is never resent. A
+method that declares `remote: ["host"]` or `["admin"]` also takes calls from a machine's
+host or the admin's worker (`service_call` with `at`, [protocol](protocol.md#calls-across-workers)). A
 plugin that serves something may also raise its change event (`raise_event`) and keep
 schedules of its own under its name (`schedule_upsert`, `schedule_remove`). See
 [protocol](protocol.md#services); `tests/services.py` runs a scripted one.
@@ -426,7 +432,8 @@ claim, registers nothing; `vendetta config check` and the worker's log say so.
 
 Vendetta's own: `vendetta tui`, the chooser, on unless `[plugins.tui] enabled = false`,
 `vendetta app` (`pair`, `devices`, `revoke`, `recovery`) while `[plugins.app]` is on,
-`vendetta telegram recovery` and `vendetta discord recovery` while theirs are on, `vendetta diff` ([changes](changes.md)) while
+`vendetta telegram recovery`, `vendetta discord recovery`, `vendetta claude-proxy status`, and
+`vendetta git-proxy status` while theirs are on, `vendetta diff` ([changes](changes.md)) while
 `[plugins.diff]` is on, and `vendetta apps` ([marketplace](marketplace.md)) while `[plugins.apps]` is on.
 
 ### Roles
@@ -444,7 +451,8 @@ holds each role, so turn Vendetta's off (`enabled = false`) when yours takes it.
 
 `approves_secrets` is Vendetta's alone, held by `app`, `telegram`, and `discord`: they may
 call the owner's secrets methods (`secret_requests`, `secret_decide`, and the others
-[Secrets](protocol.md#secrets) lists) for a paired device. No table grants it.
+[Secrets](protocol.md#secrets) lists) for a paired device, and delete a conversation the
+owner keeps. No table grants it.
 
 The worker applies a saved config by itself: it starts a plugin turned on, stops one
 turned off, and restarts one whose table changed
@@ -610,13 +618,38 @@ runs this example, and is a starting point for a test of your own.
 |---|---|
 | Any process of yours | The agent tools (list, read, send, interrupt, create, resume, schedules), questions, progress, history, alerts |
 | Supervised plugins and your chooser | The overview, project colours, live terminal screens, schedule snapshots, confirmed deletions, answering approvals |
-| Supervised plugins only | Health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name; a harness plugin, its harness's declaration |
+| Supervised plugins only | The activity feed, health reports, speech to text, dictation reports, deletion requests, webhook runs, their own services and schedules, prompts to an agent in their own name, annotations on agents and notes for their chats; a harness plugin, its harness's declaration |
 
 A plugin that needs to tell an agent something calls `plugin_prompt {id, text, label?}`
 with an `id` from its own `list_agents`: the chat shows the prompt as the plugin's,
 under `label` (else the plugin's name), never as yours, and the agent reads it as a
-prompt like any other. A plugin's own command, run by an agent (`vendetta NAME`),
+prompt like any other. A plugin that marks an agent, such as "reload pending", sets up to 4 keys on its
+conversation with `annotate_agents`; they show on its `list_agents` and `list_history`
+entries under the plugin's name until the plugin's connection ends. `agent_note` posts one
+line in the agent's chat. [Annotations and notes](protocol.md#annotations-and-notes) has
+the bounds. A plugin's own command, run by an agent (`vendetta NAME`),
 reaches it with `plugin_call`, which says which agent asks.
+
+### Following what agents do
+
+The activity feed lists each agent's finished turn, question, approval, error, and
+exit, with its text and where it went: to you, to its managers, or nowhere because
+you muted it. An overview, a log, or an automation reads it the same way:
+
+```python
+call("subscribe", {"topics": ["activity"]})
+seq = call("activity", {"after": 0})["seq"]   # a baseline: what was there is handled
+# on each `activity` or `resync` event:
+answer = call("activity", {"after": seq})
+seq = answer["seq"]
+for entry in answer["events"]:                # oldest first
+    handle(entry["kind"], entry["conversation_key"], entry["text"], entry["route"])
+# answer["lost"]: entries were dropped, or the worker restarted; start over from these
+```
+
+The worker keeps the newest 512 entries in memory, and only while a plugin
+subscribes; it numbers them from 1 again after a restart. The fields are in
+[the protocol](protocol.md#activity).
 
 Being supervised keeps other clients from these methods by accident. It is not a
 security boundary, since anything running as you can do what you can.
@@ -709,7 +742,7 @@ and `next_event`, and `uncertain(&error)` tells you when a request must not be r
 
 1. Put the crate in `plugins/<name>`, with a binary named `vendetta-<name>`. Add it to
    `default-members` in `Cargo.toml` unless it needs system libraries.
-2. Add the name and its manifest to `SHIPPED` in `src/plugins.rs`, so that it needs no
+2. Add the name and its manifest to `SHIPPED` in `crates/plugins/src/lib.rs`, so that it needs no
    `command`.
 3. Install the binary from `install.sh`.
 4. Have its config reject unknown keys while accepting `command` and `enabled` (and, for
@@ -759,7 +792,7 @@ language implements the calls of `Harness` in
 4. Its integration files (hook settings, an extension, a launcher) live in the plugin;
    `install` writes them with `install_extension_file` or merges its hooks, and
    `vendetta install NAME` runs it.
-5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `src/plugins.rs` and its
+5. To ship it, add `("harness-NAME", HARNESS)` to `SHIPPED` in `crates/plugins/src/lib.rs` and its
    binary to `install.sh`. Otherwise run it as your own `[plugins.harness-NAME]` table
    with `command` and `harness = true`.
 6. Tests: `vendetta_harness::conformance::run` over its fixtures (the `conformance`

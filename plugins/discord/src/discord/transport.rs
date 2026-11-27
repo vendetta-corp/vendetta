@@ -3,6 +3,24 @@
 use super::attachments::gallery_attachment;
 use super::payload::{has_any_controls, prepare_edit};
 use super::*;
+use vendetta_chat_router::Capabilities;
+
+/// A REST request with its credential, if any, and what is left of its deadline.
+fn prepare<B>(
+    request: ureq::RequestBuilder<B>,
+    authorization: Option<&str>,
+    remaining: Duration,
+) -> ureq::RequestBuilder<B> {
+    let request = match authorization {
+        Some(authorization) => request.header("Authorization", authorization),
+        None => request,
+    };
+    request
+        .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
+        .config()
+        .timeout_global(Some(remaining))
+        .build()
+}
 
 impl Discord {
     fn endpoint(&self) -> &str {
@@ -74,22 +92,7 @@ impl Discord {
                 } else {
                     self.agent.delete(&url)
                 };
-                let request = if authenticated {
-                    request.header("Authorization", &authorization)
-                } else {
-                    request
-                };
-                let request = request
-                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
-                    .config()
-                    .timeout_global(Some(remaining));
-                #[cfg(test)]
-                let request = if self.endpoint.is_some() {
-                    request.https_only(false).proxy(None)
-                } else {
-                    request
-                };
-                request.build().call()
+                prepare(request, authenticated.then_some(&*authorization), remaining).call()
             } else {
                 ensure!(
                     matches!(method, "POST" | "PATCH" | "PUT"),
@@ -102,22 +105,8 @@ impl Discord {
                 } else {
                     self.agent.patch(&url)
                 };
-                let request = if authenticated {
-                    request.header("Authorization", &authorization)
-                } else {
-                    request
-                };
-                let request = request
-                    .header("User-Agent", "Vendetta (Discord messaging, 0.1)")
-                    .config()
-                    .timeout_global(Some(remaining));
-                #[cfg(test)]
-                let request = if self.endpoint.is_some() {
-                    request.https_only(false).proxy(None)
-                } else {
-                    request
-                };
-                request.build().send_json(payload.unwrap_or(&Value::Null))
+                prepare(request, authenticated.then_some(&*authorization), remaining)
+                    .send_json(payload.unwrap_or(&Value::Null))
             };
             if self.status_mode.get() {
                 // Successful rate headers describe only that route's bucket,
@@ -240,17 +229,17 @@ impl Discord {
 }
 
 impl Transport for Discord {
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            groups_projects: true,
+            deletes_unconfirmed: true,
+            stop_guards_state: false,
+            retries_voice: true,
+            ..Capabilities::default()
+        }
+    }
     fn status_drawing(&self) -> Option<std::sync::Arc<dyn crate::StatusDrawing>> {
         Some(std::sync::Arc::new(crate::presentation::Drawing))
-    }
-    fn deletes_unconfirmed(&self) -> bool {
-        true
-    }
-    fn stop_guards_state(&self) -> bool {
-        false
-    }
-    fn retries_voice(&self) -> bool {
-        true
     }
     fn status_root(&self) -> Option<Destination> {
         Some(Destination {
@@ -357,10 +346,6 @@ impl Transport for Discord {
             destination: destination.clone(),
             message_id: id.parse().ok()?,
         })
-    }
-
-    fn groups_projects(&self) -> bool {
-        true
     }
 
     fn create_group(&mut self, project: &str) -> Result<String> {
@@ -574,12 +559,6 @@ impl Transport for Discord {
                 )
                 .config()
                 .timeout_global(Some(remaining));
-            #[cfg(test)]
-            let request = if self.endpoint.is_some() {
-                request.https_only(false).proxy(None)
-            } else {
-                request
-            };
             // Rebuild only borrowed readers, and only after an explicit confirmed 429.
             let mut body = prefix
                 .as_bytes()

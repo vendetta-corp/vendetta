@@ -57,7 +57,7 @@ pub(crate) fn available() -> Available {
     Available {
         claude: crate::claude_proxy::status()["plugin"] == "running",
         git: crate::git_proxy::status()["plugin"] == "running",
-        voice: crate::people::shared_services::gives(&crate::plugins::services::shared()),
+        voice: crate::people::shared_services::gives(&vendetta_plugins::services::shared()),
         skills: crate::claude_proxy::shared_tools::reported("skills").is_some(),
         passwords: !crate::secrets::providers::served().is_empty(),
     }
@@ -111,7 +111,7 @@ pub(crate) fn shown(what: &What, to: &To) -> Shown {
         What::Voice => Shown {
             title: "Voice".into(),
             detail: "Transcription and reading aloud".into(),
-            state: if crate::people::shared_services::gives(&crate::plugins::services::shared()) {
+            state: if crate::people::shared_services::gives(&vendetta_plugins::services::shared()) {
                 State::Ok
             } else {
                 State::Unavailable

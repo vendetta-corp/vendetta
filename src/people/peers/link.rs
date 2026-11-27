@@ -12,7 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use vendetta_protocol::{Client, Event, Topic, peer_key};
+use vendetta_protocol::{Client, Event, peer_key};
 
 /// Each listing refresh's calls take at most this long.
 const REFRESH_CALL: Duration = Duration::from_secs(10);
@@ -398,16 +398,7 @@ fn linked(
     client.call_timeout(
         "subscribe",
         serde_json::to_value(vendetta_protocol::Subscribe {
-            topics: vec![
-                Topic::Agents,
-                Topic::History,
-                Topic::Teams,
-                Topic::Transcripts,
-                Topic::Prompts,
-                Topic::Shares,
-                Topic::People,
-                Topic::Ui,
-            ],
+            topics: super::serve::TOPICS.to_vec(),
         })?,
         REFRESH_CALL,
     )?;
@@ -415,7 +406,6 @@ fn linked(
     set_state(peers, link, State::Linked);
     let person = link.name();
     *link.build.lock().unwrap() = hello["build"].as_str().map(str::to_owned);
-    crate::people::sharing::reload::linked(&person);
     let mut last = Instant::now() - REFRESH_EVERY;
     let mut last_full = last;
     // Their prompts as last read, and whether an event asked to read them

@@ -42,13 +42,13 @@ impl App {
                     MUTED,
                 ));
             }
-            if self.entry_kept(entry) {
+            if self.entry_in(entry, &self.teams.kept) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Kept)),
                     KEPT,
                 ));
             }
-            if self.entry_ephemeral(entry) {
+            if self.entry_in(entry, &self.teams.ephemeral) {
                 marks.push(Span::styled(
                     format!("{} ", self.icons.get(Icon::Ephemeral)),
                     EPHEMERAL,
@@ -295,42 +295,7 @@ impl App {
         }
         lines.push(Line::raw(""));
         lines.push(Line::styled(note, muted));
-        let area = frame.area();
-        let width = self.overlay_width(area, 84);
-        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
-        let inner = crate::dialog::modal_colored(
-            frame,
-            &title,
-            width,
-            count.saturating_add(5).min(area.height),
-            color,
-        );
-        let areas = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(inner);
-        self.help_max_scroll = count.saturating_sub(areas[1].height);
-        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
-        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
-        let keys = &self.config.keys;
-        let mut hints = vec![
-            (keys.label(Action::Confirm), confirm),
-            (keys.label(Action::Cancel), "cancel"),
-        ];
-        if self.help_max_scroll > 0 {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::PageUp),
-                    keys.label(Action::PageDown)
-                ),
-                "scroll",
-            ));
-        }
-        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+        self.draw_confirm(frame, &title, lines, 84, color, confirm);
     }
 
     /// The confirmation of a decision about a project file: what it starts
@@ -354,42 +319,7 @@ impl App {
             confirm.note.clone(),
             Style::default().fg(MUTED),
         ));
-        let area = frame.area();
-        let width = self.overlay_width(area, 96);
-        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
-        let inner = crate::dialog::modal_colored(
-            frame,
-            &title,
-            width,
-            count.saturating_add(5).min(area.height),
-            color,
-        );
-        let areas = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(inner);
-        self.help_max_scroll = count.saturating_sub(areas[1].height);
-        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
-        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
-        let keys = &self.config.keys;
-        let mut hints = vec![
-            (keys.label(Action::Confirm), confirm_label),
-            (keys.label(Action::Cancel), "cancel"),
-        ];
-        if self.help_max_scroll > 0 {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::PageUp),
-                    keys.label(Action::PageDown)
-                ),
-                "scroll",
-            ));
-        }
-        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+        self.draw_confirm(frame, &title, lines, 96, color, confirm_label);
     }
 
     /// A project file's info: what it declares and where it stands, with
@@ -435,10 +365,7 @@ impl App {
         }
         hints.push((keys.label(Action::Cancel), "close"));
         if self.help_max_scroll > 0 {
-            hints.push((
-                format!("{}/{}", keys.label(Action::Up), keys.label(Action::Down)),
-                "scroll",
-            ));
+            hints.push((keys.pair(Action::Up, Action::Down), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[1]);
     }
@@ -487,47 +414,12 @@ impl App {
             "Each agent process exits; its conversation and Telegram topic stay and can be restored from history. Agents with an open question or approval are left running.",
             muted,
         ));
-        let area = frame.area();
-        let width = self.overlay_width(area, 84);
-        let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
         let title = if targets.len() == 1 {
             "Stop this agent?".to_owned()
         } else {
             format!("Stop {} agents?", targets.len())
         };
-        let inner = crate::dialog::modal_colored(
-            frame,
-            &title,
-            width,
-            count.saturating_add(5).min(area.height),
-            crate::dialog::PEACH,
-        );
-        let areas = Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Min(1),
-            Constraint::Length(1),
-        ])
-        .split(inner);
-        self.help_max_scroll = count.saturating_sub(areas[1].height);
-        self.help_scroll = self.help_scroll.min(self.help_max_scroll);
-        frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
-        let keys = &self.config.keys;
-        let mut hints = vec![
-            (keys.label(Action::Confirm), "stop"),
-            (keys.label(Action::Cancel), "cancel"),
-        ];
-        if self.help_max_scroll > 0 {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::PageUp),
-                    keys.label(Action::PageDown)
-                ),
-                "scroll",
-            ));
-        }
-        frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+        self.draw_confirm(frame, &title, lines, 84, crate::dialog::PEACH, "stop");
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame) {
@@ -553,21 +445,7 @@ impl App {
             screen.draw(frame, &self.config.keys, &self.icons, status);
             // Its agents' close and stop confirm over it, and a rename asks
             // for the name there.
-            match &self.mode {
-                Mode::Kill {
-                    deletion,
-                    machine_plan: _,
-                } => {
-                    let deletion = deletion.clone();
-                    self.draw_deletion(frame, &deletion);
-                }
-                Mode::Stop(targets) => {
-                    let targets = targets.clone();
-                    self.draw_stop(frame, &targets);
-                }
-                Mode::Name { .. } => self.draw_name(frame),
-                _ => {}
-            }
+            self.draw_mode_overlay(frame);
             // A launch it opened, such as New agent, shows over it.
             if let Some(dialog) = self.dialog() {
                 dialog.draw(frame, &self.context());
@@ -985,21 +863,10 @@ impl App {
                 let title = self.rename_subject().map_or_else(|| "Rename".to_owned(), |(subject, _)| format!("Rename {subject}"));
                 self.overlay(frame, &title, format!("{input}█\n{} saves · {} clears · {} cancels", self.config.keys.label(Action::Confirm), self.config.keys.label(Action::ClearInput), self.config.keys.label(Action::Cancel)), 78)
             }
-            Mode::Name { .. } => self.draw_name(frame),
+            Mode::Name { .. } | Mode::Kill { .. } | Mode::Stop(_) => self.draw_mode_overlay(frame),
             Mode::Switcher(switcher) => {
                 let switcher = switcher.clone();
                 self.draw_switcher(frame, &switcher);
-            }
-            Mode::Kill {
-                    deletion,
-                    machine_plan: _,
-                } => {
-                let deletion = deletion.clone();
-                self.draw_deletion(frame, &deletion);
-            }
-            Mode::Stop(targets) => {
-                let targets = targets.clone();
-                self.draw_stop(frame, &targets);
             }
             Mode::Absorb { .. } | Mode::Release(_) => self.draw_team(frame),
             Mode::ProjectFile(_) => self.draw_project_file(frame),
@@ -1361,14 +1228,14 @@ impl App {
             }
             if let Some(archive) = row.archive {
                 let (provider, _) = self.icons.badge(&self.history[archive].provider);
-                let muted = if self.row_muted(row) {
+                let muted = if self.row_in(row, &self.teams.muted) {
                     format!(" {}", self.icons.get(Icon::Muted))
                 } else {
                     String::new()
                 };
-                let kept = if self.row_kept(row) {
+                let kept = if self.row_in(row, &self.teams.kept) {
                     format!(" {}", self.icons.get(Icon::Kept))
-                } else if self.row_ephemeral(row) {
+                } else if self.row_in(row, &self.teams.ephemeral) {
                     format!(" {}", self.icons.get(Icon::Ephemeral))
                 } else {
                     String::new()
@@ -1429,19 +1296,19 @@ impl App {
                         &self.large_icons
                     },
                 );
-                if self.row_muted(row) {
+                if self.row_in(row, &self.teams.muted) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Muted)),
                         MUTED,
                     ));
                 }
-                if self.row_kept(row) {
+                if self.row_in(row, &self.teams.kept) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Kept)),
                         KEPT,
                     ));
                 }
-                if self.row_ephemeral(row) {
+                if self.row_in(row, &self.teams.ephemeral) {
                     badges.spans.push(Span::styled(
                         format!("{} ", self.icons.get(Icon::Ephemeral)),
                         EPHEMERAL,
@@ -1803,8 +1670,7 @@ impl App {
     }
 
     pub(super) fn draw_deletion(&mut self, frame: &mut Frame, deletion: &Deletion) {
-        let area = frame.area();
-        let width = self.overlay_width(area, 84);
+        let width = self.overlay_width(frame.area(), 84);
         let mut lines = deletion_lines(
             deletion,
             &self.icons,
@@ -1830,43 +1696,72 @@ impl App {
                 Style::default().fg(YELLOW),
             ));
         }
+        let confirm = if deletion.entries.is_empty() {
+            "close"
+        } else {
+            "delete"
+        };
+        self.draw_confirm(frame, &deletion_title(deletion), lines, 84, RED, confirm);
+    }
+
+    /// A confirmation that scrolls: `lines` under `title` in `color`, at
+    /// most `max_width` wide, then the confirm and cancel keys, and the
+    /// scroll keys when it does not fit.
+    fn draw_confirm(
+        &mut self,
+        frame: &mut Frame,
+        title: &str,
+        lines: Vec<Line<'_>>,
+        max_width: u16,
+        color: Color,
+        confirm: &str,
+    ) {
+        let area = frame.area();
+        let width = self.overlay_width(area, max_width);
         let paragraph = Paragraph::new(lines).wrap(Wrap { trim: false });
-        let lines = paragraph.line_count(width.saturating_sub(4)) as u16;
-        let height = lines.saturating_add(5).min(area.height);
-        let inner =
-            crate::dialog::modal_colored(frame, &deletion_title(deletion), width, height, RED);
+        let count = paragraph.line_count(width.saturating_sub(4)) as u16;
+        let inner = crate::dialog::modal_colored(
+            frame,
+            title,
+            width,
+            count.saturating_add(5).min(area.height),
+            color,
+        );
         let areas = Layout::vertical([
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(1),
         ])
         .split(inner);
-        self.help_max_scroll = lines.saturating_sub(areas[1].height);
+        self.help_max_scroll = count.saturating_sub(areas[1].height);
         self.help_scroll = self.help_scroll.min(self.help_max_scroll);
         frame.render_widget(paragraph.scroll((self.help_scroll, 0)), areas[1]);
         let keys = &self.config.keys;
         let mut hints = vec![
-            (
-                keys.label(Action::Confirm),
-                if deletion.entries.is_empty() {
-                    "close"
-                } else {
-                    "delete"
-                },
-            ),
+            (keys.label(Action::Confirm), confirm),
             (keys.label(Action::Cancel), "cancel"),
         ];
         if self.help_max_scroll > 0 {
-            hints.push((
-                format!(
-                    "{}/{}",
-                    keys.label(Action::PageUp),
-                    keys.label(Action::PageDown)
-                ),
-                "scroll",
-            ));
+            hints.push((keys.pair(Action::PageUp, Action::PageDown), "scroll"));
         }
         frame.render_widget(Paragraph::new(crate::dialog::hints(&hints)), areas[2]);
+    }
+
+    /// The confirmations and name prompt that show over both the tree and
+    /// the overview: closing, stopping, and naming.
+    fn draw_mode_overlay(&mut self, frame: &mut Frame) {
+        match &self.mode {
+            Mode::Kill { deletion, .. } => {
+                let deletion = deletion.clone();
+                self.draw_deletion(frame, &deletion);
+            }
+            Mode::Stop(targets) => {
+                let targets = targets.clone();
+                self.draw_stop(frame, &targets);
+            }
+            Mode::Name { .. } => self.draw_name(frame),
+            _ => {}
+        }
     }
 
     pub(super) fn overlay_width(&self, area: Rect, max_width: u16) -> u16 {

@@ -130,6 +130,9 @@ pub enum Event {
     /// The harnesses changed: one declared, went down, or came back; reread
     /// `harnesses`.
     Harnesses,
+    /// The activity feed grew to entry `seq`; read the new ones with
+    /// `activity`.
+    Activity { seq: u64 },
     /// Events were dropped for this subscriber; reread everything.
     Resync,
 }
@@ -167,6 +170,7 @@ impl Event {
             Self::Choosers | Self::FocusMaster { .. } => Topic::Choosers,
             Self::Secrets { .. } => Topic::Secrets,
             Self::Harnesses => Topic::Harnesses,
+            Self::Activity { .. } => Topic::Activity,
             Self::Resync => Topic::Resync,
         }
     }
@@ -205,6 +209,7 @@ pub enum Topic {
     Choosers,
     Secrets,
     Harnesses,
+    Activity,
     Resync,
 }
 
@@ -227,6 +232,34 @@ pub struct Welcome {
 #[serde(deny_unknown_fields)]
 pub struct Subscribe {
     pub topics: Vec<Topic>,
+}
+
+impl Frame {
+    /// The response to request `id`: its result, or its error with every
+    /// cause. One over the frame limit is the error `too_large` instead, so
+    /// the caller gets an answer rather than a dropped connection.
+    pub fn response(id: u64, result: Result<Value>, too_large: &str) -> Self {
+        let frame = match result {
+            Ok(result) => Self::Response {
+                id,
+                result: Some(result),
+                error: None,
+            },
+            Err(error) => Self::Response {
+                id,
+                result: None,
+                error: Some(format!("{error:#}")),
+            },
+        };
+        if serde_json::to_vec(&frame).map_or(true, |line| line.len() >= MAX_FRAME) {
+            return Self::Response {
+                id,
+                result: None,
+                error: Some(too_large.into()),
+            };
+        }
+        frame
+    }
 }
 
 /// Write one frame followed by a newline.
