@@ -1032,6 +1032,10 @@ print(",".join(reached))
             mounted = scratch / 'state/vendetta/machines' / name / 'providers/github/git.sock'
             wait(mounted.exists, 'the GitHub socket in the machine\'s folder', timeout=30)
             hub_remote = f'https://github.com/{github.LOGIN}/app.git'
+            served = run([*inside, 'ls', '/run/vendetta-link/providers/github']).stdout.split()
+            assert served == ['git.sock'], served
+            assert '/run/vendetta-link/providers/github/git.sock' in \
+                run([*inside, 'cat', '/run/vendetta-providers/github/gitconfig']).stdout
             listed = run([*inside, 'git', 'ls-remote', hub_remote]).stdout
             assert 'refs/heads/main' in listed, listed
             agent_git = ['git', '-C', str(clone), '-c', 'user.name=a', '-c', 'user.email=a@x']
@@ -1043,7 +1047,8 @@ print(",".join(reached))
             assert github.TOKEN not in inside_text, 'The GitHub token reached the machine'
             run([str(BINARY), 'providers', 'disconnect', 'github'], env=env)
             wait(lambda: not mounted.exists(), 'the GitHub socket to go', timeout=30)
-            print('PASS a machine pushes to github.com through the person\'s own GitHub, its token never inside')
+            print('PASS a machine pushes to github.com through the person\'s own GitHub over its link, '
+                  'its token never inside')
 
             # The attach pane's runtime flags must let Ctrl+P through to the machine.
             pane_pid = run(['tmux', '-S', str(tmux_socket), 'display-message', '-p', '-t', focus['host_pane'],

@@ -1,6 +1,7 @@
 //! The admin's proxy sockets inside a machine, carried over its link. The
 //! host reads which sockets the machine's proxy targets have (`claude.sock`,
-//! each shared MCP server's, `git.sock`) and tells the reporter; the reporter
+//! each shared MCP server's, `git.sock`, each of the person's providers'
+//! `git.sock`) and tells the reporter; the reporter
 //! serves each under [`ROOT`] at the same name, and each connection is a pipe
 //! (`pipes.rs`) the host joins to that socket. Credentials stay on the host:
 //! only bytes cross. The same path serves a machine on this box and one
@@ -15,7 +16,7 @@ use std::{
         fs::{DirBuilderExt, FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -24,16 +25,17 @@ use std::{
 };
 
 /// Where the reporter serves them inside a machine: `claude/…` is what the
-/// Claude proxy's target folder holds, `git/…` the git proxy's.
+/// Claude proxy's target folder holds, `git/…` the git proxy's,
+/// `providers/ID/…` each provider's (`people::connections`).
 pub const ROOT: &str = "/run/vendetta-link";
 /// The most sockets one machine is served.
 pub const MAX_SOCKETS: usize = 64;
 
-/// A served socket's name: `claude/` or `git/`, then plain path components,
+/// A served socket's name: `claude/`, `git/`, or `providers/`, then plain path components,
 /// ending `.sock`, short enough for a socket path under [`ROOT`].
 pub fn valid_name(name: &str) -> bool {
     let mut parts = name.split('/');
-    matches!(parts.next(), Some("claude" | "git"))
+    matches!(parts.next(), Some("claude" | "git" | "providers"))
         && name.len() <= 80
         && name.ends_with(".sock")
         && parts.clone().count() >= 1
@@ -46,12 +48,41 @@ pub fn valid_name(name: &str) -> bool {
         })
 }
 
+/// A machine's folders whose sockets its link serves.
+#[derive(Clone, Default)]
+pub struct Folders {
+    pub claude: Option<PathBuf>,
+    pub git: Option<PathBuf>,
+    /// Its providers' folder: one folder per provider.
+    pub providers: Option<PathBuf>,
+}
+
 /// The host's side: the sockets of a machine's proxy targets, by name. A
-/// target folder's sockets are at its top and in `shared/mcp`.
-pub fn scan(claude: Option<&Path>, git: Option<&Path>) -> BTreeMap<String, PathBuf> {
+/// target folder's sockets are at its top and in `shared/mcp`; a provider's
+/// at its top.
+pub fn scan(folders: &Folders) -> BTreeMap<String, PathBuf> {
+    let mut targets: Vec<(String, PathBuf)> = Vec::new();
+    for (kind, dir) in [("claude", &folders.claude), ("git", &folders.git)] {
+        if let Some(dir) = dir {
+            targets.push((kind.to_owned(), dir.clone()));
+        }
+    }
+    if let Some(providers) = &folders.providers {
+        for entry in std::fs::read_dir(providers)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .take(MAX_SOCKETS)
+        {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && let Some(id) = entry.file_name().to_str()
+            {
+                targets.push((format!("providers/{id}"), entry.path()));
+            }
+        }
+    }
     let mut found = BTreeMap::new();
-    for (kind, dir) in [("claude", claude), ("git", git)] {
-        let Some(dir) = dir else { continue };
+    for (kind, dir) in &targets {
         for sub in ["", "shared/mcp"] {
             let folder = dir.join(sub);
             let Ok(entries) = std::fs::read_dir(&folder) else {
@@ -205,6 +236,10 @@ mod tests {
     fn the_proxies_name_the_folders_served_here() {
         assert_eq!(crate::claude_proxy::LINK, format!("{ROOT}/claude"));
         assert_eq!(crate::git_proxy::LINK, format!("{ROOT}/git"));
+        assert_eq!(
+            crate::people::connections::LINK,
+            format!("{ROOT}/providers")
+        );
     }
 
     #[test]
@@ -213,6 +248,7 @@ mod tests {
             "claude/claude.sock",
             "claude/shared/mcp/0123abcd.sock",
             "git/git.sock",
+            "providers/github/git.sock",
         ] {
             assert!(valid_name(good), "{good}");
         }
@@ -246,7 +282,11 @@ mod tests {
         std::fs::write(git.join("gitconfig"), "").unwrap();
         std::fs::write(claude.join("fake.sock"), "").unwrap();
         std::os::unix::fs::symlink(git.join("git.sock"), claude.join("link.sock")).unwrap();
-        let found = scan(Some(&claude), Some(&git));
+        let found = scan(&Folders {
+            claude: Some(claude.clone()),
+            git: Some(git.clone()),
+            providers: None,
+        });
         assert_eq!(
             found.keys().collect::<Vec<_>>(),
             [
@@ -256,7 +296,20 @@ mod tests {
             ]
         );
         assert_eq!(found["git/git.sock"], git.join("git.sock"));
-        assert!(scan(None, None).is_empty());
+        assert!(scan(&Folders::default()).is_empty());
+        // A provider's own socket, one folder each.
+        let providers = dir.path().join("providers");
+        std::fs::create_dir_all(providers.join("github")).unwrap();
+        let _e = UnixListener::bind(providers.join("github/git.sock")).unwrap();
+        std::fs::write(providers.join("gitconfig"), "").unwrap();
+        let found = scan(&Folders {
+            providers: Some(providers.clone()),
+            ..Folders::default()
+        });
+        assert_eq!(
+            found.keys().collect::<Vec<_>>(),
+            ["providers/github/git.sock"]
+        );
     }
 
     #[test]

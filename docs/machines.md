@@ -142,8 +142,9 @@ Anthropic, streamed. Everything else is refused.
 ## Your git login
 
 Git to github.com uses your own GitHub when you connect it ([plugins](plugins.md#github)):
-the machine's `/run/vendetta-providers` holds your providers' sockets and `gitconfig`,
-which the image's `/etc/gitconfig` includes; the token stays on the host.
+the machine's `/run/vendetta-providers` holds your providers' `gitconfig`, which the
+image's `/etc/gitconfig` includes, and the link serves their sockets at
+`/run/vendetta-link/providers`; the token stays on the host.
 
 With `[plugins.git-proxy]` (see [plugins](plugins.md#git-proxy)), the `git-proxy`
 plugin serves your git login for the hosts it lists. Each machine gets `git.sock` and a
