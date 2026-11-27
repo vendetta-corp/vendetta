@@ -12,7 +12,6 @@ use std::{
     collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, atomic::Ordering},
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_git_proxy::{
@@ -23,7 +22,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 const LIMITS: Limits = Limits {
     per_target: 8,
@@ -57,23 +56,6 @@ struct Settings {
     _command: Option<Vec<String>>,
     /// `[plugins.git-proxy.hosts."HOST"]`.
     hosts: BTreeMap<String, git::HostSettings>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker: they use the admin's proxy and serve none.
-    person: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    #[serde(rename = "git-proxy")]
-    proxy: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 /// One target as the worker names it.
@@ -201,31 +183,25 @@ fn report(targets: &BTreeMap<String, Live>, hosts: &[git::Host]) -> Value {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-git-proxy: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-git-proxy", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     raise_open_files();
-    let config: Config = load_config(cli.config.as_deref())?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "git-proxy")?;
     let client = Client::from_env("git-proxy")?;
     let heartbeat = Heartbeat::new("Git proxy", Duration::from_secs(120));
-    if config.person.is_some() {
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-git-proxy: people use the admin's proxy; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+    if config.person {
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-git-proxy: people use the admin's proxy; idle",
+        );
     }
     let hosts = Arc::new(git::hosts(git::Settings {
-        hosts: config.plugins.proxy.hosts,
+        hosts: config.settings.unwrap_or_default().hosts,
     })?);
     if hosts.is_empty() {
         eprintln!("vendetta-git-proxy: no [plugins.git-proxy.hosts]; serving none");
@@ -305,16 +281,24 @@ mod tests {
 
     #[test]
     fn the_config_takes_hosts_and_nothing_of_claude() {
-        let config: Config = toml::from_str(
-            "[plugins.git-proxy.hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\npush = false\n",
-        )
+        let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+            "[plugins.git-proxy.hosts.\"git.example.dev\"]\nusername = \"o\"\ntoken = { env = \"T\" }\npush = false\n", "git-proxy")
         .unwrap();
         assert_eq!(
-            config.plugins.proxy.hosts.keys().collect::<Vec<_>>(),
+            config
+                .settings
+                .unwrap_or_default()
+                .hosts
+                .keys()
+                .collect::<Vec<_>>(),
             ["git.example.dev"]
         );
         assert!(
-            toml::from_str::<Config>("[plugins.git-proxy]\ncredentials = \"x\"\n").is_err(),
+            vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+                "[plugins.git-proxy]\ncredentials = \"x\"\n",
+                "git-proxy"
+            )
+            .is_err(),
             "a Claude setting was taken"
         );
     }

@@ -282,7 +282,7 @@ impl Router {
                 .input_delivery(&tracked.destination, &tracked.message, delivery)
                 .unwrap_or(false);
             if delivery == Some(Receipt::Dropped) && !shown {
-                if self.transport.owner_chat() {
+                if self.transport.capabilities().owner_chat {
                     let _ = self.transport.acknowledge_input(
                         &tracked.destination,
                         &tracked.message,

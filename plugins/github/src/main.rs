@@ -31,7 +31,7 @@ use vendetta_git_proxy::{
     },
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 const ID: &str = "github";
 /// The service the forges plugin takes the token from.
@@ -74,20 +74,6 @@ struct Settings {
     web: Option<String>,
     api: Option<String>,
     git: Option<String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    github: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 /// The connected account, as kept in `github.json`.
@@ -634,18 +620,14 @@ impl Git {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-github: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-github", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.github;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "github")?;
+    let settings = config.settings.unwrap_or_default();
     let site = Site::new(&settings)?;
     let api = match &settings.client_id {
         Some(client_id) => Some(api::Api::new(&site.web, &site.api, client_id)?),
@@ -870,8 +852,9 @@ mod tests {
     #[test]
     fn the_host_names_its_web_api_and_git() {
         let site = |text: &str| {
-            let config: Config = toml::from_str(text)?;
-            Site::new(&config.plugins.github)
+            let config =
+                vendetta_ui_common::plugin::parse_plugin_table::<Settings>(text, "github")?;
+            Site::new(&config.settings.unwrap_or_default())
         };
         let public = site("").unwrap();
         assert_eq!(

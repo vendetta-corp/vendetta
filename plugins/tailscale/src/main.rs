@@ -17,11 +17,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    thread,
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// A pass runs on the worker's events and this often besides.
 const PASS: Duration = Duration::from_secs(30);
@@ -75,50 +74,28 @@ impl Default for Settings {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker: the admin's plugin serves them.
-    person: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    tailscale: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
-}
-
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-tailscale: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-tailscale", run);
 }
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.tailscale;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "tailscale")?;
+    let settings = config.settings.unwrap_or_default();
     anyhow::ensure!(
         !settings.tailscale.is_empty(),
         "[plugins.tailscale] tailscale needs a program"
     );
     let client = Client::from_env("tailscale")?;
     let heartbeat = Heartbeat::new("Tailscale", Duration::from_secs(120));
-    if config.person.is_some() {
+    if config.person {
         // The admin's plugin serves every person.
-        client.call("report_health", json!({"state": "unavailable"}))?;
-        eprintln!("vendetta-tailscale: the admin's plugin serves people; idle");
-        while !terminating() && !client.closed() {
-            heartbeat.beat();
-            thread::sleep(Duration::from_secs(1));
-        }
-        return Ok(());
+        return vendetta_protocol::idle(
+            &client,
+            &heartbeat,
+            "vendetta-tailscale: the admin's plugin serves people; idle",
+        );
     }
     let owned_path = vendetta_protocol::state_directory().join("tailscale/owned.json");
     let mut server = serve::Server::new(&settings, owned_path);

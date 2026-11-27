@@ -297,7 +297,7 @@ impl Router {
                 [{"text": "Deny", "callback_data": card.deny}],
             ]});
         }
-        if self.transport.secret_cards() {
+        if self.transport.capabilities().secret_cards {
             last.payload["secret"] = serde_json::to_value(&card)?;
         }
         Ok(parts)

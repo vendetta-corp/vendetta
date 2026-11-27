@@ -232,9 +232,23 @@ impl Discord {
             .filter(|address| address.ip().is_loopback())
             .ok_or_else(|| anyhow!("Discord test endpoint must be a loopback address"))?;
         let mut client = Self::new(settings, token.to_owned(), stop)?;
-        client.endpoint = Some(format!("http://{address}"));
+        client.use_endpoint(Some(format!("http://{address}")));
         client.verify_identity()?;
         Ok(client)
+    }
+
+    /// Points the client at a loopback test endpoint, reached over plain
+    /// HTTP and never through a proxy.
+    #[cfg(test)]
+    fn use_endpoint(&mut self, endpoint: Option<String>) {
+        if endpoint.is_some() {
+            let config = vendetta_http::strict(HTTP_TIMEOUT)
+                .https_only(false)
+                .proxy(None)
+                .build();
+            self.agent = ureq::Agent::new_with_config(config);
+        }
+        self.endpoint = endpoint;
     }
 
     #[cfg(test)]

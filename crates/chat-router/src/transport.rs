@@ -749,7 +749,103 @@ impl PersonNote {
     }
 }
 
+/// What a platform shows and how the router treats it there: fixed for
+/// a transport, read each time the router asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capabilities {
+    /// Whether a refused owner message carries why on itself
+    /// (`explain_rejection`), rather than in a notice beside it.
+    pub explains_rejections: bool,
+    /// Whether the chat shows notices that only report an agent's state
+    /// (resumed, unknown, a question only its terminal can answer), which a
+    /// client showing that state elsewhere leaves out.
+    pub shows_status_notices: bool,
+    /// Whether chats sit in a group per project (`create_group`).
+    pub groups_projects: bool,
+    /// Whether this is the owner's private chat with a topic per conversation,
+    /// as Telegram's and the app's are: resets, `/stop`, idle stops, and the
+    /// personal hub work there.
+    pub owner_chat: bool,
+    /// Whether tasks have a screen of their own here, so the Master's
+    /// messages leave them out.
+    pub shows_tasks: bool,
+    /// Whether /delete deletes at once, without the Yes/No confirmation.
+    pub deletes_unconfirmed: bool,
+    /// Whether this router settles the chooser's deletion requests for
+    /// conversations no chat was bound to.
+    pub settles_unbound_deletions: bool,
+    /// Whether /stop refuses an agent awaiting approval or in an unknown state.
+    pub stop_guards_state: bool,
+    /// Whether a voice note that could not be heard offers a retry.
+    pub retries_voice: bool,
+    /// Whether the platform opens chats itself (`opened_for`), in groups of its own: a
+    /// chat bound there keeps its group though the router's project list lacks it.
+    pub opens_chats: bool,
+    /// Whether renaming a topic leaves its place in the owner's list alone.
+    /// Where a rename bumps the topic, an exited agent keeps a stale idle title.
+    pub silent_renames: bool,
+    /// Whether question menus also carry a structured card for native display.
+    /// Such a client's composer replies to the card when Other / custom or a
+    /// note is pressed, so no reply prompt is posted, and an open card is never
+    /// posted again: its pages turn in place.
+    pub question_cards: bool,
+    /// Whether a message sent while the agent waits on a question is held,
+    /// shown waiting, and sent once the question ends, rather than refused.
+    pub holds_input_behind_questions: bool,
+    /// Whether the worker holds agents' alerts until this transport shows
+    /// what they announce, as the app does, whose pushes open its chats.
+    pub holds_alerts: bool,
+    /// Whether the owner may answer a provider's permission dialog here, with
+    /// buttons bound to it, and a dialog its terminal shows that its bridge
+    /// did not raise, as a question card: the app's devices, never a chat
+    /// service, which is told of such a dialog instead.
+    pub approval_buttons: bool,
+    /// Whether a secret request's card also carries `secret` for native
+    /// display, as the app's does.
+    pub secret_cards: bool,
+    /// Whether this transport's clients open `vendetta://` references
+    /// themselves; for any other the router rewrites them first.
+    pub native_references: bool,
+    /// Whether a final reply's local videos and audio files attach here;
+    /// elsewhere they stay links.
+    pub takes_media: bool,
+    /// Whether progress after an owner prompt starts a new message below it,
+    /// rather than editing the one above.
+    pub progress_follows_input: bool,
+    /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
+    pub wants_history: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            explains_rejections: false,
+            shows_status_notices: true,
+            groups_projects: false,
+            owner_chat: false,
+            shows_tasks: false,
+            deletes_unconfirmed: false,
+            settles_unbound_deletions: false,
+            stop_guards_state: true,
+            retries_voice: false,
+            opens_chats: false,
+            silent_renames: false,
+            question_cards: false,
+            holds_input_behind_questions: false,
+            holds_alerts: false,
+            approval_buttons: false,
+            secret_cards: false,
+            native_references: false,
+            takes_media: false,
+            progress_follows_input: false,
+            wants_history: false,
+        }
+    }
+}
+
 pub trait Transport: Send {
+    /// What this platform shows and how the router treats it there.
+    fn capabilities(&self) -> Capabilities;
     fn platform(&self) -> &str;
     fn account(&self) -> &str;
     fn owner(&self) -> &str;
@@ -774,11 +870,6 @@ pub trait Transport: Send {
     ) -> Result<()> {
         anyhow::bail!("Input acknowledgement is not supported by this transport")
     }
-    /// Whether a refused owner message carries why on itself
-    /// (`explain_rejection`), rather than in a notice beside it.
-    fn explains_rejections(&self) -> bool {
-        false
-    }
     /// Adds why the owner's message was refused to its rejected outcome.
     /// Best effort, never replayed.
     fn explain_rejection(
@@ -788,12 +879,6 @@ pub trait Transport: Send {
         _reason: &str,
     ) -> Result<()> {
         anyhow::bail!("Rejection reasons are not supported by this transport")
-    }
-    /// Whether the chat shows notices that only report an agent's state
-    /// (resumed, unknown, a question only its terminal can answer), which a
-    /// client showing that state elsewhere leaves out.
-    fn shows_status_notices(&self) -> bool {
-        true
     }
     /// Shows an accepted prompt's delivery on the owner's message, or clears
     /// it with `None`; false when the transport shows none. Best effort, never replayed.
@@ -807,46 +892,11 @@ pub trait Transport: Send {
     }
     /// Initial history boundary for a newly created topic, saved with its binding.
     fn created_cursor(&self, destination: &Destination) -> Option<HistoryCursor>;
-    fn groups_projects(&self) -> bool;
-    /// Whether this is the owner's private chat with a topic per conversation,
-    /// as Telegram's and the app's are: resets, `/stop`, idle stops, and the
-    /// personal hub work there.
-    fn owner_chat(&self) -> bool {
-        false
-    }
-    /// Whether tasks have a screen of their own here, so the Master's
-    /// messages leave them out.
-    fn shows_tasks(&self) -> bool {
-        false
-    }
     /// What a deletion's question calls a chat.
     fn topic_word(&self) -> &'static str {
         "topic"
     }
-    /// Whether /delete deletes at once, without the Yes/No confirmation.
-    fn deletes_unconfirmed(&self) -> bool {
-        false
-    }
-    /// Whether this router settles the chooser's deletion requests for
-    /// conversations no chat was bound to.
-    fn settles_unbound_deletions(&self) -> bool {
-        false
-    }
-    /// Whether /stop refuses an agent awaiting approval or in an unknown state.
-    fn stop_guards_state(&self) -> bool {
-        true
-    }
-    /// Whether a voice note that could not be heard offers a retry.
-    fn retries_voice(&self) -> bool {
-        false
-    }
     fn create_group(&mut self, project: &str) -> Result<String>;
-    /// Whether the platform opens chats itself (`opened_for`), in groups of its own: a
-    /// chat bound there keeps its group though the router's project list lacks it.
-    fn opens_chats(&self) -> bool {
-        false
-    }
-
     /// A chat the platform opened for this agent before it started, as the
     /// app opens a new agent's chat on Create: matched exactly by the
     /// launch (its server, pane, provider, and process or conversation key),
@@ -859,40 +909,6 @@ pub trait Transport: Send {
     fn rename(&mut self, destination: &Destination, name: &str) -> Result<RenameOutcome>;
     /// Read-only confirmation; unsupported platforms return false.
     fn confirm_rename(&mut self, destination: &Destination, name: &str) -> Result<bool>;
-    /// Whether renaming a topic leaves its place in the owner's list alone.
-    /// Where a rename bumps the topic, an exited agent keeps a stale idle title.
-    fn silent_renames(&self) -> bool {
-        false
-    }
-    /// Whether question menus also carry a structured card for native display.
-    /// Such a client's composer replies to the card when Other / custom or a
-    /// note is pressed, so no reply prompt is posted, and an open card is never
-    /// posted again: its pages turn in place.
-    fn question_cards(&self) -> bool {
-        false
-    }
-    /// Whether a message sent while the agent waits on a question is held,
-    /// shown waiting, and sent once the question ends, rather than refused.
-    fn holds_input_behind_questions(&self) -> bool {
-        false
-    }
-    /// Whether the worker holds agents' alerts until this transport shows
-    /// what they announce, as the app does, whose pushes open its chats.
-    fn holds_alerts(&self) -> bool {
-        false
-    }
-    /// Whether the owner may answer a provider's permission dialog here, with
-    /// buttons bound to it, and a dialog its terminal shows that its bridge
-    /// did not raise, as a question card: the app's devices, never a chat
-    /// service, which is told of such a dialog instead.
-    fn approval_buttons(&self) -> bool {
-        false
-    }
-    /// Whether a secret request's card also carries `secret` for native
-    /// display, as the app's does.
-    fn secret_cards(&self) -> bool {
-        false
-    }
     /// The owner's chat outside every agent's, where what belongs to no chat
     /// here goes.
     fn root_chat(&self) -> Option<Destination> {
@@ -978,11 +994,6 @@ pub trait Transport: Send {
     /// While set, what is sent sounds even in a muted chat: the router sets it
     /// around an approval's notice and card, which only the owner answers.
     fn set_alerting(&mut self, _alerting: bool) {}
-    /// Whether this transport's clients open `vendetta://` references
-    /// themselves; for any other the router rewrites them first.
-    fn native_references(&self) -> bool {
-        false
-    }
     fn render(&self, text: &str, format: Format) -> Result<Vec<Rendered>>;
     /// An agent's final reply, with the anchor its references name it by.
     fn render_final(&self, text: &str, _anchor: &str) -> Result<Vec<Rendered>> {
@@ -1041,11 +1052,6 @@ pub trait Transport: Send {
     ) -> Result<()>;
     /// A router tick begins: budgets that bound one tick's work start over.
     fn new_tick(&mut self) {}
-    /// Whether a final reply's local videos and audio files attach here;
-    /// elsewhere they stay links.
-    fn takes_media(&self) -> bool {
-        false
-    }
     /// Keeps a final reply's linked video or audio file (`kind` by its link),
     /// the same copy each time for that reply (`anchor`) and file; a refusal
     /// is told beside the reply.
@@ -1114,20 +1120,11 @@ pub trait Transport: Send {
     }
     /// Tells the transport whether voice can be transcribed.
     fn offer_transcription(&mut self, _available: bool) {}
-    /// Whether progress after an owner prompt starts a new message below it,
-    /// rather than editing the one above.
-    fn progress_follows_input(&self) -> bool {
-        false
-    }
     /// The most of a running turn one progress message shows, in UTF-16 units.
     /// `Some` continues a turn that outgrows it in a new message below, leaving
     /// the full one as it was; `None` shows the newest text in one message.
     fn progress_pages(&self) -> Option<usize> {
         None
-    }
-    /// Whether the transport shows earlier conversation from transcripts, because it keeps none.
-    fn wants_history(&self) -> bool {
-        false
     }
     /// A note between the people of a shared chat (`live` when written since
     /// this plugin started, else read back). `me` is this person's name. Chat

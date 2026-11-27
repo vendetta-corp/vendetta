@@ -320,7 +320,7 @@ impl Router {
     /// Text with its references pointed where this transport can open them;
     /// unchanged for one whose clients open them themselves.
     pub(super) fn outbound_references<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        if self.transport.native_references() || !text.contains("://") {
+        if self.transport.capabilities().native_references || !text.contains("://") {
             return Cow::Borrowed(text);
         }
         crate::references::rewrite(text, |reference| self.reference_target(reference))

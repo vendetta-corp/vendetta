@@ -13,6 +13,7 @@ mod config;
 // On macOS the app draws its own dictations.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 mod dictation;
+mod feed;
 #[cfg(target_os = "linux")]
 mod hyprland;
 #[cfg(target_os = "macos")]
@@ -74,10 +75,7 @@ enum Command {
 }
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("vendetta-hud: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-hud", run);
 }
 
 fn run() -> Result<()> {

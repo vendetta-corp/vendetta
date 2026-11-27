@@ -29,6 +29,7 @@ mod session;
 pub mod sharing;
 mod shortcuts;
 mod state;
+mod supervised;
 pub mod tasks;
 mod watchdog;
 mod wire;
@@ -81,6 +82,7 @@ pub use state::{
     private_state_directory, read_state, runtime_directory, state_directory, state_directory_of,
     write_atomic, write_state,
 };
+pub use supervised::{control_socket, idle, run_main, supervise, terminating, watch_termination};
 pub use watchdog::{Heartbeat, few_arenas};
 pub use wire::{
     Event, Frame, Hello, MAX_FRAME, PROTOCOL, SOCKET_ENV, Subscribe, Topic, Welcome, read_frame,

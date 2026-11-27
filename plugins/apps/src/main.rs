@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating, watch_termination};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod assemble;
 mod cli;
@@ -67,35 +67,15 @@ struct Settings {
     sources: Vec<Added>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker under the admin's account (`[person]`).
-    person: Option<serde::de::IgnoredAny>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    apps: Option<Settings>,
-}
-
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `vendetta apps …` runs `vendetta-apps cli …`.
     if args.first().map(String::as_str) == Some("cli") {
         args.remove(0);
-        if let Err(error) = cli::run(args) {
-            eprintln!("vendetta apps: {error:#}");
-            std::process::exit(1);
-        }
+        vendetta_protocol::run_main("vendetta apps", || cli::run(args));
         return;
     }
-    if let Err(error) = run() {
-        eprintln!("vendetta-apps: {error:#}");
-        std::process::exit(1);
-    }
+    vendetta_protocol::run_main("vendetta-apps", run);
 }
 
 /// Who asks, as the worker found them.
@@ -769,10 +749,9 @@ fn services() -> Value {
 
 fn run() -> Result<()> {
     let cli = Cli::parse();
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.apps.context("Configure [plugins.apps]")?;
+    vendetta_protocol::supervise()?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "apps")?;
+    let settings = config.settings.context("Configure [plugins.apps]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
         Topic::Agents,
@@ -781,7 +760,7 @@ fn run() -> Result<()> {
         Topic::ServiceCalls,
         Topic::Resync,
     ])?;
-    let paths = Paths::from_env(config.person.is_some());
+    let paths = Paths::from_env(config.person);
     let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
     let instances = Instances::load(&store.paths.state.join("instances.json"))?;
     let previews = Previews::load(&store)?;
@@ -894,11 +873,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[person]\nname = \"ana\"\n[plugins.apps]\n").unwrap();
-        let config: Config = load_config(Some(&path)).unwrap();
-        assert!(config.person.is_some() && config.plugins.apps.is_some());
+        let config = plugin_table::<Settings>(Some(&path), "apps").unwrap();
+        assert!(config.person && config.settings.is_some());
         std::fs::write(&path, "[plugins.apps]\n").unwrap();
-        let config: Config = load_config(Some(&path)).unwrap();
-        assert!(config.person.is_none());
+        let config = plugin_table::<Settings>(Some(&path), "apps").unwrap();
+        assert!(!config.person);
     }
 
     #[test]

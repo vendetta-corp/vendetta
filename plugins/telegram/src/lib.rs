@@ -85,23 +85,19 @@ pub fn start(
     // References that open nowhere else link to the web client the worker serves.
     let public_url = vendetta_chat_router::service::address_in_use(&serving.control, PLUGIN);
     Runtime::start(
-        vec![vendetta_chat_router::run::Platform {
+        serving,
+        vendetta_chat_router::run::Platform {
             name: PLUGIN,
             secret_approvals: settings.secret_approvals,
             progress: settings.progress,
             connect: Box::new(move |stop: Arc<_>| {
                 Ok(Box::new(telegram::Telegram::connect(&connect, stop)?) as Box<dyn Transport>)
             }),
-        }],
-        vendetta_chat_router::run::Shared {
-            plugin: PLUGIN,
-            master,
-            directory: serving.directory.clone(),
-            control: serving.control.clone(),
-            idle_timeout: settings.idle_timeout,
-            voice: settings.voice,
-            public_url,
         },
+        master,
+        settings.idle_timeout,
+        settings.voice,
+        public_url,
     )
 }
 

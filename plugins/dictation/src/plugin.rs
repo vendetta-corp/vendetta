@@ -34,7 +34,7 @@ use vendetta_dictation::{
 };
 use vendetta_protocol::{Action, Client};
 use vendetta_transcription::{Transcriber, Worker};
-use vendetta_ui_common::plugin::{control_socket, terminating, watch_termination};
+use vendetta_ui_common::plugin::{control_socket, terminating};
 
 const TICK: Duration = Duration::from_millis(50);
 /// A display's report never holds up the session for longer.
@@ -143,8 +143,7 @@ enum Start {
 }
 
 pub fn serve(explicit: Option<&Path>) -> Result<()> {
-    vendetta_protocol::exit_on_panic();
-    watch_termination()?;
+    vendetta_protocol::supervise()?;
     let config = Dictation::load(explicit)?;
     let frontend = config.frontend.context(
         "Set [plugins.dictation.frontend] command, such as [\"vendetta-dictation-hyprland\"]",
