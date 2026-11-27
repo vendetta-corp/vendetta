@@ -248,14 +248,10 @@ pub(super) fn event(
         }
         Mode::Help => {
             match action {
-                Some(Action::Down) => {
-                    app.help_scroll = app.help_scroll.saturating_add(1).min(app.help_max_scroll)
-                }
-                Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll)
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::Down) => app.scroll_help(true, 1),
+                Some(Action::Up) => app.scroll_help(false, 1),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::First) => app.help_scroll = 0,
                 Some(Action::Last) => app.help_scroll = app.help_max_scroll,
                 _ => {}
@@ -377,10 +373,8 @@ pub(super) fn event(
         } => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     // The worker rebuilds the plan from its own state and
                     // carries it out only if it is what was confirmed.
@@ -408,10 +402,8 @@ pub(super) fn event(
         Mode::Stop(targets) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     let targets = std::mem::take(targets);
                     app.notice = format!(
@@ -432,14 +424,10 @@ pub(super) fn event(
             match action {
                 Some(Action::Cancel | Action::Confirm | Action::Quit) => app.mode = Mode::Normal,
                 Some(Action::Trust) => app.decide_file(&folder),
-                Some(Action::Down) => {
-                    app.help_scroll = app.help_scroll.saturating_add(1).min(app.help_max_scroll);
-                }
-                Some(Action::Up) => app.help_scroll = app.help_scroll.saturating_sub(1),
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::Down) => app.scroll_help(true, 1),
+                Some(Action::Up) => app.scroll_help(false, 1),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 _ => {}
             }
             return Ok(Flow::Stay);
@@ -447,10 +435,8 @@ pub(super) fn event(
         Mode::ProjectFile(_) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     if let Mode::ProjectFile(confirm) = std::mem::take(&mut app.mode) {
                         // Sent once with the hash shown; never retried.
@@ -470,10 +456,8 @@ pub(super) fn event(
         Mode::Absorb { .. } | Mode::Release(_) => {
             match action {
                 Some(Action::Cancel) => app.mode = Mode::Normal,
-                Some(Action::PageDown) => {
-                    app.help_scroll = app.help_scroll.saturating_add(10).min(app.help_max_scroll);
-                }
-                Some(Action::PageUp) => app.help_scroll = app.help_scroll.saturating_sub(10),
+                Some(Action::PageDown) => app.scroll_help(true, 10),
+                Some(Action::PageUp) => app.scroll_help(false, 10),
                 Some(Action::Confirm) => {
                     // One call each; an unknown outcome is never retried.
                     match std::mem::take(&mut app.mode) {
@@ -1428,6 +1412,17 @@ impl App {
             }
             Err(error) => self.error = error,
         }
+    }
+
+    /// Scrolls the open help or confirmation `lines` down or up, within its text.
+    pub(super) fn scroll_help(&mut self, down: bool, lines: u16) {
+        self.help_scroll = if down {
+            self.help_scroll
+                .saturating_add(lines)
+                .min(self.help_max_scroll)
+        } else {
+            self.help_scroll.saturating_sub(lines)
+        };
     }
 
     pub(super) fn toggle_mark(&mut self, mark: Mark, socket: &std::path::Path, tagged: bool) {
