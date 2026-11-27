@@ -59,13 +59,24 @@ macro_rules! requests {
             $(pub $field: String,)?
         }
 
-        impl $crate::rpc::Request for $name {
-            const METHOD: &'static str = $method;
-            type Reply = serde_json::Value;
-        }
+        $crate::rpc::request!($name = $method);
     )*};
 }
 pub(crate) use requests;
+
+/// A request type's method and what it answers, [`Value`] when not named.
+macro_rules! request {
+    ($name:ident = $method:literal) => {
+        $crate::rpc::request!($name = $method => serde_json::Value);
+    };
+    ($name:ident = $method:literal => $reply:ty) => {
+        impl $crate::rpc::Request for $name {
+            const METHOD: &'static str = $method;
+            type Reply = $reply;
+        }
+    };
+}
+pub(crate) use request;
 
 /// Whether a flag is off, so a client leaves it out as the worker's default.
 pub(crate) fn off(flag: &bool) -> bool {
