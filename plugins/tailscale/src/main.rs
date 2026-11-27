@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// A pass runs on the worker's events and this often besides.
 const PASS: Duration = Duration::from_secs(30);
@@ -74,22 +74,6 @@ impl Default for Settings {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker: the admin's plugin serves them.
-    person: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    tailscale: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
-}
-
 fn main() {
     vendetta_protocol::run_main("vendetta-tailscale", run);
 }
@@ -97,15 +81,15 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.tailscale;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "tailscale")?;
+    let settings = config.settings.unwrap_or_default();
     anyhow::ensure!(
         !settings.tailscale.is_empty(),
         "[plugins.tailscale] tailscale needs a program"
     );
     let client = Client::from_env("tailscale")?;
     let heartbeat = Heartbeat::new("Tailscale", Duration::from_secs(120));
-    if config.person.is_some() {
+    if config.person {
         // The admin's plugin serves every person.
         return vendetta_protocol::idle(
             &client,

@@ -29,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 const CLAUDE_LIMITS: Limits = Limits {
     per_target: 32,
@@ -78,23 +78,6 @@ struct Settings {
     upstream: Option<String>,
     /// Where the admin's skills and MCP servers are read: `[plugins.claude-proxy.share]`.
     share: share::Settings,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker: they use the admin's proxy and serve none.
-    person: Option<toml::Value>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    #[serde(rename = "claude-proxy")]
-    proxy: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 fn expand(path: &Path, home: &Path) -> PathBuf {
@@ -358,9 +341,9 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
     raise_open_files();
-    let config: Config = load_config(cli.config.as_deref())?;
-    let person = config.person.is_some();
-    let settings = config.plugins.proxy;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "claude-proxy")?;
+    let person = config.person;
+    let settings = config.settings.unwrap_or_default();
     let home = PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?);
     let client = Arc::new(Client::from_env("claude-proxy")?);
     let heartbeat = Heartbeat::new("Claude proxy", Duration::from_secs(120));

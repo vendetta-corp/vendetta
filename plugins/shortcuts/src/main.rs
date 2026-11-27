@@ -23,7 +23,7 @@ use vendetta_protocol::{
     Action, Client, Event, Heartbeat, KEY, ServiceCall, Topic,
     rpc::desktop::{FOCUS_WINDOW, FOCUSED_WINDOW},
 };
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// How often Hyprland hears that the binds are still wanted, and the config is
 /// checked for changes.
@@ -56,20 +56,6 @@ struct Settings {
     platform: Option<Platform>,
     /// Each action's key, by the action's name.
     keys: BTreeMap<String, String>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    shortcuts: Settings,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 /// An action the worker or a plugin offers.
@@ -230,10 +216,10 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     let (path, _) = vendetta_protocol::config_path(cli.config.clone());
-    let config: Config = load_config(cli.config.as_deref())?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "shortcuts")?;
     let platform = config
-        .plugins
-        .shortcuts
+        .settings
+        .unwrap_or_default()
         .platform
         .unwrap_or(Platform::Auto)
         .resolve();
@@ -350,8 +336,8 @@ fn render(
     offered: &[Offered],
     absent: &mut BTreeSet<String>,
 ) -> Result<Vec<Bind>> {
-    let config: Config = load_config(config)?;
-    let keys = &config.plugins.shortcuts.keys;
+    let config = plugin_table::<Settings>(config, "shortcuts")?;
+    let keys = &config.settings.unwrap_or_default().keys;
     let mut binds = Vec::new();
     let mut missing = Vec::new();
     for (name, key) in keys {
@@ -495,8 +481,21 @@ mod tests {
         };
         assert_eq!(Platform::Auto.resolve(), expected);
         assert_eq!(Platform::Macos.resolve(), Platform::Macos);
-        let config: Config = toml::from_str("[plugins.shortcuts]\nplatform = 'macos'\n").unwrap();
-        assert_eq!(config.plugins.shortcuts.platform, Some(Platform::Macos));
-        assert!(toml::from_str::<Config>("[plugins.shortcuts]\nplatform = 'gnome'\n").is_err());
+        let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+            "[plugins.shortcuts]\nplatform = 'macos'\n",
+            "shortcuts",
+        )
+        .unwrap();
+        assert_eq!(
+            config.settings.unwrap_or_default().platform,
+            Some(Platform::Macos)
+        );
+        assert!(
+            vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+                "[plugins.shortcuts]\nplatform = 'gnome'\n",
+                "shortcuts"
+            )
+            .is_err()
+        );
     }
 }

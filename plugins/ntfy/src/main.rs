@@ -21,7 +21,7 @@ use std::{
 };
 use vendetta_credentials::TokenSource;
 use vendetta_protocol::{Client, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 /// Alerts waiting for delivery; more are dropped.
 const QUEUE: usize = 32;
@@ -66,20 +66,6 @@ struct Settings {
     /// Tapping an alert opens its chat in the Vendetta app.
     #[serde(default)]
     app_links: bool,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    ntfy: Option<Settings>,
-    #[serde(flatten)]
-    _others: toml::Table,
 }
 
 /// One of the worker's notifications; only those with `push` are due.
@@ -406,11 +392,8 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config
-        .plugins
-        .ntfy
-        .context("Configure [plugins.ntfy] url")?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "ntfy")?;
+    let settings = config.settings.context("Configure [plugins.ntfy] url")?;
     validate(
         &settings,
         std::env::var_os(LOCAL_HTTP_ENV).is_some_and(|value| value == "1"),
@@ -523,15 +506,15 @@ mod tests {
 
     #[test]
     fn settings_take_a_token_source_and_refuse_unknown_keys() {
-        let config: Config = toml::from_str(
-            "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken = { env = \"NTFY_TOKEN\" }\napp_links = true\n[plugins.hud]\nx = 1\n",
-        )
+        let config = vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+            "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken = { env = \"NTFY_TOKEN\" }\napp_links = true\n[plugins.hud]\nx = 1\n", "ntfy")
         .unwrap();
-        let settings = config.plugins.ntfy.unwrap();
+        let settings = config.settings.unwrap();
         assert!(settings.app_links && settings.token.is_some());
         assert!(
-            toml::from_str::<Config>(
-                "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken_env = \"X\"\n"
+            vendetta_ui_common::plugin::parse_plugin_table::<Settings>(
+                "[plugins.ntfy]\nurl = \"https://ntfy.sh/t\"\ntoken_env = \"X\"\n",
+                "ntfy"
             )
             .is_err()
         );

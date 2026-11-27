@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::{Client, Event, Heartbeat, Topic};
-use vendetta_ui_common::plugin::{load_config, terminating};
+use vendetta_ui_common::plugin::{plugin_table, terminating};
 
 mod assemble;
 mod cli;
@@ -65,20 +65,6 @@ struct Settings {
     /// Sources besides the official one and the owner's own.
     #[serde(default)]
     sources: Vec<Added>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Config {
-    plugins: Plugins,
-    /// A person's worker under the admin's account (`[person]`).
-    person: Option<serde::de::IgnoredAny>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Plugins {
-    apps: Option<Settings>,
 }
 
 fn main() {
@@ -764,8 +750,8 @@ fn services() -> Value {
 fn run() -> Result<()> {
     let cli = Cli::parse();
     vendetta_protocol::supervise()?;
-    let config: Config = load_config(cli.config.as_deref())?;
-    let settings = config.plugins.apps.context("Configure [plugins.apps]")?;
+    let config = plugin_table::<Settings>(cli.config.as_deref(), "apps")?;
+    let settings = config.settings.context("Configure [plugins.apps]")?;
     let client = Client::from_env(PLUGIN)?;
     client.subscribe(&[
         Topic::Agents,
@@ -774,7 +760,7 @@ fn run() -> Result<()> {
         Topic::ServiceCalls,
         Topic::Resync,
     ])?;
-    let paths = Paths::from_env(config.person.is_some());
+    let paths = Paths::from_env(config.person);
     let store = Store::open(paths, settings.sources, Box::new(fetch::Https))?;
     let instances = Instances::load(&store.paths.state.join("instances.json"))?;
     let previews = Previews::load(&store)?;
@@ -887,11 +873,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(&path, "[person]\nname = \"ana\"\n[plugins.apps]\n").unwrap();
-        let config: Config = load_config(Some(&path)).unwrap();
-        assert!(config.person.is_some() && config.plugins.apps.is_some());
+        let config = plugin_table::<Settings>(Some(&path), "apps").unwrap();
+        assert!(config.person && config.settings.is_some());
         std::fs::write(&path, "[plugins.apps]\n").unwrap();
-        let config: Config = load_config(Some(&path)).unwrap();
-        assert!(config.person.is_none());
+        let config = plugin_table::<Settings>(Some(&path), "apps").unwrap();
+        assert!(!config.person);
     }
 
     #[test]
