@@ -80,6 +80,8 @@ fn push_folded(c: char, out: &mut String) {
 }
 
 /// Text as a search compares it.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "fold_text"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = foldText))]
 pub fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {

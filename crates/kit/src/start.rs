@@ -8,7 +8,8 @@ pub const SLOW_AFTER_MS: i64 = 20_000;
 
 /// What the chat shows of a start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct StartView {
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct KitStartView {
     /// `launching`, `waiting`, `needs_you`, or `failed`.
     pub phase: String,
     /// The line beside the spinner or warning.
@@ -25,7 +26,7 @@ pub struct StartView {
 }
 
 /// The start as both apps show it, at `now_ms`.
-pub fn start_view(start: &Start, now_ms: i64) -> StartView {
+pub fn start_view(start: &Start, now_ms: i64) -> KitStartView {
     let who = if start.manager { "manager" } else { "agent" };
     let slow = now_ms - start.since_ms >= SLOW_AFTER_MS;
     let (phase, title, detail, tone, spinner) = match start.phase {
@@ -58,7 +59,7 @@ pub fn start_view(start: &Start, now_ms: i64) -> StartView {
             false,
         ),
     };
-    StartView {
+    KitStartView {
         phase: phase.to_owned(),
         title,
         detail,

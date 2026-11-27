@@ -1,5 +1,7 @@
 //! The iOS kit's bindings, through UniFFI (`KitFFI.swift` is generated from
-//! them). Offsets into text count UTF-8 bytes.
+//! them), where a core function or type cannot be exported as it is. Offsets
+//! into text count UTF-8 bytes.
+use crate::subtitles::KitCue;
 use crate::{commands, fold, markdown, mentions};
 
 #[uniffi::export]
@@ -34,32 +36,11 @@ pub fn kit_constants() -> KitConstants {
 }
 
 /// A project colour's name, as both apps show it.
-/// A new agent's start as the chat shows it (`start::start_view`).
-#[derive(uniffi::Record)]
-pub struct KitStartView {
-    pub phase: String,
-    pub title: String,
-    pub detail: Option<String>,
-    pub tone: String,
-    pub spinner: bool,
-    pub retry: bool,
-    pub queues: bool,
-}
-
 /// `start` is a topic's `start` JSON; none when it cannot be read.
 #[uniffi::export]
-pub fn start_view(start: String, now_ms: i64) -> Option<KitStartView> {
+pub fn start_view(start: String, now_ms: i64) -> Option<crate::start::KitStartView> {
     let start = serde_json::from_str(&start).ok()?;
-    let view = crate::start::start_view(&start, now_ms);
-    Some(KitStartView {
-        phase: view.phase,
-        title: view.title,
-        detail: view.detail,
-        tone: view.tone,
-        spinner: view.spinner,
-        retry: view.retry,
-        queues: view.queues,
-    })
+    Some(crate::start::start_view(&start, now_ms))
 }
 
 #[uniffi::export]
@@ -100,37 +81,15 @@ pub fn approval_group_places(approvals: Vec<bool>) -> Vec<crate::approval::Group
     crate::approval::group_places(&approvals)
 }
 
-/// The text without its tool-call lines; empty when it held only those.
-#[uniffi::export]
-pub fn without_tool_calls(text: String) -> String {
-    markdown::without_tool_calls(&text)
-}
-
-#[uniffi::export]
-pub fn markdown_blocks(text: String) -> Vec<markdown::Block> {
-    markdown::blocks(&text)
-}
-
 /// Whether the text has the query, ignoring case and diacritics.
 #[uniffi::export]
 pub fn fold_matches(query: String, text: String) -> bool {
     fold::Matcher::new(&query).matches(&text)
 }
 
-/// The text as a search compares it: without case or diacritics.
-#[uniffi::export]
-pub fn fold_text(text: String) -> String {
-    fold::fold(&text)
-}
-
 #[uniffi::export]
 pub fn mention_typing(text: String) -> Option<String> {
     mentions::typing(&text).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn mention_inserted(name: String, text: String) -> String {
-    mentions::inserted(&name, &text)
 }
 
 #[uniffi::export]
@@ -140,6 +99,13 @@ pub fn mention_matches(fields: Vec<String>, term: String) -> bool {
 }
 
 /// What the composer says while a message in a shared chat names a person.
+/// A queued owner message with its shown text edited: the edit with the
+/// references block's lines for the names it still has.
+#[uniffi::export]
+pub fn mention_edited(queued: String, edited: String) -> String {
+    mentions::edited(&queued, &edited)
+}
+
 #[uniffi::export]
 pub fn note_warning() -> String {
     mentions::NOTE_WARNING.to_owned()
@@ -190,19 +156,6 @@ pub fn mention_references(text: String, mentions: Vec<KitMention>) -> Vec<u32> {
 pub fn mention_shown(text: String) -> Option<String> {
     mentions::shown(&text)
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
-}
-
-/// A queued owner message with its shown text edited: the edit with the
-/// references block's lines for the names it still has.
-#[uniffi::export]
-pub fn mention_edited(queued: String, edited: String) -> String {
-    mentions::edited(&queued, &edited)
-}
-
-/// A team update as the apps show it, as Markdown; none when the text is not one.
-#[uniffi::export]
-pub fn team_shown(text: String) -> Option<String> {
-    crate::team::shown(&text)
 }
 
 #[uniffi::export]
@@ -298,11 +251,6 @@ pub fn mark_fitted(note: String) -> String {
 }
 
 #[uniffi::export]
-pub fn mark_has_control(note: String) -> bool {
-    marks::has_control(&note)
-}
-
-#[uniffi::export]
 pub fn mark_rect_clamped(rect: KitRect, minimum: f64) -> KitRect {
     kit_rect(marks::rect_clamped(mark_rect(rect), minimum))
 }
@@ -310,21 +258,6 @@ pub fn mark_rect_clamped(rect: KitRect, minimum: f64) -> KitRect {
 #[uniffi::export]
 pub fn mark_rect_valid(rect: KitRect) -> bool {
     marks::rect_valid(mark_rect(rect))
-}
-
-#[uniffi::export]
-pub fn mark_stroke_width(width: f64) -> f64 {
-    marks::stroke_width(width)
-}
-
-#[uniffi::export]
-pub fn mark_format_time(ms: i64) -> String {
-    marks::format_time(ms)
-}
-
-#[uniffi::export]
-pub fn mark_format_duration(ms: i64) -> String {
-    marks::format_duration(ms)
 }
 
 /// `at` alone is a frame, `start` and `end` a segment; `region` is `rect` or `stroke`.
@@ -405,11 +338,6 @@ pub fn video_frame_attempts(time: f64, fps: f64, tries: u32) -> Vec<f64> {
 use crate::{names, providers};
 
 #[uniffi::export]
-pub fn name_machine(typed: String) -> Option<String> {
-    names::machine_name(&typed)
-}
-
-#[uniffi::export]
 pub fn name_display_problem(name: String) -> Option<String> {
     names::display_name_problem(&name).map(str::to_owned)
 }
@@ -417,11 +345,6 @@ pub fn name_display_problem(name: String) -> Option<String> {
 #[uniffi::export]
 pub fn name_instance_problem(name: String) -> Option<String> {
     names::instance_name_problem(&name).map(str::to_owned)
-}
-
-#[uniffi::export]
-pub fn name_clone(url: String) -> String {
-    names::clone_name(&url)
 }
 
 #[uniffi::export]
@@ -514,11 +437,6 @@ pub fn provider_flow(flow: KitFlow) -> KitFlow {
 }
 
 #[uniffi::export]
-pub fn provider_expiry(expires_ms: Option<i64>, now_ms: f64) -> Option<String> {
-    providers::expiry(expires_ms, now_ms)
-}
-
-#[uniffi::export]
 pub fn provider_entry_status(status: String) -> Option<String> {
     providers::entry_status(&status).map(str::to_owned)
 }
@@ -564,41 +482,6 @@ pub fn provider_entry_groups(
         .collect()
 }
 
-/// "12s", "1m 20s", "1h 3m".
-#[uniffi::export]
-pub fn elapsed_text(seconds: f64) -> String {
-    crate::models::elapsed_text(seconds)
-}
-
-#[uniffi::export]
-pub fn timer_clock(seconds: i64) -> String {
-    crate::models::timer_clock(seconds)
-}
-
-#[uniffi::export]
-pub fn timer_widest(seconds: i64) -> String {
-    crate::models::timer_widest(seconds)
-}
-
-/// The newest line of a message's newest response, or else its text, as plain
-/// text: what a working agent is on.
-#[uniffi::export]
-pub fn latest_line(text: String) -> String {
-    crate::models::latest_line(&text)
-}
-
-/// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
-#[uniffi::export]
-pub fn timer_remaining(ends_ms: i64, now_ms: i64) -> i64 {
-    crate::models::timer_remaining(ends_ms, now_ms)
-}
-
-/// How much of a countdown that started at `start_ms` has passed, 0 to 1.
-#[uniffi::export]
-pub fn timer_elapsed(ends_ms: i64, now_ms: i64, start_ms: i64) -> f64 {
-    crate::models::timer_elapsed(ends_ms, now_ms, start_ms)
-}
-
 /// An alert sound's name as settings show it; `sound` as the wire names it.
 #[uniffi::export]
 pub fn alert_label(sound: String) -> String {
@@ -630,23 +513,6 @@ pub fn agent_needs_attention(state: String) -> bool {
     crate::models::AgentState::parse(&state).needs_attention()
 }
 
-/// What marks can go on: a photo, a video, or an audio file.
-#[uniffi::export]
-pub fn blob_is_markable(mime: String, id: String) -> bool {
-    crate::models::is_markable(&mime, &id)
-}
-
-/// Listed but no longer kept by Vendetta.
-#[uniffi::export]
-pub fn blob_is_gone(size: u32) -> bool {
-    crate::models::is_gone(size)
-}
-
-#[uniffi::export]
-pub fn blob_aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
-    crate::models::aspect_ratio(width, height)
-}
-
 /// An origin card's label: a lead, and the sender's name after it.
 #[derive(uniffi::Record)]
 pub struct KitOriginLabel {
@@ -668,28 +534,8 @@ pub fn origin_title(kind: String, name: Option<String>) -> String {
 }
 
 #[uniffi::export]
-pub fn sharing_composer_note(by: String, linked: bool) -> Option<String> {
-    crate::sharing::composer_note(&by, linked)
-}
-
-#[uniffi::export]
-pub fn sharing_state_note(by: String, linked: bool) -> Option<String> {
-    crate::sharing::shared_state_note(&by, linked)
-}
-
-#[uniffi::export]
-pub fn sharing_accessibility(by: String, linked: bool) -> String {
-    crate::sharing::shared_accessibility(&by, linked)
-}
-
-#[uniffi::export]
 pub fn sharing_peer_state_label(state: String) -> String {
     crate::sharing::peer_state_label(&state).to_owned()
-}
-
-#[uniffi::export]
-pub fn sharing_job_title(kind: String, target: String) -> String {
-    crate::sharing::job_title(&kind, &target)
 }
 
 /// A job step as the app lists it: its words, and `done`, `running`, `failed`, or `waiting`.
@@ -728,11 +574,6 @@ pub fn sharing_instance_status(
 }
 
 #[uniffi::export]
-pub fn sharing_address_shown(state: String, note: String) -> String {
-    crate::sharing::address_shown(&state, &note)
-}
-
-#[uniffi::export]
 pub fn sharing_name_taken(typed: String, taken: Vec<String>) -> bool {
     crate::sharing::person_name_taken(&typed, &strs(&taken))
 }
@@ -745,11 +586,6 @@ pub fn machine_state_label(state: String) -> String {
 #[uniffi::export]
 pub fn machine_change_label(change: String) -> String {
     crate::sharing::machine_change_label(&change).to_owned()
-}
-
-#[uniffi::export]
-pub fn machine_change_settled(change: String, state: String) -> bool {
-    crate::sharing::machine_change_settled(&change, &state)
 }
 
 #[uniffi::export]
@@ -814,51 +650,6 @@ pub fn machine_update_confirm(project: String, running: bool) -> KitConfirm {
     }
 }
 
-#[uniffi::export]
-pub fn words_tokens(count: i64) -> String {
-    crate::words::tokens(count)
-}
-
-#[uniffi::export]
-pub fn words_countdown(at_ms: i64, now_ms: i64) -> String {
-    crate::words::countdown(at_ms, now_ms)
-}
-
-#[uniffi::export]
-pub fn words_ago(ms: i64, now_ms: i64) -> String {
-    crate::words::ago(ms, now_ms)
-}
-
-#[uniffi::export]
-pub fn words_stale_for(stale_ms: i64, now_ms: i64) -> String {
-    crate::words::stale_for(stale_ms, now_ms)
-}
-
-#[uniffi::export]
-pub fn words_deletes_in(deletes_ms: i64, now_ms: i64) -> String {
-    crate::words::deletes_in(deletes_ms, now_ms)
-}
-
-/// One timed line of a subtitle track.
-#[derive(uniffi::Record)]
-pub struct KitCue {
-    pub number: u32,
-    pub start_ms: i64,
-    pub end_ms: i64,
-    pub text: String,
-}
-
-impl From<KitCue> for crate::subtitles::Cue {
-    fn from(c: KitCue) -> Self {
-        crate::subtitles::Cue {
-            number: c.number,
-            start_ms: c.start_ms,
-            end_ms: c.end_ms,
-            text: c.text,
-        }
-    }
-}
-
 /// A rough length for new wording: seconds it takes, the cue's own, and whether it is long.
 #[derive(uniffi::Record)]
 pub struct KitHint {
@@ -879,32 +670,17 @@ fn kit_hint(hint: crate::subtitles::Hint) -> KitHint {
 
 #[uniffi::export]
 pub fn subtitle_parse(text: String) -> Option<Vec<KitCue>> {
-    crate::subtitles::parse_vtt(&text).map(|cues| {
-        cues.into_iter()
-            .map(|c| KitCue {
-                number: c.number,
-                start_ms: c.start_ms,
-                end_ms: c.end_ms,
-                text: c.text,
-            })
-            .collect()
-    })
+    crate::subtitles::parse_vtt(&text)
 }
 
 #[uniffi::export]
 pub fn subtitle_hint(cue: KitCue, text: String) -> Option<KitHint> {
-    crate::subtitles::hint(&cue.into(), &text).map(kit_hint)
+    crate::subtitles::hint(&cue, &text).map(kit_hint)
 }
 
 #[uniffi::export]
 pub fn subtitle_added_hint(text: String, cues: Vec<KitCue>) -> Option<KitHint> {
-    let cues: Vec<crate::subtitles::Cue> = cues.into_iter().map(Into::into).collect();
     crate::subtitles::added_hint(&text, &cues).map(kit_hint)
-}
-
-#[uniffi::export]
-pub fn subtitle_normalized(text: String) -> String {
-    crate::subtitles::normalized(&text)
 }
 
 #[uniffi::export]
@@ -956,13 +732,11 @@ pub fn subtitle_cue_problem(
 ) -> Option<String> {
     let mark = serde_json::from_str(&mark).ok()?;
     let blob = serde_json::from_str(&blob).ok()?;
-    let cues: Option<Vec<crate::subtitles::Cue>> =
-        cues.map(|list| list.into_iter().map(Into::into).collect());
     crate::subtitles::cue_problem(&mark, &blob, cues.as_deref(), spoken)
 }
 
 /// Across the send: the marks and media as the wire has them, and the loaded
-/// cues by track (`subtitles::Cue`s), in JSON.
+/// cues by track (`subtitles::KitCue`s), in JSON.
 #[uniffi::export]
 pub fn subtitle_send_problem(marks: String, media: String, cues: String) -> Option<String> {
     let (marks, media, cues) = crate::subtitles::read_send(&marks, &media, &cues)?;
@@ -997,11 +771,6 @@ pub fn subtitle_cue_words(
 pub fn subtitle_role_words(role: Option<String>) -> String {
     let role = role.and_then(|role| serde_json::from_value(serde_json::Value::from(role)).ok());
     crate::subtitles::role_words(role).to_owned()
-}
-
-#[uniffi::export]
-pub fn cron_words(cron: String) -> String {
-    crate::files::cron_words(&cron)
 }
 
 #[uniffi::export]
@@ -1169,19 +938,6 @@ pub fn file_view(file: String) -> Option<KitFileView> {
     })
 }
 
-/// A plugin page with a patch applied, as JSON (`ui::Page`).
-#[uniffi::export]
-pub fn ui_apply(page: String, patch: String) -> String {
-    crate::ui::apply_json(&page, &patch)
-}
-
-/// What a filter `{facets, query}` hides on a plugin page, and each counting
-/// layout's visible children, as JSON (`ui::Visible`).
-#[uniffi::export]
-pub fn ui_visible(page: String, filter: String) -> String {
-    crate::ui::visible_json(&page, &filter)
-}
-
 /// A `page_view` route's page (`ui::PageView`): its name, whether it is a
 /// preview, and the chat messaging named for it.
 #[derive(uniffi::Record)]
@@ -1224,17 +980,6 @@ pub fn ui_page_preview(node: String) -> Option<KitPagePreview> {
 #[uniffi::export]
 pub fn ui_preview_width() -> u32 {
     crate::ui::PREVIEW_WIDTH
-}
-
-/// What the page viewer's Save as app puts in the page's chat.
-#[uniffi::export]
-pub fn save_as_app_draft(title: String, page: String) -> String {
-    crate::ui::save_as_app_draft(&title, &page)
-}
-
-#[uniffi::export]
-pub fn schedule_run_label(status: String) -> String {
-    crate::schedules::run_label(&status)
 }
 
 #[uniffi::export]
@@ -1301,25 +1046,10 @@ pub fn task_order(tasks: Vec<KitTaskKey>) -> Vec<u32> {
         .collect()
 }
 
-#[uniffi::export]
-pub fn instant_parse(text: String) -> Option<i64> {
-    crate::clock::parse(&text)
-}
-
-#[uniffi::export]
-pub fn instant_stamp(ms: i64) -> String {
-    crate::clock::stamp(ms)
-}
-
 /// `harnesses` is the snapshot's list, in JSON.
 #[uniffi::export]
 pub fn words_provider_name(harnesses: String, provider: String) -> String {
     crate::words::provider_name(&crate::harnesses::read(&harnesses), &provider)
-}
-
-#[uniffi::export]
-pub fn words_plan_name(plan: String) -> String {
-    crate::words::plan_name(&plan)
 }
 
 /// What the chat list reads of a chat.
@@ -1557,12 +1287,6 @@ pub fn tree_matching(rows: Vec<KitTreeRow>, titles: Vec<String>, query: String) 
     ))
 }
 
-/// Whether a title holds the query, ignoring case.
-#[uniffi::export]
-pub fn tree_title_matches(title: String, query: String) -> bool {
-    crate::tree::title_matches(&title, &query)
-}
-
 /// A project page's teams: the live ones, then those that ended, each whole.
 #[derive(uniffi::Record)]
 pub struct KitLiveAndEnded {
@@ -1702,12 +1426,6 @@ pub fn tree_simple_shown(states: Vec<String>, expanded: bool, limit: u32) -> Vec
 
 // MARK: Photo references and edits
 
-/// `Photo N`, the name `@` gives the message's Nth attachment, a photo.
-#[uniffi::export]
-pub fn photo_name(number: u32) -> String {
-    mentions::photo_name(number)
-}
-
 /// Of `photos`, the attachment numbers that are photos, those the text names.
 #[uniffi::export]
 pub fn photo_references(text: String, photos: Vec<u32>) -> Vec<u32> {
@@ -1718,12 +1436,6 @@ pub fn photo_references(text: String, photos: Vec<u32>) -> Vec<u32> {
 #[uniffi::export]
 pub fn photo_outgoing(text: String, named: Vec<u32>, attachments: u32) -> String {
     mentions::with_photo_references(&text, &named, attachments as usize)
-}
-
-/// The text once attachment `removed` (from 1) left the message.
-#[uniffi::export]
-pub fn photo_removed(text: String, removed: u32) -> String {
-    mentions::photo_removed(&text, removed)
 }
 
 /// Shapes (JSON, `photo_edit::Shape`) after a quarter turn clockwise.

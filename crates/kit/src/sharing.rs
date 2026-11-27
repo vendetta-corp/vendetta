@@ -5,6 +5,8 @@ use crate::fold;
 
 /// A shared chat's composer note while the sharer's Vendetta does not answer;
 /// none for one's own chat or a reachable sharer.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "sharing_composer_note"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sharingComposerNote))]
 pub fn composer_note(by: &str, linked: bool) -> Option<String> {
     (!linked).then(|| format!("{by}'s Vendetta is not reachable. What shows is the last it sent."))
 }
@@ -15,10 +17,13 @@ pub fn shared_label(by: &str) -> String {
 }
 
 /// "Georgi's Vendetta is not reachable", while it is not.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "sharing_state_note"))]
 pub fn shared_state_note(by: &str, linked: bool) -> Option<String> {
     (!linked).then(|| format!("{by}'s Vendetta is not reachable"))
 }
 
+#[cfg_attr(feature = "ffi", uniffi::export(name = "sharing_accessibility"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sharingAccessibility))]
 pub fn shared_accessibility(by: &str, linked: bool) -> String {
     match shared_state_note(by, linked) {
         Some(note) => format!("Shared by {by}, {note}"),
@@ -39,6 +44,7 @@ pub fn peer_state_label(state: &str) -> &'static str {
 /// a shared one, driving it (prompts, answers, interrupts, commands, `/photo`,
 /// resuming, starting agents) while the sharer answers, and their own mute,
 /// pins, status, and terminal; never what stays the sharer's.
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sharingAllows))]
 pub fn allows(shared: Option<bool>, action: &str) -> bool {
     let Some(linked) = shared else {
         return true;
@@ -53,6 +59,8 @@ pub fn allows(shared: Option<bool>, action: &str) -> bool {
 }
 
 /// What a job does, as its row says: "Adding Ana", "Updating everyone".
+#[cfg_attr(feature = "ffi", uniffi::export(name = "sharing_job_title"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sharingJobTitle))]
 pub fn job_title(kind: &str, target: &str) -> String {
     match kind {
         "people_add" => format!("Adding {target}"),
@@ -143,6 +151,8 @@ pub fn instance_status(worker_running: bool, linked: bool, current: bool, state:
 }
 
 /// A tailnet address's sentence, led by what to do while it waits for approval.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "sharing_address_shown"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = sharingAddressShown))]
 pub fn address_shown(state: &str, note: &str) -> String {
     if state == "waiting" {
         format!("Waiting for approval. {note}")
@@ -184,6 +194,7 @@ pub fn machine_change_label(change: &str) -> &'static str {
 
 /// Whether the listed state shows the change done. A machine being stopped
 /// reads unreachable first, as its link ends: still stopping.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn machine_change_settled(change: &str, state: &str) -> bool {
     if change == "starting" {
         matches!(state, "running" | "unavailable")

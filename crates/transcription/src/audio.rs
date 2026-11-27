@@ -445,16 +445,6 @@ fn memory_input(bytes: &[u8]) -> Result<std::fs::File> {
 }
 
 #[cfg(target_os = "linux")]
-struct OwnedChild(std::process::Child);
-#[cfg(target_os = "linux")]
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn decode(
     bytes: &[u8],
     format: AudioFormat,
@@ -463,13 +453,12 @@ fn decode(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> Result<Decoded> {
-    use anyhow::bail;
     use std::{
-        io::{ErrorKind, Read},
-        os::{fd::AsRawFd, unix::process::CommandExt},
+        ops::ControlFlow,
+        os::unix::process::CommandExt,
         process::{Command, Stdio},
-        thread,
     };
+    use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
     const STOP_INTERVAL: Duration = Duration::from_millis(10);
     crate::check_running(stop, deadline)?;
     let demuxer = match format {
@@ -544,7 +533,6 @@ fn decode(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .env_remove("FFREPORT");
-    let parent = std::process::id() as i32;
     unsafe {
         command.pre_exec(move || {
             #[repr(C)]
@@ -554,8 +542,6 @@ fn decode(
             }
             unsafe extern "C" {
                 fn setrlimit(resource: i32, limit: *const Limit) -> i32;
-                fn prctl(option: i32, arg2: usize, arg3: usize, arg4: usize, arg5: usize) -> i32;
-                fn getppid() -> i32;
             }
             // Bound CPU, virtual address space and core dumps even for malformed
             // codecs; the parent independently enforces wall time and output size.
@@ -568,12 +554,10 @@ fn decode(
                     return Err(std::io::Error::other("Could not bound audio decoder"));
                 }
             }
-            if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
-                return Err(std::io::Error::other("Audio owner exited"));
-            }
             Ok(())
         });
     }
+    child::exit_with_parent(&mut command);
     let mut child = OwnedChild(
         command
             .spawn()
@@ -584,62 +568,40 @@ fn decode(
         .stdout
         .take()
         .ok_or_else(|| anyhow!("Audio decoder output unavailable"))?;
-    let fd = stdout.as_raw_fd();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    ensure!(
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
-        "Could not bound audio decoder output"
-    );
+    child::nonblocking(&stdout, "Could not bound audio decoder output")?;
     let limit = SAMPLE_RATE as usize * max_seconds as usize * 2;
     let mut samples = Vec::new();
     let mut decoded = 0usize;
-    let mut buffer = [0u8; 32 * 1024];
-    let mut status = None;
-    let mut eof = false;
-    loop {
-        crate::check_running(stop, deadline)?;
-        let mut made_progress = false;
-        match stdout.read(&mut buffer) {
-            Ok(0) => eof = true,
-            Ok(count) => {
-                let room = limit - decoded;
-                if count > room {
-                    // What is kept is complete; the decoder ends with the child.
-                    if keep {
-                        samples.extend_from_slice(&buffer[..room]);
-                    }
-                    return finish_pcm(samples, limit, keep, true);
-                }
-                if keep {
-                    samples.extend_from_slice(&buffer[..count]);
-                }
-                decoded += count;
-                made_progress = true;
+    let cut = child::pump(
+        &mut child.0,
+        Some(&mut stdout),
+        Pace {
+            chunk: 32 * 1024,
+            idle: STOP_INTERVAL,
+        },
+        deadline,
+        Failures {
+            read: "Could not read decoded audio",
+            wait: "Audio decoder failed",
+            exit: "Audio is malformed or cannot be decoded within limits",
+        },
+        || crate::check_running(stop, deadline),
+        |chunk| {
+            let room = limit - decoded;
+            let kept = chunk.len().min(room);
+            if keep {
+                samples.extend_from_slice(&chunk[..kept]);
             }
-            Err(error)
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-            Err(_) => bail!("Could not read decoded audio"),
-        }
-        if status.is_none() {
-            status = child
-                .0
-                .try_wait()
-                .map_err(|_| anyhow!("Audio decoder failed"))?;
-        }
-        if let Some(status) = status {
-            ensure!(
-                status.success(),
-                "Audio is malformed or cannot be decoded within limits"
-            );
-            if eof {
-                break;
+            if chunk.len() > room {
+                // What is kept is complete; the decoder ends with the child.
+                decoded = limit;
+                return Ok(ControlFlow::Break(()));
             }
-        }
-        if !made_progress {
-            thread::sleep(STOP_INTERVAL);
-        }
-    }
-    finish_pcm(samples, decoded, keep, false)
+            decoded += chunk.len();
+            Ok(ControlFlow::Continue(()))
+        },
+    )?;
+    finish_pcm(samples, decoded, keep, cut.is_some())
 }
 
 /// What a decode kept (nothing when measuring), how many sample bytes it
@@ -657,7 +619,7 @@ fn finish_pcm(mut samples: Vec<u8>, decoded: usize, keep: bool, cut: bool) -> Re
 }
 
 /// A canonical 16-bit mono WAV file of `samples` at `rate`.
-pub(crate) fn wav_file(rate: u32, samples: &[u8]) -> Vec<u8> {
+pub fn wav_file(rate: u32, samples: &[u8]) -> Vec<u8> {
     let size = samples.len() as u32;
     let mut wav = Vec::with_capacity(44 + samples.len());
     wav.extend_from_slice(b"RIFF");

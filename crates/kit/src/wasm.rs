@@ -1,7 +1,7 @@
-//! The web client's bindings (`web/src/kit/rust.ts` loads them). Structured
-//! results go out as JSON text, written by hand so the WebAssembly carries no
-//! JSON library; offsets into text count UTF-16 units, as JavaScript strings do.
-use crate::{commands, fold, markdown, mentions};
+//! The web client's bindings (`web/src/kit/rust.ts` loads them), where a core
+//! function cannot be exported as it is. Structured results go out as JSON
+//! text; offsets into text count UTF-16 units, as JavaScript strings do.
+use crate::{commands, markdown, mentions};
 use std::fmt::Write;
 use wasm_bindgen::prelude::*;
 
@@ -71,25 +71,9 @@ pub fn approval_group_places(approvals: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// `markdown::Block`s as JSON.
-#[wasm_bindgen(js_name = markdownBlocks)]
-pub fn markdown_blocks(text: &str) -> String {
-    markdown::blocks_json(text)
-}
-
-#[wasm_bindgen(js_name = foldText)]
-pub fn fold_text(text: &str) -> String {
-    fold::fold(text)
-}
-
 #[wasm_bindgen(js_name = mentionTyping)]
 pub fn mention_typing(text: &str) -> Option<String> {
     mentions::typing(text).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = mentionInserted)]
-pub fn mention_inserted(name: &str, text: &str) -> String {
-    mentions::inserted(name, text)
 }
 
 #[wasm_bindgen(js_name = mentionMatches)]
@@ -150,13 +134,6 @@ pub fn mention_shown(text: &str) -> Option<String> {
         .map(|(text, links)| serde_json::json!({"text": text, "mentions": links}).to_string())
 }
 
-/// A queued owner message with its shown text edited: the edit with the
-/// references block's lines for the names it still has.
-#[wasm_bindgen(js_name = mentionEdited)]
-pub fn mention_edited(queued: &str, edited: &str) -> String {
-    mentions::edited(queued, edited)
-}
-
 /// A team update as the apps show it, as Markdown; null when the text is not one.
 /// What a member's tag reads after its glyph (crate::team::member_names).
 #[wasm_bindgen(js_name = teamMemberNames)]
@@ -174,11 +151,6 @@ pub fn team_member_spoken(names: Vec<String>, also: bool) -> String {
 #[wasm_bindgen(js_name = teamShortened)]
 pub fn team_shortened(name: &str, limit: usize) -> String {
     crate::team::shortened(name, limit)
-}
-
-#[wasm_bindgen(js_name = teamShown)]
-pub fn team_shown(text: &str) -> Option<String> {
-    crate::team::shown(text)
 }
 
 #[wasm_bindgen(js_name = slashTyping)]
@@ -253,11 +225,6 @@ pub fn mark_fitted(note: &str) -> String {
     marks::fitted(note).to_owned()
 }
 
-#[wasm_bindgen(js_name = markHasControl)]
-pub fn mark_has_control(note: &str) -> bool {
-    marks::has_control(note)
-}
-
 #[wasm_bindgen(js_name = markRectClamped)]
 pub fn mark_rect_clamped(rect: &[f64], minimum: f64) -> Vec<f64> {
     let r = marks::rect_clamped(mark_rect(rect), minimum);
@@ -278,11 +245,6 @@ pub fn mark_stroke_valid(width: f64, points: &[f64]) -> bool {
 pub fn mark_stroke_bounds(width: f64, points: &[f64], aspect: f64) -> Vec<f64> {
     let r = marks::stroke_bounds(width, &mark_points(points), aspect);
     vec![r.x, r.y, r.w, r.h]
-}
-
-#[wasm_bindgen(js_name = markStrokeWidth)]
-pub fn mark_stroke_width(width: f64) -> f64 {
-    marks::stroke_width(width)
 }
 
 #[wasm_bindgen(js_name = markStrokePoints)]
@@ -373,11 +335,6 @@ fn strs(list: &[String]) -> Vec<&str> {
     list.iter().map(String::as_str).collect()
 }
 
-#[wasm_bindgen(js_name = machineName)]
-pub fn machine_name(typed: &str) -> Option<String> {
-    names::machine_name(typed)
-}
-
 #[wasm_bindgen(js_name = displayNameProblem)]
 pub fn display_name_problem(name: &str) -> Option<String> {
     names::display_name_problem(name).map(str::to_owned)
@@ -386,11 +343,6 @@ pub fn display_name_problem(name: &str) -> Option<String> {
 #[wasm_bindgen(js_name = instanceNameProblem)]
 pub fn instance_name_problem(name: &str) -> Option<String> {
     names::instance_name_problem(name).map(str::to_owned)
-}
-
-#[wasm_bindgen(js_name = cloneName)]
-pub fn clone_name(url: &str) -> String {
-    names::clone_name(url)
 }
 
 #[wasm_bindgen(js_name = sharedWith)]
@@ -509,21 +461,9 @@ pub fn provider_entry_groups(
     group
 }
 
-#[wasm_bindgen(js_name = elapsedText)]
-pub fn elapsed_text(seconds: f64) -> String {
-    crate::models::elapsed_text(seconds)
-}
-
 #[wasm_bindgen(js_name = timerClock)]
 pub fn timer_clock(seconds: f64) -> String {
     crate::models::timer_clock(seconds as i64)
-}
-
-/// The newest line of a message's newest response, or else its text, as plain
-/// text: what a working agent is on.
-#[wasm_bindgen(js_name = latestLine)]
-pub fn latest_line(text: &str) -> String {
-    crate::models::latest_line(text)
 }
 
 /// Whole seconds left at `now_ms`, rounded up, so it reads 0:00 only once due.
@@ -581,23 +521,6 @@ pub fn agent_needs_attention(state: &str) -> bool {
     crate::models::AgentState::parse(state).needs_attention()
 }
 
-/// What marks can go on: a photo, a video, or an audio file.
-#[wasm_bindgen(js_name = blobIsMarkable)]
-pub fn blob_is_markable(mime: &str, id: &str) -> bool {
-    crate::models::is_markable(mime, id)
-}
-
-/// Listed but no longer kept by Vendetta.
-#[wasm_bindgen(js_name = blobIsGone)]
-pub fn blob_is_gone(size: u32) -> bool {
-    crate::models::is_gone(size)
-}
-
-#[wasm_bindgen(js_name = blobAspectRatio)]
-pub fn blob_aspect_ratio(width: Option<u32>, height: Option<u32>) -> Option<f64> {
-    crate::models::aspect_ratio(width, height)
-}
-
 /// The lead, then the sender's name when there is one.
 #[wasm_bindgen(js_name = originLabel)]
 pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
@@ -609,27 +532,6 @@ pub fn origin_label(kind: &str, name: Option<String>) -> Vec<String> {
 #[wasm_bindgen(js_name = originTitle)]
 pub fn origin_title(kind: &str, name: Option<String>) -> String {
     crate::models::origin_title(&crate::models::origin(kind, name))
-}
-
-#[wasm_bindgen(js_name = sharingComposerNote)]
-pub fn sharing_composer_note(by: &str, linked: bool) -> Option<String> {
-    crate::sharing::composer_note(by, linked)
-}
-
-#[wasm_bindgen(js_name = sharingAccessibility)]
-pub fn sharing_accessibility(by: &str, linked: bool) -> String {
-    crate::sharing::shared_accessibility(by, linked)
-}
-
-/// `linked` is absent for one's own chat.
-#[wasm_bindgen(js_name = sharingAllows)]
-pub fn sharing_allows(linked: Option<bool>, action: &str) -> bool {
-    crate::sharing::allows(linked, action)
-}
-
-#[wasm_bindgen(js_name = sharingJobTitle)]
-pub fn sharing_job_title(kind: &str, target: &str) -> String {
-    crate::sharing::job_title(kind, target)
 }
 
 /// Each step's words then status, flattened: `[title, status, title, status, …]`.
@@ -661,11 +563,6 @@ pub fn sharing_instance_status(
     state: &str,
 ) -> String {
     crate::sharing::instance_status(worker_running, linked, current, state)
-}
-
-#[wasm_bindgen(js_name = sharingAddressShown)]
-pub fn sharing_address_shown(state: &str, note: &str) -> String {
-    crate::sharing::address_shown(state, note)
 }
 
 #[wasm_bindgen(js_name = machineStateLabel)]
@@ -723,7 +620,7 @@ pub fn words_deletes_in(deletes_ms: f64, now_ms: f64) -> String {
     crate::words::deletes_in(deletes_ms as i64, now_ms as i64)
 }
 
-/// The track's cues (`subtitles::Cue`s) as JSON; none when it is not WebVTT.
+/// The track's cues (`subtitles::KitCue`s) as JSON; none when it is not WebVTT.
 #[wasm_bindgen(js_name = subtitleParse)]
 pub fn subtitle_parse(text: &str) -> Option<String> {
     crate::subtitles::parse_vtt(text).and_then(|cues| serde_json::to_string(&cues).ok())
@@ -748,13 +645,8 @@ pub fn subtitle_hint(cue: &str, text: &str) -> Option<String> {
 
 #[wasm_bindgen(js_name = subtitleAddedHint)]
 pub fn subtitle_added_hint(text: &str, cues: &str) -> Option<String> {
-    let cues: Vec<crate::subtitles::Cue> = serde_json::from_str(cues).ok()?;
+    let cues: Vec<crate::subtitles::KitCue> = serde_json::from_str(cues).ok()?;
     crate::subtitles::added_hint(text, &cues).map(hint_json)
-}
-
-#[wasm_bindgen(js_name = subtitleNormalized)]
-pub fn subtitle_normalized(text: &str) -> String {
-    crate::subtitles::normalized(text)
 }
 
 #[wasm_bindgen(js_name = subtitleTrackTitle)]
@@ -793,7 +685,7 @@ pub fn subtitle_cue_problem(
 ) -> Option<String> {
     let mark = serde_json::from_str(mark).ok()?;
     let blob = serde_json::from_str(blob).ok()?;
-    let cues: Option<Vec<crate::subtitles::Cue>> = match cues {
+    let cues: Option<Vec<crate::subtitles::KitCue>> = match cues {
         Some(cues) => Some(serde_json::from_str(&cues).ok()?),
         None => None,
     };
@@ -883,43 +775,6 @@ pub fn declared_words(agent: &str) -> Vec<String> {
     ]
 }
 
-/// A plugin page with a patch applied, as JSON (`ui::Page`).
-#[wasm_bindgen(js_name = uiApply)]
-pub fn ui_apply(page: &str, patch: &str) -> String {
-    crate::ui::apply_json(page, patch)
-}
-
-/// What a filter `{facets, query}` hides on a plugin page, and each counting
-/// layout's visible children, as JSON (`ui::Visible`).
-#[wasm_bindgen(js_name = uiVisible)]
-pub fn ui_visible(page: &str, filter: &str) -> String {
-    crate::ui::visible_json(page, filter)
-}
-
-/// The draft the page viewer's Save as app puts in the page's chat.
-#[wasm_bindgen(js_name = saveAsAppDraft)]
-pub fn save_as_app_draft(title: &str, page: &str) -> String {
-    crate::ui::save_as_app_draft(title, page)
-}
-
-/// The page a `navigate` route opens in the viewer, as JSON (`ui::PageView`),
-/// or `null` when it is no `page_view` of a page's name.
-#[wasm_bindgen(js_name = uiPageView)]
-pub fn ui_page_view(route: &str) -> String {
-    crate::ui::page_view_json(route)
-}
-
-/// A `page_preview` node's page and box (`ui::PagePreview`) as JSON, or `null`.
-#[wasm_bindgen(js_name = uiPagePreview)]
-pub fn ui_page_preview(node: &str) -> String {
-    crate::ui::page_preview_json(node)
-}
-
-#[wasm_bindgen(js_name = scheduleRunLabel)]
-pub fn schedule_run_label(status: &str) -> String {
-    crate::schedules::run_label(status)
-}
-
 /// The harness ids a target (`new`, `reuse`, `session`) can start or prompt;
 /// `harnesses` is the snapshot's list, in JSON.
 #[wasm_bindgen(js_name = scheduleTargetProviders)]
@@ -982,11 +837,6 @@ pub fn instant_stamp(ms: f64) -> String {
 #[wasm_bindgen(js_name = wordsProviderName)]
 pub fn words_provider_name(harnesses: &str, provider: &str) -> String {
     crate::words::provider_name(&crate::harnesses::read(harnesses), provider)
-}
-
-#[wasm_bindgen(js_name = wordsPlanName)]
-pub fn words_plan_name(plan: &str) -> String {
-    crate::words::plan_name(plan)
 }
 
 /// A chat as the list reads it, in the JSON `treeBuild` takes.
@@ -1176,11 +1026,6 @@ pub fn tree_matching(rows: Vec<u32>, titles: Vec<String>, query: &str) -> Vec<u3
         .collect()
 }
 
-#[wasm_bindgen(js_name = treeTitleMatches)]
-pub fn tree_title_matches(title: &str, query: &str) -> bool {
-    crate::tree::title_matches(title, query)
-}
-
 /// A project page's teams, `{live, ended}` as `[[topic, depth], …]`; `alive`
 /// by topic index: its agent runs or a file declares it.
 #[wasm_bindgen(js_name = treeLiveAndEnded)]
@@ -1348,11 +1193,6 @@ pub fn tree_arrange(json: &str) -> String {
 
 // MARK: Photo references and edits
 
-#[wasm_bindgen(js_name = photoName)]
-pub fn photo_name(number: u32) -> String {
-    mentions::photo_name(number)
-}
-
 /// Of `photos`, the attachment numbers that are photos, those the text names.
 #[wasm_bindgen(js_name = photoReferences)]
 pub fn photo_references(text: &str, photos: Vec<u32>) -> Vec<u32> {
@@ -1363,11 +1203,6 @@ pub fn photo_references(text: &str, photos: Vec<u32>) -> Vec<u32> {
 #[wasm_bindgen(js_name = photoOutgoing)]
 pub fn photo_outgoing(text: &str, named: Vec<u32>, attachments: u32) -> String {
     mentions::with_photo_references(text, &named, attachments as usize)
-}
-
-#[wasm_bindgen(js_name = photoRemoved)]
-pub fn photo_removed(text: &str, removed: u32) -> String {
-    mentions::photo_removed(text, removed)
 }
 
 /// Shapes (JSON) after a quarter turn clockwise.

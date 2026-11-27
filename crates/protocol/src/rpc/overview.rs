@@ -1,8 +1,7 @@
 //! The owner's dashboard and the projects' colours.
 
-use super::{Request, requests};
+use super::{request, requests};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 requests! {
     /// The owner's dashboard: agents by what they need, recent ends, the
@@ -22,7 +21,4 @@ pub struct CanvasColor {
     pub person: Option<String>,
 }
 
-impl Request for CanvasColor {
-    const METHOD: &'static str = "canvas_color";
-    type Reply = Value;
-}
+request!(CanvasColor = "canvas_color");

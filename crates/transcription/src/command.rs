@@ -1,16 +1,17 @@
 //! Any local program as a backend: it reads one 16-bit mono WAV recording on
 //! stdin and prints the transcript on stdout. Its stderr is discarded.
 use crate::{MAX_TEXT_BYTES, long::Segmented};
-use anyhow::{Result, anyhow, bail, ensure};
+use anyhow::{Result, anyhow, ensure};
 use serde::Deserialize;
 use std::{
-    io::{ErrorKind, Read, Write},
-    os::fd::AsRawFd,
+    io::Write,
+    ops::ControlFlow,
     process::Stdio,
     sync::atomic::AtomicBool,
     thread,
     time::{Duration, Instant},
 };
+use vendetta_credentials::child::{self, Failures, OwnedChild, Pace};
 
 const STOP_INTERVAL: Duration = Duration::from_millis(10);
 /// The language hint, when one is configured.
@@ -53,14 +54,6 @@ impl Command {
     }
 }
 
-struct OwnedChild(std::process::Child);
-impl Drop for OwnedChild {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
 impl Segmented for Command {
     fn timeout_seconds(&self) -> u64 {
         self.settings.timeout_seconds
@@ -80,7 +73,7 @@ impl Segmented for Command {
         if let Some(language) = &self.settings.language {
             command.env(LANGUAGE_ENV, language);
         }
-        exit_with_parent(&mut command);
+        child::exit_with_parent(&mut command);
         let mut child = OwnedChild(
             command
                 .spawn()
@@ -102,89 +95,40 @@ impl Segmented for Command {
             .stdout
             .take()
             .ok_or_else(|| anyhow!("Transcription command output unavailable"))?;
-        nonblocking(&stdout)?;
+        child::nonblocking(
+            &stdout,
+            "Could not bound the transcription command's output",
+        )?;
         let mut output = Vec::new();
-        let mut buffer = [0u8; 16 * 1024];
-        let mut status = None;
-        let mut eof = false;
-        loop {
-            crate::check_running(stop, deadline)?;
-            let mut progressed = false;
-            match stdout.read(&mut buffer) {
-                Ok(0) => eof = true,
-                Ok(count) => {
-                    ensure!(
-                        output.len() + count <= MAX_TEXT_BYTES,
-                        "Transcription command printed oversized text"
-                    );
-                    output.extend_from_slice(&buffer[..count]);
-                    progressed = true;
-                }
-                Err(error)
-                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
-                Err(_) => bail!("Could not read the transcription command's output"),
-            }
-            if status.is_none() {
-                status = child
-                    .0
-                    .try_wait()
-                    .map_err(|_| anyhow!("Transcription command failed"))?;
-            }
-            if let Some(status) = status {
-                ensure!(status.success(), "Transcription command failed");
-                if eof {
-                    break;
-                }
-            }
-            if !progressed {
-                thread::sleep(STOP_INTERVAL);
-            }
-        }
+        child::pump(
+            &mut child.0,
+            Some(&mut stdout),
+            Pace {
+                chunk: 16 * 1024,
+                idle: STOP_INTERVAL,
+            },
+            deadline,
+            Failures {
+                read: "Could not read the transcription command's output",
+                wait: "Transcription command failed",
+                exit: "Transcription command failed",
+            },
+            || crate::check_running(stop, deadline),
+            |chunk| {
+                ensure!(
+                    output.len() + chunk.len() <= MAX_TEXT_BYTES,
+                    "Transcription command printed oversized text"
+                );
+                output.extend_from_slice(chunk);
+                Ok(ControlFlow::<()>::Continue(()))
+            },
+        )?;
         drop(child);
         let _ = writer.join();
         let text = String::from_utf8(output)
             .map_err(|_| anyhow!("Transcription command printed invalid UTF-8"))?;
         crate::bounded_text(text)
     }
-}
-
-/// End the program if this process dies, where the system supports it.
-fn exit_with_parent(command: &mut std::process::Command) {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::process::CommandExt;
-        let parent = std::process::id() as i32;
-        unsafe {
-            command.pre_exec(move || {
-                unsafe extern "C" {
-                    fn prctl(
-                        option: i32,
-                        arg2: usize,
-                        arg3: usize,
-                        arg4: usize,
-                        arg5: usize,
-                    ) -> i32;
-                    fn getppid() -> i32;
-                }
-                if prctl(1, 9, 0, 0, 0) != 0 || getppid() != parent {
-                    return Err(std::io::Error::other("Transcription owner exited"));
-                }
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = command;
-}
-
-fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
-    let fd = pipe.as_raw_fd();
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    ensure!(
-        flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0,
-        "Could not bound the transcription command's output"
-    );
-    Ok(())
 }
 
 #[cfg(test)]
