@@ -2,7 +2,7 @@
 //! and `agent_key`, which tells an agent its own conversation for the
 //! detached scripts it starts.
 
-use super::Request;
+use super::request;
 use serde::{Deserialize, Serialize};
 
 /// What created an alert or a Live Activity.
@@ -34,10 +34,7 @@ pub struct Origin {
 #[serde(deny_unknown_fields)]
 pub struct AgentKey {}
 
-impl Request for AgentKey {
-    const METHOD: &'static str = "agent_key";
-    type Reply = AgentKeyReply;
-}
+request!(AgentKey = "agent_key" => AgentKeyReply);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct AgentKeyReply {

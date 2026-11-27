@@ -1,6 +1,6 @@
 //! The harnesses the worker knows, and their logos.
 
-use super::Request;
+use super::request;
 use crate::{Harnesses, LogoFormat, ProviderId};
 use serde::{Deserialize, Serialize};
 
@@ -9,10 +9,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub struct ListHarnesses {}
 
-impl Request for ListHarnesses {
-    const METHOD: &'static str = "harnesses";
-    type Reply = HarnessList;
-}
+request!(ListHarnesses = "harnesses" => HarnessList);
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct HarnessList {
@@ -29,10 +26,7 @@ pub struct HarnessLogo {
     pub format: LogoFormat,
 }
 
-impl Request for HarnessLogo {
-    const METHOD: &'static str = "harness_logo";
-    type Reply = LogoData;
-}
+request!(HarnessLogo = "harness_logo" => LogoData);
 
 /// The logo's bytes, base64: SVG text, or a 96×96 PNG.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
