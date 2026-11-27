@@ -117,6 +117,11 @@ fn missing(error: &str) -> bool {
     error.contains("no such") || error.contains("not found")
 }
 
+/// A line Podman warns on, such as a box with no systemd user session.
+fn warning(line: &str) -> bool {
+    line.contains("level=warning")
+}
+
 fn null() -> Value {
     Value::Null
 }
@@ -346,7 +351,7 @@ impl Runtime {
             // Missing containers are not a failure; anything else is.
             let all_missing = error
                 .lines()
-                .filter(|line| !line.trim().is_empty())
+                .filter(|line| !line.trim().is_empty() && !warning(line))
                 .all(missing);
             ensure!(
                 all_missing,

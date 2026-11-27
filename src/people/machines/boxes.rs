@@ -78,10 +78,49 @@ pub fn same_image(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && plain(a) == plain(b)
 }
 
-/// Copies `tag` from this computer's runtime to the box's, unless it is there.
-pub fn ensure_image(local: &Runtime, remote: &Runtime, tag: &str) -> Result<()> {
-    if remote.image_id(tag)?.is_some() {
-        return Ok(());
+/// What each box calls the image last copied to it: runtimes name one image
+/// differently, so a box's machine is current when it runs the box's copy.
+fn images_file(state: &Path) -> PathBuf {
+    state.join("machines/boxes.json")
+}
+
+/// The box's id of `tag`, as recorded when it was copied.
+pub fn recorded(state: &Path, on_box: &str, tag: &str) -> Option<String> {
+    let text = std::fs::read(images_file(state)).ok()?;
+    let images: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    let entry = &images[on_box];
+    (entry["tag"] == tag)
+        .then(|| entry["id"].as_str().map(str::to_owned))
+        .flatten()
+}
+
+fn record(state: &Path, on_box: &str, tag: &str, id: &str) -> Result<()> {
+    let file = images_file(state);
+    let mut images: serde_json::Value = std::fs::read(&file)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .filter(serde_json::Value::is_object)
+        .unwrap_or_else(|| serde_json::json!({}));
+    images[on_box] = serde_json::json!({"tag": tag, "id": id});
+    super::projects::directory(state)?;
+    crate::people::members::setup::write_replacing(
+        &file,
+        &format!("{}\n", serde_json::to_string_pretty(&images)?),
+        0o600,
+    )
+}
+
+/// Copies `tag` from this computer's runtime to `machine`'s box, unless it is
+/// there, and records the box's id of it.
+pub fn ensure_image(local: &Runtime, remote: &Runtime, machine: &Machine, tag: &str) -> Result<()> {
+    let state = vendetta_protocol::state_directory();
+    let on_box = machine
+        .on_box
+        .as_ref()
+        .map(|(name, _)| name.as_str())
+        .unwrap_or_default();
+    if let Some(id) = remote.image_id(tag)? {
+        return record(&state, on_box, tag, &id);
     }
     println!("Copying the image {tag} to the box");
     let mut save = local
@@ -103,11 +142,10 @@ pub fn ensure_image(local: &Runtime, remote: &Runtime, tag: &str) -> Result<()> 
         loaded?.success(),
         "Loading the image {tag} on the box failed"
     );
-    ensure!(
-        remote.image_id(tag)?.is_some(),
-        "The box has no image {tag} after loading it"
-    );
-    Ok(())
+    let id = remote
+        .image_id(tag)?
+        .with_context(|| format!("The box has no image {tag} after loading it"))?;
+    record(&state, on_box, tag, &id)
 }
 
 /// The box's clone, made inside from a bundle of the owner's branches, its
