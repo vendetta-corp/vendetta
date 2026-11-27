@@ -1,8 +1,9 @@
 //! Client logic shared by the web and iOS apps, built once in Rust: to
 //! WebAssembly for the web client (`wasm`), and to a static library with
 //! Swift bindings for the iOS kit (`ffi`). Each module is plain Rust with its
-//! cases in `fixtures/kit`; `wasm.rs` and `ffi.rs` only expose it. Where the
-//! apps differed, the kit does what iOS did.
+//! cases in `fixtures/kit`. A function an app calls as it is carries its own
+//! export; `wasm.rs` and `ffi.rs` adapt the rest. Where the apps differed,
+//! the kit does what iOS did.
 
 pub mod approval;
 pub mod chat;

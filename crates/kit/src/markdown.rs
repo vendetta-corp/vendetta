@@ -259,6 +259,7 @@ impl Builder {
 }
 
 /// The blocks of a message's Markdown.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "markdown_blocks"))]
 pub fn blocks(text: &str) -> Vec<Block> {
     let text = text.replace("\r\n", "\n");
     let lines: Vec<&str> = text.split('\n').collect();
@@ -348,6 +349,7 @@ pub fn blocks(text: &str) -> Vec<Block> {
 /// that hides tool calls shows it: blank lines they leave collapse, code is
 /// kept as written, and text with no tool line comes back unchanged. Empty
 /// when only tool calls were there.
+#[cfg_attr(feature = "ffi", uniffi::export)]
 pub fn without_tool_calls(text: &str) -> String {
     if !text.contains("⏺ ") {
         return text.to_owned();
@@ -390,6 +392,7 @@ pub fn without_tool_calls(text: &str) -> String {
         .to_owned()
 }
 
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = markdownBlocks))]
 pub fn blocks_json(text: &str) -> String {
     serde_json::to_string(&blocks(text)).unwrap_or_default()
 }

@@ -159,6 +159,7 @@ pub fn flow(input: &FlowIn) -> Flow {
 }
 
 /// "Expires in 9 min", from `now_ms`; none without an expiry.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "provider_expiry"))]
 pub fn expiry(expires_ms: Option<i64>, now_ms: f64) -> Option<String> {
     let seconds = expires_ms? as f64 / 1000.0 - now_ms / 1000.0;
     Some(if seconds <= 0.0 {
