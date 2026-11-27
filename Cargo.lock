@@ -4684,7 +4684,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
@@ -4746,12 +4745,13 @@ name = "vendetta-voice"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "libc",
  "serde",
  "serde_json",
  "tempfile",
  "ureq",
  "vendetta-credentials",
+ "vendetta-http",
+ "vendetta-media",
  "vendetta-protocol",
 ]
 

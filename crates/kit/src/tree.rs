@@ -489,6 +489,8 @@ pub fn arrange(tree: &Tree, topics: &[TreeTopic], projects: &[&str], chats: &[&s
 }
 
 /// Whether a title holds the query, ignoring case.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "tree_title_matches"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = treeTitleMatches))]
 pub fn title_matches(title: &str, query: &str) -> bool {
     let query = query.trim_matches([' ', '\t']);
     query.is_empty() || title.to_lowercase().contains(&query.to_lowercase())

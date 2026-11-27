@@ -425,28 +425,16 @@ fn audible(samples: &[i16], rate: u32, threshold: i16) -> bool {
 }
 
 pub fn wav(samples: &[i16], rate: u32) -> Result<Vec<u8>> {
-    let data = samples
+    samples
         .len()
         .checked_mul(2)
         .and_then(|length| u32::try_from(length).ok())
         .ok_or_else(|| anyhow!("The recording is too large"))?;
-    let mut wav = Vec::with_capacity(44 + data as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16_u32.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&rate.to_le_bytes());
-    wav.extend_from_slice(&(rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2_u16.to_le_bytes());
-    wav.extend_from_slice(&16_u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data.to_le_bytes());
-    for sample in samples {
-        wav.extend_from_slice(&sample.to_le_bytes());
-    }
-    Ok(wav)
+    let bytes: Vec<u8> = samples
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    Ok(vendetta_transcription::wav_file(rate, &bytes))
 }
 
 #[cfg(test)]

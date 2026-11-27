@@ -3,9 +3,8 @@
 //! carry `expected`, the schedule as they saw it, which the worker takes
 //! out before reading the rest.
 
-use super::{Request, off, requests};
+use super::{off, request, requests};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::path::PathBuf;
 
 requests! {
@@ -54,19 +53,13 @@ pub struct ScheduleConfig {
 #[serde(transparent)]
 pub struct CreateSchedule(pub ScheduleConfig);
 
-impl Request for CreateSchedule {
-    const METHOD: &'static str = "create_schedule";
-    type Reply = Value;
-}
+request!(CreateSchedule = "create_schedule");
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct UpdateSchedule(pub ScheduleConfig);
 
-impl Request for UpdateSchedule {
-    const METHOD: &'static str = "update_schedule";
-    type Reply = Value;
-}
+request!(UpdateSchedule = "update_schedule");
 
 /// Enables a schedule; one whose last run is uncertain only once acknowledged.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -77,10 +70,7 @@ pub struct EnableSchedule {
     pub acknowledge_uncertain: bool,
 }
 
-impl Request for EnableSchedule {
-    const METHOD: &'static str = "enable_schedule";
-    type Reply = Value;
-}
+request!(EnableSchedule = "enable_schedule");
 
 /// The runs of one schedule, or of all.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -90,10 +80,7 @@ pub struct ScheduleHistory {
     pub id: Option<String>,
 }
 
-impl Request for ScheduleHistory {
-    const METHOD: &'static str = "schedule_history";
-    type Reply = Value;
-}
+request!(ScheduleHistory = "schedule_history");
 
 /// A plugin's run of one enabled schedule, such as a webhook's, what its
 /// trigger sent passed on as untrusted data when the plugin says so.
@@ -110,14 +97,12 @@ pub struct TriggerSchedule {
     pub data: Option<String>,
 }
 
-impl Request for TriggerSchedule {
-    const METHOD: &'static str = "trigger_schedule";
-    type Reply = Value;
-}
+request!(TriggerSchedule = "trigger_schedule");
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::Request;
     use serde_json::json;
 
     #[test]

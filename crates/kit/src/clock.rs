@@ -30,6 +30,7 @@ fn digits(text: &str) -> Option<i64> {
 
 /// An RFC 3339 instant in milliseconds, with any number of fractional
 /// digits, which are dropped: `2026-11-13T09:30:00.123+02:00`.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "instant_parse"))]
 pub fn parse(text: &str) -> Option<i64> {
     let (date, rest) = text.split_once(['T', 't'])?;
     let mut date = date.split('-');
@@ -67,6 +68,7 @@ pub fn parse(text: &str) -> Option<i64> {
 }
 
 /// Whole-second UTC, as the hub and scheduler expect: `2026-11-13T07:30:00Z`.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "instant_stamp"))]
 pub fn stamp(ms: i64) -> String {
     let seconds = ms.div_euclid(1000);
     let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));

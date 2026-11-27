@@ -1,10 +1,9 @@
 //! Talking to an agent: its messages, progress, questions, approvals,
 //! prompts, and interrupts.
 
-use super::{Request, requests};
+use super::{request, requests};
 use crate::{Answer, FinalReference, ProgressContent};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 requests! {
     PrepareAgentMessages = "prepare_agent_messages" {id};
@@ -25,10 +24,7 @@ pub struct SetAgentPlan {
     pub todos: Option<crate::plan::TodoSnapshot>,
 }
 
-impl Request for SetAgentPlan {
-    const METHOD: &'static str = "set_agent_plan";
-    type Reply = Value;
-}
+request!(SetAgentPlan = "set_agent_plan");
 
 /// Who sent a prompt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,10 +111,7 @@ pub struct SendMessage {
     pub origin: Option<Origin>,
 }
 
-impl Request for SendMessage {
-    const METHOD: &'static str = "send_message";
-    type Reply = Value;
-}
+request!(SendMessage = "send_message");
 
 /// A running agent's new model, effort, or both, by its handle or
 /// conversation key: `set_agent_choice`.
@@ -135,10 +128,7 @@ pub struct SetAgentChoice {
     pub effort: Option<String>,
 }
 
-impl Request for SetAgentChoice {
-    const METHOD: &'static str = "set_agent_choice";
-    type Reply = Value;
-}
+request!(SetAgentChoice = "set_agent_choice");
 
 /// Who sent a prompt the scheduler submitted from its own process.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -149,10 +139,7 @@ pub struct RecordPrompt {
     pub origin: Origin,
 }
 
-impl Request for RecordPrompt {
-    const METHOD: &'static str = "record_prompt";
-    type Reply = Value;
-}
+request!(RecordPrompt = "record_prompt");
 
 /// An agent's messages since a cursor.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -163,10 +150,7 @@ pub struct ReadAgentMessages {
     pub cursor: Option<String>,
 }
 
-impl Request for ReadAgentMessages {
-    const METHOD: &'static str = "read_agent_messages";
-    type Reply = Value;
-}
+request!(ReadAgentMessages = "read_agent_messages");
 
 /// An agent's progress since a cursor.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -181,10 +165,7 @@ pub struct ReadAgentProgress {
     pub content: ProgressContent,
 }
 
-impl Request for ReadAgentProgress {
-    const METHOD: &'static str = "read_agent_progress";
-    type Reply = Value;
-}
+request!(ReadAgentProgress = "read_agent_progress");
 
 /// Answers, or cancels, an agent's question.
 #[derive(Clone, Serialize, Deserialize)]
@@ -198,10 +179,7 @@ pub struct AnswerAgentQuestion {
     pub cancel: bool,
 }
 
-impl Request for AnswerAgentQuestion {
-    const METHOD: &'static str = "answer_agent_question";
-    type Reply = Value;
-}
+request!(AnswerAgentQuestion = "answer_agent_question");
 
 /// Allows or denies an agent's approval request.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -212,10 +190,7 @@ pub struct AnswerAgentApproval {
     pub allow: bool,
 }
 
-impl Request for AnswerAgentApproval {
-    const METHOD: &'static str = "answer_agent_approval";
-    type Reply = Value;
-}
+request!(AnswerAgentApproval = "answer_agent_approval");
 
 /// The owner's answer to the dialog `dialog_id` an agent's terminal shows
 /// that its bridge did not raise: one of its options by index, or the text
@@ -231,10 +206,7 @@ pub struct AnswerAgentDialog {
     pub text: Option<String>,
 }
 
-impl Request for AnswerAgentDialog {
-    const METHOD: &'static str = "answer_agent_dialog";
-    type Reply = Value;
-}
+request!(AnswerAgentDialog = "answer_agent_dialog");
 
 /// A final reply's text, by its reference.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -243,10 +215,7 @@ pub struct ReadFinal {
     pub reference: FinalReference,
 }
 
-impl Request for ReadFinal {
-    const METHOD: &'static str = "read_final";
-    type Reply = Value;
-}
+request!(ReadFinal = "read_final");
 
 /// An agent's transcript.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -264,14 +233,12 @@ pub struct ReadAgentHistory {
     pub reasoning: bool,
 }
 
-impl Request for ReadAgentHistory {
-    const METHOD: &'static str = "read_agent_history";
-    type Reply = Value;
-}
+request!(ReadAgentHistory = "read_agent_history");
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::Request;
     use serde_json::json;
 
     #[test]

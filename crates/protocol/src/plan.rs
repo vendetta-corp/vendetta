@@ -95,15 +95,10 @@ pub enum TodoStatus {
 }
 
 impl TodoStatus {
+    /// A status by its wire name, as `in_progress`.
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "pending" => Self::Pending,
-            "in_progress" => Self::InProgress,
-            "done" => Self::Done,
-            "blocked" => Self::Blocked,
-            "abandoned" => Self::Abandoned,
-            _ => return None,
-        })
+        use serde::de::value::{Error, StrDeserializer};
+        Self::deserialize(StrDeserializer::<Error>::new(name)).ok()
     }
 }
 
@@ -299,6 +294,17 @@ pub fn compare(old: Option<&TodoSnapshot>, new: Option<&TodoSnapshot>) -> Compar
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn statuses_parse_by_wire_name() {
+        assert_eq!(
+            TodoStatus::parse("in_progress"),
+            Some(TodoStatus::InProgress)
+        );
+        assert_eq!(TodoStatus::parse("abandoned"), Some(TodoStatus::Abandoned));
+        assert_eq!(TodoStatus::parse("InProgress"), None);
+        assert_eq!(TodoStatus::parse(""), None);
+    }
 
     #[test]
     fn todos_enforce_complete_count_and_payload_boundaries() {
