@@ -59,7 +59,7 @@ To undo it, run `vendetta coordinator leave` on each worker, then stop the servi
 
 - **A worker**, any computer you enroll, a VM included, uses your subscription through
   a synced `claude` credential: `vendetta secret sync add claude`, approved on each
-  worker that joins later. It is sealed end
+  worker that joins later ([Synced credentials](#synced-credentials)). It is sealed end
   to end, and one worker at a time holds the lease that refreshes it.
 - **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
   the machine link, as it does today ([Your Claude login](machines.md#your-claude-login));
