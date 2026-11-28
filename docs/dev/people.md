@@ -50,6 +50,11 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   stream, each layer file the box's `images` already hold (the archive's `manifest.json`
   and config say which file is which layer), so a box gets only what it lacks; a box that
   refuses that stream gets the whole image.
+- `src/people/machines/attach.rs`: the host's attach pane (`vendetta machine attach-pane NAME --
+  ARGV`): the runtime's attach run again whenever the machine runs again, a placeholder
+  meanwhile; it never ends on its own, so a session it is the only pane of, and the
+  owner's client, survive a stop (tmux's `detach-on-destroy`). Its argv keeps the attach's
+  arguments, by which `route.rs` finds it.
 - `src/people/machines/updates.rs`: moving every machine onto this install's image, the
   one entry point for it: `vendetta machine update-all` (the worker's `machines_update_all`,
   a `machines_update` job running `update-all --run`). Whatever updates a worker (the

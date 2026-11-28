@@ -216,6 +216,10 @@ npm put the tools their servers need. `~/.gitconfig` (git's global config, such 
 
 ## Branches
 
+Commits in a machine are yours by default: its git gets your `user.name` and `user.email`
+from this computer's git config each time it starts (a person's machines get none). An
+agent's own `git config` wins.
+
 Agents commit on the clone, at
 `~/.local/state/vendetta/machines/NAME/NAME`. `fetch` copies its branches into your
 repo under `refs/remotes/machine/`, without tags. `update` hands the machine a bundle of
@@ -320,6 +324,9 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
+- The pane that shows a machine's tmux outlives the machine: when it stops, is updated, or
+  its box goes away, the pane says so and attaches again once the machine runs, so its
+  session and your client stay. `q` closes it.
 - A schedule in a machine project starts a new agent in the machine, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the machine no longer has it. An exact `--session-id` is the host's only.
