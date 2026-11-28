@@ -375,6 +375,8 @@ pub struct Link {
     /// A box's machine: the fingerprint of the folders last copied in on
     /// this link, copied again when they change or it relinks.
     copied: Mutex<Option<String>>,
+    /// What its runtime says it runs (`describe`), and when it was last asked.
+    platform: Mutex<(Option<vendetta_provision::Description>, Option<Instant>)>,
 }
 
 /// A machine's listings, as its own worker returned them (keys unwrapped).
@@ -385,6 +387,9 @@ pub struct Snapshot {
     pub teams: Vec<Value>,
     pub prompts: Vec<Value>,
     pub overview: Option<Value>,
+    /// Its projects as its own worker keeps them, its checkouts this
+    /// machine's (`places`).
+    pub projects: Vec<vendetta_protocol::rpc::projects::ProjectRecord>,
 }
 
 #[derive(Default)]
@@ -393,6 +398,7 @@ struct Dirty {
     history: bool,
     teams: bool,
     prompts: bool,
+    projects: bool,
     transcripts: BTreeSet<String>,
 }
 
@@ -403,6 +409,7 @@ impl Dirty {
             history: true,
             teams: true,
             prompts: true,
+            projects: true,
             transcripts: BTreeSet::new(),
         }
     }
@@ -422,7 +429,13 @@ impl Link {
             snapshot: Mutex::default(),
             dirty: (Mutex::new(Dirty::all()), Condvar::new()),
             copied: Mutex::new(None),
+            platform: Mutex::new((None, None)),
         }
+    }
+
+    /// Its OS and architecture, once its runtime has said.
+    pub fn platform(&self) -> Option<vendetta_provision::Description> {
+        self.platform.lock().unwrap().0.clone()
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -453,6 +466,7 @@ impl Link {
             Event::History => dirty.history = true,
             Event::Teams => dirty.teams = true,
             Event::Prompts => dirty.prompts = true,
+            Event::Projects => dirty.projects = true,
             Event::Resync => {
                 let transcripts = std::mem::take(&mut dirty.transcripts);
                 *dirty = Dirty::all();
@@ -470,6 +484,7 @@ impl Link {
             history: true,
             teams: false,
             prompts: false,
+            projects: false,
             transcripts: BTreeSet::new(),
         };
         self.refresh(links, dirty);
@@ -540,6 +555,24 @@ impl Link {
             if snapshot.prompts != prompts {
                 snapshot.prompts = prompts;
                 events.push(Event::Prompts);
+            }
+        }
+        if dirty.projects
+            && let Ok(listed) = self.call("list_projects", json!({}), REFRESH_CALL)
+        {
+            let records = super::places::records(&self.machine.name, &listed);
+            let changed = {
+                let mut snapshot = self.snapshot.lock().unwrap();
+                let changed = snapshot.projects != records;
+                snapshot.projects = records.clone();
+                changed
+            };
+            // The host's records keep its checkouts, as this machine's place.
+            if changed
+                && let Err(error) =
+                    crate::projects::registry::merge_place(&self.machine.name, &records)
+            {
+                eprintln!("Machine {}: its projects: {error:#}", self.machine.name);
             }
         }
         for key in dirty.transcripts {
@@ -1258,6 +1291,7 @@ impl Links {
     /// One runtime call for every machine on `runtime`, so a slow runtime
     /// costs one deadline.
     fn poll_on(self: &Arc<Self>, runtime: &Runtime, links: &[Arc<Link>], instance: &str) {
+        describe(runtime, links);
         let names: Vec<String> = links
             .iter()
             .map(|link| link.machine.container.clone())
@@ -1353,6 +1387,28 @@ impl Links {
                 },
             );
         }
+    }
+}
+
+/// Asks `runtime` once what its machines run, for those that do not know
+/// yet: again after a minute when it could not say.
+fn describe(runtime: &Runtime, links: &[Arc<Link>]) {
+    let unknown: Vec<&Arc<Link>> = links
+        .iter()
+        .filter(|link| {
+            let platform = link.platform.lock().unwrap();
+            platform.0.is_none()
+                && platform
+                    .1
+                    .is_none_or(|asked| asked.elapsed() > Duration::from_secs(60))
+        })
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    let described = runtime.describe().ok();
+    for link in unknown {
+        *link.platform.lock().unwrap() = (described.clone(), Some(Instant::now()));
     }
 }
 

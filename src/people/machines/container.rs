@@ -257,6 +257,7 @@ pub fn resolve(
             repo: repo.clone(),
             memory: memory.clone(),
             on_box: on_box.clone(),
+            tags: Vec::new(),
         },
     );
     super::validate(&settings)?;
@@ -437,6 +438,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
                         url,
                         creating: true,
                         on_box: plan.on_box.clone(),
+                        tags: Vec::new(),
                     },
                 );
             }
@@ -929,6 +931,7 @@ mod tests {
                 repo: "/home/me/projects/groceries".into(),
                 memory: None,
                 on_box: None,
+                tags: Vec::new(),
             },
         );
         let machine = super::super::Machine::new(&settings, "groceries", &state).unwrap();

@@ -30,6 +30,8 @@ pub fn command(command: &Command) -> Option<Result<()>> {
         ),
         Command::Project { command } => match command {
             ProjectCommand::List { person } => (person, "container_projects", json!({})),
+            // Done here: tags are the owner's, on this worker's own projects.
+            ProjectCommand::Set { .. } => return None,
             ProjectCommand::Add {
                 name,
                 existing,

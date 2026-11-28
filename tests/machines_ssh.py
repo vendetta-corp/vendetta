@@ -154,6 +154,10 @@ instructions = "{instructions}"
 ssh = "box"
 ssh_config = "{box.config}"
 runtime = "podman"
+tags = ["gpu"]
+
+[worker]
+tags = ["desk"]
 
 [plugins.relay]
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
@@ -206,7 +210,13 @@ listen = "{relay_socket}"
             wait(lambda: listed().get('state') == 'running', lambda: f'the box\'s machine to link: {listed()}',
                  timeout=60)
             assert listed()['image_current'], listed()
-            print('PASS the worker links the box\'s machine through ssh and its image reads current')
+            run([*cli, 'project', 'set', name, '--tags', 'fast,gpu'], env=env)
+            wait(lambda: listed().get('tags') == ['gpu', 'fast'], lambda: f'the box\'s and project\'s tags: {listed()}')
+            # The box's runtime described its machines: what it runs, asked over SSH.
+            assert listed()['os'] == 'linux', listed()
+            assert control.call('list_machines')['host'] == {'os': 'linux', 'tags': ['desk']}
+            print('PASS the worker links the box\'s machine through ssh; its image reads current, '
+                  'its os the box\'s, its tags the box\'s and its project\'s, and the host its own')
 
             # An agent in it, its Claude through the Claude proxy over the link.
             control.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)}, timeout=240)
