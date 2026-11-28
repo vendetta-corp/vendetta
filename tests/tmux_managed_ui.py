@@ -34,6 +34,8 @@ def main():
         received = root / 'input.bin'
         cwd = root / "literal ' cwd #{pane_id}"
         cwd.mkdir()
+        # A repository: its agents are one project, whichever session shows them.
+        subprocess.run(['git', 'init', '-q', str(cwd)], check=True)
         env = dict(os.environ, TERM='xterm-256color', PATH=str(fake_bin) + os.pathsep + os.environ['PATH'],
                    XDG_STATE_HOME=str(root / 'state'), XDG_CONFIG_HOME=str(root / 'config'),
                    XDG_DATA_HOME=str(root / 'data'), XDG_CACHE_HOME=str(root / 'cache'),
@@ -136,11 +138,12 @@ def main():
             assert not records(), 'cancel launched a provider'
             key('n')
             wait(lambda: re.search(r'Provider\s+‹ Claude ›', screen()), 'configured default provider not preselected')
-            # Providers cycle in the order the worker lists harnesses.
-            for _ in range(6):
-                if re.search(r'Provider\s+‹ OMP ›', screen()):
-                    break
+            # Providers cycle in the order the worker lists harnesses, which grows
+            # while its harness plugins start: press until OMP shows.
+            deadline = time.monotonic() + 12
+            while not re.search(r'Provider\s+‹ OMP ›', screen()) and time.monotonic() < deadline:
                 key('Right')
+                time.sleep(.15)
             wait(lambda: re.search(r'Provider\s+‹ OMP ›', screen()), 'provider selection failed')
             key('Tab', 'Tab')
             # A project with places asks for one before the folder.
@@ -184,15 +187,18 @@ def main():
                 tmux('list-panes', '-a', '-F', '#{session_name} #{pane_id} #{pane_pid} #{pane_start_command}'))
             assert 'preview-only-input' not in tmux('capture-pane', '-p', '-t', ordinary_pane)
             key('F8')
-            key('n', 'Tab')
-            replace('alpha', 'beta')
+            key('n', 'Tab', 'C-u')
+            text('beta')
             key('Enter')
             wait(lambda: 'Launch this agent?' in screen(), 'second project review missing')
             key('Enter')
             wait(lambda: len(records()) == 2 and 'New agent' not in screen(), 'second logical project launch failed')
             second = records()[1]
             assert native(second, 'display-message', '-p', '-t', second['pane'], '#{session_name}:#{window_index}') == 'beta:0'
-            wait(lambda: 'alpha' in screen() and 'beta' in screen(), 'logical projects not separately rendered')
+            # Both start in the folder's repository: one project, whatever their sessions.
+            wait(lambda: "▾ literal ' cwd" in screen() and len(re.findall(r'MANAGED|python3', screen())) >= 2,
+                 'the repository did not list both agents')
+            assert '▾ beta' not in screen(), screen()
             assert '▾ vendetta-managed' not in screen(), screen()
             assert tmux('list-windows', '-t', '=alpha', '-F', '#{window_id}') == project_tabs
             ordinary = tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', '=beta:', '-n', 'ordinary', '/bin/sh')
@@ -229,7 +235,7 @@ def main():
             # Reopen chooser with an explicit public client so Enter is exact.
             tmux('respawn-pane', '-k', '-t', chooser, str(binary.with_name("vendetta-tui")), '--socket', socket,
                  '--client', client_name, '--config', str(config))
-            wait(lambda: 'beta' in screen(), 'managed projects missing after chooser reopen')
+            wait(lambda: "▾ literal ' cwd" in screen(), 'managed projects missing after chooser reopen')
             key('/')
             text('beta')
             key('Enter', 'End', 'Enter')
