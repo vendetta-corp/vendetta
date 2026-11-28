@@ -5,7 +5,8 @@ repository of the same folder name elsewhere is another project, named apart;
 an agent in no repository is in Chats; list_projects lists them, Chats first;
 project_set renames and recolours, announced as `projects`; a launch by record
 starts in its checkout, clones the origin first as a job when it has none here,
-and is refused before anything starts when it cannot."""
+and is refused before anything starts when it cannot; so does a schedule by
+record as it runs."""
 import json
 import os
 from pathlib import Path
@@ -226,6 +227,34 @@ def main():
             assert refused['refused'].startswith('project_no_checkout'), refused
             print('PASS a launch it cannot place is refused before anything starts: unknown, no place, '
                   'local-only, unreachable, a subdir outside')
+
+            # Schedules by record: placed as a launch is, as each runs.
+            rpc.call('create_schedule', {'id': 'by-record', 'on_demand': True, 'new': True, 'provider': 'omp',
+                                         'project_id': api_id, 'subdir': 'src', 'prompt': 'scheduled by record'})
+            before = set(agents())
+            outcomes = rpc.call('run_schedule', {'id': 'by-record'}, timeout=180)['outcomes']
+            assert outcomes and outcomes[0]['status'] == 'succeeded', outcomes
+            pane, ran = teams.wait_for(lambda: next(((p, a) for p, a in agents().items() if p not in before), None),
+                                       'The scheduled agent was not listed')
+            assert ran['project_id'] == api_id, ran
+            pid = (temp / f'pid-{pane}').read_text()
+            assert os.readlink(f'/proc/{pid}/cwd') in (str(api / 'src'), str(temp / 'a/api-side/src')), pid
+            teams.wait_for(lambda: b'scheduled by record' in (temp / f'input-{pane}').read_bytes(),
+                           'The scheduled prompt never arrived')
+            row = next(r for r in rpc.call('schedule_snapshot')['records'] if r['schedule']['id'] == 'by-record')
+            assert row['schedule']['project_id'] == api_id and row['schedule']['subdir'] == 'src', row
+            assert not row['schedule'].get('cwd'), row
+            rpc.call('create_schedule', {'id': 'nowhere', 'on_demand': True, 'new': True, 'provider': 'omp',
+                                         'project_id': ids['gone'], 'prompt': 'never'})
+            before = set(agents())
+            outcomes = rpc.call('run_schedule', {'id': 'nowhere'}, timeout=120)['outcomes']
+            assert outcomes and outcomes[0]['status'] == 'failed', outcomes
+            runs = rpc.call('schedule_history', {'id': 'nowhere'})
+            runs = runs.get('history', runs) if isinstance(runs, dict) else runs
+            assert any('project_unreachable' in (run.get('error') or '') for run in runs), runs
+            assert set(agents()) == before
+            print('PASS a schedule by record runs in its checkout\'s subdir on its default place, and one it '
+                  'cannot place fails before anything starts')
             watcher.close()
             rpc.close()
         subprocess.run([*tmux, 'kill-server'], env=env, capture_output=True)

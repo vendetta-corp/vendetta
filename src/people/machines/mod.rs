@@ -175,7 +175,7 @@ pub(crate) struct Project {
     pub(super) repo: PathBuf,
     pub(super) memory: Option<String>,
     /// The box it runs on, else this computer.
-    pub(super) on_box: Option<String>,
+    pub(crate) on_box: Option<String>,
     /// The owner's tags for its machine.
     pub(crate) tags: Vec<String>,
 }
@@ -502,6 +502,11 @@ impl Machine {
 }
 
 /// Where new and cloned projects are made: `[machines] checkouts`.
+/// The boxes of `[machines.boxes]`, by name.
+pub(crate) fn box_names(settings: &Settings) -> Vec<String> {
+    settings.boxes.keys().cloned().collect()
+}
+
 pub(crate) fn checkouts_folder(settings: &Settings) -> PathBuf {
     expand_home(&settings.checkouts)
 }

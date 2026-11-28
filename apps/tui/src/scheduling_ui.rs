@@ -470,9 +470,17 @@ impl Manager {
         self.saving = false;
     }
 
+    /// The project and place an opened schedule runs in, kept as it is
+    /// saved: its form has no folder or project of its own.
+    fn placement(&self) -> Option<&vendetta_schedule::Placement> {
+        self.id.as_ref()?;
+        self.record.as_ref()?.placement.as_ref()
+    }
+
     /// What keeps the form from saving, and the field to fix it in.
     fn validate(&self) -> Result<(), (usize, String)> {
         let f = &self.fields;
+        let placed = self.placement().is_some();
         if !MODES.contains(&f[3].as_str()) {
             return Err((
                 3,
@@ -508,7 +516,7 @@ impl Manager {
             (7, "a project"),
             (8, "a prompt"),
         ] {
-            if f[index].trim().is_empty() {
+            if f[index].trim().is_empty() && !(placed && matches!(index, 6 | 7)) {
                 return Err((index, format!("Enter {what}")));
             }
         }
@@ -534,6 +542,20 @@ impl Manager {
         let cwd = f[6].clone().into();
         let tmux_session = f[7].clone();
         let prompt = f[8].clone();
+        let placement = self.placement().cloned();
+        let (cwd, tmux_session) = match placement {
+            Some(_) => (PathBuf::new(), String::new()),
+            None => (cwd, tmux_session),
+        };
+        let (project_id, place, subdir, on_box) = match placement {
+            Some(placement) => (
+                Some(placement.project_id),
+                placement.place,
+                placement.subdir,
+                placement.on_box,
+            ),
+            None => (None, None, None, None),
+        };
         let command = if self.id.is_some() {
             Command::Update(rpc::ScheduleConfig {
                 id,
@@ -550,6 +572,10 @@ impl Manager {
                 cwd,
                 tmux_session,
                 prompt,
+                project_id: project_id.clone(),
+                place: place.clone(),
+                subdir: subdir.clone(),
+                on_box: on_box.clone(),
             })
         } else {
             Command::Add(rpc::ScheduleConfig {
@@ -567,6 +593,10 @@ impl Manager {
                 cwd,
                 tmux_session,
                 prompt,
+                project_id,
+                place,
+                subdir,
+                on_box,
             })
         };
         self.saving = true;
@@ -1048,12 +1078,32 @@ impl Manager {
             },
         ));
         lines.push(fact("Provider", crate::harnesses::name(&schedule.provider)));
-        lines.push(fact("Project", schedule.tmux_session.clone()));
-        // Home as ~, as the tree and the editor write it.
-        lines.push(fact(
-            "Folder",
-            dialog::short_path(&schedule.cwd, usize::MAX),
-        ));
+        match &schedule.placement {
+            Some(placement) => {
+                lines.push(fact("Project", placement.project_id.clone()));
+                lines.push(fact(
+                    "Place",
+                    placement
+                        .place
+                        .clone()
+                        .unwrap_or_else(|| "its default".into()),
+                ));
+                if let Some(on_box) = &placement.on_box {
+                    lines.push(fact("Box", on_box.clone()));
+                }
+                if let Some(subdir) = &placement.subdir {
+                    lines.push(fact("Folder", subdir.clone()));
+                }
+            }
+            None => {
+                lines.push(fact("Project", schedule.tmux_session.clone()));
+                // Home as ~, as the tree and the editor write it.
+                lines.push(fact(
+                    "Folder",
+                    dialog::short_path(&schedule.cwd, usize::MAX),
+                ));
+            }
+        }
         lines.push(Line::raw(""));
         lines.push(dialog::heading("Recent runs"));
         let mut recent = runs.iter().filter(|run| run.id == schedule.id).peekable();
@@ -1477,6 +1527,7 @@ impl Manager {
             guard: None,
             source: None,
             plugin: None,
+            placement: None,
         }
     }
 

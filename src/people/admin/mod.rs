@@ -449,12 +449,19 @@ fn create_running(name: &str) -> bool {
 
 /// A project's own container, cloned from `url` and named `name`, as a job:
 /// what a launch on a container place it has none on starts.
-pub(crate) fn clone_container(url: &str, name: &str, limit: Duration) -> Result<Value> {
+/// A container project cloned from `url`, on `on_box` or this computer, as
+/// a job.
+pub(crate) fn clone_container(
+    url: &str,
+    name: &str,
+    on_box: Option<String>,
+    limit: Duration,
+) -> Result<Value> {
     let source = Source::Clone {
         url: url.into(),
         name: Some(name.into()),
     };
-    Ok(create_job_for(source, false, false, None, limit)?["job"].clone())
+    Ok(create_job_for(source, false, false, None, on_box, limit)?["job"].clone())
 }
 
 fn create_job(
@@ -463,7 +470,7 @@ fn create_job(
     remote: bool,
     memory: Option<String>,
 ) -> Result<Value> {
-    create_job_for(source, make_git, remote, memory, SLOW)
+    create_job_for(source, make_git, remote, memory, None, SLOW)
 }
 
 fn create_job_for(
@@ -471,6 +478,7 @@ fn create_job_for(
     make_git: bool,
     remote: bool,
     memory: Option<String>,
+    on_box: Option<String>,
     limit: Duration,
 ) -> Result<Value> {
     // Checked now, so the app hears `not_git` before any job.
@@ -480,7 +488,7 @@ fn create_job_for(
         make_git,
         memory.clone(),
         remote,
-        None,
+        on_box.clone(),
     )?;
     let mut argv: Vec<OsString> = jobs::vendetta(&["machine", "project", "add"]);
     match &source {
@@ -503,6 +511,7 @@ fn create_job_for(
         make_git.then(|| "--make-git".to_owned()),
         remote.then(|| "--remote".to_owned()),
         memory.map(|memory| format!("--memory={memory}")),
+        on_box.map(|on_box| format!("--box={on_box}")),
     ]
     .into_iter()
     .flatten()

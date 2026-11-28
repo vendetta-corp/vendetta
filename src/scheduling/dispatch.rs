@@ -16,11 +16,15 @@ use std::{
     time::{Duration, Instant},
 };
 use vendetta_protocol::rpc::conversation::{Origin, OriginKind, SendMessage};
-use vendetta_scheduler::{DispatchUncertain, Schedule, uncertain, validate_prompt};
+use vendetta_scheduler::{DispatchUncertain, Placement, Schedule, uncertain, validate_prompt};
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a guard's answer may take: its method's own deadline is shorter.
 const GUARD_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a run waits for its project's checkout to be cloned, below the
+/// scheduler's heartbeat with a machine launch after it; a clone still
+/// going then leaves the run to a later one.
+const CLONE_WAIT: Duration = Duration::from_secs(240);
 
 fn receipt(schedule: &Schedule, agent: &Value, action: &str) -> Result<Value> {
     Ok(json!({
@@ -352,6 +356,9 @@ pub(crate) fn dispatch(
     host: &Arc<crate::hosts::host::Hosts>,
     schedule: &Schedule,
 ) -> Result<Value> {
+    if let Some(placement) = &schedule.placement {
+        return dispatch_placed(host, schedule, placement);
+    }
     if let Some(source) = &schedule.source
         && let Some(agent) = &source.agent
     {
@@ -409,6 +416,121 @@ pub(crate) fn dispatch(
             Err(error) => Err(error),
         },
     }
+}
+
+/// A schedule naming a project: placed as `create_agent` places a launch by
+/// record, then run in the checkout it found, here or in its machine. With
+/// none there yet, the run clones one first, as a job, and waits for it.
+fn dispatch_placed(
+    host: &Arc<crate::hosts::host::Hosts>,
+    schedule: &Schedule,
+    placement: &Placement,
+) -> Result<Value> {
+    ensure!(
+        !schedule.master && schedule.guard.is_none() && schedule.source.is_none(),
+        "A project schedule is the owner's own"
+    );
+    validate_prompt(&schedule.prompt)?;
+    let client = worker_client()?;
+    let mut ask = json!({"provider": schedule.provider, "project_id": placement.project_id});
+    if let Some(place) = &placement.place {
+        ask["place"] = json!(place);
+    }
+    if let Some(subdir) = &placement.subdir {
+        ask["subdir"] = json!(subdir);
+    }
+    if let Some(on_box) = &placement.on_box {
+        ask["box"] = json!(on_box);
+    }
+    let check = || {
+        let mut ask = ask.clone();
+        ask["check_only"] = json!(true);
+        client.call_timeout("create_agent", ask, Duration::from_secs(30))
+    };
+    let mut checked = check()?;
+    if checked.get("clone").is_some() || cloning(&client, &placement.project_id)?.is_some() {
+        let job =
+            match cloning(&client, &placement.project_id)? {
+                Some(job) => job,
+                None => client.call_timeout(
+                    "create_agent",
+                    ask.clone(),
+                    Duration::from_secs(60),
+                )?["job"]["id"]
+                    .as_str()
+                    .context("The clone started no job")?
+                    .to_owned(),
+            };
+        let deadline = Instant::now() + CLONE_WAIT;
+        let ended = loop {
+            if let Some(found) = client.call("jobs", json!({}))?["jobs"]
+                .as_array()
+                .and_then(|jobs| jobs.iter().find(|found| found["id"] == job.as_str()))
+                .filter(|found| found["state"] != "running")
+            {
+                break found.clone();
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "project_cloning: job {job} is still making its checkout; a later run starts there"
+            );
+            thread::sleep(Duration::from_secs(1));
+        };
+        ensure!(
+            ended["state"] == "done",
+            "The clone for this run failed: {}",
+            ended["error"].as_str().unwrap_or("no reason given")
+        );
+        checked = check()?;
+    }
+    if let Some(refused) = checked["refused"].as_str() {
+        bail!("{refused}");
+    }
+    let (Some(place), Some(cwd), Some(project)) = (
+        checked["place"].as_str(),
+        checked["cwd"].as_str(),
+        checked["project"].as_str(),
+    ) else {
+        bail!(
+            "project_no_checkout: {} has no checkout to run in",
+            placement.project_id
+        );
+    };
+    let mut resolved = schedule.clone();
+    resolved.placement = None;
+    resolved.cwd = cwd.to_owned();
+    resolved.tmux_session = project.to_owned();
+    if place == vendetta_protocol::rpc::projects::HOST {
+        dispatch(host, &resolved)
+    } else {
+        dispatch_machine(place, &resolved)
+    }
+}
+
+/// The running job making this project's checkout, if one is.
+fn cloning(client: &vendetta_protocol::Client, id: &str) -> Result<Option<String>> {
+    let projects = client.call("list_projects", json!({}))?;
+    let Some(name) = projects["projects"]
+        .as_array()
+        .and_then(|all| all.iter().find(|project| project["id"] == id))
+        .and_then(|project| project["name"].as_str())
+    else {
+        return Ok(None);
+    };
+    let machine = vendetta_protocol::machine_name(name).unwrap_or_default();
+    Ok(client.call("jobs", json!({}))?["jobs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|job| {
+            job["state"] == "running"
+                && matches!(
+                    job["kind"].as_str(),
+                    Some("project_clone" | "project_create")
+                )
+                && (job["target"] == name || job["target"] == machine.as_str())
+        })
+        .and_then(|job| job["id"].as_str().map(str::to_owned)))
 }
 
 /// A project file schedule's run for a declared agent: a prompt to its
@@ -1038,6 +1160,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: Some("hub".into()),
+            placement: None,
         })
     }
 
@@ -1060,6 +1183,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: Some("hub".into()),
+            placement: None,
         };
         assert_eq!(
             submitted_text(&schedule),
@@ -1139,6 +1263,7 @@ mod tests {
             guard: None,
             source: None,
             plugin: None,
+            placement: None,
         };
         let unidentified = [
             agent("claude", "", "p1", "%1"),
