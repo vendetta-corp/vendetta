@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { TreeRow } from "./chatState";
 import { launchProjects, launchWhere } from "./launch";
 import type { Topic } from "./models";
-import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle } from "./places";
+import { checkoutGroups, createArgs, offersPlaces, placeDetail, placeOf, placeStarts, placeStatus, placeTitle, placesOf, shownPlace, startsThere, statusThere } from "./places";
 import { parseProjects } from "./support";
+import type * as Wire from "./wire";
 
 /** `agents projects` as a worker with records answers it: Chats, a project on this computer and a machine, and one with no remote. */
 const records = {
@@ -63,6 +64,26 @@ describe("project records", () => {
     expect(offersPlaces({ name: "soup", cwd: "/p/soup" })).toBe(false);
     expect(offersPlaces({ ...shop, group: "g1" })).toBe(false);
     expect(parseProjects({ sessions: [{ name: "x", cwd: "/x" }] })).toEqual([]);
+  });
+
+  it("offers Chats each place of the fleet that does not refuse, and starts it there by its id; this computer names nothing", () => {
+    const fleet = structuredClone(records) as { projects: { places: Wire.ProjectPlace[] }[] };
+    fleet.projects[0].places.push(
+      { place: "vm", os: "linux", tags: [], clonable: false },
+      { place: "mac", os: "macos", tags: [], clonable: false, refused: "place_unknown", reason: "mac is not linked" },
+    );
+    const [chats] = parseProjects(fleet);
+    expect(placesOf(chats).map((p) => p.place)).toEqual(["host", "vm"]);
+    expect(offersPlaces(chats)).toBe(true);
+    expect(shownPlace(chats)?.place).toBe("host");
+    expect(startsThere(placesOf(chats)[1], true)).toBe(true);
+    expect(placeStarts(placesOf(chats)[1])).toBe(false);
+    expect(statusThere(placesOf(chats)[1], true)).toBe("Its own Chats");
+    expect(createArgs(chats, "vm")).toEqual({ project_id: "chats", place: "vm" });
+    expect(createArgs(chats, "mac")).toEqual({});
+    expect(createArgs(chats)).toEqual({});
+    // With only this computer's, it shows no place.
+    expect(shownPlace(parseProjects(records)[0])).toBeUndefined();
   });
 
   it("starts Chats naming nothing, a record by its id and its place away from the default, an unlisted project by its folder", () => {

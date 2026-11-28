@@ -153,3 +153,46 @@ test("a project's name stays in its header on a phone, its actions in one menu",
   await expect(page.getByRole("menuitem", { name: "Run in a container" })).toBeVisible();
   await page.screenshot({ path: `test-results/places-header-${test.info().project.name}.png` });
 });
+
+test("Chats offers each place of the fleet that does not refuse, and starts there by its id", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/chats-places`);
+  await page.evaluate(() => (location.hash = "#/project/Chats"));
+  await expect(page.getByRole("heading", { level: 1, name: "Chats" })).toBeVisible();
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const screen = newChat(page);
+  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await screen.getByRole("button", { name: "Place: This computer" }).click();
+  const sheet = page.getByRole("dialog", { name: "Start Chats on" });
+  const places = sheet.getByRole("option");
+  // mac-mini refuses: Chats does not offer it.
+  await expect(places).toHaveCount(2);
+  await expect(places.nth(0)).toContainText("This computer");
+  await expect(places.nth(1)).toContainText("vm");
+  await expect(places.nth(1)).toContainText("Its own Chats");
+  await expect(places.nth(1)).toBeEnabled();
+  await settled(sheet);
+  await page.screenshot({ path: `test-results/places-chats-picker-${test.info().project.name}.png` });
+  await places.nth(1).click();
+  await expect(screen.getByRole("button", { name: "Place: vm" })).toBeVisible();
+  await expect(screen.locator(".place-line__note")).toHaveText("Its own Chats");
+  await screen.getByRole("textbox", { name: "First message" }).fill("Hello vm");
+  await screen.getByRole("button", { name: "Start in Chats" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: "chats", place: "vm", prompt: "Hello vm" })]);
+});
+
+test("Chats on this computer names no place", async ({ page }) => {
+  await open(page, "#/");
+  await fetch(`${MOCK}/chats-places`);
+  await page.evaluate(() => (location.hash = "#/project/Chats"));
+  await page.getByRole("navigation", { name: "Project shortcuts" }).getByRole("button", { name: "New agent" }).click();
+  const screen = newChat(page);
+  await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await screen.getByRole("textbox", { name: "First message" }).fill("Hello here");
+  await screen.getByRole("button", { name: "Start in Chats" }).click();
+  await expect.poll(async () => (await launched()).length).toBe(1);
+  const [launch] = await launched();
+  expect(launch).not.toHaveProperty("place");
+  expect(launch).not.toHaveProperty("project_id");
+  expect(launch).toMatchObject({ prompt: "Hello here" });
+});

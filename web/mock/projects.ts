@@ -2,7 +2,8 @@
 // each project new agents start in, most recently used first, with the places an agent of
 // it can start on. acme-art.shop starts on gpu-box by default, which clones it first;
 // kernel-notes' default, mac-mini, cannot reach its remote; every project's mac-mini refuses.
-// `/checkouts` puts two of vendetta's chats in its worktree, as the plugin's `checkout` says.
+// `/checkouts` puts two of vendetta's chats in its worktree, as the plugin's `checkout` says;
+// `/chats-places` gives Chats another worker's place, vm, and one that refuses.
 import type { J } from "./base";
 import { colorList, setColor } from "./colors";
 
@@ -58,6 +59,12 @@ export function resetProjects(projects: { name: string; cwd: string }[]) {
       return record;
     }),
   ];
+}
+
+/** `/chats-places`: Chats also lists another worker's, vm, and one that refuses, as a coordinator's fleet does. */
+export function fleetChats() {
+  const chats = records.find((r) => r.chats)!;
+  chats.places.push({ place: "vm", os: "linux", tags: [], clonable: false }, { place: "mac-mini", os: "macos", tags: [], clonable: false, refused: "place_unknown", reason: "mac-mini is not linked" });
 }
 
 /** `/checkouts`: some of vendetta's chats work in its worktree. */
