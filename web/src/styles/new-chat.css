@@ -287,7 +287,7 @@
   margin: 0;
   min-width: 0;
 }
-.swatches {
+.color-grid {
   display: grid;
   grid-template-columns: repeat(6, 44px);
   gap: 8px;

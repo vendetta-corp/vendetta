@@ -9,6 +9,8 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 type Page = import("@playwright/test").Page;
 const newChat = (page: Page) => page.getByRole("dialog", { name: "New chat" });
+/** Waits for a sheet's slide-in, so its screenshot shows it whole. */
+const settled = (dialog: import("@playwright/test").Locator) => dialog.evaluate((el) => Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 /** A project's page; a phone shows the connection on home only, where `open` waits for it. */
 async function project(page: Page, name: string) {
   await open(page, "#/");
@@ -23,7 +25,7 @@ test("a new agent starts on its project's default place, or another picked from 
   // Its default, gpu-box, has no checkout yet: it clones there first.
   await expect(screen.getByRole("button", { name: "Place: gpu-box" })).toBeVisible();
   await expect(screen.locator(".place-line__note")).toHaveText("Clones acme-art.shop there first");
-  await page.screenshot({ path: "test-results/places-new-chat.png" });
+  await page.screenshot({ path: `test-results/places-new-chat-${test.info().project.name}.png` });
   await screen.getByRole("button", { name: "Place: gpu-box" }).click();
   const sheet = page.getByRole("dialog", { name: "Start acme-art.shop on" });
   const places = sheet.getByRole("option");
@@ -37,7 +39,8 @@ test("a new agent starts on its project's default place, or another picked from 
   // mac-mini cannot reach its remote: it says why and cannot be picked.
   await expect(places.nth(2)).toContainText("forge.example does not answer from mac-mini");
   await expect(places.nth(2)).toBeDisabled();
-  await page.screenshot({ path: "test-results/places-picker.png" });
+  await settled(sheet);
+  await page.screenshot({ path: `test-results/places-picker-${test.info().project.name}.png` });
   await places.nth(1).click();
   await expect(sheet).toHaveCount(0);
   await expect(screen.getByRole("button", { name: "Place: This computer" })).toBeVisible();
@@ -55,7 +58,7 @@ test("a project whose default place refuses says why and waits for another", asy
   await expect(screen.getByRole("alert")).toHaveText("Can't start here: forge.example does not answer from mac-mini");
   await screen.getByRole("textbox", { name: "First message" }).fill("Read the notes");
   await expect(screen.getByRole("button", { name: "Start in kernel-notes" })).toBeDisabled();
-  await page.screenshot({ path: "test-results/places-refused.png" });
+  await page.screenshot({ path: `test-results/places-refused-${test.info().project.name}.png` });
   await screen.getByRole("button", { name: "Place: mac-mini" }).click();
   await page.getByRole("dialog", { name: "Start kernel-notes on" }).getByRole("option", { name: /This computer/ }).click();
   await screen.getByRole("button", { name: "Start in kernel-notes" }).click();
@@ -72,7 +75,8 @@ test("a project's settings set its record's name, colour, and default place", as
   await expect(dialog.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1);
   await expect(dialog.getByRole("option", { name: /This computer/ })).toHaveAttribute("aria-selected", "true");
   await expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
-  await page.screenshot({ path: "test-results/places-settings.png" });
+  await settled(dialog);
+  await page.screenshot({ path: `test-results/places-settings-${test.info().project.name}.png` });
   await dialog.getByRole("textbox", { name: "Project name" }).fill("coach");
   // Another colour than the one it has.
   const other = (await dialog.locator('[role="radio"][aria-checked="true"]').getAttribute("aria-label")) === "Teal" ? "Rose" : "Teal";
@@ -99,12 +103,12 @@ test("a project in several checkouts lists each one's chats under its folder", a
   await expect(home.getByRole("heading", { name: "places" })).toBeInViewport();
   await expect(home.locator(".checkout-caption")).toHaveCount(2);
   await expect(home.locator(".checkout-caption", { hasText: "vendetta" })).toBeVisible();
-  await page.screenshot({ path: "test-results/places-home.png" });
+  await page.screenshot({ path: `test-results/places-home-${test.info().project.name}.png` });
   // Its page: a section per checkout.
   await page.evaluate(() => (location.hash = "#/project/vendetta"));
   const places = page.getByRole("region", { name: "places" });
   await expect(places).toBeVisible();
   await expect(places.getByRole("heading")).toContainText("places");
   await expect(page.getByRole("region", { name: "vendetta", exact: true })).toBeVisible();
-  await page.screenshot({ path: "test-results/places-checkouts.png" });
+  await page.screenshot({ path: `test-results/places-checkouts-${test.info().project.name}.png` });
 });

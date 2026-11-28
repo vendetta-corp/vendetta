@@ -1,4 +1,4 @@
-import { test } from "./helpers";
+import { test, recordId } from "./helpers";
 // Simple mode, the default on every device: chats by project, a project and a first message
 // for a new agent, and none of models, managers, history, the overview, tasks, or schedules.
 // At iPhone size in Chrome and WebKit, and on a desktop.
@@ -163,7 +163,7 @@ for (const size of sizes) {
       await screen.getByRole("textbox", { name: "First message" }).fill("Tidy the checkout copy");
       await shot(page, "new-agent");
       await press(screen.getByRole("button", { name: "Start in acme-art.shop" }));
-      await expect.poll(() => creates[0]).toMatchObject({ project: "acme-art.shop", prompt: "Tidy the checkout copy" });
+      await expect.poll(() => creates[0]).toMatchObject({ project_id: recordId("acme-art.shop"), prompt: "Tidy the checkout copy" });
       expect(creates[0]).not.toHaveProperty("provider");
       expect(creates[0]).not.toHaveProperty("model");
     });
