@@ -56,6 +56,8 @@ pub(crate) const MANAGER: Color = Color::Rgb(245, 194, 231);
 pub(crate) const MEMBER: Color = Color::Rgb(176, 140, 168);
 /// Row key suffix for a session's folded group of finished one-time schedules.
 const PAST_SCHEDULES: &str = "\x1fpast-schedules";
+/// What follows a project's key in its checkouts' rows' keys.
+const CHECKOUT: &str = "\x1fcheckout:";
 /// The key of the Master's own header, above Chats: its tabs and exited
 /// conversations, which the worker marks `master`, whatever session holds them.
 const MASTER_GROUP: &str = "master";
@@ -1500,8 +1502,16 @@ impl App {
     fn pane_checkout(&self, pane: &Pane) -> Option<CheckoutRef> {
         pane.agents
             .iter()
-            .find_map(|agent| self.teams.agent_record(agent).and_then(|(_, checkout)| checkout))
-            .or_else(|| self.teams.record_at(&pane.cwd).map(|(_, checkout)| checkout))
+            .find_map(|agent| {
+                self.teams
+                    .agent_record(agent)
+                    .and_then(|(_, checkout)| checkout)
+            })
+            .or_else(|| {
+                self.teams
+                    .record_at(&pane.cwd)
+                    .map(|(_, checkout)| checkout)
+            })
     }
 
     /// The project a history entry is listed under: its record's name, else
@@ -1509,7 +1519,9 @@ impl App {
     fn entry_project<'a>(&'a self, entry: &'a vendetta_protocol::history::Entry) -> &'a str {
         self.teams
             .entry_record(entry)
-            .map_or(entry.project.as_str(), |(record, _)| record.record.name.as_str())
+            .map_or(entry.project.as_str(), |(record, _)| {
+                record.record.name.as_str()
+            })
     }
 
     /// The received agent, conversation, or project the selection is, with
@@ -1693,7 +1705,7 @@ impl App {
             && let Some(row) = self
                 .rows
                 .get(self.selected)
-                .filter(|row| row.key.ends_with(PAST_SCHEDULES))
+                .filter(|row| row.key.ends_with(PAST_SCHEDULES) || row.key.contains(CHECKOUT))
         {
             let key = row.key.clone();
             let expanded = self.is_expanded(&key);
