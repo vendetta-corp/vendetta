@@ -73,6 +73,44 @@ fn backoff(quick: u32) -> Duration {
     }
 }
 
+/// The default branches of the projects whose files the reconciler read
+/// last, for the fetch thread.
+static FETCHED: std::sync::Mutex<Vec<crate::projects::branch::DefaultRef>> = std::sync::Mutex::new(Vec::new());
+/// Each project's default branch is fetched this often, so a push from
+/// elsewhere is read.
+const FETCH_EVERY: Duration = Duration::from_secs(5 * 60);
+/// The most projects fetched in one round.
+const MAX_FETCHED: usize = 64;
+
+/// Fetches each project's default branch now and then, one at a time, each
+/// bounded; its moved ref wakes the reconciler.
+fn fetch_loop() {
+    let heartbeat = vendetta_protocol::Heartbeat::new("Project fetches", Duration::from_secs(120));
+    let mut last: HashMap<PathBuf, Instant> = HashMap::new();
+    loop {
+        heartbeat.beat();
+        let every = crate::worker::timer("PROJECT_FETCH", FETCH_EVERY);
+        let due: Vec<_> = FETCHED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|at| at.remote.is_some())
+            .filter(|at| last.get(&at.common).is_none_or(|when| when.elapsed() >= every))
+            .take(MAX_FETCHED)
+            .cloned()
+            .collect();
+        for at in due {
+            heartbeat.beat();
+            last.insert(at.common.clone(), Instant::now());
+            if let Err(error) = crate::projects::branch::fetch(&at) {
+                eprintln!("Project files: {error:#}");
+            }
+        }
+        last.retain(|_, when| when.elapsed() < every * 4);
+        thread::sleep(every.min(Duration::from_secs(30)));
+    }
+}
+
 /// Starts the reconciler on its own watched thread.
 pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> std::io::Result<()> {
     // Inside a machine its host runs the project's file: an agent here could
@@ -80,6 +118,9 @@ pub(crate) fn start(tmux_socket: PathBuf, watcher: Watcher, alert: Alerter) -> s
     if crate::people::machines::inside::inside() {
         return Ok(());
     }
+    thread::Builder::new()
+        .name("project-fetch".into())
+        .spawn(fetch_loop)?;
     thread::Builder::new()
         .name("project-files".into())
         .spawn(move || {
@@ -226,7 +267,7 @@ impl Reconciler {
             files: BTreeMap::new(),
             runs: HashMap::new(),
             starts: VecDeque::new(),
-            wake: crate::worker::file_wake::Wake::named(file::FILE_NAME),
+            wake: crate::worker::file_wake::Wake::new(),
             first: true,
             woken: false,
             started: false,
@@ -330,13 +371,19 @@ impl Reconciler {
             self.read_at = Some(now);
             self.read_files();
         }
+        // A trusted project's default branch moving, by a fetch or a push.
         let watched: HashSet<PathBuf> = self
             .roots
             .iter()
             .filter(|root| trust.trusts(root))
-            // A machine's clone is never watched: its file is read through it.
-            .filter(|root| self.view.of(root).is_none())
-            .map(PathBuf::from)
+            .filter_map(|root| {
+                let repository = crate::projects::identity::root(&file::repository_of(root))?;
+                let at = crate::projects::branch::default_ref(&repository.common)?;
+                Some(match &at.remote {
+                    Some(remote) => repository.common.join("refs/remotes").join(remote),
+                    None => repository.common.join("refs/heads"),
+                })
+            })
             .collect();
         self.wake.watch(&watched);
         if read {
@@ -383,9 +430,19 @@ impl Reconciler {
                 );
             }
         }
-        let mut roots: BTreeSet<String> = file::trust()
-            .map(|trust| trust.folders.into_keys().collect())
-            .unwrap_or_default();
+        // Every project's checkouts on this computer, as their repository's root.
+        let mut roots: BTreeSet<String> = crate::projects::registry::records()
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|record| record.checkouts.iter())
+            .filter(|checkout| {
+                checkout.place == vendetta_protocol::rpc::projects::HOST
+                    && checkout.state == vendetta_protocol::rpc::projects::CheckoutState::Present
+            })
+            .filter_map(|checkout| file::root_of(Path::new(&checkout.path)))
+            .filter_map(|root| root.to_str().map(str::to_owned))
+            .take(MAX_ROOTS)
+            .collect();
         let store = file::store().unwrap_or_default();
         let mut root_of: HashMap<String, Option<String>> = HashMap::new();
         let mut names: HashMap<String, Vec<(u8, String)>> = HashMap::new();
@@ -415,6 +472,33 @@ impl Reconciler {
             names.entry(clone.clone()).or_default().push((0, machine));
             roots.insert(clone);
         }
+        // One root per project: a container project's clone, where its agents
+        // run, before a checkout of the same repository on this computer.
+        let mut by_project: HashMap<String, String> = HashMap::new();
+        let clones: HashSet<String> = crate::people::machines::project_file::roots()
+            .into_iter()
+            .map(|(clone, _)| clone)
+            .collect();
+        // Then its main checkout, then any other folder named before.
+        let rank = |root: &String| {
+            if clones.contains(root) {
+                0
+            } else if file::root_of(Path::new(root)).is_some_and(|main| main == Path::new(root)) {
+                1
+            } else {
+                2
+            }
+        };
+        for root in &roots {
+            let Some(key) = file::project_key(root) else {
+                continue;
+            };
+            if by_project.get(&key).is_none_or(|kept| rank(root) < rank(kept)) {
+                by_project.insert(key, root.clone());
+            }
+        }
+        let kept: HashSet<&String> = by_project.values().collect();
+        roots.retain(|root| kept.contains(root) || file::project_key(root).is_none());
         self.known_as = roots
             .iter()
             .filter_map(|root| {
@@ -444,16 +528,16 @@ impl Reconciler {
 
     fn read_files(&mut self) {
         let master = self.master();
+        let mut fetched = Vec::new();
         for root in self.roots.clone() {
-            let read = match crate::people::machines::project_file::machine_of(&root) {
-                // A machine that is stopped or does not answer: its file is
-                // unknown, not missing, so nothing changes.
-                Some(link) => match crate::people::machines::project_file::read(&link) {
-                    Ok(text) => Ok(text),
-                    Err(_) => continue,
-                },
-                None => file::read(Path::new(&root)),
-            };
+            // From the default branch, as last fetched: a container project's
+            // from its repository on this computer.
+            let read = crate::projects::branch::read(&file::repository_of(&root)).map(|(at, read)| {
+                if let Some(at) = at {
+                    fetched.push(at);
+                }
+                read.text
+            });
             let text = match read {
                 Ok(text) => text,
                 Err(error) => {
@@ -506,6 +590,7 @@ impl Reconciler {
             }
             seen.text = Some(text);
         }
+        *FETCHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = fetched;
         // Files gone: none.
         let roots = self.roots.clone();
         self.files.retain(|root, _| roots.contains(root));
@@ -1683,8 +1768,17 @@ impl Reconciler {
                     old.conversation_key.clone(),
                 ));
             }
+            let branch = crate::projects::identity::root(&file::repository_of(folder))
+                .and_then(|root| crate::projects::branch::default_ref(&root.common))
+                .map(|at| match at.remote {
+                    Some(remote) => format!("{remote}/{}", at.branch),
+                    None => at.branch,
+                })
+                .unwrap_or_default();
             files.push(FileStatus {
                 folder: folder.clone(),
+                id: file::project_key(folder).unwrap_or_default(),
+                branch,
                 project: seen.project.clone(),
                 state,
                 trusted,
@@ -2288,16 +2382,18 @@ mod tests {
 
     #[test]
     fn a_start_is_claimed_only_while_the_binding_is_as_seen() {
-        use std::os::unix::fs::MetadataExt;
         let dir = crate::test_support::tempdir().unwrap();
         let folder = dir.path().to_str().unwrap().to_owned();
-        let meta = std::fs::metadata(&folder).unwrap();
+        let status = std::process::Command::new("git")
+            .args(["init", "-q", &folder])
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        let key = file::project_key(&folder).unwrap();
         let trusted = |approved: &[&str]| file::Trust {
-            folders: BTreeMap::from([(
-                folder.clone(),
+            projects: BTreeMap::from([(
+                key.clone(),
                 file::Trusted {
-                    dev: meta.dev(),
-                    ino: meta.ino(),
                     trusted_ms: 1,
                     approved: approved.iter().map(|item| (*item).to_owned()).collect(),
                     versions: Default::default(),

@@ -3,6 +3,7 @@
 //! project's colour (`colors`); projects as records (`registry`) and what
 //! repository a folder is in (`identity`).
 
+pub(crate) mod branch;
 pub(crate) mod colors;
 pub(crate) mod file;
 pub(crate) mod identity;
