@@ -11,7 +11,11 @@ what joins agents, checkouts, and the project file to a record.
   repository on this computer takes that one's id.
 - `src/projects/registry.rs`: the records in `projects.json` (lock `projects.lock`),
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
-  `list_history` call), the sweep of gone checkouts, and `project_set`'s names and places.
+  `list_history` call), the sweep of gone checkouts, and the `Projects` store:
+  `Local`, or `Coordinated` once joined (`docs/dev/coordinator.md`), where `projects.json`
+  is the cache `sync` keeps from the coordinator's, the other workers' checkouts carrying
+  `worker`, and `project_set` and `runs_declared` (which one worker runs a project's file)
+  differ.
   Colours stay `colors.rs`'s, by name.
 - `src/projects/branch.rs`: the project file from the default branch: refs read from the
   repository's files, the blob through `git ls-tree` and `cat-file` (bounded, no hooks),
@@ -20,8 +24,9 @@ what joins agents, checkouts, and the project file to a record.
   (`projects-trust.json`) and one root per project: its main checkout, or a container
   project's clone, whose file is read from its repository here.
 - `src/projects/placement.rs`: an agent's `on` (`Selector`), the places a project has a
-  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this computer and each
-  configured machine of the same repository), and `decide`: keep a placement while its
+  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this computer, each
+  configured machine of the same repository, and with a coordinator each other worker's
+  checkout, `WORKER` or `WORKER/MACHINE`, started and resumed through it), and `decide`: keep a placement while its
   place is there and the selector still matches, else the default or a random match. The
   binding keeps it (`Declared.place`); launches run in its root, and an agent no place
   matches is `waiting_machine`, the owner alerted once.

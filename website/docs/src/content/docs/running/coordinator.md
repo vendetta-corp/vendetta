@@ -182,6 +182,24 @@ healthy within its time, every one goes back to what it ran: the coordinator fir
 then each worker that took the release. Agents keep running throughout; machines are
 not recreated. The coordinator keeps the two newest releases of each platform.
 
+## Projects
+
+With a coordinator, a project is one record for every worker: the coordinator keeps
+the records, and each worker keeps a copy in `~/.local/state/vendetta/projects.json`.
+Each checkout is named by its worker: on worker `b`, its own checkout is on `host`, and
+worker `a`'s on place `a` (its machines' on `a/MACHINE`). Projects list every linked
+worker's places, so a launch can name one (`create_agent {project_id, place: "a"}`),
+and a project file's `on = { machine = "a" }` places an agent on worker `a`.
+
+One worker runs a project file's agents: the Master's worker when it has a checkout,
+else the first by name among those that do. It starts them on whichever worker their
+`on` picks, and keeps them there.
+
+Trust is the coordinator's too: trusting a project file on one worker trusts it on all.
+While the coordinator is down, a renamed project or new trust is refused
+(`coordinator_unreachable`), declared agents keep running, and a worker records the new
+projects and checkouts it sees, to send once it is back.
+
 ## The Master
 
 One worker runs the Master: `master_worker` in `coordinator.toml`, by name, else the
