@@ -25,6 +25,8 @@ const MISS_SPACING: Duration = Duration::from_secs(5);
 
 /// The target of this computer's coordinator (`[plugins.tailscale] coordinator`).
 const COORDINATOR: &str = "coordinator";
+/// The coordinator's own app, at its Service name and `-app`.
+const COORDINATOR_APP: &str = "coordinator-app";
 
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Target {
@@ -258,10 +260,18 @@ impl Server {
     /// A target's Service name on the node `host`: the configured names, or
     /// by default ones after the node, so two machines on a tailnet differ.
     fn service_for(&self, target: &Target, host: &str) -> Option<String> {
-        if target.id == COORDINATOR {
+        let app = target.id == COORDINATOR_APP;
+        if target.id == COORDINATOR || app {
             return match self.coordinator.as_deref() {
                 Some("") => None,
-                name => service_name("", name.unwrap_or("vendetta-coordinator")),
+                name => service_name(
+                    "",
+                    &format!(
+                        "{}{}",
+                        name.unwrap_or("vendetta-coordinator"),
+                        if app { "-app" } else { "" }
+                    ),
+                ),
             };
         }
         let node = host
@@ -573,11 +583,24 @@ mod tests {
             server.service_for(&coordinator, "arch.t.ts.net").as_deref(),
             Some("svc:vendetta-coordinator")
         );
+        let app = Target {
+            id: COORDINATOR_APP.into(),
+            instance: None,
+            port: 8743,
+        };
+        assert_eq!(
+            server.service_for(&app, "arch.t.ts.net").as_deref(),
+            Some("svc:vendetta-coordinator-app")
+        );
         settings.coordinator = Some("fleet".into());
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
         assert_eq!(
             server.service_for(&coordinator, "arch.t.ts.net").as_deref(),
             Some("svc:fleet")
+        );
+        assert_eq!(
+            server.service_for(&app, "arch.t.ts.net").as_deref(),
+            Some("svc:fleet-app")
         );
         settings.coordinator = Some(String::new());
         let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));

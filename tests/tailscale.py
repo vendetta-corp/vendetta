@@ -210,7 +210,9 @@ def scenario(fixture, control, admin_port):
     coordinator_port = free_port()
     coordinator_config = Path(fixture.env['XDG_CONFIG_HOME']) / 'vendetta/coordinator.toml'
     coordinator_config.parent.mkdir(parents=True, exist_ok=True)
-    coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{coordinator_port}"\n')
+    coordinator_app = free_port()
+    coordinator_config.write_text(f'[coordinator]\nlisten = "127.0.0.1:{coordinator_port}"\n'
+                                  f'[plugins.app]\nlisten = "127.0.0.1:{coordinator_app}"\n')
     fixture.commands()
     sync()
     served = wait('the coordinator served', lambda: (t := target(control, 'coordinator'))
@@ -222,12 +224,18 @@ def scenario(fixture, control, admin_port):
     check(f'tailscale serve --bg --https={coordinator_port} http://127.0.0.1:{coordinator_port}' in logged, logged)
     check(serve()['Services']['svc:vendetta-coordinator']['Web']['vendetta-coordinator.test.ts.net:443']
           ['Handlers']['/']['Proxy'] == f'http://127.0.0.1:{coordinator_port}', serve())
+    app = wait('the coordinator\'s app served', lambda: (t := target(control, 'coordinator-app'))
+               and t.get('state') == 'waiting' and t)
+    check(app['port'] == coordinator_app and app['port_state'] == 'served'
+          and app['service'] == 'svc:vendetta-coordinator-app', app)
     others_kept()
     coordinator_config.unlink()
     sync()
     wait('the coordinator gone', lambda: target(control, 'coordinator') is None
          and 'svc:vendetta-coordinator' not in serve().get('Services', {}))
-    check(f'arch.test.ts.net:{coordinator_port}' not in serve()['Web'], serve())
+    check(f'arch.test.ts.net:{coordinator_port}' not in serve()['Web']
+          and f'arch.test.ts.net:{coordinator_app}' not in serve()['Web']
+          and 'svc:vendetta-coordinator-app' not in serve().get('Services', {}), serve())
     check('svc:vendetta' in serve()['Services'], 'the admin name went with the coordinator')
     others_kept()
 

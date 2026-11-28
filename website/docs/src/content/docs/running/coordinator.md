@@ -48,11 +48,12 @@ coordinator's service there (a systemd user unit, or the launchd agent
 
   The plugin serves the coordinator's `listen` port at `https://NODE.TAILNET.ts.net:8760`
   at once, and at `https://vendetta-coordinator.TAILNET.ts.net` once you approve the
-  name. Or put your own TLS proxy in front of `listen`.
+  name. Its app, once [turned on](#pair-the-apps-with-it), is served the same way, at
+  `vendetta-coordinator-app`. Or put your own TLS proxy in front of `listen`.
 - **Add workers**: `vendetta coordinator invite` here, then
   `vendetta coordinator join URL CODE` on the worker ([Add a worker](#add-a-worker)).
-- **Pair apps**: pair them with a worker as usual (`vendetta app pair`, [Apps](/using/apps/)); while it
-  is linked they see the whole fleet.
+- **Pair apps** with the coordinator: `vendetta coordinator pair` here
+  ([Pair the apps with it](#pair-the-apps-with-it)); they see every worker.
 - **Check**: `vendetta coordinator workers` lists each worker `linked`, and
   `vendetta coordinator status` on a worker says `linked`; apps and clients
   read the same from `list_workers`.
