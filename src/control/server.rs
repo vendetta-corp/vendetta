@@ -230,6 +230,13 @@ impl Server {
         crate::secrets::worker().install(server.publisher());
         crate::agents::harness_plugins::install(&server.path, server.publisher());
         crate::projects::registry::install(server.publisher());
+        // `hello` answers with this executable's hash: read it now, off any
+        // connection's first call.
+        std::thread::Builder::new()
+            .name("build-hash".into())
+            .spawn(|| {
+                crate::people::sharing::build();
+            })?;
         Ok(server)
     }
 
@@ -586,6 +593,7 @@ fn serve(
         Ok(serde_json::to_value(Welcome {
             protocol: PROTOCOL,
             tmux_socket: tmux_socket.to_path_buf(),
+            build: crate::people::sharing::build_info(),
         })?),
     )?;
     // The kernel-recorded peer is checked on every privileged call, against the
