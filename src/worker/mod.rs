@@ -15,6 +15,7 @@ pub(crate) mod live;
 pub(crate) mod notifications;
 pub(crate) mod origin;
 pub(crate) mod relay;
+pub(crate) mod shared;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

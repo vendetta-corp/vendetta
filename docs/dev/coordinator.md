@@ -35,6 +35,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
 - People and shares stay on the admin's worker.
+- Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped
+  as their worker's, changes refused while it is down, reads from the worker's copy. A
+  worker's own housekeeping (renames, ended processes) touches only its own keys.
 - Updates: a worker installs only a release signed by a key the owner approved, with
   every digest matching. A rollout updates the coordinator, then every enrolled worker
   together, and rolls every one back if any fails its health check: there is one link
@@ -97,6 +100,14 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
   listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
   again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
+- `src/coordinator/shared.rs`: teams and mutes (`teams.json`, `mutes.json`, each with
+  its version), `shared_set` against a base version and `shared_merge`; `serve.rs` sends
+  each store whole to a link whenever its version differs from what that link heard.
+- `src/worker/shared.rs`: a joined worker's teams and mutes: the coordinator's copy kept
+  in its own files, keys wrapped on the way up and its own unwrapped on the way down,
+  `teams::update` and `mutes::update` made on the copy and sent with its version (made
+  again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
+  first link's merge (`coordinator/shared-merged`).
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
@@ -168,3 +179,7 @@ other reaches it, the other's command feed reaches it as `master_feed` (refused 
 caller but the coordinator's link), the coordinator down leaves the other with none, and
 `master_worker` moves it.
 `python3 tests/coordinator_apps.py` (the coordinator's own app, a device, and a stand-in push service).
+`python3 tests/coordinator_teams.py`: an owned coordinator and two owned workers with fixture
+agents: the first link's merge, a manager on A starting a member on B, its turn reaching the
+manager as a team update, a mute on B showing on A, and changes refused while the
+coordinator is down.

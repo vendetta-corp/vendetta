@@ -188,3 +188,17 @@ config within seconds, and the new worker starts a Master when asked. A Master s
 running on the old worker is left alone, marked `master_moved` in its listing: stop it
 yourself when you no longer need it. A worker that has left its coordinator runs its
 own Master again.
+
+## Teams and mutes
+
+While a worker is joined, the coordinator holds every team and mute, so a manager on one
+computer can lead members on another: a member it starts there (`vendetta agent create --place
+WORKER`, or `WORKER/MACHINE`; `vendetta agent options` lists the places) joins its team,
+muted, and runs with the team's model and effort;
+`vendetta agent team` lists them all; and their finished turns, questions, and approvals
+reach it as team updates. A mute made on any worker counts on every worker.
+
+Each worker keeps the coordinator's copy, so teams and mutes still show while the
+coordinator is down. Changes wait for it: muting, assigning, or releasing then fails with
+`coordinator_unreachable`. On its first link, a worker adds the teams and mutes it held
+alone to the coordinator's. One that leaves keeps its last copy as its own.

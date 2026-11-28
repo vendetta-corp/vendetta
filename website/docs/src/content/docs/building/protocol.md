@@ -1853,6 +1853,23 @@ app's store, keeping a pairing pending there. While a worker is linked, its own 
 ntfy send no push and no Live Activity: the coordinator's do, for every worker. Unlinked,
 it pushes its own again.
 
+### Teams and mutes
+
+A joined worker's teams and mutes are the coordinator's: every key wrapped as its
+worker's, each store's whole copy sent to every link as `{"shared": {store, version,
+value}}` (`teams` or `mutes`) at its welcome and on every change. A worker keeps the copy,
+its own keys unwrapped, and reads it as its own. A change is the whole new copy and the
+version it was made from, `shared_set {store, base, value}`: `{version}`, or, when another
+came first, `{conflict: true, version, value}`, the newer copy to make it again on. A
+worker's first link adds what it held alone with `shared_merge {store, value}`. While the
+coordinator is down, a change is refused `coordinator_unreachable`. A team update for a
+manager on another worker goes there as `team_update {manager, text, update, name,
+request?}`, which only the coordinator's link may call; a manager's `create_agent {place}`
+on another worker adds the agent to its team, muted, and answers `team` and `muted`; it
+runs with the team's model and effort for its provider, named in the call there.
+`launch_options` lists `places`: `host`, this worker's machines, then each other linked
+worker and `WORKER/MACHINE` for its machines.
+
 ### The Master
 
 One worker runs the Master: the coordinator's `master_worker`, else the first worker

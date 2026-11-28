@@ -934,8 +934,8 @@ impl Control {
     /// Each conversation as a manager's brief lists it, from the live agents
     /// and the history; refuses one Vendetta does not know.
     fn listed(&mut self, keys: &[String]) -> Result<Vec<crate::agents::teams::Listed>> {
-        let live = self.call("list_agents", json!({}))?;
-        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let live = self.listed_with_fleet("list_agents", json!({}))?;
+        let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
         let listed = known(keys, &live, &history);
         if let Some(unknown) = listed.iter().find(|listed| listed.state == "unknown") {
             bail!("Unknown agent conversation {}", unknown.key);
@@ -946,9 +946,11 @@ impl Control {
     /// Each conversation as a manager's brief lists it; `unknown` when
     /// neither the live agents nor the history has it, or they cannot be read.
     fn known(&mut self, keys: &[String]) -> Vec<crate::agents::teams::Listed> {
-        let live = self.call("list_agents", json!({})).unwrap_or_default();
+        let live = self
+            .listed_with_fleet("list_agents", json!({}))
+            .unwrap_or_default();
         let history = self
-            .call("list_history", json!({"limit": 2000}))
+            .listed_with_fleet("list_history", json!({"limit": 2000}))
             .unwrap_or_default();
         known(keys, &live, &history)
     }
@@ -1002,6 +1004,22 @@ impl Control {
     /// reconciler names, else the calling agent.
     fn creator(&mut self) -> Option<String> {
         self.creating_for.clone().or_else(|| self.launcher())
+    }
+
+    /// `method`'s listing with the other workers' entries while linked to a
+    /// coordinator, as a client's own call has them, from within another call.
+    fn listed_with_fleet(&mut self, method: &str, args: Value) -> Result<Value> {
+        match crate::worker::fleet::route(self, method, &args)? {
+            Some(listing) => Ok(listing),
+            None => self.call(method, args),
+        }
+    }
+
+    /// The manager this call creates an agent for: the calling agent, or the
+    /// worker's own creation for it, when it leads a team.
+    pub(crate) fn team_creator(&mut self) -> Option<String> {
+        self.creator()
+            .filter(|key| crate::agents::teams::current().is_manager(key))
     }
 
     /// The worker's own `create_agent` for an agent of `manager`'s team: it
@@ -1099,6 +1117,19 @@ impl Control {
         name: &str,
         request: Option<&str>,
     ) -> Option<String> {
+        // A manager on another worker: that worker tells it, as its own.
+        if vendetta_protocol::worker_identity(manager).is_some() {
+            return match crate::worker::fleet::ask_coordinator(
+                "fleet_call",
+                json!({"key": manager, "history": false, "method": "team_update",
+                       "params": {"manager": manager, "text": text, "update": update,
+                                  "name": name, "request": request}}),
+                std::time::Duration::from_secs(120),
+            ) {
+                Ok(answer) => answer["refused"].as_str().map(str::to_owned),
+                Err(error) => Some(format!("{error:#}")),
+            };
+        }
         let mut quiet = false;
         self.naming = Some(
             request
@@ -1540,8 +1571,9 @@ impl Control {
         let manager = current.as_deref().unwrap_or(manager);
         ensure!(teams.is_manager(manager), "That agent manages no team");
         let members = teams.members(manager).to_vec();
-        let live = self.call("list_agents", json!({}))?;
-        let history = self.call("list_history", json!({"limit": 2000}))?;
+        // Members on other workers are in the fleet's listings.
+        let live = self.listed_with_fleet("list_agents", json!({}))?;
+        let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
         let find = |key: &str| {
             live["agents"]
                 .as_array()
@@ -1908,8 +1940,8 @@ impl Control {
             keys.len() <= MAX_TEAM_CALL,
             "At most {MAX_TEAM_CALL} agents at once"
         );
-        let live = self.call("list_agents", json!({}))?;
-        let history = self.call("list_history", json!({"limit": 2000}))?;
+        let live = self.listed_with_fleet("list_agents", json!({}))?;
+        let history = self.listed_with_fleet("list_history", json!({"limit": 2000}))?;
         let mut conversations: Vec<String> = Vec::new();
         for key in keys {
             let conversation = conversation_of(key, &live["agents"])

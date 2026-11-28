@@ -49,6 +49,7 @@ pub struct Coordinator {
     pub master: super::master::Master,
     /// The coordinator's plugins: their connections are relayed (`plugins.rs`).
     pub supervision: vendetta_plugins::Supervision,
+    pub shared: super::shared::Stores,
 }
 
 /// Control connections subscribed to events.
@@ -121,6 +122,7 @@ pub fn run() -> Result<()> {
             config.coordinator.master_worker.clone(),
         ),
         supervision: vendetta_plugins::Supervision::default(),
+        shared: super::shared::Stores::open(&state)?,
     });
     {
         let coordinator = coordinator.clone();
@@ -635,6 +637,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
     if method.starts_with("fleet_") {
         return coordinator.router.handle(id, method, params);
     }
+    if method.starts_with("shared_") {
+        return coordinator.shared.serve(method, &params);
+    }
     let before = coordinator.leases.version();
     let result = super::leases::serve(coordinator, id, method, params);
     if coordinator.leases.version() != before {
@@ -690,6 +695,8 @@ fn session_loop(
     };
     let (link, lines) = super::link::Link::new(vendetta_link::Side::Listener, accept, on_event);
     let mut told = 0;
+    // The shared stores' versions this link last heard: none yet.
+    let mut shared_told: [Option<u64>; 2] = [None, None];
     coordinator.router.add(id, name, link.clone());
     // Every other worker rereads: this one's agents joined the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
@@ -718,6 +725,18 @@ fn session_loop(
             if now != master_told {
                 link.send(&Line::Other(Own::Master(now.clone())))?;
                 master_told = now;
+            }
+            // Teams and mutes, whole, at first and whenever one changes.
+            for (index, version) in coordinator.shared.versions().into_iter().enumerate() {
+                if shared_told[index] != Some(version) {
+                    let (store, version, value) = coordinator.shared.whole(index);
+                    link.send(&Line::Other(Own::Shared {
+                        store: store.to_owned(),
+                        version,
+                        value,
+                    }))?;
+                    shared_told[index] = Some(version);
+                }
             }
             Ok(coordinator.registry.holds(id, session))
         },

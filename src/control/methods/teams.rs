@@ -17,7 +17,42 @@ pub(super) const METHODS: &[Method] = &[
     ("delete_agent", delete_agent),
     ("keep_agents", keep_agents),
     ("ephemeral_agents", ephemeral_agents),
+    ("team_update", team_update),
 ];
+
+/// What another worker tells a manager of this one's, as a team update or a
+/// manager's notice: only through the coordinator's link, its relay's or its
+/// assigning call's. This worker's own sending: quiet as its relay's is.
+/// `{refused?}`.
+fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Update {
+        manager: String,
+        text: String,
+        update: bool,
+        name: String,
+        #[serde(default)]
+        request: Option<String>,
+    }
+    ensure!(
+        control.is_coordinator_link(),
+        "team_update is the coordinator's link's"
+    );
+    let told: Update = serde_json::from_value(arguments)?;
+    ensure!(
+        vendetta_protocol::text_ok(&told.text, 64 * 1024),
+        "A team update is 1 to 64 KiB of text"
+    );
+    let refused = control.tell(
+        &told.manager,
+        &told.text,
+        told.update,
+        &told.name,
+        told.request.as_deref(),
+    );
+    Ok(json!({"refused": refused}))
+}
 
 fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
@@ -74,7 +109,7 @@ fn set_team_choice(control: &mut Control, _name: &str, arguments: Value) -> Resu
     };
     crate::agents::harnesses::arguments(&provider, &choice)?;
     let choices = crate::agents::teams::update(|teams| {
-        teams.set_choice(&manager, provider.as_str(), choice)?;
+        teams.set_choice(&manager, provider.as_str(), choice.clone())?;
         Ok(teams.managers[&manager].choices.clone())
     })?;
     Ok(json!({"manager": manager, "choices": choices}))
