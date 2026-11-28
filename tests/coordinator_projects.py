@@ -167,6 +167,21 @@ def main():
         assert len(agents(a)) == 1, agents(a)
         print('PASS a launch from A on place b starts on B, in its checkout')
 
+        # Its first message, as the apps send it after a deferred launch: A finds it on B.
+        key = launched['process_key']
+        assert key.startswith('vendetta:worker:') and b['id'] in key, launched
+
+        def deliver():
+            return a['control'].call('deliver_first', {'agent': key, 'wait_ms': 2000,
+                                                       'prompt': 'first from A'}, timeout=30)
+        delivered = waiting.wait(lambda: (lambda d: d if d['outcome'] != 'waiting' else None)(deliver()),
+                                 'B\'s agent never took its first message from A', 60)
+        assert delivered['outcome'] == 'sent', delivered
+        log = b['fixtures'] / f"input-{launched['pane']}"
+        waiting.wait(lambda: log.exists() and 'first from A' in log.read_text(errors='replace'),
+                     'The first message did not reach the agent on B', 30)
+        print('PASS a new agent on B takes its first message from A')
+
         # The project file's agent, trusted on A: placed on b by A alone, and kept there.
         def files(worker):
             return {file['folder']: file for file in worker['control'].call('project_files')['files']}

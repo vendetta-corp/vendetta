@@ -57,15 +57,17 @@ To undo it, run `vendetta coordinator leave` on each worker, then stop the servi
 
 ### Claude on another worker
 
-- **A worker**, any computer you enroll, a VM included, uses your subscription through
-  a synced `claude` credential: `vendetta secret sync add claude`, approved on each
-  worker that joins later ([Synced credentials](#synced-credentials)). It is sealed end
-  to end, and one worker at a time holds the lease that refreshes it.
+- **Claude agents started on a worker**, any computer you enroll, a VM included, run
+  that worker's own `claude` with that worker's own login: run `claude` there once and
+  `/login`. A synced credential does not log them in.
 - **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
-  the machine link, as it does today ([Your Claude login](machines.md#your-claude-login));
-  it needs no sync.
+  the machine link ([Your Claude login](machines.md#your-claude-login)). The proxy uses the
+  worker's own login, or a synced `claude` credential: `vendetta secret sync add claude`,
+  approved on each worker that joins later ([Synced credentials](#synced-credentials)).
+  It is sealed end to end, and one worker at a time holds the lease that refreshes it.
 
-A VM you enroll as a worker uses sync; a VM you add as a box uses the proxy.
+A VM you enroll as a worker needs its own Claude login for the agents you start on it;
+its machines can use a synced credential. A VM you add as a box uses its worker's proxy.
 
 ## Run one by hand
 
@@ -205,7 +207,8 @@ removed worker gets no later version, but what it already had is not rotated: ch
 the credential at its source if that matters.
 
 Syncing `claude` shares your Claude login with every worker's Claude proxy, so machines
-everywhere use it:
+everywhere use it. Claude agents started directly on a worker do not: they use that
+worker's own login.
 
 ```sh
 vendetta secret sync add claude < ~/.claude/.credentials.json
@@ -213,8 +216,8 @@ vendetta secret sync add claude < ~/.claude/.credentials.json
 
 Only the access token and its expiry are synced, never Claude's refresh token. One
 worker that has your login refreshes it, and every other worker takes the new token from
-it: none of them needs a login of its own. Without this, each worker's Claude proxy uses
-only its own login, as before.
+it: no worker's proxy needs a login of its own. Without this, each worker's Claude proxy
+uses only that worker's login.
 
 On each worker a synced credential is `synced://synced/NAME`, read like any password
 manager's item: agents and machines take it with `vendetta secret exec`, under the same

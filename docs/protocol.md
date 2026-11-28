@@ -24,7 +24,9 @@ the peer's pid and start time from `SO_PEERCRED`, never a request field:
   a host's pane in a tab a viewport shows (only that pane when the tab is zoomed), whose
   terminal process no agent runs; or a popup of a host's server, such as the chooser's
   in tmux, with such a viewport of that server; or, outside every host (a plain
-  terminal, `sshd`), a terminal whose holders no agent runs. A process with no terminal
+  terminal), a terminal whose holders no agent runs; or an ssh session root's `sshd`
+  made (`ssh -t`): from another computer it is the owner's, and from this one only when
+  the `ssh` process that connected passes these rules itself. A process with no terminal
   (`tmux run-shell -b`, `setsid`, cron, a timer), a pane in a detached window, session,
   or background Kitty tab, and a terminal an agent draws are not. Checked at a
   connection's first owner call and kept once granted; a refused connection is checked

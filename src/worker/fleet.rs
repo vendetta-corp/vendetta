@@ -139,6 +139,7 @@ pub fn route(control: &mut Control, name: &str, args: &Value) -> Result<Option<V
         "create_agent" => create(control, &link, args),
         "read_final" => final_text(&link, args),
         "launch_options" => options(control, &link, args).map(Some),
+        "deliver_first" => by_key(&link, name, args, "agent"),
         _ if BY_ID.contains(&name) => by_id(control, &link, name, args),
         _ => Ok(None),
     }
@@ -574,6 +575,25 @@ fn by_id(
     )?;
     restore_id(&mut result, host_id);
     Ok(Some(result))
+}
+
+/// A call naming another worker's agent by its wrapped key in `field`,
+/// such as a new agent's first message (`deliver_first`): that worker waits
+/// for it and sends it, as it does for its own and its machines' agents.
+fn by_key(link: &Arc<Link>, name: &str, args: &Value, field: &str) -> Result<Option<Value>> {
+    let Some(key) = args[field]
+        .as_str()
+        .filter(|key| worker_identity(key).is_some())
+    else {
+        return Ok(None);
+    };
+    ask(
+        link,
+        "fleet_call",
+        json!({"key": key, "history": false, "method": name, "params": args}),
+        CALL_TIME,
+    )
+    .map(Some)
 }
 
 /// A call for the Master, on the worker that runs it (`MasterPlace::Elsewhere`):

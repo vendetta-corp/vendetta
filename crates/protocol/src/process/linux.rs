@@ -179,6 +179,135 @@ fn pts_index(device: u64) -> Option<u32> {
         .and_then(|entry| entry.file_name().to_str()?.parse().ok())
 }
 
+pub fn ssh_client(pid: u32) -> Option<super::SshClient> {
+    let leader: u32 = stat(pid)?.get(3)?.parse().ok()?;
+    let (parent, _) = info(leader)?;
+    if !made_by_sshd(parent, |pid| {
+        Some((info(pid)?.0, comm(pid)?, real_uid(pid)?))
+    }) {
+        return None;
+    }
+    let environment = environment(leader)?;
+    let connection = environment
+        .split(|byte| *byte == 0)
+        .find_map(|entry| entry.strip_prefix(b"SSH_CONNECTION="))?;
+    let (client, server) = ssh_connection(std::str::from_utf8(connection).ok()?)?;
+    let tables = ["/proc/net/tcp", "/proc/net/tcp6"]
+        .map(|path| fs::read_to_string(path).unwrap_or_default());
+    let Some(inode) = tables
+        .iter()
+        .flat_map(|table| table.lines().skip(1))
+        .find_map(|line| tcp_socket(line, client, server))
+    else {
+        return Some(super::SshClient::Remote);
+    };
+    Some(super::SshClient::Local(socket_holder(inode)))
+}
+
+/// Whether `parent`, the session leader's parent, is an `sshd` process
+/// whose chain of `sshd` ancestors reaches one root runs: the privileged
+/// part no user's process can stand in for. `process` gives a pid's parent,
+/// name, and real user.
+fn made_by_sshd(parent: u32, process: impl Fn(u32) -> Option<(u32, String, u32)>) -> bool {
+    let mut current = parent;
+    for _ in 0..4 {
+        let Some((next, name, uid)) = process(current) else {
+            return false;
+        };
+        if !name.starts_with("sshd") {
+            return false;
+        }
+        if uid == 0 {
+            return true;
+        }
+        if next <= 1 {
+            return false;
+        }
+        current = next;
+    }
+    false
+}
+
+fn comm(pid: u32) -> Option<String> {
+    Some(
+        fs::read_to_string(format!("/proc/{pid}/comm"))
+            .ok()?
+            .trim_end()
+            .to_owned(),
+    )
+}
+
+/// The real user in `status`, readable for every process.
+fn real_uid(pid: u32) -> Option<u32> {
+    fs::read_to_string(format!("/proc/{pid}/status"))
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+type Endpoint = (std::net::IpAddr, u16);
+
+/// `SSH_CONNECTION`'s client and server ends: `CLIENT PORT SERVER PORT`.
+fn ssh_connection(value: &str) -> Option<(Endpoint, Endpoint)> {
+    let mut words = value.split_whitespace();
+    let mut endpoint =
+        || -> Option<Endpoint> { Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?)) };
+    Some((endpoint()?, endpoint()?))
+}
+
+/// The inode of the socket a `/proc/net/tcp{,6}` line names, when its local
+/// end is `local` and its remote end `remote`.
+fn tcp_socket(line: &str, local: Endpoint, remote: Endpoint) -> Option<u64> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let same = |field: &str, wanted: Endpoint| {
+        tcp_endpoint(field).is_some_and(|(ip, port)| port == wanted.1 && same_ip(ip, wanted.0))
+    };
+    (fields.len() > 9 && same(fields[1], local) && same(fields[2], remote))
+        .then(|| fields[9].parse().ok())
+        .flatten()
+}
+
+fn same_ip(a: std::net::IpAddr, b: std::net::IpAddr) -> bool {
+    a.to_canonical() == b.to_canonical()
+}
+
+/// A `/proc/net/tcp` address, `HEX:PORT`: the address as the kernel stores
+/// it, in 32-bit words of host order.
+fn tcp_endpoint(field: &str) -> Option<Endpoint> {
+    let (address, port) = field.split_once(':')?;
+    let port = u16::from_str_radix(port, 16).ok()?;
+    let words: Vec<u32> = (0..address.len() / 8)
+        .map(|index| u32::from_str_radix(address.get(index * 8..index * 8 + 8)?, 16).ok())
+        .collect::<Option<_>>()?;
+    let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_ne_bytes()).collect();
+    let ip = match bytes.len() {
+        4 => std::net::IpAddr::from(<[u8; 4]>::try_from(bytes).ok()?),
+        16 => std::net::IpAddr::from(<[u8; 16]>::try_from(bytes).ok()?),
+        _ => return None,
+    };
+    Some((ip, port))
+}
+
+/// The process that has socket `inode` open, among those this user may read.
+fn socket_holder(inode: u64) -> Option<u32> {
+    let wanted = PathBuf::from(format!("socket:[{inode}]"));
+    fs::read_dir("/proc")
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .find(|pid| {
+            fs::read_dir(format!("/proc/{pid}/fd")).is_ok_and(|descriptors| {
+                descriptors.flatten().any(|descriptor| {
+                    fs::read_link(descriptor.path()).is_ok_and(|target| target == wanted)
+                })
+            })
+        })
+}
+
 /// In its terminal's foreground process group: `pgrp` equals `tpgid`, with a
 /// terminal (`tty_nr`).
 pub fn foreground(pid: u32) -> Option<bool> {
@@ -383,6 +512,72 @@ pub fn peer(stream: &UnixStream) -> Result<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loopback_connection_is_found_with_its_holder() {
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            let Ok(listener) = std::net::TcpListener::bind(address) else {
+                continue;
+            };
+            let server = listener.local_addr().unwrap();
+            let stream = std::net::TcpStream::connect(server).unwrap();
+            let client = stream.local_addr().unwrap();
+            let value = format!(
+                "{} {} {} {}",
+                client.ip(),
+                client.port(),
+                server.ip(),
+                server.port()
+            );
+            let (local, remote) = ssh_connection(&value).unwrap();
+            let tables = ["/proc/net/tcp", "/proc/net/tcp6"]
+                .map(|path| fs::read_to_string(path).unwrap_or_default());
+            let inode = tables
+                .iter()
+                .flat_map(|table| table.lines().skip(1))
+                .find_map(|line| tcp_socket(line, local, remote))
+                .unwrap_or_else(|| panic!("{value} is not in the tables"));
+            assert_eq!(socket_holder(inode), Some(std::process::id()));
+            // The server's end is not the client's.
+            assert!(
+                tables
+                    .iter()
+                    .flat_map(|table| table.lines().skip(1))
+                    .find_map(|line| tcp_socket(line, remote, (remote.0, 1)))
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn ssh_connection_reads_both_ends() {
+        let (client, server) = ssh_connection("10.0.2.2 40412 10.0.2.15 22").unwrap();
+        assert_eq!(client, ("10.0.2.2".parse().unwrap(), 40412));
+        assert_eq!(server, ("10.0.2.15".parse().unwrap(), 22));
+        assert!(ssh_connection("10.0.2.2 40412").is_none());
+        assert!(ssh_connection("").is_none());
+    }
+
+    #[test]
+    fn only_a_root_sshd_chain_makes_an_ssh_session() {
+        // 10: root sshd listener; 11: root monitor; 12: the user's sshd-session.
+        let table = |pid: u32| match pid {
+            10 => Some((1, "sshd".to_owned(), 0)),
+            11 => Some((10, "sshd-session".to_owned(), 0)),
+            12 => Some((11, "sshd-session".to_owned(), 1000)),
+            // A user's process named sshd under init, and one under it.
+            20 => Some((1, "sshd".to_owned(), 1000)),
+            21 => Some((20, "sshd".to_owned(), 1000)),
+            30 => Some((12, "bash".to_owned(), 1000)),
+            _ => None,
+        };
+        assert!(made_by_sshd(12, table));
+        assert!(made_by_sshd(11, table));
+        assert!(!made_by_sshd(21, table));
+        assert!(!made_by_sshd(20, table));
+        assert!(!made_by_sshd(30, table));
+        assert!(!made_by_sshd(99, table));
+    }
 
     #[test]
     fn pid_namespace_depth_counts_nspid_fields() {
