@@ -32,6 +32,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   never stopped for the owner.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
+- Projects (owner, 2026-11-28): the coordinator holds records, trust, and bindings; a
+  worker's `projects.json` caches them, and what it finds while the coordinator is down
+  merges on relink. Only a first sync's trust counts. One worker runs a project file
+  (the Master's if it has a checkout, else the first by name), and bindings move with
+  the project, so a declared agent never starts twice (`docs/dev/projects.md`).
 - People and shares stay on the admin's worker.
 - Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped
   as their worker's, changes refused while it is down, reads from the worker's copy. A
@@ -99,6 +104,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
+- `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
+  project id (`projects_*`), answered as each caller names places.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
   handles, calls forwarded through the coordinator, and the link it holds.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
@@ -124,3 +131,5 @@ caller but the coordinator's link), the coordinator down leaves the other with n
 agents: the first link's merge, a manager on A starting a member on B, its turn reaching the
 manager as a team update, a mute on B showing on A, and changes refused while the
 coordinator is down.
+`python3 tests/coordinator_projects.py`: one record's checkouts on two workers, a launch and
+a declared agent's placement on the other, and the coordinator down.
