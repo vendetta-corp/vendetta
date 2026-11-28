@@ -8,13 +8,13 @@ pub const CONFIG_ENV: &str = "VENDETTA_CONFIG";
 /// explicit path wins; otherwise `VENDETTA_CONFIG`, then the core's default
 /// location, which may be absent.
 pub fn config_path(explicit: Option<PathBuf>) -> (PathBuf, bool) {
-    if let Some(path) = explicit.or_else(|| std::env::var_os(CONFIG_ENV).map(PathBuf::from)) {
+    if let Some(path) = explicit.or_else(|| crate::dirs::var_os(CONFIG_ENV).map(PathBuf::from)) {
         return (path, true);
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
+    let base = crate::dirs::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+            PathBuf::from(crate::dirs::var_os("HOME").unwrap_or_default()).join(".config")
         });
     (base.join("vendetta/config.toml"), false)
 }

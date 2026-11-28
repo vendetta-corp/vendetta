@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use serde::de::DeserializeOwned;
 use std::{
-    env,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions, TryLockError},
     io::{Read, Write},
@@ -22,7 +21,7 @@ const NOFOLLOW: i32 = libc::O_NOFOLLOW;
 /// for a socket's path and cleaned; there it is the state root,
 /// `$XDG_STATE_HOME` or `~/.local/state`.
 pub fn runtime_directory() -> Option<PathBuf> {
-    env::var_os("XDG_RUNTIME_DIR")
+    crate::dirs::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| {
@@ -35,7 +34,10 @@ pub fn runtime_directory() -> Option<PathBuf> {
 /// Vendetta's per-user state root: `$XDG_STATE_HOME/vendetta`, else
 /// `$HOME/.local/state/vendetta`.
 pub fn state_directory() -> PathBuf {
-    state_root(env::var_os("XDG_STATE_HOME"), env::var_os("HOME"))
+    state_root(
+        crate::dirs::var_os("XDG_STATE_HOME"),
+        crate::dirs::var_os("HOME"),
+    )
 }
 
 /// The state root of a process with `environment`, as

@@ -56,10 +56,11 @@ impl Paths {
 
 /// `$XDG_DATA_HOME/vendetta`, else `~/.local/share/vendetta`.
 pub fn data_directory() -> PathBuf {
-    if let Some(data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+    if let Some(data) = vendetta_protocol::dirs::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
         return PathBuf::from(data).join("vendetta");
     }
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/vendetta")
+    PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
+        .join(".local/share/vendetta")
 }
 
 /// A source the owner added, or the config names.

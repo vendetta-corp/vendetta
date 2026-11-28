@@ -121,10 +121,11 @@ impl Default for Config {
 }
 
 pub(crate) fn default_path() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
+    vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
+            PathBuf::from(vendetta_protocol::dirs::var_os("HOME").unwrap_or_default())
+                .join(".config")
         })
         .join("vendetta/config.toml")
 }

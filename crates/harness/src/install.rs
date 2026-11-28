@@ -124,10 +124,12 @@ fn written_in(state: &Path, name: &str, contents: &str, wanted: u32) -> Result<P
 /// and an install from a release does not): `default`, kept in Vendetta's
 /// state directory. `None` while the owner's is there.
 pub fn default_master_prompt(default: &str) -> Result<Option<PathBuf>> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
+    let config = vendetta_protocol::dirs::var_os("XDG_CONFIG_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .or_else(|| {
+            vendetta_protocol::dirs::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+        })
         .context("Neither XDG_CONFIG_HOME nor HOME is set")?;
     default_master_prompt_in(
         &config.join("vendetta/master-prompt.md"),
@@ -286,7 +288,7 @@ fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
     let filename = settings.file;
     let dir = match settings.variable.and_then(std::env::var_os) {
         Some(path) => PathBuf::from(path),
-        None => PathBuf::from(std::env::var_os("HOME").context("HOME is not set")?)
+        None => PathBuf::from(vendetta_protocol::dirs::var_os("HOME").context("HOME is not set")?)
             .join(settings.folder),
     };
     let path = dir.join(filename);

@@ -21,4 +21,5 @@ vendetta-media = { path = "../media" }
 vendetta-protocol = { path = "../protocol" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true

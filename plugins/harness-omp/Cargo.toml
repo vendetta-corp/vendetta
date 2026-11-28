@@ -20,5 +20,6 @@ vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-harness = { path = "../../crates/harness" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true
 vendetta-harness = { path = "../../crates/harness", features = ["conformance"] }

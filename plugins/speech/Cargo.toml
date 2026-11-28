@@ -21,3 +21,6 @@ vendetta-protocol = { path = "../../crates/protocol" }
 vendetta-transcription = { path = "../../crates/transcription" }
 vendetta-ui-common = { path = "../../crates/ui-common" }
 vendetta-voice = { path = "../../crates/voice" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }

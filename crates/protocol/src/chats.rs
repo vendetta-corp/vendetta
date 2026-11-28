@@ -2,7 +2,6 @@
 //! and so does every agent started without a project of its own, each in a
 //! folder Vendetta makes under its data directory.
 use std::{
-    env,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -14,7 +13,10 @@ pub use vendetta_kit::constants::CHATS;
 /// Vendetta's per-user data root: `$XDG_DATA_HOME/vendetta`, else
 /// `$HOME/.local/share/vendetta`.
 pub fn data_directory() -> PathBuf {
-    data_root(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"))
+    data_root(
+        crate::dirs::var_os("XDG_DATA_HOME"),
+        crate::dirs::var_os("HOME"),
+    )
 }
 
 fn data_root(data: Option<OsString>, home: Option<OsString>) -> PathBuf {

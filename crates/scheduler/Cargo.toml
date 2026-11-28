@@ -18,5 +18,6 @@ vendetta-protocol = { path = "../protocol" }
 vendetta-schedule = { path = "../schedule" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
 chrono-tz.workspace = true
 tempfile.workspace = true

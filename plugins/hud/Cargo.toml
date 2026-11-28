@@ -27,4 +27,5 @@ gtk4.workspace = true
 vendetta-hyprland-ui = { path = "../../crates/hyprland-ui" }
 
 [dev-dependencies]
+vendetta-protocol = { path = "../../crates/protocol", features = ["isolated-dirs"] }
 tempfile.workspace = true

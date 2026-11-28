@@ -84,6 +84,7 @@ toml.workspace = true
 vt100.workspace = true
 
 [dev-dependencies]
+vendetta-protocol = { path = "crates/protocol", features = ["isolated-dirs"] }
 vendetta-secrets = { path = "crates/secrets", features = ["samples"] }
 vendetta-harness = { path = "crates/harness", features = ["conformance"] }
 vendetta-tmux = { path = "crates/tmux" }

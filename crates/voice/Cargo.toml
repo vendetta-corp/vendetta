@@ -15,3 +15,6 @@ vendetta-credentials = { path = "../credentials" }
 vendetta-http = { path = "../http" }
 vendetta-media = { path = "../media" }
 vendetta-protocol = { path = "../protocol" }
+
+[dev-dependencies]
+vendetta-protocol = { path = "../protocol", features = ["isolated-dirs"] }
