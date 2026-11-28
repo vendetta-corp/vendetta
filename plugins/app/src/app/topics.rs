@@ -80,7 +80,11 @@ impl State {
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
             start: topic.start.as_ref().map(StartRecord::wire),
             conversation: self.conversations.get(&topic.id).cloned(),
-            fleet_key: self.fleet_key(&topic.id),
+            // A chat its agent's listing does not bind yet, as on a coordinator just
+            // started, keeps the key it had: an app carries it over a switch by that.
+            fleet_key: self
+                .fleet_key(&topic.id)
+                .or_else(|| topic.fleet_key.clone()),
         }
     }
 
