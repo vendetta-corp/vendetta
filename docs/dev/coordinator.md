@@ -54,6 +54,19 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - Each worker checks its caller first as for its machines' agents (`OWNER_ONLY`,
   `origin_for_machine` for prompts), since the other runs the call as its owner's.
 
+## The link's one thread
+
+`link::drive` owns the WebSocket, and nothing it does may wait long: a link that stops
+reading for the other side's write deadline is dropped, and every call in flight on it
+turns uncertain (the worker then closes that control connection). So its socket gets
+short read and write timeouts once the link runs (`serve::prepare`,
+`worker::coordinator::prepare`); a write the peer has not read yet stays in the socket's
+buffer while the loop reads on, no more lines are queued until it drains, and the link
+ends only after the peer read nothing for `WRITE_DEADLINE`. Its writes to a channel's
+local stream time out after `LOCAL_WRITE`, which ends that channel, never the link.
+`both_ends_sending_more_than_the_socket_holds_keep_the_link` covers both ends sending
+more at once than the sockets hold.
+
 ## Files
 
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
