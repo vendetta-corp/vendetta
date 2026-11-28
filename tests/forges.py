@@ -44,6 +44,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 PLUGIN = build.BIN / 'vendetta-forges'
@@ -365,9 +366,9 @@ def main():
     try:
         quiet = {'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null', 'PATH': os.environ['PATH']}
         project = root / PROJECT
-        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=quiet)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean(quiet))
         subprocess.run(['git', '-C', str(project), 'remote', 'add', 'origin',
-                        f'git@{Gitlab.HOST}:team/sub/app.git'], check=True, env=quiet)
+                        f'git@{Gitlab.HOST}:team/sub/app.git'], check=True, env=git_env.clean(quiet))
         stateroot = root / 'state'
         stateroot.mkdir(mode=0o700)
         runtime = root / 'run'

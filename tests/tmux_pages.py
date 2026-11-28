@@ -34,6 +34,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 # A plugin with a page of its own beside the overview: a button whose action
 # it answers with a notice.
@@ -162,7 +163,7 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
     for name in ('alpha', 'beta'):
         repos[name] = Path(temp) / name
         repos[name].mkdir()
-        subprocess.run(['git', 'init', '-q', str(repos[name])], check=True)
+        subprocess.run(['git', 'init', '-q', str(repos[name])], check=True, env=git_env.clean())
     try:
         def live(word):
             return f"printf 'pages-live-{word}\\n'; exec sleep 300"

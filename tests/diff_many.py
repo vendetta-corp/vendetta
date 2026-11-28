@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import wait_for  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 MANY = 400
@@ -28,7 +29,7 @@ MANY = 400
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
                            '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True,
-                          text=True, env={**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
+                          text=True, env={**git_env.clean(), 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
 
 
 def change(n, common, top, tip, **fields):

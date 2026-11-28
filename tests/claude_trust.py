@@ -18,6 +18,7 @@ import time
 import tmux_control
 from fixtures.waiting import wait  # noqa: E402
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -85,7 +86,7 @@ def main():
 
         def fresh(name):
             folder = root / name
-            subprocess.run(['git', 'init', '-q', str(folder)], check=True)
+            subprocess.run(['git', 'init', '-q', str(folder)], check=True, env=git_env.clean())
             return folder
 
         def server_for(name):

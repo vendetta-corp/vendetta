@@ -42,6 +42,7 @@ import tempfile
 import threading
 import time
 from fixtures import machine_build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import git_proxy  # noqa: E402
@@ -142,6 +143,8 @@ def run(command, **kwargs):
     kwargs.setdefault('capture_output', True)
     kwargs.setdefault('text', True)
     kwargs.setdefault('timeout', 120)
+    # Never git's repository variables: a test's git acts on its own repositories.
+    kwargs['env'] = git_env.clean(kwargs.get('env'))
     result = subprocess.run(command, **kwargs)
     if check and result.returncode != 0:
         raise AssertionError(f'{command} exited {result.returncode}\n'

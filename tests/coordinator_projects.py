@@ -19,6 +19,7 @@ import coordinator as coordinated
 import owned_worker
 import teams
 from fixtures import build, waiting
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 QUIET = {'GIT_CONFIG_NOSYSTEM': '1'}
@@ -35,10 +36,10 @@ def main():
         gitconfig.write_text(f'[url "file://{temp}/forge/"]\n\tinsteadOf = https://git.example.dev/\n'
                              '[protocol "file"]\n\tallow = always\n'
                              '[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n')
-        git_env = {**base, **QUIET, 'GIT_CONFIG_GLOBAL': str(gitconfig)}
+        client_env = {**base, **QUIET, 'GIT_CONFIG_GLOBAL': str(gitconfig)}
 
         def git(cwd, *args):
-            subprocess.run(['git', *args], cwd=cwd, env=git_env, check=True, capture_output=True)
+            subprocess.run(['git', *args], cwd=cwd, env=git_env.clean(client_env), check=True, capture_output=True)
 
         # The origin, with a project file declaring one agent for B.
         seed = temp / 'seed'
