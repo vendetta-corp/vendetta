@@ -105,7 +105,17 @@ function writeMap(map: Map<string, Entry[]>, path = MAP) {
     JSON.stringify({ spec: EVERY, scheme: SCHEME, ran: group(every) }),
   ];
   for (const spec of specs) {
-    for (const entry of map.get(spec)!) lines.push(JSON.stringify({ ...entry, ran: group([...pairs(entry)].filter((pair) => !shared.has(pair))) }));
+    // Union merges keep every side's line: one recorded at an older text of the spec goes once
+    // one at its text now is there, and a line twice is written once.
+    const now = hash(readFileSync(join(WEB, spec), "utf8"));
+    const entries = map.get(spec)!;
+    const current = entries.some((entry) => entry.hash === now) ? entries.filter((entry) => entry.hash === now) : entries;
+    const written = new Set<string>();
+    for (const entry of current) {
+      const line = JSON.stringify({ ...entry, ran: group([...pairs(entry)].filter((pair) => !shared.has(pair))) });
+      if (!written.has(line)) lines.push(line);
+      written.add(line);
+    }
   }
   writeFileSync(path, lines.join("\n") + "\n");
 }
