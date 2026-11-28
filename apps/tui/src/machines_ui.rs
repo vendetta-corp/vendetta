@@ -138,6 +138,18 @@ pub(crate) fn handle(process_key: &str) -> u32 {
     HANDLE | (hash & !HANDLE)
 }
 
+impl MachineAgent {
+    /// Where it runs, as the preview names it: a machine, another worker, or
+    /// a machine on another worker.
+    pub(crate) fn place(&self) -> String {
+        match (&self.worker, self.name.is_empty()) {
+            (Some(worker), true) => format!("on {worker}"),
+            (Some(worker), false) => format!("machine {} on {worker}", self.name),
+            (None, _) => format!("machine {}", self.name),
+        }
+    }
+}
+
 /// Gives each machine entry in `values` its handle as `pid`, and returns them.
 /// Entries naming a machine without a wrapped `process_key` are dropped: the
 /// chooser cannot tell them apart.
@@ -619,6 +631,21 @@ mod tests {
 
     fn inner(pid: u32) -> String {
         vendetta_protocol::process_key("boot", "claude", pid, "1")
+    }
+
+    #[test]
+    fn the_preview_names_another_workers_agent_by_its_worker_never_an_empty_machine() {
+        let on = |worker: Option<&str>, name: &str| {
+            MachineAgent {
+                worker: worker.map(str::to_owned),
+                name: name.into(),
+                ..MachineAgent::default()
+            }
+            .place()
+        };
+        assert_eq!(on(Some("b"), ""), "on b");
+        assert_eq!(on(Some("b"), "groceries"), "machine groceries on b");
+        assert_eq!(on(None, "groceries"), "machine groceries");
     }
 
     #[test]
