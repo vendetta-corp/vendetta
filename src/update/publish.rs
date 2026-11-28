@@ -15,7 +15,7 @@ pub(super) const ARCHIVE: &str = "files.tar.gz";
 pub(super) const MAX_FILES: usize = 20_000;
 
 /// A revision names a release's folder: a commit, or what `--revision` gave.
-pub(super) fn valid_revision(revision: &str) -> bool {
+pub(crate) fn valid_revision(revision: &str) -> bool {
     (1..=64).contains(&revision.len())
         && revision
             .bytes()

@@ -322,6 +322,17 @@ fn linked(
             Some(Line::Other(Own::Refused { error })) => {
                 bail!("The coordinator ended the link: {error}")
             }
+            Some(Line::Other(Own::Update { revision })) => {
+                heard = Instant::now();
+                detached(
+                    path,
+                    &["update", "apply", "--revision", &revision, "--report"],
+                );
+            }
+            Some(Line::Other(Own::Rollback { revision })) => {
+                heard = Instant::now();
+                detached(path, &["update", "rollback", "--report", &revision]);
+            }
             // The worker serves no channels of the coordinator's yet (stage 3).
             Some(Line::Open { c }) => {
                 heard = Instant::now();
@@ -541,6 +552,179 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
         ),
     }
     Ok(())
+}
+
+/// Runs this install's `vendetta --config PATH ARGUMENTS` apart from the
+/// worker, which it restarts: in a transient unit of its own when a user
+/// service manager runs, so stopping the worker's unit never stops it.
+fn detached(path: &Path, arguments: &[&str]) {
+    let spawned = (|| -> Result<()> {
+        let vendetta = crate::update::layout::Layout::new()?.bin.join("vendetta");
+        let log = vendetta_protocol::open_state_file(&directory(), "update.log", true)?;
+        let mut command = if systemd_user() {
+            let mut command = std::process::Command::new("systemd-run");
+            command.args(["--user", "--quiet", "--collect"]);
+            for (key, value) in std::env::vars_os() {
+                use std::os::unix::ffi::OsStrExt;
+                if key != "TMUX" && key != "TMUX_PANE" && !value.as_bytes().contains(&b'\n') {
+                    let mut assignment = std::ffi::OsString::from("--setenv=");
+                    assignment.push(&key);
+                    assignment.push("=");
+                    assignment.push(&value);
+                    command.arg(assignment);
+                }
+            }
+            command.arg("--").arg(&vendetta);
+            command
+        } else {
+            use std::os::unix::process::CommandExt;
+            let mut command = std::process::Command::new(&vendetta);
+            command.process_group(0);
+            command
+        };
+        command
+            .arg("--config")
+            .arg(path)
+            .args(arguments)
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .context("Start the update")?;
+        Ok(())
+    })();
+    if let Err(error) = spawned {
+        eprintln!("Coordinator link: {error:#}");
+    }
+}
+
+fn systemd_user() -> bool {
+    !cfg!(target_os = "macos")
+        && std::process::Command::new("systemctl")
+            .args(["--user", "show-environment"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+}
+
+/// The coordinator this worker joined: its URL and this worker's enrollment.
+fn joined(config: Option<PathBuf>) -> Result<(String, Enrollment)> {
+    target(&config_file(config)?)
+        .context("This worker has joined no coordinator: `vendetta coordinator join` first")
+}
+
+/// The archive's pieces on the wire.
+const PIECE: usize = 1 << 20;
+
+/// Uploads the release in `folder`, this worker's own: its name there.
+pub(crate) fn upload(config: Option<PathBuf>, folder: &Path) -> Result<String> {
+    let (url, enrolled) = joined(config)?;
+    let release: vendetta_protocol::rpc::coordinator::Release =
+        serde_json::from_slice(&std::fs::read(folder.join("release.json"))?)?;
+    let mut socket = dial(&url, Duration::from_secs(30))?;
+    serve::send(
+        &mut socket,
+        &Line::Other(Own::Upload {
+            worker_id: enrolled.worker_id,
+            token: enrolled.token,
+            release,
+        }),
+    )?;
+    use std::io::Read;
+    let mut archive = std::fs::File::open(folder.join("files.tar.gz"))?;
+    let mut piece = vec![0; PIECE];
+    loop {
+        let read = archive.read(&mut piece)?;
+        if read == 0 {
+            break;
+        }
+        socket.send(tungstenite::Message::binary(piece[..read].to_vec()))?;
+    }
+    serve::send(&mut socket, &Line::Other(Own::UploadEnd))?;
+    tick(&socket, Duration::from_millis(500))?;
+    let answered = answer(&mut socket, Duration::from_secs(120));
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    match answered? {
+        Own::Uploaded { name } => Ok(name),
+        Own::Refused { error } => bail!("The coordinator refused the release: {error}"),
+        other => bail!("Unexpected answer: {other:?}"),
+    }
+}
+
+/// Fetches `revision` for this platform into `into`, as `release publish` writes one.
+pub(crate) fn fetch(config: Option<PathBuf>, revision: &str, into: &Path) -> Result<()> {
+    let (url, enrolled) = joined(config)?;
+    let mut socket = dial(&url, Duration::from_secs(30))?;
+    serve::send(
+        &mut socket,
+        &Line::Other(Own::Fetch {
+            worker_id: enrolled.worker_id,
+            token: enrolled.token,
+            revision: revision.to_owned(),
+        }),
+    )?;
+    let release = match answer(&mut socket, Duration::from_secs(60))? {
+        Own::Release(release) => release,
+        Own::Refused { error } => bail!("The coordinator has no such release: {error}"),
+        other => bail!("Unexpected answer: {other:?}"),
+    };
+    std::fs::create_dir_all(into)?;
+    std::fs::write(into.join("release.json"), serde_json::to_vec(&release)?)?;
+    use std::io::Write;
+    let mut archive = std::fs::File::create(into.join("files.tar.gz"))?;
+    let deadline = Instant::now() + Duration::from_secs(600);
+    loop {
+        ensure!(
+            Instant::now() < deadline,
+            "The release took too long to arrive"
+        );
+        match socket.read() {
+            Ok(tungstenite::Message::Binary(piece)) => archive.write_all(&piece)?,
+            Ok(tungstenite::Message::Text(text)) => match Line::parse(text.as_bytes())? {
+                Line::Other(Own::FetchEnd) => break,
+                Line::Other(Own::Refused { error }) => bail!("The coordinator: {error}"),
+                _ => bail!("Unexpected line while fetching"),
+            },
+            Ok(tungstenite::Message::Close(_)) => bail!("The coordinator closed mid-release"),
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    archive.sync_all()?;
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    Ok(())
+}
+
+/// Tells the coordinator what this worker's apply or rollback of `revision` did.
+pub(crate) fn report(
+    config: Option<PathBuf>,
+    revision: &str,
+    state: &str,
+    error: Option<String>,
+) -> Result<()> {
+    let (url, enrolled) = joined(config)?;
+    match one_exchange(
+        &url,
+        Own::UpdateReport {
+            worker_id: enrolled.worker_id,
+            token: enrolled.token,
+            revision: revision.to_owned(),
+            state: state.to_owned(),
+            error,
+        },
+    )? {
+        Own::Noted => Ok(()),
+        Own::Refused { error } => bail!("The coordinator refused the report: {error}"),
+        other => bail!("Unexpected answer: {other:?}"),
+    }
 }
 
 #[cfg(test)]

@@ -10,6 +10,9 @@ mod machines;
 mod publish;
 mod restart;
 
+pub(crate) use apply::{coordinator_place, coordinator_restore};
+pub(crate) use publish::valid_revision;
+
 use anyhow::Result;
 use clap::Subcommand;
 use std::path::{Path, PathBuf};
@@ -17,11 +20,12 @@ use std::path::{Path, PathBuf};
 #[derive(Subcommand)]
 pub(crate) enum Release {
     /// Pack this install (`VENDETTA_INSTALL_PREFIX`, else ~/.local) as a
-    /// release signed with this worker's identity key, into TO/REVISION-PLATFORM.
+    /// release signed with this worker's identity key: into TO/REVISION-PLATFORM,
+    /// or, without --to, up to this worker's coordinator.
     Publish {
         /// The folder the release is written into.
         #[arg(long)]
-        to: PathBuf,
+        to: Option<PathBuf>,
         /// The revision to publish it as, for a build install.sh did not stamp.
         #[arg(long)]
         revision: Option<String>,
@@ -37,19 +41,44 @@ pub(crate) enum Release {
 pub(crate) enum Update {
     /// Install a release from its folder: checked, placed, the scheduler and the
     /// worker restarted on it, and the previous install back if they are not healthy.
+    #[command(group(clap::ArgGroup::new("from").required(true).args(["release", "revision"])))]
     Apply {
         /// The release's folder, as `vendetta release publish` wrote it.
-        release: PathBuf,
+        release: Option<PathBuf>,
+        /// A release of this worker's coordinator, fetched for this platform.
+        #[arg(long)]
+        revision: Option<String>,
+        /// Tell the coordinator what it did: a rollout's worker does.
+        #[arg(long, hide = true, requires = "revision")]
+        report: bool,
     },
     /// Return to what the last apply replaced.
-    Rollback,
+    Rollback {
+        /// Tell the coordinator, for this rollout's revision.
+        #[arg(long, hide = true)]
+        report: Option<String>,
+    },
 }
 
-pub(crate) fn release(command: Release) -> Result<()> {
+pub(crate) fn release(config: Option<PathBuf>, command: Release) -> Result<()> {
     match command {
-        Release::Publish { to, revision } => {
+        Release::Publish {
+            to: Some(to),
+            revision,
+        } => {
             let folder = publish::publish(&to, revision)?;
             println!("{}", folder.display());
+            Ok(())
+        }
+        Release::Publish { to: None, revision } => {
+            let staging = vendetta_protocol::state_directory()
+                .join("coordinator")
+                .join(format!(".publish.{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&staging);
+            let uploaded = publish::publish(&staging, revision)
+                .and_then(|folder| crate::worker::coordinator::upload(config, &folder));
+            let _ = std::fs::remove_dir_all(&staging);
+            println!("Uploaded {} to the coordinator", uploaded?);
             Ok(())
         }
         Release::Key => {
@@ -71,13 +100,63 @@ pub(crate) fn release(command: Release) -> Result<()> {
 
 pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
     match command {
-        Update::Apply { release } => apply::apply(config, &release),
-        Update::Rollback => apply::rollback(config),
+        Update::Apply {
+            release: Some(release),
+            ..
+        } => apply::apply(config, &release),
+        Update::Apply {
+            revision: Some(revision),
+            report,
+            ..
+        } => {
+            let layout = layout::Layout::new()?;
+            std::fs::create_dir_all(&layout.releases)?;
+            let fetched = layout
+                .releases
+                .join(format!(".fetched.{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&fetched);
+            let applied = crate::worker::coordinator::fetch(config.clone(), &revision, &fetched)
+                .and_then(|()| apply::apply(config.clone(), &fetched));
+            let _ = std::fs::remove_dir_all(&fetched);
+            if report {
+                let (state, error) = match &applied {
+                    Ok(()) => ("applied".to_owned(), None),
+                    Err(error) => (
+                        apply::last(&layout)
+                            .filter(|last| last.revision == revision)
+                            .map_or_else(|| "refused".to_owned(), |last| last.state),
+                        Some(format!("{error:#}")),
+                    ),
+                };
+                if let Err(error) =
+                    crate::worker::coordinator::report(config, &revision, &state, error)
+                {
+                    eprintln!("Could not tell the coordinator: {error:#}");
+                }
+            }
+            applied
+        }
+        Update::Apply { .. } => unreachable!("clap requires a release or a revision"),
+        Update::Rollback { report } => {
+            let rolled = apply::rollback(config.clone());
+            if let Some(revision) = report {
+                let (state, error) = match &rolled {
+                    Ok(()) => ("rolled_back", None),
+                    Err(error) => ("rollback_failed", Some(format!("{error:#}"))),
+                };
+                if let Err(error) =
+                    crate::worker::coordinator::report(config, &revision, state, error)
+                {
+                    eprintln!("Could not tell the coordinator: {error:#}");
+                }
+            }
+            rolled
+        }
     }
 }
 
 /// A file's SHA-256, lowercase hex, and its size.
-pub(super) fn sha256_file(path: &Path) -> Result<(String, u64)> {
+pub(crate) fn sha256_file(path: &Path) -> Result<(String, u64)> {
     use anyhow::Context;
     use sha2::{Digest, Sha256};
     use std::io::Read;
