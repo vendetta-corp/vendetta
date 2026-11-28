@@ -55,6 +55,11 @@ impl From<vendetta_provision::Container> for Container {
 /// worker's heartbeat limit, except image builds, which the CLI runs.
 pub const DEADLINE: Duration = Duration::from_secs(30);
 
+/// How long making a container may take: only the CLI makes one, and a
+/// rootless runtime's first container of an image maps all its files first
+/// (about 35 s for the machine image on a small box).
+const CREATE_DEADLINE: Duration = Duration::from_secs(300);
+
 #[derive(Clone, Debug)]
 pub struct Runtime {
     pub driver: Driver,
@@ -192,7 +197,9 @@ impl Runtime {
     }
 
     pub fn create(&self, spec: Spec) -> Result<()> {
-        self.unit(Request::Create { spec })
+        self.driver
+            .call::<serde_json::Value>(Request::Create { spec }, CREATE_DEADLINE)
+            .map(|_| ())
     }
 
     pub fn start(&self, container: &str) -> Result<()> {
