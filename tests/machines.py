@@ -234,7 +234,6 @@ brief = "LEAD BRIEF"
 
 [agents.helper]
 name = "Helper"
-provider = "claude"
 manager = "lead"
 brief = "HELPER BRIEF"
 
@@ -303,6 +302,8 @@ def project_file_checks(owner, runtime, container, clone, name, repo):
     wait(lambda: states() == {'lead': 'running', 'helper': 'running'},
          lambda: f'the declared agents to run: {ours()}', timeout=240)
     lead, helper = declared('lead'), declared('helper')
+    # The helper names no harness: it takes the image's, not the worker's default.
+    assert helper['provider'] == 'claude', helper
     assert lead['conversation_key'] == manual['conversation_key'], (lead, manual)
     assert len(machine_agents(owner)) == 2, machine_agents(owner)
     assert lead['machine']['name'] == name and helper['machine']['name'] == name, (lead, helper)
@@ -317,7 +318,7 @@ def project_file_checks(owner, runtime, container, clone, name, repo):
     history = owner.call('read_agent_history', {'id': helper['id']})['messages']
     assert any('HELPER BRIEF' in m['text'] for m in history if m['owner']), history
     print('PASS trusting it starts the declared agents in the machine, the adopted lead kept, the member briefed '
-          'and muted in its team')
+          'and muted in its team; one naming no harness takes the image\'s')
 
     # The machine's own agents may not stop or delete a declared one.
     out = f'{clone}/.guard-out'
@@ -482,6 +483,10 @@ prefix = "{prefix}"
 memory = "1g"
 instructions = "Pull before you start."
 checkouts = "{scratch}/checkouts"
+
+# A harness the machine's image lacks: one naming none takes the image's.
+[harnesses]
+default = "codex"
 
 [plugins.diff]
 
