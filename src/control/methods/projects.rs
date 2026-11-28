@@ -25,6 +25,14 @@ fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result
     {
         crate::projects::registry::locate(&clone.to_string_lossy());
     }
+    // A repository open in a terminal session is a checkout of its project,
+    // agents in it or not: the session's own folder, never each pane's
+    // current one, which a shell moves through.
+    if let Ok((_, sessions)) = control.host.sessions() {
+        for session in &sessions {
+            crate::projects::registry::locate(&session.cwd);
+        }
+    }
     let records = crate::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.
     let listed = control.call("list_agents", json!({}))?;
