@@ -269,9 +269,40 @@ impl Endpoints {
     }
 }
 
+/// Whether a chat's agent is out of reach: while the app is direct to one
+/// worker, the coordinator cannot relay to another (docs/app-protocol.md,
+/// "Workers"). `worker` is the chat's `worker` id, `direct` the worker serving.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachable))]
+pub fn worker_unreachable(worker: Option<String>, direct: Option<String>) -> bool {
+    matches!((worker, direct), (Some(worker), Some(direct)) if worker != direct)
+}
+
+/// The chat's note in the composer's place while its worker is out of reach.
+#[cfg_attr(feature = "ffi", uniffi::export(name = "worker_unreachable_note"))]
+#[cfg_attr(feature = "wasm", wasm_bindgen::prelude::wasm_bindgen(js_name = workerUnreachableNote))]
+pub fn worker_unreachable_note(name: &str) -> String {
+    format!(
+        "{name} can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_workers_chat_is_out_of_reach_only_while_direct_to_another() {
+        let id = |s: &str| Some(s.to_owned());
+        assert!(worker_unreachable(id("bb"), id("aa")));
+        assert!(!worker_unreachable(id("aa"), id("aa")));
+        assert!(!worker_unreachable(id("bb"), None));
+        assert!(!worker_unreachable(None, id("aa")));
+        assert_eq!(
+            worker_unreachable_note("box"),
+            "box can't be reached while the coordinator is down. What shows is the last it sent; send again once it's back."
+        );
+    }
 
     fn workers() -> Vec<Worker> {
         ["a", "b"]

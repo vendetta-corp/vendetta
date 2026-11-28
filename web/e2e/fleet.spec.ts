@@ -112,3 +112,38 @@ test("a pairing whose server names no workers stays with it, however long it is 
   await advanceUntil(page, async () => (await page.locator(".link-dot.link-online").count()) > 0, "the reconnect");
   expect(await fleet()).toEqual({ coordinator: 1, worker: 0 });
 });
+
+test("while direct to desk, another worker's chat reads unreachable, its row and its chat, until the coordinator is back", async ({ page }) => {
+  await page.clock.install();
+  await fetch(`${MOCK}/reset`);
+  // Checkout copy runs on worker vm, which desk cannot reach without the coordinator.
+  await fetch(`${MOCK}/on-workers`);
+  await page.goto("/");
+  const host = await page.evaluate(() => location.host);
+  await fleet("on", `url=${encodeURIComponent(`ws://${host}/v1?worker=desk`)}`);
+  await page.evaluate(() => localStorage.setItem("vendetta.credentials", JSON.stringify({ server: `ws://${location.host}/v1`, token: "mock-token" })));
+  await page.reload();
+  await online(page);
+  const away = row(page, "Checkout copy").first();
+  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+
+  await fleet("down");
+  const direct = page.getByRole("status").filter({ hasText: "Direct to desk" });
+  await advanceUntil(page, async () => (await direct.count()) > 0, "the worker to serve");
+  await online(page);
+  await expect(away.getByRole("img", { name: "On vm, unreachable" })).toBeVisible();
+  await expect(row(page, "Release notes").first().getByText("unreachable")).toHaveCount(0);
+  await away.click();
+  const note = page.getByRole("status").filter({ hasText: "vm can't be reached while the coordinator is down" });
+  await expect(note).toBeVisible();
+  await expect(page.locator(".chat__head .chat__state")).toHaveText("Unreachable");
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  await page.screenshot({ path: `test-results/worker-unreachable-${test.info().project.name}.png` });
+
+  await fleet("up");
+  await advanceUntil(page, async () => (await direct.count()) === 0 && (await fleet()).coordinator === 1, "the move back", 45);
+  await online(page);
+  await expect(note).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(1);
+  await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
+});

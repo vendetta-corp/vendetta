@@ -1233,6 +1233,16 @@ RustBuffer uniffi_vendetta_kit_fn_func_words_stale_for(int64_t stale_ms, int64_t
 RustBuffer uniffi_vendetta_kit_fn_func_words_tokens(int64_t count, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE
+int8_t uniffi_vendetta_kit_fn_func_worker_unreachable(RustBuffer worker, RustBuffer direct, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_FN_FUNC_WORKER_UNREACHABLE_NOTE
+RustBuffer uniffi_vendetta_kit_fn_func_worker_unreachable_note(RustBuffer name, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_VENDETTA_KIT_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_VENDETTA_KIT_RUSTBUFFER_ALLOC
 RustBuffer ffi_vendetta_kit_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -2446,6 +2456,18 @@ uint16_t uniffi_vendetta_kit_checksum_func_words_stale_for(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_TOKENS
 #define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORDS_TOKENS
 uint16_t uniffi_vendetta_kit_checksum_func_words_tokens(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE
+uint16_t uniffi_vendetta_kit_checksum_func_worker_unreachable(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE_NOTE
+#define UNIFFI_FFIDEF_UNIFFI_VENDETTA_KIT_CHECKSUM_FUNC_WORKER_UNREACHABLE_NOTE
+uint16_t uniffi_vendetta_kit_checksum_func_worker_unreachable_note(void
     
 );
 #endif
