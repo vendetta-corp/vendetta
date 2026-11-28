@@ -43,6 +43,12 @@ pub fn valid_name(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
+/// A worker's name names its places to the others (`WORKER`,
+/// `WORKER/MACHINE`): never `host`, each worker's own, nor with a `/`.
+pub fn valid_worker_name(name: &str) -> bool {
+    valid_name(name) && name != vendetta_protocol::rpc::projects::HOST && !name.contains('/')
+}
+
 fn valid_key(key: &str) -> bool {
     base64::engine::general_purpose::STANDARD
         .decode(key)
@@ -53,7 +59,10 @@ impl Invites {
     /// A new code, replacing any pending one.
     pub fn invite(&self, name: Option<String>) -> Result<Invitation> {
         if let Some(name) = &name {
-            ensure!(valid_name(name), "Not a worker name: {name:?}");
+            ensure!(
+                valid_worker_name(name),
+                "Not a worker name: {name:?} (not host, no /)"
+            );
         }
         // 32 symbols divide 256 evenly, so a byte mask is unbiased.
         let code: String = random::<CODE_LEN>()?
@@ -95,7 +104,10 @@ impl Invites {
     /// A worker's `join`: its id and token, once its code checks.
     pub fn join(&self, registry: &Registry, join: Join) -> Result<Joined> {
         let name = self.redeem(&join.code)?.unwrap_or(join.name);
-        ensure!(valid_name(&name), "Not a worker name: {name:?}");
+        ensure!(
+            valid_worker_name(&name),
+            "Not a worker name: {name:?} (not host, no /)"
+        );
         ensure!(
             valid_key(&join.identity_pub) && valid_key(&join.seal_pub),
             "A worker's keys are 32 bytes, base64"
@@ -282,6 +294,15 @@ mod tests {
         let mut bad = join(&code);
         bad.seal_pub = "x".into();
         assert!(invites.join(&registry, bad).is_err());
+        assert_eq!(registry.list().len(), 1);
+        // A worker's name names its places: never host, never with a /.
+        for name in ["host", "a/b"] {
+            assert!(invites.invite(Some(name.into())).is_err(), "{name}");
+            let code = invites.invite(None).unwrap().code;
+            let mut named = join(&code);
+            named.name = name.into();
+            assert!(invites.join(&registry, named).is_err(), "{name}");
+        }
         assert_eq!(registry.list().len(), 1);
     }
 }

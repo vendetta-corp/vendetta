@@ -196,7 +196,7 @@ fn known_checkout(saved: &Saved, path: &Path) -> Option<Located> {
         .projects
         .iter()
         .flat_map(|record| record.checkouts.iter().map(move |c| (record, c)))
-        .filter(|(_, checkout)| own_host(checkout) && path.starts_with(&checkout.path))
+        .filter(|(_, checkout)| checkout.own_host() && path.starts_with(&checkout.path))
         .max_by_key(|(_, checkout)| checkout.path.len())
         .map(|(record, checkout)| Located {
             id: record.id.clone(),
@@ -236,7 +236,7 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
     match record
         .checkouts
         .iter_mut()
-        .find(|checkout| own_host(checkout) && checkout.path == top)
+        .find(|checkout| checkout.own_host() && checkout.path == top)
     {
         Some(checkout) => {
             if checkout.state != CheckoutState::Present {
@@ -348,13 +348,13 @@ fn sweep(saved: &mut Saved, now: i64) -> bool {
     for record in &mut saved.projects {
         let before = record.checkouts.len();
         record.checkouts.retain(|checkout| {
-            !own_host(checkout)
+            !checkout.own_host()
                 || checkout.state == CheckoutState::Present
                 || now - checkout.seen_ms < GONE_FOR_MS
         });
         changed |= record.checkouts.len() != before;
         for checkout in &mut record.checkouts {
-            if own_host(checkout)
+            if checkout.own_host()
                 && checkout.state == CheckoutState::Present
                 && !Path::new(&checkout.path).is_dir()
             {
@@ -670,10 +670,6 @@ fn check_own_place(place: &str) -> Result<()> {
     Ok(())
 }
 
-/// A checkout of this worker's on its own host.
-fn own_host(checkout: &Checkout) -> bool {
-    checkout.worker.is_empty() && checkout.place == HOST
-}
 
 /// Whether this worker joined a coordinator, which then holds the records.
 fn coordinated() -> bool {
