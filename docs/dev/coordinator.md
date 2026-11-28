@@ -45,6 +45,21 @@ These rules are the owner's (2026-11-28): change them only when asked.
   and restarts only what ran before. Machines follow a healthy update through
   `vendetta machine update-all` alone, never through code of the update's.
 
+## Routing rules
+
+- Fleet routing is the outermost route (`Control::call` at depth 0, `worker/fleet.rs`):
+  a call the worker makes while serving another stays its own.
+- The coordinator's channels into a worker are served by `Server::fleet_hooks`: owner
+  rights, `coordinator_link` (no fleet route, no people), so a worker answers with its
+  own entries and machines only and never passes on what the coordinator gave it.
+  The fleet's events reach only its subscribers (`Hub::deliver_event`), never the tap
+  that sends its own up.
+- A call is routed by its method and the keys and handles it names (`route.rs`
+  `unwrap_keys`, `KEY_ARGS`); a listing's entries pass through as written, keys
+  wrapped by `WRAPPING`.
+- Each worker checks its caller first as for its machines' agents (`OWNER_ONLY`,
+  `origin_for_machine` for prompts), since the other runs the call as its owner's.
+
 ## Files
 
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
@@ -72,6 +87,15 @@ These rules are the owner's (2026-11-28): change them only when asked.
   coordinator is down holds nothing.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
+- `src/coordinator/link.rs`: one link as either end runs it: leases on channels this end
+  opens, channels the other opens served by a local stream, events on channel 0, and
+  `drive`, the one thread that owns the WebSocket. Everything on a live link goes
+  through it: fleet calls, lease calls, `leases` grants, and `update` and `rollback`.
+- `src/coordinator/route.rs`: the coordinator's sessions, `fleet_list` (the others'
+  listings, wrapped), `fleet_call` (one worker's agent, its handle that worker's own
+  again: `people::remote::inner_handle`), `fleet_create`, and events passed on.
+- `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
+  handles, calls forwarded through the coordinator, and the link it holds.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
   `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
   table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.

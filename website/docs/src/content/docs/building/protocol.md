@@ -1784,8 +1784,36 @@ Any of them may be answered `{"refused": {error}}` instead, and the connection c
 an unknown or revoked token, another protocol, or a bad code. A linked worker and the
 coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
-`refused`. A worker opens channels for its calls ([leases](#leases)); a channel the
-coordinator does not serve is answered `closed`.
+`refused`. A channel the coordinator does not serve is answered `closed`.
+
+### Routing
+
+While a worker is linked, its own listings hold every other linked worker's entries:
+`list_agents`, `list_history`, `list_machines`, `overview`, and `list_projects`. Each
+such entry carries `worker` (its id) and `worker_name`, its keys are wrapped as that
+worker's (`vendetta:worker:v1/…`), and its `id` is a handle of the caller's connection,
+as for its own. A worker unreachable or slow to answer is left out; its own entries
+stay unwrapped on itself, and a worker never passes on what it got from the
+coordinator. In `list_projects`, another worker's places join the record they share:
+`WORKER` for its own and `WORKER/PLACE` for its machines'.
+
+A call by such a handle, or by a wrapped `conversation_key`, goes through the
+coordinator to that worker, which runs it as its owner's call; the worker it came from
+checked its caller's rights first. `create_agent {place: "WORKER"}` (or
+`"WORKER/PLACE"`) starts the agent on that worker, its `cwd` that worker's own, the
+owner's only. The calls routed: `send_message`, `interrupt_agent`, `close_agent`,
+`close_idle_agent`, `read_agent*`, `answer_agent_question`, `answer_agent_approval`,
+`wait_for_agent`, `idle_agent_status`, `resume_agent`, `agent_info`, `agent_commands`,
+`rename_agent`, `agent_place`, `prepare_agent_messages`, and `screen`.
+
+On the link, channels either end opens carry control frames. The coordinator opens
+channels into a worker for the calls above; a worker opens channels into the
+coordinator for `fleet_list {method, params}` (`{workers: [{id, name, result}]}`),
+`fleet_call {key, history, method, params}`, `fleet_create {worker, params}`, and its
+[lease](#leases) calls. Each
+worker sends its `agents`, `history`, `machines`, `projects`, and `transcript` events
+on channel 0; the coordinator tells every other worker, whose subscribers then reread.
+Routing reads only the method and the keys and handles a call names, never a payload.
 
 ### Leases
 
