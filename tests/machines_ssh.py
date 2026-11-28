@@ -25,6 +25,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -334,8 +335,10 @@ listen = "{relay_socket}"
                      lambda: f'the new machine to report its checkout: {record_of(git_id)}', timeout=120)
                 receipt = control.call('create_agent', {'provider': 'claude', 'project_id': git_id}, timeout=240)
                 assert receipt['machine']['name'] == 'gitdemo', receipt
-            finally:
+            except BaseException:
                 run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300, check=False)
+                raise
+            # It stays, the box's other machine while the update below makes this one again.
             forge.shutdown()
             print('PASS a launch by record on its own container place, with box, makes the container on that box '
                   'from its origin as a job and starts there; a box not configured is refused')
@@ -409,6 +412,18 @@ listen = "{relay_socket}"
             built = json.loads(built_file.read_text())
             built.update(tag=newer, id=run([runtime, 'image', 'inspect', '--format', '{{.Id}}', newer]).stdout.strip())
             built_file.write_text(json.dumps(built))
+            # The box's other machine, while this one is made again, never reads unavailable.
+            other_states = []
+            watching = threading.Event()
+
+            def watch_other():
+                while not watching.is_set():
+                    for machine in control.call('list_machines')['machines']:
+                        if machine['name'] == 'gitdemo':
+                            other_states.append(machine['state'])
+                    time.sleep(.5)
+            watcher = threading.Thread(target=watch_other, daemon=True)
+            watcher.start()
             wait(lambda: listed().get('state') == 'updating', lambda: f'the machine to read updating: {listed()}',
                  timeout=120, every=.1)
             print('PASS a machine behind the install\'s image reads updating while the worker makes it again')
@@ -430,11 +445,16 @@ listen = "{relay_socket}"
             box_tags = box.podman('images', '--format', '{{.Repository}}:{{.Tag}}').stdout.split()
             assert not [t for t in box_tags if t.endswith(tag.split('/')[-1])], box_tags
             assert run([runtime, 'image', 'inspect', tag], check=False).returncode != 0, 'the old image stayed here'
+            watching.set()
+            watcher.join()
+            assert other_states and 'unavailable' not in other_states, other_states
+            run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
             again = run([*cli, 'update-all', '--wait'], env=env, timeout=120)
             assert 'job' in again.stdout, again.stdout
             tag = newer
             print(f'PASS the worker moves the idle machine onto the new image by itself: {grown} KiB '
-                  'reached the box, its volumes kept, its agent resumed, the old image removed here and there')
+                  'reached the box, its volumes kept, its agent resumed, the old image removed here and there, the box\'s other '
+                  'machine never unavailable meanwhile')
 
             run([*cli, 'stop', name], env=env)
             wait(lambda: listed().get('state') == 'stopped', 'the machine to read stopped', timeout=60)
