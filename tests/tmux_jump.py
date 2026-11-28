@@ -69,8 +69,9 @@ def main():
         fixture.write_text(FIXTURE)
 
         def tmux(*args):
+            # Outside every repository unless a session gives one.
             return subprocess.check_output(['tmux', '-S', socket, *args], env=ENV, text=True,
-                                           timeout=5).rstrip('\n')
+                                           timeout=5, cwd=temp).rstrip('\n')
 
         def drain():
             while select.select([master], [], [], 0)[0]:
@@ -147,13 +148,19 @@ def main():
             return pane not in tmux('list-panes', '-a', '-F', '#{pane_id}').split()
 
         try:
-            tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-n', 'lead', '-x', '160', '-y', '44',
-                 sys.executable, str(fixture), 'lead')
+            # Each project its own repository: a tmux session never names one.
+            repos = {}
+            for name in ('alpha', 'beta'):
+                repos[name] = temp / name
+                repos[name].mkdir()
+                subprocess.run(['git', 'init', '-q', str(repos[name])], check=True)
+            tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(repos['alpha']), '-n', 'lead',
+                 '-x', '160', '-y', '44', sys.executable, str(fixture), 'lead')
             panes = {'lead': tmux('display-message', '-p', '-t', 'alpha:lead', '#{pane_id}')}
-            panes['one'] = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'one', '-P', '-F', '#{pane_id}',
-                                sys.executable, str(fixture), 'one')
-            panes['remote'] = tmux('new-session', '-d', '-s', 'beta', '-n', 'remote', '-P', '-F', '#{pane_id}',
-                                   sys.executable, str(fixture), 'remote')
+            panes['one'] = tmux('new-window', '-d', '-t', 'alpha:', '-c', str(repos['alpha']), '-n', 'one',
+                                '-P', '-F', '#{pane_id}', sys.executable, str(fixture), 'one')
+            panes['remote'] = tmux('new-session', '-d', '-s', 'beta', '-c', str(repos['beta']), '-n', 'remote',
+                                   '-P', '-F', '#{pane_id}', sys.executable, str(fixture), 'remote')
             tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 600')
             titles = {'lead': 'Lead task', 'one': 'Worker one', 'remote': 'Remote task'}
             pids = {}

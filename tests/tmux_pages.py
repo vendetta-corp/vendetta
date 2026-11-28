@@ -97,8 +97,13 @@ for variable in ('DISPLAY', 'WAYLAND_DISPLAY'):
     ENV.pop(variable, None)
 
 
+# Sessions start outside every repository unless a test gives one: a tmux
+# session never names its project.
+TMUX_CWD = None
+
+
 def tmux(*args):
-    return subprocess.check_output(['tmux', '-L', SERVER, *args], env=ENV, text=True).strip()
+    return subprocess.check_output(['tmux', '-L', SERVER, *args], env=ENV, text=True, cwd=TMUX_CWD).strip()
 
 
 def drain():
@@ -151,14 +156,21 @@ with tempfile.TemporaryDirectory(prefix='vendetta-pages-') as temp:
     state = Path(temp) / 'state'
     ENV['XDG_STATE_HOME'] = str(state)
     config = Path(temp) / 'config.toml'
+    TMUX_CWD = temp
+    # Each project its own repository.
+    repos = {}
+    for name in ('alpha', 'beta'):
+        repos[name] = Path(temp) / name
+        repos[name].mkdir()
+        subprocess.run(['git', 'init', '-q', str(repos[name])], check=True)
     try:
         def live(word):
             return f"printf 'pages-live-{word}\\n'; exec sleep 300"
 
-        tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-n', 'agents', '-x', '200', '-y', '50', live('first'))
+        tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(repos['alpha']), '-n', 'agents', '-x', '200', '-y', '50', live('first'))
         first = tmux('display-message', '-p', '-t', 'alpha:agents', '#{pane_id}')
-        second = tmux('split-window', '-h', '-t', first, '-P', '-F', '#{pane_id}', live('second'))
-        tmux('new-session', '-d', '-s', 'beta', '-n', 'agents', live('beta'))
+        second = tmux('split-window', '-h', '-t', first, '-c', str(repos['alpha']), '-P', '-F', '#{pane_id}', live('second'))
+        tmux('new-session', '-d', '-s', 'beta', '-c', str(repos['beta']), '-n', 'agents', live('beta'))
         beta = tmux('display-message', '-p', '-t', 'beta:agents', '#{pane_id}')
         tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 300')
         socket = tmux('display-message', '-p', '#{socket_path}')
