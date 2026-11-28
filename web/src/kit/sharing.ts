@@ -167,7 +167,7 @@ export function parseConnect(value: unknown): Connect | undefined {
   return { url, code, qr: str(f.qr) ?? url, expires_ms: num(f.expires_ms) ?? 0, invite: str(f.invite) ?? `Open ${url} and enter ${code}.`, ...(fallback ? { fallback_url: fallback } : {}) };
 }
 
-const CONTAINER_STATES: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent"];
+const CONTAINER_STATES: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
 const ORIGINS: Wire.ContainerOrigin[] = ["existing", "new", "clone"];
 
 export function parseContainerProjects(value: unknown): ContainerProject[] {
@@ -179,6 +179,7 @@ export function parseContainerProjects(value: unknown): ContainerProject[] {
     const unfetched = arr(p.unfetched).filter((b): b is string => typeof b === "string");
     const shares = parseShareTo(p.shares);
     const error = str(p.error);
+    const box = str(p.box);
     return [
       {
         name,
@@ -191,9 +192,34 @@ export function parseContainerProjects(value: unknown): ContainerProject[] {
         ...(unfetched.length ? { unfetched } : {}),
         ...(shares.length ? { shares } : {}),
         ...(error ? { error } : {}),
+        ...(box ? { box } : {}),
       },
     ];
   });
+}
+
+export type ContainerBox = Wire.ContainerBox;
+
+/** `projects list`'s `boxes`: where a new container project can run besides this computer; none for a person. */
+export function parseContainerBoxes(value: unknown): ContainerBox[] {
+  return arr(obj(value).boxes).flatMap((item): ContainerBox[] => {
+    const b = obj(item);
+    const name = str(b.name);
+    if (!name) return [];
+    const tags = arr(b.tags).filter((t): t is string => typeof t === "string" && !!t);
+    return [{ name, ...(tags.length ? { tags } : {}) }];
+  });
+}
+
+/**
+ * A container project's state as shown: `updating` while the list says so or
+ * a recreate of it runs (the list meanwhile reads absent or unavailable, as its
+ * container is made again), else the listed state.
+ */
+export function shownContainerState(project: Pick<ContainerProject, "name" | "state">, jobs: readonly Job[] | undefined, instance?: string): Wire.ContainerState {
+  if (project.state === "updating") return "updating";
+  const recreating = (jobs ?? []).some((j) => j.kind === "machine_recreate" && j.state === "running" && j.target === project.name && (j.person ?? "") === (instance ?? ""));
+  return recreating ? "updating" : project.state;
 }
 
 /** A removal plan: what the worker will do, in lines to show, and the token `remove` takes. */

@@ -4,7 +4,7 @@
 // engine's report of what each call changed.
 import * as kit from "./rust";
 import { type AgentState, type ChatRow, type Message, type ProjectGroup, type Resolution, type Topic, arr, bool, num, numericId, obj, parseRefusal, str } from "./models";
-import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares } from "./sharing";
+import { type Job, type Person, type Shares, groupTitle, parseJobs, parsePeople, parseShares, shownContainerState } from "./sharing";
 import { type TaskList, parseTaskList } from "./tasks";
 import type * as Wire from "./wire";
 import { foldText } from "./rust";
@@ -759,7 +759,7 @@ export interface TreeSection {
 /** A container project's machine as home shows it: being made, failed to be made, or as it runs. */
 export type ProjectStatus = Wire.MachineState | "building" | "failed";
 
-const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate"]);
+const PROJECT_JOBS: ReadonlySet<string> = new Set(["project_create", "project_remove", "machine_recreate", "machines_update"]);
 
 /** Whose container projects to reread: each project job that started or ended since `before`, by the person it ran for (undefined for one's own). */
 export function changedProjectJobs(before: readonly Job[] | undefined, after: readonly Job[] | undefined): (string | undefined)[] {
@@ -793,8 +793,10 @@ export function withProjects(tree: Tree, state: ChatState, containers: readonly 
     const job = state.jobs?.find((j) => j.kind === "project_create" && !j.person && j.target === project.name);
     // The job is the word on it: done is ready even while the list, a moment behind, still says absent.
     // With no create running, one never finished: it failed, or a restart cut it off and the worker finishes it.
+    // One being recreated reads updating, whatever the list says meanwhile.
+    const listed = shownContainerState(project, state.jobs);
     const status: ProjectStatus =
-      job?.state === "running" ? "building" : project.state !== "absent" ? project.state : job?.state === "done" ? "running" : "failed";
+      job?.state === "running" ? "building" : listed !== "absent" ? listed : job?.state === "done" ? "running" : "failed";
     const group = Object.values(state.groups).find((g) => !g.sharedBy && g.name === project.name);
     const machine = status === "building" || status === "failed" ? undefined : { name: project.name, state: status };
     add({ id: group?.id ?? `container:${project.name}`, title: project.name, rows: [], topics: [], group: group ?? { id: `container:${project.name}`, name: project.name, ...(machine ? { machine } : {}) }, status });

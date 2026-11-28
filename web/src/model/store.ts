@@ -43,7 +43,7 @@ import { BlobCache, base64ToBlob, blobToBase64, credentials, draftAttachments, d
 import { Subtitles } from "./subtitles";
 import { UploadFailed, UploadStopped, VideoUploads, uploads as uploaded } from "./upload";
 import { type KeptVoice, boundKept } from "../kit/voice";
-import { repeatsEnded, type ContainerProject } from "../kit/sharing";
+import { repeatsEnded, type ContainerBox, type ContainerProject } from "../kit/sharing";
 import { BUSY_RETRY_MS, isRead } from "../kit/retry";
 import { AgentsSlice } from "./slices/agents";
 import { PagesSlice } from "./slices/pages";
@@ -483,6 +483,8 @@ export class AppStore {
   overviewAsked?: number;
   /** Container projects by person (`""` for this one's own), as last listed. */
   containers: Readonly<Record<string, ContainerProject[]>> = {};
+  /** The boxes a new container project can run on, by person as `containers` ("" for one's own); none for a person. */
+  containerBoxes: Readonly<Record<string, ContainerBox[]>> = {};
   containersError?: string;
   /** Sharing and people requests waiting on Vendetta, by a key naming what they act on. */
   sharingBusy: ReadonlySet<string> = new Set();

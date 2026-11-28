@@ -373,12 +373,14 @@ const MACHINE_DOWN: Record<Exclude<MachineState, "running">, string> = {
   stopped: "stopped",
   unreachable: "unreachable",
   unavailable: "unavailable",
+  updating: "updating",
 };
 const MACHINE_TITLE: Record<MachineState, string> = {
   running: "runs in this project's machine",
   stopped: "its machine is stopped: resuming the conversation starts it",
   unreachable: "its machine is out of reach: the state shown is the last one reported, and it takes no input until the machine is back",
   unavailable: "the container runtime cannot be used",
+  updating: "its machine is being updated to Vendetta's new version: it takes input again once it runs",
 };
 
 /** An agent in a project machine: the machine's name, and its state when it is not running, dimmed. */
