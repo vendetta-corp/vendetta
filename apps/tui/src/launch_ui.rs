@@ -254,6 +254,9 @@ pub struct Dialog {
     shared: Option<SharedProject>,
     /// The project records, as `list_projects` lists them.
     projects: Vec<ListedProject>,
+    /// Untouched by the owner: the provider follows the default as the
+    /// worker's harnesses come up.
+    provisional: bool,
     /// The place picked; `None` is the project's `default_place`.
     place: Option<String>,
 }
@@ -333,6 +336,7 @@ impl Dialog {
             shared: None,
             projects: Vec::new(),
             place: None,
+            provisional: true,
         }
     }
 
@@ -488,6 +492,18 @@ impl Dialog {
     /// Whether the launch happened with a warning the dialog still shows.
     pub fn warned(&self) -> bool {
         !self.warning.is_empty()
+    }
+
+    /// Opened before the worker listed its harnesses: follows the default
+    /// as they come up, until the owner changes anything.
+    pub fn adopt_default_provider(&mut self) {
+        if !self.provisional || self.confirming || self.dispatched {
+            return;
+        }
+        let provider = crate::launch_options::default_provider();
+        if !provider.is_empty() && provider != self.provider {
+            self.seed_provider(&provider);
+        }
     }
 
     pub fn seed_provider(&mut self, provider: &str) {
@@ -745,6 +761,7 @@ impl Dialog {
         if self.dispatched || self.confirming {
             return;
         }
+        self.provisional = false;
         match self.input() {
             Input::Project if !self.terminal => self.project.push_str(&dialog::pasted_line(text)),
             Input::Folder => self.cwd.push_str(&dialog::pasted_line(text)),
@@ -779,6 +796,10 @@ impl Dialog {
         }
         if self.dispatched {
             return false;
+        }
+        // Anything but moving between fields is the owner's choice.
+        if !matches!(action, Some(Action::NextProject | Action::PreviousProject)) {
+            self.provisional = false;
         }
         if self.confirming {
             if action == Some(Action::Confirm) {

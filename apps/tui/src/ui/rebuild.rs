@@ -393,8 +393,10 @@ impl App {
                 continue;
             }
             let searchable = format!(
-                "{} {} {} {} {} {} {}",
+                "{} {} {} {} {} {} {} {}",
                 pane_projects[i],
+                // Its session, which no longer names its project, still finds it.
+                p.session_name,
                 p.window_name,
                 p.command,
                 p.cwd,
@@ -1122,7 +1124,18 @@ impl App {
         self.rows = rows;
         self.rebuild_history();
         self.selected = old
-            .and_then(|key| self.rows.iter().position(|r| r.key == key))
+            .and_then(|key| {
+                self.rows.iter().position(|r| r.key == key).or_else(|| {
+                    // A tab or pane that moved to another project, as its record
+                    // is learned, is the same terminal: its key ends the same.
+                    let (_, terminal) = key.rsplit_once('\x1f')?;
+                    self.rows.iter().position(|r| {
+                        r.key
+                            .rsplit_once('\x1f')
+                            .is_some_and(|(_, other)| other == terminal)
+                    })
+                })
+            })
             .unwrap_or(self.selected.min(self.rows.len().saturating_sub(1)));
         // Searching a project's agents never leaves the project: with no match
         // left, its row is selected.

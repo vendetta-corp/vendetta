@@ -728,3 +728,19 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
         assert!(!dialog.inputs().contains(&Input::Place));
     }
 }
+
+#[test]
+fn a_dialog_opened_before_the_harnesses_takes_the_default_once_they_arrive() {
+    let mut dialog = Dialog::new("project".into(), "/tmp".into(), vec![]);
+    // As when the worker had listed no harness yet.
+    dialog.provider.clear();
+    dialog.adopt_default_provider();
+    assert_eq!(dialog.provider, crate::launch_options::default_provider());
+    assert!(!dialog.provider.is_empty());
+    // A choice the owner made stays.
+    press(&mut dialog, KeyCode::Right);
+    let chosen = dialog.provider.clone();
+    assert_ne!(chosen, crate::launch_options::default_provider());
+    dialog.adopt_default_provider();
+    assert_eq!(dialog.provider, chosen);
+}
