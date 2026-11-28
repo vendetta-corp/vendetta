@@ -395,6 +395,12 @@ pub(super) fn check(
     for (id, agent) in &raw.agents {
         check_id("Agent", id)?;
         let what = format!("agents.{id}");
+        // In a machine that has not said what it runs, never the worker's
+        // default: the file waits, its agents as recorded, until it has.
+        ensure!(
+            agent.provider.is_some() || link.is_none() || unnamed.is_some(),
+            "{what} names no provider, and its machine has not said what it runs yet"
+        );
         let provider = resumable_provider(&what, agent.provider.as_deref().or(unnamed.as_deref()))?;
         if let Some(name) = &agent.name {
             check_text(&format!("{what}.name"), name, MAX_NAME)?;
