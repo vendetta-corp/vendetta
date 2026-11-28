@@ -4,6 +4,13 @@
 //! healthy is again. A service manager's unit (`vendetta-schedule.service`,
 //! `vendetta-notify.service`, launchd's `dev.vendetta.*`) is restarted by it;
 //! anything else is stopped as `stop` does and started from the install.
+//!
+//! The worker is the process that runs `notify run` for this state directory
+//! and answers its control socket, found from the processes themselves, never
+//! from its lock or `status.json` alone: a worker an earlier update started,
+//! under a unit or not, is the one stopped, ended outright when it outlives
+//! its stop, and the restart is healthy only once the one worker left runs
+//! the installed executable as its build.
 
 use super::layout::Layout;
 use anyhow::{Context, Result, bail, ensure};
@@ -45,14 +52,23 @@ pub(crate) fn before(config: Option<&Path>) -> Result<Before> {
     let settings = crate::config::Config::load(config.map(Path::to_path_buf))?;
     let tmux_socket = settings.tmux_socket();
     let scheduler = scheduler_pid(&tmux_socket)?.map(|pid| service(pid, "schedule"));
-    let worker = crate::worker::notifications::running()?.map(|running| {
-        let pid = running.pid;
+    let running = crate::worker::notifications::running()?;
+    // The worker is the process that answers, else the one its state names.
+    let pid = answering()
+        .map(|(pid, _)| pid)
+        .or_else(|| running.as_ref().map(|running| running.pid))
+        .or_else(|| workers_here().first().map(|(pid, _)| *pid));
+    let worker = pid.map(|pid| {
         let healthy = running
-            .plugins
-            .into_iter()
-            .filter(|(_, state)| up(state))
-            .map(|(name, _)| name)
-            .collect();
+            .map(|running| {
+                running
+                    .plugins
+                    .into_iter()
+                    .filter(|(_, state)| up(state))
+                    .map(|(name, _)| name)
+                    .collect()
+            })
+            .unwrap_or_default();
         (service(pid, "notify"), healthy)
     });
     Ok(Before {
@@ -167,12 +183,113 @@ pub(crate) fn restart(layout: &Layout, before: &Before) -> Result<()> {
         match &worker.manager {
             Some(manager) => restart_unit(manager)?,
             None => {
-                let _ = crate::worker::notifications::stop_running();
+                stop_workers();
                 start(layout, before, worker, "notify")?;
             }
         }
+        // A unit restarts its own; any other worker of this state outlives
+        // nothing: one that still runs on another executable is stopped.
+        end_strays();
     }
     Ok(())
+}
+
+/// How long a worker may take to end once asked; then it is ended outright.
+const STOP_WAIT: Duration = Duration::from_secs(30);
+
+/// Asks the running worker to stop as `notify stop` does, then ends every
+/// worker process of this state directory that outlived it.
+fn stop_workers() {
+    if let Err(error) = crate::worker::notifications::stop_running() {
+        eprintln!("Stopping the worker: {error:#}");
+    }
+    let deadline = Instant::now() + crate::worker::timer("UPDATE_STOP", STOP_WAIT);
+    while !workers_here().is_empty() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    for (pid, start) in workers_here() {
+        end(pid, &start);
+    }
+}
+
+/// Ends every worker of this state directory whose executable was replaced
+/// under it: one an earlier install started, which no restart reached, still
+/// running a file this update or its rollback put away.
+fn end_strays() {
+    for (pid, start) in workers_here() {
+        let replaced = vendetta_protocol::process::executable(pid)
+            .is_some_and(|path| path.to_string_lossy().ends_with(" (deleted)"));
+        if replaced {
+            eprintln!("Ending worker {pid}, which runs a replaced executable");
+            end(pid, &start);
+        }
+    }
+}
+
+/// SIGTERM, then SIGKILL after a while, to `pid` while it is the process
+/// that started at `start`.
+fn end(pid: u32, start: &str) {
+    let same = || vendetta_protocol::process::process_start(pid) == start;
+    if !same() {
+        return;
+    }
+    // SAFETY: kill has no memory preconditions; the pid was just checked to
+    // be the same process, a worker of this user's state directory.
+    unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while same() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if same() {
+        // SAFETY: as above.
+        unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+    }
+}
+
+/// Every `vendetta notify run` process of this user whose state directory is
+/// this one's, with its start: a worker, whatever its lock or state says.
+fn workers_here() -> Vec<(u32, String)> {
+    let state = vendetta_protocol::state_directory();
+    let mut found: Vec<(u32, String)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| *pid != std::process::id())
+        .filter(|pid| {
+            vendetta_protocol::process::command_line(*pid).is_some_and(|line| {
+                let words: Vec<&[u8]> = line.split(|byte| *byte == 0).collect();
+                words
+                    .windows(2)
+                    .any(|pair| pair == [b"notify".as_slice(), b"run".as_slice()])
+            })
+        })
+        .filter(|pid| {
+            vendetta_protocol::process::environment(*pid)
+                .and_then(|environment| vendetta_protocol::state_directory_of(&environment))
+                .is_some_and(|dir| dir == state)
+        })
+        .map(|pid| (pid, vendetta_protocol::process::process_start(pid)))
+        .filter(|(_, start)| !start.is_empty())
+        .collect();
+    // Also the process that answers, where /proc says nothing (macOS).
+    if let Some((pid, _)) = answering()
+        && !found.iter().any(|(known, _)| *known == pid)
+    {
+        found.push((pid, vendetta_protocol::process::process_start(pid)));
+    }
+    found
+}
+
+/// The process that answers this state directory's control socket, and its
+/// build as `hello` says.
+fn answering() -> Option<(u32, String)> {
+    let path = vendetta_protocol::socket_path().ok()?;
+    let stream = std::os::unix::net::UnixStream::connect(&path).ok()?;
+    let (pid, _) = vendetta_protocol::process::peer(&stream).ok()?;
+    drop(stream);
+    let client = vendetta_protocol::Client::connect(&path, "update").ok()?;
+    Some((pid, client.welcome().build.build.clone()))
 }
 
 fn restart_unit(manager: &Manager) -> Result<()> {
@@ -243,19 +360,33 @@ fn unhealthy(before: &Before, expected: &str) -> Result<Option<String>> {
     let Some((worker, plugins)) = &before.worker else {
         return Ok(None);
     };
-    let Some(running) = crate::worker::notifications::running()? else {
+    // The one that answers is the worker; it must be new, alone, and the build.
+    let Some((pid, build)) = answering() else {
         return Ok(Some("the worker is not running".into()));
     };
-    if running.pid == worker.pid || !running.ready {
+    if pid == worker.pid {
         return Ok(Some("the worker has not restarted".into()));
     }
-    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "update")?;
-    let build = &client.welcome().build.build;
     if !expected.is_empty() && !build.is_empty() && build != expected {
         return Ok(Some(format!(
             "the worker runs build {build}, not {expected}"
         )));
     }
+    let others: Vec<u32> = workers_here()
+        .into_iter()
+        .map(|(other, _)| other)
+        .filter(|other| *other != pid)
+        .collect();
+    if !others.is_empty() {
+        return Ok(Some(format!("other workers still run: {others:?}")));
+    }
+    let Some(running) = crate::worker::notifications::running()? else {
+        return Ok(Some("the worker has no state yet".into()));
+    };
+    if running.pid != pid || !running.ready {
+        return Ok(Some("the worker is not ready".into()));
+    }
+    let client = vendetta_protocol::Client::connect(&vendetta_protocol::socket_path()?, "update")?;
     client.call_timeout(
         "list_agents",
         serde_json::json!({}),
