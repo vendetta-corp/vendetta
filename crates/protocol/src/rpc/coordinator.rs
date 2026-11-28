@@ -162,6 +162,19 @@ pub struct CoordinatorStatusReply {
     /// The leases this worker holds.
     #[serde(default)]
     pub leases: Vec<Lease>,
+    /// The worker that runs the Master, as the coordinator last said; absent
+    /// while `off` or before it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub master: Option<MasterWorker>,
+}
+
+/// The worker that runs the Master: `[coordinator] master_worker`, else the
+/// first worker enrolled.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MasterWorker {
+    pub id: String,
+    pub name: String,
 }
 
 // Enrollment and the link, worker to coordinator.
@@ -482,6 +495,10 @@ mod tests {
             worker_id: Some("00112233aabbccdd".into()),
             since_ms: Some(2),
             leases: vec![lease()],
+            master: Some(MasterWorker {
+                id: "00112233aabbccdd".into(),
+                name: "desk".into(),
+            }),
         });
     }
 

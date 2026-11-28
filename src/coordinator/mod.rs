@@ -17,6 +17,7 @@ pub mod route;
 pub mod serve;
 pub mod shared;
 pub mod setup;
+pub mod status;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -77,6 +78,12 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// This worker's link: off, linking, linked, or unreachable, with its url,
+    /// id, the Master's worker, and the leases it holds.
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
     /// Unenroll a worker, by name or id: its token is refused from now on.
     Remove { name: String },
     /// The enrolled workers, linked or not.
@@ -123,6 +130,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Leave => crate::worker::coordinator::leave(config),
         Command::Relay => crate::worker::relay::helper(),
         Command::Pair { json } => plugins::pair(json),
+        Command::Status { json } => status::command(json),
     }
 }
 
@@ -314,14 +322,7 @@ pub enum Own {
     },
 }
 
-/// The worker that runs the Master: `[coordinator] master_worker`, else the
-/// first worker enrolled.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MasterWorker {
-    pub id: String,
-    pub name: String,
-}
+pub use vendetta_protocol::rpc::coordinator::MasterWorker;
 
 pub type Line = vendetta_link::Line<Own>;
 

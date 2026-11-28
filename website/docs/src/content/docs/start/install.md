@@ -45,8 +45,11 @@ It also:
   exist (Claude's `vendetta` skill is its Mod's folder);
 - runs the scheduler as a systemd user service on Linux, and the worker and scheduler
   as launchd agents on macOS;
-- places the [coordinator](/running/coordinator/#set-up-a-coordinator)'s service, off until
-  `vendetta coordinator setup` turns it on.
+- places two systemd user units on Linux, each off until you turn it on:
+  `vendetta-notify.service`, the worker ([Notifications](/using/notifications/)), and the
+  [coordinator](/running/coordinator/#set-up-a-coordinator)'s, which `vendetta coordinator setup`
+  turns on; on macOS, the coordinator's launchd agent, disabled. A unit already there
+  stays as it is.
 
 The `vendetta` skill tells an agent what reaches you away from the terminal: images,
 questions, voice and quoted messages, which apps show pages, alerts, and timers, and

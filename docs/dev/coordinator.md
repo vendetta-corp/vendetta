@@ -67,6 +67,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   lines and starts neither; a release carries no `unit`. The coordinator runs no
   tailscale plugin: the worker's on the same computer serves its `listen` port as the
   `coordinator` target (`src/plugins/tailnet.rs`).
+- `src/coordinator/status.rs`: `coordinator status`, the worker's `coordinator_status` as text
+  or JSON; its `master` is `coordinator/master.json` while enrolled.
 - `src/coordinator/serve.rs`: `coordinator run`: its control socket (`hello`,
   `subscribe`, `list_workers`, `coordinator_invite`, `coordinator_remove`) and the
   `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
