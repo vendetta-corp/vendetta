@@ -418,3 +418,44 @@ fn a_device_in_command_mode_marks_its_master_sends_and_hears_no_other_chats_push
     hub.lock().set_command(1, false, None);
     assert!(hub.lock().command_devices().is_empty());
 }
+
+#[test]
+fn a_removed_workers_chats_leave_the_coordinators_app_and_come_back_with_it() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    let (vm, other) = ("8899aabbccddeeff", "00112233aabbccdd");
+    let inner = vendetta_protocol::serialized_key("conversation", &["omp", "session-a"]);
+    {
+        let mut h = harness.lock();
+        h.agents[0]["conversation_key"] = json!(vendetta_protocol::worker_key(vm, &inner).unwrap());
+        h.agents[0]["worker"] = json!({"id": vm, "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
+    }
+    router.tick().unwrap();
+    let listed = |hub: &std::sync::Arc<crate::app::Hub>| {
+        hub.lock().snapshot_json()["topics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|topic| {
+                topic["worker"]["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    let enrolled = |hub: &std::sync::Arc<crate::app::Hub>, ids: &[&str], names: &[&str]| {
+        let mut state = hub.lock();
+        state.worker_ids = ids.iter().map(|id| (*id).to_owned()).collect();
+        state.worker_names = names.iter().map(|name| (*name).to_owned()).collect();
+    };
+    enrolled(&hub, &[other, vm], &["desk", "vm"]);
+    assert_eq!(listed(&hub), ["vm"]);
+    // Removed: its agent leaves the listings, and its chat the snapshot.
+    harness.lock().agents.clear();
+    router.tick().unwrap();
+    enrolled(&hub, &[other], &["desk"]);
+    assert!(listed(&hub).is_empty(), "{:?}", listed(&hub));
+    // Joining again under its id: its chat is back, still vm's, never the relay's.
+    enrolled(&hub, &[other, vm], &["desk", "vm"]);
+    assert_eq!(listed(&hub), ["vm"]);
+}
