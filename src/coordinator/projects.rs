@@ -1,4 +1,4 @@
-//! The projects the coordinator holds (#39, docs/dev/coordinator.md): every
+//! The projects the coordinator holds (#39, docs/dev/coordinator-state.md): every
 //! worker's records in one `projects.json`, each checkout named by its
 //! worker and that worker's place, each worker's places with their os and
 //! tags, and project-file trust by project id. Workers keep a cache

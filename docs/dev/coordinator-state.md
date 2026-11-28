@@ -1,0 +1,68 @@
+# Coordinator: projects, schedules, teams, and mutes
+
+What the coordinator holds for every worker, and how a joined worker keeps its copy: the
+project records and their bindings, the schedules and their targets, and the one copy of
+teams and mutes. The coordinator itself, its link, and its routing: `coordinator.md`,
+read first. Projects on one worker: `projects.md`; teams: `teams.md`; schedules:
+`agents.md`.
+
+## Behavior to preserve
+
+These rules are the owner's (2026-11-28): change them only when asked.
+
+- Projects: the coordinator holds records, trust, and bindings; a
+  worker's `projects.json` caches them, and what it finds while the coordinator is down
+  merges on relink. Only a first sync's trust counts. One worker runs a project file
+  (the Master's if it has a checkout, else the first by name), and bindings move with
+  the project, so a declared agent never starts twice (`docs/dev/projects.md`).
+- A joined worker's schedule runs on its one target only: a project place's worker
+  (`places.rs`), a plugin's lease holder, the worker with the project file, a folder
+  schedule's maker, else (a project schedule with no place) the Master's. A claim is told at the target's epoch before the run; a
+  stale one never runs. Coordinator down: runs from the cache, claims told on relink,
+  changes refused `coordinator_unreachable`.
+- Teams and mutes are the coordinator's while a worker is joined: one copy, keys wrapped
+  as their worker's, changes refused while it is down, reads from the worker's copy. A
+  worker's own housekeeping (renames, ended processes) touches only its own keys.
+
+## Files
+
+- `src/coordinator/shared.rs`: teams and mutes (`teams.json`, `mutes.json`, each with
+  its version), `shared_set` against a base version and `shared_merge`; `serve.rs` sends
+  each store whole to a link whenever its version differs from what that link heard.
+- `src/worker/shared.rs`: a joined worker's teams and mutes: the coordinator's copy kept
+  in its own files, keys wrapped on the way up and its own unwrapped on the way down,
+  `teams::update` and `mutes::update` made on the copy and sent with its version (made
+  again on a newer copy), refused `coordinator_unreachable` while unlinked, and the
+  first link's merge (`coordinator/shared-merged`).
+- `src/coordinator/places.rs`: the one reading of a place across workers (`host` and
+  `MACHINE` a worker's own, `WORKER[/MACHINE]` another's; a worker's name wins over a
+  machine's), for projects, `create_agent`, bindings, and schedules.
+- `src/coordinator/schedules.rs`: `schedules.json`, every schedule with its target
+  (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
+  each against the record it was made from), fenced `claim` (run fields only), and
+  `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
+- `crates/scheduler` with a coordinator: `state.json` caches it; changes go through
+  `store` (`Agents::commit`), runs `fires_here` only and claim through `Agents::claim`;
+  `cache` (an `unsynced` claim keeps its run fields; first time, records this worker's
+  own), `sync_claims` on relink, `left` on leave. `src/scheduling.rs` gives it the
+  link, from a scheduler or CLI through `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
+- `src/coordinator/projects.rs`: the records, trust, and declared agents' bindings by
+  project id (`projects_*`), answered as each caller names places.
+
+## Follow-ups
+
+- Schedules: run history stays on each worker; every change (a claim too) sends each
+  link the whole list, where deltas would do.
+
+## Validation
+
+`python3 tests/coordinator_schedules.py`: two owned workers with schedulers and a stand-in
+`omp`: a placed schedule fires once on its worker, the coordinator bounced too; a
+non-target's claim is refused; a project schedule with no place runs on the Master's
+worker, one by folder or for an exact conversation where it was made.
+`python3 tests/coordinator_teams.py`: an owned coordinator and two owned workers with fixture
+agents: the first link's merge, a manager on A starting a member on B, its turn reaching the
+manager as a team update, a mute on B showing on A, and changes refused while the
+coordinator is down.
+`python3 tests/coordinator_projects.py`: one record's checkouts on two workers, a launch and
+a declared agent's placement on the other, and the coordinator down.
