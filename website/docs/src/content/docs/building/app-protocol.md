@@ -326,8 +326,9 @@ the client sends).
 ### Workers
 
 A topic on a coordinator's app carries `worker: {id, name}`, the worker its agent runs on:
-another worker's, or, for the worker the app is relayed through, its own; absent off a
-coordinator.
+another worker's, or, for one the worker the app is relayed through lists as its own
+(live or in its history), that worker; absent for a chat no worker lists, and off a
+coordinator. A coordinator's app has the fleet's Master: its chat is `master`.
 
 On a coordinator's app, `agents projects` names every place by its worker: the worker
 it is relayed through by its name, never `host`, and its machines `WORKER/MACHINE`, as

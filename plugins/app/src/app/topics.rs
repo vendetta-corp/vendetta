@@ -283,6 +283,7 @@ impl State {
         let mut conversations = HashMap::new();
         let mut conversation_keys = HashMap::new();
         let mut masters = HashSet::new();
+        let mut locals = HashSet::new();
         let groups_before = self.wire_groups();
         for chat in chats {
             let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
@@ -312,6 +313,9 @@ impl State {
             }
             if chat.master {
                 masters.insert(chat.topic.clone());
+            }
+            if chat.local {
+                locals.insert(chat.topic.clone());
             }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
@@ -345,9 +349,11 @@ impl State {
             .chain(self.ephemeral.symmetric_difference(&ephemeral))
             .chain(self.reloading.symmetric_difference(&reloading))
             .chain(self.masters.symmetric_difference(&masters))
+            .chain(self.locals.symmetric_difference(&locals))
             .cloned()
             .collect();
         self.masters = masters;
+        self.locals = locals;
         changed.extend(
             self.deletes
                 .keys()
@@ -444,7 +450,8 @@ impl State {
     }
 
     /// The coordinator's worker a chat's agent runs on: another worker's, else,
-    /// for a bound chat on the coordinator's own app, the worker it is relayed through.
+    /// for a bound chat on the coordinator's own app that the worker it is relayed
+    /// through lists as its own, that worker. One it does not list names none.
     fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
         if let Some(worker) = self.topic_workers.get(topic) {
             return Some(worker.clone());
@@ -463,8 +470,8 @@ impl State {
                 name,
             });
         }
-        self.conversations
-            .contains_key(topic)
+        self.locals
+            .contains(topic)
             .then(|| self.own_worker.clone())
             .flatten()
     }
@@ -493,8 +500,8 @@ impl State {
         }
         self.own_worker = worker;
         let mut changed: Vec<String> = self
-            .conversations
-            .keys()
+            .locals
+            .iter()
             .filter(|topic| !self.topic_workers.contains_key(*topic))
             .cloned()
             .collect();

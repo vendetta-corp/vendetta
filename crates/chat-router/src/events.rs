@@ -82,6 +82,8 @@ pub(super) struct History {
     shares: HashMap<String, Vec<crate::app_wire::ShareTo>>,
     /// The Master's conversations.
     masters: HashSet<String>,
+    /// Every conversation it lists.
+    listed: HashSet<String>,
 }
 
 impl Observed {
@@ -243,7 +245,8 @@ impl Router {
             .chain(history.declared.keys())
             .chain(history.shared.keys())
             .chain(history.shares.keys())
-            .chain(&history.masters);
+            .chain(&history.masters)
+            .chain(&history.listed);
         Some(
             keys.map(|key| {
                 let flags = Flags {
@@ -253,6 +256,7 @@ impl Router {
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
                     worker: history.workers.get(key).cloned(),
+                    local: history.listed.contains(key) && !history.workers.contains_key(key),
                     checkout: history.checkouts.get(key).cloned(),
                     declared: history.declared.get(key).cloned(),
                     shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
@@ -350,6 +354,7 @@ impl Router {
                     .filter(|entry| entry["master"] == true)
                     .filter_map(key)
                     .collect(),
+                listed: entries.iter().filter_map(key).collect(),
             });
         }
         self.observed.history.as_ref()

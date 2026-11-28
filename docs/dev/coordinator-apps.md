@@ -55,6 +55,10 @@ of theirs goes over a link channel to one linked worker (the Master's first, as
 `master.rs` resolves it) and is
 served there as that worker's plugin `coordinator-NAME`, which sees the fleet through
 `fleet.rs`. Rules:
+- The coordinator's own app serves the fleet's Master as though its config had
+  `[master.start]` (a coordinator's never does): the Master's chat is marked, and
+  starting it is the relay worker's `launch_options` `master_start` to allow. Only chats
+  the relay worker lists as its own take its name; a chat it does not list names none.
 - A relayed connection has the plugin's rights, never the owner's: the helper is a
   process the worker trusts by pid and start time, as it trusts its own plugins. The
   owner gate and pairing decide what a device may do, as on a worker.

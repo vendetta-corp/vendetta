@@ -243,6 +243,8 @@ pub(crate) struct State {
     /// On the coordinator's own app, the worker it is relayed through, whose
     /// own entries name no worker.
     own_worker: Option<wire::TopicWorker>,
+    /// The bound chats the relaying worker lists as its own: only they take its name.
+    locals: HashSet<String>,
     /// Each bound chat's conversation key, as the router last reported it.
     /// Never persisted.
     conversation_keys: HashMap<String, String>,
@@ -304,6 +306,8 @@ pub(crate) struct BoundChat {
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
     pub worker: Option<wire::TopicWorker>,
+    /// The worker the app is relayed through lists it as its own.
+    pub local: bool,
     pub checkout: Option<wire::TopicCheckout>,
     pub declared: Option<wire::Declared>,
     pub shared: Option<wire::SharedFrom>,
@@ -402,6 +406,7 @@ impl Hub {
                 topic_workers: HashMap::new(),
                 key_workers: HashMap::new(),
                 own_worker: None,
+                locals: HashSet::new(),
                 conversation_keys: HashMap::new(),
                 worker_id: None,
                 checkouts: HashMap::new(),

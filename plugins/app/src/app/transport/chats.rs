@@ -169,6 +169,7 @@ impl App {
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
                     worker: chat.worker.clone(),
+                    local: chat.local,
                     checkout: chat.checkout.clone(),
                     declared: chat.declared.clone(),
                     shared: chat.shared.clone(),

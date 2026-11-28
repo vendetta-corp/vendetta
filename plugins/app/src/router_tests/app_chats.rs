@@ -277,6 +277,36 @@ fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
 }
 
 #[test]
+fn only_chats_the_relaying_worker_lists_as_its_own_take_its_name() {
+    let desk = crate::app_wire::TopicWorker {
+        id: "00112233aabbccdd".into(),
+        name: "desk".into(),
+    };
+    for own in [true, false] {
+        let (_directory, harness, hub, mut router) = app_fixture("idle");
+        router.tick().unwrap();
+        hub.lock().set_own_worker(Some(desk.clone()));
+        assert_eq!(app_topic(&hub)["worker"]["name"], "desk");
+        // Its agent gone: its history keeps it the relaying worker's own; a chat
+        // listed nowhere, as a copy keyed apart from its agent, is no one's known.
+        let mut harness = harness.lock();
+        let key = harness.agents[0]["conversation_key"].clone();
+        harness.agents.clear();
+        if own {
+            harness.history = vec![json!({"conversation_key": key, "title": "Fix"})];
+        }
+        drop(harness);
+        router.tick().unwrap();
+        let topic = app_topic(&hub);
+        if own {
+            assert_eq!(topic["worker"]["name"], "desk", "{topic}");
+        } else {
+            assert!(topic.get("worker").is_none(), "{topic}");
+        }
+    }
+}
+
+#[test]
 fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
