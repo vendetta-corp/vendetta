@@ -15,7 +15,9 @@ Read with people.md, which points here. File notes for container machines (`src/
   SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
   the runtime folder, nothing written to `~/.ssh`).
 - `src/people/machines/boxes.rs`: machines on a box (`[machines.boxes]`, a project's `box`):
-  nothing of this computer is mounted there. The image is copied (`save` into the box's
+  nothing of this computer is mounted there; before each container is made, its volumes are
+  given back to the image's user as root in a throwaway run (an earlier one may have written
+  them in another user mapping). The image is copied (`save` into the box's
   `load`) and the box's id of it recorded (`machines/boxes.json`), the clone is a volume made
   inside from a bundle, the folders a local machine mounts read-only are copied in as root
   whenever their fingerprint changes (the link supervisor checks), and branches move as

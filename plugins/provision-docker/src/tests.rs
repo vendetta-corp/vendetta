@@ -104,6 +104,7 @@ fn throwaway_runs_have_no_network_unless_asked() {
         &binds,
         &[],
         false,
+        None,
     );
     assert_eq!(
         check,
@@ -126,6 +127,7 @@ fn throwaway_runs_have_no_network_unless_asked() {
         &[],
         &[],
         true,
+        None,
     );
     assert_eq!(
         version,
@@ -353,4 +355,36 @@ fn a_boxs_podman_runs_machines_in_its_own_user_mapping() {
     );
     let local = runtime(Kind::Podman).run_arguments(&spec);
     assert!(local.contains(&"--userns=keep-id:uid=1000,gid=1000".to_owned()));
+}
+
+#[test]
+fn a_throwaway_run_as_root_names_its_user() {
+    let volumes = [Volume {
+        volume: "v-claude".into(),
+        path: "/home/agent/.claude".into(),
+    }];
+    let arguments = runtime(Kind::Docker).run_once_arguments(
+        "t:1",
+        "/bin/sh",
+        &strings(&["-c", "true"]),
+        &[],
+        &volumes,
+        false,
+        Some("root"),
+    );
+    assert_eq!(
+        arguments,
+        [
+            "run",
+            "--rm",
+            "--network=none",
+            "--volume=v-claude:/home/agent/.claude",
+            "--user=root",
+            "--entrypoint",
+            "/bin/sh",
+            "t:1",
+            "-c",
+            "true"
+        ]
+    );
 }

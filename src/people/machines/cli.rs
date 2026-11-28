@@ -357,6 +357,7 @@ impl Machines {
         let runtime = self.on(&machine)?;
         if machine.remote() {
             super::boxes::ensure_image(&self.runtime, &runtime, &machine, &built.tag)?;
+            super::boxes::own_volumes(&runtime, &machine, &built.tag)?;
         }
         runtime.create(super::provisioner::spec(
             &machine,
@@ -1086,7 +1087,6 @@ pub fn finished(context: &Machines, machine: &Machine) -> bool {
 
 fn finish_box(context: &Machines, machine: &Machine) -> Result<()> {
     let runtime = context.on(machine)?;
-    super::boxes::own_volumes(&runtime, machine)?;
     super::boxes::make_clone(&runtime, machine, origin_url(machine).as_deref())?;
     super::boxes::sync(&runtime, machine)
 }
