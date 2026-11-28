@@ -112,11 +112,11 @@ impl StateFile {
         PathBuf::from(name)
     }
 
-    /// Applies the cursors file written for the state file just read; one left
-    /// from an earlier write of it no longer applies.
-    pub(super) fn apply_cursors(&mut self, state: &mut State) -> Result<()> {
+    /// Applies the cursors file written for the state file just read, and
+    /// returns its bytes; one left from an earlier write of it no longer applies.
+    pub(super) fn apply_cursors(&mut self, state: &mut State) -> Result<Option<Vec<u8>>> {
         let Some(mut file) = private_file(&self.cursors_path())? else {
-            return Ok(());
+            return Ok(None);
         };
         let mut raw = Vec::new();
         Read::by_ref(&mut file)
@@ -128,7 +128,7 @@ impl StateFile {
             )
         })?;
         if cursors.generation != state.generation {
-            return Ok(());
+            return Ok(None);
         }
         for moved in cursors.cursors {
             let topic = state
@@ -138,8 +138,8 @@ impl StateFile {
                 .context("Messaging cursors name a topic the state does not hold")?;
             topic.cursor = moved.cursor;
         }
-        self.written.cursors = Some(raw);
-        Ok(())
+        self.written.cursors = Some(raw.clone());
+        Ok(Some(raw))
     }
 
     pub(super) fn save_cursors(&mut self, raw: Vec<u8>) -> Result<()> {
