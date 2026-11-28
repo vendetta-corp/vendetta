@@ -99,7 +99,9 @@ pub(crate) fn projects(listing: &Value) -> Vec<Project> {
             let name = machine["project"]
                 .as_str()
                 .or_else(|| machine["name"].as_str())
-                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))?;
+                .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+                // A person's Chats machine is their Chats, listed as such, never a project row.
+                .filter(|name| *name != vendetta_protocol::rpc::projects::CHATS_ID)?;
             Some(Project {
                 name: name.to_owned(),
                 state: text(&machine["state"]),

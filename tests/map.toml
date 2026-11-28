@@ -885,7 +885,7 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/tmux_machines.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "src/people/remote.rs"]
+paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_machines.py"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 
