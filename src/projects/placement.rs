@@ -58,7 +58,7 @@ impl Selector {
             && self
                 .machine
                 .as_ref()
-                .is_none_or(|name| *name == place.place)
+                .is_none_or(|name| *name == place.place || place.alias.as_ref() == Some(name))
     }
 
     /// What it asks, as the owner reads it: `os = "linux", tag = "gpu"`.
@@ -89,6 +89,9 @@ pub struct Candidate {
     pub root: String,
     pub os: String,
     pub tags: Vec<String>,
+    /// With a coordinator, how the other workers name this worker's own
+    /// place (`WORKER`, `WORKER/MACHINE`): a selector's `machine` may name it so.
+    pub alias: Option<String>,
 }
 
 /// The places one project's agents can run on.
@@ -186,6 +189,7 @@ mod tests {
             root: format!("/{place}/repo"),
             os: os.into(),
             tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            alias: None,
         };
         Places {
             candidates: vec![
@@ -203,6 +207,23 @@ mod tests {
             tag: tag.map(Into::into),
             machine: machine.map(Into::into),
         }
+    }
+
+    #[test]
+    fn a_workers_own_place_answers_to_the_name_the_others_know_it_by() {
+        let host = Candidate {
+            place: "host".into(),
+            root: "/b/repo".into(),
+            os: "linux".into(),
+            tags: Vec::new(),
+            alias: Some("b".into()),
+        };
+        let on = |machine: &str| Selector {
+            machine: Some(machine.into()),
+            ..Selector::default()
+        };
+        assert!(on("b").matches(&host) && on("host").matches(&host));
+        assert!(!on("a").matches(&host));
     }
 
     #[test]
