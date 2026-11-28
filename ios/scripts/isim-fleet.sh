@@ -5,7 +5,9 @@
 # comes back (vendetta://mock-fleet/up) and the app moves back, the banner gone. Through the
 # coordinator, which names two workers, project headers wear their chats' workers (vm on a few,
 # desk on the rest), a chat its own only where its project spans both, and Master always; direct
-# to desk, which names none, nothing does. A new chat in Chats there picks among the workers. Short timers
+# to desk, which names none, only vm's chats do, dimmed and unreachable: one open there says so in
+# its header and in the composer's place, and its menu has no terminal and no stop; back on the
+# coordinator it takes input again. A new chat in Chats there picks among the workers. Short timers
 # (VENDETTA_TEST_FALLBACK_MS, VENDETTA_TEST_RETRY_MS) keep it quick. A light and a dark case.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -37,10 +39,22 @@ chats_place() {
   until_has new-chat-place-vm/box; look chats-picker; to "shot $out/chats-picker.png; tapid new-chat-place-vm/box"
   until_says "On box on vm"; look chats-box; to "shot $out/chats-box.png"
 }
+# Direct to desk, a chat on vm is out of reach until the coordinator is back.
+unreachable() {
+  until_says Master; to "openurl vendetta://topic/t-running"; until_has chat-actions
+  to "openurl vendetta://mock-fleet/down"
+  until_says "Direct to desk"; until_has unreachable-composer-note; look unreach-chat; to "shot $out/unreach-chat.png"
+  to "openurl vendetta://mock-fleet/up"
+  wait_for gone; until_has composer; look unreach-back; to "shot $out/unreach-back.png"
+  to "openurl vendetta://mock-fleet/down"
+  until_has unreachable-composer-note; to "tapid chat-actions"; until_has "menu-Search in Chat"
+  look unreach-menu; to "shot $out/unreach-menu.png"
+}
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
 drive chats chats_place MUX_FLEET=1
+drive unreach unreachable "${timers[@]}"
 cases_done
 
 for c in light dark; do
@@ -52,7 +66,9 @@ for c in light dark; do
   check says "$c-back" Master
   check has "$c-up" worker-mark-vm
   check has "$c-up" worker-mark-desk
-  check not grep -q "id=worker-mark" "$out/$c-direct.txt"
+  # Direct to desk: desk's chats name no worker; vm's say they can't be reached.
+  check not has "$c-direct" worker-mark-desk
+  check has "$c-direct" worker-mark-vm-unreachable
   check has "$c-back" worker-mark-vm
 done
 
@@ -61,6 +77,19 @@ check has chats-picker new-chat-place-vm
 check not has chats-picker new-chat-place-mac
 check says chats-picker "box on vm"
 check says chats-box "On box on vm"
+
+# A chat on vm while direct to desk: unreachable in its header, the note in the composer's place.
+check has unreach-chat chat-unreachable
+check has unreach-chat worker-mark-vm-unreachable
+check has unreach-chat unreachable-composer-note
+check not has unreach-chat composer
+check says unreach-chat "vm can't be reached while the coordinator is down"
+check not has unreach-back unreachable-composer-note
+check has unreach-back composer
+check not has unreach-back chat-unreachable
+check has unreach-menu "menu-Search in Chat"
+check not has unreach-menu "menu-View Terminal"
+check not has unreach-menu "menu-Stop agent"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed

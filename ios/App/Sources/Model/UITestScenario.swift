@@ -90,23 +90,26 @@ enum MockFleet {
     }
 
     /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
-    /// and its chats the worker each runs on.
+    /// and its chats the worker each runs on; desk's, served directly, names none, and
+    /// only vm's chats their worker, as a worker's own app lists another's.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
-        guard on, !socket.worker, case .object(var fields) = frame else { return frame }
+        guard on, case .object(var fields) = frame else { return frame }
+        let direct = socket.worker
         switch frame["type"].string {
         case "welcome", "snapshot":
-            fields["workers"] = [worker, other]
-            if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map(named)) }
+            if !direct { fields["workers"] = [worker, other] }
+            if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map { named($0, direct: direct) }) }
         case "topic":
-            if let topic = fields["topic"] { fields["topic"] = named(topic) }
+            if let topic = fields["topic"] { fields["topic"] = named(topic, direct: direct) }
         default: break
         }
         return .object(fields)
     }
 
-    private static func named(_ topic: JSON) -> JSON {
+    private static func named(_ topic: JSON, direct: Bool) -> JSON {
         guard case .object(var object) = topic else { return topic }
-        object["worker"] = worker(of: topic)
+        let on = worker(of: topic)
+        if !direct || on["id"] != worker["id"] { object["worker"] = on }
         return .object(object)
     }
 

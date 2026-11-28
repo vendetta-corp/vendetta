@@ -85,6 +85,8 @@ struct ChatView: View {
                     DeclaredMark(declared: info.declared, state: false)
                     // Its state, if not running, shows beside the chat's below.
                     MachineMark(machine: info.machine, state: typeSize.isAccessibilitySize)
+                    // Its state, Unreachable, shows on the line below.
+                    if let away = model.unreachableWorker(info) { WorkerMark(name: away.name, unreachable: true, state: typeSize.isAccessibilitySize) }
                     // Beside the name only at accessibility sizes, which have no line below.
                     if typeSize.isAccessibilitySize { SharedMark(shared: info.shared) }
                 }
@@ -135,7 +137,10 @@ struct ChatView: View {
                 Text("·")
             }
             // A new agent's start stands in for its state, worded and toned as the start bar.
-            if let start = info.startView() {
+            if model.unreachableWorker(info) != nil {
+                // Out of reach: its last state is no longer known.
+                if label { Text("Unreachable").accessibilityIdentifier("chat-unreachable") }
+            } else if let start = info.startView() {
                 StartMark(view: start, size: 8)
                 if label { Text(start.title).foregroundStyle(start.tone == .quiet ? Quiet.muted : start.tone.ink) }
             } else if !quiet {
@@ -207,7 +212,9 @@ struct ChatView: View {
     var body: some View {
         // The chat redraws as its messages change.
         let all = messages
-        let running = info?.state == .running
+        // Out of reach: neither working nor taking input until the coordinator is back.
+        let away = model.unreachableWorker(info)
+        let running = info?.state == .running && away == nil
         // Simple: a message sent into a chat whose agent had exited resumes it, quietly "Starting…".
         // A new agent's start shows in its own bar until it is ready, and the composer queues meanwhile.
         let starting = info?.starting == true
@@ -262,6 +269,11 @@ struct ChatView: View {
                         // Before the first sync, an empty chat is one not loaded yet.
                         ProgressView("Loading messages")
                             .padding(.top, 120)
+                    } else if messages.isEmpty, let away {
+                        ContentUnavailableView(
+                            "\(away.name) can't be reached", systemImage: "server.rack",
+                            description: Text("Its messages show once the coordinator is back."))
+                            .padding(.top, 80)
                     } else if messages.isEmpty {
                         ContentUnavailableView(
                             "No messages yet", systemImage: "bubble.left.and.bubble.right",
@@ -483,6 +495,8 @@ struct ChatView: View {
                     if let voice = model.voiceMode, voice.topic == topic {
                         VoiceModeBar(voice: voice)
                             .transition(.opacity)
+                    } else if let away {
+                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name))
                     } else if let note = info?.access.composerNote {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
@@ -560,7 +574,7 @@ struct ChatView: View {
                         }
                     }
                     if !model.simple {
-                        QuickActions(topic: topic, state: info?.state ?? .unknown)
+                        QuickActions(topic: model.unreachableWorker(info) == nil ? topic : nil, state: info?.state ?? .unknown)
                     }
                     Button { photos = true } label: { Label("Photos and Videos", systemImage: "photo.on.rectangle") }
                     if !model.simple {
@@ -642,7 +656,7 @@ struct ChatView: View {
                             .accessibilityIdentifier("chat-start-declared")
                         }
                         // Simple stops an agent only while it works, as the composer's Stop.
-                        if model.simple
+                        if model.unreachableWorker(info) == nil, model.simple
                             ? info.map { $0.state == .running || $0.state == .starting } ?? false
                             : info?.state != .exited || info?.declared == nil
                         {
@@ -2436,5 +2450,26 @@ struct InterruptedMark: View {
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .accessibilityIdentifier("interrupted")
+    }
+}
+
+/// In the composer's place while the chat's worker is out of reach: the app is direct
+/// to another worker, and nothing reaches this one until the coordinator is back.
+struct UnreachableComposerNote: View {
+    var note: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "server.rack")
+            Text(note).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("unreachable-composer-note")
     }
 }

@@ -846,6 +846,13 @@ final class AppModel {
     }
 
     /// The workers a project's chats run on, in name order, while the coordinator has more than one.
+    /// The worker a chat's agent runs on while it is out of reach: the app is direct
+    /// to another worker, which only the coordinator relays to (`workerUnreachable`).
+    func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
+        guard let worker = topic?.worker, workerUnreachable(worker: worker.id, direct: direct?.id) else { return nil }
+        return worker
+    }
+
     func workerNames(_ topics: [Topic]) -> [String] {
         guard fleetWorkers > 1 else { return [] }
         return Set(topics.compactMap { $0.worker?.name }).sorted()

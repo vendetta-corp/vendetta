@@ -1328,7 +1328,7 @@ struct ChatActions: ViewModifier {
                 }
                 // Simple stops an agent only while it works; a new agent's start is never stopped.
                 if (model.simple ? topic.state == .running || topic.state == .starting : topic.state != .exited)
-                    && topic.access.manages && !topic.starting
+                    && topic.access.manages && !topic.starting && model.unreachableWorker(topic) == nil
                 {
                     Button { stop(topic) } label: {
                         topic.declared != nil ? Label("Pause", systemImage: "pause.circle") : Label("Stop", systemImage: "stop.circle")
@@ -1366,7 +1366,7 @@ struct ChatActions: ViewModifier {
     @ViewBuilder private var items: some View {
         let sections = ChatAction.menu(
             for: topic, interrupt: interrupt, pinned: model.pins.pinned(chat: topic.id), voice: model.listing.transcription,
-            simple: model.simple, unread: model.hasUnread(chats: [topic.id]))
+            simple: model.simple, unread: model.hasUnread(chats: [topic.id]), unreachable: model.unreachableWorker(topic) != nil)
         ForEach(Array(sections.enumerated()), id: \.offset) { index, section in
             if index > 0 { Divider() }
             // The plugins' items, a group of their own before the last (stopping and deleting).
@@ -1904,8 +1904,14 @@ struct TopicRow: View {
         return insets
     }
 
-    /// The state the row draws: Simple's, where idle and exited look alike.
-    private var state: AgentState { model.simple ? SimpleState.shown(topic.state) : topic.state }
+    /// Its worker while out of reach: its last state is no longer known.
+    private var away: WireTopicWorker? { model.unreachableWorker(topic) }
+
+    /// The state the row draws: Simple's, where idle and exited look alike; none while its worker is out of reach.
+    private var state: AgentState {
+        if away != nil { return .unknown }
+        return model.simple ? SimpleState.shown(topic.state) : topic.state
+    }
 
     var body: some View {
         // Its chat's feed: the row redraws when its chat changes, not when any does.
@@ -1928,7 +1934,7 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
-                    WorkerMark(name: model.workerName(topic))
+                    WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
@@ -1974,7 +1980,7 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
-                    WorkerMark(name: model.workerName(topic))
+                    WorkerMark(name: away?.name ?? model.workerName(topic), unreachable: away != nil)
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
@@ -2060,7 +2066,7 @@ struct TopicRow: View {
             state: state,
             symbol: manager ? "person.2.fill" : icon.map { $0.replacingOccurrences(of: ".fill", with: "") },
             picture: topic.picture, size: size,
-            dimmed: (topic.machine?.dimmed == true && !model.simple) || !topic.access.reachable, bare: true,
+            dimmed: (topic.machine?.dimmed == true && !model.simple) || !topic.access.reachable || away != nil, bare: true,
             tint: color.map(Quiet.project), tile: color.map(Quiet.tile))
     }
 
@@ -2106,6 +2112,8 @@ struct TopicRow: View {
     }
 
     func subtitle(_ latest: Message?) -> String {
+        // Out of reach: its last words, never a state it may no longer be in.
+        if away != nil { return latest.flatMap { _ in model.state.rowPreview(topic.id, state: .idle) } ?? "" }
         if state.needsAttention { return state.label }
         return latest.flatMap { _ in model.state.rowPreview(topic.id, state: state) } ?? state.label
     }
@@ -2601,23 +2609,35 @@ struct MachineMark: View {
 /// quiet label, shown only while there is more than one worker.
 struct WorkerMark: View {
     var names: [String]
+    /// The worker is out of reach while the app is direct to another: dimmed, and says so.
+    var unreachable = false
+    /// Where a header says "Unreachable" on the line below, the name alone.
+    var state = true
 
-    init(name: String?) { names = name.map { [$0] } ?? [] }
+    init(name: String?, unreachable: Bool = false, state: Bool = true) {
+        names = name.map { [$0] } ?? []
+        self.unreachable = unreachable
+        self.state = state
+    }
     init(names: [String]) { self.names = names }
 
     var body: some View {
         if !names.isEmpty {
+            let list = names.joined(separator: ", ")
             HStack(spacing: 2) {
                 Image(systemName: "server.rack")
-                Text(names.joined(separator: ", ")).lineLimit(1)
+                Text(list).lineLimit(1)
+                // The name gives way first: the state always shows.
+                if unreachable && state { Text("· unreachable").lineLimit(1).fixedSize() }
             }
             .font(.caption)
             .foregroundStyle(Quiet.faint)
+            .opacity(unreachable ? 0.6 : 1)
             // The title keeps its room first.
             .layoutPriority(-1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(names.count == 1 ? "On \(names[0])" : "On \(names.joined(separator: " and "))")
-            .accessibilityIdentifier("worker-mark-\(names.joined(separator: "-"))")
+            .accessibilityLabel((names.count == 1 ? "On \(names[0])" : "On \(names.joined(separator: " and "))") + (unreachable ? ", unreachable" : ""))
+            .accessibilityIdentifier("worker-mark-\(names.joined(separator: "-"))\(unreachable ? "-unreachable" : "")")
         }
     }
 }
