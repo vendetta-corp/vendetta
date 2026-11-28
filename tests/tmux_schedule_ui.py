@@ -16,6 +16,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 
 def main():
@@ -100,7 +101,12 @@ def main():
                          '--new', '--cwd', str(root), '--tmux-session', project,
                          '--prompt', 'ISOLATED UI ONLY NEVER DISPATCH')
             command = shlex.join([str(binary.with_name("vendetta-tui")), '--socket', socket, '--config', str(config)])
-            chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-x', '100', '-y', '30', command)
+            # The chooser's own repository names its project; its tmux session never does.
+            own = root / 'chooser'
+            own.mkdir()
+            subprocess.run(['git', 'init', '-q', str(own)], check=True, env=git_env.clean())
+            chooser = tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chooser', '-c', str(own),
+                           '-x', '100', '-y', '30', command)
             wait(lambda: 'cron alpha-job' in screen() and 'cron missing-job' in screen(), 'cron-only rows missing in agents view')
             rendered = screen()
             assert rendered.index('alpha') < rendered.index('cron alpha-job') < rendered.index('missing') < rendered.index('cron missing-job'), rendered
