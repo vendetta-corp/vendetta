@@ -395,8 +395,7 @@ pub(super) fn check(
     for (id, agent) in &raw.agents {
         check_id("Agent", id)?;
         let what = format!("agents.{id}");
-        let provider =
-            resumable_provider(&what, agent.provider.as_deref().or(unnamed.as_deref()))?;
+        let provider = resumable_provider(&what, agent.provider.as_deref().or(unnamed.as_deref()))?;
         if let Some(name) = &agent.name {
             check_text(&format!("{what}.name"), name, MAX_NAME)?;
             ensure!(!name.contains('\n'), "{what}.name is one line");
@@ -909,7 +908,7 @@ fn as_shown(folder: &str, shown: &str, master: Option<&str>) -> Result<Option<St
         let known_as = files()
             .into_iter()
             .find(|file| file.folder == folder)
-            .map(|file| file.project);
+            .map(|file| file.checked_as);
         check(Path::new(folder), text, master, known_as.as_deref()).map_err(|error| {
             anyhow::anyhow!(
                 "{folder}'s vendetta.toml does not check, so nothing in it can be trusted or approved: {error:#}"
@@ -1613,7 +1612,7 @@ pub(crate) fn adopt(
     let known_as = files()
         .into_iter()
         .find(|file| file.folder == folder)
-        .map(|file| file.project);
+        .map(|file| file.checked_as);
     let checked = check(Path::new(&folder), &text, master, known_as.as_deref())?;
     let spec = checked
         .agents
