@@ -69,10 +69,13 @@ pub fn gate(job: &str) -> bool {
         if state.me.is_none() {
             return true;
         }
-        state.held.get(job).is_some_and(|held| match lease_expiry(job) {
-            Some(Expiry::Held) => true,
-            _ => now < held.deadline,
-        })
+        state
+            .held
+            .get(job)
+            .is_some_and(|held| match lease_expiry(job) {
+                Some(Expiry::Held) => true,
+                _ => now < held.deadline,
+            })
     })
 }
 
@@ -96,9 +99,7 @@ pub fn held() -> Vec<Lease> {
         state
             .held
             .iter()
-            .filter(|(job, held)| {
-                lease_expiry(job) == Some(Expiry::Held) || now < held.deadline
-            })
+            .filter(|(job, held)| lease_expiry(job) == Some(Expiry::Held) || now < held.deadline)
             .map(|(_, held)| held.lease.clone())
             .collect()
     })
