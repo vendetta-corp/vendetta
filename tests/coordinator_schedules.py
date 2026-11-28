@@ -9,8 +9,8 @@ these workers is a stand-in that exits at once, so no provider ever runs.
 A schedule placed on B fires once, on B. With the coordinator stopped before it is due, B
 fires it from its cache and tells the claim on relink, still once, while changes are refused
 coordinator_unreachable. A claim from a worker that is not the target is refused lease_stale.
-A schedule by folder fires on the Master's worker, and one for an exact conversation on the
-worker that made it."""
+A project schedule with no place fires on the Master's worker; one by folder, and one for an
+exact conversation, on the worker that made it."""
 import base64
 import contextlib
 from datetime import datetime, timedelta, timezone
@@ -115,15 +115,17 @@ def main():
         def runs(worker, id):
             return worker['control'].call('schedule_history', {'id': id})['history']
 
-        def schedule(id, seconds, place=None, session=None):
+        def schedule(id, seconds, place=None, session=None, project=False):
             due = datetime.fromtimestamp(int(time.time()) + seconds, timezone.utc)
             config = dict(id=id, at=due.isoformat(), provider='omp', prompt=f'PROMPT {id}')
             if session:
                 config['session_id'] = session
             else:
                 config['new'] = True
-            if place:
-                config.update(project_id='git:example.org/nowhere', place=place)
+            if place or project:
+                config['project_id'] = 'git:example.org/nowhere'
+                if place:
+                    config['place'] = place
             else:
                 config.update(cwd=str(temp), tmux_session='Work')
             return due, config
@@ -226,14 +228,23 @@ def main():
         assert listed(a, 'on-b')['last_claimed_minute'] == record['last_claimed_minute']
         print('PASS a claim from a worker that is not the target is refused lease_stale')
 
-        # By folder: the Master's worker, A, fires it, though B made it.
-        due, config = schedule('no-place', 5)
+        # A project's with no place: the Master's worker, A, fires it, though B made it.
+        due, config = schedule('no-place', 5, project=True)
         b['control'].call('create_schedule', config)
-        targeted('no-place', a['id'])
-        fired(a, 'no-place', due)
+        assert targeted('no-place', a['id'])['target'].get('place') is None
+        unknown_here(fired(a, 'no-place', due))
         told('no-place', due)
         assert runs(b, 'no-place') == [], runs(b, 'no-place')
-        print('PASS a schedule by folder fires on the Master\'s worker')
+        print('PASS a project schedule with no place fires on the Master\'s worker')
+
+        # By folder: the folder is on the worker that made it, B, the Master's or not.
+        due, config = schedule('by-folder', 5)
+        b['control'].call('create_schedule', config)
+        targeted('by-folder', b['id'])
+        fired(b, 'by-folder', due)
+        told('by-folder', due)
+        assert runs(a, 'by-folder') == [], runs(a, 'by-folder')
+        print('PASS a schedule by folder fires on the worker that made it')
 
         # One exact conversation, made on B with no place: B, where that conversation is.
         due, config = schedule('follow-up', 5, session='conversation-on-b')

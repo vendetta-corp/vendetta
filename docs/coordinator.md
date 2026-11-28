@@ -200,8 +200,7 @@ one worker:
   machines; `host` or a machine, the worker you made it on; none, the Master's;
 - the Personal Hub's reminders run where the Personal Hub does;
 - a project file's schedules, on the worker that has the file;
-- one that resumes an exact conversation, on the worker where you made it;
-- any other, on the Master's worker.
+- one by folder (`--cwd`), on the worker where you made it.
 
 ```sh
 vendetta schedule add --id review --cron '30 9 * * 1-5' \

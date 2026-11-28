@@ -1958,9 +1958,8 @@ the one worker that fires it, or none while no worker can:
 - a plugin's schedule runs on the holder of its plugin's lease, else on the worker
   whose plugin last kept it;
 - a project file's, on the worker that has the file;
-- one by folder for an exact conversation (`session_id`, or `reuse_from`), on the worker
-  that made it, where that conversation is;
-- any other by folder, on the Master's worker.
+- one by folder (`cwd`, a folder on one computer, and any exact conversation it names),
+  on the worker that made it.
 
 `epoch` rises whenever the target moves. The coordinator sends each linked worker
 `{"schedules": {version, records}}` at welcome and whenever they change; `version`
