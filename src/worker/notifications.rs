@@ -87,7 +87,11 @@ pub(crate) fn validate(settings: &Settings) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
+pub(crate) fn command(
+    config: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    command: Command,
+) -> Result<()> {
     let paths = Paths::new()?;
     match command {
         Command::Stop => stop(&paths),
@@ -95,7 +99,7 @@ pub(crate) fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Start => {
             let settings = Config::load(config.clone())?;
             ensure_worker_enabled(&settings)?;
-            start(&paths, config)
+            start(&paths, config, socket)
         }
         Command::Run { startup_id } => {
             vendetta_protocol::exit_on_panic();
@@ -272,7 +276,9 @@ impl Drop for WorkerGuard<'_> {
     }
 }
 
-fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
+/// Starts `notify run` detached, with the `--config` and `--socket` it was
+/// given, so a restart from its command line starts the same worker.
+fn start(paths: &Paths, config: Option<PathBuf>, socket: Option<PathBuf>) -> Result<()> {
     let _launch = paths.launch_lock()?;
     if paths.worker_lock()?.is_none() {
         println!(
@@ -284,6 +290,9 @@ fn start(paths: &Paths, config: Option<PathBuf>) -> Result<()> {
     let log = paths.open("worker.log", true)?;
     log.set_len(0)?;
     let mut process = Process::new(std::env::current_exe()?);
+    if let Some(socket) = socket {
+        process.arg("--socket").arg(socket);
+    }
     if let Some(config) = config {
         process.arg("--config").arg(config);
     }
