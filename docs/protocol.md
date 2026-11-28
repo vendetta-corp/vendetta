@@ -510,12 +510,20 @@ record's.
 
 `create_agent` also takes `project_id`, `place`, and `subdir`. With `project_id`, `cwd` may
 be empty: the agent starts in the project's checkout on `place` (its `default_place` when
-absent), in `subdir` within it. With no checkout there, the worker clones the project's
-origin there first, through the place's git proxy or providers in a machine. It refuses
-before anything starts with `project_unknown` (no such id), `place_unknown`,
-`project_no_checkout` (a `local:` project elsewhere, or a person's machine given no git),
-or `project_unreachable` (its remote does not answer from there, or nothing there serves
-its host). `check_only` says which it would do.
+absent), in `subdir` within it (of several checkouts there, one that has `subdir`). A
+machine holds its own project's clone only: a project's container place is a machine
+named after it. With no checkout there, the worker starts a clone as a [job](#jobs)
+and answers `{job, place, clone: {url, into?}}` with nothing launched: on `host`, `git
+clone` of its origin into `[machines] checkouts`/NAME with your own git; on its container
+place, a new container project from its origin (as `container_project_create --clone`),
+its git inside through the git proxy or providers. Once the job is `done`, the same
+launch starts in the new checkout. It refuses before anything starts with
+`project_unknown` (no such id), `place_unknown`, `project_no_checkout` (a `local:` project
+elsewhere, another project's machine, or a folder already where the clone would go), or
+`project_unreachable` (its remote does not answer `ls-remote` within 10 s, or no git proxy
+or provider serves its host for a container). `check_only` answers `{checked, place,
+checkout}`, `{checked, place, clone: {url, into?}}`, or `{checked, place, refused}`.
+A schedule names its folder (`cwd`) as before.
 
 ## Project files
 
@@ -1112,7 +1120,7 @@ callers).
 
 | Method | Notes |
 |---|---|
-| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
+| `jobs {}` | `{jobs: [{id, kind, person, target, step, steps, state, error?, result?, started_ms, ended_ms?, title?}]}`, newest first, the newest 32, kept in memory and ended with the worker: `kind` `people_add`, `people_update`, `people_remove`, `project_create`, `project_clone` (a launch's clone of a project's origin on this worker; `result.checkout` its folder), `project_remove`, or `machine_recreate`; `title` what it does in words when its kind's are not enough ("Turning Ana's Master off"); `state` `running`, `done`, or `failed` with `error`, the step's command and output. A failed job is never retried on its own; running the same method again checks each step before acting and finishes it. Owner callers and host agents. |
 
 ### Claude login
 
