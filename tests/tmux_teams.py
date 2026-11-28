@@ -419,6 +419,9 @@ def main():
             key('Enter')
             wait_for(lambda: team() == {key_of['lead']: [key_of['one'], key_of['two']]},
                      'the tagged agent did not join the team')
+            # The worker's team changes before its reply reaches the chooser, which takes
+            # no other team change until then.
+            wait_for(lambda: 'Lead task now manages 1 more agent.' in screen(), 'the join did not say what it did')
             wait_for(lambda: nested_under_lead('Worker one', 'Worker two') and '1 tagged' not in screen(),
                      'the new member did not show beneath its manager')
             print('PASS m gives the selected manager the tagged agents; n offers a new manager for them')
@@ -434,6 +437,8 @@ def main():
             wait_for(lambda: team() == {key_of['lead']: [key_of['one'], key_of['two']],
                                         key_of['one']: [key_of['two']]},
                      'the member did not join a second team')
+            wait_for(lambda: 'Worker one now manages 1 more agent.' in screen(),
+                     'the second join did not say what it did')
 
             # With two managers, it shows beneath each, marked with the other.
             def beneath_both():
