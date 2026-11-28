@@ -157,7 +157,7 @@ impl Rollouts {
                 .map(|record| RolloutWorker {
                     id: record.id.clone(),
                     state: UpdateState::Waiting,
-                    error: None,
+                    ..RolloutWorker::default()
                 })
                 .collect(),
         };
@@ -182,6 +182,16 @@ impl Rollouts {
         let Some(worker) = rollout.workers.iter_mut().find(|worker| worker.id == id) else {
             return;
         };
+        if let Some(machines) = state.strip_prefix("machines_") {
+            worker.machines = Some(machines.to_owned());
+            worker.machines_error = error;
+            let snapshot = rollout.clone();
+            drop(current);
+            if let Err(error) = self.save(&snapshot) {
+                eprintln!("Coordinator: saving the rollout: {error:#}");
+            }
+            return;
+        }
         match (phase, state) {
             (RolloutPhase::Workers, "applied") => {
                 self.applied.lock().unwrap().insert(id.to_owned());
@@ -596,12 +606,22 @@ pub fn rollout_command(revision: Option<String>, json: bool) -> Result<()> {
     );
     for worker in rollout.workers {
         println!(
-            "  {}  {}{}",
+            "  {}  {}{}{}",
             worker.id,
             words(&worker.state),
             worker
                 .error
                 .map(|error| format!(": {error}"))
+                .unwrap_or_default(),
+            worker
+                .machines
+                .map(|machines| format!(
+                    "  machines {machines}{}",
+                    worker
+                        .machines_error
+                        .map(|error| format!(": {error}"))
+                        .unwrap_or_default()
+                ))
                 .unwrap_or_default()
         );
     }

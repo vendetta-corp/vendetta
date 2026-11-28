@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A rollout on owned processes only: an owned coordinator and two owned workers, A and B,
-each on its own install (VENDETTA_INSTALL_PREFIX). A publishes a release and uploads it;
+each on its own install (VENDETTA_INSTALL_PREFIX). A shares the coordinator's install. A publishes a release and uploads it;
 a rollout updates the coordinator, which restarts on it, then both workers together.
 A second release breaks a plugin only B runs: B fails its health check, and the
 coordinator, A, and B all return to the first release."""
@@ -60,6 +60,31 @@ def run(env, *arguments, binary=BINARY, check=True):
     return result
 
 
+def workers_of(env):
+    """Every `notify run` process whose state directory is `env`'s, read from /proc: the
+    workers, whatever their lock or status file says."""
+    state = str(Path(env['XDG_STATE_HOME']) / 'vendetta')
+    found = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            words = (entry / 'cmdline').read_bytes().split(b'\0')
+            environment = (entry / 'environ').read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if not any(words[i:i + 2] == [b'notify', b'run'] for i in range(len(words))):
+            continue
+        if f'XDG_STATE_HOME={env["XDG_STATE_HOME"]}'.encode() in environment:
+            found.append(int(entry.name))
+    return found
+
+
+def running_build(env):
+    """The build the process answering `env`'s control socket says it runs."""
+    return coordinated.build_of(env)['build']
+
+
 def worker_pid(env):
     try:
         state = json.loads((Path(env['XDG_STATE_HOME']) / 'vendetta/notifications/status.json').read_text())
@@ -99,7 +124,12 @@ def main():
         workers = {}
         for name in ('a', 'b'):
             env = environment(name, COORDINATOR_POLL=200, UPDATE_HEALTH=10_000)
-            install(Path(env['VENDETTA_INSTALL_PREFIX']), 'v1')
+            if name == 'a':
+                # A shares the coordinator's install, as a coordinator beside its worker
+                # on one computer does: the coordinator places a release there first.
+                env['VENDETTA_INSTALL_PREFIX'] = str(temp / 'coordinator/prefix')
+            else:
+                install(Path(env['VENDETTA_INSTALL_PREFIX']), 'v1')
             owned_worker.own_data(env)
             config = temp / name / 'worker.toml'
             table = f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
@@ -174,6 +204,20 @@ def main():
                      lambda: f'not both linked again: {listed()}', 30)
         print('PASS a rollout updates the coordinator, then both workers together, each healthy')
 
+        def machines_reported():
+            status = run(coordinator_env, 'coordinator', 'rollout', '--json', check=False,
+                         binary=temp / 'coordinator/prefix/bin/vendetta')
+            if status.returncode != 0:
+                return None
+            workers = json.loads(status.stdout)['workers']
+            return workers if all(worker.get('machines') not in (None, 'started') for worker in workers) else None
+        reported = waiting.wait(machines_reported, lambda: f'the machines were not reported:\n{logs()}', 120, every=.5)
+        assert [worker['machines'] for worker in reported] == ['done', 'done'], reported
+        assert done['phase'] == 'done', done
+        shown = run(coordinator_env, 'coordinator', 'rollout', binary=temp / 'coordinator/prefix/bin/vendetta').stdout
+        assert shown.count('machines done') == 2, shown
+        print('PASS each worker\'s machines follow once healthy, reported apart in the rollout')
+
         publish('bad', 'v3', BROKEN_PROBE)
         failed = rollout('bad')
         assert failed['phase'] == 'rolled_back' and failed['coordinator'] == 'rolled_back', (failed, logs())
@@ -188,6 +232,20 @@ def main():
         for name in workers:
             assert worker_pid(workers[name]['env']), name
         print('PASS a worker that fails its health check rolls back the coordinator and both workers')
+
+        # The workers this rollback restarted were the ones the good rollout's update
+        # started: the one left is alone, runs the restored file, and answers as its build.
+        restored = coordinated.build_of(workers['a']['env'])['build']
+        for name, worker in workers.items():
+            running = workers_of(worker['env'])
+            assert len(running) == 1, (name, running)
+            exe = Path(f'/proc/{running[0]}/exe')
+            assert not os.readlink(exe).endswith(' (deleted)'), (name, os.readlink(exe))
+            assert exe.stat().st_ino == (worker['prefix'] / 'bin/vendetta').stat().st_ino, name
+            assert running_build(worker['env']) == restored, name
+            log = temp / name / 'state/vendetta/coordinator/update.log'
+            assert 'Notification worker is stopped' not in log.read_text(errors='replace'), log.read_text()
+        print('PASS the worker an earlier update started is the one stopped, and the restored build runs alone')
 
 
 if __name__ == '__main__':

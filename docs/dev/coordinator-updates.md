@@ -12,8 +12,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - Updates: a worker installs only a release signed by a key the owner approved, with
   every digest matching. A rollout updates the coordinator, then every enrolled worker
   together, and rolls every one back if any fails its health check: there is one link
-  protocol, never a release of skew. Updates default to `notify`. Running machines are
-  only marked `outdated`, never recreated by an update.
+  protocol, never a release of skew. Updates default to `notify`. Machines are the
+  worker's `update-all` job's: an update starts it once healthy and records what it did
+  apart from the update, which a machine's failure never rolls back; meanwhile a machine
+  on the old image reads `outdated`.
 - `integrations/binaries.txt` is the one list of what an install holds: install.sh
   installs from it and a release packs it. An update never runs a release's code
   before its signature and every digest check, places each unit by temp and rename,
@@ -22,6 +24,9 @@ These rules are the owner's (2026-11-28): change them only when asked.
 
 ## Files
 
+- `src/update/machines.rs`: the machines' step after a healthy update: the worker's
+  `machines_update_all` started (it takes any caller no agent runs, as the worker starts it
+  itself), followed to its end in a rollout, and kept in `last.json` (`machines`).
 - `src/update/`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
   `integrations/binaries.txt` as units), `publish.rs`, `apply.rs` (check, unpack, place,
   snapshot, rollback, `releases/last.json`), `restart.rs` (the scheduler then the worker,
