@@ -33,9 +33,9 @@ fn test_ms(name: &str) -> Option<Duration> {
 /// `vendetta machine update-all`: started in the worker, as a job the apps
 /// show; run here when no worker answers, where running machines' agents
 /// cannot be asked and wait for the next run.
-pub fn command(wait: bool) -> Result<()> {
+pub fn command(config: Option<std::path::PathBuf>, wait: bool) -> Result<()> {
     let Ok(client) = worker() else {
-        return run(None);
+        return run(config, None);
     };
     let started = client.call("machines_update_all", json!({}))?;
     let job = &started["job"];
@@ -142,8 +142,10 @@ fn resume(keys: &[String]) {
 
 /// The work itself: `update-all` in the worker's job, or in a terminal
 /// with no worker.
-pub fn run(client: Option<&vendetta_protocol::Client>) -> Result<()> {
-    let config = crate::agents::master_start::config_path().map(ToOwned::to_owned);
+pub fn run(
+    config: Option<std::path::PathBuf>,
+    client: Option<&vendetta_protocol::Client>,
+) -> Result<()> {
     let context = Machines::load(config)?;
     println!("== all: image");
     if context.settings.projects.is_empty() {
