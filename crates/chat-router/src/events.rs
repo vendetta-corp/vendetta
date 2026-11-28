@@ -172,6 +172,8 @@ impl Router {
                 | Event::Dictation
                 | Event::Notifications
                 | Event::Activity { .. }
+                | Event::Coordinator
+                | Event::Workers
                 | Event::Canvas
                 | Event::Projects
                 | Event::Teams
