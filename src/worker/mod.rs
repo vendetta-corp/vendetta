@@ -7,6 +7,7 @@ pub(crate) mod alerts;
 pub(crate) mod app_devices;
 pub(crate) mod config_reload;
 pub(crate) mod coordinator;
+pub(crate) mod credentials;
 pub(crate) mod file_wake;
 pub(crate) mod fleet;
 pub(crate) mod identity;

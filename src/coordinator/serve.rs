@@ -44,6 +44,7 @@ pub struct Coordinator {
     pub registry: Registry,
     pub invites: Invites,
     pub leases: Leases,
+    pub credentials: super::credentials::Credentials,
     pub rollouts: super::rollout::Rollouts,
     pub router: super::route::Router,
     pub master: super::master::Master,
@@ -139,6 +140,7 @@ pub fn run() -> Result<()> {
         )?,
         invites: Invites::default(),
         leases: Leases::open(state.join("leases.json"), super::now_ms())?,
+        credentials: super::credentials::Credentials::open(state.join("credentials"))?,
         rollouts: super::rollout::Rollouts::open(&state, config.coordinator.updates.clone())?,
         router: super::route::Router::default(),
         projects: super::projects::Projects::open(state.join("projects.json"))?,
@@ -394,6 +396,7 @@ fn control_connection(
                     );
                     coordinator.leases.drop_worker(&remove.id)?;
                     coordinator.projects.drop_worker(&remove.id)?;
+                    coordinator.credentials.drop_worker(&remove.id)?;
                     Ok(json!({}))
                 }
                 _ => bail!(
@@ -572,7 +575,10 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
         Line::Other(Own::Hello(hello)) => hello,
         Line::Other(Own::Join(join)) => {
             let own = match coordinator.invites.join(&coordinator.registry, join) {
-                Ok(joined) => Own::Joined(joined),
+                Ok(joined) => {
+                    coordinator.credentials.workers_changed();
+                    Own::Joined(joined)
+                }
                 Err(error) => Own::Refused {
                     error: format!("{error:#}"),
                 },
@@ -657,6 +663,7 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
                 .leave(&worker_id, &token)
                 .and_then(|()| coordinator.leases.drop_worker(&worker_id))
                 .and_then(|()| coordinator.projects.drop_worker(&worker_id))
+                .and_then(|()| coordinator.credentials.drop_worker(&worker_id))
             {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
@@ -791,6 +798,9 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
         }
         _ => {}
     }
+    if let Some(answer) = super::credentials::serve(coordinator, id, method, params.clone())? {
+        return Ok(answer);
+    }
     let before = coordinator.leases.version();
     let result = super::leases::serve(coordinator, id, method, params);
     if coordinator.leases.version() != before {
@@ -849,6 +859,7 @@ fn session_loop(
     // The shared stores' versions this link last heard: none yet.
     let mut shared_told: [Option<u64>; 2] = [None, None];
     let mut schedules_told = 0;
+    let mut credentials_told = 0;
     coordinator.router.add(id, name, link.clone());
     // Every other worker rereads: this one's agents joined the fleet.
     for event in [Event::Agents, Event::History, Event::Machines] {
@@ -888,6 +899,13 @@ fn session_loop(
             }
             for own in coordinator.rollouts.take(id) {
                 link.send(&Line::Other(own))?;
+            }
+            let credentials = coordinator.credentials.version();
+            if credentials != credentials_told {
+                credentials_told = credentials;
+                link.send(&Line::Other(Own::Credentials {
+                    versions: coordinator.credentials.versions(),
+                }))?;
             }
             // The Master's worker moved: this worker hears it at once.
             let now = coordinator.master.resolve(&coordinator.registry);

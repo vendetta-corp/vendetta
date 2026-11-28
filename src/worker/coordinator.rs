@@ -430,6 +430,7 @@ fn linked(
                         publish(&Event::Coordinator);
                     }
                 }
+                Own::Credentials { versions } => super::credentials::told(versions),
                 Own::Update { revision } => detached(
                     path,
                     &["update", "apply", "--revision", &revision, "--report"],

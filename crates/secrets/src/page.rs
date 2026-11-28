@@ -69,6 +69,8 @@ pub(crate) struct Input<'a> {
     pub config: &'a super::policy::FromConfig,
     /// The items in the vaults agents see, by provider scheme, as last read.
     pub items: &'a [(String, Item)],
+    /// The credentials synced through the coordinator; `None` with no coordinator.
+    pub synced: Option<&'a [super::SyncedRow]>,
     pub now_ms: u64,
 }
 
@@ -92,6 +94,7 @@ pub(crate) fn page(input: &Input) -> Value {
     }
     top.push(providers(&mut page, input.status));
     top.push(credentials(&mut page, input));
+    top.extend(synced(&mut page, input.synced));
     top.extend(vaults(&mut page, input));
     top.extend(saves(&mut page, input));
     top.push(free(&mut page, input.policy));
@@ -791,6 +794,52 @@ fn cut(text: &str, max: usize) -> String {
     cut
 }
 
+/// Synced through the coordinator: each credential, how many workers hold it,
+/// and a Give action for each worker waiting, from a worker that holds it.
+fn synced(page: &mut Builder, rows: Option<&[super::SyncedRow]>) -> Option<String> {
+    let rows = rows?;
+    let mut children = Vec::new();
+    for row in rows {
+        let name = line(&row.name);
+        let mut detail = format!(
+            "Version {} · on {} worker{}",
+            row.version,
+            row.holders,
+            if row.holders == 1 { "" } else { "s" }
+        );
+        if !row.here {
+            detail.push_str(" · not on this one");
+        }
+        let mut actions = Vec::new();
+        if row.here {
+            for (id, worker) in &row.pending {
+                let worker = line(worker);
+                let on =
+                    json!({"action": "synced_approve", "args": {"name": row.name, "worker": id}});
+                actions.push(json!({"label": format!("Give to {worker}"), "on": on,
+                    "aria": format!("Give {name} to {worker}"),
+                    "ask": {"title": format!("Give {} to {}?", cut(&name, ASK_NAME), cut(&worker, ASK_NAME)),
+                        "text": "That worker can use it from now on, and its agents and machines through it.",
+                        "choices": [{"label": "Give", "on": on}]}}));
+            }
+        } else if !row.pending.is_empty() {
+            detail.push_str(" · give it from a worker that has it");
+        }
+        children.push(page.add(
+            &key("synced", &[&row.name]),
+            json!({"kind": "toggle_row", "title": name, "detail": detail, "actions": actions}),
+        ));
+    }
+    if children.is_empty() {
+        children.push(page.add(
+            "synced:empty",
+            json!({"kind": "text", "style": "caption",
+                "text": "None synced: each credential stays on its computer. `vendetta secret sync add NAME` syncs one."}),
+        ));
+    }
+    Some(page.section("synced", "Synced credentials", children))
+}
+
 /// Up to three names, then how many more.
 fn list(names: Vec<String>) -> String {
     match names.len() {
@@ -863,6 +912,7 @@ pub(crate) fn build(
         .collect();
     let titles = titles(secrets, &audit.entries);
     let current = (secrets.config)().unwrap_or_default();
+    let synced = cache().lock().unwrap().synced.clone();
     let input = Input {
         status,
         policy: &policy,
@@ -872,6 +922,7 @@ pub(crate) fn build(
         titles: &titles,
         config: &current,
         items,
+        synced: synced.as_deref(),
         now_ms,
     };
     Ok((contribution(&input), page(&input)))
@@ -978,6 +1029,7 @@ struct Cache {
     status: Option<StatusAnswer>,
     items: Vec<(String, Item)>,
     chats: Vec<String>,
+    synced: Option<Vec<super::SyncedRow>>,
     built: Option<(Value, Value)>,
 }
 
@@ -986,6 +1038,7 @@ fn cache() -> &'static Mutex<Cache> {
         status: None,
         items: Vec::new(),
         chats: Vec::new(),
+        synced: None,
         built: None,
     });
     &CACHE
@@ -995,6 +1048,13 @@ fn cache() -> &'static Mutex<Cache> {
 /// when they did.
 static STALE: AtomicBool = AtomicBool::new(false);
 static PROVIDERS: AtomicBool = AtomicBool::new(false);
+/// A synced credential changed: the loop reads them again.
+static SYNCED: AtomicBool = AtomicBool::new(false);
+
+/// The worker's synced credentials changed.
+pub fn synced_changed() {
+    SYNCED.store(true, Ordering::Release);
+}
 
 /// The secrets store changed: the loop builds the page again.
 pub(crate) fn touch(changed: &[Changed]) {
@@ -1074,6 +1134,12 @@ pub fn start(
                     }
                     read = Some(Instant::now());
                 }
+                // The coordinator's list, with the providers' or once a credential changed.
+                let synced_due = SYNCED.swap(false, Ordering::AcqRel);
+                if due || synced_due {
+                    let synced = secrets.synced().and_then(|synced| synced.list());
+                    cache().lock().unwrap().synced = synced;
+                }
                 let now = chats();
                 let chats_changed = {
                     let mut cache = cache().lock().unwrap();
@@ -1082,7 +1148,7 @@ pub fn start(
                     changed
                 };
                 let stale = STALE.swap(false, Ordering::AcqRel);
-                if (due || stale || chats_changed) && refresh(secrets) {
+                if (due || stale || chats_changed || synced_due) && refresh(secrets) {
                     republish();
                 }
                 std::thread::sleep(TICK);
@@ -1189,6 +1255,18 @@ pub fn act(
                 Ok(())
             })?;
             Ok(json!({}))
+        }
+        "synced_approve" => {
+            let name = text(args, "name")?;
+            let worker = text(args, "worker")?;
+            // Giving a worker a credential is the owner's, as a policy change is.
+            crate::methods::check(secrets, SECRET_POLICY_SET, who)?;
+            let synced = secrets
+                .synced()
+                .context("This worker has joined no coordinator")?;
+            synced.approve(&name, &worker)?;
+            synced_changed();
+            Ok(json!({"notice": format!("Gave {}", line(&name))}))
         }
         "proton_pass_on" => {
             crate::methods::check(secrets, SECRET_POLICY_SET, who)?;
