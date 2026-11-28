@@ -832,6 +832,9 @@ struct App {
     history: Vec<vendetta_protocol::history::Entry>,
     deleted_history: HashSet<(String, String, u32, String)>,
     history_rows: Vec<usize>,
+    /// Whether the worker has listed the history yet; until then it is a
+    /// snapshot's.
+    history_listed: bool,
     history_selected: usize,
     history_offset: usize,
     history_height: usize,
@@ -1241,6 +1244,7 @@ impl App {
             history: vec![],
             deleted_history: HashSet::new(),
             history_rows: vec![],
+            history_listed: false,
             history_selected: 0,
             history_offset: 0,
             history_height: 20,

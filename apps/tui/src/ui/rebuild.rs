@@ -3,18 +3,36 @@
 use super::*;
 
 impl App {
-    pub(super) fn update_history(&mut self, mut entries: Vec<vendetta_protocol::history::Entry>) {
-        let key = self.selected_history().map(|e| e.agent_key());
+    #[cfg(test)]
+    pub(super) fn update_history(&mut self, entries: Vec<vendetta_protocol::history::Entry>) {
+        self.refresh_history(entries, true);
+    }
+
+    /// The history anew, the selected agent kept; with `keep_order`, in the
+    /// order the chooser shows, else in the listing's, where a selection on the
+    /// top row stays on the top row.
+    pub(super) fn refresh_history(
+        &mut self,
+        mut entries: Vec<vendetta_protocol::history::Entry>,
+        keep_order: bool,
+    ) {
+        let key = self
+            .selected_history()
+            .filter(|_| keep_order || self.history_selected > 0)
+            .map(|e| e.agent_key());
         entries.retain(|entry| !self.deleted_history.contains(&entry.agent_key()));
-        let order: HashMap<_, _> = self
-            .history
-            .iter()
-            .enumerate()
-            .map(|(index, entry)| (entry.agent_key(), index))
-            .collect();
-        // Preserve this chooser's row order while refreshing live data. Stable
-        // sorting appends new agents in the order supplied by the latest scan.
-        entries.sort_by_key(|entry| order.get(&entry.agent_key()).copied().unwrap_or(usize::MAX));
+        if keep_order {
+            let order: HashMap<_, _> = self
+                .history
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| (entry.agent_key(), index))
+                .collect();
+            // Preserve this chooser's row order while refreshing live data. Stable
+            // sorting appends new agents in the order supplied by the latest scan.
+            entries
+                .sort_by_key(|entry| order.get(&entry.agent_key()).copied().unwrap_or(usize::MAX));
+        }
         self.history = entries;
         self.rebuild();
         if let Some(index) = key.and_then(|key| {

@@ -221,6 +221,14 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
 
         def open_history(extra="", width=160, height=44, compact=False, focus=None):
             global chooser
+            # The worker's rows, never a snapshot of the last chooser's (tests/tmux_jump.py has
+            # those): a wait here or a key after it could take rows the worker's first read then
+            # replaces. A chooser saves its snapshot as it closes, so the last one closes first.
+            if "chooser" in globals():
+                deadline = time.monotonic() + 10
+                while chooser in tmux("list-panes", "-a", "-F", "#{pane_id}").splitlines() and time.monotonic() < deadline:
+                    time.sleep(.05)
+            (Path(temp) / "state/vendetta/chooser-snapshot.json").unlink(missing_ok=True)
             config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + extra + '\n'
                               + owned_worker.TREE_LAYOUT)
             command = ["env", "XDG_STATE_HOME=" + str(Path(temp) / "state"), str(TUI), "--socket", socket, "--client", client_name, "--config", str(config)]
@@ -236,7 +244,9 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
             if compact:
                 wait_for(lambda: "Sessions" in screen() and "History" in screen() and "○ alpha:0" in screen(), "compact history did not load")
                 return
-            wait_for(lambda: "VENDETTA" in screen() and (height < 15 or re.search(r"Activity history\s+\d+/[1-9]\d*", screen())), "history did not load persisted activity")
+            # A loaded computer's worker can take a while to list the first chooser's panes.
+            wait_for(lambda: "VENDETTA" in screen() and (height < 15 or re.search(r"Activity history\s+\d+/[1-9]\d*", screen())), "history did not load persisted activity",
+                     timeout=60)
 
         def history_selected(position):
             wait_for(lambda: re.search(r"Activity history\s+" + str(position) + r"/", screen()), "wrong history selection")

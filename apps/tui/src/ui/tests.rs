@@ -822,6 +822,42 @@ fn muted_agents_show_the_glyph_and_the_mute_key_toggles_them() {
 }
 
 #[test]
+fn the_workers_first_history_takes_its_own_order_keeping_the_selected_agent() {
+    let mut app = team_fixture();
+    let entry = |pane: usize, title: &str, session: &str| {
+        let mut entry = activity(&app.panes[pane], State::Idle, 1);
+        entry.title = title.into();
+        entry.session_id = session.into();
+        entry
+    };
+    let (older, newer) = (entry(0, "Older", "s-older"), entry(2, "Newer", "s-newer"));
+    let titles = |app: &App| -> Vec<String> {
+        app.history_rows
+            .iter()
+            .map(|i| app.history[*i].title.clone())
+            .collect()
+    };
+    // The snapshot's order, the owner on its second row.
+    app.refresh_history(vec![older.clone(), newer.clone()], true);
+    app.focus = Focus::History;
+    app.history_selected = 1;
+    // The worker lists them newest first: its first listing reorders.
+    app.refresh_history(vec![newer.clone(), older.clone()], false);
+    assert_eq!(titles(&app), ["Newer", "Older"]);
+    assert_eq!(app.selected_history().unwrap().title, "Newer");
+    // Later listings keep this chooser's order.
+    app.refresh_history(vec![older.clone(), newer.clone()], true);
+    assert_eq!(titles(&app), ["Newer", "Older"]);
+    // A selection on the snapshot's top row stays on the listing's.
+    app.history_selected = 0;
+    app.refresh_history(vec![older.clone(), newer.clone()], false);
+    assert_eq!(app.selected_history().unwrap().title, "Older");
+    app.refresh_history(vec![newer, older], false);
+    assert_eq!(app.history_selected, 0);
+    assert_eq!(app.selected_history().unwrap().title, "Newer");
+}
+
+#[test]
 fn a_live_agent_whose_status_went_stale_says_for_how_long_in_history() {
     let mut app = team_fixture();
     let mut entry = activity(&app.panes[2], State::Unknown, 1);

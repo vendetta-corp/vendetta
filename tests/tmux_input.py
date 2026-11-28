@@ -56,8 +56,8 @@ def screen():
     return tmux('capture-pane', '-p', '-t', chooser).replace('\u00a0', ' ')
 
 
-def wait_for(predicate, message):
-    deadline = time.monotonic() + 10
+def wait_for(predicate, message, timeout=10):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         drain()
         if predicate():
@@ -153,6 +153,11 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         client_name = os.ttyname(slave)
         wait_for(lambda: client_name in tmux('list-clients', '-F', '#{client_name}'), 'no test client')
 
+        def listed_newest_first(text):
+            rows = [text.find(f'{name} / {entry["tab"]}: {entry["title"]}')
+                    for entry in sorted(entries, key=lambda entry: -entry['updated_ms'])]
+            return -1 not in rows and rows == sorted(rows)
+
         def open_chooser(extra=''):
             global chooser
             config.write_text('tui.view = "all"\ntui.focus = "history"\nicons = "text"\ntui.refresh_ms = 250\n' + extra
@@ -160,6 +165,10 @@ with open(sys.argv[1], "ab", buffering=0) as log:
             chooser = tmux('new-window', '-t', name + ':', '-P', '-F', '#{pane_id}', 'env', f'XDG_STATE_HOME={state}',
                            str(binary.with_name("vendetta-tui")), '--socket', socket, '--client', client_name, '--config', str(config))
             wait_for(lambda: 'Activity history' in screen(), 'history did not render')
+            # The worker's rows, newest first: until it answers, the chooser shows its last
+            # snapshot, or nothing on its first start, and the search would pick from those.
+            wait_for(lambda: listed_newest_first(screen()), 'history did not list the fixtures, newest first',
+                     timeout=30)
             raw(b'/' + name.encode() + b'\r')
             wait_for(lambda: 'PREVIEW INPUT FIXTURE' in screen(), 'fixture not selected')
 
