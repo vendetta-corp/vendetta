@@ -50,6 +50,24 @@ pub fn terminal_holders(pid: u32) -> Vec<u32> {
     imp::terminal_holders(pid)
 }
 
+/// Where the ssh connection that made a process's terminal session comes
+/// from, as `sshd` set it up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SshClient {
+    /// From another machine, or a network namespace this one cannot see.
+    Remote,
+    /// From this machine: the `ssh` process holding its end, when found.
+    Local(Option<u32>),
+}
+
+/// When `pid`'s terminal session is one a root `sshd` made: where its
+/// connection comes from, by the `SSH_CONNECTION` sshd gave the session's
+/// leader and this network namespace's TCP sockets. `None` for any other
+/// session (and on macOS, whose `terminal_holders` names sshd).
+pub fn ssh_client(pid: u32) -> Option<SshClient> {
+    imp::ssh_client(pid)
+}
+
 /// Whether a process is in its terminal's foreground process group; `None`
 /// when it is gone.
 pub fn foreground(pid: u32) -> Option<bool> {

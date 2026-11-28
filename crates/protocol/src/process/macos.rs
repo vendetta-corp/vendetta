@@ -188,6 +188,11 @@ pub fn terminal_holders(pid: u32) -> Vec<u32> {
         .collect()
 }
 
+/// `terminal_holders` names sshd itself here.
+pub fn ssh_client(_pid: u32) -> Option<super::SshClient> {
+    None
+}
+
 /// In its terminal's foreground process group.
 pub fn foreground(pid: u32) -> Option<bool> {
     let info = bsd(pid)?;
