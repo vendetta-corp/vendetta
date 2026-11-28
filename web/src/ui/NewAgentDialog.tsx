@@ -1,4 +1,4 @@
-// The new agent and new manager dialog: project, provider, model and effort, and a manager's team.
+// The new agent and new manager dialog: project and its place, provider, model and effort, and a manager's team.
 import { Check, ChevronDown, Folder, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import * as chat from "../kit/chatState";
@@ -11,6 +11,8 @@ import { finePointer } from "./viewport";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { ContainerDialog } from "./Sharing";
 import { highlight } from "./TopicRow";
+import { PlaceLine, PlacePicker } from "./Places";
+import { offersPlaces, placeOf, placeStarts } from "../kit/places";
 
 type AgentKind = "agent" | "manager";
 
@@ -34,7 +36,8 @@ function liveIn(state: chat.ChatState): Map<string, number> {
  * starts when its project is picked; a manager once the owner says so, so its
  * request can be written first. Either may run on a model and effort of its
  * provider's, or the provider's own defaults. Opened from a project, it offers
- * that one alone with Start, until the owner asks for another.
+ * that one alone with Start, until the owner asks for another. A project with
+ * more than one place is chosen first, as a manager's is, so where it starts can be.
  */
 export function NewAgentDialog({ project, members: chosen, manager = false, onClose }: { project?: string; members?: string[]; manager?: boolean; onClose: () => void }) {
   const listed = useApp((s) => s.projects);
@@ -72,6 +75,9 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     return project ?? ((first?.group && live.groups[first.group]?.name) || (manager || first ? CHATS : undefined));
   });
   const [request, setRequest] = useState("");
+  /** Where the chosen project's agent starts; none is its default. */
+  const [placePick, setPlacePick] = useState<string>();
+  const [pickingPlace, setPickingPlace] = useState(false);
   const [provider, setProvider] = useState<string>(() => readLocal("newAgentProvider", ""));
   const [choice, setChoice] = useState<Choice>({ model: "", effort: "" });
   /** What a manager's own agents run on, for the provider chosen. */
@@ -113,9 +119,14 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     document.getElementById(`${listId}-${highlighted}`)?.scrollIntoView({ block: "nearest" });
   }, [listId, highlighted]);
   const managing = kind === "manager";
-  // A project is chosen for a manager, and for an agent whose project was named.
-  const picking = managing || simple || project !== undefined;
   const chosenProject = projects?.find((p) => p.name === place);
+  // A project is chosen for a manager, for an agent whose project was named, and once one that asks where is.
+  const picking = managing || simple || project !== undefined || (!!chosenProject && offersPlaces(chosenProject));
+  // Another project starts on its own default.
+  useEffect(() => setPlacePick(undefined), [place]);
+  // Where it starts: Chats, a shared project, and one with no record list no places.
+  const startsOn = chosenProject && !chosenProject.chats && !chosenProject.group && chosenProject.places?.length ? placeOf(chosenProject, placePick) : undefined;
+  const placeRefuses = !!startsOn && !placeStarts(startsOn);
   const simpleChosen = simple ? chosenProject : undefined;
   const lone = !others && !searching && found.length === 1 && found[0].name === project;
   const projectLabel = managing
@@ -152,9 +163,10 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     setStarting(launchKey(p));
     // A machine's agent is one machines run: the server's default may be another its image lacks.
     // Simple mode leaves the provider and its model and effort to the server, but in a machine.
+    const where = launchWhere(p, p === chosenProject ? placePick : undefined);
     const launch = simple
-      ? { ...launchWhere(p), provider: machineOnly(p) ? inMachineProvider() : undefined, prompt: firstMessage }
-      : { ...launchWhere(p), provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice) };
+      ? { ...where, provider: machineOnly(p) ? inMachineProvider() : undefined, prompt: firstMessage }
+      : { ...where, provider: machineOnly(p) ? inMachineProvider() : provider || undefined, ...choiceArgs(choice) };
     const outcome = managing ? await store.createAgent({ ...launch, manager: true, members, task: request, team: teamArg(choices?.provider, teamPick) }) : await store.createAgent(launch);
     setStarting(null);
     if (outcome.kind === "failed") return;
@@ -162,7 +174,8 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
     if (managing && chosen) store.endSelecting();
     if (outcome.kind === "done") onClose();
   };
-  const pick = (p: LaunchProject) => (managing || simple ? setPlace(p.name) : void start(p));
+  // A tap starts an agent at once only where there is no place to choose.
+  const pick = (p: LaunchProject) => (managing || simple || offersPlaces(p) ? setPlace(p.name) : void start(p));
   const findKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -189,7 +202,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
             <Button
               variant="primary"
               busy={starting !== null}
-              disabled={!chosenProject || (!simple && !!problem) || starting !== null}
+              disabled={!chosenProject || (!simple && !!problem) || starting !== null || placeRefuses}
               label={!managing && chosenProject ? `Start the agent in ${chosenProject.name}` : undefined}
               onClick={() => chosenProject && start(chosenProject)}
             >
@@ -357,14 +370,14 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
           </Empty>
         )}
         {shown.map((p, i) => {
-          const isPlace = managing && place === p.name;
+          const isPlace = (managing || offersPlaces(p)) && place === p.name;
           const running = counts.get(p.name);
           return (
             <button
               type="button"
               role="option"
               id={`${listId}-${i}`}
-              aria-selected={managing ? isPlace : i === highlighted}
+              aria-selected={managing || offersPlaces(p) ? isPlace : i === highlighted}
               tabIndex={-1}
               key={launchKey(p)}
               className={cx("project-option", i === highlighted && "is-active", isPlace && "is-chosen")}
@@ -382,7 +395,7 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
               {!runs(p) && <span className="project-option__live muted small">{machineOnlyWords(harnesses)}</span>}
               {!managing && !simple && starting === launchKey(p) ? (
                 <Spinner label={`Starting an agent in ${p.name}`} />
-              ) : !managing && !simple && p.name === project ? (
+              ) : !managing && !simple && p.name === project && !offersPlaces(p) ? (
                 <span className="project-option__start">Start</span>
               ) : picking && place === p.name ? (
                 <Check size={16} className="project-option__check" aria-hidden />
@@ -408,6 +421,15 @@ export function NewAgentDialog({ project, members: chosen, manager = false, onCl
         </button>
       )}
         </>
+      )}
+      {startsOn && chosenProject && picking && (
+        <div className="field">
+          <span className="field__label">Place</span>
+          <PlaceLine project={chosenProject} place={startsOn} onOpen={() => setPickingPlace(true)} />
+        </div>
+      )}
+      {pickingPlace && chosenProject && startsOn && (
+        <PlacePicker project={chosenProject} chosen={startsOn.place} onPick={(picked) => setPlacePick(picked === chosenProject.defaultPlace ? undefined : picked)} onClose={() => setPickingPlace(false)} />
       )}
       {making && (
         <ContainerDialog

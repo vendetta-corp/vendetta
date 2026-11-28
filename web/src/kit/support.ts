@@ -107,7 +107,8 @@ export function parseProjects(value: unknown): ProjectSession[] {
       p.checkouts.find((c) => c.place === p.default_place && !c.gone)?.path ??
       p.checkouts.find((c) => !c.gone)?.path ??
       "";
-    return { name: p.name, cwd: home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(p.chats ? { chats: true as const } : {}) };
+    // Chats names no folder: each chat there gets its own.
+    return { name: p.name, cwd: p.chats ? "" : home, id: p.id, color: p.color, defaultPlace: p.default_place, places: p.places, checkouts: p.checkouts, ...(p.chats ? { chats: true as const } : {}) };
   });
 }
 
