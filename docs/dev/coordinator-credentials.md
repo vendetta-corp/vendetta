@@ -27,6 +27,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   every record at once and from every later version; what it opened is not rotated.
 - Under a `refresh:NAME` lease every push carries the holder's epoch (`fence`), and a
   stale one is refused `lease_stale`.
+- `claude` (#39's rotating Claude login) is the access token and expiry only. The Claude
+  proxy asks `claude_sync {has_login}` each second: a worker with a login of its own asks
+  for the strict `refresh:claude` lease and, holding it, refreshes from Claude's file and
+  pushes each refresh back (`claude_push`, under its epoch); every other worker serves
+  the synced token and never refreshes. `plugins/claude-proxy/AGENTS.md` says the rule.
 - A worker keeps the latest sealed copy sealed to it and opens it only when a value is
   asked for: its own provider `synced` (`synced://synced/NAME`, trusted as shipped)
   serves it through the policy, grants, and approvals, which is how it reaches machines.
@@ -42,3 +47,4 @@ These rules are the owner's (2026-11-28): change them only when asked.
 ## Validation
 
 `python3 tests/coordinator_credentials.py`: sealed sync on owned workers, fixture values only.
+`python3 tests/coordinator_claude.py`: the Claude login synced, on synthetic credentials and stand-in `claude`s.

@@ -302,6 +302,12 @@ fn report(targets: &BTreeMap<String, Live>, login: &token::Login) -> Value {
             "expires_ms": token.as_ref().and_then(|token| token.expires_ms),
             "refreshed_ms": refreshed,
             "refresh": refresh.map(token::Refresh::name),
+            // The login synced through the coordinator (#39): off, holder, or follower.
+            "synced": match login.synced() {
+                token::Synced::Off => "off",
+                token::Synced::Holder => "holder",
+                token::Synced::Follower(_) => "follower",
+            },
         },
         "targets": targets.values().map(|live| {
             let used = live.stats.last_used_ms.load(Ordering::Relaxed);

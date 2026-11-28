@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""The Claude login synced through a coordinator (#39), on owned processes,
+synthetic credentials, stand-in `claude`s, and a loopback stand-in API only:
+never the owner's login. Worker A has a login of its own; B has none. Each
+runs the real `vendetta-claude-proxy` with a fixture container project as its
+one target. Unsynced, B has no login. Once the owner syncs `claude` on A, B
+forwards with A's token; A, holding `refresh:claude`, refreshes an expiring
+token and pushes it back sealed, and B forwards with the new one, never
+running a refresh of its own. No synthetic token reaches the coordinator's
+state, a worker's link copy, or any log."""
+import contextlib
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import owned_worker
+import coordinator as base
+import claude_proxy as proxy
+from fixtures import build, waiting  # noqa: E402
+
+BINARY = build.BIN / 'vendetta'
+PLUGIN = build.BIN / 'vendetta-claude-proxy'
+TOKENS = ['sk-ant-oat01-SYNTHETIC-synced-' + 'a' * 40, 'sk-ant-oat01-SYNTHETIC-rotated-' + 'b' * 40]
+TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '4000'))
+
+
+def count_tokens(socket):
+    return proxy.call(socket, 'POST', '/v1/messages/count_tokens?beta=true', b'{}',
+                      {'authorization': 'Bearer ssh-placeholder', 'anthropic-beta': 'claude-code-20250219',
+                       'content-type': 'application/json'})
+
+
+def bearer():
+    return proxy.seen[-1]['authorization'] if proxy.seen else None
+
+
+def main():
+    for binary in (BINARY, PLUGIN):
+        assert binary.exists(), f'Build first: cargo build --profile itest --locked ({binary.name})'
+    upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), proxy.Upstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory(prefix='vendetta-claude-sync-') as temporary, contextlib.ExitStack() as stack:
+        stack.callback(upstream.shutdown)
+        temp = Path(temporary)
+        environ = {key: value for key, value in os.environ.items()
+                   if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
+        timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_LEASE_TTL_MS': str(TTL_MS),
+                  'VENDETTA_TEST_CLAUDE_SYNC_MS': '200'}
+
+        def environment(name):
+            env = {**environ, **timers, 'XDG_STATE_HOME': str(temp / name / 'state'),
+                   'XDG_CONFIG_HOME': str(temp / name / 'config'), 'DISABLE_AUTOUPDATER': '1'}
+            (temp / name / 'config/vendetta').mkdir(parents=True)
+            return env
+
+        coordinator_env = environment('coordinator')
+        port = waiting.free_port()
+        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+        log = open(temp / 'coordinator.log', 'ab')
+        process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env, stdout=log, stderr=log)
+        stack.callback(lambda: (process.terminate(), process.wait(timeout=30)))
+        base.Coordinator(coordinator_env, 'claude-sync-test')
+        url = f'http://127.0.0.1:{port}'
+
+        def start(name, credentials):
+            env = environment(name)
+            repo = temp / name / 'repo'
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            refreshes = temp / name / 'refreshes'
+            stand_in = temp / name / 'claude-stand-in'
+            # A's `auth status` rewrites its file as Claude's refresh does; B's only counts.
+            rewrite = (f'''python3 -c 'import json,os,time; p=os.environ["CLAUDE_CONFIG_DIR"]+"/.credentials.json"; '''
+                       f'''t=p+".tmp"; json.dump({{"claudeAiOauth":{{"accessToken":"{TOKENS[1]}","expiresAt":'''
+                       f'''int(time.time()*1000)+8*3600000}}}},open(t,"w")); os.replace(t,p)' ''') if name == 'a' else 'exit 1'
+            stand_in.write_text(f'#!/bin/sh\n[ "$1 $2" = "auth status" ] || exit 3\necho run >> \'{refreshes}\'\n{rewrite}\n')
+            stand_in.chmod(0o755)
+            tmux = str(temp / name / 'tmux.sock')
+            config = temp / name / 'worker.toml'
+            config.write_text(owned_worker.tmux_table(tmux) + f'''
+[plugins.claude-proxy]
+credentials = "{credentials}"
+claude = "{stand_in}"
+upstream = "http://127.0.0.1:{upstream.server_address[1]}"
+
+[machines]
+prefix = "vendetta-test-claude-sync-{name}-"
+''')
+            owned_worker.container_projects(env, {'fixture': repo})
+            worker = dict(env=env, config=config, refreshes=refreshes, log=temp / f'{name}.log',
+                          socket=temp / name / 'state/vendetta/machines/fixture/claude/claude.sock')
+            worker['process'] = stack.enter_context(owned_worker.worker(BINARY, tmux, config, env, worker['log']))
+            worker['control'] = owned_worker.Control(env, f'test-{name}')
+            waiting.wait(worker['socket'].exists, lambda: f'{name}: no proxy socket\n'
+                         + worker['log'].read_text(errors='replace')[-2000:], 30)
+            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                     capture_output=True, text=True, timeout=30)
+            joined = base.cli(env, config, 'coordinator', 'join', url, invited.stdout.strip(), '--name', name)
+            assert joined.returncode == 0, joined
+            waiting.wait(lambda: worker['control'].call('coordinator_status')['state'] == 'linked',
+                         f'{name} did not link', 30)
+            return worker
+
+        a_login = temp / 'a/claude/.credentials.json'
+        a_login.parent.mkdir(parents=True)
+        proxy.credentials(a_login, TOKENS[0], int(time.time() * 1000) + 8 * 3600 * 1000)
+        a = start('a', a_login)
+        b = start('b', temp / 'b/claude/.credentials.json')
+
+        # Unsynced, nothing changes: B has no login, and nothing of A's leaves A.
+        code, _ = count_tokens(b['socket'])
+        assert code != 200 and not proxy.seen, (code, proxy.seen)
+        code, _ = count_tokens(a['socket'])
+        assert code == 200 and bearer() == f'Bearer {TOKENS[0]}', proxy.seen[-1:]
+        print('PASS unsynced, each proxy has its own login or none, as before')
+
+        synced = subprocess.run([str(BINARY), 'secret', 'sync', 'add', 'claude'], env=a['env'],
+                                stdin=open(a_login), capture_output=True, text=True, timeout=60)
+        assert synced.returncode == 0 and TOKENS[0] not in synced.stdout + synced.stderr, synced
+        waiting.wait(lambda: count_tokens(b['socket'])[0] == 200, 'B did not take the synced login', 30)
+        assert bearer() == f'Bearer {TOKENS[0]}', proxy.seen[-1:]
+        print('PASS synced, B forwards with A\'s token')
+
+        # A holds refresh:claude, then refreshes an expiring token and pushes it back.
+        def a_holds():
+            return any(lease['job'] == 'refresh:claude' for lease in a['control'].call('coordinator_status')['leases'])
+        waiting.wait(a_holds, lambda: f'A never held refresh:claude: {a["control"].call("coordinator_status")}',
+                     4 * TTL_MS / 1000 + 30)
+        waiting.wait(lambda: a['control'].call('claude_login')['source'].get('synced') == 'holder',
+                     lambda: f'A\'s proxy is not the holder: {a["control"].call("claude_login")["source"]}', 30)
+        assert b['control'].call('claude_login')['source']['synced'] == 'follower'
+        proxy.credentials(a_login, TOKENS[0], int(time.time() * 1000) + 60_000)
+        code, _ = count_tokens(a['socket'])
+        assert code == 200 and bearer() == f'Bearer {TOKENS[1]}', proxy.seen[-1:]
+        assert a['refreshes'].read_text().count('run') == 1
+        waiting.wait(lambda: count_tokens(b['socket'])[0] == 200 and bearer() == f'Bearer {TOKENS[1]}',
+                     'B did not take the refreshed token', 30)
+        assert not b['refreshes'].exists(), 'B ran a refresh of its own'
+        print('PASS A, holding refresh:claude, refreshes and pushes it back; B takes it and never refreshes')
+
+        def holding(root, token):
+            return [str(path) for path in root.rglob('*') if path.is_file() and not path.is_symlink()
+                    and path.name != '.credentials.json' and token.encode() in path.read_bytes()]
+        for token in TOKENS:
+            assert holding(temp / 'coordinator', token) == [], holding(temp / 'coordinator', token)
+            for name in ('a', 'b'):
+                assert holding(temp / name / 'state', token) == [], holding(temp / name / 'state', token)
+            for path in temp.glob('*.log'):
+                assert token not in path.read_text(errors='replace'), path
+        assert not (temp / 'b/claude/.credentials.json').exists(), 'B was given a credentials file'
+        print('PASS no synthetic token in the coordinator\'s state, a worker\'s state, or any log; B has no file')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
