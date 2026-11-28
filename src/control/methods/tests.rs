@@ -175,6 +175,22 @@ fn plugin_control(supervised: bool) -> (tempfile::TempDir, Control) {
 }
 
 #[test]
+fn the_coordinators_link_is_no_machines_link() {
+    let dir = crate::test_support::tempdir().unwrap();
+    let host = crate::hosts::host::open(Some(dir.path().join("no-tmux"))).unwrap();
+    let mut control = Control::new(host).coordinator_link(true);
+    assert!(control.coordinator_link && !control.machine_link);
+    // Only a machine's host tells it which of its agents a project file declares.
+    let refused = control
+        .call("set_declared", json!({"keys": []}))
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("only for this machine's host"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_prompt_to_a_machine_carries_the_origin_the_host_decided() {
     let (_dir, mut control) = plugin_control(false);
     for claim in [
