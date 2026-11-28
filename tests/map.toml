@@ -28,6 +28,8 @@ website-docs = "cd website/docs && bun install --frozen-lockfile"
 files = [
   "tests/owned_worker.py",
   "tests/coordinator.py",
+  "tests/command_feed.py",
+  "tests/teams.py",
   "tests/interactive-helper.ts",
   "tests/fixtures/omp_extension.py",
   "tests/tmux_control.py",
@@ -159,6 +161,12 @@ before = ["itest"]
 run = "python3 tests/transcript_status.py"
 paths = ["src/agents/discovery.rs", "src/agents/discovery/**", "src/agents/hooks.rs", "src/agents/harness_link.rs", "crates/harness/src/served/**", "crates/harness/src/transcript_status.rs", "plugins/harness-codex/**", "crates/harness/src/**", "tests/transcript_status.py"]
 before = ["itest"]
+
+[[test]]
+run = "python3 tests/coordinator_master.py"
+paths = ["src/coordinator/master.rs", "src/coordinator/serve.rs", "src/coordinator/route.rs", "src/coordinator/mod.rs", "src/worker/coordinator.rs", "src/worker/fleet.rs", "src/agents/master_start.rs", "src/agents/command_feed.rs", "src/control/methods/launch.rs", "src/control/methods/desktop.rs", "src/control/methods/agents.rs", "tests/coordinator_master.py"]
+before = ["itest"]
+note = "An owned coordinator and two owned workers with their own tmux servers and the fixture Master: only the master worker starts one, start_master from B reaches A, the coordinator down leaves B with none, and master_worker moves it."
 
 [[test]]
 run = "python3 tests/coordinator.py"

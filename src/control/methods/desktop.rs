@@ -30,6 +30,9 @@ fn owner_only(control: &mut Control, name: &str) -> Result<()> {
 /// Where the Master agent's pane is; see [`vendetta_protocol::rpc::desktop::MasterLocation`].
 fn master_location(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let vendetta_protocol::rpc::desktop::MasterLocation {} = serde_json::from_value(arguments)?;
+    if let Some(why) = crate::agents::master_start::elsewhere() {
+        anyhow::bail!(why);
+    }
     let project = control
         .master_project()
         .context("No Master is configured on this tmux server")?
