@@ -492,6 +492,9 @@ struct NewAgentSheet: View {
     @State private var request = ""
     /// The project a new manager starts in, chosen before starting it.
     @State private var chosen: String?
+    /// The place picked for the chosen project; nil is its default.
+    @State private var chosenPlace: String?
+    @State private var pickingPlace = false
     @State private var query = ""
     @State private var provider = ""
     /// The model and effort chosen; nil leaves the provider's own.
@@ -555,6 +558,7 @@ struct NewAgentSheet: View {
                     } header: {
                         Text("Project")
                     }
+                    placeSection
                     Section {
                         TextField("What should it do?", text: $message, axis: .vertical)
                             .lineLimit(3...8)
@@ -578,8 +582,9 @@ struct NewAgentSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                // A manager always waits for Start; an agent does when its project was named, or in Simple mode.
-                if managing || project != nil || simple {
+                // A manager always waits for Start; an agent does when its project was named, in Simple
+                // mode, or once a project that asks where is chosen.
+                if managing || project != nil || simple || chosenSession?.offersPlaces == true {
                     ToolbarItem(placement: .confirmationAction) {
                         let session = launchProjects.first { $0.name == chosen }
                         Button {
@@ -589,7 +594,7 @@ struct NewAgentSheet: View {
                             if starting != nil { ProgressView() } else { Text("Start") }
                         }
                         .fontWeight(.semibold)
-                        .disabled(session == nil || starting != nil)
+                        .disabled(session == nil || starting != nil || placeRefuses)
                         .accessibilityLabel(session.map { "Start the \(managing ? "manager" : "agent") in \($0.name)" } ?? "Start")
                         .accessibilityIdentifier(managing ? "start-manager" : "start-agent")
                     }
@@ -620,6 +625,16 @@ struct NewAgentSheet: View {
                 async let containers: Void = model.refreshContainerProjects()
                 await model.refreshProjects()
                 await containers
+            }
+            // Another project starts on its own default.
+            .onChange(of: chosen) { chosenPlace = nil }
+            .sheet(isPresented: $pickingPlace) {
+                if let session = chosenSession, let place = session.place(chosenPlace) {
+                    PlacePickerSheet(project: session, chosen: place.place) { picked in
+                        chosenPlace = picked == session.defaultPlace ? nil : picked
+                    }
+                    .presentationDetents([.medium, .large])
+                }
             }
             .sheet(isPresented: $makingProject, onDismiss: {
                 Task {
@@ -660,6 +675,7 @@ struct NewAgentSheet: View {
             }
         }
         projectSection
+        placeSection
         if managing {
             Section {
                 TextField("What should it get done? Optional.", text: $request, axis: .vertical)
@@ -686,6 +702,32 @@ struct NewAgentSheet: View {
         ProjectSession.launchable(
             model.projects, containers: model.containerProjects[""] ?? [],
             received: kind == .manager ? [] : (model.shares?.received ?? []), jobs: model.jobs)
+    }
+
+    /// The project chosen, before Start.
+    private var chosenSession: ProjectSession? { launchProjects.first { $0.name == chosen } }
+
+    /// Whether the chosen project's place refuses the start, which then waits for another.
+    private var placeRefuses: Bool {
+        guard let session = chosenSession, !session.isChats, session.group == nil, let place = session.place(chosenPlace)
+        else { return false }
+        return !ProjectPlace.starts(place)
+    }
+
+    /// Where the chosen project's agent starts: its place, which opens the
+    /// project's places, and what starting there does, or why it cannot.
+    @ViewBuilder
+    private var placeSection: some View {
+        if let session = chosenSession, !session.isChats, session.group == nil, !session.places.isEmpty,
+            let place = session.place(chosenPlace)
+        {
+            Section {
+                PlaceButton(project: session, place: place) { pickingPlace = true }
+                    .disabled(starting != nil)
+            } header: {
+                Text("Place")
+            }
+        }
     }
 
     /// The provider the choices are for: the chosen one, or the default.
@@ -792,8 +834,9 @@ struct NewAgentSheet: View {
     @ViewBuilder
     private var projectSection: some View {
         let managing = kind == .manager
-        // A project is chosen for a manager, for an agent whose project was named, and in Simple mode.
-        let picking = managing || project != nil || simple
+        // A project is chosen for a manager, for an agent whose project was named, in Simple mode,
+        // and once one that asks where is chosen.
+        let picking = managing || project != nil || simple || chosenSession?.offersPlaces == true
         let state = model.state
         let live = Dictionary(grouping: state.topics.values.filter { !$0.master && $0.state != .exited }, by: state.projectName)
             .mapValues(\.count)
@@ -834,7 +877,7 @@ struct NewAgentSheet: View {
             }
             ForEach(shown) { session in
                 Button {
-                    if managing || simple {
+                    if managing || simple || session.offersPlaces {
                         Haptics.select()
                         if simple {
                             withAnimation(.snappy) { chosen = session.name }
@@ -873,7 +916,7 @@ struct NewAgentSheet: View {
                             Text(model.machineOnly).font(.caption).foregroundStyle(.secondary)
                         } else if starting == session.id && !managing && !simple {
                             ProgressView()
-                        } else if here && !managing && !simple && session.name == project {
+                        } else if here && !managing && !simple && session.name == project && !session.offersPlaces {
                             Text("Start").font(.subheadline.weight(.semibold)).foregroundStyle(.tint)
                         } else if picking && chosen == session.name {
                             Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.tint)
@@ -884,7 +927,7 @@ struct NewAgentSheet: View {
                 .disabled(starting != nil || machineRefuses(session))
                 .accessibilityAddTraits(picking && chosen == session.name ? .isSelected : [])
                 .accessibilityHint(
-                    managing || simple ? "Chooses this project" : "Starts an agent in this project")
+                    managing || simple || session.offersPlaces ? "Chooses this project" : "Starts an agent in this project")
                 .accessibilityIdentifier("new-agent-project-\(session.id)")
             }
             if !otherProjects && query.isEmpty {
@@ -973,7 +1016,8 @@ struct NewAgentSheet: View {
         let first = message.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             let started = await model.startAgent(
-                in: session, provider: provider(for: session), pick: pick, prompt: simple ? first : "")
+                in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
+                prompt: simple ? first : "")
             guard starting == session.id else { return }
             starting = nil
             if started {
@@ -988,7 +1032,8 @@ struct NewAgentSheet: View {
         starting = session.name
         Task {
             let started = await model.startAgent(
-                in: session, provider: provider(for: session), pick: pick, manager: true, members: team,
+                in: session, place: session.name == chosen ? chosenPlace : nil, provider: provider(for: session), pick: pick,
+                manager: true, members: team,
                 task: request, team: teamPick)
             guard starting == session.name else { return }
             starting = nil
