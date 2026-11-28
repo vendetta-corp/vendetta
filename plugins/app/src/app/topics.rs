@@ -24,11 +24,11 @@ impl State {
             }
             None => state,
         };
+        // The router names a chat `PROJECT / TITLE` by its project's name.
         let project = topic
             .group
-            .as_ref()
-            .and_then(|group| self.persisted.groups.get(group))
-            .map(|project| crate::project_label(project));
+            .as_deref()
+            .and_then(|group| self.group_label(group));
         wire::Topic {
             id: topic.id.clone(),
             title: wire::clean_title(name, project.as_deref()),
@@ -124,6 +124,19 @@ impl State {
                 (shared.is_none() && self.persisted.group_names.contains_key(id))
                     .then(|| project.to_owned())
             },
+        }
+    }
+
+    /// A group's project as people see it: its record's name, or its key's
+    /// label when the key is a name (with its sharer, for a shared one).
+    pub(crate) fn group_label(&self, id: &str) -> Option<std::borrow::Cow<'_, str>> {
+        match self.persisted.group_names.get(id) {
+            Some(name) => Some(name.as_str().into()),
+            None => self
+                .persisted
+                .groups
+                .get(id)
+                .map(|project| crate::project_label(project)),
         }
     }
 
@@ -530,9 +543,9 @@ pub(super) fn titled(state: &State, topic: Option<&str>) -> (String, Option<Stri
         Some(meta) => {
             let project = meta
                 .group
-                .as_ref()
-                .and_then(|group| state.persisted.groups.get(group))
-                .map(|project| crate::project_label(project).into_owned());
+                .as_deref()
+                .and_then(|group| state.group_label(group))
+                .map(std::borrow::Cow::into_owned);
             (state.wire_topic(meta).title, project)
         }
         None => ("Vendetta".into(), None),
