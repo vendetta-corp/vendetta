@@ -60,6 +60,14 @@ or your own reverse proxy. Workers then join with the `https://` URL.
 State is in `~/.local/state/vendetta-coordinator`: `workers.json` keeps each worker's
 name, public keys, and a digest of its token, never the token.
 
+## When the coordinator is down
+
+Agents keep running on their workers. An app paired through the coordinator connects to
+one of its workers directly once the coordinator has been silent for 10 seconds, with
+the same pairing: the worker that served it last, else the first that answers. The app
+shows "Direct to NAME" while it is there, tries the coordinator every 30 seconds, and
+moves back once it answers.
+
 ## Add a worker
 
 On the coordinator:
