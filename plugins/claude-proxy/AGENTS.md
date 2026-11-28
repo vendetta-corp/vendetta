@@ -46,6 +46,9 @@ These rules are the owner's: change them only when asked, and add new ones here,
   of the file as it is. The token never leaves the plugin: not to a target, a log, or an
   error. Not signed in, or a renewal refused, is "Needs sign-in on your side" in the picker
   and "couldn't start on ADMIN's side" for the target, never a sign-in it can't complete.
+  A server's `headersHelper` runs once at a time, its whole process group ended at its
+  30 s limit, and after a failure pauses (15 s, doubling to 5 min) with the target told the
+  server couldn't start, so a slow password manager is never asked once per connection.
   A skill with a credential-named file or secret-shaped content is never shared. A person's
   own skill or server of the same name wins in each machine of theirs (the admin's container
   projects' too); the host's Claude folders are the admin's, never a person's own. The admin's changes reach people with no

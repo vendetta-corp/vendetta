@@ -136,7 +136,8 @@ for a server). Nothing is shared until you pick it.
   content's SHA-256 in `reviewed`; any change flags it again.
 - **MCP servers** run on your side, as you: a stdio server is started for each connection
   with its command and environment, an HTTP one reached with its `headers` (or what its
-  `headersHelper` prints within 10 seconds). A server that won't start shows as unavailable ("Couldn't start") in
+  `headersHelper` prints within 30 seconds: run once for all connections starting meanwhile,
+  and after a failure not again for 15 seconds, doubling with each failure up to 5 minutes). A server that won't start shows as unavailable ("Couldn't start") in
   your picker, why in the Claude proxy's log only; their Claude is told "NAME couldn't start on
   YOUR side", and it starts for them once it can. The target's Claude runs `vendetta mcp-bridge SOCKET`, its tools
   named `mcp__plugin_shared_NAME__TOOL`. The definition never leaves the plugin. A server

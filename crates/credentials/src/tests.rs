@@ -314,3 +314,77 @@ fn environment_source_subprocess() {
             .is_err()
     );
 }
+
+#[test]
+fn a_timed_out_helper_takes_the_programs_it_started_with_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let pid_file = directory.path().join("pid");
+    // A wrapper that started a lookup of its own, as a password manager's
+    // wrapper does, then stalls.
+    let source = script(
+        directory.path(),
+        "sleep 30 &\nprintf '%s' \"$!\" > \"$1\"\nexec sleep 30",
+        &[pid_file.to_str().unwrap()],
+    );
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(
+        source
+            .load_with_limits(&AtomicBool::new(false), deadline, 4096)
+            .is_err()
+    );
+    let pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Killed at once; reaped by init a moment later.
+    let gone = Instant::now() + Duration::from_secs(5);
+    while unsafe { libc::kill(pid, 0) } == 0
+        && fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+            !stat
+                .rsplit(')')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .starts_with('Z')
+        })
+    {
+        assert!(Instant::now() < gone, "the helper's own child outlived it");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn callers_of_one_command_share_its_single_load() {
+    let directory = tempfile::tempdir().unwrap();
+    let runs = directory.path().join("runs");
+    let source = script(
+        directory.path(),
+        "echo run >> \"$1\"\nsleep 1\nprintf synthetic-token",
+        &[runs.to_str().unwrap()],
+    );
+    let stop = AtomicBool::new(false);
+    let tokens: Vec<_> = thread::scope(|scope| {
+        let loads: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    source.load_with_limits(&stop, Instant::now() + Duration::from_secs(10), 4096)
+                })
+            })
+            .collect();
+        loads
+            .into_iter()
+            .map(|load| load.join().unwrap().unwrap())
+            .collect()
+    });
+    assert!(tokens.iter().all(|token| token == "synthetic-token"));
+    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    // Once it landed, the next caller loads again.
+    assert_eq!(
+        source
+            .load_with_limits(&stop, Instant::now() + Duration::from_secs(10), 4096)
+            .unwrap(),
+        "synthetic-token"
+    );
+    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 2);
+}
