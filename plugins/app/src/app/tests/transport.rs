@@ -451,3 +451,41 @@ fn timers_show_once_and_are_found_by_their_alert() {
     );
     assert_eq!(hub.lock().unread(), 0);
 }
+
+#[test]
+fn a_send_held_back_by_the_state_is_refused_for_later_never_left_hanging() {
+    let (_directory, hub, mut app) = hub();
+    let destination = topic(&mut app);
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = {
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let _state = hub.lock();
+            held_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        })
+    };
+    held_rx.recv().unwrap();
+    let error = app
+        .send_tracked(&destination, &rendered(json!({"text":"final answer"})))
+        .unwrap_err();
+    let refused = error
+        .downcast_ref::<crate::Refused>()
+        .expect("a send that never started is refused, so the router sends it later");
+    assert_eq!(refused.retry_after, Some(SEND_RETRY));
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    assert!(
+        hub.lock().snapshot_json()["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    app.send_tracked(&destination, &rendered(json!({"text":"final answer"})))
+        .unwrap();
+    let snapshot = hub.lock().snapshot_json();
+    let messages = snapshot["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["text"], "final answer");
+}
