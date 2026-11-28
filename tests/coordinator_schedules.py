@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Schedules on the coordinator, on owned processes only: one owned coordinator and two
+owned workers, A (enrolled first, so the Master's) and B, each with its own tmux server and
+scheduler. A run here is one history entry on the worker that fired it: each schedule starts
+`omp`, which on these workers is a stand-in that exits at once, so no provider ever runs.
+
+A schedule placed on B fires once, on B. With the coordinator stopped before it is due, B
+fires it from its cache and tells the claim on relink, still once, while changes are refused
+coordinator_unreachable. A claim from a worker that is not the target is refused lease_stale.
+A schedule with no place fires on the Master's worker."""
+import base64
+import contextlib
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import owned_worker
+from coordinator import BINARY, Coordinator, cli
+from coordinator_leases import RawLink
+from fixtures import waiting  # noqa: E402
+
+WAIT = 60
+
+
+def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='vendetta-cs-') as temporary, contextlib.ExitStack() as stack:
+        temp = Path(temporary)
+        base = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
+
+        def environment(name):
+            env = {**base, 'XDG_STATE_HOME': str(temp / name / 'state'),
+                   'XDG_CONFIG_HOME': str(temp / name / 'config'),
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': '200'}
+            (temp / name / 'config/vendetta').mkdir(parents=True)
+            return env
+
+        coordinator_env = environment('coordinator')
+        port = waiting.free_port()
+        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n')
+        control = [None]
+
+        def start_coordinator():
+            log = open(temp / 'coordinator.log', 'ab')
+            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                       stdout=log, stderr=log)
+            stack.callback(lambda: (process.poll() is None and process.terminate(), process.wait(timeout=WAIT)))
+
+            def answers():
+                try:
+                    control[0] = Coordinator(coordinator_env, 'schedules-test')
+                    control[0].call('list_workers')
+                    return True
+                except OSError:
+                    return False
+            waiting.wait(answers, 'The coordinator did not start', WAIT)
+            return process
+        coordinator = start_coordinator()
+
+        workers = {}
+        for name in ('a', 'b'):
+            env = environment(name)
+            stand_in = temp / name / 'bin/omp'
+            stand_in.parent.mkdir()
+            stand_in.write_text('#!/bin/sh\nexit 3\n')
+            stand_in.chmod(0o755)
+            env['PATH'] = str(stand_in.parent) + os.pathsep + env['PATH']
+            socket = str(temp / name / 'tmux.sock')
+            config = temp / name / 'worker.toml'
+            config.write_text(owned_worker.tmux_table(socket))
+            tmux = ['tmux', '-S', socket]
+            subprocess.run([*tmux, '-f', '/dev/null', 'new-session', '-d', '-s', 'Work', 'sleep 900'],
+                           env=env, check=True)
+            stack.callback(lambda tmux=tmux, env=env: subprocess.run([*tmux, 'kill-server'], env=env,
+                                                                    capture_output=True))
+            stack.enter_context(owned_worker.worker(BINARY, socket, config, env, temp / f'{name}.log'))
+            worker = dict(env=env, config=config, control=owned_worker.Control(env, f'schedules-{name}'),
+                          state=temp / name / 'state/vendetta/schedules/state.json')
+            workers[name] = worker
+        url = f'http://127.0.0.1:{port}'
+        for name in ('a', 'b'):
+            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                     capture_output=True, text=True, timeout=WAIT)
+            assert invited.returncode == 0, invited
+            joined = cli(workers[name]['env'], workers[name]['config'], 'coordinator', 'join', url,
+                         invited.stdout.strip(), '--name', name)
+            assert joined.returncode == 0, joined
+            workers[name]['id'] = json.loads(
+                (temp / name / 'state/vendetta/coordinator/enrollment.json').read_text())['worker_id']
+        a, b = workers['a'], workers['b']
+
+        def status(worker):
+            return worker['control'].call('coordinator_status')['state']
+        for worker in (a, b):
+            waiting.wait(lambda: status(worker) == 'linked', 'A worker did not link', WAIT)
+            assert worker['control'].call('start_scheduler')['running'] is True
+            stack.callback(lambda worker=worker: worker['control'].call('stop_scheduler', timeout=30))
+
+        def log(name):
+            return (temp / f'{name}.log').read_text(errors='replace')[-3000:]
+
+        def listed(worker, id):
+            return next((record for record in worker['control'].call('list_schedules')['schedules']
+                         if record['schedule']['id'] == id), None)
+
+        def runs(worker, id):
+            return worker['control'].call('schedule_history', {'id': id})['history']
+
+        def schedule(id, seconds, place=None):
+            due = datetime.fromtimestamp(int(time.time()) + seconds, timezone.utc)
+            config = dict(id=id, at=due.isoformat(), provider='omp', new=True, cwd=str(temp),
+                          tmux_session='Work', prompt=f'PROMPT {id}')
+            if place:
+                config['place'] = place
+            return due, config
+
+        def targeted(id, worker_id):
+            """Both workers cache `id`, targeted at `worker_id`: its record there."""
+            def both():
+                records = [listed(worker, id) for worker in (a, b)]
+                if all(record and (record.get('target') or {}).get('worker') == worker_id
+                       for record in records):
+                    return records[0]
+                return None
+            return waiting.wait(both, lambda: f'{id} is not cached on both, at {worker_id}: '
+                                f'{[listed(w, id) for w in (a, b)]} {log("a")} {log("b")}', WAIT)
+
+        def fired(worker, id, due):
+            events = waiting.wait(lambda: (lambda events: events if events and events[-1]['finished_ms']
+                                           else None)(runs(worker, id)),
+                                  lambda: f'{id} did not run: {log("a")} {log("b")}', WAIT)
+            assert len(events) == 1 and events[0]['started_ms'] >= int(due.timestamp()) * 1000, events
+            return events
+
+        def told(id, due):
+            """The coordinator has the target's claim: both caches say it ran."""
+            def heard():
+                records = [listed(worker, id) for worker in (a, b)]
+                return all(record and record.get('last_claimed_at')
+                           and datetime.fromisoformat(record['last_claimed_at']) == due
+                           and (record.get('last_outcome') or {}).get('finished') for record in records)
+            waiting.wait(heard, lambda: f'The claim of {id} was not told: '
+                         f'{[listed(w, id) for w in (a, b)]}', WAIT)
+
+        # A schedule placed on B, made on A: B fires it, once; A never does.
+        due, config = schedule('on-b', 5, place='b')
+        created = a['control'].call('create_schedule', config)
+        assert created['place'] == 'b', created
+        record = targeted('on-b', b['id'])
+        assert record['target']['epoch'] >= 1, record
+        fired(b, 'on-b', due)
+        told('on-b', due)
+        assert runs(a, 'on-b') == [], runs(a, 'on-b')
+        # Each worker's view lists it: the same schedules everywhere.
+        assert [r['schedule']['id'] for r in a['control'].call('list_schedules')['schedules']] == \
+            [r['schedule']['id'] for r in b['control'].call('list_schedules')['schedules']]
+        print('PASS a schedule placed on B fires once on B, listed on both')
+
+        # The coordinator stops before the next is due: B fires it from its cache, and tells
+        # the claim once it relinks. Changes wait for the coordinator.
+        due, config = schedule('bounce', 12, place='b')
+        b['control'].call('create_schedule', config)
+        targeted('bounce', b['id'])
+        coordinator.terminate()
+        coordinator.wait(timeout=WAIT)
+        for worker in (a, b):
+            waiting.wait(lambda: status(worker) != 'linked', 'A worker did not see the coordinator go', WAIT)
+        refused = a['control'].call('create_schedule', schedule('later', 600, place='b')[1], error=True)
+        assert 'coordinator_unreachable' in refused, refused
+        refused = b['control'].call('disable_schedule', {'id': 'bounce'}, error=True)
+        assert 'coordinator_unreachable' in refused, refused
+        fired(b, 'bounce', due)
+        assert 'bounce' in json.loads(b['state'].read_text()).get('unsynced', []), 'The offline claim was not kept'
+        assert listed(a, 'bounce').get('last_claimed_at') is None, 'A heard a claim with the coordinator down'
+        coordinator = start_coordinator()
+        for worker in (a, b):
+            waiting.wait(lambda: status(worker) == 'linked', 'A worker did not relink', WAIT)
+        told('bounce', due)
+        waiting.wait(lambda: not json.loads(b['state'].read_text()).get('unsynced'),
+                     'B still holds the claim it told', WAIT)
+        time.sleep(1)
+        assert len(runs(b, 'bounce')) == 1 and runs(a, 'bounce') == [], (runs(b, 'bounce'), runs(a, 'bounce'))
+        print('PASS with the coordinator bounced, B fires it once from its cache and tells the claim on relink')
+
+        # A claim from a worker that is not the target is refused, as a third worker's link.
+        invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                 capture_output=True, text=True, timeout=WAIT)
+        key = base64.b64encode(bytes(32)).decode()
+        join = RawLink(port, {'join': {
+            'code': invited.stdout.strip(), 'name': 'x', 'os': 'linux', 'arch': 'x86_64',
+            'version': '0', 'build': 'x', 'identity_pub': key, 'seal_pub': key}})
+        join.close()
+        joined = join.answer['joined']
+        raw = RawLink(port, {'hello': {'worker_id': joined['worker_id'], 'token': joined['token'],
+                                       'protocol': 1, 'version': '0', 'build': 'x'}})
+        assert 'welcome' in raw.answer, raw.answer
+        stack.callback(raw.close)
+        raw.send({'open': {'c': 1}})
+        record = listed(a, 'on-b')
+        for request_id, target in enumerate((record['target'],
+                                             {'worker': joined['worker_id'], 'epoch': record['target']['epoch']},
+                                             {**record['target'], 'epoch': record['target']['epoch'] + 1}), 1):
+            answer = raw.call(request_id, 'schedules_claim',
+                              {'record': {**record, 'target': target, 'last_claimed_minute': 1}})
+            assert (answer.get('error') or '').startswith('lease_stale'), answer
+        raw.close()
+        assert listed(a, 'on-b')['last_claimed_minute'] == record['last_claimed_minute']
+        print('PASS a claim from a worker that is not the target is refused lease_stale')
+
+        # No place: the Master's worker, A, fires it, though B made it.
+        due, config = schedule('no-place', 5)
+        b['control'].call('create_schedule', config)
+        targeted('no-place', a['id'])
+        fired(a, 'no-place', due)
+        told('no-place', due)
+        assert runs(b, 'no-place') == [], runs(b, 'no-place')
+        print('PASS a schedule with no place fires on the Master\'s worker')
+
+
+if __name__ == '__main__':
+    sys.exit(main())
