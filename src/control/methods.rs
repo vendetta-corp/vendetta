@@ -242,6 +242,10 @@ pub(crate) struct Control {
     /// The coordinator's link: other workers' calls, answered with this
     /// worker's own entries only, never the fleet's it got back.
     coordinator_link: bool,
+    /// Lists only machines' agents and conversations, never this host's:
+    /// a person's link, whose shares are container projects alone, so no
+    /// listing it makes needs a scan of `/proc` or the hosts.
+    machines_only: bool,
 }
 
 /// How one prompt names the conversation it goes to.
@@ -450,6 +454,7 @@ impl Control {
             fleet_handles: Default::default(),
             without_peers: false,
             coordinator_link: false,
+            machines_only: false,
         }
     }
 
@@ -472,6 +477,13 @@ impl Control {
     /// connection's or the worker's, or on one fresh scan. Never for a write.
     pub(crate) fn read<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
         self.one_scan(RECENT_SCAN, read)
+    }
+
+    /// [`Self::read`] for a caller that hears `agents` and `history` events:
+    /// the watcher's scan they were published from serves for
+    /// [`RECENT_READ`], since whatever changed since brings another event.
+    pub(crate) fn read_published<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.one_scan(RECENT_READ, read)
     }
 
     /// Keeps this control to the host's own agents.
@@ -580,9 +592,27 @@ impl Control {
         self
     }
 
+    /// See [`Self::machines_only`]'s field: listings leave out this host's
+    /// own agents, conversations, and panes.
+    pub(crate) fn machines_only(mut self) -> Self {
+        self.machines_only = true;
+        self
+    }
+
+    /// Whether listings leave out this host's own agents and panes.
+    pub(crate) fn is_machines_only(&self) -> bool {
+        self.machines_only
+    }
+
     /// The host's panes, from this call's scan.
     pub(crate) fn host_panes(&mut self) -> Result<Vec<Pane>> {
         Ok(self.snapshot()?.1)
+    }
+
+    /// See [`crate::agents::discovery::Monitor::reuse_table`]: for the
+    /// watcher's passes that a changed status record alone asked for.
+    pub(crate) fn reuse_process_table(&mut self, within: Option<std::time::Duration>) {
+        self.monitor.reuse_table(within);
     }
 
     /// The next scan reads the host afresh.
@@ -3670,6 +3700,11 @@ impl Control {
     }
 
     fn call_host(&mut self, name: &str, arguments: Value) -> Result<Value> {
+        if self.machines_only
+            && let Some(empty) = Self::host_listing_left_out(name)
+        {
+            return Ok(empty);
+        }
         let (_, handler) = METHODS
             .iter()
             .flat_map(|methods| methods.iter())
@@ -3683,6 +3718,23 @@ impl Control {
             self.acted(&arguments, value);
         }
         result
+    }
+
+    /// This host's own part of a listing, empty, for a control that lists
+    /// only machines; `None` for any other call.
+    fn host_listing_left_out(name: &str) -> Option<Value> {
+        Some(match name {
+            "list_agents" => json!({"agents": []}),
+            "list_history" => json!({"entries": []}),
+            "overview" => {
+                let mut board = json!({"as_of_ms": chrono::Utc::now().timestamp_millis()});
+                for section in crate::people::remote::SECTIONS {
+                    board[section] = json!([]);
+                }
+                board
+            }
+            _ => return None,
+        })
     }
 
     /// A manager acted on members, or the owner did: their reminders, the

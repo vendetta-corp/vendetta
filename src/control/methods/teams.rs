@@ -56,8 +56,11 @@ fn team_update(control: &mut Control, _name: &str, arguments: Value) -> Result<V
 
 fn teams(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     empty(&arguments)?;
-    // Listing first names each new conversation in its team.
-    control.call("list_agents", json!({}))?;
+    // Listing first names each new conversation in its team; a control
+    // that lists only machines has none of this host's to name.
+    if !control.is_machines_only() {
+        control.call("list_agents", json!({}))?;
+    }
     let teams = crate::agents::teams::current();
     let mut managers = serde_json::Map::new();
     for team in teams.managers.values() {
