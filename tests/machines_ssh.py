@@ -291,6 +291,14 @@ listen = "{relay_socket}"
             assert run(['git', '-C', str(bare), 'log', '-1', '--format=%s', 'from-box'],
                        env=quiet).stdout.strip() == 'from the box'
             assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
+            # Its record is made once its link reports the clone, its checkout there.
+            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
+
+            def record_of(id):
+                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
+            wait(lambda: (lambda r: r and any(c['place'] == 'gitdemo' for c in r['checkouts']))(record_of(git_id)),
+                 lambda: f'gitdemo\'s record, its checkout on its machine: {control.call("list_projects")}',
+                 timeout=60)
             run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
             # No longer a container project either, as `machine project remove` leaves it.
             listed_projects = scratch / 'state/vendetta/machines/projects.json'
@@ -301,10 +309,6 @@ listen = "{relay_socket}"
 
             # Its record outlives its machine: a launch by it makes the project's own container again, on
             # the box it names, cloned from its origin, and starts there.
-            git_id = f'git:{git_proxy.HOST}/owner/gitdemo'
-
-            def record_of(id):
-                return next((p for p in control.call('list_projects')['projects'] if p['id'] == id), None)
             gitdemo = wait(lambda: (lambda r: r if r and not any(c['place'] == 'gitdemo' for c in r['checkouts'])
                                     else None)(record_of(git_id)),
                            lambda: f'the removed machine\'s record, its checkout gone: {record_of(git_id)}',
