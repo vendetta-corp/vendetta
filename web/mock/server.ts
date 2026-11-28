@@ -210,8 +210,11 @@ Bun.serve({
       return set.error ? new Response(set.error, { status: 400 }) : new Response("set");
     }
     if (url.pathname === "/on-workers") {
-      // A coordinator's: acme-art.shop's Checkout copy runs on worker vm; the next snapshot says so.
+      // A coordinator's: acme-art.shop's Checkout copy runs on worker vm, in vm's own
+      // acme-art.shop, a second project of that name; the next snapshot says so.
       topics.t4.worker = { id: "00112233aabbccdd", name: "vm" };
+      groups.push({ id: "g-shop-vm", name: "acme-art.shop" });
+      topics.t4.group = "g-shop-vm";
       return new Response("on-workers");
     }
     if (url.pathname === "/chats-places") {

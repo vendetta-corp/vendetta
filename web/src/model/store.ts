@@ -435,6 +435,7 @@ export class AppStore {
   /** What each chat's draft has attached, as the chat list names it ("2 attachments"); the attachments are on this device. */
   draftMedia: Record<string, string> = readLocal("draftMedia", {});
   collapsed: string[] = readLocal("collapsed", []);
+  /** The chat list's folded project sections, by group: two projects may share a name. */
   collapsedProjects: string[] = readLocal("collapsedProjects", []);
   /** Projects whose every agent the list shows, past Agents per project, since See all. */
   expandedProjects: string[] = readLocal("expandedProjects", []);
@@ -768,13 +769,13 @@ export class AppStore {
   /** Unfolds the chat list where it lists a chat: its projects and every team above it. */
   reveal(topic: string) {
     if (!this.state.topics[topic]) return;
-    const listing = new Set(chat.tree(this.view, "", true).sections.filter((s) => s.topics.some((t) => t.id === topic)).map((s) => s.title));
+    const listing = new Set(chat.tree(this.view, "", true).sections.filter((s) => s.topics.some((t) => t.id === topic)).map((s) => s.id));
     this.unfold(listing, new Set(above(this.state, topic)));
   }
 
-  /** Unfolds a project in the chat list. */
+  /** Unfolds a project in the chat list: each of its sections, folded by their group. */
   revealProject(project: string) {
-    this.unfold(new Set([project]), new Set());
+    this.unfold(new Set(chat.tree(this.view, "", true).sections.filter((s) => s.title === project).map((s) => s.id)), new Set());
   }
 
   private unfold(projects: ReadonlySet<string>, managers: ReadonlySet<string>) {
@@ -1819,8 +1820,9 @@ export class AppStore {
     this.changed();
   }
 
-  toggleProject(name: string) {
-    this.collapsedProjects = this.collapsedProjects.includes(name) ? this.collapsedProjects.filter((x) => x !== name) : [...this.collapsedProjects, name].sort();
+  /** Folds or unfolds a project's section in the chat list, by its group. */
+  toggleProject(section: string) {
+    this.collapsedProjects = this.collapsedProjects.includes(section) ? this.collapsedProjects.filter((x) => x !== section) : [...this.collapsedProjects, section].sort();
     writeLocal("collapsedProjects", this.collapsedProjects);
     this.changed();
   }
