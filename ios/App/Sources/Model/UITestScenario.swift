@@ -57,7 +57,7 @@ struct UITestScenario {
 ///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
 ///   vendetta://mock-fleet/up     it answers again
 enum MockFleet {
-    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.mock.invalid/v1"]
+    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.mock.invalid/v1", "state": "linked"]
 
     nonisolated(unsafe) static var on = ProcessInfo.processInfo.environment["MUX_FLEET"] == "1"
     nonisolated(unsafe) static var down = false
@@ -80,7 +80,7 @@ enum MockFleet {
     }
 
     /// The coordinator's other worker, which serves only once desk fails.
-    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm.mock.invalid/v1"]
+    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm.mock.invalid/v1", "state": "linked"]
 
     /// The worker a chat's agent runs on, through the coordinator: desk's, but for a few on vm.
     static func worker(of topic: JSON) -> JSON {
