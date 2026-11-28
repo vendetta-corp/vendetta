@@ -6,9 +6,12 @@ public enum ProjectPlace {
     /// The worker's own place.
     public static let host = "host"
 
-    /// The place as a picker names it.
+    /// The place as a picker names it: on a coordinator a worker by its name and
+    /// a machine as "box on vm"; on a direct pairing the worker's own as "This computer".
     public static func title(_ place: String) -> String {
-        place == host ? "This computer" : place
+        if place == host { return "This computer" }
+        let parts = place.split(separator: "/", maxSplits: 1)
+        return parts.count == 2 ? "\(parts[1]) on \(parts[0])" : place
     }
 
     /// Its system and tags, as one line: "Linux · gpu, big".
@@ -23,13 +26,14 @@ public enum ProjectPlace {
         return [os, tags].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// Whether an agent can start there.
-    public static func starts(_ place: WireProjectPlace) -> Bool {
-        place.refused == nil && (place.checkout != nil || place.clonable)
+    /// Whether an agent can start there: in Chats, any place that does not refuse.
+    public static func starts(_ place: WireProjectPlace, chats: Bool = false) -> Bool {
+        place.refused == nil && (chats || place.checkout != nil || place.clonable)
     }
 
     /// What a start there does, or why it cannot.
-    public static func status(_ place: WireProjectPlace) -> String {
+    public static func status(_ place: WireProjectPlace, chats: Bool = false) -> String {
+        if chats, place.refused == nil { return "In a folder of its own there" }
         if let checkout = place.checkout, place.refused == nil { return "In \(shortPath(checkout))" }
         if place.clonable && place.refused == nil { return "Clones it there first" }
         if let reason = place.reason?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty { return reason }
