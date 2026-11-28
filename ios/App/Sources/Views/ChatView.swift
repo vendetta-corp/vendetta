@@ -272,7 +272,7 @@ struct ChatView: View {
                     } else if messages.isEmpty, let away, !model.hasOlder(topic) {
                         ContentUnavailableView(
                             "\(away.name) can't be reached", systemImage: "server.rack",
-                            description: Text(model.direct != nil ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))
+                            description: Text(model.unreachableDirect ? "Its messages show once the coordinator is back." : "Its messages show once it links again."))
                             .padding(.top, 80)
                     } else if messages.isEmpty {
                         ContentUnavailableView(
@@ -496,7 +496,7 @@ struct ChatView: View {
                         VoiceModeBar(voice: voice)
                             .transition(.opacity)
                     } else if let away {
-                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name, direct: model.direct != nil))
+                        UnreachableComposerNote(note: workerUnreachableNote(name: away.name, direct: model.unreachableDirect))
                     } else if let note = info?.access.composerNote {
                         // A Viewer, or a sharer who cannot be reached: nothing to send.
                         SharedComposerNote(note: note)
