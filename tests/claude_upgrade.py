@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_control  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 RELEASE = build.BIN
 BINARIES = ('vendetta', 'vendetta-host-tmux', 'vendetta-harness-claude')
@@ -83,7 +84,7 @@ def main():
             'hasCompletedOnboarding': True, 'theme': 'dark', 'projects': {},
             'customApiKeyResponses': {'approved': [KEY[-20:]], 'rejected': []}}))
         project = root / 'project'
-        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text('')
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}

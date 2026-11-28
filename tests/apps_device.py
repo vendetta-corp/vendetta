@@ -36,6 +36,7 @@ from fixtures import build, omp_extension, openai_model  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_transport  # noqa: E402
 import owned_worker  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path(__file__).resolve().parent
@@ -100,7 +101,7 @@ def main():
         shutil.copytree(ROOT / 'marketplace', Path(env['XDG_DATA_HOME']) / 'vendetta/marketplace/vendetta')
         for name in ('agent', 'project', 'sessions', 'out'):
             (temp / name).mkdir()
-        subprocess.run(['git', 'init', '-q', str(temp / 'project')], check=True)
+        subprocess.run(['git', 'init', '-q', str(temp / 'project')], check=True, env=git_env.clean())
         model = openai_model.serve(reply)
         (temp / 'agent/config.yml').write_text('startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')
         (temp / 'agent/models.yml').write_text(json.dumps({'providers': {'openai': {

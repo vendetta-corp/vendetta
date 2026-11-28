@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from app_transport import LAUNCHER, Client, wait_for  # noqa: E402
 from fixtures.waiting import free_port  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = build.BIN / 'vendetta'
@@ -36,7 +37,7 @@ BINARY = build.BIN / 'vendetta'
 def git(repo, *args):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
                            '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True,
-                          text=True, env={**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
+                          text=True, env={**git_env.clean(), 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
 
 
 def commit(repo, name, text, message):

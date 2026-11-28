@@ -24,6 +24,7 @@ import tempfile
 
 from app_transport import Client as BaseClient, free_port, wait_for
 from fixtures import build, openai_model, omp_extension  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 MARK = 'OWNED_RESUMED_PROMPT'
@@ -77,7 +78,7 @@ def main():
             env[variable] = str(directory)
         for name in ('agent', 'project', 'sessions', 'bin'):
             (root / name).mkdir()
-        subprocess.run(['git', 'init', '-q', str(root / 'project')], check=True)
+        subprocess.run(['git', 'init', '-q', str(root / 'project')], check=True, env=git_env.clean())
         server = openai_model.serve(reply)
         (root / 'agent/config.yml').write_text(
             'startup:\n  setupWizard: false\n  quiet: true\nmemory:\n  backend: off\n')

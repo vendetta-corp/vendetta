@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -114,7 +115,7 @@ def main():
         (config / 'settings.json').write_text(json.dumps({
             'permissions': {'allow': ['Agent', 'Task', 'Bash(python3:*)']}}))
         project = root / 'project'
-        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
         (root / 'config.toml').write_text(f'[plugins.host-tmux]\nsocket = {json.dumps(socket)}\n')
         state = root / 'state'
         state.mkdir(mode=0o700)

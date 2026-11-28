@@ -28,6 +28,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 # The fixture agent: what it is sent goes to a file; a command the test
 # leaves runs as its child, as an agent's tool would.
@@ -72,7 +73,7 @@ def tmux(*arguments):
 def git(repo, *arguments):
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=T', '-c', 'user.email=t@example.invalid',
                            '-c', 'commit.gpgsign=false', *arguments], check=True, capture_output=True,
-                          text=True, env={**ENV, 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
+                          text=True, env={**git_env.clean(ENV), 'GIT_CONFIG_GLOBAL': '/dev/null'}).stdout.strip()
 
 
 def commit(repo, name, text, message):
