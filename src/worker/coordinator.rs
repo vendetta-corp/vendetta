@@ -303,7 +303,9 @@ fn dial(url: &str, timeout: Duration) -> Result<Socket> {
         .next()
         .with_context(|| format!("{host} has no address"))?;
     let stream = TcpStream::connect_timeout(&address, timeout)
-        .with_context(|| format!("Connect to {host}:{port}"))?;
+        .with_context(|| {
+            format!("No coordinator answers at {host}:{port}: check the URL, and that `vendetta coordinator run` runs there")
+        })?;
     stream.set_read_timeout(Some(timeout))?;
     stream.set_write_timeout(Some(timeout))?;
     stream.set_nodelay(true)?;

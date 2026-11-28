@@ -87,6 +87,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// The devices paired with the coordinator's app, as JSON, as `vendetta app devices`.
+    Devices,
+    /// Revoke a device paired with the coordinator's app, by its ID as `devices` lists it,
+    /// here and on every worker it was copied to.
+    Revoke { id: String },
     /// Unenroll a worker, by name or id: its token is refused from now on.
     Remove { name: String },
     /// The enrolled workers, linked or not.
@@ -134,6 +139,8 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
         Command::Relay => crate::worker::relay::helper(),
         Command::Pair { json } => plugins::pair(json),
         Command::Status { json } => status::command(json),
+        Command::Devices => plugins::devices(),
+        Command::Revoke { id } => plugins::revoke(&id),
     }
 }
 
