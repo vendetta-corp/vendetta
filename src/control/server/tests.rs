@@ -135,6 +135,7 @@ fn subscribers_get_their_topics_in_order_and_resync_after_overflow() {
         1,
         Subscriber {
             topics: [Topic::History, Topic::Resync].into(),
+            listener: "pid:1".into(),
             queue,
             overflowed: overflowed.clone(),
         },

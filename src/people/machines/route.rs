@@ -679,6 +679,10 @@ fn after<'a>(argument: &'a [u8], marker: &[u8]) -> Option<&'a [u8]> {
 }
 
 fn attach_pane(control: &mut Control, link: &Link) -> Option<crate::hosts::host::Pane> {
+    // A person's link sees no host pane, so it never scans the hosts for one.
+    if control.is_machines_only() {
+        return None;
+    }
     attach_panes(control, link)
         .into_iter()
         .next()
