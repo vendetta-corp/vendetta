@@ -159,6 +159,20 @@ def main():
             control.call('list_agents')
             print('PASS apply places the release, runs harness installs, and restarts both workers healthy')
 
+            # The machines follow in the worker's own job, recorded with the apply.
+            last = json.loads((live_prefix / 'lib/vendetta/releases/last.json').read_text())
+            machines = last.get('machines') or {}
+            assert last['state'] == 'applied' and machines.get('state') == 'started' and machines.get('job'), last
+            assert 'machine update-all --wait' in result.stdout, result.stdout
+
+            def job():
+                return next((job for job in owned_worker.Control(env).call('jobs')['jobs']
+                             if job['id'] == machines['job']), None)
+            ended = waiting.wait(lambda: (lambda found: found if found and found['state'] != 'running'
+                                          else None)(job()), 'The machines\' job did not end', 60)
+            assert ended['state'] == 'done' and ended['kind'] == 'machines_update', ended
+            print('PASS once healthy, the update starts the worker\'s machines job and records it')
+
             broken = temp / 'broken/prefix'
             install(broken, BROKEN, 'v3')
             # A real vendetta packs the broken install.

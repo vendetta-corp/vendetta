@@ -346,8 +346,10 @@ fn control_connection(
                 "list_workers" => {
                     let _: ListWorkers = serde_json::from_value(params)?;
                     let mut workers = coordinator.registry.list();
+                    let machines = linked_machines(coordinator);
                     for worker in &mut workers {
                         worker.leases = coordinator.leases.held_by(&worker.id);
+                        worker.machines = machines.get(&worker.id).cloned().unwrap_or_default();
                     }
                     Ok(serde_json::to_value(ListWorkersReply { workers })?)
                 }
@@ -400,6 +402,43 @@ fn control_connection(
         connection.write(&Frame::response(id, result, "The answer is too large"));
     }
     Ok(())
+}
+
+/// Each linked worker's machines as its `list_machines` says, `outdated`
+/// when made from another image than that worker's install; one slow to
+/// answer is left out.
+fn linked_machines(
+    coordinator: &Coordinator,
+) -> std::collections::HashMap<String, Vec<vendetta_protocol::rpc::coordinator::WorkerMachine>> {
+    let Ok(listed) =
+        coordinator
+            .router
+            .handle("", "fleet_list", json!({"method": "list_machines"}))
+    else {
+        return Default::default();
+    };
+    listed["workers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|worker| {
+            let machines = worker["result"]["machines"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|machine| machine["name"] != vendetta_protocol::rpc::projects::HOST)
+                .map(
+                    |machine| vendetta_protocol::rpc::coordinator::WorkerMachine {
+                        name: machine["name"].as_str().unwrap_or_default().to_owned(),
+                        state: machine["state"].as_str().unwrap_or_default().to_owned(),
+                        version: None,
+                        outdated: machine["outdated"] == true,
+                    },
+                )
+                .collect();
+            Some((worker["id"].as_str()?.to_owned(), machines))
+        })
+        .collect()
 }
 
 /// The owner, on a coordinator: a caller no agent runs (docs/dev/coordinator.md).

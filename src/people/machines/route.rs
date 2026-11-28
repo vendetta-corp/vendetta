@@ -582,17 +582,26 @@ fn list_machines(links: &Links) -> Result<Value> {
                 }
                 _ => 0,
             };
-            json!({
-                "name": link.machine.name, "state": state_name(known.state),
-                "project": link.machine.name, "repo": link.machine.repo,
-                "image": known.image,
-                "image_current": built.as_ref().is_some_and(|built| match &link.machine.on_box {
+            let current = built
+                .as_ref()
+                .is_some_and(|built| match &link.machine.on_box {
                     // A box names its copy its own way.
                     Some((on, _)) => super::boxes::recorded(&context.state, on, &built.tag)
                         .is_some_and(|id| super::boxes::same_image(&id, &known.image)),
                     None => built.id == known.image,
-                }),
+                });
+            let made = matches!(
+                known.state,
+                Some(MachineState::Running | MachineState::Stopped | MachineState::Unreachable)
+            );
+            json!({
+                "name": link.machine.name, "state": state_name(known.state),
+                "project": link.machine.name, "repo": link.machine.repo,
+                "image": known.image,
+                "image_current": current,
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
+                // Made from another image than this install's: update-all moves it.
+                "outdated": made && !current,
                 "box": link.machine.on_box.as_ref().map(|(on, _)| on),
                 // Every machine image is Linux; its runtime says, once asked.
                 "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),

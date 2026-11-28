@@ -247,8 +247,12 @@ first and restarts on it. Then every worker fetches it, installs it, and restart
 scheduler and worker on it ([Releases](install.md#releases) says how), all at once.
 A worker is healthy once it reports so and relinks as the new build. If any is not
 healthy within its time, every one goes back to what it ran: the coordinator first,
-then each worker that took the release. Agents keep running throughout; machines are
-not recreated. The coordinator keeps the two newest releases of each platform.
+then each worker that took the release. Agents keep running throughout. Once healthy,
+each worker moves its machines onto the new image as
+[`machine update-all`](machines.md#updates) does; `vendetta coordinator rollout` shows
+how that went (`machines done`, or why not), which never rolls an update back, and
+`vendetta coordinator workers --json` marks a machine still on the old image `outdated`.
+The coordinator keeps the two newest releases of each platform.
 
 ## Projects
 

@@ -30,6 +30,10 @@ pub(crate) struct Outcome {
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
+    /// What the machines' job did after it applied: their own outcome,
+    /// which never rolls the update back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) machines: Option<super::machines::Machines>,
 }
 
 /// What a rollback restores: the units an apply replaced, and those it added.
@@ -65,11 +69,6 @@ pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
             prune(&layout, &revision, previous.as_deref());
             outcome(&layout, &revision, "applied", None)?;
             println!("Installed {revision}; the scheduler and the worker run on it");
-            // The worker is healthy on it: its machines follow, and a failure
-            // there leaves this update in place.
-            if let Err(error) = super::machines::update_machines(&layout) {
-                eprintln!("The machines did not update: {error:#}");
-            }
             Ok(())
         }
         Err(error) => {
@@ -521,13 +520,31 @@ fn outcome(
         revision: revision.to_owned(),
         state: state.to_owned(),
         error: error.map(str::to_owned),
+        machines: None,
     };
+    save(layout, &outcome)
+}
+
+/// The worker is healthy on the release just applied: its machines follow,
+/// started now and, with `wait`, followed to their end; what they did is
+/// kept with the apply's outcome.
+pub(super) fn machines_after(wait: bool) -> Result<super::machines::Machines> {
+    let layout = layout::Layout::new()?;
+    let machines = super::machines::update_machines(wait);
+    if let Some(mut outcome) = last(&layout) {
+        outcome.machines = Some(machines.clone());
+        save(&layout, &outcome)?;
+    }
+    Ok(machines)
+}
+
+fn save(layout: &layout::Layout, outcome: &Outcome) -> Result<()> {
     vendetta_protocol::write_atomic(
         &layout
             .releases
             .join(format!(".{LAST}.{}", std::process::id())),
         &layout.releases.join(LAST),
-        &serde_json::to_vec(&outcome)?,
+        &serde_json::to_vec(outcome)?,
         vendetta_protocol::Atomic::PRIVATE,
     )
 }
