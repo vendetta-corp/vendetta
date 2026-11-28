@@ -598,6 +598,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "Each case is its own isim process under MemoryMax=6G, all at once; SHOTS=DIR keeps the screenshots."
 
 [[test]]
+run = "ios/scripts/isim-fleet.sh --build"
+paths = ["ios/App/Sources/Views/RootView.swift", "ios/App/Sources/Model/AppModel.swift", "ios/App/Sources/Model/UITestScenario.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Session.swift", "crates/kit/src/connect.rs", "ios/scripts/isim-fleet.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "A light and a dark case, each its own isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-secrets.sh --build"
 paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/scripts/isim-secrets.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"

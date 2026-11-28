@@ -51,12 +51,56 @@ struct UITestScenario {
     }
 }
 
+/// A coordinator and one of its workers, for the fallback scenarios: the mock's one world served
+/// at two endpoints, the paired server (the coordinator) and `wss://desk.mock.invalid/v1`.
+///   MUX_FLEET=1             the coordinator names worker desk in welcome and snapshot
+///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
+///   vendetta://mock-fleet/up     it answers again
+enum MockFleet {
+    static let worker: JSON = ["id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.mock.invalid/v1"]
+
+    nonisolated(unsafe) static var on = ProcessInfo.processInfo.environment["MUX_FLEET"] == "1"
+    nonisolated(unsafe) static var down = false
+    /// The coordinator's sockets, to close when it goes down.
+    nonisolated(unsafe) private static var coordinator: [Weak] = []
+
+    private struct Weak { weak var socket: MockSocket? }
+
+    static func isWorker(_ url: URL) -> Bool { url.host?.hasPrefix("desk.") == true }
+
+    /// A socket to `url`, or nil while the coordinator is down.
+    static func admit(_ url: URL, _ socket: MockSocket) -> Bool {
+        guard !isWorker(url) else {
+            socket.worker = true
+            return true
+        }
+        if down { return false }
+        coordinator = coordinator.filter { $0.socket != nil } + [Weak(socket: socket)]
+        return true
+    }
+
+    /// `frame`, a welcome or snapshot, as `socket` gets it: the coordinator's names its workers.
+    static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
+        guard on, !socket.worker, case .object(var fields) = frame else { return frame }
+        fields["workers"] = [worker]
+        return .object(fields)
+    }
+
+    static func setDown(_ value: Bool) {
+        down = value
+        guard value else { return }
+        for entry in coordinator { entry.socket?.close() }
+        coordinator = []
+    }
+}
+
 final class MockServer: SocketFactory, @unchecked Sendable {
     static let token = "mock-token"
     static let code = "ABCDEFGHJKLMNPQRSTUV"
 
     func connect(_ url: URL) async throws -> SocketConnection {
         let socket = MockSocket()
+        guard MockFleet.admit(url, socket) else { throw SessionError(message: "Unavailable") }
         MockSocket.live = socket
         return socket
     }
@@ -212,6 +256,8 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     private var outbox: [String] = []
     private var waiter: CheckedContinuation<String, Error>?
     private var closed = false
+    /// A connection to a worker directly (MockFleet), not the paired server.
+    var worker = false
     var seq: UInt64 = 10
     private var nextId: UInt64 = 2_000_000
     /// How many sockets were made before this one: a newer one's model is the one in use.
@@ -1664,6 +1710,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     func push(_ frame: JSON) {
+        let frame = ["welcome", "snapshot"].contains(frame["type"].string ?? "") ? MockFleet.fields(frame, self) : frame
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
             if let waiter {
                 self.waiter = nil
