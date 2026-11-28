@@ -46,8 +46,15 @@ def main():
     upstream = http.server.ThreadingHTTPServer(('127.0.0.1', 0), proxy.Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix='vendetta-claude-sync-') as temporary, contextlib.ExitStack() as stack:
-        stack.callback(upstream.shutdown)
         temp = Path(temporary)
+
+        def logs_on_failure(kind, *_):
+            # What each process said, for a failure under load; the tokens are synthetic.
+            if kind is not None:
+                for log in sorted(temp.glob('*.log')):
+                    print(f'--- {log.name}\n' + log.read_text(errors='replace')[-3000:], file=sys.stderr)
+        stack.push(logs_on_failure)
+        stack.callback(upstream.shutdown)
         environ = {key: value for key, value in os.environ.items()
                    if not key.startswith(('CLAUDE', 'ANTHROPIC', 'TMUX'))}
         timers = {'VENDETTA_TEST_COORDINATOR_POLL_MS': '200', 'VENDETTA_TEST_LEASE_TTL_MS': str(TTL_MS),
