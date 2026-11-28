@@ -105,9 +105,78 @@ function writeMap(map: Map<string, Entry[]>, path = MAP) {
     JSON.stringify({ spec: EVERY, scheme: SCHEME, ran: group(every) }),
   ];
   for (const spec of specs) {
-    for (const entry of map.get(spec)!) lines.push(JSON.stringify({ ...entry, ran: group([...pairs(entry)].filter((pair) => !shared.has(pair))) }));
+    // Union merges keep every side's line: one recorded at an older text of the spec goes once
+    // one at its text now is there, and a line twice is written once.
+    const now = hash(readFileSync(join(WEB, spec), "utf8"));
+    const entries = map.get(spec)!;
+    const current = entries.some((entry) => entry.hash === now) ? entries.filter((entry) => entry.hash === now) : entries;
+    const texts = new Map<string, Entry[]>();
+    for (const entry of current) texts.set(entry.hash, [...(texts.get(entry.hash) ?? []), entry]);
+    for (const same of texts.values()) {
+      const entry = fold(same);
+      lines.push(JSON.stringify({ ...entry, ran: group([...pairs(entry)].filter((pair) => !shared.has(pair))) }));
+    }
   }
   writeFileSync(path, lines.join("\n") + "\n");
+}
+
+type History = {
+  /** The newest of these commits; null when one is not in this clone. */
+  newest(commits: string[]): string | null;
+  /** The files under web/src and web/mock that differ between two commits; null when one is not in this clone. */
+  between(from: string, to: string): Set<string> | null;
+};
+
+const history: History = {
+  newest(commits) {
+    try {
+      return git("rev-list", "--no-walk", "--date-order", ...commits).split("\n")[0] || null;
+    } catch {
+      return null;
+    }
+  },
+  between(from, to) {
+    try {
+      return new Set(git("diff", "--name-only", "--no-renames", from, to, "--", "web/src", "web/mock").split("\n").filter(Boolean));
+    } catch {
+      return null;
+    }
+  },
+};
+
+/**
+ * One line for a spec's lines at one text (union merges keep each side's): what any of them
+ * ran, at the newest commit, with every file that differs from another's commit as dirty, so
+ * each file any of them saw change still counts as changed. It can only select more.
+ */
+export function fold(entries: Entry[], git: History = history): Entry {
+  const unique = [...new Map(entries.map((entry) => [JSON.stringify(entry), entry])).values()];
+  if (unique.length === 1) return unique[0];
+  const ran: Record<string, Set<string>> = {};
+  for (const entry of unique) for (const [file, decls] of Object.entries(entry.ran)) for (const decl of decls) (ran[file] ??= new Set()).add(decl);
+  const commits = [...new Set(unique.map((entry) => entry.commit ?? ""))];
+  let commit: string | undefined = commits.includes("") ? undefined : (git.newest(commits) ?? undefined);
+  const dirty = new Set(unique.flatMap((entry) => entry.dirty ?? []));
+  for (const other of commits) {
+    if (commit === undefined || other === commit) continue;
+    const changed = git.between(other, commit);
+    if (!changed) commit = undefined;
+    else for (const file of changed) if (ran[file]) dirty.add(file);
+  }
+  const folded: Entry = {
+    spec: unique[0].spec,
+    hash: unique[0].hash,
+    tests: Math.max(...unique.map((entry) => entry.tests)),
+    seconds: Math.max(...unique.map((entry) => entry.seconds)),
+    projects: [...new Set(unique.flatMap((entry) => entry.projects))].sort(),
+    ran: Object.fromEntries(Object.keys(ran).sort().map((file) => [file, [...ran[file]].sort()])),
+  };
+  if (commit !== undefined) {
+    folded.commit = commit;
+    const files = [...dirty].filter((file) => ran[file]).sort();
+    if (files.length) folded.dirty = files;
+  }
+  return folded;
 }
 
 /** The named top-level declaration each line is in, of a file as it is now. */

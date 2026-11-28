@@ -12,4 +12,4 @@ current text.
   (`run.py --check` says so).
 - `E2E_IMPACT=1 bun run e2e [SPEC...]` (the map's command; `bun run e2e:impact` for all)
   records and updates the entries of the specs that passed: commit the map when it changes.
-  It merges by union (`.gitattributes`): duplicate lines for a spec both count.
+  It merges by union (`.gitattributes`): duplicate lines for a spec both count. Writing the map folds them into one line per spec text, at the newest commit with files that differ from the others' commits as dirty, so a fold can only select more.

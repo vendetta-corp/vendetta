@@ -35,6 +35,14 @@ These rules are the owner's (2026-11-28): change them only when asked.
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
   coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`). ntfy keeps quiet the same way.
 
+## The web page's policy
+
+`web/policy.txt`: `app_web.rs` `page_policy` puts the coordinator's workers' origins
+(socket and media) where it says `{workers}`, and nothing else, so a page from the
+coordinator reaches them while it is down; a page loaded before a worker joined
+reaches it after a reload. The dev server serves it on `?policy=ORIGIN,…`, and
+`e2e/fleet.spec.ts` falls back to a worker on another origin under it.
+
 ## Relay
 
 The coordinator's app and ntfy are relayed, not reimplemented: each control connection

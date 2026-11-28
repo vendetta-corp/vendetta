@@ -321,6 +321,8 @@ export class AppStore {
   link: LinkState = { kind: "idle" };
   /** The worker serving directly while the coordinator does not answer; null on the paired server. */
   direct: WorkerAddress | null = null;
+  /** Whether the paired server is a coordinator: it named workers to fall back to. */
+  coordinator = false;
   server?: string;
   hasCredentials = false;
   loaded = false;
@@ -407,7 +409,8 @@ export class AppStore {
   /** Streaming URLs for videos and audio files, one per blob, reused until near expiry. */
   readonly media = new MediaGrants({
     ask: (blob) => this.request({ type: "media", blob }, 20),
-    endpoint: () => this.server,
+    // A worker serving directly grants its own media, on its own origin.
+    endpoint: () => this.direct?.url ?? this.server,
     epoch: () => this.state.epoch,
     online: () => this.isOnline,
   });
@@ -850,13 +853,16 @@ export class AppStore {
     const saved = readLocal<string | null>("endpoints", null);
     if (saved) endpoints.load(saved);
     this.direct = null;
+    this.coordinator = endpoints.hasWorkers();
     const session = new Session({
       url,
       endpoints,
       onEndpoint: (direct) => {
         writeLocal("endpoints", endpoints.save());
-        if (direct?.id === this.direct?.id) return;
+        const coordinator = endpoints.hasWorkers();
+        if (direct?.id === this.direct?.id && coordinator === this.coordinator) return;
         this.direct = direct;
+        this.coordinator = coordinator;
         this.changed();
       },
       credentials: creds,
