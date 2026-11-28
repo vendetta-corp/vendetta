@@ -18,6 +18,12 @@ export function placeDetail(place: Wire.ProjectPlace): string {
 /** Whether an agent can start there. */
 export const placeStarts = (place: Wire.ProjectPlace): boolean => !place.refused && (!!place.checkout || place.clonable);
 
+/** Whether an agent of a project, Chats when `chats`, can start there: a Chats place does unless it refuses. */
+export const startsThere = (place: Wire.ProjectPlace, chats: boolean): boolean => (chats ? !place.refused : placeStarts(place));
+
+/** The places a project offers: Chats only those that do not refuse, every other project all. */
+export const placesOf = (project: ProjectSession): Wire.ProjectPlace[] => (project.chats ? (project.places ?? []).filter((p) => !p.refused) : (project.places ?? []));
+
 const home = (path: string) => path.replace(/^\/(?:home|Users)\/[^/]+(?=\/|$)/, "~");
 
 /** What a start there does, or why it cannot. */
@@ -40,21 +46,32 @@ export function placeStatus(place: Wire.ProjectPlace): string {
   }
 }
 
+/** What a start there does for a project, Chats when `chats`, or why it cannot. */
+export const statusThere = (place: Wire.ProjectPlace, chats: boolean): string => (chats && !place.refused && !place.checkout ? "Its own Chats" : placeStatus(place));
+
 /** The place a launch on `chosen` runs on: that one when listed, else the default; none when the record lists none. */
 export function placeOf(project: ProjectSession, chosen?: string): Wire.ProjectPlace | undefined {
-  const places = project.places ?? [];
+  const places = placesOf(project);
   return (chosen ? places.find((p) => p.place === chosen) : undefined) ?? places.find((p) => p.place === project.defaultPlace) ?? places[0];
 }
 
 /** Whether starting here asks where: one's own record with more than one place; with one, a tap starts it at once. */
-export const offersPlaces = (project: ProjectSession & { group?: string }): boolean => !project.chats && !project.group && !!project.id && (project.places?.length ?? 0) > 1;
+export const offersPlaces = (project: ProjectSession & { group?: string }): boolean => !project.group && !!project.id && placesOf(project).length > 1;
+
+/** The place a new agent of the project shows it starts on: none for a shared project, one with no record, or Chats with only this computer's. */
+export const shownPlace = (project: (ProjectSession & { group?: string }) | undefined, chosen?: string): Wire.ProjectPlace | undefined =>
+  project && !project.group && (project.chats ? placesOf(project).length > 1 : !!project.places?.length) ? placeOf(project, chosen) : undefined;
 
 /**
- * What `create` names for an agent: Chats nothing; a record its id, and the
+ * What `create` names for an agent: Chats its id and place when on another worker, else nothing; a record its id, and the
  * place away from its default; a project with no record its name and folder.
  */
 export function createArgs(project: ProjectSession, chosen?: string): { project?: string; cwd?: string; project_id?: string; place?: string } {
-  if (project.chats) return {};
+  if (project.chats) {
+    // No place, or this computer, is this worker's own Chats.
+    const place = placeOf(project, chosen)?.place;
+    return place && place !== HOST ? { project_id: project.id ?? "chats", place } : {};
+  }
   if (!project.id) return { project: project.name, cwd: project.cwd };
   const place = chosen && chosen !== project.defaultPlace && project.places?.some((p) => p.place === chosen) ? chosen : undefined;
   return { project_id: project.id, ...(place ? { place } : {}) };
