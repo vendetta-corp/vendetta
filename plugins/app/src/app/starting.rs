@@ -41,6 +41,9 @@ pub(crate) struct LaunchRecord {
     /// agents of this provider in this project.
     #[serde(default)]
     pub in_flight: bool,
+    /// Its agent exited before the router bound it: the chat reads exited.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exited: bool,
 }
 
 /// A start's first message as the worker takes it, kept in memory only.
@@ -82,6 +85,15 @@ impl StartRecord {
 impl State {
     pub(crate) fn start_of(&self, topic: &str) -> Option<&StartRecord> {
         self.persisted.topics.get(topic)?.start.as_ref()
+    }
+
+    /// A ready chat's agent exited before the router bound it; a `topic` event follows.
+    pub(crate) fn launch_exited(&mut self, topic: &str) -> Result<()> {
+        self.update_topic(topic, |meta| {
+            if let Some(launch) = meta.launch.as_mut() {
+                launch.exited = true;
+            }
+        })
     }
 
     pub(crate) fn launch_of(&self, topic: &str) -> Option<&LaunchRecord> {
