@@ -45,13 +45,26 @@ coordinator's service there (a systemd user unit, or the launchd agent
   `vendetta coordinator join URL CODE` on the worker ([Add a worker](#add-a-worker)).
 - **Pair apps**: pair them with a worker as usual (`vendetta app pair`, [Apps](apps.md)); while it
   is linked they see the whole fleet.
-- **Check**: `vendetta coordinator workers` lists each worker `linked`; apps and clients
+- **Check**: `vendetta coordinator workers` lists each worker `linked`, and
+  `vendetta coordinator status` on a worker says `linked`; apps and clients
   read the same from `list_workers`.
 
 To undo it, run `vendetta coordinator leave` on each worker, then stop the service:
 `systemctl --user disable --now vendetta-coordinator.service`, or on macOS
 `launchctl bootout gui/$(id -u)/dev.vendetta.coordinator` and
 `launchctl disable gui/$(id -u)/dev.vendetta.coordinator`.
+
+### Claude on another worker
+
+- **A worker**, any computer you enroll, a VM included, uses your subscription through
+  a synced `claude` credential: `vendetta secret sync add claude`, approved on each
+  worker that joins later ([Synced credentials](#synced-credentials)). It is sealed end
+  to end, and one worker at a time holds the lease that refreshes it.
+- **A machine**, a container on a worker or on a box, uses its worker's Claude proxy over
+  the machine link, as it does today ([Your Claude login](machines.md#your-claude-login));
+  it needs no sync.
+
+A VM you enroll as a worker uses sync; a VM you add as a box uses the proxy.
 
 ## Run one by hand
 
@@ -156,7 +169,8 @@ config. When the coordinator can't be reached, the worker still leaves, and `lea
 tells you to run `remove` on the coordinator.
 
 A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinator) in
-`coordinator_status`. A worker that stops answering for 30 seconds reads `unreachable`
+`vendetta coordinator status` on that worker (`--json` for the whole
+`coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
 ## Jobs that run once
