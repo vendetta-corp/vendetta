@@ -147,7 +147,7 @@ export const TopicRow = memo(function TopicRow({
   const latest = useApp((s) => chat.latest(s.state, topic.id));
   const fleet = useApp((s) => onWorkers(s.state.topics));
   // Another worker's while the app is direct: its last state is no longer known.
-  const away = useApp((s) => !!unreachableWorker(topic, s.direct));
+  const away = useApp((s) => !!unreachableWorker(topic, s.endpoints));
   const unreadCount = useApp((s) => chat.unread(s.state, topic.id));
   // Each row its own key: a chat listed twice, beneath a manager and at the top of its own
   // project or beneath two managers, has a letter on each row.

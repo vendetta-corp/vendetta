@@ -1423,12 +1423,20 @@ export interface Harnesses {
 	harnesses: Harness[];
 }
 
+/** Whether the coordinator hears a worker, as its registry says. */
+export type WorkerState = "linked" | "unreachable";
+
 /** A worker of the coordinator, and where its app endpoint answers. */
 export interface WorkerAddress {
 	id: string;
 	name: string;
-	/** Its `wss://…/v1`. */
-	url: string;
+	/**
+	 * Its `wss://…/v1`; absent for a worker with no app endpoint, which
+	 * apps never fall back to.
+	 */
+	url?: string;
+	/** Whether the coordinator hears it now. */
+	state: WorkerState;
 }
 
 /** The full state, sent when a device cannot resume from its cursor. */

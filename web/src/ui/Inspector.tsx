@@ -94,7 +94,7 @@ export function Inspector({ topic }: { topic?: string }) {
   const queue = useApp((s) => (topic ? s.state.queues[topic] : undefined));
   const stopping = useApp((s) => !!topic && s.stopping.has(topic));
   // Another worker's while the app is direct: its last state is no longer known.
-  const away = useApp((s) => !!unreachableWorker(info, s.direct));
+  const away = useApp((s) => !!unreachableWorker(info, s.endpoints));
   const [queueOpen, setQueueOpen] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const gallery = useMemo(() => chatMedia(list ?? [], topic), [list, topic]);

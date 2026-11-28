@@ -377,7 +377,7 @@ describe("a coordinator pairing's endpoints", () => {
     const coordinator = latest();
     coordinator.readyState = FakeSocket.OPEN;
     coordinator.onopen?.();
-    coordinator.frame({ type: "welcome", epoch: "e", seq: 1, workers: [{ id: "00112233aabbccdd", name: "desk", url: "ws://desk" }, { id: "ffeeddccbbaa9988", name: "lab", url: "ws://lab" }] });
+    coordinator.frame({ type: "welcome", epoch: "e", seq: 1, workers: [{ id: "00112233aabbccdd", name: "desk", url: "ws://desk", state: "linked" }, { id: "ffeeddccbbaa9988", name: "lab", url: "ws://lab", state: "linked" }] });
     // Silent past 10 s: a worker serves.
     coordinator.close();
     for (let i = 0; i < 8 && latest().url !== "ws://desk"; i++) {

@@ -6,19 +6,24 @@
 //   /fleet?renumber    each endpoint numbers its chats itself, as the real ones do: the
 //                      worker's snapshot gives each chat another id, `w` and the
 //                      coordinator's, and both give it the same `fleet_key`
+//   /fleet?vm=STATE    worker vm, with no app endpoint, reads `linked` or `unreachable`: a `workers` event says so
 //   /fleet             how many sockets each endpoint has open
+import { emit } from "./engine";
 
 type Socket = { data: Record<string, unknown>; close(): void };
 
-const fleet = { on: false, url: "", down: false, renumber: false };
+const fleet = { on: false, url: "", down: false, renumber: false, vm: "linked" };
 
 export const WORKER = { id: "00112233aabbccdd", name: "desk" };
+/** A worker with no app endpoint, never fallen back to: `/on-workers` runs a chat there. */
+export const VM = { id: "8899aabbccddeeff", name: "vm" };
 
 export function resetFleet() {
   fleet.on = false;
   fleet.url = "";
   fleet.down = false;
   fleet.renumber = false;
+  fleet.vm = "linked";
 }
 
 type Snapshot = { topics?: { id: string; managers?: string[] }[]; messages?: { topic?: string | null }[]; queues?: { topic: string }[]; progress?: { topic: string }[] };
@@ -36,6 +41,11 @@ export function renumbered<T extends Snapshot>(ws: Socket, snapshot: T): T {
   };
 }
 
+const workers = () => [
+  { ...WORKER, url: fleet.url, state: "linked" },
+  { ...VM, state: fleet.vm },
+];
+
 /** The worker a connection's URL names, if any. */
 export function workerOf(url: URL): string | undefined {
   return url.searchParams.get("worker") ?? undefined;
@@ -49,7 +59,7 @@ export function coordinatorDown(url: URL): boolean {
 /** What a coordinator's `welcome` and `snapshot` add for socket `ws`. */
 export function fleetFields(ws: Socket): Record<string, unknown> {
   if (!fleet.on || ws.data.worker) return {};
-  return { workers: [{ ...WORKER, url: fleet.url }] };
+  return { workers: workers() };
 }
 
 /** Answers `/fleet`; undefined for any other path. */
@@ -66,6 +76,11 @@ export function fleetRequest(url: URL, sockets: Set<Socket>): Response | undefin
   }
   if (has("up")) fleet.down = false;
   if (has("renumber")) fleet.renumber = true;
+  const vm = url.searchParams.get("vm");
+  if (vm && vm !== fleet.vm) {
+    fleet.vm = vm;
+    emit({ type: "workers", workers: workers() });
+  }
   const open = [...sockets];
   return Response.json({
     coordinator: open.filter((ws) => !ws.data.worker).length,

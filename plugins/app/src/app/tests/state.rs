@@ -479,3 +479,40 @@ fn a_snapshot_carries_each_chats_newest_messages_and_older_ones_come_on_request(
     assert_eq!(older(&gone, None)["messages"].as_array().unwrap().len(), 6);
     assert_eq!(older(&ids[0], None)["messages"], json!([]));
 }
+
+#[test]
+fn devices_hear_each_change_of_the_workers_and_nothing_when_none_changed() {
+    let (_directory, hub, _app) = hub();
+    let mut state = hub.lock();
+    let worker = |state: wire::WorkerState, url: Option<&str>| wire::WorkerAddress {
+        id: "8899aabbccddeeff".into(),
+        name: "vm".into(),
+        url: url.map(str::to_owned),
+        state,
+    };
+    let heard = |state: &State, from: u64| -> Vec<Value> {
+        state
+            .events_after(&state.epoch, from)
+            .unwrap()
+            .iter()
+            .map(|event| serde_json::from_str::<Value>(event).unwrap())
+            .filter(|event| event["type"] == "workers")
+            .map(|event| event["workers"].clone())
+            .collect()
+    };
+    let seq = state.seq;
+    state.set_workers(vec![worker(wire::WorkerState::Linked, Some("wss://vm/v1"))]);
+    state.set_workers(vec![worker(wire::WorkerState::Linked, Some("wss://vm/v1"))]);
+    state.set_workers(vec![worker(wire::WorkerState::Unreachable, None)]);
+    assert_eq!(
+        heard(&state, seq),
+        vec![
+            json!([{"id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm/v1", "state": "linked"}]),
+            json!([{"id": "8899aabbccddeeff", "name": "vm", "state": "unreachable"}]),
+        ]
+    );
+    assert_eq!(
+        state.snapshot_json()["workers"],
+        json!([{"id": "8899aabbccddeeff", "name": "vm", "state": "unreachable"}])
+    );
+}

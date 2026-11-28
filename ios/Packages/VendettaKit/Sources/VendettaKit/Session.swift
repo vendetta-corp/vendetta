@@ -335,13 +335,12 @@ public actor Session {
 
     static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    /// `workers` as `welcome` and `snapshot` carry it; none when absent.
+    /// `workers` as `welcome` and `snapshot` carry it; none when absent. One with no `url` is
+    /// never fallen back to; `state` says whether the coordinator hears it.
     static func workers(_ value: JSON) -> [KitWorker] {
         (value.array ?? []).compactMap { worker in
-            guard let id = worker["id"].string, let name = worker["name"].string, let url = worker["url"].string else {
-                return nil
-            }
-            return KitWorker(id: id, name: name, url: url)
+            guard let id = worker["id"].string, let name = worker["name"].string else { return nil }
+            return KitWorker(id: id, name: name, url: worker["url"].string, linked: worker["state"].string == "linked")
         }
     }
 

@@ -37,7 +37,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   rights and see the fleet. `src/worker/app_devices.rs`: the merge of devices both ways, and a worker's own it tells.
 - `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
   push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
-  coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`). ntfy keeps quiet the same way.
+  coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`): every worker with its registry
+  state, each change a `workers` event (`State::set_workers`). ntfy keeps quiet the same way.
 
 ## The web page's policy
 

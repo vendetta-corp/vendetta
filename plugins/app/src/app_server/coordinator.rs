@@ -4,34 +4,24 @@
 //! coordinator's own app (started with `VENDETTA_COORDINATOR_PLUGIN`) always
 //! pushes, and gives devices the workers' app endpoints to fall back to.
 use super::*;
-use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers};
+use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers, WorkerState};
 
 /// What the coordinator's own app reads of its fleet.
 #[derive(Default)]
 struct Fleet {
+    /// Every enrolled worker, whether it is linked, and its app endpoint
+    /// when it has one.
     workers: Vec<wire::WorkerAddress>,
+    /// The worker the app is relayed through, as chats name it.
     relay: Option<wire::TopicWorker>,
-    names: Vec<String>,
-    ids: Vec<String>,
 }
 
-/// The coordinator's own app: the linked workers' app endpoints, the worker
-/// it is relayed through, as chats name it, and every enrolled worker's name
-/// and id; none when they cannot be read, as just after a restart.
+/// The coordinator's own app: its fleet, from one registry read; none when it
+/// cannot be read, as just after a restart.
 fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
     let listed = connected
         .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
         .ok()?;
-    let names = listed
-        .workers
-        .iter()
-        .map(|worker| worker.name.clone())
-        .collect();
-    let ids = listed
-        .workers
-        .iter()
-        .map(|worker| worker.id.clone())
-        .collect();
     let relay = connected
         .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
         .ok()
@@ -47,19 +37,19 @@ fn fleet(connected: &vendetta_protocol::Client) -> Option<Fleet> {
     let addresses = listed
         .workers
         .into_iter()
-        .filter_map(|worker| {
-            Some(wire::WorkerAddress {
-                url: worker.app_url?,
-                id: worker.id,
-                name: worker.name,
-            })
+        .map(|worker| wire::WorkerAddress {
+            state: match worker.state {
+                WorkerState::Linked => wire::WorkerState::Linked,
+                WorkerState::Unreachable => wire::WorkerState::Unreachable,
+            },
+            url: worker.app_url,
+            id: worker.id,
+            name: worker.name,
         })
         .collect();
     Some(Fleet {
         workers: addresses,
         relay: own,
-        names,
-        ids,
     })
 }
 
@@ -107,9 +97,17 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         state.set_worker_id(status.worker_id);
                     }
                     if let Some(fleet) = fleet {
-                        state.workers = fleet.workers;
-                        state.worker_names = fleet.names;
-                        state.worker_ids = fleet.ids;
+                        state.worker_names = fleet
+                            .workers
+                            .iter()
+                            .map(|worker| worker.name.clone())
+                            .collect();
+                        state.worker_ids = fleet
+                            .workers
+                            .iter()
+                            .map(|worker| worker.id.clone())
+                            .collect();
+                        state.set_workers(fleet.workers);
                         state.set_own_worker(fleet.relay);
                     }
                 }

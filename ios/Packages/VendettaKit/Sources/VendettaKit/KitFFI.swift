@@ -1044,7 +1044,12 @@ public protocol KitEndpointsProtocol: AnyObject, Sendable {
     func target(nowMs: Int64)  -> KitTarget
     
     /**
-     * The workers a `welcome` or `snapshot` named.
+     * Whether a chat on `worker` (its `worker` id) is out of reach.
+     */
+    func workerUnreachable(worker: String?)  -> Bool
+    
+    /**
+     * The workers a `welcome`, `snapshot`, or `workers` event named.
      */
     func workers(workers: [KitWorker]) 
     
@@ -1189,7 +1194,18 @@ open func target(nowMs: Int64) -> KitTarget  {
 }
     
     /**
-     * The workers a `welcome` or `snapshot` named.
+     * Whether a chat on `worker` (its `worker` id) is out of reach.
+     */
+open func workerUnreachable(worker: String?) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_vendetta_kit_fn_method_kitendpoints_worker_unreachable(self.uniffiClonePointer(),
+        FfiConverterOptionString.lower(worker),$0
+    )
+})
+}
+    
+    /**
+     * The workers a `welcome`, `snapshot`, or `workers` event named.
      */
 open func workers(workers: [KitWorker])  {try! rustCall() {
     uniffi_vendetta_kit_fn_method_kitendpoints_workers(self.uniffiClonePointer(),
@@ -7303,14 +7319,28 @@ public func FfiConverterTypeKitTreeTopic_lower(_ value: KitTreeTopic) -> RustBuf
 public struct KitWorker {
     public var id: String
     public var name: String
-    public var url: String
+    /**
+     * Its app endpoint; nil for one never fallen back to.
+     */
+    public var url: String?
+    /**
+     * Whether the coordinator hears it.
+     */
+    public var linked: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, url: String) {
+    public init(id: String, name: String, 
+        /**
+         * Its app endpoint; nil for one never fallen back to.
+         */url: String?, 
+        /**
+         * Whether the coordinator hears it.
+         */linked: Bool) {
         self.id = id
         self.name = name
         self.url = url
+        self.linked = linked
     }
 }
 
@@ -7330,6 +7360,9 @@ extension KitWorker: Equatable, Hashable {
         if lhs.url != rhs.url {
             return false
         }
+        if lhs.linked != rhs.linked {
+            return false
+        }
         return true
     }
 
@@ -7337,6 +7370,7 @@ extension KitWorker: Equatable, Hashable {
         hasher.combine(id)
         hasher.combine(name)
         hasher.combine(url)
+        hasher.combine(linked)
     }
 }
 
@@ -7351,14 +7385,16 @@ public struct FfiConverterTypeKitWorker: FfiConverterRustBuffer {
             try KitWorker(
                 id: FfiConverterString.read(from: &buf), 
                 name: FfiConverterString.read(from: &buf), 
-                url: FfiConverterString.read(from: &buf)
+                url: FfiConverterOptionString.read(from: &buf), 
+                linked: FfiConverterBool.read(from: &buf)
         )
     }
 
     public static func write(_ value: KitWorker, into buf: inout [UInt8]) {
         FfiConverterString.write(value.id, into: &buf)
         FfiConverterString.write(value.name, into: &buf)
-        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterOptionString.write(value.url, into: &buf)
+        FfiConverterBool.write(value.linked, into: &buf)
     }
 }
 
@@ -11005,25 +11041,15 @@ public func wordsTokens(count: Int64) -> String  {
 })
 }
 /**
- * Whether a chat's agent is out of reach: while the app is direct to one
- * worker, the coordinator cannot relay to another (docs/app-protocol.md,
- * "Workers"). `worker` is the chat's `worker` id, `direct` the worker serving.
+ * The chat's note in the composer's place while its worker is out of reach:
+ * `direct`, because the app is direct to another worker; else, because the
+ * coordinator does not hear that worker.
  */
-public func workerUnreachable(worker: String?, direct: String?) -> Bool  {
-    return try!  FfiConverterBool.lift(try! rustCall() {
-    uniffi_vendetta_kit_fn_func_worker_unreachable(
-        FfiConverterOptionString.lower(worker),
-        FfiConverterOptionString.lower(direct),$0
-    )
-})
-}
-/**
- * The chat's note in the composer's place while its worker is out of reach.
- */
-public func workerUnreachableNote(name: String) -> String  {
+public func workerUnreachableNote(name: String, direct: Bool) -> String  {
     return try!  FfiConverterString.lift(try! rustCall() {
     uniffi_vendetta_kit_fn_func_worker_unreachable_note(
-        FfiConverterString.lower(name),$0
+        FfiConverterString.lower(name),
+        FfiConverterBool.lower(direct),$0
     )
 })
 }
@@ -11514,10 +11540,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_func_words_tokens() != 34967) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_func_worker_unreachable() != 48632) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 14005) {
+    if (uniffi_vendetta_kit_checksum_func_worker_unreachable_note() != 37675) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_method_chatengine_add_outgoing() != 56586) {
@@ -11616,7 +11639,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_vendetta_kit_checksum_method_kitendpoints_target() != 59976) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_vendetta_kit_checksum_method_kitendpoints_workers() != 29920) {
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_worker_unreachable() != 39002) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_vendetta_kit_checksum_method_kitendpoints_workers() != 56223) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_vendetta_kit_checksum_constructor_chatengine_new() != 48079) {

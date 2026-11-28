@@ -388,7 +388,7 @@ export function WorkerMark({ names, unreachable, className }: { names: string[];
   if (!names.length) return null;
   const list = names.join(", ");
   return (
-    <span className={cx("worker-mark", unreachable && "is-down", className)} title={unreachable ? `Runs on ${list}, which can't be reached while the coordinator is down` : `Runs on ${list}`} aria-label={`On ${list}${unreachable ? ", unreachable" : ""}`} role="img">
+    <span className={cx("worker-mark", unreachable && "is-down", className)} title={unreachable ? `Runs on ${list}, which can't be reached now` : `Runs on ${list}`} aria-label={`On ${list}${unreachable ? ", unreachable" : ""}`} role="img">
       <Server size={12} aria-hidden />
       <span className="worker-mark__name">{list}</span>
       {unreachable && <span className="machine-mark__state">unreachable</span>}

@@ -60,6 +60,8 @@ export interface SessionOptions {
   endpoints?: Endpoints;
   /** The worker serving directly, or null on the paired server, after each change. */
   onEndpoint?: (direct: WorkerAddress | null) => void;
+  /** The coordinator named its workers again, as a worker linked or dropped off. */
+  onWorkers?: () => void;
   credentials: Credentials;
   pingInterval?: number;
   resume: () => { epoch: string; seq: number };
@@ -426,6 +428,12 @@ export class Session {
         endpoints.workers(frame.workers);
         if (!this.authenticated) endpoints.answered(Date.now());
         this.options.onEndpoint?.(endpoints.direct());
+        this.options.onWorkers?.();
+      }
+      if (endpoints && type === "workers") {
+        endpoints.workers(frame.workers);
+        this.options.onEndpoint?.(endpoints.direct());
+        this.options.onWorkers?.();
       }
       if (!this.authenticated && (type === "snapshot" || type === "welcome")) {
         this.authenticated = true;

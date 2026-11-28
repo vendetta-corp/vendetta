@@ -25,7 +25,7 @@ export class Endpoints {
     this.inner = new kit.Endpoints(coordinator, timers.fallback, timers.retry);
   }
 
-  /** The `workers` a `welcome` or `snapshot` carried; absent reads as none. */
+  /** The `workers` a `welcome`, `snapshot`, or `workers` event carried; absent reads as none. */
   workers(list: unknown) {
     this.inner.workers(JSON.stringify(Array.isArray(list) ? list : []));
   }
@@ -54,6 +54,11 @@ export class Endpoints {
   /** The worker serving directly, for "Direct to NAME"; null on the paired server. */
   direct(): WorkerAddress | null {
     return JSON.parse(this.inner.direct()) as WorkerAddress | null;
+  }
+
+  /** Whether a chat on `worker` (its `worker` id) is out of reach: direct to another worker, or its worker unreachable. */
+  workerUnreachable(worker: string | undefined): boolean {
+    return this.inner.workerUnreachable(worker);
   }
 
   /** Whether the paired server is a coordinator with workers to fall back to. */

@@ -35,7 +35,7 @@ const PAGE_POLICY: &str = include_str!("../../../web/policy.txt");
 pub(crate) fn page_policy(workers: &[wire::WorkerAddress]) -> String {
     let mut sources = String::new();
     for worker in workers {
-        if let Some((socket, web)) = worker_origins(&worker.url)
+        if let Some((socket, web)) = worker.url.as_deref().and_then(worker_origins)
             && !sources.contains(&format!(" {socket} "))
         {
             sources.push_str(&format!(" {socket} {web} "));
@@ -384,7 +384,8 @@ mod tests {
         wire::WorkerAddress {
             id: "1".into(),
             name: "desk".into(),
-            url: url.into(),
+            url: Some(url.into()),
+            state: wire::WorkerState::Linked,
         }
     }
 

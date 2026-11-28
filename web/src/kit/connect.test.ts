@@ -32,6 +32,12 @@ describe("Endpoints", () => {
           case "back":
             endpoints.coordinatorAnswered();
             break;
+          case "workers":
+            endpoints.workers((step as { workers?: unknown }).workers);
+            break;
+          case "unreachable":
+            expect(endpoints.workerUnreachable((step as { worker?: string | null }).worker ?? undefined), what).toBe(expected);
+            break;
           case "direct":
             expect(endpoints.direct()?.name ?? null, what).toEqual(expected);
             break;
