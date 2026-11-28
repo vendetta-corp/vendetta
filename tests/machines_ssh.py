@@ -332,6 +332,23 @@ listen = "{relay_socket}"
                  'changed instructions to reach the box', timeout=30)
             print('PASS changed instructions are copied to the running box\'s machine')
 
+            # Its vendetta.toml, read from the repository here, is trusted by its clone's root,
+            # a path on the box that is no folder here.
+            (repo / 'vendetta.toml').write_text('[defaults]\nidle_stop = true\n')
+            run(['git', '-C', str(repo), 'add', 'vendetta.toml'])
+            run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q', '-m', 'file'])
+            root = str(scratch / 'state/vendetta/machines' / name / name)
+            assert not Path(root).is_dir(), root
+
+            def file_listed():
+                return next((f for f in control.call('project_files')['files'] if f['folder'] == root), None)
+            found = wait(file_listed, lambda: f'the box project\'s file: {control.call("project_files")}', timeout=60)
+            assert found['state'] == 'untrusted', found
+            control.call('trust_project', {'folder': root, 'trusted': True, 'hash': found['hash']})
+            wait(lambda: (file_listed() or {}).get('state') == 'trusted', lambda: f'trusted: {file_listed()}', timeout=30)
+            control.call('trust_project', {'folder': root, 'trusted': False})
+            print('PASS a box project\'s vendetta.toml is trusted by its clone\'s root, no folder here')
+
             # A branch of the owner's goes in; one made inside comes out.
             run(['git', '-C', str(repo), 'checkout', '-q', '-b', 'feature'])
             run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',

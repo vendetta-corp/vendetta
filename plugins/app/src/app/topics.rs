@@ -102,6 +102,8 @@ impl State {
         });
         let name = match shared {
             Some((name, _)) => name,
+            // Chats is keyed by its name and keeps no other.
+            None if project == vendetta_protocol::CHATS => project,
             None => self
                 .persisted
                 .group_names
@@ -130,7 +132,13 @@ impl State {
     /// A group's project as people see it: its record's name, or its key's
     /// label when the key is a name (with its sharer, for a shared one).
     pub(crate) fn group_label(&self, id: &str) -> Option<std::borrow::Cow<'_, str>> {
-        match self.persisted.group_names.get(id) {
+        // Chats is keyed by its name and keeps no other.
+        let chats = self
+            .persisted
+            .groups
+            .get(id)
+            .is_some_and(|project| project == vendetta_protocol::CHATS);
+        match self.persisted.group_names.get(id).filter(|_| !chats) {
             Some(name) => Some(name.as_str().into()),
             None => self
                 .persisted
@@ -144,8 +152,12 @@ impl State {
     /// router names apart from its key. A name-keyed group keeps none.
     pub(crate) fn set_group_name(&mut self, id: &str, project: &str, name: &str) -> bool {
         let shown = crate::project_label(project);
-        if name.is_empty() || name == shown || crate::split_shared_project(project).is_some() {
+        if crate::split_shared_project(project).is_some() {
             return false;
+        }
+        // Its own name again, or Chats: a name given before goes.
+        if name.is_empty() || name == shown || project == vendetta_protocol::CHATS {
+            return self.persisted.group_names.remove(id).is_some();
         }
         self.persisted
             .group_names

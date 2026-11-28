@@ -1203,7 +1203,7 @@ fn create(control: &mut Control, links: &Arc<Links>, args: &Value) -> Result<Opt
         }
     }
     if args["check_only"] == true {
-        return Ok(Some(json!({"checked": true})));
+        return Ok(Some(json!({"checked": true, "machine": name})));
     }
     let link = links.start_machine(&name)?;
     // Unnamed: the image's first harness made for machines, else the default.

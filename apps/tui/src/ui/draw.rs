@@ -1090,6 +1090,19 @@ impl App {
                 (None, Kind::Window, Some(&index)) => {
                     clean(&crate::dialog::short_path(&self.unplaced[index].cwd, room)).into()
                 }
+                // A checkout's row: its folder here; a machine's is in the machine.
+                (None, Kind::Window, None) if row.key.contains(CHECKOUT) => {
+                    match row
+                        .key
+                        .split_once(CHECKOUT)
+                        .and_then(|(_, rest)| rest.split_once(':'))
+                    {
+                        Some((vendetta_protocol::rpc::projects::HOST, path)) => {
+                            clean(&crate::dialog::short_path(path, room)).into()
+                        }
+                        _ => Line::default(),
+                    }
+                }
                 _ => "exited".into(),
             };
             if let Some(tasks) = tasks.clone() {

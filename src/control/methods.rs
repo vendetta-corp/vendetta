@@ -3607,7 +3607,15 @@ impl Control {
                     crate::projects::placing::Placed::Answer(answer) => return Ok(answer),
                     crate::projects::placing::Placed::Launch { args, extra } => (args, extra),
                 };
-                let mut result = self.call_local(name, arguments)?;
+                // Placed in a checkout here: this computer's, never a machine
+                // that shares the project's name.
+                let here = extra["place"] == vendetta_protocol::rpc::projects::HOST
+                    && extra.get("checkout").is_some();
+                let mut result = if here {
+                    self.call_host(name, arguments)?
+                } else {
+                    self.call_local(name, arguments)?
+                };
                 if result["checked"] == true
                     && let (Some(result), Some(extra)) = (result.as_object_mut(), extra.as_object())
                 {
