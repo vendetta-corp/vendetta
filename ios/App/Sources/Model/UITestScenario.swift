@@ -110,6 +110,8 @@ enum MockFleet {
         guard case .object(var object) = topic else { return topic }
         let on = worker(of: topic)
         if !direct || on["id"] != worker["id"] { object["worker"] = on }
+        // The same chat on every endpoint: an endpoint switch keeps it open.
+        if let id = topic["id"].string { object["fleet_key"] = .string("fleet-\(id)") }
         return .object(object)
     }
 

@@ -860,7 +860,34 @@ final class AppModel {
 
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
         UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
-        if direct != worker { direct = worker }
+        guard direct != worker else { return }
+        // Each endpoint gives a chat its own id: the chats as they were, until the
+        // new endpoint's snapshot is in and the open chats and drafts move over.
+        carry.switched(from: EndpointCarry.topics(state.topics.values))
+        direct = worker
+    }
+
+    /// An endpoint switch waiting for the new endpoint's snapshot.
+    @ObservationIgnored private var carry = EndpointCarry()
+
+    /// Once the new endpoint's snapshot is in: each open chat shows its counterpart
+    /// there, or the list when it has none, and each draft waits in its counterpart.
+    private func carryOver() {
+        guard let moves = carry.landed(on: EndpointCarry.topics(state.topics.values)) else { return }
+        let carried = moves.drafts(drafts)
+        if carried != drafts {
+            drafts = carried
+            UserDefaults.standard.set(drafts, forKey: Self.draftsKey)
+        }
+        let routes = path.compactMap { route -> Route? in
+            guard case .topic(let id?) = route else { return route }
+            return moves.open(id).map { .topic($0) }
+        }
+        if routes != path { path = routes }
+        if case .topic(let id?) = selection {
+            let to = moves.open(id)
+            if to != id { selection = to.map { .topic($0) } }
+        }
     }
 
     private func linkChanged(_ state: LinkState) {
@@ -940,6 +967,7 @@ final class AppModel {
         // A restarted Vendetta forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
+        if events.contains(where: { $0["type"] == "snapshot" }) { carryOver() }
         // The Overview's counts, for the home screen's bar.
         if let counts = events.last(where: { $0["type"] == "lanes" }) {
             lanes = HomeStatus.Lanes(

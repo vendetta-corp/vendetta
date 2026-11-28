@@ -350,7 +350,7 @@ extension Topic {
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
             reloadPending: t.reloadPending, staleMs: t.staleMs, deletesMs: t.deletesMs, machine: decoded(t.machine), worker: decoded(t.worker), checkout: decoded(t.checkout), declared: decoded(t.declared),
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
-            conversation: t.conversation)
+            conversation: t.conversation, fleetKey: t.fleetKey)
     }
 }
 
