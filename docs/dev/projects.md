@@ -11,6 +11,12 @@ what joins agents, checkouts, and the project file to a record.
   `locate` (a folder's project and checkout, cached 30 s, which `list_agents` and
   `list_history` call), the sweep of gone checkouts, and `project_set`'s names and places.
   Colours stay `colors.rs`'s, by name.
+- `src/projects/branch.rs`: the project file from the default branch: refs read from the
+  repository's files, the blob through `git ls-tree` and `cat-file` (bounded, no hooks),
+  cached by commit; and the fetch `reconcile.rs`'s `project-fetch` thread runs every
+  5 minutes (`VENDETTA_TEST_PROJECT_FETCH_MS`). `file.rs` keeps trust by project id
+  (`projects-trust.json`) and one root per project: its main checkout, or a container
+  project's clone, whose file is read from its repository here.
 - Tests: unit, and `tests/projects.py` on an owned worker. The contract is
 docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.md`.
 

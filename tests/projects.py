@@ -51,11 +51,24 @@ def main():
         git(namesake, 'remote', 'add', 'origin', 'https://github.com/else/api')
         plain = temp / 'plain'
         plain.mkdir()
+        # A repository whose origin another clone pushes to.
+        upstream = temp / 'upstream.git'
+        upstream.mkdir()
+        git(upstream, 'init', '-q', '--bare')
+        pushed = temp / 'pushed'
+        git(temp, 'clone', '-q', str(upstream), str(pushed))
+        (pushed / 'vendetta.toml').write_text('[schedules.one]\ncron = "0 9 * * 1"\nprompt = "One"\n')
+        git(pushed, 'add', 'vendetta.toml')
+        git(pushed, 'commit', '-q', '-m', 'one')
+        git(pushed, 'push', '-q', 'origin', 'main')
+        elsewhere = temp / 'elsewhere'
+        git(temp, 'clone', '-q', str(upstream), str(elsewhere))
         env = {key: value for key, value in os.environ.items() if not key.startswith(('TMUX', 'VENDETTA'))}
         env.update({'TERM': 'xterm-256color', 'XDG_STATE_HOME': str(state),
                     'XDG_CONFIG_HOME': str(temp / 'config'), 'XDG_DATA_HOME': str(temp / 'data'),
                     'CLAUDE_CONFIG_DIR': str(temp / 'claude'), 'PI_CODING_AGENT_DIR': str(temp / 'omp'),
-                    'PATH': str(bin_dir) + os.pathsep + os.environ['PATH']})
+                    'PATH': str(bin_dir) + os.pathsep + os.environ['PATH'],
+                    'VENDETTA_TEST_PROJECT_FETCH_MS': '500', 'VENDETTA_TEST_PROJECT_READ_MS': '500'})
         config = temp / 'config.toml'
         config.write_text(owned_worker.tmux_table(socket))
         env['VENDETTA_CONFIG'] = str(config)
@@ -72,7 +85,8 @@ def main():
 
             panes = {}
             for label, cwd, project in [('main', api / 'src', 'api'), ('side', temp / 'a/api-side', 'api'),
-                                        ('namesake', namesake, 'api2'), ('plain', plain, 'plain')]:
+                                        ('namesake', namesake, 'api2'), ('plain', plain, 'plain'),
+                                        ('pushed', pushed, 'pushed')]:
                 receipt = rpc.call('create_agent', {'provider': 'omp', 'cwd': str(cwd), 'project': project},
                                    timeout=90)
                 panes[label] = receipt['pane']
@@ -120,6 +134,20 @@ def main():
                 .startswith('place_unknown')
             print('PASS project_set renames and recolours, announced as projects, and refuses clashes and '
                   'unknown ids and places')
+
+            def file_of(folder):
+                files = rpc.call('project_files')['files']
+                return next((f for f in files if f['folder'] == str(folder)), None)
+            first = teams.wait_for(lambda: file_of(pushed), 'The pushed file was not listed', timeout=60)
+            assert first['branch'] == 'origin/main' and first['schedules'][0]['id'] == 'one', first
+            (elsewhere / 'vendetta.toml').write_text('[schedules.two]\ncron = "0 9 * * 1"\nprompt = "Two"\n')
+            git(elsewhere, 'add', 'vendetta.toml')
+            git(elsewhere, 'commit', '-q', '-m', 'two')
+            git(elsewhere, 'push', '-q', 'origin', 'main')
+            teams.wait_for(lambda: [s['id'] for s in file_of(pushed)['schedules']] == ['two'],
+                           lambda: f'The push from elsewhere was never fetched: {file_of(pushed)}', timeout=30)
+            print('PASS the file is read from origin\'s default branch, and a push from elsewhere arrives by '
+                  'the periodic fetch')
 
             refused = rpc.call('create_agent', {'provider': 'omp', 'project_id': api_id}, error=True)
             assert 'not served yet' in refused, refused

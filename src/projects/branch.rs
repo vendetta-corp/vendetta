@@ -146,7 +146,9 @@ pub fn read(folder: &Path) -> Result<(Option<DefaultRef>, AtCommit)> {
         return Ok((Some(at), cached.clone()));
     }
     let read = at_commit(&root.common, &at.branch, &commit)?;
-    let mut cache = READ_CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut cache = READ_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let cache = cache.get_or_insert_with(HashMap::new);
     if cache.len() > 512 {
         cache.clear();
@@ -173,7 +175,9 @@ fn at_commit(common: &Path, branch: &str, commit: &str) -> Result<AtCommit> {
         return Ok(read);
     };
     // `MODE TYPE OID SIZE\tPATH`
-    let (meta, _) = line.split_once('\t').context("Unexpected git ls-tree output")?;
+    let (meta, _) = line
+        .split_once('\t')
+        .context("Unexpected git ls-tree output")?;
     let fields: Vec<&str> = meta.split_whitespace().collect();
     let [mode, kind, oid, size] = fields[..] else {
         bail!("Unexpected git ls-tree output");
@@ -192,7 +196,11 @@ fn at_commit(common: &Path, branch: &str, commit: &str) -> Result<AtCommit> {
     let mut cat = git(common);
     cat.args(["cat-file", "blob", oid]);
     let blob = vendetta_provision::bounded(cat, READ)?;
-    ensure!(blob.success(), "Reading {FILE_NAME}: {}", blob.stderr.trim());
+    ensure!(
+        blob.success(),
+        "Reading {FILE_NAME}: {}",
+        blob.stderr.trim()
+    );
     ensure!(
         blob.stdout.len() as u64 <= super::file::MAX_FILE,
         "{FILE_NAME} is over 64 KiB on {branch}"
@@ -225,7 +233,14 @@ mod tests {
 
     fn git_in(dir: &Path, args: &[&str]) {
         let output = Command::new("git")
-            .args(["-c", "init.defaultBranch=main", "-c", "user.name=t", "-c", "user.email=t@t"])
+            .args([
+                "-c",
+                "init.defaultBranch=main",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+            ])
             .args(args)
             .current_dir(dir)
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -293,7 +308,12 @@ mod tests {
         std::os::unix::fs::symlink("/etc/passwd", repo.join(FILE_NAME)).unwrap();
         git_in(&repo, &["add", FILE_NAME]);
         git_in(&repo, &["commit", "-q", "-m", "link"]);
-        assert!(read(&repo).unwrap_err().to_string().contains("symbolic link"));
+        assert!(
+            read(&repo)
+                .unwrap_err()
+                .to_string()
+                .contains("symbolic link")
+        );
         assert!(read(&temp.path().join("nowhere")).is_err());
     }
 }

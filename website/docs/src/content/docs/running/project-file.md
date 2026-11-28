@@ -85,31 +85,36 @@ Enter starts a paused, idle-stopped, or failed one. File schedules are marked â‰
 screen, which offers pause and run now but not edit or delete. (These are the text
 glyphs; Nerd Font icons replace them when installed.)
 
-Vendetta finds `vendetta.toml` at the root of every project it knows: the git root
-of a folder an agent runs or ran in, or a tmux session's folder. A file that names no
+Vendetta reads `vendetta.toml` from each repository's default branch as pushed: the
+branch its origin names (`origin/HEAD`, else `origin/main` or `origin/master`), as last
+fetched, never your working tree. A branch you are on or an edit you have not pushed
+changes nothing; a push from anywhere arrives within 5 minutes, when Vendetta fetches that
+branch, or at once when you push from this computer. A repository with no remote reads its
+local `main` (else `master`). The project is the repository: every checkout and worktree of
+it shares one file, and its agents run in its main checkout. A folder in no repository has
+no file. A file that names no
 `project` belongs to the project its folder shows under: a tmux session's there, else a
 running agent's, else a recorded one's, else the folder's name; once its agents run,
 theirs while the folder still shows under it. An untrusted file
 shows as waiting for trust in the chooser, the apps, and `status`; nothing in it runs.
 
-Trust belongs to the folder. Trusting it approves every agent and schedule its file
+Trust belongs to the project, the repository by its remote, whichever checkout you
+trust it from. Trusting it approves every agent and schedule its file
 declares then; later edits to those apply without asking. An agent or schedule id
 added afterwards waits as awaiting approval, started or scheduled only once you
 approve it, and one removed and added back needs approval again: an agent in the
-repository or a `git pull` cannot add work that runs unasked. Only you trust a folder
+repository or a push cannot add work that runs unasked. Only you trust a project
 or approve what it adds, from the chooser or the app; a shell, agents, the Master,
 schedules, Telegram, and Discord cannot. Trusting and approving take the file's hash as
 you were shown it, and are refused (`changed`) if the file changed since, and while it
 does not check: fix it first. This keeps
 agents from doing it by accident, not a boundary: an agent of your user can edit
-Vendetta's state files, as it can anything of yours. A git worktree is its
-own folder and needs its own trust. Moving or recreating a trusted folder ends its
-trust.
+Vendetta's state files, as it can anything of yours.
 
 Untrusting stops Vendetta managing the file: its agents keep running as ordinary
 agents and its schedules are removed. Trusting it again picks up the same
-conversations. A folder that no longer exists can still be untrusted by the path it
-was trusted at; gone folders do not count toward the 256 trusted ones.
+conversations. A project with no checkout left is untrusted by its id. At most 256
+projects are trusted.
 
 ## Agents
 
@@ -165,9 +170,10 @@ again.
 
 ## Container projects
 
-A [container project](/running/machines/)'s file is the one in its machine's clone, which its
-agents work on and may change. It is trusted from the chooser or the app as any other,
-and what it declares runs in the machine:
+A [container project](/running/machines/)'s file is its repository's, on this computer, from its
+default branch as above: what its agents change in the machine's clone counts once it is
+there. It is trusted from the chooser or the app as any other, and what it declares runs
+in the machine, not in a checkout here:
 
 - Its agents start, resume, and restart in the machine, and its teams are the
   machine's. A `project` naming anything else is ignored, which `status` notes: the
@@ -182,8 +188,6 @@ and what it declares runs in the machine:
 - An agent whose conversation is gone from the machine fails (`conversation_gone`);
   starting it again starts a fresh one with its brief.
 - `model` and `effort` apply when an agent starts fresh, not when it resumes.
-- The host reads the file through the machine, never from the clone itself, at least
-  every 30 seconds while the machine runs.
 - Shared with another person, every change to an agent or schedule waits for your
   approval, as an added one does: it shows as awaiting approval and runs on as you last
   approved it until you approve the change.
@@ -208,8 +212,8 @@ stays in Vendetta, not the file. To change one, edit the file.
 
 A file that does not parse or check changes nothing: running agents and schedules
 stay as they were, and the chooser, apps, and `status` show why. Neither does a file
-that is gone or empty, as switching branches or an editor writing in place leaves it:
-it shows as missing, and what it declared runs on. To stop managing a folder, untrust
+that is gone or empty on the default branch: it shows as missing, and what it declared
+runs on. To stop managing a project, untrust
 it, or take the agents out of a valid file. Unknown keys are
 errors. Limits: 64 KiB, 32 agents, 64 schedules; IDs are 1â€“64 of `a-z0-9_-`;
 `cwd` must be a folder inside the project; a `manager = "ID"` must name a declared
