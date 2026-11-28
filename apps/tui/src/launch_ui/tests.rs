@@ -773,3 +773,89 @@ fn a_dialog_opened_before_the_harnesses_takes_the_default_once_they_arrive() {
     dialog.adopt_default_provider();
     assert_eq!(dialog.provider, chosen);
 }
+
+#[test]
+fn the_review_names_a_container_projects_machine_and_its_box() {
+    let machines = vec![
+        crate::machines_ui::Project {
+            name: "groceries".into(),
+            state: "stopped".into(),
+            on_box: Some("lab".into()),
+            repo: "/nonexistent-vendetta-groceries".into(),
+        },
+        crate::machines_ui::Project {
+            name: "pantry".into(),
+            state: "running".into(),
+            on_box: None,
+            repo: String::new(),
+        },
+    ];
+    let dialog = |project: &str| {
+        Dialog::new(project.into(), "/tmp".into(), vec![]).with_machines(machines.clone())
+    };
+    let mut on_box = dialog("groceries").with_draft("Buy milk".into());
+    assert_eq!(
+        on_box.review("Claude", "Enter"),
+        "Starts Claude in the machine groceries on the box lab, shown in the project's Agents window, then sends it your first message. Enter confirms."
+    );
+    // The folder is the machine's clone, which the worker chooses: none needed here.
+    on_box.cwd = "/nonexistent-vendetta-groceries".into();
+    assert_eq!(on_box.arguments().unwrap()["project"], "groceries");
+    assert_eq!(
+        dialog("pantry").review("Claude", "Enter"),
+        "Starts Claude in the machine pantry on this computer, shown in the project's Agents window. Enter confirms."
+    );
+    let manager = dialog("groceries").managing(vec![Member {
+        key: "k".into(),
+        name: "Fix".into(),
+    }]);
+    assert_eq!(
+        manager.review("Claude", "Enter"),
+        "Starts Claude in the machine groceries on the box lab as a manager of 1 agent, shown in the project's Agents window, then sends it its brief: the manager instructions, its team, and your request. Enter confirms."
+    );
+    // Any other project starts here, and a host folder must exist.
+    let mut host = dialog("shop");
+    assert_eq!(
+        host.review("Claude", "Enter"),
+        "Starts Claude in the project's Agents window. Enter confirms."
+    );
+    host.cwd = "/nonexistent-vendetta-groceries".into();
+    assert!(host.arguments().is_err());
+    // The review shows it once confirming.
+    let mut shown = dialog("groceries");
+    shown.confirming = true;
+    let screen = rendered(|frame| shown.draw(frame, &Keys::default()));
+    assert!(screen.contains("the machine groceries"), "{screen}");
+}
+
+#[test]
+fn the_review_names_the_place_and_the_machine_and_box_it_is() {
+    let projects: Vec<ListedProject> = serde_json::from_value(serde_json::json!([
+        {"id": "git:https://git.example.dev/u/shop", "name": "shop", "default_place": "shop",
+         "checkouts": [{"place": "host", "path": "/tmp"}],
+         "places": [
+            {"place": "host", "os": "linux", "checkout": "/tmp"},
+            {"place": "shop", "os": "linux", "checkout": "/home/agent/projects/shop"},
+            {"place": "lab", "os": "linux", "clonable": true}]}
+    ]))
+    .unwrap();
+    let machines = vec![crate::machines_ui::Project {
+        name: "shop".into(),
+        state: "running".into(),
+        on_box: Some("pi".into()),
+        repo: String::new(),
+    }];
+    let mut dialog = Dialog::new("shop".into(), "/tmp".into(), vec![])
+        .with_projects(projects)
+        .with_machines(machines);
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in its checkout on the place shop, the machine shop on the box pi, shown in the project's Agents window. Enter confirms."
+    );
+    // A place that is no machine reads as before.
+    dialog.place = Some("lab".into());
+    assert_eq!(
+        dialog.review("Claude", "Enter"),
+        "Starts Claude in a new clone on lab, made first. Enter confirms."
+    );
+}

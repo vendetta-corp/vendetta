@@ -309,3 +309,48 @@ fn runtime_calls_past_their_deadline_are_killed() {
     );
     assert!(started.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn images_are_read_with_their_tags_and_layers() {
+    let text = "sha256:aa\t[\"m:1\",\"m:2\"]\t[\"sha256:l1\",\"sha256:l2\"]\n\
+        sha256:bb\tnull\t[\"sha256:l1\"]\n\n";
+    assert_eq!(
+        parse_images(text),
+        [
+            ImageEntry {
+                id: "sha256:aa".into(),
+                tags: vec!["m:1".into(), "m:2".into()],
+                layers: vec!["sha256:l1".into(), "sha256:l2".into()],
+            },
+            ImageEntry {
+                id: "sha256:bb".into(),
+                tags: Vec::new(),
+                layers: vec!["sha256:l1".into()],
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_boxs_podman_runs_machines_in_its_own_user_mapping() {
+    let boxed = Runtime {
+        kind: Kind::Podman,
+        program: "podman".into(),
+        ssh: Some(ssh::Ssh {
+            destination: "box".into(),
+            config: None,
+            control: None,
+        }),
+    };
+    let mut spec = spec();
+    spec.binds.clear();
+    let arguments = boxed.run_arguments(&spec);
+    assert!(
+        !arguments
+            .iter()
+            .any(|argument| argument.starts_with("--userns")),
+        "{arguments:?}"
+    );
+    let local = runtime(Kind::Podman).run_arguments(&spec);
+    assert!(local.contains(&"--userns=keep-id:uid=1000,gid=1000".to_owned()));
+}

@@ -644,7 +644,7 @@ export interface MessageCopy {
 }
 
 /** Whether a project machine can be reached (docs/machines.md). */
-export type MachineState = "running" | "stopped" | "unreachable" | "unavailable";
+export type MachineState = "running" | "stopped" | "unreachable" | "unavailable" | "updating";
 
 /** The project machine an agent runs in; absent for the computer's own. */
 export interface AgentMachine {
@@ -725,7 +725,7 @@ export interface Person {
 	state: PeerState;
 }
 
-export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "machine_recreate";
+export type JobKind = "people_add" | "people_update" | "people_remove" | "project_create" | "project_remove" | "machine_recreate" | "machines_update";
 
 export type JobState = "running" | "done" | "failed";
 
@@ -783,7 +783,7 @@ export interface Job {
 	connect?: Connect;
 }
 
-export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent";
+export type ContainerState = "running" | "stopped" | "unreachable" | "unavailable" | "absent" | "updating";
 
 /** Someone a project is shared with, and the share's id. */
 export interface SharedWith {
@@ -1071,6 +1071,14 @@ export interface ContainerProject {
 	unfetched?: string[];
 	shares?: ShareTo[];
 	error?: string;
+	/** The box it runs on (`[machines.boxes]`); none for this computer. */
+	box?: string;
+}
+
+/** A box a new container project can run on (`projects` `list`'s `boxes`). */
+export interface ContainerBox {
+	name: string;
+	tags?: string[];
 }
 
 /**
@@ -1789,5 +1797,5 @@ export interface ProjectColors {
  * anything reached it: `send_failed` and `*_result` carry it as `reason`
  * beside a `message` for people.
  */
-export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy";
+export type Refusal = "machine_stopped" | "machine_unreachable" | "machine_unavailable" | "machine_unsupported" | "machine_busy" | "machine_updating" | "share_none" | "sharer_only" | "share_revoked" | "peer_unreachable" | "peer_unsupported" | "not_container" | "not_git" | "admin_only" | "starting" | "owner_only" | "sharing_not_here" | "sharing_chats" | "sharing_unknown" | "sharing_busy";
 

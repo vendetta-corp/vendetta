@@ -610,6 +610,12 @@ needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
 note = "A light and a dark case, each its own isim process under MemoryMax=6G; SHOTS=DIR keeps the screenshots."
 
 [[test]]
+run = "ios/scripts/isim-machines.sh --build"
+paths = ["ios/App/Sources/Views/SharingViews.swift", "ios/App/Sources/Model/MockSharing.swift", "ios/Packages/VendettaKit/Sources/VendettaKit/Sharing.swift", "ios/scripts/isim-machines.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
+needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
+note = "Each case is its own isim process under MemoryMax=8G, all at once; SHOTS=DIR keeps the screenshots."
+
+[[test]]
 run = "ios/scripts/isim-secrets.sh --build"
 paths = ["ios/App/Sources/Views/SecretCardView.swift", "ios/App/Sources/Views/SettingsView.swift", "ios/App/Sources/Views/PluginPageViews.swift", "ios/App/Sources/Model/MockSecrets.swift", "ios/scripts/isim-secrets.sh", "ios/scripts/isim-scenario.sh", "ios/scripts/isim-build.sh"]
 needs = "isim and ~/.local/share/vendetta-ios/tools (docs/dev/apps.md)"
@@ -897,7 +903,7 @@ exclusive = true  # a 4 GB VM
 
 [[test]]
 run = "python3 tests/tmux_machines.py"
-paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "src/people/remote.rs"]
+paths = ["src/people/machines/**", "crates/link/**", "crates/provision/**", "plugins/provision-docker/**", "plugins/provision-podman/**", "apps/tui/src/machines_ui.rs", "apps/tui/src/launch_ui.rs", "apps/tui/src/ui/rebuild.rs", "apps/tui/src/ui/draw.rs", "src/people/remote.rs", "tests/tmux_machines.py"]
 before = ["itest", "machine"]
 needs = "Docker or Podman"
 

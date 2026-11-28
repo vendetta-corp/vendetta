@@ -245,6 +245,25 @@ extension WireContainerProject {
     public var canFetch: Bool { machineOffers(state: state.rawValue).fetch }
 
     public var originLabel: String { machineOriginLabel(origin: origin.rawValue) }
+
+    /// Being made again on a new image: listed `updating`, or a recreate of it
+    /// still running, whatever the list read meanwhile (the container gone
+    /// for a moment, or the runtime slow to answer). `person` is whose it is,
+    /// nil for one's own.
+    public func updating(jobs: Jobs, person: String?) -> Bool {
+        state == .updating
+            || jobs.all.contains { $0.kind == .machineRecreate && $0.running && $0.target == name && $0.person == person }
+    }
+
+    /// Where it runs, in words: "lab" for a box, nil for this computer.
+    public var boxLabel: String? { box.flatMap { $0.isEmpty ? nil : $0 } }
+}
+
+extension WireContainerBox {
+    /// The boxes a new container project can run on, from `projects` `list`.
+    public static func list(_ value: JSON) -> [WireContainerBox] {
+        ChatState.each(value["boxes"], WireContainerBox.self)
+    }
 }
 
 /// Where a new container project comes from.
@@ -311,7 +330,8 @@ public enum SharingRequest: Equatable, Sendable {
     case removePerson(plan: String)
     case rename(name: String, displayName: String)
     case projects(person: String?)
-    case createProject(person: String?, from: ProjectSource, makeGit: Bool)
+    /// `box` one of `projects` `list`'s boxes; nil for this computer.
+    case createProject(person: String?, from: ProjectSource, makeGit: Bool, box: String? = nil)
     /// `start`, `stop`, `fetch`, or `update` of a machine.
     case machine(String, person: String?, name: String)
     /// Recreates a machine, stopping it first when it runs: asked only once the person confirmed that.
@@ -367,9 +387,10 @@ public enum SharingRequest: Equatable, Sendable {
         case .rename(let name, let displayName):
             return frame("people", "rename", ["name": .string(name), "display_name": .string(displayName)])
         case .projects(let person): return frame("projects", "list", at(person, [:]))
-        case .createProject(let person, let from, let makeGit):
+        case .createProject(let person, let from, let makeGit, let box):
             var args = at(person, ["from": from.json])
             if makeGit { args["make_git"] = true }
+            if let box { args["box"] = .string(box) }
             return frame("projects", "create", args)
         case .machine(let action, let person, let name): return frame("projects", action, at(person, ["name": .string(name)]))
         case .recreate(let person, let name): return frame("projects", "recreate", at(person, ["name": .string(name), "stop": true]))

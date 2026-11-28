@@ -154,8 +154,9 @@ Events (`type`):
   `machine` `{name,state}`, only for an agent in a [project machine](machines.md),
   names it, with `state` `running`, `stopped` (its conversations are exited until
   resumed), `unreachable` (the state shown is the last one reported, and it takes
-  no input until the machine is back), or `unavailable` (the container runtime
-  cannot be used). Clients show a machine badge with its name on the chat's rows
+  no input until the machine is back), `unavailable` (the container runtime
+  cannot be used), or `updating` (made again on a new image: its conversations are
+  exited and it takes no input until it runs). Clients show a machine badge with its name on the chat's rows
   and header, and the state when it is not `running`; a `topic` event follows
   each change. History entries and overview agents carry the same `machine`.
   `shared` `{by,state}`, only for a chat of a project another person shares (see
@@ -904,6 +905,7 @@ A request the worker refuses for a project machine (see [Machines](machines.md))
 carries `reason` beside `message`, on `send_failed` and on any `*_result` or
 `page_result` with `ok: false`: `machine_stopped` (start the machine, or resume
 the conversation, which starts it), `machine_unreachable`, `machine_unavailable`,
+`machine_updating` (being made again on a new image: try once it runs),
 or `machine_unsupported` (what machines do not do, such as the Master or terminal
 placement). Nothing reached the machine, so it is never `uncertain`. `message` is
 the sentence to show. A prompt sent in a chat that the worker refuses this way is
@@ -960,10 +962,14 @@ at once.
 `person` for another person's (admin only):
 
 - `list` → `{projects: [{name, state, repo, origin, image_current, memory, agents,
-  unfetched?, shares?, error?}]}`, `state` `running`, `stopped`, `unreachable`,
-  `unavailable`, or `absent`; `origin` `existing`, `new`, or `clone`.
-- `create {from, make_git?}`: `from` `{existing: folder}` ("Run in a container"),
-  `{new: name}`, or `{clone: url, name?}` → `{job}`. A name goes as typed; the worker
+  unfetched?, shares?, error?, box?}], boxes: [{name, tags?}]}`: `box` the box a project
+  runs on (none: this computer); `boxes` those a new one can run on (`[machines.boxes]`,
+  none for a person); `state` `running`, `stopped`, `unreachable`,
+  `unavailable`, `absent`, or `updating` (being made again on a new image, its volumes
+  kept: show "Updating" and no actions until it ends); `origin` `existing`, `new`, or `clone`.
+- `create {from, make_git?, box?}`: `from` `{existing: folder}` ("Run in a container"),
+  `{new: name}`, or `{clone: url, name?}`, on the box named by `box` (one of `boxes`) or
+  this computer → `{job}`. A name goes as typed; the worker
   folds it into the machine's name (`fixtures/machine-names.json`), and clients preview
   that under the field ("Makes ~/projects/test626"), with an error only when nothing is left.
 - `start`, `stop`, `recreate`, `fetch`, `update {name, ref?}` as their machine methods.

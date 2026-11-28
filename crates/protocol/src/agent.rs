@@ -269,6 +269,9 @@ pub enum MachineState {
     Unreachable,
     /// The container runtime cannot be used (missing, daemon gone, denied).
     Unavailable,
+    /// Its container is being made again on a new image, its volumes kept:
+    /// its agents are exited, and nothing reaches it until it runs.
+    Updating,
 }
 
 /// A machine agent's place, in the machine's own terms. Its entry's `pid` is 0

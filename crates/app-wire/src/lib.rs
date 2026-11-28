@@ -1169,6 +1169,10 @@ impl Job {
         let removing = matches!(kind, PeopleRemove | ProjectRemove);
         let person = matches!(kind, PeopleAdd | PeopleUpdate | PeopleRemove);
         match step {
+            // Every machine moved onto a new install's image.
+            "image" if kind == MachinesUpdate => "Get the new image",
+            "machines" if kind == MachinesUpdate => "Update each machine when it is idle",
+            "cleanup" => "Remove old images",
             // A container project made or recreated.
             "config" => "Write the configuration",
             "image" => "Build the image",
@@ -1237,6 +1241,7 @@ pub enum JobKind {
     ProjectCreate,
     ProjectRemove,
     MachineRecreate,
+    MachinesUpdate,
 }
 
 #[typeshare]
@@ -1696,6 +1701,18 @@ pub struct ContainerProject {
     pub shares: Vec<ShareTo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The box it runs on (`[machines.boxes]`); none for this computer.
+    #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
+}
+
+/// A box a new container project can run on (`projects` `list`'s `boxes`).
+#[typeshare]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContainerBox {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[typeshare]
@@ -1708,6 +1725,8 @@ pub enum ContainerState {
     Unavailable,
     /// Listed, not made yet (a job may be making it).
     Absent,
+    /// Being made again on a new image, its volumes kept.
+    Updating,
 }
 
 /// How a container project began.
@@ -1733,6 +1752,8 @@ pub enum MachineState {
     Unreachable,
     /// The container runtime cannot be used.
     Unavailable,
+    /// Its container is being made again on a new image, its volumes kept.
+    Updating,
 }
 
 /// The `vendetta.toml` that declares an agent: always running, paused by a
@@ -1914,6 +1935,9 @@ pub enum Refusal {
     /// Too many calls into the machine at once: nothing reached it.
     #[serde(rename = "machine_busy")]
     Busy,
+    /// The machine is being made again on a new image: try once it runs.
+    #[serde(rename = "machine_updating")]
+    Updating,
     /// The project is not shared with this person.
     #[serde(rename = "share_none")]
     ShareNone,
@@ -1969,6 +1993,7 @@ impl Refusal {
             "machine_unavailable" => Self::Unavailable,
             "machine_unsupported" => Self::Unsupported,
             "machine_busy" => Self::Busy,
+            "machine_updating" => Self::Updating,
             "share_none" => Self::ShareNone,
             "sharer_only" => Self::SharerOnly,
             "share_revoked" => Self::ShareRevoked,
@@ -2004,6 +2029,9 @@ impl Refusal {
             Self::Unavailable => "The container runtime for this machine cannot be used.",
             Self::Unsupported => "Project machines do not support this.",
             Self::Busy => "This machine is busy; nothing was sent. Try again shortly.",
+            Self::Updating => {
+                "This machine is being updated; nothing was sent. Try again once it runs."
+            }
             Self::ShareNone => "This is not shared with you.",
             Self::SharerOnly => "Only the person who shares it can do this.",
             Self::ShareRevoked => "This is no longer shared with you.",
@@ -2978,6 +3006,7 @@ mod tests {
             ),
             (ProjectRemove, &["shares", "container", "forget"]),
             (MachineRecreate, &["recreate"]),
+            (MachinesUpdate, &["image", "machines", "cleanup"]),
             (
                 PeopleAdd,
                 &[
@@ -3173,7 +3202,7 @@ mod tests {
             ContainerOrigin::Clone,
             JobKind::PeopleAdd,
         );
-        let _: Option<(Connect, ContainerProject)> = None;
+        let _: Option<(Connect, ContainerProject, ContainerBox)> = None;
     }
 
     #[test]

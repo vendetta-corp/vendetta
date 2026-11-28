@@ -111,10 +111,11 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                         *last_seen.lock().unwrap() = Some(Snapshot {
                             server: server.clone(),
                             panes: panes.clone(),
-                            agents: read.raw.0.clone(),
-                            entries: read.raw.1.clone(),
-                            files: read.raw.2.clone(),
-                            projects: read.raw.3.clone(),
+                            agents: read.raw.agents.clone(),
+                            entries: read.raw.entries.clone(),
+                            files: read.raw.files.clone(),
+                            projects: read.raw.projects.clone(),
+                            machines: read.raw.machines.clone(),
                         });
                         let unplaced = place_agents(&mut panes, &read.listed);
                         Ok((panes, unplaced, read.history, read.teams, server))
@@ -827,22 +828,25 @@ fn start_icons(
     Some(receiver)
 }
 
-/// `list_agents`, `list_history`, `project_files`, and `list_projects`, as read.
-type Replies = (
-    Vec<serde_json::Value>,
-    Vec<serde_json::Value>,
-    Option<serde_json::Value>,
-    Option<serde_json::Value>,
-);
-
 /// What the worker last said of its agents and history, and the teams in them.
 #[derive(Clone, Default)]
 struct WorkerRead {
     listed: Vec<serde_json::Value>,
     history: Vec<vendetta_protocol::history::Entry>,
     teams: Teams,
-    /// The replies it came from: agents, history, project files, and projects.
+    /// The replies it came from.
     raw: std::sync::Arc<Replies>,
+}
+
+/// The worker's replies as it gave them: agents, history, project files,
+/// projects, and machines.
+#[derive(Default)]
+struct Replies {
+    agents: Vec<serde_json::Value>,
+    entries: Vec<serde_json::Value>,
+    files: Option<serde_json::Value>,
+    projects: Option<serde_json::Value>,
+    machines: Option<serde_json::Value>,
 }
 
 impl WorkerRead {
@@ -852,6 +856,7 @@ impl WorkerRead {
         entries: Vec<serde_json::Value>,
         files: Option<serde_json::Value>,
         projects: Option<serde_json::Value>,
+        machines_listed: Option<serde_json::Value>,
     ) -> Self {
         let (mut listed, mut recorded) = (agents.clone(), entries.clone());
         let mut machines = crate::machines_ui::assign(&mut listed);
@@ -859,6 +864,10 @@ impl WorkerRead {
         let mut teams = Teams::listed(&listed, &recorded);
         teams.machines = machines;
         teams.read_projects(&listed, &recorded);
+        teams.container_projects = machines_listed
+            .as_ref()
+            .map(crate::machines_ui::projects)
+            .unwrap_or_default();
         match files.clone().map(crate::project_file_ui::parse) {
             Some(Ok(listed)) => teams.files = listed,
             Some(Err(error)) => teams.files_error = Some(error),
@@ -882,7 +891,13 @@ impl WorkerRead {
             listed,
             history,
             teams,
-            raw: std::sync::Arc::new((agents, entries, files, projects)),
+            raw: std::sync::Arc::new(Replies {
+                agents,
+                entries,
+                files,
+                projects,
+                machines: machines_listed,
+            }),
         }
     }
 }
@@ -901,6 +916,9 @@ struct Snapshot {
     /// `list_projects`, for the headers' names.
     #[serde(default)]
     projects: Option<serde_json::Value>,
+    /// `list_machines`, for the container projects with no agents.
+    #[serde(default)]
+    machines: Option<serde_json::Value>,
 }
 
 impl Snapshot {
@@ -940,6 +958,7 @@ impl Snapshot {
             self.entries.clone(),
             self.files.clone(),
             self.projects.clone(),
+            self.machines.clone(),
         )
     }
 }
@@ -964,6 +983,8 @@ fn read_worker(
     // The last `list_projects` that read back.
     let mut projects: Option<serde_json::Value> = None;
     let mut files_error: Option<String> = None;
+    // The last `list_machines`: the container projects, agents or none.
+    let mut machines: Option<serde_json::Value> = None;
     let mut read_at: Option<Instant> = None;
     // Tests hold the first read back to see what draws before it.
     if let Some(delay) = std::env::var("VENDETTA_TEST_CHOOSER_READ_MS")
@@ -976,12 +997,14 @@ fn read_worker(
                    entries: &[serde_json::Value],
                    files: &Option<serde_json::Value>,
                    files_error: &Option<String>,
-                   projects: &Option<serde_json::Value>| {
+                   projects: &Option<serde_json::Value>,
+                   machines: &Option<serde_json::Value>| {
         let mut worker = WorkerRead::new(
             agents.to_vec(),
             entries.to_vec(),
             files.clone(),
             projects.clone(),
+            machines.clone(),
         );
         if files_error.is_some() {
             worker.teams.files_error = files_error.clone();
@@ -999,6 +1022,7 @@ fn read_worker(
                         vendetta_protocol::Topic::History,
                         vendetta_protocol::Topic::ProjectFiles,
                         vendetta_protocol::Topic::Projects,
+                        vendetta_protocol::Topic::Machines,
                         vendetta_protocol::Topic::Harnesses,
                         vendetta_protocol::Topic::Resync,
                     ],
@@ -1028,14 +1052,32 @@ fn read_worker(
             if changed || due {
                 let listed = connection.call("list_agents", serde_json::json!({}))?;
                 agents = listed["agents"].as_array().cloned().unwrap_or_default();
-                publish(&agents, &entries, &files, &files_error, &projects);
+                // A worker that cannot list machines keeps the last listing.
+                if let Ok(listing) = connection.call("list_machines", serde_json::json!({})) {
+                    machines = Some(listing);
+                }
+                publish(
+                    &agents,
+                    &entries,
+                    &files,
+                    &files_error,
+                    &projects,
+                    &machines,
+                );
                 // The headers' names; a worker that cannot say keeps the last.
                 if (records || due)
                     && let Ok(listing) = connection.call("list_projects", serde_json::json!({}))
                     && projects.as_ref() != Some(&listing)
                 {
                     projects = Some(listing);
-                    publish(&agents, &entries, &files, &files_error, &projects);
+                    publish(
+                        &agents,
+                        &entries,
+                        &files,
+                        &files_error,
+                        &projects,
+                        &machines,
+                    );
                 }
                 // A worker that cannot say keeps the options last read. The
                 // options first: they name the provider a new agent starts with.
@@ -1057,7 +1099,14 @@ fn read_worker(
                         Err(error) => files_error = Some(error),
                     }
                 }
-                publish(&agents, &entries, &files, &files_error, &projects);
+                publish(
+                    &agents,
+                    &entries,
+                    &files,
+                    &files_error,
+                    &projects,
+                    &machines,
+                );
                 read_at = Some(Instant::now());
             }
             Ok(())
@@ -1066,7 +1115,14 @@ fn read_worker(
             // Keep the last agents and history; the header names the problem.
             watcher = None;
             if state.lock().unwrap().is_none() {
-                publish(&agents, &entries, &files, &files_error, &projects);
+                publish(
+                    &agents,
+                    &entries,
+                    &files,
+                    &files_error,
+                    &projects,
+                    &machines,
+                );
             }
             std::thread::sleep(refresh);
         }
@@ -1133,6 +1189,9 @@ fn overview_outcome(
         Outcome::Open(entry) => {
             if let Some(target) = app.open_overview(entry, hosts) {
                 return Ok(Some(Some(target)));
+            }
+            if std::mem::take(&mut app.new_agent_wanted) {
+                keys::new_agent(app, launch_host, None)?;
             }
         }
         Outcome::Act(action, entry) => app.overview_action(action, entry, hosts.socket()),

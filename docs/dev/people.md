@@ -31,30 +31,7 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   (`services::call_as_worker`); a person's worker routes its plugins' calls there for what its
   own plugins do not serve, and fills in what they leave for a method that says `fill`
   (`route`). It names no service: the speech plugin declares voice's methods and bounds.
-- `src/people/machines/provisioner.rs`: the machine's provisioner as the core calls it
-  (`[machines] runtime`): each machine's spec (mounts, labels, limits), the image's
-  programs, and the argvs of the link, attach panes, shells, and builds. Nothing else in
-  the core names Docker or Podman. `crates/provision` is the contract (docs/plugins.md,
-  "Writing a provisioner"): its wire types, `Driver` (one run per call, its process group
-  killed past the deadline), and `run`, a provisioner's `main`. `plugins/provision-docker`
-  is Docker and rootless Podman both, through the CLI subset they share;
-  `plugins/provision-podman` is its Podman binary, and `plugins/provision-ssh` a box's, over
-  SSH (`provision-docker/src/ssh.rs`: the owner's agent and known hosts, a master connection in
-  the runtime folder, nothing written to `~/.ssh`).
-- `src/people/machines/boxes.rs`: machines on a box (`[machines.boxes]`, a project's `box`):
-  nothing of this computer is mounted there. The image is copied (`save` into the box's
-  `load`) and the box's id of it recorded (`machines/boxes.json`), the clone is a volume made
-  inside from a bundle, the folders a local machine mounts read-only are copied in as root
-  whenever their fingerprint changes (the link supervisor checks), and branches move as
-  bundles. Sockets never: the link carries them.
-- `src/people/machines/link.rs` and `report.rs`: a host's link to each machine, the provisioner's
-  argv for `vendetta machine-report` inside, JSON lines (`LINK_PROTOCOL`) on `crates/link`'s
-  envelope, the host its dialer: channels to its worker, tmux ops, and its proxy sockets
-  (`sockets.rs`): the host scans each target folder's sockets (top
-  and `shared/mcp`) and each provider's, and tells the reporter, which serves them under `/run/vendetta-link`; each connection is a pipe
-  (`crates/link`) joined on the host to the socket of that name only, never a path the machine names.
-  Each direction of a pipe holds at most its window unacked, so no side buffers more.
-- `crates/link`: either end opens channels and pipes (`Side`); payloads stay opaque to it.
+- `src/people/machines/`: container machines, their provisioners, boxes, links, and updates: [machines.md](machines.md).
 - `src/people/secrets/` and `src/people/machines/secrets.rs`: passwords for people and
   machines; rules in docs/dev/plans/secrets.md ("Machines", "People").
 - `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,

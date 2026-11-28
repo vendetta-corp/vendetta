@@ -543,7 +543,13 @@ fn state_name(state: Option<MachineState>) -> &'static str {
         Some(MachineState::Stopped) => "stopped",
         Some(MachineState::Unreachable) => "unreachable",
         Some(MachineState::Unavailable) => "unavailable",
+        Some(MachineState::Updating) => "updating",
     }
+}
+
+/// The machines as `list_machines` answers.
+pub(super) fn machine_listing(links: &Links) -> Result<Value> {
+    list_machines(links)
 }
 
 fn list_machines(links: &Links) -> Result<Value> {
@@ -568,7 +574,14 @@ fn list_machines(links: &Links) -> Result<Value> {
         .iter()
         .map(|link| {
             let known = link.known();
-            let agents = link.snapshot().agents.len();
+            // Only a machine whose agents run has any: a stopped one's last
+            // snapshot is of agents that ended with it.
+            let agents = match known.state {
+                Some(MachineState::Running | MachineState::Unreachable) => {
+                    link.snapshot().agents.len()
+                }
+                _ => 0,
+            };
             json!({
                 "name": link.machine.name, "state": state_name(known.state),
                 "project": link.machine.name, "repo": link.machine.repo,
@@ -580,6 +593,7 @@ fn list_machines(links: &Links) -> Result<Value> {
                     None => built.id == known.image,
                 }),
                 "memory": link.machine.memory, "agents": agents, "error": known.error,
+                "box": link.machine.on_box.as_ref().map(|(on, _)| on),
                 // Every machine image is Linux; its runtime says, once asked.
                 "os": link.platform().map_or_else(|| "linux".to_owned(), |platform| platform.os),
                 "tags": machine_tags(&context.settings, &link.machine),
@@ -694,7 +708,15 @@ fn ensure_attach(
             .unwrap_or_default()
             .as_nanos()
     );
-    let command = runtime.attach_command(&link.machine.container, &pending, &name)?;
+    let attach = runtime.attach_command(&link.machine.container, &pending, &name)?;
+    // Wrapped, so the pane outlives the machine stopping: a session it is the
+    // only pane of, and its client, stay (`attach.rs`).
+    let program = std::env::current_exe()?;
+    let program = program.to_string_lossy();
+    let program = program.trim_end_matches(" (deleted)");
+    let mut command = vec![program.to_owned(), "machine".into(), "attach-pane".into()];
+    command.extend([name.clone(), "--".into()]);
+    command.extend(attach);
     let arguments: Vec<&str> = command.iter().map(String::as_str).collect();
     let state = vendetta_protocol::state_directory();
     control.place_attach(&state.display().to_string(), &name, &arguments)?;

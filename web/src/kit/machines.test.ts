@@ -19,6 +19,8 @@ describe("project machines", () => {
     expect(parseMachine({ name: "a".repeat(64), state: "running" })).toBeUndefined();
     expect(machineDown({ name: "g", state: "running" })).toBe(false);
     expect(machineDown({ name: "g", state: "unavailable" })).toBe(true);
+    expect(parseMachine({ name: "g", state: "updating" })).toEqual({ name: "g", state: "updating" });
+    expect(machineDown({ name: "g", state: "updating" })).toBe(true);
     expect(machineDown(undefined)).toBe(false);
   });
 

@@ -94,6 +94,7 @@ project already has it, which the refusal names.
 |---|---|
 | `vendetta machine image build` | Gets [this install's image](#the-image). |
 | `vendetta machine image build --local [--claude VERSION]` | Builds it here with this install's Vendetta. |
+| `vendetta machine update-all [--wait]` | [Moves every machine onto this install's image](#updates): what the worker does by itself after an install. |
 | `vendetta machine image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped machines onto it; running ones are named, never stopped. |
 | `vendetta machine create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `vendetta machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
@@ -118,6 +119,23 @@ says which commit `:latest` is and stops: wait for CI and run
 
 These always build locally: token mode, a pinned `--claude`, Docker as a user other
 than 1000, and `registry = ""`.
+
+## Updates
+
+After an install, the worker moves every machine onto the new image by itself, a minute
+after it starts and every 15 minutes while one is behind. `vendetta machine update-all`
+starts the same job now; `--wait` waits for it to end. The job:
+
+1. gets this install's image, as `image build` does (keeping a pinned Claude);
+2. recreates each stopped machine at once, and each running one when none of its agents
+   is working, asking for approval, or waiting on its question, one at a time, then
+   resumes the conversations that were open in it. Volumes and the clone are kept. One
+   still busy after 100 minutes waits for the next run;
+3. removes the machine images nothing uses: here, all but the current one (and people's);
+   on each box, all but the one copied last.
+
+While a machine is recreated, the apps and the chooser show it as updating, and sends to
+it are refused until it runs. A box gets only the layers it does not have.
 
 ## Your Claude login
 
@@ -198,6 +216,10 @@ npm put the tools their servers need. `~/.gitconfig` (git's global config, such 
 
 ## Branches
 
+Commits in a machine are yours by default: its git gets your `user.name` and `user.email`
+from this computer's git config each time it starts (a person's machines get none). An
+agent's own `git config` wins.
+
 Agents commit on the clone, at
 `~/.local/state/vendetta/machines/NAME/NAME`. `fetch` copies its branches into your
 repo under `refs/remotes/machine/`, without tags. `update` hands the machine a bundle of
@@ -233,6 +255,7 @@ socket, no runtime directory, no published ports. Its network reaches the intern
 |---|---|---|
 | For | your own machines | yours, and [people](people.md)'s, which run only in Podman |
 | Files in the clone | yours (the image's user is your uid) | yours (`--userns=keep-id`) |
+| On a box | the box's Docker | the box's rootless Podman, in its own user mapping: nothing is mounted, so no re-owned copy of the image per machine |
 | Who controls machines | the `docker` group, which is root-equivalent | you alone |
 | After a crash | restarted | restarted |
 | After a reboot | restarted by dockerd, unless you stopped it | restarted only with linger and `systemctl --user enable podman-restart.service`, stopped ones too |
@@ -274,7 +297,8 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
   an unknown or changed one is refused, and Vendetta never writes to `~/.ssh`. One master
   connection per box is kept under `$XDG_RUNTIME_DIR/vendetta/ssh`.
 - Nothing of this computer is mounted. The image is copied from your runtime to the box's
-  when it is missing there (built here, never on the box). The clone is a volume on the
+  when it is missing there (built here, never on the box), with only the layers the box
+  does not already have. The clone is a volume on the
   box, made inside from a bundle of your branches. Your instructions and the proxies'
   gitconfigs and shared files are copied in as root, read-only to agents, again whenever
   they change. Claude, git, and your providers' sockets reach it over its link, as on
@@ -301,6 +325,9 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
 - No terminal placement: machine agents always run in the machine's tmux.
 - The chooser's preview is read-only; Enter opens the agent. Machine agents and projects carry
   a machine badge, and a stopped or unreachable machine's agents show that state, dimmed.
+- The pane that shows a machine's tmux outlives the machine: when it stops, is updated, or
+  its box goes away, the pane says so and attaches again once the machine runs, so its
+  session and your client stay. `q` closes it.
 - A schedule in a machine project starts a new agent in the machine, or with `--reuse`
   prompts the conversation its first run started there, resumed once exited and replaced
   only once the machine no longer has it. An exact `--session-id` is the host's only.

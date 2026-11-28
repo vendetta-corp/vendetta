@@ -33,6 +33,7 @@ pub enum Kind {
     ProjectClone,
     ProjectRemove,
     MachineRecreate,
+    MachinesUpdate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

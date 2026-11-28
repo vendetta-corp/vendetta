@@ -12,6 +12,7 @@ extension WireAgentMachine {
         case .stopped: "stopped"
         case .unreachable: "unreachable"
         case .unavailable: "unavailable"
+        case .updating: "updating"
         }
     }
 

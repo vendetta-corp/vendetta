@@ -67,6 +67,10 @@ struct Conn {
     next_id: AtomicU64,
     closed: AtomicBool,
     hello: Mutex<Option<Hello>>,
+    /// Its agents read since it said hello: until then the snapshot is the
+    /// last link's, whose agents may have died with the machine, so it does
+    /// not read running.
+    fresh: AtomicBool,
     /// Connections to the proxy sockets, from inside the machine.
     pipes: Arc<Pipes>,
     /// The sockets the reporter serves, by name, as last told.
@@ -460,10 +464,11 @@ impl Link {
             projects: false,
             transcripts: BTreeSet::new(),
         };
-        self.refresh(links, dirty);
+        let _ = self.refresh(links, dirty);
     }
 
-    fn refresh(&self, links: &Links, dirty: Dirty) {
+    /// Returns whether its agents were read and taken.
+    fn refresh(&self, links: &Links, dirty: Dirty) -> bool {
         let read = |method: &str, params: Value, field: &str, cap: usize| -> Option<Vec<Value>> {
             let listing = self.call(method, params, REFRESH_CALL).ok()?;
             let mut entries = listing[field].as_array().cloned().unwrap_or_default();
@@ -490,6 +495,7 @@ impl Link {
         } else {
             None
         };
+        let took = agents.is_some() && history.is_some();
         // An agents listing whose history could not be read waits for both.
         if !(dirty.agents && history.is_none()) {
             let mut snapshot = self.snapshot.lock().unwrap();
@@ -549,10 +555,39 @@ impl Link {
             }
         }
         links.publish_all(&events);
+        took
     }
 
     pub fn known(&self) -> Known {
         self.known.lock().unwrap().clone()
+    }
+
+    /// Whether its link is up and has read its agents: it runs.
+    fn live(&self) -> bool {
+        self.conn.lock().unwrap().as_ref().is_some_and(|conn| {
+            !conn.closed.load(Ordering::Acquire)
+                && conn.hello.lock().unwrap().is_some()
+                && conn.fresh.load(Ordering::Acquire)
+        })
+    }
+
+    /// While its container is made again (`cli::updating`), it reads
+    /// updating, whatever the runtime says meanwhile, and its link is let go.
+    fn mark_updating(&self, links: &Links) -> bool {
+        if !super::cli::updating(&self.machine) {
+            return false;
+        }
+        self.drop_conn();
+        let image = self.known().image;
+        self.set(
+            links,
+            Known {
+                state: Some(MachineState::Updating),
+                error: None,
+                image,
+            },
+        );
+        true
     }
 
     /// The live connection, or the reason calls are refused.
@@ -584,6 +619,10 @@ impl Link {
             Some(MachineState::Running | MachineState::Unreachable) => {
                 bail!("machine_unreachable: {name}'s link is down")
             }
+            Some(MachineState::Updating) => bail!(
+                "machine_updating: {name} is being updated onto Vendetta's new image; \
+                 try again once it runs"
+            ),
         }
     }
 
@@ -593,6 +632,7 @@ impl Link {
         loop {
             if let Ok(conn) = self.conn()
                 && conn.hello.lock().unwrap().is_some()
+                && conn.fresh.load(Ordering::Acquire)
             {
                 return Ok(());
             }
@@ -742,6 +782,7 @@ fn spawn_command(
         next_id: AtomicU64::new(1),
         closed: AtomicBool::new(false),
         hello: Mutex::new(None),
+        fresh: AtomicBool::new(false),
         pipes: {
             let conn = conn.clone();
             Pipes::new(
@@ -817,14 +858,6 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
             let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
             thread::spawn(move || refresh_loop(&link, &links, &conn));
         }
-        link.set(
-            &links,
-            Known {
-                state: Some(MachineState::Running),
-                error: None,
-                image: link.known().image,
-            },
-        );
         let mut events = Some(events);
         while let Some(line) = read_line(&mut reader)? {
             conn.writer.heard();
@@ -954,7 +987,20 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
         if conn.closed.load(Ordering::Acquire) {
             break;
         }
-        link.refresh(links, dirty);
+        let first = !conn.fresh.load(Ordering::Acquire);
+        let dirty = if first { Dirty::all() } else { dirty };
+        if link.refresh(links, dirty) && first {
+            // Its agents are this link's now: it runs.
+            conn.fresh.store(true, Ordering::Release);
+            link.set(
+                links,
+                Known {
+                    state: Some(MachineState::Running),
+                    error: None,
+                    image: link.known().image,
+                },
+            );
+        }
     }
 }
 
@@ -1160,6 +1206,12 @@ impl Links {
         if known.paused() {
             bail!("machine_unreachable: {}", known.error.unwrap_or_default());
         }
+        if known.state == Some(MachineState::Updating) || super::cli::updating(&link.machine) {
+            bail!(
+                "machine_updating: {name} is being updated onto Vendetta's new image; \
+                 try again once it runs"
+            );
+        }
         // Nothing starts a machine whose runtime cannot be used.
         if known.state == Some(MachineState::Unavailable) {
             bail!(
@@ -1256,6 +1308,9 @@ impl Links {
             }
         };
         for link in links {
+            if link.mark_updating(self) {
+                continue;
+            }
             let known = match containers.get(&link.machine.container) {
                 None => Known {
                     state: None,
@@ -1290,6 +1345,7 @@ impl Links {
                         let up = conn.is_some_and(|conn| {
                             !conn.closed.load(Ordering::Acquire)
                                 && conn.hello.lock().unwrap().is_some()
+                                && conn.fresh.load(Ordering::Acquire)
                         });
                         if up {
                             link.copy_in(runtime);
@@ -1327,8 +1383,19 @@ impl Links {
         }
     }
 
+    /// The runtime's status call failed. A machine whose link answers runs,
+    /// whatever the call said; while another machine of this runtime is
+    /// being made again (a box's Podman busy with it), the rest keep their
+    /// last state. Only then is the runtime called unavailable.
     fn mark_unavailable(&self, links: &[Arc<Link>], error: String) {
+        let busy = links.iter().any(|link| super::cli::updating(&link.machine));
         for link in links {
+            if link.mark_updating(self) || link.live() {
+                continue;
+            }
+            if busy && link.known().state.is_some() {
+                continue;
+            }
             link.drop_conn();
             link.set(
                 self,

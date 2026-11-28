@@ -458,7 +458,7 @@ pub fn create(config: Option<PathBuf>, plan: &Plan) -> Result<()> {
 }
 
 /// What a recorded project's create would be made again from, to finish it.
-pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
+pub fn recorded_source(name: &str) -> Result<(Source, Option<String>, Option<String>)> {
     let state = vendetta_protocol::state_directory();
     let entry = projects::read(&state)?
         .get(name)
@@ -476,7 +476,7 @@ pub fn recorded_source(name: &str) -> Result<(Source, Option<String>)> {
             name: Some(name.to_owned()),
         },
     };
-    Ok((source, entry.memory))
+    Ok((source, entry.memory, entry.on_box))
 }
 
 /// Recorded projects whose create was cut off, with no machine yet.
@@ -893,6 +893,7 @@ pub fn listing(machines: &Value) -> Result<Value> {
                 "memory": machine.map_or(json!(entry.memory), |m| m["memory"].clone()),
                 "agents": machine.map_or(json!(0), |m| m["agents"].clone()),
                 "error": machine.map_or(Value::Null, |m| m["error"].clone()),
+                "box": entry.on_box,
                 "unfetched": super::Machine::new(&settings, &name, &state)
                     .ok()
                     .and_then(|machine| cli::unfetched(&machine).ok())
@@ -901,7 +902,13 @@ pub fn listing(machines: &Value) -> Result<Value> {
             })
         })
         .collect();
-    Ok(json!({ "projects": projects }))
+    // The boxes a new project can run on, by name, with their tags.
+    let boxes: Vec<Value> = settings
+        .boxes
+        .iter()
+        .map(|(name, on)| json!({"name": name, "tags": on.tags}))
+        .collect();
+    Ok(json!({ "projects": projects, "boxes": boxes }))
 }
 
 #[cfg(test)]

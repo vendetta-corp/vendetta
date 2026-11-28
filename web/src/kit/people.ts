@@ -38,7 +38,7 @@ const SOURCES: Wire.SharingSource[] = ["everyone", "person", "project"];
 const ITEM_STATES: Wire.SharingState[] = ["ok", "own", "unavailable", "gone"];
 const STATUSES: Wire.PersonStatus[] = ["online", "offline", "setting_up", "removing"];
 const ADDRESS: Wire.AddressState[] = ["live", "fix", "offline"];
-const CONTAINER: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent"];
+const CONTAINER: Wire.ContainerState[] = ["running", "stopped", "unreachable", "unavailable", "absent", "updating"];
 const SOURCE_STATES: Wire.SourceState[] = ["ok", "refused", "failed", "own", "locked"];
 const JOB_STATES: Wire.JobState[] = ["running", "done", "failed"];
 

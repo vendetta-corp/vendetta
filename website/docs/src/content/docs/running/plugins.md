@@ -916,7 +916,8 @@ goes to the caller's. Nothing is retried.
 | `image` | `reference` | `{id}`, or `null` when there is none |
 | `image_label` | `reference`, `label` | the label's value, `""` when unset |
 | `image_tag` | `source`, `target` | `null` |
-| `image_remove` | `reference` | `null` |
+| `image_remove` | `reference` | `null`; refused while a container uses it |
+| `images` | | `[{id, tags, layers}]`: every image, its layers' uncompressed digests bottom first |
 | `run_once` | `image`, `entrypoint`, `args`, `binds`, `volumes`, `network` | `{code, stdout, stderr}`: a throwaway container, removed after |
 | `exec` | `name`, `user`, `workdir`, `command` | `{code, stdout, stderr}`: a command inside, no terminal; as `user` (`root`) when given |
 | `build_command` | `tag`, `context`, `args` | `{argv}`: builds the image, adding the image user's `UID` and `GID` |
@@ -946,4 +947,5 @@ and make `main` call `vendetta_provision::run`. [plugins/provision-docker](https
 is Docker and Podman both, here or over SSH (`ssh.rs`); `provision-podman` is its rootless
 mode and `provision-ssh` a box's runtime. A box's machine gets no `binds`: the core copies
 in what a local one mounts (`exec_command` as root, a tar on stdin) and moves the image
-with `save_command` into the box's `load_command`.
+with `save_command` into the box's `load_command`, each layer the box's `images` already
+list sent as an empty file of its name, which both runtimes' `load` take from their own.

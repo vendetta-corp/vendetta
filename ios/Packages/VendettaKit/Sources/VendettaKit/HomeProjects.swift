@@ -3,13 +3,18 @@ import Foundation
 /// A container project's machine as home shows it: being made, failed to be
 /// made, or as it runs.
 public enum ProjectStatus: String, Equatable, Sendable {
-    case building, failed, running, stopped, unreachable, unavailable
+    case building, failed, running, stopped, unreachable, unavailable, updating
 
     /// As home shows it: one never finished says so.
     public var label: String { self == .failed ? "not finished" : rawValue }
 
     public init(project: WireContainerProject, jobs: Jobs) {
         let job = jobs.latest(.projectCreate, target: project.name).flatMap { $0.person == nil ? $0 : nil }
+        // Made again on a new image: neither unfinished nor unavailable while it lasts.
+        if project.updating(jobs: jobs, person: nil) {
+            self = .updating
+            return
+        }
         switch project.state {
         // The job's own end is trusted over a list read before the machine linked:
         // done is running, not building, until the list catches up.
@@ -26,6 +31,7 @@ public enum ProjectStatus: String, Equatable, Sendable {
         case .stopped: self = .stopped
         case .unreachable: self = .unreachable
         case .unavailable: self = .unavailable
+        case .updating: self = .updating
         }
     }
 }
@@ -100,7 +106,7 @@ extension Jobs {
     /// Whose container projects to reread: each project job that started or
     /// ended since `before`, by its person (nil for one's own).
     public func changedProjects(since before: Jobs) -> [String?] {
-        let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate]
+        let kinds: Set<WireJobKind> = [.projectCreate, .projectRemove, .machineRecreate, .machinesUpdate]
         let was = Dictionary(before.all.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
         var seen: [String?] = []
         for job in all where kinds.contains(job.kind) && was[job.id] != job.state && !seen.contains(job.person) {
