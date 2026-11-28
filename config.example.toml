@@ -699,5 +699,5 @@ previous_file = ["["] # the previous file of a diff
 
 # Releases this computer installs with `vendetta update apply` (docs/install.md, "Releases"),
 # beside its own: other computers' `vendetta release key`.
-# [coordinator]
+# [updates]
 # release_keys = ["BASE64 KEY"]

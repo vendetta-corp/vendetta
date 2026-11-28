@@ -7,7 +7,6 @@
 
 use crate::coordinator::{Line, Own, endpoint, now_ms, serve, write_private};
 use anyhow::{Context, Result, bail, ensure};
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
     net::{TcpStream, ToSocketAddrs},
@@ -353,38 +352,12 @@ fn linked(
     }
 }
 
-/// This worker's keys, made at its first join and kept: an Ed25519 identity
-/// (PKCS#8) and an X25519 sealing key, both 0600. Their public halves, base64.
+/// This worker's keys' public halves, base64 (`identity.rs`): its Ed25519
+/// identity and its X25519 sealing key, made at its first join and kept.
 fn keys() -> Result<(String, String)> {
-    use ring::signature::{Ed25519KeyPair, KeyPair};
-    let dir = directory();
-    let identity_path = dir.join("identity.pk8");
-    let identity = match std::fs::read(&identity_path) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            let made = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-                .map_err(|_| anyhow::anyhow!("Making an identity key"))?;
-            write_private(&identity_path, made.as_ref())?;
-            made.as_ref().to_vec()
-        }
-    };
-    let identity = Ed25519KeyPair::from_pkcs8(&identity)
-        .map_err(|_| anyhow::anyhow!("{} is no Ed25519 key", identity_path.display()))?;
-    let seal_path = dir.join("seal.key");
-    let seal: [u8; 32] = match std::fs::read(&seal_path) {
-        Ok(bytes) => bytes
-            .try_into()
-            .map_err(|_| anyhow::anyhow!("{} is no X25519 key", seal_path.display()))?,
-        Err(_) => {
-            let made = crate::coordinator::random::<32>()?;
-            write_private(&seal_path, &made)?;
-            made
-        }
-    };
-    let seal_pub = curve25519_dalek::montgomery::MontgomeryPoint::mul_base_clamped(seal);
     Ok((
-        STANDARD.encode(identity.public_key().as_ref()),
-        STANDARD.encode(seal_pub.to_bytes()),
+        super::identity::public(&super::identity::key()?),
+        super::identity::seal_public()?,
     ))
 }
 

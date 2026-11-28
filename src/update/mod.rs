@@ -4,7 +4,7 @@
 //! returns to the previous install when they are not healthy.
 
 mod apply;
-pub(crate) mod identity;
+
 pub(crate) mod layout;
 mod machines;
 mod publish;
@@ -26,7 +26,7 @@ pub(crate) enum Release {
         #[arg(long)]
         revision: Option<String>,
     },
-    /// This worker's release key, for another worker's `[coordinator] release_keys`.
+    /// This worker's release key, for another worker's `[updates] release_keys`.
     Key,
     /// What this executable is, as JSON.
     #[command(hide = true)]
@@ -53,7 +53,10 @@ pub(crate) fn release(command: Release) -> Result<()> {
             Ok(())
         }
         Release::Key => {
-            println!("{}", identity::public(&identity::key()?));
+            println!(
+                "{}",
+                crate::worker::identity::public(&crate::worker::identity::key()?)
+            );
             Ok(())
         }
         Release::Describe => {

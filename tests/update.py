@@ -113,7 +113,7 @@ def main():
         untrusted = temp / 'live/untrusted.toml'
         table = f'icons = "text"\n[plugins.host-tmux]\nsocket = {live["socket"]!r}\n'
         untrusted.write_text(table)
-        config.write_text(table + f'[coordinator]\nrelease_keys = [{json.dumps(key)}]\n')
+        config.write_text(table + f'[updates]\nrelease_keys = [{json.dumps(key)}]\n')
         env = {key: value for key, value in live.items() if key != 'socket'}
         run(env, '--socket', live['socket'], '--config', str(config), 'notify', 'start')
         try:
