@@ -34,7 +34,7 @@ impl App {
         image: &vendetta_media::Image,
         caption: Option<&str>,
     ) -> Result<()> {
-        let mut state = self.hub.lock();
+        let mut state = self.hub.lock_within(SEND_WAIT)?;
         let topic = Self::check(&state, destination)?;
         let anchor = state.reply_anchor.get(&topic).cloned();
         let name = image
@@ -157,7 +157,7 @@ impl App {
         anchor: &str,
         media: &crate::Attached,
     ) -> Result<()> {
-        let mut state = self.hub.lock();
+        let mut state = self.hub.lock_within(SEND_WAIT)?;
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
         let audio = media.blob.mime.starts_with("audio/");
