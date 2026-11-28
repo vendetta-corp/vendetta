@@ -499,6 +499,7 @@ mod tests {
             checkouts: checkouts
                 .iter()
                 .map(|(place, path)| Checkout {
+                    worker: String::new(),
                     place: (*place).into(),
                     path: (*path).into(),
                     seen_ms: 1,

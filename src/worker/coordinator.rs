@@ -58,6 +58,12 @@ fn enrollment() -> Option<Enrollment> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// Whether this worker joined a coordinator: it then holds the projects,
+/// whether or not it can be reached now.
+pub fn enrolled() -> bool {
+    directory().join("enrollment.json").is_file()
+}
+
 /// Where the Master runs, as this worker knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MasterPlace {
@@ -384,6 +390,7 @@ fn linked(
             .spawn(move || crate::worker::shared::merge(upload));
     }
     crate::worker::fleet::changed(hooks);
+    crate::projects::registry::want_sync();
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
@@ -438,6 +445,7 @@ fn linked(
             for call in calls {
                 lease_call(&link, call);
             }
+            projects_sync(&link);
             if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
                 publish(&Event::Coordinator);
             }
@@ -490,6 +498,44 @@ fn endpoint_of(url: &str) -> Option<String> {
     };
     let rest = rest.strip_suffix("/v1").unwrap_or(rest);
     (!rest.is_empty()).then(|| format!("{scheme}://{rest}/v1"))
+}
+
+/// Files this worker's projects with the coordinator's when a sync was
+/// asked for, on a thread and channel of its own, one at a time, at most
+/// every [`SYNC_EVERY`]; a failed one is asked for again.
+fn projects_sync(link: &Arc<crate::coordinator::link::Link>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static RUNNING: AtomicBool = AtomicBool::new(false);
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    const SYNC_EVERY: Duration = Duration::from_millis(500);
+    if RUNNING.load(Ordering::Acquire)
+        || LAST
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < SYNC_EVERY)
+        || !crate::projects::registry::sync_wanted()
+    {
+        return;
+    }
+    RUNNING.store(true, Ordering::Release);
+    *LAST.lock().unwrap() = Some(Instant::now());
+    let link = link.clone();
+    let spawned = std::thread::Builder::new()
+        .name("projects sync".into())
+        .spawn(move || {
+            let synced = crate::projects::registry::sync(&|method, params| {
+                link.lease()?.call(method, params, Duration::from_secs(20))
+            });
+            if let Err(error) = synced {
+                eprintln!("Coordinator link: projects: {error:#}");
+                crate::projects::registry::want_sync();
+            }
+            RUNNING.store(false, Ordering::Release);
+        });
+    if spawned.is_err() {
+        RUNNING.store(false, Ordering::Release);
+        crate::projects::registry::want_sync();
+    }
 }
 
 /// A lease call's answer changed what this worker holds since the last pass.

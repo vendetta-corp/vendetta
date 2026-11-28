@@ -11,6 +11,7 @@ pub mod leases;
 pub mod link;
 pub mod master;
 pub mod plugins;
+pub mod projects;
 pub mod registry;
 pub mod rollout;
 pub mod route;

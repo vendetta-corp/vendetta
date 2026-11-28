@@ -1,7 +1,13 @@
 //! Projects as records (docs/dev/projects.md): every repository an agent of
 //! this worker ran in is one, with each checkout or worktree it was seen in,
-//! and Chats holds every cwd in no repository. Kept in `projects.json`; the
-//! worker keeps them until a coordinator does.
+//! and Chats holds every cwd in no repository. Kept in `projects.json`.
+//!
+//! Where they are held is a [`Projects`] store: this worker's own
+//! ([`Local`]), or, once it joined a coordinator, the coordinator's
+//! ([`Coordinated`]), of which `projects.json` is the read-through cache: its
+//! own checkouts are filed here first and sent up by [`sync`], the other
+//! workers' come down with it. `locate` stays local in both: identity comes
+//! from git files.
 
 use super::identity;
 use anyhow::{Result, bail, ensure};
@@ -14,6 +20,9 @@ use std::{
 };
 use vendetta_protocol::{
     Event,
+    rpc::coordinator::{
+        COORDINATOR_UNREACHABLE, ProjectsSet, ProjectsSync, ProjectsSyncReply, WorkerPlace,
+    },
     rpc::projects::{CHATS_ID, Checkout, CheckoutRef, CheckoutState, HOST, ProjectRecord},
 };
 
@@ -32,10 +41,16 @@ const SEEN_SAVED_MS: i64 = 60 * 60 * 1000;
 const FRESH: Duration = Duration::from_secs(30);
 const MAX_CACHED: usize = 4096;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Saved {
     #[serde(default)]
     projects: Vec<ProjectRecord>,
+    /// Coordinated: this worker's name, as the coordinator last said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    me: String,
+    /// Coordinated: the other workers' places, as last synced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    places: Vec<WorkerPlace>,
 }
 
 /// Where a folder is: its project, and the checkout it is in (none in Chats).
@@ -68,7 +83,13 @@ pub(crate) fn install(publish: Publish) {
     let _ = PUBLISH.set(publish);
 }
 
+/// A change of this worker's own: announced, and sent up at the next sync.
 fn publish() {
+    want_sync();
+    announce();
+}
+
+fn announce() {
     if let Some(publish) = PUBLISH.get() {
         publish(&Event::Projects);
     }
@@ -171,7 +192,7 @@ fn known_checkout(saved: &Saved, path: &Path) -> Option<Located> {
         .projects
         .iter()
         .flat_map(|record| record.checkouts.iter().map(move |c| (record, c)))
-        .filter(|(_, checkout)| checkout.place == HOST && path.starts_with(&checkout.path))
+        .filter(|(_, checkout)| own_host(checkout) && path.starts_with(&checkout.path))
         .max_by_key(|(_, checkout)| checkout.path.len())
         .map(|(record, checkout)| Located {
             id: record.id.clone(),
@@ -211,7 +232,7 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
     match record
         .checkouts
         .iter_mut()
-        .find(|checkout| checkout.place == HOST && checkout.path == top)
+        .find(|checkout| own_host(checkout) && checkout.path == top)
     {
         Some(checkout) => {
             if checkout.state != CheckoutState::Present {
@@ -224,6 +245,7 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
         }
         None => {
             record.checkouts.push(Checkout {
+                worker: String::new(),
                 place: HOST.into(),
                 path: top.into(),
                 seen_ms: now,
@@ -244,10 +266,14 @@ fn file(saved: &mut Saved, id: &str, base: &str, top: &str, now: i64) -> (bool, 
 /// A name no other record has: `base`, else the remote's `owner/repo`, else
 /// numbered.
 fn free_name(saved: &Saved, id: &str, base: &str) -> String {
+    free_name_in(&saved.projects, id, base)
+}
+
+/// [`free_name`] among `records`.
+pub(crate) fn free_name_in(records: &[ProjectRecord], id: &str, base: &str) -> String {
     let taken = |name: &str| {
         name.eq_ignore_ascii_case(vendetta_protocol::CHATS)
-            || saved
-                .projects
+            || records
                 .iter()
                 .any(|record| record.name.eq_ignore_ascii_case(name))
     };
@@ -318,13 +344,13 @@ fn sweep(saved: &mut Saved, now: i64) -> bool {
     for record in &mut saved.projects {
         let before = record.checkouts.len();
         record.checkouts.retain(|checkout| {
-            checkout.place != HOST
+            !own_host(checkout)
                 || checkout.state == CheckoutState::Present
                 || now - checkout.seen_ms < GONE_FOR_MS
         });
         changed |= record.checkouts.len() != before;
         for checkout in &mut record.checkouts {
-            if checkout.place == HOST
+            if own_host(checkout)
                 && checkout.state == CheckoutState::Present
                 && !Path::new(&checkout.path).is_dir()
             {
@@ -348,22 +374,35 @@ pub(crate) fn records() -> Result<Vec<ProjectRecord>> {
         &vendetta_protocol::state_directory(),
         now_ms(),
         places.as_deref(),
+        coordinated(),
     )
 }
 
-fn records_in(dir: &Path, now: i64, places: Option<&[String]>) -> Result<Vec<ProjectRecord>> {
+fn records_in(
+    dir: &Path,
+    now: i64,
+    places: Option<&[String]>,
+    coordinated: bool,
+) -> Result<Vec<ProjectRecord>> {
     let mut changed = false;
     let saved = update_in(dir, |saved| {
         changed = sweep(saved, now);
-        // A machine no longer configured has no checkouts.
-        if let Some(places) = places {
-            for record in &mut saved.projects {
-                let before = record.checkouts.len();
-                record
-                    .checkouts
-                    .retain(|checkout| checkout.place == HOST || places.contains(&checkout.place));
-                changed |= record.checkouts.len() != before;
-            }
+        for record in &mut saved.projects {
+            let before = record.checkouts.len();
+            record.checkouts.retain(|checkout| {
+                if !checkout.worker.is_empty() {
+                    // Another worker's, kept only while this one is coordinated.
+                    return coordinated;
+                }
+                // A machine no longer configured has no checkouts.
+                checkout.place == HOST
+                    || places.is_none_or(|places| places.contains(&checkout.place))
+            });
+            changed |= record.checkouts.len() != before;
+        }
+        if !coordinated && !saved.places.is_empty() {
+            saved.places.clear();
+            changed = true;
         }
         changed
     })?;
@@ -379,7 +418,7 @@ fn records_in(dir: &Path, now: i64, places: Option<&[String]>) -> Result<Vec<Pro
     Ok(records)
 }
 
-fn chats_record() -> ProjectRecord {
+pub(crate) fn chats_record() -> ProjectRecord {
     ProjectRecord {
         id: CHATS_ID.into(),
         name: vendetta_protocol::CHATS.into(),
@@ -395,15 +434,25 @@ pub(crate) struct Change<'a> {
     pub default_place: Option<&'a str>,
 }
 
-/// Sets a record's name or default place: the record as it is now.
-pub(crate) fn set(id: &str, change: &Change) -> Result<ProjectRecord> {
-    let record = set_in(&vendetta_protocol::state_directory(), id, change)?;
-    forget_cached();
-    publish();
-    Ok(record)
+fn set_in(dir: &Path, id: &str, change: &Change) -> Result<ProjectRecord> {
+    let mut result = Err(anyhow::anyhow!(
+        "{}: no project has the id {id}",
+        vendetta_protocol::rpc::projects::refusals::UNKNOWN
+    ));
+    update_in(dir, |saved| {
+        result = change_in(&mut saved.projects, id, change);
+        result.is_ok()
+    })?;
+    result
 }
 
-fn set_in(dir: &Path, id: &str, change: &Change) -> Result<ProjectRecord> {
+/// Sets `change` on record `id` of `records`, as `project_set` may: the
+/// record as it is now. The coordinator's records take it the same way.
+pub(crate) fn change_in(
+    records: &mut Vec<ProjectRecord>,
+    id: &str,
+    change: &Change,
+) -> Result<ProjectRecord> {
     if let Some(name) = change.name {
         ensure!(
             !name.trim().is_empty()
@@ -413,42 +462,33 @@ fn set_in(dir: &Path, id: &str, change: &Change) -> Result<ProjectRecord> {
             "Invalid project name"
         );
     }
-    let mut result = Err(anyhow::anyhow!(
-        "{}: no project has the id {id}",
-        vendetta_protocol::rpc::projects::refusals::UNKNOWN
-    ));
-    update_in(dir, |saved| {
-        if id == CHATS_ID && !saved.projects.iter().any(|record| record.id == CHATS_ID) {
-            saved.projects.push(chats_record());
-        }
-        let clash = change.name.is_some_and(|name| {
-            name.eq_ignore_ascii_case(vendetta_protocol::CHATS) && id != CHATS_ID
-                || saved
-                    .projects
-                    .iter()
-                    .any(|record| record.id != id && record.name.eq_ignore_ascii_case(name))
-        });
-        let Some(record) = saved.projects.iter_mut().find(|record| record.id == id) else {
-            return false;
-        };
-        if clash {
-            result = Err(anyhow::anyhow!("Another project is named that"));
-            return false;
-        }
-        if record.chats && change.name.is_some() {
-            result = Err(anyhow::anyhow!("Chats keeps its name"));
-            return false;
-        }
-        if let Some(name) = change.name {
-            record.name = name.trim().into();
-        }
-        if let Some(place) = change.default_place {
-            record.default_place = place.into();
-        }
-        result = Ok(record.clone());
-        true
-    })?;
-    result
+    if id == CHATS_ID && !records.iter().any(|record| record.id == CHATS_ID) {
+        records.push(chats_record());
+    }
+    let clash = change.name.is_some_and(|name| {
+        name.eq_ignore_ascii_case(vendetta_protocol::CHATS) && id != CHATS_ID
+            || records
+                .iter()
+                .any(|record| record.id != id && record.name.eq_ignore_ascii_case(name))
+    });
+    let Some(record) = records.iter_mut().find(|record| record.id == id) else {
+        bail!(
+            "{}: no project has the id {id}",
+            vendetta_protocol::rpc::projects::refusals::UNKNOWN
+        );
+    };
+    ensure!(!clash, "Another project is named that");
+    ensure!(
+        !(record.chats && change.name.is_some()),
+        "Chats keeps its name"
+    );
+    if let Some(name) = change.name {
+        record.name = name.trim().into();
+    }
+    if let Some(place) = change.default_place {
+        record.default_place = place.into();
+    }
+    Ok(record.clone())
 }
 
 /// Files what machine `place` reports of its projects (its own worker's
@@ -480,6 +520,10 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
                 .filter(|checkout| checkout.place == place)
                 .take(MAX_CHECKOUTS)
                 .cloned()
+                .map(|checkout| Checkout {
+                    worker: String::new(),
+                    ..checkout
+                })
                 .collect();
             if checkouts.is_empty() {
                 continue;
@@ -506,7 +550,7 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
             let mut mine: Vec<Checkout> = known
                 .checkouts
                 .iter()
-                .filter(|checkout| checkout.place != place)
+                .filter(|checkout| checkout.place != place || !checkout.worker.is_empty())
                 .cloned()
                 .collect();
             mine.extend(checkouts);
@@ -523,7 +567,9 @@ fn merge_in(dir: &Path, place: &str, reported: &[ProjectRecord], now: i64) -> Re
                 continue;
             }
             let before = known.checkouts.len();
-            known.checkouts.retain(|checkout| checkout.place != place);
+            known
+                .checkouts
+                .retain(|checkout| checkout.place != place || !checkout.worker.is_empty());
             changed |= known.checkouts.len() != before;
         }
         changed
@@ -560,7 +606,7 @@ pub(crate) fn name_of(id: &str) -> Option<String> {
 }
 
 /// Checks a place `project_set` may name: this worker, or one of its machines.
-pub(crate) fn check_place(place: &str) -> Result<()> {
+fn check_own_place(place: &str) -> Result<()> {
     if place == HOST {
         return Ok(());
     }
@@ -573,6 +619,302 @@ pub(crate) fn check_place(place: &str) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// A checkout of this worker's on its own host.
+fn own_host(checkout: &Checkout) -> bool {
+    checkout.worker.is_empty() && checkout.place == HOST
+}
+
+/// Whether this worker joined a coordinator, which then holds the records.
+fn coordinated() -> bool {
+    crate::worker::coordinator::enrolled()
+}
+
+/// Where the records are held. Both keep `projects.json` here and read it;
+/// they differ in who may change a record and who runs a project's declared
+/// agents.
+pub(crate) trait Projects {
+    /// Sets a record's name or default place: the record as it is now.
+    fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord>;
+    /// Checks a place `project_set` may name.
+    fn check_place(&self, place: &str) -> Result<()>;
+    /// Refuses, while the records' holder cannot be reached, a change only
+    /// it may make (`project_set`, trusting a project file).
+    fn writable(&self) -> Result<()>;
+    /// Whether this worker runs project `id`'s declared agents: of all the
+    /// workers with a checkout of it, exactly one.
+    fn runs_declared(&self, id: &str) -> bool;
+}
+
+/// A worker alone: the records are its own.
+pub(crate) struct Local;
+
+/// A worker joined to a coordinator, which holds the records: changes go
+/// there, refused `coordinator_unreachable` while it is down.
+pub(crate) struct Coordinated;
+
+/// This worker's store.
+pub(crate) fn store() -> &'static dyn Projects {
+    if coordinated() { &Coordinated } else { &Local }
+}
+
+impl Projects for Local {
+    fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord> {
+        let record = set_in(&vendetta_protocol::state_directory(), id, change)?;
+        forget_cached();
+        publish();
+        Ok(record)
+    }
+
+    fn check_place(&self, place: &str) -> Result<()> {
+        check_own_place(place)
+    }
+
+    fn writable(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn runs_declared(&self, _id: &str) -> bool {
+        true
+    }
+}
+
+impl Projects for Coordinated {
+    fn set(&self, id: &str, change: &Change) -> Result<ProjectRecord> {
+        let request = ProjectsSet {
+            id: id.into(),
+            name: change.name.map(str::to_owned),
+            default_place: change.default_place.map(str::to_owned),
+        };
+        let answer =
+            crate::worker::fleet::coordinator_call("projects_set", serde_json::to_value(request)?)?;
+        let record: ProjectRecord = serde_json::from_value(answer)?;
+        update_in(&vendetta_protocol::state_directory(), |saved| {
+            match saved
+                .projects
+                .iter_mut()
+                .find(|known| known.id == record.id)
+            {
+                Some(known) => {
+                    known.name = record.name.clone();
+                    known.default_place = record.default_place.clone();
+                }
+                None => saved.projects.push(record.clone()),
+            }
+            true
+        })?;
+        forget_cached();
+        announce();
+        Ok(record)
+    }
+
+    fn check_place(&self, place: &str) -> Result<()> {
+        if check_own_place(place).is_ok() {
+            return Ok(());
+        }
+        // Another worker's, `WORKER` or `WORKER/MACHINE`: the coordinator checks it.
+        let worker = place.split('/').next().unwrap_or_default();
+        let known = read(&vendetta_protocol::state_directory())
+            .map(|saved| {
+                saved
+                    .places
+                    .iter()
+                    .any(|known| known.place.split('/').next() == Some(worker))
+            })
+            .unwrap_or(false);
+        if !known {
+            bail!(
+                "{}: no place is named {place}",
+                vendetta_protocol::rpc::projects::refusals::PLACE_UNKNOWN
+            );
+        }
+        Ok(())
+    }
+
+    fn writable(&self) -> Result<()> {
+        ensure!(
+            crate::worker::fleet::linked(),
+            "{COORDINATOR_UNREACHABLE}: the coordinator holds the projects and cannot be reached"
+        );
+        Ok(())
+    }
+
+    fn runs_declared(&self, id: &str) -> bool {
+        let Ok(saved) = read(&vendetta_protocol::state_directory()) else {
+            return false;
+        };
+        let master = match crate::worker::coordinator::master_place() {
+            crate::worker::coordinator::MasterPlace::Here => Some(saved.me.clone()),
+            crate::worker::coordinator::MasterPlace::Elsewhere(name) => Some(name),
+            _ => None,
+        };
+        runs_declared_in(&saved, id, master.as_deref())
+    }
+}
+
+/// Of the workers with a present checkout of `id` (this one by `saved.me`),
+/// whether this one runs its declared agents: the Master's worker when it
+/// has one, else the first by name. Read from the cache, so it holds while
+/// the coordinator is down.
+fn runs_declared_in(saved: &Saved, id: &str, master: Option<&str>) -> bool {
+    let Some(record) = saved.projects.iter().find(|record| record.id == id) else {
+        return false;
+    };
+    let mut workers: Vec<&str> = record
+        .checkouts
+        .iter()
+        .filter(|checkout| checkout.state == CheckoutState::Present)
+        .map(|checkout| {
+            if checkout.worker.is_empty() {
+                saved.me.as_str()
+            } else {
+                checkout.place.split('/').next().unwrap_or_default()
+            }
+        })
+        .collect();
+    workers.sort_unstable();
+    workers.dedup();
+    let mine = record
+        .checkouts
+        .iter()
+        .any(|checkout| checkout.worker.is_empty() && checkout.state == CheckoutState::Present);
+    if !mine || saved.me.is_empty() {
+        // Not yet told its own name: only the Master's worker, told it is.
+        return mine && master.is_some_and(|master| master == saved.me && !master.is_empty());
+    }
+    match master.filter(|master| workers.contains(master)) {
+        Some(master) => master == saved.me,
+        None => workers.first() == Some(&saved.me.as_str()),
+    }
+}
+
+/// The other workers' places, as last synced: none while alone.
+pub(crate) fn fleet_places() -> Vec<WorkerPlace> {
+    if !coordinated() {
+        return Vec::new();
+    }
+    read(&vendetta_protocol::state_directory())
+        .map(|saved| saved.places)
+        .unwrap_or_default()
+}
+
+static WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Asks for a sync at the link's next pass: this worker's records changed,
+/// the coordinator's did, or the link came up.
+pub(crate) fn want_sync() {
+    WANTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Whether a sync was asked for since the last time this said so.
+pub(crate) fn sync_wanted() -> bool {
+    WANTED.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// The places this worker runs agents on: `host`, and its machines.
+fn own_places() -> Vec<WorkerPlace> {
+    let mut places = vec![WorkerPlace {
+        place: HOST.into(),
+        worker: String::new(),
+        os: std::env::consts::OS.into(),
+        tags: crate::config::load_current()
+            .map(|config| config.worker.tags)
+            .unwrap_or_default(),
+    }];
+    places.extend(
+        crate::people::machines::project_file::places()
+            .into_iter()
+            .map(|machine| WorkerPlace {
+                place: machine.name,
+                worker: String::new(),
+                os: machine.os,
+                tags: machine.tags,
+            }),
+    );
+    places
+}
+
+/// Files this worker's records with the coordinator's through `call`, and
+/// keeps what it answers: every record, the other workers' places, and the
+/// project-file trust.
+pub(crate) fn sync(
+    call: &dyn Fn(&str, serde_json::Value) -> Result<serde_json::Value>,
+) -> Result<()> {
+    let dir = vendetta_protocol::state_directory();
+    let saved = read(&dir)?;
+    let records = saved
+        .projects
+        .iter()
+        .filter(|record| !record.chats)
+        .filter_map(|record| {
+            let own: Vec<Checkout> = record
+                .checkouts
+                .iter()
+                .filter(|checkout| checkout.worker.is_empty())
+                .cloned()
+                .collect();
+            (!own.is_empty()).then(|| ProjectRecord {
+                checkouts: own,
+                ..record.clone()
+            })
+        })
+        .collect();
+    let request = ProjectsSync {
+        records,
+        places: own_places(),
+        trust: super::file::trust_shared()?,
+    };
+    let reply: ProjectsSyncReply =
+        serde_json::from_value(call("projects_sync", serde_json::to_value(request)?)?)?;
+    let trust = reply.trust.clone();
+    let changed = adopt_in(&dir, reply)?;
+    let trusted = super::file::adopt_trust(trust)?;
+    if changed {
+        forget_cached();
+        announce();
+    } else if trusted {
+        announce();
+    }
+    Ok(())
+}
+
+/// Keeps the coordinator's answer: each record's name and place as it holds
+/// them, the other workers' checkouts as it has them, and this worker's own
+/// as filed here. Whether anything changed.
+fn adopt_in(dir: &Path, reply: ProjectsSyncReply) -> Result<bool> {
+    let mut changed = false;
+    update_in(dir, |saved| {
+        let before = saved.clone();
+        for theirs in reply.records {
+            match saved
+                .projects
+                .iter_mut()
+                .find(|known| known.id == theirs.id)
+            {
+                Some(known) => {
+                    known.name = theirs.name;
+                    known.default_place = theirs.default_place;
+                    known.created_ms = theirs.created_ms;
+                    known
+                        .checkouts
+                        .retain(|checkout| checkout.worker.is_empty());
+                    known.checkouts.extend(
+                        theirs
+                            .checkouts
+                            .into_iter()
+                            .filter(|checkout| !checkout.worker.is_empty()),
+                    );
+                }
+                None => saved.projects.push(theirs),
+            }
+        }
+        saved.me = reply.me;
+        saved.places = reply.places;
+        changed = *saved != before;
+        changed
+    })?;
+    Ok(changed)
 }
 
 fn update_in(dir: &Path, change: impl FnOnce(&mut Saved) -> bool) -> Result<Saved> {
@@ -660,7 +1002,7 @@ mod tests {
             &["remote", "add", "origin", "git@github.com:else/api.git"],
         );
         observe_in(&state, other.to_str().unwrap(), 4).unwrap();
-        let records = records_in(&state, 5, None).unwrap();
+        let records = records_in(&state, 5, None, false).unwrap();
         assert_eq!(records[0].id, CHATS_ID);
         let names: Vec<_> = records
             .iter()
@@ -676,7 +1018,7 @@ mod tests {
         );
         // A worktree removed reads gone, and a folder in it still finds its project.
         std::fs::remove_dir_all(base.join("a/api-side")).unwrap();
-        let records = records_in(&state, 7, None).unwrap();
+        let records = records_in(&state, 7, None, false).unwrap();
         let api = records.iter().find(|r| r.name == "api").unwrap();
         assert_eq!(
             api.checkouts
@@ -689,7 +1031,7 @@ mod tests {
             observe_in(&state, base.join("a/api-side/src").to_str().unwrap(), 8).unwrap();
         assert_eq!(gone.id, here.id);
         // A week later it is forgotten.
-        let records = records_in(&state, 8 + GONE_FOR_MS, None).unwrap();
+        let records = records_in(&state, 8 + GONE_FOR_MS, None, false).unwrap();
         assert_eq!(
             records
                 .iter()
@@ -719,6 +1061,7 @@ mod tests {
         );
         let (host, _) = observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
         let on = |place: &str, path: &str| Checkout {
+            worker: String::new(),
             place: place.into(),
             path: path.into(),
             seen_ms: 5,
@@ -747,7 +1090,7 @@ mod tests {
         ];
         assert!(merge_in(&state, "lab", &reports, 6).unwrap());
         assert!(!merge_in(&state, "lab", &reports, 7).unwrap());
-        let records = records_in(&state, 8, None).unwrap();
+        let records = records_in(&state, 8, None, false).unwrap();
         let api = records.iter().find(|r| r.id == host.id).unwrap();
         let places: Vec<&str> = api.checkouts.iter().map(|c| c.place.as_str()).collect();
         assert_eq!(places, ["host", "lab"]);
@@ -762,14 +1105,14 @@ mod tests {
         );
         // What it stops reporting goes; the host's own stay.
         assert!(merge_in(&state, "lab", &reports[..1], 9).unwrap());
-        let records = records_in(&state, 10, None).unwrap();
+        let records = records_in(&state, 10, None, false).unwrap();
         let other = records
             .iter()
             .find(|r| r.id == "git:https://other.dev/o/api")
             .unwrap();
         assert!(other.checkouts.is_empty());
         // A machine no longer configured keeps nothing.
-        let records = records_in(&state, 12, Some(&[])).unwrap();
+        let records = records_in(&state, 12, Some(&[]), false).unwrap();
         assert!(
             records
                 .iter()
@@ -789,7 +1132,7 @@ mod tests {
             git(&repo, &["init", "-q"]);
             observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
         }
-        let records = records_in(&state, 2, None).unwrap();
+        let records = records_in(&state, 2, None, false).unwrap();
         let one = records.iter().find(|r| r.name == "one").unwrap().id.clone();
         let rename = |name| Change {
             name: Some(name),
