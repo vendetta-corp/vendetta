@@ -71,6 +71,7 @@ impl State {
                 .then(|| self.deletes.get(&topic.id).copied())
                 .flatten(),
             machine: self.machines.get(&topic.id).cloned(),
+            worker: self.topic_workers.get(&topic.id).cloned(),
             checkout: self.checkouts.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),
@@ -234,6 +235,7 @@ impl State {
         let mut deletes = HashMap::new();
         let mut stale = HashMap::new();
         let mut machines = HashMap::new();
+        let mut workers = HashMap::new();
         let mut checkouts = HashMap::new();
         let mut declared = HashMap::new();
         let mut shared = HashMap::new();
@@ -268,6 +270,9 @@ impl State {
             }
             if let Some(machine) = chat.machine {
                 machines.insert(chat.topic.clone(), machine);
+            }
+            if let Some(worker) = chat.worker {
+                workers.insert(chat.topic.clone(), worker);
             }
             if let Some(checkout) = chat.checkout {
                 checkouts.insert(chat.topic.clone(), checkout);
@@ -312,6 +317,14 @@ impl State {
                 .filter(|topic| self.machines.get(*topic) != machines.get(*topic))
                 .cloned(),
         );
+        changed.extend(
+            self.topic_workers
+                .keys()
+                .chain(workers.keys())
+                .filter(|topic| self.topic_workers.get(*topic) != workers.get(*topic))
+                .cloned(),
+        );
+        self.topic_workers = workers;
         changed.extend(
             self.checkouts
                 .keys()

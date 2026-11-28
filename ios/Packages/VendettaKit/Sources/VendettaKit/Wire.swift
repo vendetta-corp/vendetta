@@ -2003,6 +2003,17 @@ public struct WireProjectFile: Codable, Equatable, Sendable {
 	}
 }
 
+/// The worker of the coordinator an agent runs on, when it is another's.
+public struct WireTopicWorker: Codable, Equatable, Sendable {
+	public let id: String
+	public let name: String
+
+	public init(id: String, name: String) {
+		self.id = id
+		self.name = name
+	}
+}
+
 /// What an agent is doing, from the router's leading status symbol.
 public enum WireTopicState: String, Codable, Equatable, Sendable {
 	case approval
@@ -2154,6 +2165,9 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	public let deletes_ms: Int64?
 	/// The project machine the agent runs in; absent for the computer's own.
 	public let machine: WireAgentMachine?
+	/// Another worker of the coordinator runs the agent; absent for the
+	/// server's own (docs/app-protocol.md, "Workers").
+	public let worker: WireTopicWorker?
 	/// The checkout or worktree its agent works in, by which a project's
 	/// chats are grouped; absent in Chats and for another person's.
 	public let checkout: WireTopicCheckout?
@@ -2170,7 +2184,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 	/// and command mode's `looking_at` name it; absent while none is bound.
 	public let conversation: String?
 
-	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
+	public init(id: String, title: String, state: WireTopicState, group: String?, master: Bool, manager: Bool, managers: [String]?, read: String, created_ms: Int64, avatar: WireAvatar?, tools: [WireToolCall]?, pins: [WirePin]?, muted: Bool, kept: Bool, ephemeral: Bool, reload_pending: Bool, stale_ms: Int64?, deletes_ms: Int64?, machine: WireAgentMachine?, worker: WireTopicWorker?, checkout: WireTopicCheckout?, declared: WireDeclared?, shared: WireSharedFrom?, shares: [WireShareTo]?, start: WireStart?, conversation: String?) {
 		self.id = id
 		self.title = title
 		self.state = state
@@ -2190,6 +2204,7 @@ public struct WireTopic: Codable, Equatable, Sendable {
 		self.stale_ms = stale_ms
 		self.deletes_ms = deletes_ms
 		self.machine = machine
+		self.worker = worker
 		self.checkout = checkout
 		self.declared = declared
 		self.shared = shared

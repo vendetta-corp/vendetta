@@ -136,6 +136,11 @@ pub struct AgentInfo {
     /// The project machine it runs in; absent for the host's own agents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,
+    /// Another worker of the coordinator runs it (docs/protocol.md,
+    /// "Routing"); absent for this worker's own. Its `pid` and panes are
+    /// that worker's, never this one's: the top-level ones are empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<AgentWorker>,
     /// Another person shares it with this one; absent for one's own agents.
     #[serde(
         default,
@@ -272,6 +277,23 @@ pub enum MachineState {
     /// Its container is being made again on a new image, its volumes kept:
     /// its agents are exited, and nothing reaches it until it runs.
     Updating,
+}
+
+/// Another worker's agent, as this worker lists it through the coordinator.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentWorker {
+    /// The worker's id at the coordinator.
+    pub id: String,
+    pub name: String,
+    /// The process and panes on that worker: shown, never acted on here.
+    #[serde(default)]
+    pub pid: u32,
+    #[serde(default)]
+    pub pane: String,
+    #[serde(default)]
+    pub window: String,
+    #[serde(default)]
+    pub session: String,
 }
 
 /// A machine agent's place, in the machine's own terms. Its entry's `pid` is 0

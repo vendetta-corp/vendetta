@@ -70,6 +70,8 @@ pub(super) struct History {
     deletes: HashMap<String, i64>,
     /// The project machine of each conversation that ran in one.
     machines: HashMap<String, crate::app_wire::AgentMachine>,
+    /// The worker of each conversation another worker of the coordinator ran.
+    workers: HashMap<String, crate::app_wire::TopicWorker>,
     checkouts: HashMap<String, crate::app_wire::TopicCheckout>,
     /// The project file that declares each declared conversation.
     declared: HashMap<String, crate::app_wire::Declared>,
@@ -236,6 +238,7 @@ impl Router {
             .chain(&history.ephemeral)
             .chain(history.deletes.keys())
             .chain(history.machines.keys())
+            .chain(history.workers.keys())
             .chain(history.checkouts.keys())
             .chain(history.declared.keys())
             .chain(history.shared.keys())
@@ -249,6 +252,7 @@ impl Router {
                     ephemeral: history.ephemeral.contains(key),
                     deletes_ms: history.deletes.get(key).copied(),
                     machine: history.machines.get(key).cloned(),
+                    worker: history.workers.get(key).cloned(),
                     checkout: history.checkouts.get(key).cloned(),
                     declared: history.declared.get(key).cloned(),
                     shared: history.shared.get(key).map(|(shared, _)| shared.clone()),
@@ -302,6 +306,13 @@ impl Router {
                     .iter()
                     .filter_map(|entry| {
                         Some((key(entry)?, crate::app_wire::machine_from_entry(entry)?))
+                    })
+                    .collect(),
+                workers: entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let worker = serde_json::from_value(entry["worker"].clone()).ok()?;
+                        Some((key(entry)?, crate::app_wire::worker_from_info(&worker)?))
                     })
                     .collect(),
                 checkouts: entries

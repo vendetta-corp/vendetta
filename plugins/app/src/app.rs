@@ -235,6 +235,8 @@ pub(crate) struct State {
     deletes: HashMap<String, i64>,
     /// The project machine of each chat whose agent runs in one.
     machines: HashMap<String, wire::AgentMachine>,
+    /// Each chat's worker, when another worker of the coordinator runs it.
+    topic_workers: HashMap<String, wire::TopicWorker>,
     /// Each project record's name by id, as `list_projects` last gave it.
     project_names: HashMap<String, String>,
     /// The checkout of each chat whose agent works in one.
@@ -284,6 +286,7 @@ pub(crate) struct BoundChat {
     pub ephemeral: bool,
     pub deletes_ms: Option<i64>,
     pub machine: Option<wire::AgentMachine>,
+    pub worker: Option<wire::TopicWorker>,
     pub checkout: Option<wire::TopicCheckout>,
     pub declared: Option<wire::Declared>,
     pub shared: Option<wire::SharedFrom>,
@@ -379,6 +382,7 @@ impl Hub {
                 stale: HashMap::new(),
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
+                topic_workers: HashMap::new(),
                 checkouts: HashMap::new(),
                 project_names: HashMap::new(),
                 shared: HashMap::new(),

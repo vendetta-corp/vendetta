@@ -132,7 +132,7 @@ def main():
         on_a = teams.wait_for(lambda: next(iter(masters(a)), None), 'A does not list its Master', 60)
         assert Path(on_a['cwd']) == a['master'] and not on_a.get('worker'), on_a
         from_b = teams.wait_for(lambda: next((agent for agent in masters(b)
-                                              if agent.get('worker') == a['id']), None),
+                                              if (agent.get('worker') or {}).get('id') == a['id']), None),
                                 'B does not list A\'s Master as the Master', 30)
         assert from_b['process_key'].startswith('vendetta:worker:'), from_b
         again = b['control'].call('start_master', timeout=60)
@@ -203,7 +203,7 @@ def main():
             return frame['result']
         reached = waiting.wait(reach, 'A\'s start_master did not reach B\'s Master', 60, every=.5)
         assert reached.get('created') is False, reached
-        teams.wait_for(lambda: any(agent.get('worker') == b['id'] for agent in masters(a)),
+        teams.wait_for(lambda: any((agent.get('worker') or {}).get('id') == b['id'] for agent in masters(a)),
                        'A does not list B\'s Master as the Master', 30)
         print('PASS master_worker = "b" moves it: B starts its own, A\'s is marked moved, A reaches B\'s')
 
