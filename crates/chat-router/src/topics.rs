@@ -511,7 +511,12 @@ impl Router {
         // life: its replies count from its process's start, so a first reply
         // written before the router saw the agent still comes.
         let cursor = match cursor {
-            None if opened && self.has(agent.provider.as_str(), Capability::Transcripts) => {
+            // Only a provider whose baseline defers can read from a time (Claude, OMP);
+            // others keep the end, read on the first drain.
+            None if opened
+                && self.has(agent.provider.as_str(), Capability::Transcripts)
+                && self.has(agent.provider.as_str(), Capability::DefersBaseline) =>
+            {
                 let read = self.call(
                     "read_agent_messages",
                     json!({"id": agent.id, "since_start": true}),
