@@ -1874,10 +1874,15 @@ coordinator opens for routing stay owner calls that see only that worker's own. 
 coordinator answers `list_workers` itself. When the relayed worker's link ends, so does
 the plugin's connection, and it connects again through the next linked worker.
 
-The coordinator's app owns the paired devices: it sends each linked worker the
-`devices` of its `app-devices.json` (`{"devices": {"devices": [...]}}`, token digests
-and push tokens) at link and on every change, and the worker writes them into its own
-app's store, keeping a pairing pending there. While a worker is linked, its own app and
+A linked worker tells the coordinator its own paired devices at link and on every
+change, as `{"paired": {"devices": [...], "web_push": KEY}}` (its app's `app-devices.json`
+devices and `web-push.json`); the coordinator adopts the Master's worker's into its own
+app, and takes only newer sightings of devices it knows from any other. The coordinator
+sends each linked worker the `devices` of its own app (`{"devices": {"devices": [...],
+"revoked": [DIGEST, ...]}}`, token digests and push tokens) at link and on every change.
+The worker merges them into its own app's store: a device it holds stays unless its
+digest is in `revoked`, and of a device both hold the one seen later wins. A pairing
+pending there is kept. While a worker is linked, its own app and
 ntfy send no push and no Live Activity: the coordinator's do, for every worker. Unlinked,
 it pushes its own again.
 
