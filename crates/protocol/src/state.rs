@@ -165,10 +165,20 @@ impl Atomic {
     };
 }
 
-/// Writes `raw` to `temporary`, a new file, and renames it over
-/// `destination`, in the same folder; removes `temporary` when any step fails.
-/// The temporary is created new, so never through a link.
+/// Writes `raw` to a new file named for `temporary`, and renames it over
+/// `destination`, in the same folder; removes it when any step fails. Its
+/// name is this process's and this write's alone (`temporary`, then the pid
+/// and a count), so a temporary a crash left, or another writer's, never
+/// blocks a write. It is created new, so never through a link.
 pub fn write_atomic(temporary: &Path, destination: &Path, raw: &[u8], how: Atomic) -> Result<()> {
+    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut name = temporary.as_os_str().to_owned();
+    name.push(format!(
+        ".{}.{}",
+        std::process::id(),
+        WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let temporary = Path::new(&name);
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -254,15 +264,29 @@ mod tests {
         write_state(dir, "a.json", ".a.tmp", b"nope").unwrap();
         let error = load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap_err();
         assert!(format!("{error:#}").starts_with("bad: "), "{error:#}");
+        // A temporary a crash left behind blocks no write.
+        fs::write(dir.join(".a.tmp"), "stale").unwrap();
+        write_state(dir, "a.json", ".a.tmp", b"[3]").unwrap();
+        assert_eq!(
+            load_state::<Vec<u8>>(dir, "a.json", 8, "big", "bad").unwrap(),
+            [3]
+        );
         // A failed write leaves the old file and no temporary.
         fs::create_dir(dir.join("b.json")).unwrap();
         fs::write(dir.join("b.json/x"), "").unwrap();
         assert!(write_state(dir, "b.json", ".b.tmp", b"[]").is_err());
-        assert!(!dir.join(".b.tmp").exists());
-        // A taken temporary is never written through.
+        let left = |prefix: &str| {
+            fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+        };
+        assert!(!left(".b.tmp"));
+        // A link where the temporary's name begins is never written through.
         std::os::unix::fs::symlink(dir.join("a.json"), dir.join(".c.tmp")).unwrap();
-        assert!(write_state(dir, "c.json", ".c.tmp", b"[]").is_err());
-        assert_eq!(fs::read(dir.join("a.json")).unwrap(), b"nope");
+        write_state(dir, "c.json", ".c.tmp", b"[]").unwrap();
+        assert_eq!(fs::read(dir.join("a.json")).unwrap(), b"[3]");
+        assert_eq!(fs::read(dir.join("c.json")).unwrap(), b"[]");
     }
 
     #[test]

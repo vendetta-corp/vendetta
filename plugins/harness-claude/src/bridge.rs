@@ -956,7 +956,14 @@ impl Host {
                     && meta.ino() == ino => {}
             _ => bail!("Native marker ownership changed"),
         }
-        let temporary = self.hook.with_extension("tmp");
+        // This process's and this write's own: a temporary a crash left
+        // behind never blocks the marker.
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let temporary = self.hook.with_extension(format!(
+            "{}.{}.tmp",
+            std::process::id(),
+            WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
