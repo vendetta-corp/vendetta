@@ -6375,8 +6375,8 @@ public func FfiConverterTypeKitTool_lower(_ value: KitTool) -> RustBuffer {
 
 
 /**
- * A chat as the app holds it; `machine`, `checkout`, `declared`, `shared`,
- * and `shares` as their wire JSON.
+ * A chat as the app holds it; `machine`, `worker`, `checkout`, `declared`,
+ * `shared`, and `shares` as their wire JSON.
  */
 public struct KitTopic {
     public var id: String
@@ -6398,6 +6398,7 @@ public struct KitTopic {
     public var staleMs: Int64?
     public var deletesMs: Int64?
     public var machine: String?
+    public var worker: String?
     public var checkout: String?
     public var declared: String?
     public var shared: String?
@@ -6413,7 +6414,7 @@ public struct KitTopic {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, deletesMs: Int64?, machine: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
+    public init(id: String, title: String, state: String, group: String?, master: Bool, manager: Bool, managers: [String], read: UInt64, createdMs: Int64, emoji: String?, image: String?, tools: [KitTool], pins: [KitPin], muted: Bool, kept: Bool, reloadPending: Bool, staleMs: Int64?, deletesMs: Int64?, machine: String?, worker: String?, checkout: String?, declared: String?, shared: String?, shares: String?, 
         /**
          * The wire `Start`, as JSON; `start_view` words it.
          */start: String?, 
@@ -6439,6 +6440,7 @@ public struct KitTopic {
         self.staleMs = staleMs
         self.deletesMs = deletesMs
         self.machine = machine
+        self.worker = worker
         self.checkout = checkout
         self.declared = declared
         self.shared = shared
@@ -6512,6 +6514,9 @@ extension KitTopic: Equatable, Hashable {
         if lhs.machine != rhs.machine {
             return false
         }
+        if lhs.worker != rhs.worker {
+            return false
+        }
         if lhs.checkout != rhs.checkout {
             return false
         }
@@ -6553,6 +6558,7 @@ extension KitTopic: Equatable, Hashable {
         hasher.combine(staleMs)
         hasher.combine(deletesMs)
         hasher.combine(machine)
+        hasher.combine(worker)
         hasher.combine(checkout)
         hasher.combine(declared)
         hasher.combine(shared)
@@ -6590,6 +6596,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
                 staleMs: FfiConverterOptionInt64.read(from: &buf), 
                 deletesMs: FfiConverterOptionInt64.read(from: &buf), 
                 machine: FfiConverterOptionString.read(from: &buf), 
+                worker: FfiConverterOptionString.read(from: &buf), 
                 checkout: FfiConverterOptionString.read(from: &buf), 
                 declared: FfiConverterOptionString.read(from: &buf), 
                 shared: FfiConverterOptionString.read(from: &buf), 
@@ -6619,6 +6626,7 @@ public struct FfiConverterTypeKitTopic: FfiConverterRustBuffer {
         FfiConverterOptionInt64.write(value.staleMs, into: &buf)
         FfiConverterOptionInt64.write(value.deletesMs, into: &buf)
         FfiConverterOptionString.write(value.machine, into: &buf)
+        FfiConverterOptionString.write(value.worker, into: &buf)
         FfiConverterOptionString.write(value.checkout, into: &buf)
         FfiConverterOptionString.write(value.declared, into: &buf)
         FfiConverterOptionString.write(value.shared, into: &buf)

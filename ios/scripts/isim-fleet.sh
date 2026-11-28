@@ -2,7 +2,10 @@
 # Falling back to a worker in isim, on the app's own mock (-UITestScenario paired) as a coordinator
 # with worker desk (MUX_FLEET=1): online on the coordinator, no banner; the coordinator goes down
 # (vendetta://mock-fleet/down) and the app moves to desk, the banner saying "Direct to desk"; it
-# comes back (vendetta://mock-fleet/up) and the app moves back, the banner gone. Short timers
+# comes back (vendetta://mock-fleet/up) and the app moves back, the banner gone. Through the
+# coordinator, which names two workers, project headers wear their chats' workers (vm on a few,
+# desk on the rest), a chat its own only where its project spans both, and Master always; direct
+# to desk, which names none, nothing does. Short timers
 # (VENDETTA_TEST_FALLBACK_MS, VENDETTA_TEST_RETRY_MS) keep it quick. A light and a dark case.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -25,7 +28,7 @@ fleet() {
   to "tapid connection-banner"
   until_says "talks to desk directly"; to "shot $out/$c-why.png"
   to "openurl vendetta://mock-fleet/up"
-  wait_for gone; look "$c-back"; to "shot $out/$c-back.png"
+  wait_for gone; until_has worker-mark-vm; look "$c-back"; to "shot $out/$c-back.png"
 }
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
@@ -39,6 +42,10 @@ for c in light dark; do
   check has "$c-direct" connection-banner
   check not says "$c-back" "Direct to"
   check says "$c-back" Master
+  check has "$c-up" worker-mark-vm
+  check has "$c-up" worker-mark-desk
+  check not grep -q "id=worker-mark" "$out/$c-direct.txt"
+  check has "$c-back" worker-mark-vm
 done
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi

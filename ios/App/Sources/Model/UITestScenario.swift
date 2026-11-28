@@ -79,11 +79,35 @@ enum MockFleet {
         return true
     }
 
-    /// `frame`, a welcome or snapshot, as `socket` gets it: the coordinator's names its workers.
+    /// The coordinator's other worker, which serves only once desk fails.
+    static let other: JSON = ["id": "8899aabbccddeeff", "name": "vm", "url": "wss://vm.mock.invalid/v1"]
+
+    /// The worker a chat's agent runs on, through the coordinator: desk's, but for a few on vm.
+    static func worker(of topic: JSON) -> JSON {
+        let id = topic["id"].string ?? ""
+        let on = ["t-running", "t-coach", "t-waiting"].contains(id) ? other : worker
+        return ["id": on["id"], "name": on["name"]]
+    }
+
+    /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
+    /// and its chats the worker each runs on.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
         guard on, !socket.worker, case .object(var fields) = frame else { return frame }
-        fields["workers"] = [worker]
+        switch frame["type"].string {
+        case "welcome", "snapshot":
+            fields["workers"] = [worker, other]
+            if let topics = fields["topics"]?.array { fields["topics"] = .array(topics.map(named)) }
+        case "topic":
+            if let topic = fields["topic"] { fields["topic"] = named(topic) }
+        default: break
+        }
         return .object(fields)
+    }
+
+    private static func named(_ topic: JSON) -> JSON {
+        guard case .object(var object) = topic else { return topic }
+        object["worker"] = worker(of: topic)
+        return .object(object)
     }
 
     static func setDown(_ value: Bool) {
@@ -1710,7 +1734,7 @@ final class MockSocket: SocketConnection, @unchecked Sendable {
     }
 
     func push(_ frame: JSON) {
-        let frame = ["welcome", "snapshot"].contains(frame["type"].string ?? "") ? MockFleet.fields(frame, self) : frame
+        let frame = MockFleet.fields(frame, self)
         let waiting: CheckedContinuation<String, Error>? = lock.withLock {
             if let waiter {
                 self.waiter = nil

@@ -247,6 +247,11 @@ final class AppModel {
     private(set) var link: LinkState = .idle
     /// The worker serving directly while the coordinator does not answer; nil on the paired server.
     private(set) var direct: KitWorker?
+    /// How many workers the paired coordinator has, as its snapshot or welcome lists
+    /// them; chats name their worker only while there is more than one.
+    private(set) var fleetWorkers = 0
+    /// The workers each project's chats run on, by group.
+    private var groupWorkers: [String: Set<String>] = [:]
     private(set) var server: URL?
     private(set) var hasCredentials = false
     /// The phone's navigation stack.
@@ -651,6 +656,8 @@ final class AppModel {
                 if !history.isEmpty && next.historyMoved(since: listing) { historySoon() }
                 listing = next
             }
+            let spread = Self.groupWorkers(chat.topics.values)
+            if spread != groupWorkers { groupWorkers = spread }
         }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
         // A pushed list replaces the one shown; a read sets it directly.
@@ -821,6 +828,29 @@ final class AppModel {
         sendsOut.keys.forEach(letSleep)
     }
 
+    /// The worker a chat's agent runs on, by name, while the coordinator has more than one;
+    /// in a project whose chats all run on one, its header says it instead.
+    func workerName(_ topic: Topic) -> String? {
+        guard fleetWorkers > 1, let name = topic.worker?.name else { return nil }
+        // Master heads the list, outside its project's section.
+        if !topic.master, let group = topic.group, groupWorkers[group]?.count ?? 0 < 2 { return nil }
+        return name
+    }
+
+    static func groupWorkers(_ topics: some Sequence<Topic>) -> [String: Set<String>] {
+        var spread: [String: Set<String>] = [:]
+        for topic in topics {
+            if let group = topic.group, let name = topic.worker?.name { spread[group, default: []].insert(name) }
+        }
+        return spread
+    }
+
+    /// The workers a project's chats run on, in name order, while the coordinator has more than one.
+    func workerNames(_ topics: [Topic]) -> [String] {
+        guard fleetWorkers > 1 else { return [] }
+        return Set(topics.compactMap { $0.worker?.name }).sorted()
+    }
+
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
         UserDefaults.standard.set(endpoints.save(), forKey: Self.endpointsKey)
         if direct != worker { direct = worker }
@@ -931,6 +961,11 @@ final class AppModel {
                 launchOptions = launchOptions?.with(harnesses: harnesses)
             }
             logos.list(harnesses)
+        }
+        if let latest = events.last(where: { ["snapshot", "welcome"].contains($0["type"].string ?? "") }) {
+            // A worker serving directly lists none: its chats name no worker either.
+            let count = latest["workers"].array?.count ?? 0
+            if count != fleetWorkers { fleetWorkers = count }
         }
         // A snapshot, a resumed connection's welcome, and a features event each
         // say whether the server takes the `live` frame.

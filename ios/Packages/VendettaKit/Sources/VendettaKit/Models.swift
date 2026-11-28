@@ -177,6 +177,8 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
     public var deletesMs: Int64?
     /// The project machine the agent runs in; nil for the computer's own.
     public var machine: WireAgentMachine?
+    /// The coordinator's worker the agent runs on; nil off a coordinator.
+    public var worker: WireTopicWorker?
     /// The checkout or worktree its agent works in, by which a project's
     /// chats are grouped; nil in Chats and for another person's.
     public var checkout: WireTopicCheckout?
@@ -196,15 +198,15 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, title, state, group, master, manager, managers, read, createdMs, picture, pins, muted, kept, ephemeral, deletesMs
-        case machine, checkout, declared, shared, shares
+        case machine, worker, checkout, declared, shared, shares
     }
 
     public init(
         id: String, title: String, state: AgentState = .unknown, group: String? = nil,
         master: Bool = false, manager: Bool = false, managers: [String] = [], read: UInt64 = 0, createdMs: Int64 = 0,
         picture: ChatPicture? = nil, tools: [ToolCall] = [], pins: [PagePin] = [], muted: Bool = false,
-        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, checkout: WireTopicCheckout? = nil, declared: WireDeclared? = nil,
-        shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil
+        kept: Bool = false, ephemeral: Bool = false, reloadPending: Bool = false, staleMs: Int64? = nil, deletesMs: Int64? = nil, machine: WireAgentMachine? = nil, worker: WireTopicWorker? = nil, checkout: WireTopicCheckout? = nil,
+        declared: WireDeclared? = nil, shared: WireSharedFrom? = nil, shares: [WireShareTo] = [], start: WireStart? = nil, conversation: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -225,6 +227,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
         self.staleMs = staleMs
         self.deletesMs = (state == .exited || self.ephemeral) && !kept ? deletesMs : nil
         self.machine = machine
+        self.worker = worker
         self.checkout = checkout
         self.declared = declared
         self.shared = shared
@@ -240,7 +243,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             createdMs: wire.created_ms,
             picture: ChatPicture(wire: wire.avatar), tools: (wire.tools ?? []).map(ToolCall.init(wire:)),
             pins: (wire.pins ?? []).map(PagePin.init(wire:)), muted: wire.muted, kept: wire.kept, ephemeral: wire.ephemeral,
-            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, deletesMs: wire.deletes_ms, machine: wire.machine, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
+            reloadPending: wire.reload_pending, staleMs: wire.stale_ms, deletesMs: wire.deletes_ms, machine: wire.machine, worker: wire.worker, checkout: wire.checkout, declared: wire.declared, shared: wire.shared,
             shares: wire.shares ?? [], start: wire.start, conversation: wire.conversation)
     }
 
@@ -264,6 +267,7 @@ public struct Topic: Codable, Equatable, Sendable, Identifiable {
             ephemeral: try values.decodeIfPresent(Bool.self, forKey: .ephemeral) ?? false,
             deletesMs: try values.decodeIfPresent(Int64.self, forKey: .deletesMs),
             machine: try? values.decodeIfPresent(WireAgentMachine.self, forKey: .machine),
+            worker: try? values.decodeIfPresent(WireTopicWorker.self, forKey: .worker),
             checkout: try? values.decodeIfPresent(WireTopicCheckout.self, forKey: .checkout),
             declared: try? values.decodeIfPresent(WireDeclared.self, forKey: .declared),
             shared: try? values.decodeIfPresent(WireSharedFrom.self, forKey: .shared),
