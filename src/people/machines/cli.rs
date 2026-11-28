@@ -90,6 +90,14 @@ pub enum Command {
     },
     /// A shell in the machine's clone.
     Shell { name: String },
+    /// The host's attach pane: the attach command, run again whenever the
+    /// machine runs again, a placeholder meanwhile.
+    #[command(hide = true)]
+    AttachPane {
+        name: String,
+        #[arg(last = true, required = true)]
+        argv: Vec<String>,
+    },
     /// Move every machine onto this install's image: stopped ones at once,
     /// running ones one at a time once their agents are idle, then resumed;
     /// old images removed. Runs as a job in the worker.
@@ -369,6 +377,10 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
     if let Command::Project { command } = command {
         return project(config, command);
     }
+    // Needs no configuration: a pane must not end for want of one.
+    if let Command::AttachPane { name, argv } = &command {
+        return super::attach::run(name, argv);
+    }
     let context = Machines::load(config)?;
     match command {
         Command::Image {
@@ -435,6 +447,7 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             println!("Sent {branch} to {name} as refs/remotes/owner/{branch}");
             Ok(())
         }
+        Command::AttachPane { .. } => unreachable!(),
         Command::UpdateAll { wait, run } => {
             if run {
                 let client = super::updates::worker().ok();

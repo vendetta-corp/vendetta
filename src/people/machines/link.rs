@@ -67,6 +67,10 @@ struct Conn {
     next_id: AtomicU64,
     closed: AtomicBool,
     hello: Mutex<Option<Hello>>,
+    /// Its agents read since it said hello: until then the snapshot is the
+    /// last link's, whose agents may have died with the machine, so it does
+    /// not read running.
+    fresh: AtomicBool,
     /// Connections to the proxy sockets, from inside the machine.
     pipes: Arc<Pipes>,
     /// The sockets the reporter serves, by name, as last told.
@@ -460,10 +464,11 @@ impl Link {
             projects: false,
             transcripts: BTreeSet::new(),
         };
-        self.refresh(links, dirty);
+        let _ = self.refresh(links, dirty);
     }
 
-    fn refresh(&self, links: &Links, dirty: Dirty) {
+    /// Returns whether its agents were read and taken.
+    fn refresh(&self, links: &Links, dirty: Dirty) -> bool {
         let read = |method: &str, params: Value, field: &str, cap: usize| -> Option<Vec<Value>> {
             let listing = self.call(method, params, REFRESH_CALL).ok()?;
             let mut entries = listing[field].as_array().cloned().unwrap_or_default();
@@ -490,6 +495,7 @@ impl Link {
         } else {
             None
         };
+        let took = agents.is_some() && history.is_some();
         // An agents listing whose history could not be read waits for both.
         if !(dirty.agents && history.is_none()) {
             let mut snapshot = self.snapshot.lock().unwrap();
@@ -549,6 +555,7 @@ impl Link {
             }
         }
         links.publish_all(&events);
+        took
     }
 
     pub fn known(&self) -> Known {
@@ -616,6 +623,7 @@ impl Link {
         loop {
             if let Ok(conn) = self.conn()
                 && conn.hello.lock().unwrap().is_some()
+                && conn.fresh.load(Ordering::Acquire)
             {
                 return Ok(());
             }
@@ -765,6 +773,7 @@ fn spawn_command(
         next_id: AtomicU64::new(1),
         closed: AtomicBool::new(false),
         hello: Mutex::new(None),
+        fresh: AtomicBool::new(false),
         pipes: {
             let conn = conn.clone();
             Pipes::new(
@@ -840,14 +849,6 @@ fn read(link: Arc<Link>, links: Arc<Links>, conn: Arc<Conn>, stdout: std::proces
             let (link, links, conn) = (link.clone(), links.clone(), conn.clone());
             thread::spawn(move || refresh_loop(&link, &links, &conn));
         }
-        link.set(
-            &links,
-            Known {
-                state: Some(MachineState::Running),
-                error: None,
-                image: link.known().image,
-            },
-        );
         let mut events = Some(events);
         while let Some(line) = read_line(&mut reader)? {
             conn.writer.heard();
@@ -977,7 +978,20 @@ fn refresh_loop(link: &Link, links: &Links, conn: &Arc<Conn>) {
         if conn.closed.load(Ordering::Acquire) {
             break;
         }
-        link.refresh(links, dirty);
+        let first = !conn.fresh.load(Ordering::Acquire);
+        let dirty = if first { Dirty::all() } else { dirty };
+        if link.refresh(links, dirty) && first {
+            // Its agents are this link's now: it runs.
+            conn.fresh.store(true, Ordering::Release);
+            link.set(
+                links,
+                Known {
+                    state: Some(MachineState::Running),
+                    error: None,
+                    image: link.known().image,
+                },
+            );
+        }
     }
 }
 
@@ -1322,6 +1336,7 @@ impl Links {
                         let up = conn.is_some_and(|conn| {
                             !conn.closed.load(Ordering::Acquire)
                                 && conn.hello.lock().unwrap().is_some()
+                                && conn.fresh.load(Ordering::Acquire)
                         });
                         if up {
                             link.copy_in(runtime);
