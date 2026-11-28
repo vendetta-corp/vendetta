@@ -1050,6 +1050,12 @@ fn read_worker(
             }
             let due = read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
             if changed || due {
+                // A worker that cannot say keeps the options last read. Both
+                // before the agents are drawn: the harnesses name their badges and
+                // the views the tree cycles, and the options the provider a new
+                // agent starts with.
+                let _ = crate::launch_options::read(connection);
+                let _ = crate::harnesses::read(connection);
                 let listed = connection.call("list_agents", serde_json::json!({}))?;
                 agents = listed["agents"].as_array().cloned().unwrap_or_default();
                 // A worker that cannot list machines keeps the last listing.
@@ -1079,10 +1085,6 @@ fn read_worker(
                         &machines,
                     );
                 }
-                // A worker that cannot say keeps the options last read. The
-                // options first: they name the provider a new agent starts with.
-                let _ = crate::launch_options::read(connection);
-                let _ = crate::harnesses::read(connection);
                 let recorded = connection.call(
                     "list_history",
                     serde_json::json!({"limit": history_config.max_entries}),
