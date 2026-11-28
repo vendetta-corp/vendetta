@@ -4725,6 +4725,15 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
         app.launch_place(),
         Some(("repo".to_owned(), "/r/wt/feature".to_owned()))
     );
+    // A tab whose project is learned later keeps the selection as it moves.
+    let projects = std::mem::take(&mut app.teams.projects);
+    app.teams.set_projects(Vec::new());
+    app.rebuild();
+    app.selected = row_of(&app, "Feature work");
+    app.teams.set_projects(projects);
+    app.rebuild();
+    assert!(app.rows[app.selected].label.contains("Feature work"));
+    assert_eq!(parent(&app, "Feature work"), "feature");
     // A checkout folds like any other row.
     let key = app.rows[row_of(&app, "feature")].key.clone();
     app.set_expanded(key, false);
@@ -4749,7 +4758,11 @@ fn the_project_editor_opens_on_a_records_header_only() {
     assert!(app.project_dialog.is_some());
     app.project_dialog = None;
     // A shell outside every repository stays under its session, which has no record.
-    for pane in app.panes.iter_mut().filter(|pane| pane.session_name == "dot") {
+    for pane in app
+        .panes
+        .iter_mut()
+        .filter(|pane| pane.session_name == "dot")
+    {
         pane.agents.clear();
     }
     app.rebuild();

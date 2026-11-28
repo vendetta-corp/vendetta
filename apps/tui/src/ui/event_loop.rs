@@ -359,6 +359,9 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
             {
                 return Ok(Some(target));
             }
+            if let Some(dialog) = &mut app.launch_dialog {
+                dialog.adopt_default_provider();
+            }
             if let Some(dialog) = &mut app.launch_dialog
                 && let Some(Ok(target)) = dialog.outcome()
             {
@@ -1034,9 +1037,10 @@ fn read_worker(
                     projects = Some(listing);
                     publish(&agents, &entries, &files, &files_error, &projects);
                 }
-                // A worker that cannot say keeps the options last read.
-                let _ = crate::harnesses::read(connection);
+                // A worker that cannot say keeps the options last read. The
+                // options first: they name the provider a new agent starts with.
                 let _ = crate::launch_options::read(connection);
+                let _ = crate::harnesses::read(connection);
                 let recorded = connection.call(
                     "list_history",
                     serde_json::json!({"limit": history_config.max_entries}),
