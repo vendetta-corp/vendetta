@@ -1083,6 +1083,22 @@ impl App {
             // A folder keeps its end, the project's own name, when cut.
             let room = usize::from(available.saturating_sub(label_width))
                 .saturating_sub(tasks.as_ref().map_or(0, |span| span.width()));
+            // A container project: its badge, and its state when it is not
+            // running, before its folder when a pane of it is open here.
+            let container = self.row_container(row).map(|project| {
+                let mut spans = vec![Span::styled(self.icons.get(Icon::Machine), MACHINE)];
+                spans.extend(
+                    project
+                        .state_label()
+                        .map(|state| Span::raw(format!(" {state}"))),
+                );
+                spans
+            });
+            let room = room.saturating_sub(
+                container
+                    .as_ref()
+                    .map_or(0, |spans| Line::from(spans.clone()).width() + 2),
+            );
             let mut suffix: Line = match (p, row.kind, row.agents.first()) {
                 (Some(p), _, _) if !p.dead => {
                     clean(&crate::dialog::short_path(&p.cwd, room)).into()
@@ -1103,22 +1119,16 @@ impl App {
                         _ => Line::default(),
                     }
                 }
-                _ => match self.row_container(row) {
-                    // A container project with nothing open here: its badge,
-                    // and its state when it is not running.
-                    Some(project) => Line::from(
-                        [Span::styled(self.icons.get(Icon::Machine), MACHINE)]
-                            .into_iter()
-                            .chain(
-                                project
-                                    .state_label()
-                                    .map(|state| Span::raw(format!(" {state}"))),
-                            )
-                            .collect::<Vec<_>>(),
-                    ),
-                    None => "exited".into(),
-                },
+                _ if container.is_some() => Line::default(),
+                _ => "exited".into(),
             };
+            if let Some(mut spans) = container {
+                if suffix.width() > 0 {
+                    spans.push(Span::raw("  "));
+                }
+                spans.append(&mut suffix.spans);
+                suffix.spans = spans;
+            }
             if let Some(tasks) = tasks.clone() {
                 suffix.spans.insert(0, tasks);
             }

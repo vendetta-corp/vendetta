@@ -4859,4 +4859,22 @@ fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine()
     // A project with a host session opens it, as before.
     app.selected = row_of(&app, "project");
     assert!(!app.opens_new_agent());
+    // A container project with a pane open here: its badge before its folder,
+    // and Enter opens that session.
+    app.teams
+        .container_projects
+        .push(crate::machines_ui::Project {
+            name: "project".into(),
+            state: "running".into(),
+            ..Default::default()
+        });
+    app.rebuild();
+    let screen = rendered(&mut app, 120, 30);
+    let project = line(&screen, "▾ project");
+    assert!(
+        project.contains(&format!("{machine}  /tmp/project")),
+        "{screen}"
+    );
+    app.selected = row_of(&app, "project");
+    assert!(!app.opens_new_agent());
 }
