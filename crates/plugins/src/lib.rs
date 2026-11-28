@@ -15,7 +15,7 @@ pub mod services;
 mod supervision;
 pub mod ui;
 
-pub use supervision::{HarnessHooks, Supervision};
+pub use supervision::{HarnessHooks, LeaseGate, Supervision};
 
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -89,7 +89,15 @@ pub struct Manifest {
     /// The `vendetta` commands a plugin Vendetta ships registers; any other's
     /// come from its table.
     pub commands: &'static [crate::commands::Shipped],
+    /// The job it runs once for all of a coordinator's workers ([`LEASES`]):
+    /// it runs only while its worker holds that job's lease.
+    pub lease: Option<&'static str>,
 }
+
+/// The kinds of `lease` a plugin may run under. `chat` is the job
+/// `chat:PLUGIN:OWNER_ID`, named by the chat's owner in its table (never its
+/// token); the others are the job of their name.
+pub const LEASES: [&str; 3] = ["chat", "personal-hub", "forges"];
 
 const NONE: Manifest = Manifest {
     host_only: false,
@@ -104,6 +112,7 @@ const NONE: Manifest = Manifest {
     host_commands: false,
     harness: false,
     commands: &[],
+    lease: None,
 };
 const HOST_ONLY: Manifest = Manifest {
     host_only: true,
@@ -143,6 +152,7 @@ const SHIPPED: [(&str, Manifest); 30] = [
                 "Inspect or retire Telegram's uncertain operations (recovery)",
                 &[],
             )],
+            lease: Some("chat"),
             ..NONE
         },
     ),
@@ -155,6 +165,7 @@ const SHIPPED: [(&str, Manifest); 30] = [
                 "Inspect or retire Discord's uncertain operations (recovery)",
                 &[],
             )],
+            lease: Some("chat"),
             ..NONE
         },
     ),
@@ -200,7 +211,13 @@ const SHIPPED: [(&str, Manifest); 30] = [
     // The `pass` secrets provider (docs/dev/plans/secrets.md).
     ("proton-pass", NONE),
     ("dashboard", NONE),
-    ("forges", NONE),
+    (
+        "forges",
+        Manifest {
+            lease: Some("forges"),
+            ..NONE
+        },
+    ),
     (
         "diff",
         Manifest {
@@ -240,7 +257,13 @@ const SHIPPED: [(&str, Manifest); 30] = [
         },
     ),
     (SPEECH, NONE),
-    ("personal-hub", HOST_ONLY),
+    (
+        "personal-hub",
+        Manifest {
+            lease: Some("personal-hub"),
+            ..HOST_ONLY
+        },
+    ),
     (
         "tui",
         Manifest {
@@ -298,6 +321,9 @@ pub struct Plugin {
     /// The `vendetta` commands it registers.
     #[serde(default)]
     commands: Vec<crate::commands::Declared>,
+    /// Its kind of lease, one of [`LEASES`].
+    #[serde(default)]
+    lease: Option<String>,
     #[serde(flatten)]
     settings: toml::Table,
 }
@@ -335,7 +361,26 @@ impl Plugin {
             host_commands: false,
             harness: self.harness,
             commands: &[],
+            lease: None,
         })
+    }
+
+    /// The job plugin `name` runs under a lease, if any: `chat:NAME:OWNER_ID`
+    /// for a chat, else its kind. A worker with no coordinator ignores it.
+    pub fn lease_job(&self, name: &str) -> Option<String> {
+        let kind = match shipped_manifest(name) {
+            Some(shipped) => shipped.lease?,
+            None => self.lease.as_deref()?,
+        };
+        if kind != "chat" {
+            return Some(kind.to_owned());
+        }
+        let account = match self.settings.get("owner_id")? {
+            toml::Value::String(id) => id.clone(),
+            toml::Value::Integer(id) => id.to_string(),
+            _ => return None,
+        };
+        Some(format!("chat:{name}:{account}"))
     }
 
     /// The argv for this plugin: configured, else `vendetta-<name>` beside the
@@ -481,6 +526,7 @@ fn implicit() -> Plugin {
         live_keys: false,
         harness: false,
         commands: Vec::new(),
+        lease: None,
         settings: toml::Table::new(),
     }
 }
@@ -615,6 +661,28 @@ pub fn validate(plugins: &Plugins, person: bool) -> Result<()> {
                 command.name
             );
         }
+        if let Some(kind) = &plugin.lease {
+            ensure!(
+                !shipped,
+                "plugins.{name}.lease: Vendetta sets its own plugins' leases"
+            );
+            ensure!(
+                LEASES.contains(&kind.as_str()),
+                "plugins.{name}.lease must be one of {}",
+                LEASES.join(", ")
+            );
+        }
+        if let Some(job) = plugin.lease_job(name) {
+            ensure!(
+                vendetta_protocol::rpc::coordinator::lease_expiry(&job).is_some(),
+                "plugins.{name}: {job:?} is no lease job"
+            );
+        } else {
+            ensure!(
+                plugin.lease.as_deref() != Some("chat"),
+                "plugins.{name}.lease = \"chat\" needs the chat's owner_id"
+            );
+        }
         if plugin.manifest(name).commands_only {
             ensure!(
                 plugin.command.is_none() && plugin.settings.is_empty(),
@@ -675,6 +743,8 @@ pub type Plugins = BTreeMap<String, Plugin>;
 struct Slot {
     spawned: bool,
     running: bool,
+    /// It waits for its job's lease, which another worker holds.
+    standby: bool,
 }
 
 /// One supervised plugin: what starts it, and the flags that end or restart it.
@@ -742,6 +812,7 @@ impl Supervisor {
             name: name.to_owned(),
             manifest: plugin.manifest(name),
             argv: plugin.argv(name)?,
+            lease: plugin.lease_job(name),
             control: self.control.clone(),
             config: self.config.clone(),
         })
@@ -863,7 +934,9 @@ impl Supervisor {
             .iter()
             .map(|plugin| {
                 let slot = plugin.slot.lock().unwrap();
-                let state = if !slot.spawned {
+                let state = if slot.standby {
+                    "standby".to_owned()
+                } else if !slot.spawned {
                     "starting".to_owned()
                 } else if !slot.running {
                     "unavailable".to_owned()
@@ -907,6 +980,8 @@ struct Launch {
     name: String,
     manifest: Manifest,
     argv: Vec<String>,
+    /// The job whose lease it runs under.
+    lease: Option<String>,
     control: PathBuf,
     config: Option<PathBuf>,
 }
@@ -935,6 +1010,22 @@ fn supervise(run: &Run) {
         let started = Instant::now();
         let launch = run.launch.lock().unwrap().clone();
         let supervision = &run.supervision;
+        let leased = || {
+            launch
+                .lease
+                .as_deref()
+                .is_none_or(|job| supervision.leased(job))
+        };
+        // Another worker holds its job: it waits, not started, until this one does.
+        if !leased() {
+            run.slot.lock().unwrap().standby = true;
+            while !leased() && !run.stopping() && !run.restart.load(Ordering::Acquire) {
+                thread::sleep(POLL);
+            }
+            run.slot.lock().unwrap().standby = false;
+            delay = FIRST_RESTART;
+            continue;
+        }
         match spawn(&launch, supervision) {
             Ok((mut child, stdin, pid, start)) => {
                 {
@@ -943,7 +1034,7 @@ fn supervise(run: &Run) {
                     slot.running = true;
                 }
                 let deliberate = wait(&mut child, stdin, || {
-                    run.stopping() || run.restart.load(Ordering::Acquire)
+                    run.stopping() || run.restart.load(Ordering::Acquire) || !leased()
                 });
                 supervision.revoke(pid, &start);
                 supervision.forget_health(&launch.name);
@@ -956,6 +1047,12 @@ fn supervise(run: &Run) {
                 run.slot.lock().unwrap().spawned = true;
                 eprintln!("Plugin {} did not start: {error:#}", launch.name);
             }
+        }
+        // A lost lease stops it on purpose: it waits for the lease again.
+        if !leased() {
+            eprintln!("Plugin {}: this worker lost its lease; stopped", launch.name);
+            delay = FIRST_RESTART;
+            continue;
         }
         // A restart the config asked for starts it again at once, with its backoff over.
         if run.restart.load(Ordering::Acquire) {
@@ -1378,6 +1475,81 @@ mod tests {
         drop(supervisor);
         assert_eq!(supervision.plugin(pid), None);
         assert!(!vendetta_protocol::process::alive(pid));
+    }
+
+    #[test]
+    fn lease_jobs_come_from_the_manifest_or_a_plugins_own_table() {
+        let config = load(
+            "[plugins.telegram]\nowner_id = 42\n[plugins.discord]\nowner_id = '7'\n\
+             [plugins.forges]\n[plugins.personal-hub]\n[plugins.app]\n\
+             [plugins.pager]\ncommand = ['pager']\nlease = 'chat'\nowner_id = 'me'\n\
+             [plugins.hub]\ncommand = ['hub']\nlease = 'personal-hub'\n",
+        )
+        .unwrap();
+        let job = |name: &str| config[name].lease_job(name);
+        assert_eq!(job("telegram").as_deref(), Some("chat:telegram:42"));
+        assert_eq!(job("discord").as_deref(), Some("chat:discord:7"));
+        assert_eq!(job("forges").as_deref(), Some("forges"));
+        assert_eq!(job("personal-hub").as_deref(), Some("personal-hub"));
+        assert_eq!(job("pager").as_deref(), Some("chat:pager:me"));
+        assert_eq!(job("hub").as_deref(), Some("personal-hub"));
+        assert_eq!(job("app"), None);
+        // Vendetta sets its own plugins' leases; another's must be a known kind.
+        for bad in [
+            "[plugins.app]\nlease = 'chat'\n",
+            "[plugins.x]\ncommand = ['x']\nlease = 'schedules'\n",
+            "[plugins.x]\ncommand = ['x']\nlease = 'chat'\n",
+            "[plugins.x]\ncommand = ['x']\nlease = 'chat'\nowner_id = 'a:b'\n",
+        ] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_leased_plugin_runs_only_while_its_worker_holds_the_lease() {
+        let directory = tempfile::tempdir().unwrap();
+        let runs = directory.path().join("runs");
+        let config = load(&format!(
+            "[plugins.host-tmux]\nsocket = '{}'\n[plugins.fake]\nlease = 'forges'\n\
+             command = ['/bin/sh', '-c', 'echo run >> {}; exec sleep 600']\n",
+            directory.path().join("tmux.sock").display(),
+            runs.display()
+        ))
+        .unwrap();
+        let held = Arc::new(AtomicBool::new(false));
+        let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+        let supervision = Supervision::default().with_leases({
+            let (held, asked) = (held.clone(), asked.clone());
+            Arc::new(move |job: &str| {
+                asked.lock().unwrap().push(job.to_owned());
+                held.load(Ordering::Acquire)
+            })
+        });
+        let supervisor = Supervisor::start(
+            &config,
+            &toml::Table::new(),
+            &directory.path().join("control.sock"),
+            None,
+            &supervision,
+            Vec::new(),
+        )
+        .unwrap();
+        let count = || fs::read_to_string(&runs).map_or(0, |text| text.lines().count());
+        wait_for("it did not wait for the lease", || {
+            supervisor.states()["fake"] == "standby"
+        });
+        assert_eq!(count(), 0);
+        assert!(asked.lock().unwrap().iter().all(|job| job == "forges"));
+        held.store(true, Ordering::Release);
+        wait_for("it did not start with the lease", || count() == 1);
+        held.store(false, Ordering::Release);
+        wait_for("it did not stop when the lease was lost", || {
+            supervisor.states()["fake"] == "standby"
+        });
+        held.store(true, Ordering::Release);
+        wait_for("it did not start again", || count() == 2);
+        // Without a gate, as without a coordinator, it just runs.
+        assert!(Supervision::default().leased("forges"));
     }
 
     #[test]

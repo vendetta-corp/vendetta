@@ -22,7 +22,12 @@ pub struct Supervision {
     trusted: Arc<Mutex<HashMap<(u32, String), Supervised>>>,
     health: Arc<Mutex<HashMap<String, String>>>,
     harness: Option<Arc<HarnessHooks>>,
+    leases: Option<Arc<LeaseGate>>,
 }
+
+/// Whether this worker holds a job's lease now, asked by the plugin that
+/// runs the job each time its supervisor looks (docs/plugins.md, "Leases").
+pub type LeaseGate = dyn Fn(&str) -> bool + Send + Sync;
 
 /// What the worker does as a harness plugin's process starts and ends.
 pub struct HarnessHooks {
@@ -37,6 +42,18 @@ impl Supervision {
             harness: Some(Arc::new(harness)),
             ..Self::default()
         }
+    }
+
+    /// The worker's, with a coordinator's leases: a plugin with a `lease`
+    /// runs only while `gate` says this worker holds its job.
+    pub fn with_leases(mut self, gate: Arc<LeaseGate>) -> Self {
+        self.leases = Some(gate);
+        self
+    }
+
+    /// Whether `job` may run here: always, without a gate.
+    pub fn leased(&self, job: &str) -> bool {
+        self.leases.as_ref().is_none_or(|gate| gate(job))
     }
 
     pub fn trust(&self, plugin: &str, manifest: Manifest, pid: u32, start: String) {
