@@ -176,6 +176,27 @@ A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinat
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
 on the coordinator.
 
+## Synced credentials
+
+A credential stays on the computer where you set it up, and the coordinator never sees
+it. To give every worker the same one, sync it, its value on stdin and never shown:
+
+```sh
+vendetta secret sync add claude < token-file
+vendetta secret sync list              # who holds each, and who waits for your approval
+vendetta secret sync approve claude lab   # on a worker that holds it, for one joined later
+vendetta secret sync forget claude
+```
+
+The coordinator stores it sealed end to end: only the workers it was given to can open
+it. A worker that joins later gets it once you approve it on a worker that holds it. A
+removed worker gets no later version, but what it already had is not rotated: change
+the credential at its source if that matters.
+
+On each worker a synced credential is `synced://synced/NAME`, read like any password
+manager's item: agents and machines take it with `vendetta secret exec`, under the same
+grants and approvals, never as a file.
+
 ## Jobs that run once
 
 Telegram, Discord, forges, and the Personal Hub run on one worker at a time, the one

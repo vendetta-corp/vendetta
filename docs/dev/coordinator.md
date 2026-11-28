@@ -4,10 +4,11 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/rpc/coordinator.rs` (the wire types), `worker_key` in
 `crates/protocol/src/keys.rs`, and `src/control/methods/coordinator.rs` (what a worker
 answers). The contract is docs/protocol.md, "Coordinator". Read with `worker.md`,
-`agents.md`, `projects.md`, and, for machines and people, `people.md`. Three more files
+`agents.md`, `projects.md`, and, for machines and people, `people.md`. Four more files
 hold the rest: `coordinator-state.md` (projects, schedules, teams, mutes),
 `coordinator-apps.md` (its app and ntfy, their relay, devices, pushes, the apps'
-fallback), and `coordinator-updates.md` (releases, updates, rollouts).
+fallback), `coordinator-updates.md` (releases, updates, rollouts), and
+`coordinator-credentials.md` (synced credentials, sealed per worker).
 
 ## Behavior to preserve
 
@@ -34,7 +35,7 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - A job that must run once (chat polling, forges, Personal Hub, a synced credential's
   refresh) runs only under its lease; every write a lease guards carries its epoch.
 - People and shares stay on the admin's worker.
-- Synced credentials (later) are sealed per worker; the coordinator never holds a
+- Synced credentials are sealed per worker (`coordinator-credentials.md`); the coordinator never holds a
   plaintext credential or a key that opens one.
 
 ## Routing rules
