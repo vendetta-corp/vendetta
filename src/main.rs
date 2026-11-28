@@ -10,6 +10,7 @@ mod coordinator;
 mod git_proxy;
 mod hosts;
 mod listing;
+mod migrate_project_groups;
 mod people;
 mod plugins;
 mod projects;
@@ -60,6 +61,9 @@ struct Cli {
 enum Action {
     /// Print a live snapshot as JSON.
     Snapshot,
+    /// Re-key messaging's project groups saved by name to their records' ids, once.
+    #[command(hide = true)]
+    MigrateProjectGroups(migrate_project_groups::Args),
     #[command(about = agents::agent_cli::ABOUT, long_about = agents::agent_cli::LONG_ABOUT)]
     Agent {
         #[command(subcommand)]
@@ -353,6 +357,9 @@ fn main() -> Result<()> {
             }
         }
         return vendetta_plugins::commands::exec(registered, &globals, rest);
+    }
+    if let Some(Action::MigrateProjectGroups(args)) = cli.command {
+        return migrate_project_groups::command(args);
     }
     if matches!(cli.command, Some(Action::MachineReport)) {
         return people::machines::report::run();
