@@ -301,12 +301,52 @@ pub(super) fn includes(providers: &[String], inside: &Path) -> String {
     out
 }
 
-/// Writes the root gitconfig of a providers folder, private, replacing it.
-pub(super) fn write_includes(folder: &Path, providers: &[String], inside: &Path) -> Result<()> {
+/// The owner's git identity, as this computer's git config has it: what a
+/// machine's commits are made as unless its agent sets another. A person's
+/// is not the admin's, so theirs is none.
+fn identity() -> Option<(String, String)> {
+    if crate::people::person::is_person() {
+        return None;
+    }
+    let read = |key: &str| {
+        let output = std::process::Command::new("git")
+            .args(["config", "--global", "--get", key])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let value = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+        (output.status.success() && !value.is_empty() && !value.contains(['\n', '\0']))
+            .then_some(value)
+    };
+    Some((read("user.name")?, read("user.email")?))
+}
+
+/// A machine's `[user]`: the owner's identity, quoted for git.
+fn user_section(identity: Option<&(String, String)>) -> String {
+    let Some((name, email)) = identity else {
+        return String::new();
+    };
+    let quoted = |value: &str| value.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "[user]\n\tname = \"{}\"\n\temail = \"{}\"\n",
+        quoted(name),
+        quoted(email)
+    )
+}
+
+/// Writes the root gitconfig of a providers folder, private, replacing it;
+/// a machine's also says who its commits are by.
+pub(super) fn write_includes(
+    folder: &Path,
+    providers: &[String],
+    inside: &Path,
+    user: &str,
+) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(folder)?;
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-    let text = includes(providers, inside);
+    let text = includes(providers, inside) + user;
     let path = folder.join(GITCONFIG);
     if std::fs::read_to_string(&path).is_ok_and(|current| current == text) {
         return Ok(());
@@ -356,17 +396,19 @@ pub(super) fn include_in_git(state: &Path) -> Result<()> {
 pub(crate) fn plumb(state: &Path, machines: &[(String, PathBuf)]) {
     let ids: Vec<String> = git_hosts().into_iter().map(|(id, _)| id).collect();
     let host = state.join("providers");
-    if ids.is_empty() && !host.exists() {
-        return;
+    let mut result = Ok(());
+    if !ids.is_empty() || host.exists() {
+        result = write_includes(&host, &ids, &host, "");
+        if result.is_ok() && !ids.is_empty() {
+            result = include_in_git(state);
+        }
     }
-    let mut result = write_includes(&host, &ids, &host);
-    if result.is_ok() && !ids.is_empty() {
-        result = include_in_git(state);
-    }
+    // Every machine's, providers or none: it carries the owner's identity.
+    let user = user_section(identity().as_ref());
     for (_, directory) in machines {
         let folder = directory.join("providers");
         if directory.is_dir() {
-            result = result.and(write_includes(&folder, &ids, Path::new(MOUNT)));
+            result = result.and(write_includes(&folder, &ids, Path::new(MOUNT), &user));
         }
     }
     if let Err(error) = result {
@@ -455,6 +497,16 @@ pub(super) fn checked_summary(value: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_machines_commits_are_the_owners_quoted_for_git() {
+        assert_eq!(user_section(None), "");
+        let owner = ("Ann \"A\" Lee".to_owned(), "ann@example.com".to_owned());
+        assert_eq!(
+            user_section(Some(&owner)),
+            "[user]\n\tname = \"Ann \\\"A\\\" Lee\"\n\temail = \"ann@example.com\"\n"
+        );
+    }
 
     #[test]
     fn declarations_keep_git_hosts_and_settings_only() {

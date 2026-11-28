@@ -4,6 +4,7 @@
 //! about them there (`route`). `docs/machines.md` is the guide; the protocol's
 //! "Project machines" section is the contract.
 
+pub mod attach;
 pub mod boxes;
 pub mod cli;
 pub mod container;

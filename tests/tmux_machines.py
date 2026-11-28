@@ -6,7 +6,9 @@ owned machine (`vendetta-test-*` container, volumes, and image) whose Claude
 talks to a synthetic loopback model inside it. The chooser, in an owned client,
 lists the machine's agent under its project with the machine badge, previews its
 screen read-only, opens it in the host attach pane through focus_machine_agent,
-stops it, restores and deletes its conversation from the history, and shows
+stops it, restores and deletes its conversation from the history, keeps the
+attach pane (alone in its session, a client on it) as a placeholder while the
+machine is stopped and attaches it again after, and shows
 refusals' sentences in its error line. Everything is removed by exact name.
 
 Usage: tests/tmux_machines.py [--runtime docker|podman] [--keep] [--keep-image]
@@ -325,8 +327,22 @@ listen = "{relay_socket}"
             owner.call('close_agent', {'id': listed(resumed['process_key'])[0]['id']}, timeout=120)
             waited(lambda: any(e.get('machine') and e['exited'] and e['conversation_key'] == agent['conversation_key']
                                for e in owner.call('list_history')['entries']), 'the closed conversation', timeout=60)
+            # The attach pane alone in its session, the client watching it: stopping the
+            # machine leaves the pane as a placeholder, and the client attached.
+            attach = host_attach_panes()[0]
+            attach_window = tmux('display-message', '-p', '-t', attach, '#{window_id}')
+            for window in tmux('list-windows', '-t', name, '-F', '#{window_id}').split():
+                if window != attach_window:
+                    tmux('kill-window', '-t', window)
+            assert tmux('list-panes', '-s', '-t', name, '-F', '#{pane_id}').split() == [attach]
+            tmux('switch-client', '-c', client_name, '-t', name)
             run([*cli, 'stop', name], env=env)
             waited(lambda: owner.call('list_machines')['machines'][0]['state'] == 'stopped', 'the machine to stop')
+            waited(lambda: f'{name} is stopped' in tmux('capture-pane', '-p', '-t', attach),
+                   'the attach pane to say the machine is stopped', timeout=30)
+            assert tmux('list-clients', '-F', '#{client_session}').split() == [name], 'the client was detached'
+            tmux('switch-client', '-c', client_name, '-t', 'home')
+            print('PASS stopping the machine keeps its attach pane as a placeholder: its session and client stay')
             select_exited()
             shown(lambda s: re.search(r'▣\s+\S+ demo \(exited\) / ', s), 'the stopped machine\'s conversation, from the host\'s copy')
             key('x')
@@ -340,6 +356,10 @@ listen = "{relay_socket}"
             run([*cli, 'start', name], env=env, timeout=240)
             waited(lambda: owner.call('list_machines')['machines'][0]['state'] == 'running', 'the machine to start',
                    timeout=120)
+            waited(lambda: run([*inside, 'tmux', '-L', 'vendetta', 'list-clients'], check=False).stdout.strip(),
+                   'the placeholder to attach to the machine again', timeout=60)
+            assert host_attach_panes() == [attach], host_attach_panes()
+            print('PASS the attach pane attaches again by itself once the machine runs')
             # A machine just started lists the conversation untitled until it reads its transcript;
             # the deletion plan names it as the worker lists it.
             entry = lambda: next((e for e in owner.call('list_history')['entries']

@@ -394,7 +394,9 @@ listen = "{relay_socket}"
                                     env=boxed).stdout.split()[0])
             before_kib = graph()
             newer = f'{tag}-claude0'
-            (scratch / 'Newer').write_text(f'FROM {tag}\nRUN echo newer > /etc/vendetta-newer\n')
+            user = run([runtime, 'image', 'inspect', '--format', '{{.Config.User}}', tag]).stdout.strip() or 'root'
+            (scratch / 'Newer').write_text(
+                f'FROM {tag}\nUSER root\nRUN echo newer > /etc/vendetta-newer\nUSER {user}\n')
             run([runtime, 'build', '-q', '-t', newer, '-f', str(scratch / 'Newer'), str(scratch)], timeout=300)
             built_file = scratch / 'state/vendetta/machines/image.json'
             built = json.loads(built_file.read_text())

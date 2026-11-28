@@ -574,7 +574,14 @@ fn list_machines(links: &Links) -> Result<Value> {
         .iter()
         .map(|link| {
             let known = link.known();
-            let agents = link.snapshot().agents.len();
+            // Only a machine whose agents run has any: a stopped one's last
+            // snapshot is of agents that ended with it.
+            let agents = match known.state {
+                Some(MachineState::Running | MachineState::Unreachable) => {
+                    link.snapshot().agents.len()
+                }
+                _ => 0,
+            };
             json!({
                 "name": link.machine.name, "state": state_name(known.state),
                 "project": link.machine.name, "repo": link.machine.repo,
@@ -701,7 +708,15 @@ fn ensure_attach(
             .unwrap_or_default()
             .as_nanos()
     );
-    let command = runtime.attach_command(&link.machine.container, &pending, &name)?;
+    let attach = runtime.attach_command(&link.machine.container, &pending, &name)?;
+    // Wrapped, so the pane outlives the machine stopping: a session it is the
+    // only pane of, and its client, stay (`attach.rs`).
+    let program = std::env::current_exe()?;
+    let program = program.to_string_lossy();
+    let program = program.trim_end_matches(" (deleted)");
+    let mut command = vec![program.to_owned(), "machine".into(), "attach-pane".into()];
+    command.extend([name.clone(), "--".into()]);
+    command.extend(attach);
     let arguments: Vec<&str> = command.iter().map(String::as_str).collect();
     let state = vendetta_protocol::state_directory();
     control.place_attach(&state.display().to_string(), &name, &arguments)?;
