@@ -35,8 +35,13 @@ ENV.pop("NO_COLOR", None)
 wire = bytearray()
 
 
+# Sessions start outside every repository unless a test gives one: a tmux
+# session never names its project.
+TMUX_CWD = None
+
+
 def tmux(*args):
-    return subprocess.check_output(["tmux", "-L", SERVER, *args], env=ENV, text=True).strip()
+    return subprocess.check_output(["tmux", "-L", SERVER, *args], env=ENV, text=True, cwd=TMUX_CWD).strip()
 
 
 def wait_for(fn, description, timeout=20):
@@ -91,6 +96,7 @@ stack = contextlib.ExitStack()
 with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
     # Launch-time Claude workspace trust stays in the test's own config.
     ENV["CLAUDE_CONFIG_DIR"] = str(Path(temp) / "claude-config")
+    TMUX_CWD = temp
     config = Path(temp) / "config.toml"
     # Native resume commands are observed locally; never contact real providers.
     fake_bin = Path(temp) / "bin"
@@ -140,12 +146,18 @@ with tempfile.TemporaryDirectory(prefix="vendetta-smoke-") as temp:
     workdir = Path(temp) / "project with spaces #{pane_id}"
     workdir.mkdir()
     try:
-        tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-n", "editor", "sleep 300")
+        # Each project its own repository: a tmux session never names one.
+        repos = {}
+        for name in ("alpha", "beta"):
+            repos[name] = Path(temp) / name
+            repos[name].mkdir()
+            subprocess.run(["git", "init", "-q", str(repos[name])], check=True)
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-c", str(repos["alpha"]), "-n", "editor", "sleep 300")
         first = tmux("display-message", "-p", "-t", "alpha:editor", "#{pane_id}")
-        second = tmux("split-window", "-h", "-t", first, "-P", "-F", "#{pane_id}", "sleep 300")
-        tmux("new-window", "-t", "alpha:", "-n", "server", "sleep 300")
-        tmux("new-session", "-d", "-s", "beta", "-n", "terminal", "sleep 300")
-        tmux("new-session", "-d", "-s", "chooser-home", "-n", "home", "sleep 300")
+        second = tmux("split-window", "-h", "-t", first, "-c", str(repos["alpha"]), "-P", "-F", "#{pane_id}", "sleep 300")
+        tmux("new-window", "-t", "alpha:", "-c", str(repos["alpha"]), "-n", "server", "sleep 300")
+        tmux("new-session", "-d", "-s", "beta", "-c", str(repos["beta"]), "-n", "terminal", "sleep 300")
+        tmux("new-session", "-d", "-s", "chooser-home", "-c", temp, "-n", "home", "sleep 300")
         socket = tmux("display-message", "-p", "#{socket_path}")
 
         def controlling_terminal():
