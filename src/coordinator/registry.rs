@@ -51,13 +51,30 @@ pub struct Record {
 struct File {
     #[serde(default)]
     workers: Vec<Record>,
+    #[serde(default)]
+    former: Vec<Former>,
 }
+
+/// A worker that left or was removed, by its identity key: joining again,
+/// it is the same worker, with its id and name, so the apps' chats of its
+/// agents stay theirs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Former {
+    pub identity_pub: String,
+    pub id: String,
+    pub name: String,
+}
+
+/// Former workers kept at most.
+const MAX_FORMER: usize = 256;
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
 
 pub struct Registry {
     path: PathBuf,
     records: Mutex<Vec<Record>>,
+    former: Mutex<Vec<Former>>,
     /// Linked workers: the link session that holds each.
     live: Mutex<HashMap<String, u64>>,
     next_session: AtomicU64,
@@ -72,18 +89,16 @@ pub struct Registry {
 
 impl Registry {
     pub fn open(path: PathBuf, build: BuildInfo, publish: Publish) -> Result<Self> {
-        let records = match std::fs::read(&path) {
-            Ok(bytes) => {
-                serde_json::from_slice::<File>(&bytes)
-                    .with_context(|| format!("Read {}", path.display()))?
-                    .workers
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        let file = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<File>(&bytes)
+                .with_context(|| format!("Read {}", path.display()))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => File::default(),
             Err(error) => return Err(error).with_context(|| format!("Read {}", path.display())),
         };
         Ok(Self {
             path,
-            records: Mutex::new(records),
+            records: Mutex::new(file.workers),
+            former: Mutex::new(file.former),
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
             gone: Mutex::default(),
@@ -97,6 +112,7 @@ impl Registry {
     fn save(&self, records: &[Record]) -> Result<()> {
         let file = File {
             workers: records.to_vec(),
+            former: self.former.lock().unwrap().clone(),
         };
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
@@ -191,26 +207,63 @@ impl Registry {
         }
     }
 
-    /// Records a new worker; `token` is kept as its digest only.
-    pub fn enroll(&self, mut record: Record, token: &str) -> Result<()> {
+    /// Records a worker; `token` is kept as its digest only. A worker whose
+    /// identity key the coordinator knows, enrolled still or formerly, is
+    /// the same worker: it keeps its id and name, and the new token replaces
+    /// the old. Returns the worker's id.
+    pub fn enroll(&self, mut record: Record, token: &str) -> Result<String> {
         let mut records = self.records.lock().unwrap();
+        let known = records
+            .iter()
+            .position(|known| known.identity_pub == record.identity_pub);
+        let former = self
+            .former
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|former| former.identity_pub == record.identity_pub)
+            .cloned();
+        if let Some(index) = known {
+            let known = &records[index];
+            (record.id, record.name, record.enrolled_ms) =
+                (known.id.clone(), known.name.clone(), known.enrolled_ms);
+        } else if let Some(former) = former {
+            record.id = former.id;
+            // Its name, unless another worker took it meanwhile.
+            if !records.iter().any(|other| other.name == former.name) {
+                record.name = former.name;
+            }
+        }
         ensure!(
-            records.len() < MAX_WORKERS,
+            known.is_some() || records.len() < MAX_WORKERS,
             "This coordinator has {MAX_WORKERS} workers; remove one first"
         );
         ensure!(
-            !records.iter().any(|known| known.name == record.name),
+            !records
+                .iter()
+                .enumerate()
+                .any(|(index, other)| Some(index) != known
+                    && (other.name == record.name || other.id == record.id)),
             "A worker named {} is enrolled; remove it first, or join with another --name",
             record.name
         );
         ensure!(valid_worker_id(&record.id), "Not a worker id");
         record.token_sha256 = digest(token);
-        record.enrolled_ms = now_ms();
-        records.push(record);
+        if record.enrolled_ms == 0 {
+            record.enrolled_ms = now_ms();
+        }
+        let id = record.id.clone();
+        match known {
+            Some(index) => records[index] = record,
+            None => records.push(record),
+        }
+        self.former.lock().unwrap().retain(|former| former.id != id);
         self.save(&records)?;
         drop(records);
+        // A link of its old token no longer holds it.
+        self.live.lock().unwrap().remove(&id);
         self.changed();
-        Ok(())
+        Ok(id)
     }
 
     /// The worker `id` whose token is `token`.
@@ -299,10 +352,21 @@ impl Registry {
     /// Unenrolls worker `id`; false when there is none.
     pub fn remove(&self, id: &str) -> Result<bool> {
         let mut records = self.records.lock().unwrap();
-        let before = records.len();
-        records.retain(|record| record.id != id);
-        if records.len() == before {
+        let Some(index) = records.iter().position(|record| record.id == id) else {
             return Ok(false);
+        };
+        let gone = records.remove(index);
+        {
+            // Kept by its identity key: joining again, it is the same worker.
+            let mut former = self.former.lock().unwrap();
+            former.retain(|known| known.identity_pub != gone.identity_pub);
+            former.push(Former {
+                identity_pub: gone.identity_pub,
+                id: gone.id,
+                name: gone.name,
+            });
+            let excess = former.len().saturating_sub(MAX_FORMER);
+            former.drain(..excess);
         }
         self.save(&records)?;
         drop(records);
@@ -349,7 +413,7 @@ mod tests {
             name: name.into(),
             os: "linux".into(),
             arch: "x86_64".into(),
-            identity_pub: "aWQ=".into(),
+            identity_pub: format!("id-{name}"),
             seal_pub: "c2VhbA==".into(),
             ..Record::default()
         }
@@ -368,17 +432,50 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_joining_again_with_its_identity_keeps_its_id_and_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, _) = registry(dir.path());
+        let a = "00112233aabbccdd";
+        assert_eq!(registry.enroll(record(a, "a"), "token-a").unwrap(), a);
+        // Enrolled still: the same worker, a new token, the old refused.
+        // The same identity, joining under another name.
+        let mut again = record("0000000000000001", "renamed");
+        again.identity_pub = "id-a".into();
+        assert_eq!(registry.enroll(again.clone(), "token-2").unwrap(), a);
+        assert!(registry.link(&hello(a, "token-a", "b1")).is_err());
+        registry.link(&hello(a, "token-2", "b1")).unwrap();
+        assert_eq!(registry.records().len(), 1);
+        assert_eq!(registry.records()[0].name, "a");
+        // Left, then joining again: its id and name come back, kept across a restart.
+        assert!(registry.leave(a, "token-2").is_ok());
+        assert!(registry.records().is_empty());
+        let (registry, _) = self::registry(dir.path());
+        again.id = "0000000000000002".into();
+        assert_eq!(registry.enroll(again, "token-3").unwrap(), a);
+        assert_eq!(registry.records()[0].name, "a");
+        // Another identity never takes its name.
+        let mut other = record("0000000000000003", "a");
+        other.identity_pub = "id-other".into();
+        assert!(registry.enroll(other, "x").is_err());
+        assert_eq!(
+            registry
+                .enroll(record("0000000000000003", "b"), "x")
+                .unwrap(),
+            "0000000000000003"
+        );
+    }
+
+    #[test]
     fn workers_link_with_their_token_only_and_removal_revokes_it() {
         let dir = tempfile::tempdir().unwrap();
         let (registry, events) = registry(dir.path());
         let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
         registry.enroll(record(a, "a"), "token-a").unwrap();
         registry.enroll(record(b, "b"), "token-b").unwrap();
-        assert!(
-            registry
-                .enroll(record("0000000000000001", "a"), "x")
-                .is_err()
-        );
+        // Another worker by a taken name.
+        let mut other = record("0000000000000001", "a");
+        other.identity_pub = "id-other".into();
+        assert!(registry.enroll(other, "x").is_err());
         // Only digests are kept.
         let saved = std::fs::read_to_string(dir.path().join("workers.json")).unwrap();
         assert!(!saved.contains("token-a") && saved.contains(&digest("token-a")));

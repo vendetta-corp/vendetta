@@ -237,6 +237,9 @@ pub(crate) struct State {
     machines: HashMap<String, wire::AgentMachine>,
     /// Each chat's worker, when another worker of the coordinator runs it.
     topic_workers: HashMap<String, wire::TopicWorker>,
+    /// The worker id each chat's conversation key names, when it is another
+    /// worker's: a chat keeps it after its agent leaves the listings.
+    key_workers: HashMap<String, String>,
     /// On the coordinator's own app, the worker it is relayed through, whose
     /// own entries name no worker.
     own_worker: Option<wire::TopicWorker>,
@@ -285,6 +288,9 @@ pub(crate) struct State {
     /// Every worker's name, on the coordinator's own app: a project's places
     /// are named by them.
     pub worker_names: Vec<String>,
+    /// Every enrolled worker's id, on the coordinator's own app: a chat of
+    /// any other is no longer the fleet's.
+    pub worker_ids: Vec<String>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -394,6 +400,7 @@ impl Hub {
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 topic_workers: HashMap::new(),
+                key_workers: HashMap::new(),
                 own_worker: None,
                 conversation_keys: HashMap::new(),
                 worker_id: None,
@@ -415,6 +422,7 @@ impl Hub {
                 quiet: false,
                 workers: Vec::new(),
                 worker_names: Vec::new(),
+                worker_ids: Vec::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),

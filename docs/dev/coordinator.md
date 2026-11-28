@@ -92,7 +92,9 @@ more at once than the sockets hold.
   `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
   `control/owner.rs` (no agent runs the caller); a coordinator has no viewports.
 - `src/coordinator/registry.rs`: `workers.json` (0600, token digests only) and which
-  workers are linked; a newer link of one worker replaces the older.
+  workers are linked; a newer link of one worker replaces the older. A worker removed or
+  gone is kept in `former` by its identity key, so joining again it gets its id and name
+  back, and the apps' chats of its agents stay its own.
 - `src/coordinator/enroll.rs`: invites (one pending, 10 minutes, 5 tries, as the app's
   pairing) and the owner's commands through the control socket.
 - `src/coordinator/leases.rs`: grants and `leases.json` (each job's last epoch kept, so

@@ -275,6 +275,7 @@ impl State {
         let mut stale = HashMap::new();
         let mut machines = HashMap::new();
         let mut workers = HashMap::new();
+        let mut key_workers = HashMap::new();
         let mut checkouts = HashMap::new();
         let mut declared = HashMap::new();
         let mut shared = HashMap::new();
@@ -285,6 +286,9 @@ impl State {
         let groups_before = self.wire_groups();
         for chat in chats {
             let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
+            if let Some((worker, _)) = vendetta_protocol::worker_identity(&chat.conversation_key) {
+                key_workers.insert(chat.topic.clone(), worker.to_owned());
+            }
             self.chats.insert(hash.clone(), chat.topic.clone());
             conversations.insert(chat.topic.clone(), hash);
             conversation_keys.insert(chat.topic.clone(), chat.conversation_key.clone());
@@ -366,6 +370,7 @@ impl State {
                 .cloned(),
         );
         self.topic_workers = workers;
+        self.key_workers = key_workers;
         changed.extend(
             self.checkouts
                 .keys()
@@ -441,12 +446,38 @@ impl State {
     /// The coordinator's worker a chat's agent runs on: another worker's, else,
     /// for a bound chat on the coordinator's own app, the worker it is relayed through.
     fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
-        self.topic_workers.get(topic).cloned().or_else(|| {
-            self.conversations
-                .contains_key(topic)
-                .then(|| self.own_worker.clone())
-                .flatten()
-        })
+        if let Some(worker) = self.topic_workers.get(topic) {
+            return Some(worker.clone());
+        }
+        // Another worker's chat whose agent the listings lack: still that worker's.
+        if let Some(id) = self.key_workers.get(topic) {
+            // Both lists are `list_workers`' own order.
+            let name = self
+                .worker_ids
+                .iter()
+                .position(|known| known == id)
+                .and_then(|index| self.worker_names.get(index))
+                .map_or_else(|| id.clone(), Clone::clone);
+            return Some(wire::TopicWorker {
+                id: id.clone(),
+                name,
+            });
+        }
+        self.conversations
+            .contains_key(topic)
+            .then(|| self.own_worker.clone())
+            .flatten()
+    }
+
+    /// On the coordinator's own app, a chat of a worker that left or was
+    /// removed: no longer the fleet's, so not listed. Joining again with its
+    /// identity, the worker has its id back, and its chats return.
+    pub(crate) fn worker_gone(&self, topic: &str) -> bool {
+        !self.worker_ids.is_empty()
+            && self
+                .key_workers
+                .get(topic)
+                .is_some_and(|id| !self.worker_ids.contains(id))
     }
 
     /// On the coordinator's own app, the worker it is relayed through.

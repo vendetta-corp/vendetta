@@ -290,7 +290,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted)
+                .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: self
@@ -357,7 +357,7 @@ impl State {
                 .persisted
                 .topics
                 .values()
-                .filter(|topic| !topic.deleted)
+                .filter(|topic| !topic.deleted && !self.worker_gone(&topic.id))
                 .map(|topic| self.wire_topic(topic))
                 .collect(),
             messages: self

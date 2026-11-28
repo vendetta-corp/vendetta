@@ -185,6 +185,10 @@ vendetta coordinator leave             # on the worker: revoke its token and wor
 config. When the coordinator can't be reached, the worker still leaves, and `leave`
 tells you to run `remove` on the coordinator.
 
+A worker that joins again, after `leave` or `remove`, is the same worker: the coordinator
+knows it by its identity key and gives it back its id and name, so the apps' chats of its
+agents are its own again, never doubled. While it is gone, its chats are not listed.
+
 A worker's link reads `linked`, `linking`, `unreachable`, or `off` (no coordinator) in
 `vendetta coordinator status` on that worker (`--json` for the whole
 `coordinator_status`), with its URL and id, the Master's worker, and the jobs it holds. A worker that stops answering for 30 seconds reads `unreachable`
