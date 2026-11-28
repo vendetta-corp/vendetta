@@ -440,6 +440,7 @@ include_reply = false # Opt in to the start of each final reply in desktop and n
 # [plugins.tailscale]
 # admin = "vendetta-arch" # Default vendetta-HOST, this machine's tailnet name; "" serves yours by port only.
 # prefix = "vendetta-arch-" # Default vendetta-HOST-; "" serves each person's by port only.
+# coordinator = "vendetta-coordinator" # Serves this computer's coordinator (coordinator.toml's listen); "" by port only.
 # tailscale = ["tailscale"] # As its operator: `sudo tailscale set --operator=$USER`, once.
 # curl = "curl" # Checks that a name answers.
 

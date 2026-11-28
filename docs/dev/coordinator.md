@@ -62,9 +62,15 @@ These rules are the owner's (2026-11-28): change them only when asked.
 ## Files
 
 - `src/coordinator/mod.rs`: the `vendetta coordinator` commands, `coordinator.toml`
-  (`[coordinator]` and `[plugins.app|ntfy|tailscale]` only), its state and socket paths,
+  (`[coordinator]` and `[plugins.app|ntfy]` only), its state and socket paths,
   and the link's own lines (`Own`: hello, join, leave, welcome, joined, left, refused,
   ping, pong) on `crates/link`'s envelope.
+- `src/coordinator/setup.rs`: `coordinator setup`: a minimal `coordinator.toml`, never
+  over one without `--force`, then the service enabled and restarted, its file
+  (`integrations/vendetta-coordinator.service`, `dev.vendetta.coordinator.plist`)
+  placed when install.sh has not (`coordinator-updates.md`).
+- `src/coordinator/status.rs`: `coordinator status`, the worker's `coordinator_status` as text
+  or JSON; its `master` is `coordinator/master.json` while enrolled.
 - `src/coordinator/serve.rs`: `coordinator run`: its control socket (`hello`,
   `subscribe`, `list_workers`, `coordinator_invite`, `coordinator_remove`) and the
   `/v1/worker` WebSocket on loopback `listen`. Owner methods take rule 1 of
@@ -121,6 +127,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
 ## Validation
 
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
+`python3 tests/coordinator_setup.py`: `coordinator setup` on owned config with a stand-in
+`systemctl`: the config it writes runs a coordinator, the refusal without `--force`.
 `python3 tests/coordinator_leases.py` (scripted leased plugins; `VENDETTA_TEST_LEASE_TTL_MS`).
 `python3 tests/coordinator_master.py`: an owned coordinator and two owned workers with tmux
 servers and the fixture Master: only the master worker starts one, start_master from the

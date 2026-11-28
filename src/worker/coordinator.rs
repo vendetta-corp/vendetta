@@ -99,20 +99,23 @@ pub fn master_place() -> MasterPlace {
     }
     let place = match enrollment() {
         None => MasterPlace::Alone,
-        Some(enrolled) => {
-            let told: Option<Option<crate::coordinator::MasterWorker>> =
-                std::fs::read(directory().join(MASTER_FILE))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-            match told.flatten() {
-                Some(master) if master.id == enrolled.worker_id => MasterPlace::Here,
-                Some(master) => MasterPlace::Elsewhere(master.name),
-                None => MasterPlace::Unknown,
-            }
-        }
+        Some(enrolled) => match told_master() {
+            Some(master) if master.id == enrolled.worker_id => MasterPlace::Here,
+            Some(master) => MasterPlace::Elsewhere(master.name),
+            None => MasterPlace::Unknown,
+        },
     };
     *last = Some((stamp, place.clone()));
     place
+}
+
+/// What the coordinator last said of the Master's worker.
+fn told_master() -> Option<crate::coordinator::MasterWorker> {
+    let told: Option<Option<crate::coordinator::MasterWorker>> =
+        std::fs::read(directory().join(MASTER_FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    told.flatten()
 }
 
 /// Whether this worker may run its own Master.
@@ -137,6 +140,7 @@ fn remember_master(master: Option<crate::coordinator::MasterWorker>, publish: &d
         Ok(()) => {
             publish(&Event::Agents);
             publish(&Event::History);
+            publish(&Event::Coordinator);
         }
         Err(error) => eprintln!("Coordinator link: keeping the Master's worker: {error:#}"),
     }
@@ -162,6 +166,7 @@ static STATUS: Mutex<Option<CoordinatorStatusReply>> = Mutex::new(None);
 pub fn status() -> CoordinatorStatusReply {
     let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
     status.leases = super::leases::held();
+    status.master = enrollment().and_then(|_| told_master());
     status
 }
 
@@ -182,6 +187,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
                 worker_id,
                 since_ms: (state != LinkState::Off).then(now_ms),
                 leases: Vec::new(),
+                master: None,
             });
             true
         }

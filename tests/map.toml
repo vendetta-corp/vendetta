@@ -187,6 +187,12 @@ before = ["itest"]
 note = "One owned coordinator and owned workers: invite, join, link, another worker's agent listed and reached through the coordinator, kill, remove, leave, and a worker with no [coordinator] table that never dials."
 
 [[test]]
+run = "python3 tests/coordinator_setup.py"
+paths = ["src/coordinator/setup.rs", "src/coordinator/mod.rs", "integrations/vendetta-coordinator.service", "integrations/dev.vendetta.coordinator.plist", "tests/coordinator_setup.py"]
+before = ["itest"]
+note = "`coordinator setup` on owned config and state with a stand-in systemctl: the config it writes runs an owned coordinator, the unit placed, enabled, and restarted; refused without --force, replaced with it; no user manager starts nothing."
+
+[[test]]
 run = "python3 tests/coordinator_leases.py"
 paths = ["src/coordinator/leases.rs", "src/coordinator/serve.rs", "src/coordinator/registry.rs", "src/worker/leases.rs", "src/worker/coordinator.rs", "src/plugins.rs", "crates/plugins/src/lib.rs", "crates/plugins/src/supervision.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/coordinator_leases.py", "tests/coordinator.py"]
 before = ["itest"]
@@ -1065,7 +1071,7 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/install_binary.py"
-paths = ["install.sh", "integrations/binaries.txt", "src/main.rs", "tests/install_binary.py"]
+paths = ["install.sh", "integrations/binaries.txt", "integrations/vendetta-coordinator.service", "integrations/dev.vendetta.coordinator.plist", "src/main.rs", "tests/install_binary.py"]
 before = ["itest"]
 
 [[test]]

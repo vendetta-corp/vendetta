@@ -34,15 +34,21 @@ plugin reads them. Without the HUD, turn on [desktop alerts](#desktop-alerts) or
 It applies a changed config by itself ([Configuration](configuration.md#configuration));
 restart it after changing credentials.
 
-To run it at login on Linux, write a systemd user service around `vendetta notify run`
-with `Restart=always` and `RestartSec=5`. Stop or restart it through
-`systemctl --user`, since `notify stop` alone would be restarted. On macOS, `install.sh`
-already runs it through launchd.
+To run it at login on Linux, enable the user unit `install.sh` places, with your PATH
+for provider executables:
+
+```sh
+vendetta notify stop                  # if you started it by hand
+systemctl --user enable --now vendetta-notify.service
+```
+
+Stop or restart it through `systemctl --user`, since `notify stop` alone would be
+restarted. On macOS, `install.sh` already runs it through launchd.
 
 `notify start` logs the worker and its plugins to
 `~/.local/state/vendetta/notifications/worker.log`; under a service manager,
 `notify run` logs to standard error, such as the systemd journal
-(`journalctl --user -u <unit>`).
+(`journalctl --user -u vendetta-notify`).
 
 ## Desktop alerts
 
