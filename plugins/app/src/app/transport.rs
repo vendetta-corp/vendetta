@@ -67,7 +67,7 @@ impl App {
     }
 
     fn deliver(&mut self, destination: &Destination, message: &Rendered) -> Result<String> {
-        let mut state = self.hub.lock();
+        let mut state = self.hub.lock_within(SEND_WAIT)?;
         let topic = Self::check(&state, destination)?;
         let id = state.next_id().to_string();
         let mut body = wire::Message::new(
