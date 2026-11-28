@@ -116,7 +116,13 @@ impl Leases {
 
     /// Every grant.
     pub fn all(&self) -> Vec<Lease> {
-        self.state.lock().unwrap().grants.values().cloned().collect()
+        self.state
+            .lock()
+            .unwrap()
+            .grants
+            .values()
+            .cloned()
+            .collect()
     }
 
     /// The grants worker `id` holds.
@@ -296,7 +302,10 @@ pub fn serve(
     use vendetta_protocol::rpc::coordinator::{LeaseAcquire, LeaseRelease, LeaseRenew};
     let now = super::now_ms();
     let leases = &coordinator.leases;
-    if let Some(guard) = params.as_object_mut().and_then(|params| params.remove("lease")) {
+    if let Some(guard) = params
+        .as_object_mut()
+        .and_then(|params| params.remove("lease"))
+    {
         let Guard { job, epoch } = serde_json::from_value(guard).context("lease")?;
         leases.fence(&job, id, epoch)?;
     }
@@ -315,7 +324,9 @@ pub fn serve(
             leases.release(id, &job, epoch)?;
             serde_json::json!({})
         }
-        _ => bail!("Unknown method {method}: a coordinator's link serves lease_acquire, lease_renew, and lease_release"),
+        _ => bail!(
+            "Unknown method {method}: a coordinator's link serves lease_acquire, lease_renew, and lease_release"
+        ),
     })
 }
 
@@ -366,14 +377,12 @@ mod tests {
         let b = leases.acquire(B, "forges", &both, later).unwrap();
         assert_eq!((b.holder.as_str(), b.epoch), (B, 2));
         assert!(leases.fence("forges", A, 1).is_err());
-        assert_eq!(leases.held_by(B), [b.clone()]);
+        assert_eq!(leases.held_by(B), std::slice::from_ref(&b));
         leases.release(B, "forges", 2).unwrap();
         assert!(leases.all().is_empty());
         // The epoch survives a restart.
         let again = open(dir.path(), later);
-        let c = again
-            .acquire(A, "forges", &both, later + TTL)
-            .unwrap();
+        let c = again.acquire(A, "forges", &both, later + TTL).unwrap();
         assert_eq!(c.epoch, 3);
     }
 
@@ -420,17 +429,20 @@ mod tests {
         let now = TTL;
         let both = fleet(&[A, B], Some(A));
         // A has not asked: B gets it.
-        assert_eq!(
-            leases.acquire(B, "forges", &both, now).unwrap().holder,
-            B
-        );
+        assert_eq!(leases.acquire(B, "forges", &both, now).unwrap().holder, B);
         // A asks for another job first; B then waits for it.
         assert_eq!(
-            leases.acquire(A, "personal-hub", &both, now).unwrap().holder,
+            leases
+                .acquire(A, "personal-hub", &both, now)
+                .unwrap()
+                .holder,
             A
         );
         assert_eq!(
-            leases.acquire(B, "personal-hub", &both, now).unwrap().holder,
+            leases
+                .acquire(B, "personal-hub", &both, now)
+                .unwrap()
+                .holder,
             A
         );
         leases.release(A, "personal-hub", 1).unwrap();
