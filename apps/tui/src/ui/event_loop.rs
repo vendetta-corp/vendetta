@@ -378,6 +378,12 @@ pub fn run(hosts: Hosts, client: Option<String>, config: Config, overview: bool)
                 app.attention_only = false;
                 app.focus = Focus::Tree;
             }
+            if let Some(dialog) = &mut app.project_dialog
+                && dialog.outcome() == Some(true)
+            {
+                app.notice = "Project saved.".into();
+                app.project_dialog = None;
+            }
             if let Some(dialog) = &mut app.team_dialog
                 && let Some(notice) = dialog.outcome()
             {

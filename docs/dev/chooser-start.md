@@ -45,6 +45,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
   or refusal. A place other than `host` launches by `project_id`, `place`, and the
   folder's `subdir` within its checkout here; `host` launches by folder as before. A
   refused place never reaches the confirmation.
+- **Y** (`EditProject`, `apps/tui/src/project_ui.rs`) on a record's header edits its name,
+  colour, and default place through `project_set`, sending only what changed (owner,
+  2026-11-28). **R** and **x** on a header still act on the session it opens.
 
 ## Validation
 

@@ -4736,3 +4736,15 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     assert!(!app.rows.iter().any(|row| row.label == "main"));
     assert_eq!(parent(&app, "1: Agent task"), "repo");
 }
+
+#[test]
+fn the_project_editor_opens_on_a_records_header_only() {
+    let mut app = records_fixture();
+    app.selected = app.rows.iter().position(|row| row.label == "repo").unwrap();
+    app.project_editor();
+    assert!(app.project_dialog.is_some());
+    app.project_dialog = None;
+    app.selected = app.rows.iter().position(|row| row.label == "dot").unwrap();
+    app.project_editor();
+    assert!(app.project_dialog.is_none() && !app.error.is_empty());
+}

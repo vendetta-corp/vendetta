@@ -679,6 +679,7 @@ pub(super) fn event(
         Some(Action::Keep) => app.toggle_mark(Mark::Keep, hosts.socket(), true),
         Some(Action::Release) => app.release_mode(),
         Some(Action::TeamChoice) => app.team_choice_dialog(hosts),
+        Some(Action::EditProject) => app.project_editor(),
         Some(Action::OtherPlace) => app.go_other_place(),
         Some(Action::Trust) if app.focus == Focus::Tree => app.project_file_mode(),
         Some(Action::Rename) => {
@@ -825,6 +826,7 @@ impl App {
         self.session_dialog = None;
         self.launch_dialog = None;
         self.team_dialog = None;
+        self.project_dialog = None;
         self.schedule_manager = None;
         self.tasks_screen = None;
         self.people_screen = None;
@@ -1406,6 +1408,30 @@ impl App {
         }
         self.help_scroll = 0;
         self.mode = Mode::Absorb { manager, members };
+    }
+
+    /// Opens the selected project header's editor, for its record.
+    pub(super) fn project_editor(&mut self) {
+        let record = self
+            .rows
+            .get(self.selected)
+            .filter(|row| {
+                self.focus == Focus::Tree && row.kind == Kind::Session && row.key != MASTER_GROUP
+            })
+            .and_then(|row| {
+                self.teams
+                    .projects
+                    .iter()
+                    .find(|listed| listed.record.name == row.label)
+            });
+        match record {
+            Some(record) => {
+                self.project_dialog = Some(crate::project_ui::Dialog::new(record.clone()));
+            }
+            None => {
+                self.error = "Select a project's header to edit its name, colour, and default place; a session in no repository has none.".into();
+            }
+        }
     }
 
     /// Opens the selected manager's "Team model & effort".

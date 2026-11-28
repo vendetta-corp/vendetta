@@ -36,11 +36,12 @@ pub(crate) trait Screen {
 
 impl App {
     /// The dialogs that float over the tree, in the order they take keys.
-    fn dialogs(&self) -> [Option<&dyn Screen>; 3] {
+    fn dialogs(&self) -> [Option<&dyn Screen>; 4] {
         [
             self.session_dialog.as_ref().map(|d| d as &dyn Screen),
             self.launch_dialog.as_ref().map(|d| d as &dyn Screen),
             self.team_dialog.as_ref().map(|d| d as &dyn Screen),
+            self.project_dialog.as_ref().map(|d| d as &dyn Screen),
         ]
     }
 
@@ -106,6 +107,7 @@ impl App {
             session_dialog,
             launch_dialog,
             team_dialog,
+            project_dialog,
             tasks_screen,
             schedule_manager,
             people_screen,
@@ -121,6 +123,8 @@ impl App {
         } else if let Some(dialog) = launch_dialog {
             dialog
         } else if let Some(dialog) = team_dialog {
+            dialog
+        } else if let Some(dialog) = project_dialog {
             dialog
         } else if let Some(screen) = tasks_screen {
             screen
@@ -148,6 +152,7 @@ impl App {
         if self.session_dialog.take().is_none()
             && self.launch_dialog.take().is_none()
             && self.team_dialog.take().is_none()
+            && self.project_dialog.take().is_none()
             && self.tasks_screen.take().is_none()
             && self.schedule_manager.take().is_none()
         {

@@ -2,7 +2,7 @@
 title: "The chooser"
 description: "Press Alt+s (set it up), or run vendetta tui in any terminal."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/chooser.md"
-lastUpdated: 2026-11-26
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -161,6 +161,7 @@ not be told; the footer says why.
 | m | Make the selected agent the manager of the tagged agents |
 | M | Take the selected or tagged agents out of their team; on a manager, dissolve its team |
 | E | The selected manager's team model and effort, by provider |
+| Y | Edit the selected project: its name, colour, and default place |
 | A | On a project with a [`vendetta.toml`](/running/project-file/): trust it, approve what it added, or stop trusting it, after a confirmation listing the agents (provider, model, team) and schedules it runs; on a declared agent awaiting approval, approve it alone |
 | d | Mute the selected or tagged agents, or unmute them when all are muted: only their own alerts and timers reach you |
 | P | Keep the selected or tagged conversations, live or exited, from auto-delete, or stop keeping them when all are kept |
