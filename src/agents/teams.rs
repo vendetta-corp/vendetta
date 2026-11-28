@@ -22,7 +22,7 @@ pub(crate) struct Teams {
     /// The order of the next member to join any team, so each member's
     /// managers list oldest first.
     #[serde(default, skip_serializing_if = "is_zero")]
-    pub(super) next: u64,
+    pub(crate) next: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -36,14 +36,14 @@ pub(crate) struct Team {
     pub(crate) members: Vec<String>,
     /// When each member joined, in `Teams::next` order; absent is first.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) joined: BTreeMap<String, u64>,
+    pub(crate) joined: BTreeMap<String, u64>,
     /// The manager took its brief: it knows it is one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) briefed: bool,
     /// The manager started with no request: the first prompt someone sends
     /// it after its brief names it, as an ordinary agent's first prompt does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) unnamed: bool,
+    pub(crate) unnamed: bool,
     /// What the agents it creates run with, by provider, unless its create
     /// names its own; a part left out is `[harnesses.PROVIDER] team`'s.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -340,9 +340,16 @@ pub(super) fn checked() -> Result<Arc<Teams>, String> {
 }
 
 /// Changes the saved teams under their lock; saves only what `change`
-/// accepted, and only when it changed something.
-pub(crate) fn update<T>(change: impl FnOnce(&mut Teams) -> Result<T>) -> Result<T> {
-    TEAMS.update(change)
+/// accepted, and only when it changed something. A worker joined to a
+/// coordinator changes the coordinator's (`worker/shared.rs`): `change` may run
+/// again on a newer copy, and is refused while the coordinator is down.
+pub(crate) fn update<T>(change: impl FnMut(&mut Teams) -> Result<T>) -> Result<T> {
+    crate::worker::shared::update(&TEAMS, crate::worker::shared::TEAMS, change)
+}
+
+/// The saved teams, as the coordinator's copy arrives.
+pub(crate) fn store() -> &'static Store<Teams> {
+    &TEAMS
 }
 
 /// The manager's standing instructions: the owner's

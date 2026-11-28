@@ -46,9 +46,15 @@ pub(crate) fn current() -> Arc<Mutes> {
 }
 
 /// Changes the saved mutes under their lock; saves only what `change`
-/// accepted, and only when it changed something.
-pub(crate) fn update<T>(change: impl FnOnce(&mut Mutes) -> Result<T>) -> Result<T> {
-    MUTES.update(change)
+/// accepted, and only when it changed something. On a worker joined to a
+/// coordinator, the coordinator's, as `teams::update`.
+pub(crate) fn update<T>(change: impl FnMut(&mut Mutes) -> Result<T>) -> Result<T> {
+    crate::worker::shared::update(&MUTES, crate::worker::shared::MUTES, change)
+}
+
+/// The saved mutes, as the coordinator's copy arrives.
+pub(crate) fn store() -> &'static Store<Mutes> {
+    &MUTES
 }
 
 #[cfg(test)]

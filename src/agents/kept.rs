@@ -182,6 +182,15 @@ where
         Ok(result)
     }
 
+    /// Saves `value` whole under the lock, as a coordinator's copy arrives;
+    /// nothing when it is what the file holds.
+    pub(crate) fn replace(&self, value: &T) -> Result<()> {
+        self.update(|current| {
+            *current = value.clone();
+            Ok(())
+        })
+    }
+
     pub(crate) fn read(&self, dir: &Path) -> Result<T> {
         vendetta_protocol::load_state(
             dir,
