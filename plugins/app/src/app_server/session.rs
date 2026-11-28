@@ -37,6 +37,7 @@ pub(super) fn session(
                     device: device.to_owned(),
                     features: shared.features(),
                     harnesses: state.harnesses.clone(),
+                    workers: Vec::new(),
                 };
                 let copies = state.copies(&events, true);
                 (

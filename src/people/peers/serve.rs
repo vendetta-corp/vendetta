@@ -411,6 +411,7 @@ fn connection(peers: &Arc<Peers>, stream: UnixStream, socket: &str) -> Result<()
         Ok(serde_json::to_value(Welcome {
             protocol: PROTOCOL,
             tmux_socket: PathBuf::new(),
+            build: crate::people::sharing::build_info(),
         })?),
     )?;
     let context = &peers.context;

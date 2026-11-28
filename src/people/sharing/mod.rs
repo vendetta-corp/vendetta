@@ -32,6 +32,15 @@ pub(crate) fn admin_state() -> std::path::PathBuf {
     vendetta_protocol::state_directory()
 }
 
+/// What this worker runs, as `hello` answers it.
+pub(crate) fn build_info() -> vendetta_protocol::BuildInfo {
+    vendetta_protocol::BuildInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        revision: crate::people::machines::cli::REVISION.map(str::to_owned),
+        build: build().into(),
+    }
+}
+
 /// This executable's build: a hash of the file it runs from, read once. A
 /// person whose worker's differs from the admin's is `outdated`.
 pub(crate) fn build() -> &'static str {

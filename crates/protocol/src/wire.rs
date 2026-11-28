@@ -225,12 +225,27 @@ pub struct Hello {
     pub protocol: u32,
 }
 
+/// What a worker runs: its package version, the commit `install.sh` built it
+/// from (none for another build), and a hash of its executable.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildInfo {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub build: String,
+}
+
+/// `hello`'s answer, read leniently: a field a client cannot read is left out.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Welcome {
     pub protocol: u32,
     /// The tmux server this socket controls.
     pub tmux_socket: PathBuf,
+    /// What the worker runs.
+    #[serde(default, flatten)]
+    pub build: BuildInfo,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

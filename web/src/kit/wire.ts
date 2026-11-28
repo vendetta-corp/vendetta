@@ -1373,6 +1373,14 @@ export interface Harnesses {
 	harnesses: Harness[];
 }
 
+/** A worker of the coordinator, and where its app endpoint answers. */
+export interface WorkerAddress {
+	id: string;
+	name: string;
+	/** Its `wss://…/v1`. */
+	url: string;
+}
+
 /** The full state, sent when a device cannot resume from its cursor. */
 export interface Snapshot {
 	epoch: string;
@@ -1394,6 +1402,12 @@ export interface Snapshot {
 	 * request reads them.
 	 */
 	older?: string[];
+	/**
+	 * Every worker of this server's coordinator, which a client connects to
+	 * directly, with the same token, while the coordinator does not answer.
+	 * Empty from a worker with no coordinator.
+	 */
+	workers?: WorkerAddress[];
 }
 
 /**
@@ -1434,6 +1448,8 @@ export interface Welcome {
 	device: string;
 	features: Features;
 	harnesses?: Harness[];
+	/** As the snapshot's. */
+	workers?: WorkerAddress[];
 }
 
 /** A conversation from Vendetta's activity history. */
