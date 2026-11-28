@@ -327,6 +327,10 @@ A topic on a coordinator's app carries `worker: {id, name}`, the worker its agen
 another worker's, or, for the worker the app is relayed through, its own; absent off a
 coordinator.
 
+On a coordinator's app, `agents projects` names every place by its worker: the worker
+it is relayed through by its name, never `host`, and its machines `WORKER/MACHINE`, as
+another worker's are. `create` and `project_set` take those names back.
+
 `workers` is `[{id, name, url}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator) and its endpoint's `wss://…/v1`, absent from a
 worker with no coordinator. A device paired with the coordinator is paired with each of
