@@ -121,11 +121,10 @@ These rules are the owner's (2026-11-28): change them only when asked.
   (worker, epoch, its place there; epochs kept past removal), `commit` (all or none,
   each against the record it was made from), fenced `claim` (run fields only), and
   `retarget` each pass of `serve.rs`'s main loop; links get `schedules` on each version.
-- `crates/scheduler` with a coordinator: `state.json` caches it; every change goes
-  through `store` (`Agents::commit`), `execute_with` fires only `fires_here` and claims
-  through `Agents::claim`, `cache` takes the coordinator's (an `unsynced` claim keeps its
-  run fields; the first time, this worker's own are recorded), `sync_claims` on relink,
-  `left` on leave. `src/scheduling.rs` gives it the link, from a scheduler or CLI through
+- `crates/scheduler` with a coordinator: `state.json` caches it; changes go through
+  `store` (`Agents::commit`), runs `fires_here` only and claim through `Agents::claim`;
+  `cache` (an `unsynced` claim keeps its run fields; first time, records this worker's
+  own), `sync_claims` on relink, `left` on leave. `src/scheduling.rs` gives it the link, from a scheduler or CLI through
   `schedule_sync`; `run_schedule` of another worker's goes `fleet_schedule`.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
@@ -146,8 +145,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   and releases are signed with.
 ## Follow-ups
 
-- Schedules: each worker keeps its own runs' history; only claims reach the coordinator.
-- Schedules: every change, a claim too, sends each link the whole list; deltas would do.
+- Schedules: run history stays on each worker; every change (a claim too) sends each
+  link the whole list, where deltas would do.
 
 ## Validation
 
