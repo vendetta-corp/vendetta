@@ -19,6 +19,16 @@ session. The project you opened the chooser from is selected, and it stays liste
 even when it has no agents. The Master is always first, under its own header, then
 **Chats**, which holds every other chat.
 
+A project is a repository: its checkouts and worktrees, here and on your machines, are
+one project, whatever tmux session shows them. When its agents run in more than one
+checkout, each checkout gets a row of its own beneath the project (its folder's name,
+after the machine's name when it is not this computer), which **Enter** folds.
+
+**n** starts a new agent in the selected project. Its **Place** is the project's default
+place; **←** and **→** pick another, each shown with its OS, its tags, and its checkout
+there, or that a launch clones the repository there first, or why it cannot start there.
+Elsewhere it starts in the same folder of that place's checkout.
+
 [Arrange the panels](#layout) as you like, or list every project's agents in one
 tree.
 
