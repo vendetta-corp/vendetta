@@ -573,7 +573,10 @@ fn link(stream: TcpStream, coordinator: &Arc<Coordinator>) -> Result<()> {
         Line::Other(Own::Hello(hello)) => hello,
         Line::Other(Own::Join(join)) => {
             let own = match coordinator.invites.join(&coordinator.registry, join) {
-                Ok(joined) => Own::Joined(joined),
+                Ok(joined) => {
+                    coordinator.credentials.workers_changed();
+                    Own::Joined(joined)
+                }
                 Err(error) => Own::Refused {
                     error: format!("{error:#}"),
                 },

@@ -143,6 +143,29 @@ pub struct Secrets {
     notify: Mutex<Option<Notify>>,
     /// Held while a decision is made.
     deciding: Mutex<()>,
+    /// The credentials synced through this worker's coordinator, for the page.
+    synced: Mutex<Option<Arc<dyn Synced>>>,
+}
+
+/// A synced credential as the page shows it (docs/dev/plugin-ui-secrets.md, `synced`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncedRow {
+    pub name: String,
+    pub version: u64,
+    /// How many workers hold it.
+    pub holders: usize,
+    /// Whether this worker holds it, and so may give it.
+    pub here: bool,
+    /// Enrolled workers that do not, as `(id, name)`: each waits for the owner.
+    pub pending: Vec<(String, String)>,
+}
+
+/// What the worker gives the page of its synced credentials: `None` from a
+/// worker that has joined no coordinator.
+pub trait Synced: Send + Sync {
+    fn list(&self) -> Option<Vec<SyncedRow>>;
+    /// The owner gives worker `worker` (an id) credential `name`.
+    fn approve(&self, name: &str, worker: &str) -> Result<()>;
 }
 
 pub(crate) use vendetta_protocol::now_ms;
@@ -235,10 +258,20 @@ impl Secrets {
             alerted: Mutex::new(None),
             notify: Mutex::new(None),
             deciding: Mutex::new(()),
+            synced: Mutex::new(None),
         }
     }
 
     /// Where secrets events go: the worker's control server.
+    /// The worker's synced credentials, for the page.
+    pub fn install_synced(&self, synced: Arc<dyn Synced>) {
+        *self.synced.lock().unwrap() = Some(synced);
+    }
+
+    pub(crate) fn synced(&self) -> Option<Arc<dyn Synced>> {
+        self.synced.lock().unwrap().clone()
+    }
+
     pub fn install(&self, publish: Publish) {
         *self.publish.lock().unwrap() = Some(publish);
     }

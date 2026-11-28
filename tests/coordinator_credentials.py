@@ -188,13 +188,21 @@ def main():
         c = start('c')
         pending = json.loads(sync(a, 'list', '--json').stdout)['credentials'][0]
         assert pending['pending'] == [c['id']] and kept(c) is None, pending
-        approved = sync(a, 'approve', 'fixture', 'c')
-        assert approved.returncode == 0, approved
+        # On A's Secrets page, C waits, and the owner gives it there.
+        def synced_row():
+            page = a['control'].call('ui_page', {'plugin': 'vendetta', 'page': 'secrets'})
+            row = page['nodes'].get('synced:fixture') or {}
+            return row if any(action.get('label') == 'Give to c' for action in row.get('actions', [])) else None
+        row = waiting.wait(synced_row, 'A\'s Secrets page does not offer C the credential', 30)
+        assert row['detail'] == 'Version 1 · on 2 workers', row
+        given = a['control'].call('ui_call', {'plugin': 'vendetta', 'page': 'secrets', 'node': 'synced:fixture',
+                                              'item': 0, 'choice': 0})
+        assert 'Gave' in json.dumps(given), given
         record = waiting.wait(lambda: kept(c), 'C did not get the credential once approved', 30)
         assert record['version'] == 2 and c['id'] in record['keys'], record
         refused = sync(b, 'approve', 'fixture', 'c')
         assert refused.returncode != 0 and 'already' in refused.stderr, refused
-        print('PASS a worker joined later gets it only once the owner approves it on a holder')
+        print('PASS a worker joined later gets it only once the owner gives it from a holder\'s Secrets page')
 
         # Removed, B is left out of the next version.
         removed = subprocess.run([str(BINARY), 'coordinator', 'remove', 'b'], env=coordinator_env,

@@ -477,6 +477,8 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 crate::people::admin::start(server.publisher());
                 // The coordinator this worker joined, if any.
                 crate::worker::credentials::install(server.publisher());
+                crate::secrets::worker()
+                    .install_synced(std::sync::Arc::new(crate::worker::credentials::Page));
                 crate::worker::coordinator::start(
                     config_path.clone(),
                     server.publisher(),
