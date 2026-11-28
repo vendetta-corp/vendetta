@@ -2109,7 +2109,10 @@ impl Reconciler {
                 folder: folder.clone(),
                 id: file::project_key(folder).unwrap_or_default(),
                 branch,
-                project: seen.project.clone(),
+                project: file::project_key(folder)
+                    .and_then(|id| crate::projects::registry::name_of(&id))
+                    .unwrap_or_else(|| seen.project.clone()),
+                checked_as: seen.project.clone(),
                 state,
                 trusted,
                 error: seen.error.clone(),

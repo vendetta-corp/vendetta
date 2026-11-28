@@ -20,10 +20,18 @@ fn list_projects(control: &mut Control, _name: &str, arguments: Value) -> Result
     let _: ListProjects = serde_json::from_value(arguments)?;
     // Inside a machine, its clone is always a checkout of its project, agents
     // in it or not: what the host files as the machine's place.
-    if std::env::var_os(crate::people::machines::INSIDE_ENV).is_some()
-        && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR")
-    {
+    let inside = std::env::var_os(crate::people::machines::INSIDE_ENV).is_some();
+    if inside && let Some(clone) = std::env::var_os("VENDETTA_PROJECT_DIR") {
         crate::projects::registry::locate(&clone.to_string_lossy());
+    }
+    // A repository open in a terminal session is a checkout of its project,
+    // agents in it or not: the session's own folder, never each pane's
+    // current one, which a shell moves through. A machine's is its clone,
+    // filed above, and its host's read of it stays quick.
+    if !inside && let Ok((_, sessions)) = control.host.sessions() {
+        for session in &sessions {
+            crate::projects::registry::locate(&session.cwd);
+        }
     }
     let records = crate::projects::registry::records()?;
     // Live agents by project, as `list_agents` files them.

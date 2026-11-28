@@ -227,6 +227,13 @@ pub fn id(root: &Root, place: &str) -> String {
         }
         common = next;
     }
+    local(&common, place)
+}
+
+/// The id of a repository with no remote, by its common folder: what
+/// [`id`] gives one, and a machine's clone keeps once its folder here is
+/// no repository any more.
+pub fn local(common: &Path, place: &str) -> String {
     let digest = Sha256::digest(common.to_string_lossy().as_bytes());
     let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
     format!("local:{place}:{hex}")
@@ -262,6 +269,18 @@ mod tests {
         ] {
             assert_eq!(normalize(local), None, "{local}");
         }
+    }
+
+    #[test]
+    fn a_local_repositorys_id_is_its_common_folders_so_it_can_be_kept_without_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().canonicalize().unwrap().join("solo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        let found = id(&root(&repo).unwrap(), "host");
+        assert!(found.starts_with("local:host:"), "{found}");
+        // What a machine's clone keeps once this folder is no repository.
+        assert_eq!(found, local(&repo.join(".git"), "host"));
     }
 
     fn git(dir: &Path, args: &[&str]) {

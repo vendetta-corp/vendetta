@@ -303,3 +303,18 @@ fn agents_started_by_another_agent_are_not_listed() {
     let pids: Vec<_> = kept.iter().map(|found| found.agent.pid).collect();
     assert_eq!(pids, [30, 60]);
 }
+
+#[test]
+fn a_stale_bridge_reads_stale_since_its_first_stale_heartbeat_until_it_is_fresh() {
+    // A pid no other test uses: the latch is the process's own.
+    let (pid, start) = (u32::MAX - 7, "77");
+    assert_eq!(stale_since(pid, start, "s", Some(1_000)), Some(1_000));
+    // Its stale records' heartbeat moves on; what is listed does not.
+    assert_eq!(stale_since(pid, start, "s", Some(2_500)), Some(1_000));
+    assert_eq!(stale_since(pid, start, "s", Some(4_000)), Some(1_000));
+    // Another conversation of the process is its own.
+    assert_eq!(stale_since(pid, start, "t", Some(4_000)), Some(4_000));
+    // Fresh again, then stale again: since the new time.
+    assert_eq!(stale_since(pid, start, "s", None), None);
+    assert_eq!(stale_since(pid, start, "s", Some(9_000)), Some(9_000));
+}
