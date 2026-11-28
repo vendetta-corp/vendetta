@@ -44,8 +44,10 @@ These rules are the owner's: change them only when asked, and add new ones here.
 - The New agent dialog's Place (`apps/tui/src/launch_ui.rs`) shows for the record named as
   the Project, else the one whose checkout here holds the folder, never Chats: the
   project's `default_place` first, every place with its os, tags, and checkout, clone,
-  or refusal. A place other than `host` launches by `project_id`, `place`, and the
-  folder's `subdir` within its checkout here; `host` launches by folder as before. A
+  or refusal. A place launches by `project_id`, `place`, and the folder's `subdir` within its
+  checkout here; `host` with a folder outside every checkout here launches by folder as
+  before. A folder launch by a container project's name would start in its machine.
+  Picking `host` with no folder fills in its checkout here. A
   refused place never reaches the confirmation.
 - **Y** (`EditProject`, `apps/tui/src/project_ui.rs`) on a record's header edits its name,
   colour, and default place through `project_set`, sending only what changed (owner,

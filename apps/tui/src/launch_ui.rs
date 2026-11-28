@@ -420,6 +420,25 @@ impl Dialog {
         let next = cycled(index, places.len(), backwards);
         let default = record.record.default_place.clone();
         self.place = places.get(next).filter(|place| **place != default).cloned();
+        // Here, with no folder yet: the checkout here.
+        if self.cwd.trim().is_empty()
+            && let Some((_, choice)) = self.place().filter(|(_, c)| c.place == HOST)
+            && let Some(checkout) = choice.checkout.clone()
+        {
+            self.cwd = checkout;
+        }
+    }
+
+    /// Whether the folder is in the project's checkout here.
+    fn in_checkout_here(&self) -> bool {
+        let folder = self.cwd.trim().trim_end_matches('/');
+        self.record().is_some_and(|record| {
+            record
+                .record
+                .checkouts
+                .iter()
+                .any(|checkout| checkout.place == HOST && inside(folder, &checkout.path))
+        })
     }
 
     /// Whether it starts a chat: in a host, with neither a project nor a
@@ -616,7 +635,9 @@ impl Dialog {
             if let Some(reason) = &choice.reason {
                 anyhow::bail!("It cannot start on {}: {}", choice.place, refusal(reason));
             }
-            if choice.place != HOST {
+            // Here too in its checkout: a folder launch by a name its machine
+            // shares would start in that machine.
+            if choice.place != HOST || self.in_checkout_here() {
                 let mut value = serde_json::json!({"provider": self.provider,
                     "project_id": record.record.id, "place": choice.place});
                 if let Some(subdir) = self.subdir() {

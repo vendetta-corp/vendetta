@@ -712,15 +712,32 @@ fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
         "{}",
         dialog.error
     );
-    // Here, it starts in the folder as before.
+    // Here, in its checkout, by the project's id too: a folder launch by a
+    // name its machine shares would start in that machine.
     press(&mut dialog, KeyCode::Right);
     dialog.cwd = "/tmp".into();
     assert_eq!(
         dialog.arguments().unwrap(),
-        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/tmp"})
+        serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
+            "place": "host"})
     );
     let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
     assert!(text.contains("host · linux · /tmp"), "{text}");
+    // Here with no folder yet: its checkout here.
+    dialog.cwd.clear();
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Right);
+    press(&mut dialog, KeyCode::Right);
+    assert_eq!(dialog.cwd, "/tmp");
+    // A folder outside it starts there, as before.
+    let mut outside =
+        Dialog::new("repo".into(), "/var".into(), vec![]).with_projects(placed_projects());
+    outside.field = place;
+    press(&mut outside, KeyCode::Left);
+    assert_eq!(
+        outside.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/var"})
+    );
     // Chats and a project with no record ask for no place.
     for project in ["Chats", "elsewhere"] {
         let dialog =
