@@ -180,6 +180,11 @@ picks a place by `os` (`linux` or `macos`), `tag` (one of the place's
 [tags](/using/projects/#places)), or `machine` (a name, `host` for this computer); every key
 given must match, and one of the matching places is picked at random.
 
+With a [coordinator](/running/coordinator/), the places include each linked worker with a
+checkout of the project, by its name (`machine = "studio"`), and its machines as
+`studio/NAME`. One worker runs the file, whichever worker its agents land on, and
+starts them there through the coordinator.
+
 The pick sticks: the agent keeps its place, conversation, and checkout across restarts
 until that place is gone or a changed `on` no longer matches it. Then it is placed again
 and starts a fresh conversation there; the old one runs on unmanaged. While no place
