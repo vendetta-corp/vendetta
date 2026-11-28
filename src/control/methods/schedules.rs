@@ -43,7 +43,9 @@ fn schedule_sync(control: &mut Control, _name: &str, arguments: Value) -> Result
             });
         ensure!(!touches, "Schedule ID not found");
     }
-    crate::worker::fleet::schedules(method, params)
+    crate::worker::fleet::schedules(method, params).inspect_err(|error| {
+        eprintln!("Coordinator: {method} for the scheduler: {error:#}");
+    })
 }
 
 fn preview_schedule(_control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {

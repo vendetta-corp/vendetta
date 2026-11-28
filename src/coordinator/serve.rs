@@ -695,7 +695,13 @@ fn worker_call(coordinator: &Coordinator, id: &str, method: &str, params: Value)
             )?);
         }
         "schedules_claim" => {
-            return Ok(json!({"version": coordinator.schedules.claim(id, params)?}));
+            let claimed = coordinator
+                .schedules
+                .claim(id, params)
+                .inspect_err(|error| {
+                    eprintln!("Coordinator: a schedule claim of worker {id}: {error:#}");
+                })?;
+            return Ok(json!({ "version": claimed }));
         }
         _ => {}
     }
