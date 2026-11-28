@@ -535,6 +535,7 @@ pub(super) fn check(
                 agent: schedule.agent.clone(),
             }),
             plugin: None,
+            placement: None,
         };
         vendetta_scheduler::validate(&record).with_context(|| what.clone())?;
         schedules.push(record);

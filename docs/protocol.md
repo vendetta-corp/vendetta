@@ -522,8 +522,8 @@ launch starts in the new checkout. It refuses before anything starts with
 elsewhere, another project's machine, or a folder already where the clone would go), or
 `project_unreachable` (its remote does not answer `ls-remote` within 10 s, or no git proxy
 or provider serves its host for a container). `check_only` answers `{checked, place,
-checkout}`, `{checked, place, clone: {url, into?}}`, or `{checked, place, refused}`.
-A schedule names its folder (`cwd`) as before.
+checkout, cwd, project}`, `{checked, place, clone: {url, into?}}`, or `{checked, place,
+refused}`.
 
 ## Project files
 
@@ -608,7 +608,13 @@ Schedule tools that change one schedule (`update_schedule`, `delete_schedule`,
 `expected` schedule: the configuration a person confirmed. The change applies
 only while it is still current.
 
-`create_schedule` and `update_schedule` take one of `cron`, `at`, or
+`create_schedule` and `update_schedule` take `cwd` and `tmux_session`, or instead
+`project_id` with `place?` and `subdir?`: each run is then placed as `create_agent`
+places a launch by record, in the checkout there, under the project's name, cloning one
+first as a job (waiting up to 240 s; a clone still going fails the run, and a later
+run starts there) and failing with the launch's refusal before anything starts. The
+record keeps `project_id`, `place`, and `subdir` and leaves `cwd` and `tmux_session` empty.
+They also take one of `cron`, `at`, or
 `on_demand: true` (no time of its own: it runs only through `run_schedule` or
 `trigger_schedule`), and one of `new: true` (a new agent each run), `reuse: true`
 (the same agent each run), or `session_id` (one exact conversation). `reuse_from`, a
