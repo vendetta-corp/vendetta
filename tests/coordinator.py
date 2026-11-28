@@ -191,6 +191,10 @@ def main():
         assert control.call('list_workers') == {'workers': []}
         error = control.call('list_agents', error=True)
         assert 'coordinator' in error, error
+        # Where only the coordinator runs, status points at its view of the fleet.
+        status = subprocess.run([str(BINARY), 'coordinator', 'status'], env=coordinator_env,
+                                capture_output=True, text=True, timeout=30)
+        assert status.returncode != 0 and 'vendetta coordinator workers' in status.stderr, status
         print('PASS a coordinator runs with its own config and state; another section is refused')
 
         # A stand-in at a port no config names, and three workers: A and B join, N never does.
