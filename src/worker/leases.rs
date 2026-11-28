@@ -92,6 +92,33 @@ pub fn enrolled(id: Option<&str>) {
     })
 }
 
+/// Refuses `lease_stale` unless this worker holds `job` now: with a
+/// coordinator linked, as the coordinator says at the epoch held here; with
+/// it down, while the grant has not run out by this worker's clock. A worker
+/// alone holds every job.
+pub fn fence(job: &str) -> anyhow::Result<()> {
+    let held = with(|state| {
+        state.me.as_ref()?;
+        Some(
+            state
+                .held
+                .get(job)
+                .map(|held| (held.lease.epoch, Instant::now() < held.deadline)),
+        )
+    });
+    let Some(held) = held else {
+        return Ok(());
+    };
+    let Some((epoch, current)) = held else {
+        anyhow::bail!("{LEASE_STALE}: this worker does not hold {job}");
+    };
+    match crate::worker::fleet::lease_fence(job, epoch) {
+        Some(answer) => answer,
+        None if current || lease_expiry(job) == Some(Expiry::Held) => Ok(()),
+        None => anyhow::bail!("{LEASE_STALE}: {job} ran out while the coordinator is down"),
+    }
+}
+
 /// The leases held now.
 pub fn held() -> Vec<Lease> {
     with(|state| {

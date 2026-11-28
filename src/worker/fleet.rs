@@ -93,6 +93,8 @@ pub type Handles = crate::people::remote::Handles<Target>;
 
 const LISTING_TIME: Duration = Duration::from_secs(20);
 const CALL_TIME: Duration = Duration::from_secs(660);
+/// A schedule change or claim: the coordinator answers from its own state.
+const SCHEDULE_TIME: Duration = Duration::from_secs(15);
 
 /// Calls by handle that may name another worker's agent or entry.
 const BY_ID: &[&str] = &[
@@ -399,17 +401,26 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             place
         }
     };
-    let place = place.as_str();
-    let (worker, rest) = match place.split_once('/') {
-        Some((worker, rest)) => (worker, Some(rest)),
-        None => (place, None),
+    // Another worker's place goes there; this worker's own, and its
+    // machines', stay here (`coordinator/places.rs`).
+    let workers = crate::coordinator::places::worker_names(
+        crate::projects::registry::fleet_places()
+            .iter()
+            .map(|place| place.place.as_str()),
+    );
+    let (worker, rest) = match crate::coordinator::places::parse(&place, |name| {
+        workers.contains(name)
+    }) {
+        crate::coordinator::places::Place::Worker { worker, place } => (worker, place),
+        crate::coordinator::places::Place::Own(own)
+            if own == vendetta_protocol::rpc::projects::HOST
+                || crate::people::machines::link::links()
+                    .is_some_and(|links| links.get(own).is_some()) =>
+        {
+            return Ok(None);
+        }
+        crate::coordinator::places::Place::Own(other) => crate::coordinator::places::split(other),
     };
-    // This worker's own places, and its machines', stay here.
-    if worker == vendetta_protocol::rpc::projects::HOST
-        || crate::people::machines::link::links().is_some_and(|links| links.get(worker).is_some())
-    {
-        return Ok(None);
-    }
     // The owner's, or a manager's for its team: the agent joins it, muted,
     // as one the manager starts on its own worker does.
     let manager = control.team_creator();
@@ -437,7 +448,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["model"] = json!(choice.model);
         forwarded["effort"] = json!(choice.effort);
     }
-    forwarded["place"] = json!(rest.unwrap_or(vendetta_protocol::rpc::projects::HOST));
+    forwarded["place"] = json!(rest);
     let mut result = ask(
         link,
         "fleet_create",
@@ -513,6 +524,49 @@ pub fn master_call(method: &str, params: Value) -> Result<Value> {
         &link,
         "fleet_master",
         json!({"method": method, "params": params}),
+        CALL_TIME,
+    )
+}
+
+/// A call on the coordinator's schedules (`schedules_commit`,
+/// `schedules_claim`): refused `coordinator_unreachable` while it is down.
+pub fn schedules(method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: the coordinator keeps the schedules, and it cannot be reached",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(&link, method, params, SCHEDULE_TIME)
+}
+
+/// The coordinator's word on whether this worker holds `job` at `epoch`;
+/// `None` while it is down.
+pub fn lease_fence(job: &str, epoch: u64) -> Option<Result<()>> {
+    let link = link()?;
+    Some(
+        ask(
+            &link,
+            "lease_fence",
+            json!({"lease": {"job": job, "epoch": epoch}}),
+            SCHEDULE_TIME,
+        )
+        .map(drop),
+    )
+}
+
+/// A call on another worker's schedule there: `run_schedule`, by its target.
+pub fn schedule_call(worker: &str, method: &str, params: Value) -> Result<Value> {
+    let link = link().ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}: this schedule runs on another worker, and the coordinator is down",
+            vendetta_protocol::rpc::coordinator::COORDINATOR_UNREACHABLE
+        )
+    })?;
+    ask(
+        &link,
+        "fleet_schedule",
+        json!({"worker": worker, "method": method, "params": params}),
         CALL_TIME,
     )
 }

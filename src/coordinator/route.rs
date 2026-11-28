@@ -162,6 +162,7 @@ impl Router {
             "fleet_list" => self.list(caller, params),
             "fleet_call" => self.call(params),
             "fleet_create" => self.create(caller, params),
+            "fleet_schedule" => self.schedule(caller, params),
             _ => bail!("Unknown method {method} on the coordinator's link"),
         }
     }
@@ -268,6 +269,30 @@ impl Router {
         Ok(result)
     }
 }
+
+impl Router {
+    /// A call on a schedule that runs on worker `{worker}` (its id), there:
+    /// running it now.
+    fn schedule(&self, caller: &str, params: Value) -> Result<Value> {
+        let worker = params["worker"]
+            .as_str()
+            .context("fleet_schedule names a worker")?;
+        let method = params["method"].as_str().unwrap_or_default();
+        anyhow::ensure!(
+            SCHEDULE_CALLS.contains(&method),
+            "Not a call on another worker's schedule: {method}"
+        );
+        anyhow::ensure!(worker != caller, "This worker runs that schedule itself");
+        let args = params.get("params").cloned().unwrap_or_else(|| json!({}));
+        let link = self.link(worker)?;
+        let mut result = link.lease()?.call(method, args, BOUNDS.long)?;
+        WRAPPING.wrap(worker, &mut result);
+        Ok(result)
+    }
+}
+
+/// What one worker asks of another's schedule.
+pub const SCHEDULE_CALLS: &[&str] = &["run_schedule"];
 
 /// The keys `args` names, each worker `id`'s own again; another's is refused.
 fn unwrap_keys(id: &str, args: &mut Value) -> Result<()> {

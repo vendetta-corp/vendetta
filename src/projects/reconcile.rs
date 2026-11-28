@@ -699,7 +699,7 @@ impl Reconciler {
             let seen = self.files.entry(folder.clone()).or_default();
             if seen.synced.as_ref() != Some(&schedules) {
                 let desired = (!schedules.is_empty()).then(|| schedules.clone());
-                match vendetta_scheduler::sync_file(&folder, desired) {
+                match vendetta_scheduler::sync_file(&crate::scheduling::Worker, &folder, desired) {
                     Ok(_) => seen.synced = Some(schedules),
                     Err(error) => eprintln!("Project files: {folder}: schedules: {error:#}"),
                 }
@@ -2683,13 +2683,11 @@ fn shared_binding(
         }
     }
     if let Some(placed) = &mut agent.place {
-        use vendetta_protocol::rpc::projects::HOST;
-        placed.place = if placed.place == HOST {
-            me.to_owned()
-        } else if fleet.contains(&placed.place) {
-            placed.place.clone()
-        } else {
-            format!("{me}/{}", placed.place)
+        use crate::coordinator::places::{Place, join, parse, worker_names};
+        let workers = worker_names(fleet.iter().map(String::as_str));
+        placed.place = match parse(&placed.place, |name| workers.contains(name)) {
+            Place::Worker { .. } => placed.place.clone(),
+            Place::Own(own) => join(me, own),
         };
     }
     serde_json::to_value(agent).ok()
@@ -2710,12 +2708,11 @@ fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<De
             *key = inner.to_owned();
         }
     }
-    if let Some(placed) = &mut agent.place {
-        if placed.place == me {
-            placed.place = vendetta_protocol::rpc::projects::HOST.into();
-        } else if let Some(machine) = placed.place.strip_prefix(&format!("{me}/")) {
-            placed.place = machine.to_owned();
-        }
+    if let Some(placed) = &mut agent.place
+        && let crate::coordinator::places::Place::Worker { place, .. } =
+            crate::coordinator::places::parse(&placed.place, |name| name == me)
+    {
+        placed.place = place.to_owned();
     }
     Some(agent)
 }

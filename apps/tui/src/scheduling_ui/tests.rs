@@ -30,6 +30,7 @@ fn completed_edit_ignores_older_scans_but_accepts_later_external_edits() {
         last_outcome: None,
         recovery_needed: false,
         conversation: None,
+        target: None,
     };
     let mut manager = Manager::new(record.schedule.clone(), true, Path::new("/unused"));
     let before_save = Instant::now();
@@ -92,6 +93,7 @@ fn record(id: &str) -> Record {
         last_outcome: None,
         recovery_needed: false,
         conversation: None,
+        target: None,
     }
 }
 

@@ -64,6 +64,11 @@ pub fn enrolled() -> bool {
     directory().join("enrollment.json").is_file()
 }
 
+/// This worker's id at its coordinator, while it is joined to one.
+pub fn enrolled_id() -> Option<String> {
+    enrollment().map(|enrolled| enrolled.worker_id)
+}
+
 /// Where the Master runs, as this worker knows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MasterPlace {
@@ -446,6 +451,7 @@ fn linked(
                         publish(&event);
                     }
                 }
+                Own::Schedules { version, records } => schedules_told(version, records),
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
                 other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
@@ -478,6 +484,8 @@ fn linked(
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();
+                // Claims made while the coordinator could not hear them.
+                sync_claims();
                 if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
                     return Ok(false);
                 }
@@ -553,6 +561,55 @@ fn projects_sync(link: &Arc<crate::coordinator::link::Link>) {
         RUNNING.store(false, Ordering::Release);
         crate::projects::registry::want_sync();
     }
+}
+
+/// The coordinator's schedules, taken into this worker's cache off the
+/// link's thread: taking them may wait on a run's lock, and the first time
+/// records this worker's own with the coordinator through the link.
+fn schedules_told(version: u64, records: Vec<vendetta_scheduler::Record>) {
+    static NEWEST: Mutex<Option<(u64, Vec<vendetta_scheduler::Record>)>> = Mutex::new(None);
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    *NEWEST.lock().unwrap() = Some((version, records));
+    if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("schedules cache".into())
+        .spawn(|| {
+            use std::sync::atomic::Ordering;
+            loop {
+                let next = NEWEST.lock().unwrap().take();
+                if let Some((version, records)) = next {
+                    if let Err(error) =
+                        vendetta_scheduler::cache(&crate::scheduling::Worker, version, records)
+                    {
+                        eprintln!("Coordinator: caching the schedules: {error:#}");
+                    }
+                    continue;
+                }
+                BUSY.store(false, Ordering::Release);
+                // Told again as it finished: this thread takes that too.
+                if NEWEST.lock().unwrap().is_none() || BUSY.swap(true, Ordering::AcqRel) {
+                    break;
+                }
+            }
+        });
+}
+
+/// Tells the coordinator the claims it missed, off the link's thread.
+fn sync_claims() {
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if BUSY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let _ = thread::Builder::new()
+        .name("schedule claims".into())
+        .spawn(|| {
+            if let Err(error) = vendetta_scheduler::sync_claims(&crate::scheduling::Worker) {
+                eprintln!("Coordinator: schedule claims: {error:#}");
+            }
+            BUSY.store(false, std::sync::atomic::Ordering::Release);
+        });
 }
 
 /// A lease call's answer changed what this worker holds since the last pass.
@@ -760,6 +817,12 @@ pub fn leave(config: Option<PathBuf>) -> Result<()> {
             .with_context(|| format!("Write {}", path.display()))?;
     }
     let _ = std::fs::remove_file(directory().join(MASTER_FILE));
+    // The schedules this worker ran are its own again; the others' go.
+    if let Some(enrolled) = &enrolled
+        && let Err(error) = vendetta_scheduler::left(&enrolled.worker_id)
+    {
+        println!("The schedules this worker ran stay as they were cached: {error:#}");
+    }
     let file = directory().join("enrollment.json");
     if file.exists() {
         std::fs::remove_file(&file).with_context(|| format!("Remove {}", file.display()))?;

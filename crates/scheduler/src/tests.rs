@@ -118,6 +118,7 @@ fn next_run_follows_the_zone_and_skips_paused_and_consumed_schedules() {
         last_outcome: None,
         recovery_needed: false,
         conversation: None,
+        target: None,
     };
     // Saturday evening in Athens; the next weekday run is Monday 09:30 EET.
     let saturday = at("2026-10-31T18:00:00Z");
@@ -163,6 +164,7 @@ fn pruning_keeps_newest_finished_and_never_drops_open_or_plugin_work() {
             last_outcome: None,
             recovery_needed: false,
             conversation: None,
+            target: None,
         });
     };
     done(&mut state, "old", "1970-01-01T01:00:00Z", None);
@@ -224,7 +226,7 @@ fn execute_with(
     expected: Option<&Schedule>,
     dispatch: impl FnMut(&Schedule) -> Result<serde_json::Value>,
 ) -> Result<Vec<serde_json::Value>> {
-    super::execute_with(paths, explicit, None, now, expected, true, dispatch)
+    super::execute_with(&Fake, paths, explicit, None, now, expected, true, dispatch)
 }
 
 fn minute(date: &str) -> i64 {
@@ -539,9 +541,11 @@ fn setup() -> (tempfile::TempDir, Paths) {
                     last_outcome: None,
                     recovery_needed: false,
                     conversation: None,
+                    target: None,
                 }],
                 history: vec![],
                 retired: vec![],
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1062,6 +1066,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
     let (_root, paths) = setup();
     let mut prompts = Vec::new();
     let outcome = super::execute_with(
+        &Fake,
         &paths,
         Some("test"),
         Some(&hook(Some("{\"ref\":\"main\"}"))),
@@ -1091,6 +1096,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
     );
     // No body passed on: the schedule's prompt alone.
     super::execute_with(
+        &Fake,
         &paths,
         Some("test"),
         Some(&hook(None)),
@@ -1110,6 +1116,7 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
     paths.save("state.json", &state).unwrap();
     let before = fs::read(paths.dir.join("state.json")).unwrap();
     let outcome = super::execute_with(
+        &Fake,
         &paths,
         Some("test"),
         Some(&hook(None)),
@@ -1122,9 +1129,16 @@ fn webhook_runs_need_an_enabled_schedule_and_pass_the_body_as_data() {
     assert_eq!(outcome[0]["status"], "disabled");
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
     assert!(
-        super::execute_with(&paths, None, Some(&hook(None)), 0, None, true, |_| {
-            panic!("a webhook ran every schedule")
-        })
+        super::execute_with(
+            &Fake,
+            &paths,
+            None,
+            Some(&hook(None)),
+            0,
+            None,
+            true,
+            |_| { panic!("a webhook ran every schedule") }
+        )
         .is_err()
     );
     assert!(
@@ -1378,7 +1392,7 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     let due = 101 * 60 + 30;
     let before = fs::metadata(paths.dir.join("state.json")).unwrap().ino();
     assert!(
-        super::execute_with(&paths, None, None, due - 1, None, false, |_| {
+        super::execute_with(&Fake, &paths, None, None, due - 1, None, false, |_| {
             panic!("cron must wait for minute evaluation")
         })
         .unwrap()
@@ -1400,17 +1414,26 @@ fn worker_second_pass_observes_new_one_off_without_evaluating_cron() {
     one_off.created_minute = due.div_euclid(60);
     state.records.push(one_off);
     paths.save("state.json", &state).unwrap();
-    let output = super::execute_with(&paths, None, None, due, None, false, |schedule| {
+    let output = super::execute_with(&Fake, &paths, None, None, due, None, false, |schedule| {
         assert_eq!(schedule.id, "added-mid-minute");
         Ok(serde_json::json!({}))
     })
     .unwrap();
     assert_eq!(output[0]["id"], "added-mid-minute");
     assert_eq!(output[0]["status"], "succeeded");
-    let output = super::execute_with(&paths, None, None, 102 * 60, None, true, |schedule| {
-        assert_eq!(schedule.id, "test");
-        Ok(serde_json::json!({}))
-    })
+    let output = super::execute_with(
+        &Fake,
+        &paths,
+        None,
+        None,
+        102 * 60,
+        None,
+        true,
+        |schedule| {
+            assert_eq!(schedule.id, "test");
+            Ok(serde_json::json!({}))
+        },
+    )
     .unwrap();
     assert_eq!(output[0]["id"], "test");
     assert_eq!(paths.state().unwrap().history.len(), 2);
@@ -2281,3 +2304,5 @@ fn a_kept_new_agent_schedule_loads_without_its_harness_and_a_change_needs_one() 
     built_in.provider = "fixture".into();
     request_at(&Fake, &paths, &socket, update_command(&built_in), None).unwrap();
 }
+
+mod coordinated;

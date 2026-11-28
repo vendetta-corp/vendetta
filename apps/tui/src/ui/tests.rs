@@ -3679,6 +3679,7 @@ fn finished_one_time_schedules_fold_under_a_browsable_group() {
             last_outcome: None,
             recovery_needed: false,
             conversation: None,
+            target: None,
         };
     app.schedules = vec![
         record("daily", Some("0 9 * * *"), None, false),
