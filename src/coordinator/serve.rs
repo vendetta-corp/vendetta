@@ -227,9 +227,17 @@ pub fn run() -> Result<()> {
         {
             eprintln!("Coordinator: moving schedules: {error:#}");
         }
-        thread::sleep(super::master::every());
+        // In short steps, so a signal stops it at once, never a poll later:
+        // a coordinator started right after must not find this one still up.
+        let until = Instant::now() + super::master::every();
+        while stopping().is_none() && Instant::now() < until {
+            thread::sleep(STOP_CHECK);
+        }
     }
 }
+
+/// How soon the main loop sees a signal.
+const STOP_CHECK: Duration = Duration::from_millis(50);
 
 /// The signal that asked the coordinator to stop, if one did.
 static STOP: AtomicI32 = AtomicI32::new(0);
