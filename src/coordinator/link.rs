@@ -13,7 +13,7 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
     thread,
@@ -25,6 +25,10 @@ use vendetta_protocol::{Event, Frame, Uncertain};
 
 /// Lines queued for the peer at most; past it, the link closes.
 const QUEUED: usize = 4096;
+/// Bytes queued for the peer at most, as lines run up to
+/// [`vendetta_link::MAX_LINE`]: a few of the largest fit, and a peer slow to
+/// read costs this end no more memory than this before the link closes.
+const QUEUED_BYTES: usize = 128 * 1024 * 1024;
 /// A channel's local reader that takes nothing this long loses the channel:
 /// the link's one thread writes to it, and never waits longer on one.
 const LOCAL_WRITE: Duration = Duration::from_secs(5);
@@ -41,8 +45,34 @@ pub type Accept = Box<dyn Fn() -> Result<UnixStream> + Send + Sync>;
 /// An event from the peer, on channel 0.
 pub type OnEvent = Box<dyn Fn(Event) + Send + Sync>;
 
+/// The lines a link queued for its peer, in order, as [`drive`] takes them.
+pub struct Lines {
+    lines: Receiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+impl Lines {
+    fn taken(&self, line: Vec<u8>) -> Vec<u8> {
+        self.queued.fetch_sub(line.len(), Ordering::AcqRel);
+        line
+    }
+
+    pub fn try_recv(&self) -> Option<Vec<u8>> {
+        self.lines.try_recv().ok().map(|line| self.taken(line))
+    }
+
+    /// The next line, waiting for one; none once the link is gone.
+    #[cfg(test)]
+    pub fn recv(&self) -> Option<Vec<u8>> {
+        self.lines.recv().ok().map(|line| self.taken(line))
+    }
+}
+
 pub struct Link {
     out: SyncSender<Vec<u8>>,
+    /// Bytes of the lines in `out`, bounded by `bound`.
+    queued: Arc<AtomicUsize>,
+    bound: usize,
     channels: Channels,
     pending: Mutex<HashMap<(u32, u64), SyncSender<Reply>>>,
     next_id: AtomicU64,
@@ -59,11 +89,18 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn new(side: Side, accept: Accept, on_event: OnEvent) -> (Arc<Self>, Receiver<Vec<u8>>) {
+    pub fn new(side: Side, accept: Accept, on_event: OnEvent) -> (Arc<Self>, Lines) {
+        Self::bounded(side, accept, on_event, QUEUED_BYTES)
+    }
+
+    fn bounded(side: Side, accept: Accept, on_event: OnEvent, bound: usize) -> (Arc<Self>, Lines) {
         let (out, lines) = mpsc::sync_channel(QUEUED);
+        let queued = Arc::new(AtomicUsize::new(0));
         (
             Arc::new(Self {
                 out,
+                queued: queued.clone(),
+                bound,
                 channels: Channels::new(side),
                 pending: Mutex::default(),
                 next_id: AtomicU64::new(1),
@@ -75,7 +112,7 @@ impl Link {
                 on_event,
                 seq: AtomicU64::new(0),
             }),
-            lines,
+            Lines { lines, queued },
         )
     }
 
@@ -85,7 +122,10 @@ impl Link {
 
     fn send_bytes(&self, line: Vec<u8>) -> Result<()> {
         ensure!(!self.closed(), "coordinator_unreachable: the link is down");
-        if self.out.try_send(line).is_err() {
+        let size = line.len();
+        let queued = self.queued.fetch_add(size, Ordering::AcqRel) + size;
+        if queued > self.bound || self.out.try_send(line).is_err() {
+            self.queued.fetch_sub(size, Ordering::AcqRel);
             self.close();
             bail!("coordinator_unreachable: the link stopped reading");
         }
@@ -407,7 +447,7 @@ fn waits(error: &std::io::Error) -> bool {
 pub fn drive<S: Read + Write>(
     socket: &mut WebSocket<S>,
     link: &Arc<Link>,
-    lines: &Receiver<Vec<u8>>,
+    lines: &Lines,
     mut own: impl FnMut(Own) -> Result<()>,
     mut tick: impl FnMut() -> Result<bool>,
 ) -> Result<()> {
@@ -422,7 +462,7 @@ pub fn drive<S: Read + Write>(
             // peer slow to read holds its lines here, where the queue's
             // bound applies, never blocking this loop's reads.
             if stalled.is_none() {
-                while let Ok(line) = lines.try_recv() {
+                while let Some(line) = lines.try_recv() {
                     match socket.write(Message::text(String::from_utf8(line)?)) {
                         Ok(()) => {}
                         Err(tungstenite::Error::Io(error)) if waits(&error) => {
@@ -614,20 +654,16 @@ mod tests {
     }
 
     /// Two ends joined in memory: what one queues, the other receives.
-    fn pump(lines: Receiver<Vec<u8>>, to: Arc<Link>) {
+    fn pump(lines: Lines, to: Arc<Link>) {
         thread::spawn(move || {
-            for line in lines {
+            while let Some(line) = lines.recv() {
                 let line = Line::parse(&line).unwrap();
                 let _ = to.received(line);
             }
         });
     }
 
-    fn end(
-        side: Side,
-        name: &'static str,
-        events: SyncSender<Event>,
-    ) -> (Arc<Link>, Receiver<Vec<u8>>) {
+    fn end(side: Side, name: &'static str, events: SyncSender<Event>) -> (Arc<Link>, Lines) {
         Link::new(
             side,
             Box::new(move || {
@@ -791,5 +827,23 @@ mod tests {
                 .is_err()
         );
         assert!(coordinator.lease().is_err());
+    }
+
+    #[test]
+    fn a_peer_slow_to_read_closes_the_link_at_the_byte_bound_not_only_the_line_bound() {
+        let (link, lines) = Link::bounded(
+            Side::Listener,
+            Box::new(|| bail!("no channels here")),
+            Box::new(|_| {}),
+            1000,
+        );
+        link.send_bytes(vec![b'x'; 600]).unwrap();
+        // Taken by the link's thread: its bytes no longer count.
+        assert_eq!(lines.try_recv().map(|line| line.len()), Some(600));
+        link.send_bytes(vec![b'x'; 600]).unwrap();
+        // Two lines, far under the line bound, past the byte bound.
+        let error = link.send_bytes(vec![b'x'; 600]).unwrap_err();
+        assert!(error.to_string().contains("stopped reading"), "{error}");
+        assert!(link.closed());
     }
 }
