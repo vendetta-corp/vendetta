@@ -10,6 +10,7 @@ pub mod enroll;
 pub mod leases;
 pub mod link;
 pub mod master;
+pub mod plugins;
 pub mod registry;
 pub mod rollout;
 pub mod route;
@@ -50,6 +51,14 @@ pub enum Command {
     },
     /// Leave this worker's coordinator: its token is revoked, and it works alone.
     Leave,
+    /// A coordinator's plugin on this worker: started by the worker, never by hand.
+    #[command(hide = true)]
+    Relay,
+    /// Pair a device with the coordinator's app: a one-time code, as `vendetta app pair`.
+    Pair {
+        #[arg(long)]
+        json: bool,
+    },
     /// Unenroll a worker, by name or id: its token is refused from now on.
     Remove { name: String },
     /// The enrolled workers, linked or not.
@@ -83,6 +92,8 @@ pub fn command(config: Option<PathBuf>, command: Command) -> Result<()> {
             tags,
         } => crate::worker::coordinator::join(config, &url, &code, name, tags),
         Command::Leave => crate::worker::coordinator::leave(config),
+        Command::Relay => crate::worker::relay::helper(),
+        Command::Pair { json } => plugins::pair(json),
     }
 }
 
@@ -217,6 +228,10 @@ pub enum Own {
     },
     Leases {
         grants: Vec<Lease>,
+    },
+    /// The coordinator's app's paired devices, copied to a worker.
+    Devices {
+        devices: serde_json::Value,
     },
     Ping,
     Pong,

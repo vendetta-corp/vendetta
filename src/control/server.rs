@@ -678,6 +678,11 @@ fn serve_as(
             build: crate::people::sharing::build_info(),
         })?),
     )?;
+    // The coordinator's own plugin, relayed: served by a helper with its rights.
+    if coordinator && let Some(plugin) = hello.plugin.strip_prefix("relay:") {
+        let stream = writer.lock().unwrap().try_clone()?;
+        return crate::worker::relay::serve(stream, reader, plugin, supervision);
+    }
     // The kernel-recorded peer is checked on every privileged call, against the
     // worker's own registrations.
     // Inside a machine, the host's link acts for the owner, whose own rights

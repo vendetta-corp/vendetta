@@ -46,6 +46,8 @@ pub struct Link {
     closed: AtomicBool,
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
+    /// Channels this end opened as streams ([`Link::open_stream`]): the far end of each.
+    streams: Mutex<HashMap<u32, UnixStream>>,
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
@@ -62,6 +64,7 @@ impl Link {
                 next_id: AtomicU64::new(1),
                 closed: AtomicBool::new(false),
                 served: Mutex::default(),
+                streams: Mutex::default(),
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
@@ -112,6 +115,9 @@ impl Link {
             let _ = waiter.try_send(Reply::Uncertain("The coordinator's link ended".into()));
         }
         for (_, stream) in self.served.lock().unwrap().drain() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        for (_, stream) in self.streams.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         self.channels.clear();
@@ -176,6 +182,47 @@ impl Link {
         Ok(lease)
     }
 
+    /// A channel of this end's as a local stream of control frames: what is
+    /// written to it goes to the peer, what the peer sends comes out of it,
+    /// events included. Closing the stream closes the channel; the channel's
+    /// or the link's end shuts the stream.
+    pub fn open_stream(self: &Arc<Self>) -> Result<UnixStream> {
+        let c = self
+            .channels
+            .allocate()
+            .context("coordinator_busy: every channel of the link is in use; try again")?;
+        let (near, far) = UnixStream::pair()?;
+        let reader = far.try_clone()?;
+        self.streams.lock().unwrap().insert(c, far);
+        if let Err(error) = self.send(&Line::Open { c }) {
+            self.streams.lock().unwrap().remove(&c);
+            self.channels.reuse(c);
+            return Err(error);
+        }
+        let link = self.clone();
+        thread::Builder::new()
+            .name("coordinator stream".into())
+            .spawn(move || link.forward_opened(c, reader))?;
+        Ok(near)
+    }
+
+    /// Copies an opened stream's frames to the peer; at its end, closes the channel.
+    fn forward_opened(&self, c: u32, stream: UnixStream) {
+        let mut reader = BufReader::new(stream);
+        while let Ok(Some(frame)) = vendetta_link::read_line(&mut reader) {
+            if self
+                .send_bytes(vendetta_link::frame_line(c, &frame))
+                .is_err()
+            {
+                break;
+            }
+        }
+        // Still ours: this end ends it. Gone: the peer or the link ended it first.
+        if self.streams.lock().unwrap().remove(&c).is_some() {
+            let _ = self.send(&Line::Close { c });
+        }
+    }
+
     /// One line from the peer; the link's own lines go back to the caller.
     pub fn received(self: &Arc<Self>, line: Line) -> Result<Option<Own>> {
         match line {
@@ -189,7 +236,23 @@ impl Link {
                 }
             }
             Line::Frame { c, frame } => {
-                if self.channels.ours(c) && c != EVENTS {
+                let stream = self
+                    .streams
+                    .lock()
+                    .unwrap()
+                    .get(&c)
+                    .and_then(|stream| stream.try_clone().ok());
+                if let Some(mut stream) = stream {
+                    let written = stream
+                        .write_all(frame.get().as_bytes())
+                        .and_then(|()| stream.write_all(b"\n"));
+                    if written.is_err()
+                        && let Some(stream) = self.streams.lock().unwrap().remove(&c)
+                    {
+                        let _ = stream.shutdown(std::net::Shutdown::Both);
+                        self.send(&Line::Close { c })?;
+                    }
+                } else if self.channels.ours(c) && c != EVENTS {
                     let frame: Frame =
                         serde_json::from_str(frame.get()).context("Invalid frame")?;
                     if let Frame::Response { id, result, error } = frame
@@ -215,6 +278,9 @@ impl Link {
                 }
             }
             Line::Closed { c, error } => {
+                if let Some(stream) = self.streams.lock().unwrap().remove(&c) {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
                 self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
                 self.channels.reuse(c);
             }
@@ -433,6 +499,43 @@ mod tests {
                 let _ = events.send(event);
             }),
         )
+    }
+
+    #[test]
+    fn an_opened_stream_carries_frames_both_ways_and_ends_with_its_channel() {
+        let (to_worker, _worker_events) = mpsc::sync_channel(8);
+        let (to_coordinator, _coordinator_events) = mpsc::sync_channel(8);
+        let (worker, worker_out) = end(Side::Dialer, "worker", to_worker);
+        let (coordinator, coordinator_out) = end(Side::Listener, "coordinator", to_coordinator);
+        pump(worker_out, coordinator.clone());
+        pump(coordinator_out, worker.clone());
+        let stream = coordinator.open_stream().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut writer = stream.try_clone().unwrap();
+        for (id, method) in [(1, "hello"), (2, "list_agents")] {
+            let frame = Frame::Request {
+                id,
+                method: method.into(),
+                params: json!({}),
+            };
+            vendetta_protocol::write_frame(&mut writer, &frame).unwrap();
+            let Some(Frame::Response { id: answered, .. }) =
+                vendetta_protocol::read_frame(&mut reader).unwrap()
+            else {
+                panic!("no response");
+            };
+            assert_eq!(answered, id);
+        }
+        // The link's end ends the stream.
+        coordinator.close();
+        assert!(
+            vendetta_protocol::read_frame(&mut reader)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 
 pub(crate) mod activity;
 pub(crate) mod alerts;
+pub(crate) mod app_devices;
 pub(crate) mod config_reload;
 pub(crate) mod coordinator;
 pub(crate) mod file_wake;
@@ -13,6 +14,7 @@ pub(crate) mod leases;
 pub(crate) mod live;
 pub(crate) mod notifications;
 pub(crate) mod origin;
+pub(crate) mod relay;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
