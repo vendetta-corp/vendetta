@@ -15,8 +15,8 @@ pub mod registry;
 pub mod rollout;
 pub mod route;
 pub mod serve;
-pub mod shared;
 pub mod setup;
+pub mod shared;
 pub mod status;
 
 use anyhow::{Context, Result, bail, ensure};
