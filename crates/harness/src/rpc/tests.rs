@@ -295,6 +295,7 @@ fn read() -> MessagesRead {
         session: session("s1"),
         conversation: "k".into(),
         cursor: Some(Cursor("c0".into())),
+        since_ms: None,
     }
 }
 

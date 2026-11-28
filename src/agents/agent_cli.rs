@@ -504,6 +504,7 @@ fn run(client: &Client, command: Command) -> Result<Value> {
             typed(ReadAgentMessages {
                 id: handle(id)?,
                 cursor,
+                since_start: false,
             })?
         }
         Command::Transcript {

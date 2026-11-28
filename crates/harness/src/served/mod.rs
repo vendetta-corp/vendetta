@@ -144,6 +144,24 @@ impl Harness for Served {
     }
 
     fn messages(&self, read: &MessagesRead) -> Result<Messages> {
+        if read.cursor.is_none()
+            && let Some(since) = read.since_ms
+            && let Some(cursor) = transcripts::since(
+                self.transcripts()?,
+                &read.session.session_id,
+                &read.conversation,
+                since,
+            )?
+        {
+            return Ok(Messages {
+                cursor: Cursor(cursor),
+                messages: Vec::new(),
+                has_more: false,
+                reset: false,
+                local_root: None,
+                path: None,
+            });
+        }
         let result = transcripts::read(
             self.transcripts()?,
             &read.session.session_id,

@@ -13,7 +13,9 @@ itself; B's browser, subscribed to B's own key, is pushed once by B, linked or
 not. Only `coordinator revoke` removes a device, everywhere.
 
 A Chats start from the coordinator's app at A's own place, `a`, runs on A, the worker
-it is relayed through."""
+it is relayed through. A new chat on either worker gets its first reply, once, though
+it may be written before the router sees the agent. A coordinator whose messaging state
+was reset keeps one chat per conversation."""
 import contextlib
 import json
 import os
@@ -24,13 +26,78 @@ import tempfile
 import time
 
 import owned_worker
-import teams
 from app_transport import Client
 from coordinator import AGENT, BINARY, Coordinator, cli, kill
 from fixtures import waiting  # noqa: E402
 from web_push import PushService, bun
 
 POLL_MS = 200
+
+# An omp stand-in that answers each message in its transcript at once, as a
+# stand-in model does: its first reply is often written before a router
+# through the fleet sees the agent.
+FAKE = '''#!{python}
+import ctypes, datetime, json, os, pathlib, sys, time, tty
+ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
+temp = pathlib.Path({temp!r})
+pane = os.environ["TMUX_PANE"]
+pid = os.getpid()
+start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
+session = "fake-" + str(pid)
+hook_path = pathlib.Path({hooks!r}) / (str(pid) + ".json")
+def hook(session_id):
+    record = dict(provider="omp", pid=pid, process_start=start, session_id=session_id,
+                  state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+    hook_path.with_suffix(".tmp").write_text(json.dumps(record))
+    hook_path.with_suffix(".tmp").replace(hook_path)
+hook(session)
+folder = pathlib.Path({sessions!r}) / "sessions" / "fake"
+folder.mkdir(parents=True, exist_ok=True)
+transcript = folder / ("2026-01-01T00-00-00_" + session + ".jsonl")
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+def append(record):
+    with open(transcript, "a") as file:
+        file.write(json.dumps(record) + "\\n")
+(temp / ("pid-" + pane)).write_text(str(pid))
+tty.setraw(0)
+os.write(1, b"\\x1b[2J\\x1b[?2004h\\x1b[HFIXTURE READY")
+pending = b""
+turns = 0
+with open(temp / ("input-" + pane), "ab", buffering=0) as log:
+    while True:
+        data = os.read(0, 4096)
+        if not data:
+            break
+        log.write(data)
+        pending += data
+        while b"\\r" in pending:
+            line, _, pending = pending.partition(b"\\r")
+            text = line.replace(b"\\x1b[200~", b"").replace(b"\\x1b[201~", b"").decode(errors="replace").strip()
+            if not text:
+                continue
+            if not transcript.exists():
+                append(dict(type="session", version=3, id=session, timestamp=now(), cwd=os.getcwd()))
+            turns += 1
+            append(dict(type="message", id=f"u{{turns}}", timestamp=now(),
+                        message=dict(role="user", content=[dict(type="text", text=text)])))
+            append(dict(type="message", id=f"a{{turns}}", timestamp=now(),
+                        message=dict(role="assistant", content=[dict(type="text", text="Answered: " + text)],
+                                     stopReason="stop")))
+'''
+
+
+def one_each(snapshot, named):
+    """Each conversation once in `snapshot`, and each chat titled in `named` naming its worker."""
+    by_key = {}
+    for topic in snapshot.get('topics', []):
+        by_key.setdefault(topic.get('fleet_key'), []).append(topic)
+    doubled = {key: [(t['id'], t.get('title'), t.get('worker')) for t in topics]
+               for key, topics in by_key.items() if key and len(topics) > 1}
+    assert not doubled, f'Chats listed twice: {doubled}'
+    for title, worker in named.items():
+        chats = [t for t in snapshot['topics'] if t.get('title') == title]
+        assert [(t.get('worker') or {}).get('name') for t in chats] == [worker], chats
 
 
 def connect(port):
@@ -71,21 +138,25 @@ def main():
                                 coordinator.wait(timeout=60)))
         control = Coordinator(coordinator_env, 'capps-test')
 
-        # An omp stand-in on A, for a start there.
+        # An omp stand-in on each worker, for starts there.
         fixtures = temp / 'fixtures'
         fixtures.mkdir()
-        fake = temp / 'bin/omp'
-        fake.parent.mkdir()
-        fake.write_text(teams.FAKE.format(python=sys.executable, temp=str(fixtures),
-                                          hooks=str(temp / 'a/s/vendetta')))
-        fake.chmod(0o755)
+        sessions = temp / 'omp-agent'
+        fakes = {}
+        for name in ('a', 'b'):
+            fake = temp / f'bin-{name}/omp'
+            fake.parent.mkdir()
+            fake.write_text(FAKE.format(python=sys.executable, temp=str(fixtures),
+                                        hooks=str(temp / name / 's/vendetta'), sessions=str(sessions)))
+            fake.chmod(0o755)
+            fakes[name] = fake
 
         workers = {}
         for name in ('a', 'b'):
             env = environment(name)
-            if name == 'a':
-                env['PATH'] = str(fake.parent) + os.pathsep + env['PATH']
-                env['TERM'] = 'xterm-256color'
+            env['PATH'] = str(fakes[name].parent) + os.pathsep + env['PATH']
+            env['TERM'] = 'xterm-256color'
+            env['PI_CODING_AGENT_DIR'] = str(sessions)
             config = temp / name / 'worker.toml'
             worker_port = waiting.free_port()
             config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
@@ -214,6 +285,29 @@ def main():
         assert [addresses.get(name, {}).get('state') for name in ('a', 'b')] == ['linked', 'linked'], fresh.get('workers')
         again.close()
         print('PASS the snapshot names every worker\'s app endpoint and that it is linked')
+        # Over workers with chats of their own, a fresh coordinator shows one chat per conversation.
+        def snapshot_now():
+            look = connect(app_port)
+            if not look:
+                return None
+            try:
+                look.send({'type': 'hello', 'token': token})
+                return look.until(lambda f: f['type'] in ('snapshot', 'welcome'), 'a snapshot')
+            except (AssertionError, OSError):
+                return None
+            finally:
+                look.close()
+
+        def bound_snapshot(titles):
+            shown = snapshot_now()
+            if not shown:
+                return None
+            # Every chat of a live agent bound, as the router names it.
+            live = [t for t in shown.get('topics', []) if t.get('title') in titles]
+            return shown if len(live) >= len(titles) and all(t.get('fleet_key') for t in live) else None
+        one_each(waiting.wait(lambda: bound_snapshot(('a-project', 'b-project')), 'The coordinator\'s app never bound its chats', 60),
+                 {'a-project': 'a', 'b-project': 'b'})
+        print('PASS one chat per conversation, each naming its worker')
 
         # A prompt through the coordinator reaches B's agent: B answers that it has no terminal.
         client.send({'type': 'send', 'client_id': 'c1', 'topic': topics['b']['id'], 'text': 'from the phone'})
@@ -237,33 +331,6 @@ def main():
                      'The rename did not reach B', 30)
         print('PASS a prompt and a rename through the coordinator reach B\'s agent')
 
-        # A Chats start at A's own place, through the coordinator's app relayed through A: it runs on A.
-        before = {agent['pid'] for agent in workers['a']['control'].call('list_agents')['agents']}
-        client.send({'type': 'agents', 'request': 'c2', 'action': 'create',
-                     'args': {'provider': 'omp', 'project_id': 'chats', 'place': 'a',
-                              'prompt': 'Started on a'}})
-        created = client.until(lambda f: f['type'] in ('agents_result', 'error') and 'c2' in (f.get('request'), f.get('id')),
-                               'the create\'s answer', timeout=60)
-        assert created.get('ok'), created
-        chat = created['value']['topic']
-
-        def failed(frame):
-            topic = frame.get('topic') if frame.get('type') == 'topic' else None
-            if topic and topic['id'] == chat and (topic.get('start') or {}).get('phase') == 'failed':
-                raise RuntimeError(f'The start failed: {topic["start"]}')
-            return False
-
-        def started():
-            with contextlib.suppress(AssertionError):
-                client.until(failed, 'frames', timeout=.2)
-            return next((agent for agent in workers['a']['control'].call('list_agents')['agents']
-                         if agent['pid'] not in before and agent.get('project_id') == 'chats'), None)
-        agent = waiting.wait(started, lambda: f'Nothing started on A: {log("a")} {log("coordinator")}', 90)
-        waiting.wait(lambda: any('Started on a' in path.read_bytes().decode(errors='replace')
-                                 for path in fixtures.glob('input-*')),
-                     lambda: f'A\'s agent did not get its first message: {log("a")}', 90)
-        kill(agent['pid'])
-        print('PASS a start at the relaying worker\'s own place, from the coordinator\'s app, runs there')
 
         def names(name):
             copy = temp / name / 's/vendetta/notifications/app-devices.json'
@@ -333,11 +400,88 @@ def main():
             assert f'k={own[name]["key"]}' in pushed(f'{name}-phone')[0]['authorization'], pushed(f'{name}-phone')
         assert own['a']['key'] != own['b']['key']
         print('PASS an alert from B\'s agent is pushed exactly once to each device, each with its subscription\'s key')
+
+        # A Chats start at A's own place, through the coordinator's app relayed through A: it runs on A.
+        before = {agent['pid'] for agent in workers['a']['control'].call('list_agents')['agents']}
+        client.send({'type': 'agents', 'request': 'c2', 'action': 'create',
+                     'args': {'provider': 'omp', 'project_id': 'chats', 'place': 'a',
+                              'prompt': 'Started on a'}})
+        created = client.until(lambda f: f['type'] in ('agents_result', 'error') and 'c2' in (f.get('request'), f.get('id')),
+                               'the create\'s answer', timeout=60)
+        assert created.get('ok'), created
+        chat = created['value']['topic']
+
+        def failed(frame):
+            topic = frame.get('topic') if frame.get('type') == 'topic' else None
+            if topic and topic['id'] == chat and (topic.get('start') or {}).get('phase') == 'failed':
+                raise RuntimeError(f'The start failed: {topic["start"]}')
+            return False
+
+        def started():
+            with contextlib.suppress(AssertionError):
+                client.until(failed, 'frames', timeout=.2)
+            return next((agent for agent in workers['a']['control'].call('list_agents')['agents']
+                         if agent['pid'] not in before and agent.get('project_id') == 'chats'), None)
+        agent = waiting.wait(started, lambda: f'Nothing started on A: {log("a")} {log("coordinator")}', 90)
+        waiting.wait(lambda: any('Started on a' in path.read_bytes().decode(errors='replace')
+                                 for path in fixtures.glob('input-*')),
+                     lambda: f'A\'s agent did not get its first message: {log("a")}', 90)
+        # Bound to the chat the start opened: the agent's one chat.
+        def its_chats():
+            shown = snapshot_now() or {'topics': []}
+            return [t for t in shown['topics'] if t.get('conversation') and t['id'] == chat], shown
+        waiting.wait(lambda: its_chats()[0], lambda: f'The start\'s chat was never bound: '
+                     f'{[(t["id"], t.get("title"), t.get("fleet_key")) for t in its_chats()[1]["topics"]]} '
+                     f'{agent["process_key"]} {(temp / "coordinator/s/vendetta-coordinator/plugins/vendetta/notifications/app-topics.json").read_text()[-1500:]}', 60)
+        kill(agent['pid'])
+        print('PASS a start at the relaying worker\'s own place, from the coordinator\'s app, runs there')
+
+        # A new chat on each worker gets its first reply, written at once, often before the
+        # router saw its agent: once, in the coordinator app's snapshot, its worker named.
+        for name in ('b', 'a'):
+            request = f'first-{name}'
+            client.send({'type': 'agents', 'request': request, 'action': 'create',
+                         'args': {'provider': 'omp', 'project_id': 'chats', 'place': name,
+                                  'prompt': f'Hello {name}'}})
+            created = client.until(lambda f: f['type'] in ('agents_result', 'error')
+                                   and request in (f.get('request'), f.get('id')), 'the create\'s answer', timeout=60)
+            assert created.get('ok'), created
+            chat = created['value']['topic']
+            client.until(lambda f: f['type'] == 'message' and f['message'].get('topic') == chat
+                         and f['message'].get('text') == f'Answered: Hello {name}',
+                         lambda: f'No first reply in {name}\'s new chat: {log(name)} {log("coordinator")}', timeout=90)
+            shown = waiting.wait(lambda: (lambda shown: shown if any(
+                t['id'] == chat and t.get('fleet_key') for t in shown['topics']) else None)(snapshot_now() or {'topics': []}),
+                lambda: f'{name}\'s new chat never bound: {log("coordinator")}', 60)
+            replies = [m for m in shown['messages'] if m.get('topic') == chat and m.get('from') != 'owner']
+            assert [m['text'] for m in replies] == [f'Answered: Hello {name}'], replies
+            mine = [t for t in shown['topics'] if t['id'] == chat]
+            assert [(t.get('worker') or {}).get('name') for t in mine] == [name], mine
+            twins = [t for t in shown['topics'] if t.get('fleet_key') == mine[0]['fleet_key']]
+            assert len(twins) == 1, twins
+        print('PASS a new chat on either worker gets its first reply once, its worker named')
         client.close()
+
+        # A coordinator whose messaging state is gone, over workers with chats, as when
+        # its state was moved aside: each conversation keeps its one chat, its worker named.
+        coordinator.terminate()
+        coordinator.wait(timeout=60)
+        state = temp / 'coordinator/s/vendetta-coordinator/plugins/vendetta/notifications'
+        moved = [path for path in state.glob('messaging-app-*.json*')]
+        assert moved, sorted(state.iterdir())
+        for path in moved:
+            path.rename(temp / f'aside-{path.name}')
+        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                       stdout=coordinator_log, stderr=coordinator_log)
+        reset = waiting.wait(lambda: bound_snapshot(('a-project', 'Named from the phone')), lambda: f'The reset coordinator never bound its chats: '
+                             f'{[(t["id"], t.get("title"), t.get("fleet_key")) for t in (snapshot_now() or {}).get("topics", [])]} '
+                             f'{(state / "app-topics.json").read_text()[:3000]} {log("coordinator")[-1500:]}', 90)
+        one_each(reset, {'a-project': 'a', 'Named from the phone': 'b'})
+        print('PASS a coordinator whose messaging state was reset keeps one chat per conversation, its worker named')
 
         # The coordinator lists and revokes its devices; the workers' copies follow.
         for device in listed().values():
-            revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', device['id']], env=coordinator_env,
+            revoked = subprocess.run([str(BINARY), 'coordinator', 'revoke', '--', device['id']], env=coordinator_env,
                                      capture_output=True, text=True, timeout=60)
             assert revoked.returncode == 0, revoked
         assert listed() == {}

@@ -75,12 +75,20 @@ fn prepare_agent_messages(control: &mut Control, _name: &str, arguments: Value) 
 fn read_agent_messages(control: &mut Control, _name: &str, arguments: Value) -> Result<Value> {
     let args: ReadAgentMessages = serde_json::from_value(arguments)?;
     let (provider, session_id, conversation, hint) = control.message_target(&args.id)?;
+    // From its process's start, by this worker's clock, as the agent's own
+    // transcript is timed: a chat opened for its launch misses no first reply.
+    let since_ms = args
+        .since_start
+        .then(|| control.agents.get(&args.id))
+        .flatten()
+        .and_then(|identity| vendetta_protocol::process::started_ms(&identity.start));
     let result = transcripts::read(
         &provider,
         &session_id,
         &conversation,
         hint.as_deref(),
         args.cursor.as_deref(),
+        since_ms,
     )?;
     if let Some(path) = &result.path {
         control
