@@ -2,12 +2,15 @@
 //! `VENDETTA_CONFIG`. Every path of Vendetta's own state, config, runtime, or
 //! data reads them through [`var_os`].
 //!
-//! In a test build (this crate's tests, and every crate's through the
-//! `isolated-dirs` feature its dev-dependencies turn on) they are never the
-//! inherited ones: each test process gets its own folders under the temporary
-//! directory, so no unit test reads or writes the user's real worker,
-//! coordinator, or config. A check that set its own folders for a test
-//! executable, as the chat smokes do, says so with `VENDETTA_TEST_DIRS=inherit`.
+//! In a test executable (built with the `isolated-dirs` feature, which every
+//! crate's dev-dependencies turn on) they are never the inherited ones: each
+//! test process gets its own folders under the temporary directory, so no
+//! unit test reads or writes the user's real worker, coordinator, or config.
+//! Cargo unifies that feature into the binaries a test build makes beside its
+//! tests (`target/debug/vendetta`), which integration tests run with folders
+//! of their own: only an executable cargo names as a test's (`NAME-HASH`)
+//! is isolated. A check that set its own folders for a test executable, as
+//! the chat smokes do, says so with `VENDETTA_TEST_DIRS=inherit`.
 
 use std::ffi::OsString;
 
@@ -17,7 +20,7 @@ pub const TEST_DIRS_ENV: &str = "VENDETTA_TEST_DIRS";
 /// The value of `name`, one of the variables Vendetta's folders come from.
 pub fn var_os(name: &str) -> Option<OsString> {
     #[cfg(any(test, feature = "isolated-dirs"))]
-    if std::env::var_os(TEST_DIRS_ENV).is_none_or(|value| value != "inherit") {
+    if isolated::here() && std::env::var_os(TEST_DIRS_ENV).is_none_or(|value| value != "inherit") {
         return isolated::var_os(name);
     }
     std::env::var_os(name)
@@ -26,6 +29,22 @@ pub fn var_os(name: &str) -> Option<OsString> {
 #[cfg(any(test, feature = "isolated-dirs"))]
 mod isolated {
     use std::{ffi::OsString, os::unix::fs::DirBuilderExt, path::PathBuf, sync::OnceLock};
+
+    /// Whether this process is a test executable: cargo names each
+    /// `NAME-HASH`, sixteen hex digits, and no binary target so.
+    pub(super) fn here() -> bool {
+        static HERE: OnceLock<bool> = OnceLock::new();
+        *HERE.get_or_init(|| {
+            std::env::current_exe().ok().is_some_and(|exe| {
+                exe.file_name()
+                    .and_then(|name| name.to_str())
+                    .and_then(|name| name.rsplit_once('-'))
+                    .is_some_and(|(_, hash)| {
+                        hash.len() == 16 && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    })
+            })
+        })
+    }
 
     /// This process's root: `$TMPDIR/vendetta-unit-UID/PID`, made private once.
     fn root() -> &'static PathBuf {
@@ -67,6 +86,11 @@ mod tests {
 
     #[test]
     fn a_test_never_reaches_the_users_folders() {
+        assert!(
+            isolated::here(),
+            "{:?} is no test executable",
+            std::env::current_exe()
+        );
         let home = std::env::var_os("HOME").unwrap_or_default();
         for name in [
             "HOME",
