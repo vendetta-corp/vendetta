@@ -2,9 +2,13 @@ use anyhow::{Result, anyhow, ensure};
 use child::{Failures, OwnedChild, Pace};
 use serde::Deserialize;
 use std::{
+    collections::HashMap,
     ops::ControlFlow,
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Condvar, LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -98,7 +102,7 @@ impl TokenSource {
             Self::Env { env } => std::env::var(env)
                 .map_err(|_| anyhow!("Credential environment variable is unavailable"))?,
             Self::Command { command } => {
-                load_command(command, stop, deadline, max_bytes, environment)?
+                load_command_once(command, stop, deadline, max_bytes, environment)?
             }
             Self::Secret { secret } => worker::secret_config(secret, stop, deadline)?,
         };
@@ -120,6 +124,91 @@ fn check_lookup(stop: &AtomicBool, deadline: Instant) -> Result<()> {
     ensure!(!stop.load(Ordering::Relaxed), "Credential lookup cancelled");
     ensure!(Instant::now() < deadline, "Credential lookup timed out");
     Ok(())
+}
+
+/// A command's load in progress, which later callers of the same command
+/// wait for instead of starting their own.
+#[derive(Default)]
+struct Flight {
+    /// The token, or the error's text: errors never hold output.
+    result: Mutex<Option<std::result::Result<String, String>>>,
+    done: Condvar,
+}
+
+/// Loads in progress, by command and environment.
+static FLIGHTS: LazyLock<Mutex<HashMap<Vec<String>, Arc<Flight>>>> =
+    LazyLock::new(Default::default);
+
+/// Publishes the leader's result and ends its flight, even on unwinding.
+struct Landing<'a> {
+    key: &'a [String],
+    flight: &'a Flight,
+    result: Option<std::result::Result<String, String>>,
+}
+
+impl Drop for Landing<'_> {
+    fn drop(&mut self) {
+        FLIGHTS.lock().unwrap().remove(self.key);
+        *self.flight.result.lock().unwrap() = Some(
+            self.result
+                .take()
+                .unwrap_or_else(|| Err("Credential lookup failed".into())),
+        );
+        self.flight.done.notify_all();
+    }
+}
+
+/// One load of a command at a time: a caller that finds the same command
+/// loading waits for that load's result, within its own deadline, so a slow
+/// password manager is asked once, not once per caller.
+fn load_command_once(
+    argv: &[String],
+    stop: &AtomicBool,
+    deadline: Instant,
+    max_bytes: usize,
+    environment: &[(String, String)],
+) -> Result<String> {
+    // Arguments hold no NUL (`validate`), so it parts them from the environment.
+    let mut key = argv.to_vec();
+    key.push("\0".into());
+    key.extend(
+        environment
+            .iter()
+            .map(|(name, value)| format!("{name}={value}")),
+    );
+    let (flight, leader) = {
+        let mut flights = FLIGHTS.lock().unwrap();
+        match flights.get(&key) {
+            Some(flight) => (flight.clone(), false),
+            None => {
+                let flight = Arc::new(Flight::default());
+                flights.insert(key.clone(), flight.clone());
+                (flight, true)
+            }
+        }
+    };
+    if leader {
+        let mut landing = Landing {
+            key: &key,
+            flight: &flight,
+            result: None,
+        };
+        let result = load_command(argv, stop, deadline, max_bytes, environment);
+        landing.result = Some(match &result {
+            Ok(token) => Ok(token.clone()),
+            Err(error) => Err(error.to_string()),
+        });
+        return result;
+    }
+    let mut result = flight.result.lock().unwrap();
+    loop {
+        if let Some(result) = &*result {
+            return result.clone().map_err(|error| anyhow!(error));
+        }
+        check_lookup(stop, deadline)?;
+        let wait = STOP_INTERVAL.min(deadline.saturating_duration_since(Instant::now()));
+        result = flight.done.wait_timeout(result, wait).unwrap().0;
+    }
 }
 
 fn load_command(
