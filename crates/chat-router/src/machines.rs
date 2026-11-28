@@ -78,6 +78,18 @@ pub(super) fn final_conversation(reference: &vendetta_protocol::FinalReference) 
     }
 }
 
+/// A delivered final's reference as a topic under `key` names its
+/// conversation: its worker follows the key's, as the relay moved; none when
+/// `key` names another conversation.
+pub(super) fn final_for_key(
+    reference: &vendetta_protocol::FinalReference,
+    key: &str,
+) -> Option<vendetta_protocol::FinalReference> {
+    let mut moved = reference.clone();
+    moved.worker = vendetta_protocol::worker_identity(key).map(|(id, _)| id.to_owned());
+    (final_conversation(&moved).as_deref() == Some(key)).then_some(moved)
+}
+
 /// Whether a final reference belongs to this agent: the same conversation,
 /// session, and provider, and read through the same machine, or none.
 pub(super) fn final_belongs(reference: &vendetta_protocol::FinalReference, agent: &Agent) -> bool {

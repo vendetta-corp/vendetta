@@ -69,3 +69,95 @@ fn two_topics_of_one_conversation_become_the_older_one() {
     router.tick().unwrap();
     assert_eq!(live(&router).len(), 1);
 }
+
+/// B's final as the coordinator's app records it: read through worker B.
+fn final_on_b(directory: &std::path::Path) -> vendetta_protocol::FinalReference {
+    vendetta_protocol::FinalReference {
+        conversation: inner(),
+        worker: Some(B.into()),
+        ..final_reference(directory, "delivered")
+    }
+}
+
+#[test]
+fn a_merged_topic_keeps_its_delivered_final_and_loads_again() {
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().fleet_id = Some(A.into());
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    router.state.topics[0].final_reference = Some(final_on_b(directory.path()));
+    router.save().unwrap();
+    // The relay moves to B: the topic takes B's own form of the key, and its
+    // delivered final, read on B itself now, follows.
+    harness.lock().fleet_id = Some(B.into());
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    let topic = &router.state.topics[0];
+    assert_eq!(topic.conversation_key, inner());
+    let kept = topic.final_reference.clone().unwrap();
+    assert_eq!(kept.worker, None);
+    assert_eq!(kept.record_id, "delivered");
+    drop(router);
+    let router = reopen(&directory, &harness);
+    assert_eq!(live(&router).len(), 1);
+    assert_eq!(router.state.topics[0].final_reference, Some(kept));
+}
+
+#[test]
+fn of_two_topics_of_one_conversation_the_retired_one_loads_again_too() {
+    let (directory, harness, mut router) = fixture("idle");
+    listed_as(&harness, &on_b());
+    router.tick().unwrap();
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    assert_eq!(live(&router).len(), 2);
+    // Each has delivered a final under its own form of the key.
+    router.state.topics[0].final_reference = Some(final_on_b(directory.path()));
+    router.state.topics[1].final_reference = Some(vendetta_protocol::FinalReference {
+        conversation: inner(),
+        ..final_reference(directory.path(), "newer")
+    });
+    router.save().unwrap();
+    harness.lock().fleet_id = Some(B.into());
+    router.tick().unwrap();
+    assert_eq!(live(&router).len(), 1);
+    let retired = router
+        .state
+        .topics
+        .iter()
+        .find(|topic| topic.deleted)
+        .unwrap();
+    assert_eq!(retired.conversation_key, on_b());
+    assert_eq!(
+        retired.final_reference.as_ref().unwrap().worker.as_deref(),
+        Some(B)
+    );
+    drop(router);
+    let router = reopen(&directory, &harness);
+    assert_eq!(live(&router).len(), 1);
+    assert_eq!(router.state.topics[0].conversation_key, inner());
+}
+
+/// The state as main at b7ed26560 wrote it after a merge: the topic took the
+/// other form of the key and kept the final as the old form named it.
+#[test]
+fn a_state_whose_merged_topic_kept_its_old_final_loads() {
+    let (directory, harness, mut router) = fixture("idle");
+    harness.lock().fleet_id = Some(B.into());
+    listed_as(&harness, &inner());
+    router.tick().unwrap();
+    drop(router);
+    let path = directory.path().join("state.json");
+    let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    state["topics"][0]["final_reference"] =
+        serde_json::to_value(final_on_b(directory.path())).unwrap();
+    fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+    let router = reopen(&directory, &harness);
+    let topic = &router.state.topics[0];
+    assert_eq!(topic.conversation_key, inner());
+    let reference = topic.final_reference.as_ref().unwrap();
+    assert_eq!(
+        (reference.worker.as_deref(), reference.record_id.as_str()),
+        (None, "delivered")
+    );
+}

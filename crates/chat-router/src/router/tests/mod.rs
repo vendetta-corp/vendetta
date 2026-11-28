@@ -28,6 +28,7 @@ mod guards;
 mod health;
 mod hostless;
 mod idle;
+mod loading;
 mod machine_agents;
 mod master_start;
 mod muted_chats;
