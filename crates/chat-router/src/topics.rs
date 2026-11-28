@@ -349,6 +349,19 @@ impl Router {
                     .position(|topic| topic.conversation_key == agent.conversation_key)
             })
             .flatten();
+        // The same conversation under the other form of its key, as the relay
+        // moved: its topic takes this key, and no second topic is made; two
+        // topics made before this was so become the older one.
+        if revived.is_none()
+            && let Some(other) = self.same_conversation(agent, exact)
+        {
+            if let Some(newer) = exact {
+                self.retire_duplicate(newer, other)?;
+            }
+            self.rekey(other, &agent.conversation_key);
+            self.save()?;
+            return self.adopt(agent, master);
+        }
         let provisional = (!agent.session_id.is_empty())
             .then(|| {
                 self.state.topics.iter().position(|topic| {
@@ -526,6 +539,7 @@ impl Router {
             closed: false,
             deleted: false,
             superseded: false,
+            worker: self.own_worker(&agent.conversation_key),
             closing: false,
             state: None,
             observed_ms: None,
@@ -600,6 +614,84 @@ impl Router {
             self.state.topics[index].pending = None;
             self.save()?;
         }
+        Ok(())
+    }
+
+    /// The worker an unwrapped key bound now belongs to: this endpoint's.
+    fn own_worker(&self, key: &str) -> Option<String> {
+        vendetta_protocol::worker_identity(key)
+            .is_none()
+            .then(|| self.fleet_id.clone())
+            .flatten()
+    }
+
+    /// Topic `index`'s conversation as every endpoint of the fleet names it.
+    fn topic_fleet_form(&self, index: usize) -> String {
+        let topic = &self.state.topics[index];
+        fleet_form(
+            &topic.conversation_key,
+            topic.worker.as_deref().or(self.fleet_id.as_deref()),
+        )
+    }
+
+    /// The live topic, older than `exact` when there is one, of `agent`'s
+    /// conversation under another form of its key.
+    fn same_conversation(&self, agent: &Agent, exact: Option<usize>) -> Option<usize> {
+        let form = fleet_form(&agent.conversation_key, self.fleet_id.as_deref());
+        let usable = |index: usize| {
+            let topic = &self.state.topics[index];
+            !topic.deleted
+                && !topic.superseded
+                && topic.pending.is_none()
+                && topic.provider == agent.provider
+        };
+        if exact.is_some_and(|index| !usable(index)) {
+            return None;
+        }
+        (0..exact.unwrap_or(self.state.topics.len())).find(|&index| {
+            usable(index)
+                && self.state.topics[index].conversation_key != agent.conversation_key
+                && self.topic_fleet_form(index) == form
+        })
+    }
+
+    /// Topic `index` now goes by `key`: what was kept by its old key goes.
+    fn rekey(&mut self, index: usize, key: &str) {
+        let old = std::mem::replace(
+            &mut self.state.topics[index].conversation_key,
+            key.to_owned(),
+        );
+        self.state.topics[index].worker = self.own_worker(key);
+        self.handles.remove(&old);
+        self.synced_titles.remove(&old);
+        self.archived_names.remove(&old);
+        self.live_text.remove(&old);
+    }
+
+    /// Topic `newer`, a second one of the conversation topic `older` holds:
+    /// its chat is deleted, and it keeps `older`'s old key, which no listing
+    /// names, so it is never revived for the conversation.
+    fn retire_duplicate(&mut self, newer: usize, older: usize) -> Result<()> {
+        if let Some(destination) = self.state.topics[newer].destination.clone() {
+            self.active()?;
+            self.transport
+                .delete_topic(&destination)
+                .context("Deleting a second chat of one conversation")?;
+        }
+        let key = self.state.topics[newer].conversation_key.clone();
+        let older_key = self.state.topics[older].conversation_key.clone();
+        let topic = &mut self.state.topics[newer];
+        topic.conversation_key = older_key;
+        topic.deleted = true;
+        topic.superseded = true;
+        topic.closed = true;
+        topic.progress.clear();
+        topic.running = None;
+        self.questions.remove(&key);
+        self.handles.remove(&key);
+        self.synced_titles.remove(&key);
+        self.archived_names.remove(&key);
+        self.live_text.remove(&key);
         Ok(())
     }
 
@@ -1122,5 +1214,16 @@ impl Router {
         self.archived_names.remove(&key);
         self.live_text.remove(&key);
         Ok(true)
+    }
+}
+
+/// `key` as every endpoint of the fleet names it: wrapped with `worker`, the
+/// worker it was this endpoint's own on, when it names none.
+pub(crate) fn fleet_form(key: &str, worker: Option<&str>) -> String {
+    match worker {
+        Some(worker) if vendetta_protocol::worker_identity(key).is_none() => {
+            vendetta_protocol::worker_key(worker, key).unwrap_or_else(|| key.to_owned())
+        }
+        _ => key.to_owned(),
     }
 }

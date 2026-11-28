@@ -318,6 +318,8 @@ pub struct KitTopic {
     pub start: Option<String>,
     /// Its conversation's hash, while it has one.
     pub conversation: Option<String>,
+    /// Its conversation as every endpoint of the fleet names it, for `kit_carry`.
+    pub fleet_key: Option<String>,
 }
 
 fn topic(t: &Topic) -> KitTopic {
@@ -369,6 +371,7 @@ fn topic(t: &Topic) -> KitTopic {
         shares: (!t.shares.is_empty()).then(|| json(&t.shares)),
         start: some_json(&t.start),
         conversation: t.conversation.clone(),
+        fleet_key: t.fleet_key.clone(),
     }
 }
 

@@ -227,6 +227,8 @@ pub struct Harness {
     pub gone: (bool, bool),
     /// Linked to a coordinator, as `coordinator_status` answers.
     pub linked: bool,
+    /// This endpoint's worker id in its fleet, as `coordinator_status` answers.
+    pub fleet_id: Option<String>,
     /// `list_workers`' answer, where the coordinator answers it; refused if none.
     pub workers: Option<Value>,
     pub documents: HashMap<String, Vec<u8>>,
@@ -1281,7 +1283,8 @@ pub fn open_with(
                 .clone()
                 .context("Unknown method list_workers: this is a worker"),
             "coordinator_status" => Ok(json!({
-                "state": if harness.linked { "linked" } else { "unreachable" }
+                "state": if harness.linked { "linked" } else { "unreachable" },
+                "worker_id": harness.fleet_id,
             })),
             "process_gone" => {
                 Ok(json!({"gone": harness.gone.0, "project_removed": harness.gone.1}))

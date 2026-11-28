@@ -20,6 +20,22 @@ impl Router {
             "The worker's harnesses are unavailable"
         );
         let result = self.call("list_agents", json!({}))?;
+        // Which worker this endpoint is in its fleet now: unwrapped keys are its.
+        // Asked only where another worker's key is in play, listed or held; a
+        // status not read keeps the one known.
+        let wrapped = |key: &str| vendetta_protocol::worker_identity(key).is_some();
+        let fleet = result["agents"].as_array().is_some_and(|agents| {
+            agents
+                .iter()
+                .any(|agent| agent["conversation_key"].as_str().is_some_and(wrapped))
+        }) || self
+            .state
+            .topics
+            .iter()
+            .any(|topic| wrapped(&topic.conversation_key));
+        if fleet && let Ok(status) = self.call("coordinator_status", json!({})) {
+            self.fleet_id = status["worker_id"].as_str().map(str::to_owned);
+        }
         let values = result["agents"]
             .as_array()
             .context("Invalid agent discovery response")?;
