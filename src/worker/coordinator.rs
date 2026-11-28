@@ -418,6 +418,7 @@ fn linked(
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut checked = Instant::now();
+    let mut devices_told = None;
     let result = crate::coordinator::link::drive(
         &mut socket,
         &link,
@@ -437,8 +438,14 @@ fn linked(
                     detached(path, &["update", "rollback", "--report", &revision])
                 }
                 Own::Master(master) => remember_master(master, &deliver),
-                Own::Devices { devices } => {
-                    if let Err(error) = crate::worker::app_devices::copy(&devices) {
+                Own::Devices {
+                    devices,
+                    revoked,
+                    web_push_key,
+                } => {
+                    if let Err(error) =
+                        crate::worker::app_devices::take(&devices, &revoked, web_push_key)
+                    {
                         eprintln!("Coordinator: the app's devices: {error:#}");
                     }
                 }
@@ -483,6 +490,16 @@ fn linked(
             }
             for event in &events {
                 link.event(event);
+            }
+            // This worker's own devices, whenever they change: the
+            // coordinator adopts them.
+            let now =
+                crate::worker::app_devices::stamp(&vendetta_protocol::notifications_directory());
+            if now != devices_told {
+                if let Some((devices, web_push)) = crate::worker::app_devices::own() {
+                    link.send(&Line::Other(Own::Paired { devices, web_push }))?;
+                }
+                devices_told = now;
             }
             if checked.elapsed() >= check {
                 checked = Instant::now();

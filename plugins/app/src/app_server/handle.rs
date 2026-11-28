@@ -346,6 +346,8 @@ pub(super) fn handle(
                         .iter_mut()
                         .find(|record| record.id == device)
                         .context("This device was revoked")?;
+                    // Heard from it now: the newer copy across the fleet.
+                    record.last_seen_ms = crate::app_devices::now_ms();
                     record.push = Some(crate::app_devices::PushToken {
                         token: token.clone(),
                         sandbox,
@@ -372,6 +374,7 @@ pub(super) fn handle(
                         .iter_mut()
                         .find(|record| record.id == device)
                         .context("This device was revoked")?;
+                    record.last_seen_ms = crate::app_devices::now_ms();
                     record.live = Some(report.merge(
                         record.live.take().unwrap_or_default(),
                         crate::app_devices::now_ms(),
@@ -390,7 +393,9 @@ pub(super) fn handle(
                     value["key"].as_str() == Some(key),
                     "The subscription is for another server key"
                 );
-                let subscription = crate::web_push::Subscription::parse(&value["subscription"])?;
+                let mut subscription =
+                    crate::web_push::Subscription::parse(&value["subscription"])?;
+                subscription.key = Some(key.to_owned());
                 shared.store.update(|devices| {
                     // A subscription belongs to exactly one paired device.
                     for record in devices.devices.iter_mut() {
@@ -407,6 +412,7 @@ pub(super) fn handle(
                         .iter_mut()
                         .find(|record| record.id == device)
                         .context("This device was revoked")?;
+                    record.last_seen_ms = crate::app_devices::now_ms();
                     record.web_push = Some(subscription.clone());
                     Ok(())
                 })?;
@@ -419,6 +425,7 @@ pub(super) fn handle(
                         .iter_mut()
                         .find(|record| record.id == device)
                     {
+                        record.last_seen_ms = crate::app_devices::now_ms();
                         record.web_push = None;
                     }
                     Ok(())

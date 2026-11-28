@@ -99,6 +99,10 @@ pub(crate) struct Subscription {
     pub p256dh: String,
     /// Its 16-byte authentication secret, base64url.
     pub auth: String,
+    /// The server key it was made with (`applicationServerKey`): only that
+    /// key's holder can push to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl Subscription {
@@ -109,6 +113,7 @@ impl Subscription {
             endpoint: text(&value["endpoint"]),
             p256dh: text(&value["keys"]["p256dh"]),
             auth: text(&value["keys"]["auth"]),
+            key: None,
         };
         ensure!(subscription.valid(), "Invalid push subscription");
         Ok(subscription)
@@ -359,6 +364,7 @@ fn worker(
         let Ok(devices) = store.read() else {
             continue;
         };
+        let own = vapid.public_key();
         let targets: Vec<_> = devices
             .devices
             .iter()
@@ -368,6 +374,14 @@ fn worker(
                     .web_push
                     .clone()
                     .map(|subscription| (device.id.clone(), subscription))
+            })
+            .filter(|(_, subscription)| {
+                signs(
+                    &own,
+                    subscription,
+                    notice.quiet,
+                    devices.web_push_coordinator.as_deref(),
+                )
             })
             .collect();
         if targets.is_empty() {
@@ -395,6 +409,19 @@ fn worker(
             }
         }
     }
+}
+
+/// Whether this app pushes to `subscription`: only to one made with its
+/// own key, and while quiet (linked) only when the coordinator's app,
+/// which pushes for the fleet, holds another key and so can't.
+pub(crate) fn signs(
+    own: &str,
+    subscription: &Subscription,
+    quiet: bool,
+    coordinator: Option<&str>,
+) -> bool {
+    subscription.key.as_deref().unwrap_or(own) == own
+        && (!quiet || coordinator.is_some_and(|coordinator| coordinator != own))
 }
 
 fn deliver(

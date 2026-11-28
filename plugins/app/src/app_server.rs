@@ -194,6 +194,17 @@ pub(crate) fn start(
     let web_push_key = if settings.web_push.enabled {
         let vapid = Arc::new(crate::web_push::Vapid::load_or_create(&options.directory)?);
         let key = vapid.public_key();
+        // Subscriptions from before they named their key were made with this one.
+        let _ = crate::app_devices::store_for(&options.directory).update(|devices| {
+            for device in &mut devices.devices {
+                if let Some(subscription) = &mut device.web_push
+                    && subscription.key.is_none()
+                {
+                    subscription.key = Some(key.clone());
+                }
+            }
+            Ok(())
+        });
         let sender = crate::web_push::start(
             settings.web_push.clone(),
             crate::web_push::subject(&settings.web_push, &settings.public_url),
