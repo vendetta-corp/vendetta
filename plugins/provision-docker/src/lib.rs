@@ -184,13 +184,17 @@ impl Runtime {
 
     /// Runs one runtime call, killing it past `deadline`.
     pub fn output(&self, arguments: &[String], deadline: Duration) -> Result<Ran> {
-        bounded(self.command(arguments), deadline).with_context(|| {
+        let ran = bounded(self.command(arguments), deadline).with_context(|| {
             format!(
                 "{} {}",
                 self.kind.program(),
                 arguments.first().map(String::as_str).unwrap_or("")
             )
-        })
+        })?;
+        if let Some(ssh) = &self.ssh {
+            ssh::reached(ssh, &ran)?;
+        }
+        Ok(ran)
     }
 
     fn checked(&self, arguments: &[String], what: &str, deadline: Duration) -> Result<String> {
@@ -433,7 +437,13 @@ impl Runtime {
         arguments.extend([
             format!("--name={}", spec.name),
             format!("--hostname={}", spec.name),
-            "--restart=unless-stopped".into(),
+            // Podman's restart unit starts only `always` at boot; while it
+            // runs, Podman treats both alike, and a stop stays a stop.
+            match self.kind {
+                Kind::Docker => "--restart=unless-stopped",
+                Kind::Podman => "--restart=always",
+            }
+            .into(),
             format!("--memory={}", spec.memory),
             "--security-opt=no-new-privileges".into(),
         ]);

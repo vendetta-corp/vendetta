@@ -114,6 +114,22 @@ fn control_folder() -> Option<PathBuf> {
 
 /// One word for the box's shell: as it is when nothing in it is special, so
 /// a pane's argv still names its container and tag plainly.
+/// Fails, naming the box, when SSH itself could not reach it: ssh exits 255
+/// then, and says why on its last line.
+pub fn reached(ssh: &Ssh, ran: &vendetta_provision::Ran) -> Result<()> {
+    let said = ran.stderr.trim().lines().last().unwrap_or_default();
+    let unreached = said.starts_with("ssh:")
+        || said.contains("Permission denied (")
+        || said.contains("Host key verification failed");
+    ensure!(
+        ran.code != 255 || !unreached,
+        "The box {} cannot be reached over SSH: {}",
+        ssh.destination,
+        said.trim_start_matches("ssh: ")
+    );
+    Ok(())
+}
+
 pub fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
@@ -172,5 +188,39 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    fn ran(code: i32, stderr: &str) -> vendetta_provision::Ran {
+        vendetta_provision::Ran {
+            code,
+            stdout: String::new(),
+            stderr: stderr.into(),
+        }
+    }
+
+    #[test]
+    fn an_unreached_box_is_named() {
+        let ssh = Ssh {
+            destination: "lab".into(),
+            config: None,
+            control: None,
+        };
+        let error = reached(
+            &ssh,
+            &ran(
+                255,
+                "ssh: connect to host 10.0.0.2 port 22: Connection refused\n",
+            ),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            error,
+            "The box lab cannot be reached over SSH: connect to host 10.0.0.2 port 22: Connection refused"
+        );
+        assert!(reached(&ssh, &ran(255, "Host key verification failed.\n")).is_err());
+        // The runtime's own failures, and a command's 255 inside, pass through.
+        assert!(reached(&ssh, &ran(125, "Error: no such container\n")).is_ok());
+        assert!(reached(&ssh, &ran(255, "exited\n")).is_ok());
     }
 }
