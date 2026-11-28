@@ -226,7 +226,7 @@ socket, no runtime directory, no published ports. Its network reaches the intern
 | Files in the clone | yours (the image's user is your uid) | yours (`--userns=keep-id`) |
 | Who controls machines | the `docker` group, which is root-equivalent | you alone |
 | After a crash | restarted | restarted |
-| After a reboot | restarted by dockerd | restarted only with linger and `systemctl --user enable podman-restart.service` |
+| After a reboot | restarted by dockerd, unless you stopped it | restarted only with linger and `systemctl --user enable podman-restart.service`, stopped ones too |
 | Memory limit | always | needs the memory controller delegated to the user (systemd's default) |
 | Runtime state | dockerd's | under `/run/user/UID`, whatever `XDG_RUNTIME_DIR` says |
 
@@ -268,8 +268,14 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
   this computer: no token or key is ever on the box.
 - `fetch` and `update` move branches as bundles over SSH; `fetch` needs the machine
   running. Each connection through the link carries about 5 MB/s at 50 ms.
-- On the box, enable its runtime's restart yourself (for Podman, linger and
-  `podman-restart.service`) if machines should come back after it reboots.
+- On the box, install its runtime and enable its restart yourself if machines should
+  come back after it reboots. For rootless Podman on Debian:
+
+  ```sh
+  sudo apt install podman uidmap passt fuse-overlayfs dbus-user-session catatonit
+  sudo loginctl enable-linger $USER
+  systemctl --user enable podman-restart.service   # log in again first if dbus-user-session was new
+  ```
 - People's machines always run on this computer.
 
 ## What differs from local agents

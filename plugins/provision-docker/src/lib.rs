@@ -408,7 +408,13 @@ impl Runtime {
         arguments.extend([
             format!("--name={}", spec.name),
             format!("--hostname={}", spec.name),
-            "--restart=unless-stopped".into(),
+            // Podman's restart unit starts only `always` at boot; while it
+            // runs, Podman treats both alike, and a stop stays a stop.
+            match self.kind {
+                Kind::Docker => "--restart=unless-stopped",
+                Kind::Podman => "--restart=always",
+            }
+            .into(),
             format!("--memory={}", spec.memory),
             "--security-opt=no-new-privileges".into(),
         ]);

@@ -205,3 +205,5 @@ A name works only once a tailnet admin has defined its Service and approved this
 ### Machines are gone after a reboot with Podman
 
 Podman restarts them only with linger and `podman-restart.service`: `loginctl enable-linger` and `systemctl --user enable podman-restart.service`.
+The unit starts only containers whose restart policy is `always`: a machine made with another needs
+`vendetta machine recreate NAME --stop` once (`podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' CONTAINER` shows it).
