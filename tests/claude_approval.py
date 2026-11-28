@@ -25,6 +25,7 @@ import owned_worker  # noqa: E402
 import tmux_control  # noqa: E402
 from fixtures import anthropic_model, build  # noqa: E402
 from fixtures.waiting import wait  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 KEY = 'sk-ant-api03-' + 'x' * 80
@@ -42,7 +43,6 @@ APPROVE_CALL = {'command': 'touch owned-approved.txt && echo run >> owned-runs.t
 # dialog when the test asks, through the same control method.
 APPROVER = r'''
 import json, os, pathlib, socket, sys, threading, time
-from fixtures import git_env  # noqa: E402
 directory = pathlib.Path(sys.argv[1])
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX)

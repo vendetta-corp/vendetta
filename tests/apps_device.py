@@ -36,6 +36,7 @@ from fixtures import build, omp_extension, openai_model  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_transport  # noqa: E402
 import owned_worker  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path(__file__).resolve().parent
@@ -47,7 +48,6 @@ AGENT_CALL = '''
 import json, os, sys
 sys.path.insert(0, sys.argv[1])
 import owned_worker
-from fixtures import git_env  # noqa: E402
 control = owned_worker.Control(dict(os.environ), 'agent-call')
 print(json.dumps(control.receive(control.send('ui_call', json.loads(sys.argv[2])))))
 '''

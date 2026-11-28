@@ -34,12 +34,12 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 # A plugin with a page of its own beside the overview: a button whose action
 # it answers with a notice.
 NOTES = r'''
 import json, os, socket, sys, threading, time
-from fixtures import git_env  # noqa: E402
 threading.Thread(target=lambda: (sys.stdin.read(), os._exit(0)), daemon=True).start()
 control = socket.socket(socket.AF_UNIX); control.connect(os.environ["VENDETTA_CONTROL_SOCKET"])
 stream = control.makefile()

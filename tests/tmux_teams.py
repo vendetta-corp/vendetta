@@ -30,6 +30,7 @@ from fixtures import build  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import owned_worker  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
@@ -55,7 +56,6 @@ with open(received, "ab", buffering=0) as log:
 # brief, which it logs with whatever else it is typed.
 FAKE_OMP = '''#!{python}
 import ctypes, json, os, pathlib, time, tty
-from fixtures import git_env  # noqa: E402
 ctypes.CDLL(None).prctl(15, b"omp", 0, 0, 0)
 pid = os.getpid()
 start = pathlib.Path(f"/proc/{{pid}}/stat").read_text().rsplit(")", 1)[1].split()[19]
