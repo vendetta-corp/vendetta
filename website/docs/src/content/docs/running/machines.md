@@ -147,6 +147,10 @@ starts the same job now; `--wait` waits for it to end. The job:
 While a machine is recreated, the apps and the chooser show it as updating, and sends to
 it are refused until it runs. A box gets only the layers it does not have.
 
+A machine still on an image whose link this install no longer speaks reads unreachable,
+`protocol mismatch` in `vendetta machine status`, until `update-all` moves it; meanwhile
+your worker tries it again every 30 seconds.
+
 ## Your Claude login
 
 The `claude-proxy` plugin serves your Claude login to every machine without copying it.
