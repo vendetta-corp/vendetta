@@ -138,6 +138,10 @@ test("while direct to desk, another worker's chat reads unreachable, its row and
   await expect(note).toBeVisible();
   await expect(page.locator(".chat__head .chat__state")).toHaveText("Unreachable");
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(0);
+  // Nothing reaches the agent: no terminal to read, no agent to stop.
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Terminal" })).toHaveCount(0);
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Team" })).toBeVisible();
   await page.screenshot({ path: `test-results/worker-unreachable-${test.info().project.name}.png` });
 
   await fleet("up");
@@ -145,5 +149,6 @@ test("while direct to desk, another worker's chat reads unreachable, its row and
   await online(page);
   await expect(note).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Message" })).toHaveCount(1);
+  await expect(page.locator(".inspector__actions").getByRole("button", { name: "Stop" })).toBeVisible();
   await expect(away.getByRole("img", { name: "On vm", exact: true })).toBeVisible();
 });

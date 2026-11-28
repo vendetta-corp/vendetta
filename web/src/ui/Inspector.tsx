@@ -166,9 +166,11 @@ export function Inspector({ topic }: { topic?: string }) {
         )}
       </RuledTable>
       <div className="inspector__actions">
-        <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
-          Terminal
-        </Button>
+        {!away && (
+          <Button size="sm" icon={<SquareTerminal size={15} />} onClick={() => store.showInspectorView("terminal", topic)} pressed={view === "terminal"}>
+            Terminal
+          </Button>
+        )}
         {!info.master && (
           <Button size="sm" icon={<Users size={15} />} onClick={() => store.showInspectorView(view === "team" ? undefined : "team", topic)} pressed={view === "team"}>
             Team
@@ -179,7 +181,7 @@ export function Inspector({ topic }: { topic?: string }) {
             Voice
           </Button>
         )}
-        {info.state !== "exited" && !info.start && (
+        {info.state !== "exited" && !info.start && !away && (
           <Button
             size="sm"
             icon={<StopCircle size={15} />}

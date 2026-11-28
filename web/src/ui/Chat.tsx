@@ -478,7 +478,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
     ...(topic
       ? [
           { label: "Usage & Context", icon: <Gauge size={15} />, onSelect: () => setUsage(true) },
-          { label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(topic) },
+          ...(away ? [] : [{ label: "View terminal", icon: <SquareTerminal size={15} />, onSelect: () => store.inspect(topic) }]),
           // A declared agent's file names it.
           ...(info?.master || info?.declared || shared ? [] : [{ label: "Rename", icon: <Pencil size={15} />, onSelect: () => setConfirm(renameConfirmation(topic)) }]),
           ...(shared ? [] : [{ label: "Change picture…", icon: <ImageIcon size={15} />, onSelect: () => setPicture(true) }]),
@@ -521,7 +521,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           separator,
           ...(info?.declared && startable(info.declared) ? [{ label: "Start agent", icon: <Play size={15} />, disabled: starting, onSelect: () => void store.startDeclared(info.declared!.folder, info.declared!.id, name) }] : []),
           // A starting agent cannot be stopped: Delete ends its start.
-          ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start ? [] : [{
+          ...((simple && info?.state !== "running" && info?.state !== "starting") || info?.start || away ? [] : [{
             label: info?.declared ? "Pause agent" : "Stop agent",
             icon: <StopCircle size={15} />,
             danger: true,
@@ -685,7 +685,7 @@ export function Chat({ topic, inspector, inspectorRoom = inspector, command, bes
           {!simple && topic && shareableChat(info) && <Button variant="ghost" label="Share project" icon={<Share2 size={18} />} onClick={() => setSharing(true)} />}
           {!simple && voiceOn && can("send") && !info?.start && <Button variant="ghost" label="Voice mode" icon={<AudioLines size={18} />} onClick={() => store.startVoiceMode(topic)} />}
           {!simple && <Button variant="ghost" label="Search in chat" icon={<Search size={18} />} onClick={() => setFinding((f) => (f === null ? "" : null))} pressed={finding !== null} />}
-          {!simple && topic && !inspector && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
+          {!simple && topic && !inspector && !away && <Button variant="ghost" label="View terminal" icon={<SquareTerminal size={18} />} onClick={() => store.inspect(topic)} />}
           {topic && inspectorRoom && (
             <Button
               variant="ghost"

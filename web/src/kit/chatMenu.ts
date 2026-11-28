@@ -61,9 +61,14 @@ export interface ChatMenuOptions {
   working?: boolean;
   /** A new agent starts (`Topic.start`): it takes nothing yet and cannot be stopped; it can be deleted. */
   starting?: boolean;
+  /** Its worker is out of reach while the app is direct to another: no terminal to read, no agent to stop. */
+  unreachable?: boolean;
 }
 
 /** What a chat offers none of while its agent starts, as iOS's `ChatMenu.startingHidden`. */
+/** What a chat offers none of while its worker is out of reach. */
+export const UNREACHABLE_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["terminal", "stop"]);
+
 export const STARTING_HIDDEN: ReadonlySet<ChatAction> = new Set<ChatAction>(["interrupt", "voice", "stop"]);
 
 /** What Simple mode's menus keep: opening it, a voice note, muting, marking it read, renaming, starting, stopping, and deleting. */
@@ -119,6 +124,7 @@ export function chatMenu(options: ChatMenuOptions): (ChatAction | typeof RULE)[]
   // Simple never says whether an agent runs: Stop is there only while it works, as in the composer.
   if (options.simple) actions = tidy(actions.filter((action) => action === RULE || (SIMPLE.has(action) && (action !== "stop" || !!options.working))));
   if (options.starting) actions = tidy(actions.filter((action) => action === RULE || !STARTING_HIDDEN.has(action)));
+  if (options.unreachable) actions = tidy(actions.filter((action) => action === RULE || !UNREACHABLE_HIDDEN.has(action)));
   return actions;
 }
 
