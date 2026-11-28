@@ -444,7 +444,7 @@ final class SharingTests: XCTestCase {
         func machine(_ state: WireContainerState, error: String? = nil) -> WireContainerProject {
             WireContainerProject(
                 name: "shop", state: state, repo: "/r", origin: .new, image_current: true, memory: "4g", agents: 0,
-                unfetched: nil, shares: nil, error: error)
+                unfetched: nil, shares: nil, error: error, box: nil)
         }
         let closed = "The machine's event channel closed"
         // Stop: the link ends first (unreachable), then the list says stopped.
@@ -499,7 +499,7 @@ extension SharingTests {
             ["type": "projects", "action": "finish", "args": ["name": "qa2-proj", "person": "qa2"]])
         let absent = WireContainerProject(
             name: "half", state: .absent, repo: "/home/x/projects/half", origin: .new, image_current: false, memory: "4g",
-            agents: 0, unfetched: nil, shares: nil, error: nil)
+            agents: 0, unfetched: nil, shares: nil, error: nil, box: nil)
         XCTAssertFalse(absent.canStart)
         XCTAssertEqual(ProjectStatus.failed.label, "not finished")
         XCTAssertEqual(ProjectStatus.running.label, "running")
@@ -533,4 +533,65 @@ extension SharingTests {
 private struct NameCase: Decodable {
     let typed: String
     let name: String?
+}
+
+extension SharingTests {
+    /// A machine being made again on a new image reads Updating, offers nothing,
+    /// and shows no error; so does one whose recreate runs, whatever the list read.
+    func testAnUpdatingMachineOffersNothingUntilItRuns() throws {
+        let value: JSON = [
+            "projects": [
+                [
+                    "name": "shop", "state": "updating", "repo": "/r", "origin": "new", "image_current": false,
+                    "memory": "4g", "agents": 1, "error": "podman container: timed out", "box": "lab",
+                ],
+                ["name": "pantry", "state": "absent", "repo": "/p", "origin": "new", "image_current": false, "memory": "4g", "agents": 0],
+            ],
+            "boxes": [["name": "lab", "tags": ["gpu"]], ["name": "studio"]],
+        ]
+        let projects = WireContainerProject.list(value)
+        let shop = try XCTUnwrap(projects.first)
+        XCTAssertEqual(shop.state, .updating)
+        XCTAssertEqual(shop.state.label, "Updating")
+        XCTAssertEqual(shop.shownState(nil), "Updating")
+        XCTAssertNil(shop.shownError(nil))
+        XCTAssertFalse(shop.canStart || shop.canStop || shop.canFetch)
+        XCTAssertTrue(shop.updating(jobs: Jobs(), person: nil))
+        XCTAssertEqual(shop.boxLabel, "lab")
+        XCTAssertNil(projects[1].boxLabel)
+        XCTAssertEqual(WireContainerBox.list(value), [.init(name: "lab", tags: ["gpu"]), .init(name: "studio", tags: nil)])
+        XCTAssertEqual(WireContainerBox.list(["projects": []]), [])
+        // A recreate of pantry running: updating, never "not finished", for its own person only.
+        let pantry = projects[1]
+        let recreate = WireJob(
+            id: "j1", kind: .machineRecreate, person: nil, target: "pantry", step: "recreate", steps: ["recreate"], labels: nil,
+            step_label: nil, state: .running, error: nil, started_ms: 1, ended_ms: nil, title: nil, connect: nil)
+        XCTAssertTrue(pantry.updating(jobs: Jobs([recreate]), person: nil))
+        XCTAssertFalse(pantry.updating(jobs: Jobs([recreate]), person: "ana"))
+        XCTAssertEqual(ProjectStatus(project: pantry, jobs: Jobs([recreate])), .updating)
+        XCTAssertEqual(ProjectStatus(project: pantry, jobs: Jobs()), .failed)
+        XCTAssertEqual(ProjectStatus(project: shop, jobs: Jobs()), .updating)
+        XCTAssertEqual(ProjectStatus.updating.label, "updating")
+    }
+
+    /// A new container project goes to a box only when one is picked.
+    func testANewProjectGoesToTheBoxPicked() {
+        XCTAssertEqual(
+            SharingRequest.createProject(person: nil, from: .new("pantry"), makeGit: false, box: "lab").fields,
+            ["type": "projects", "action": "create", "args": ["from": ["new": "pantry"], "box": "lab"]])
+        XCTAssertEqual(
+            SharingRequest.createProject(person: nil, from: .new("pantry"), makeGit: false, box: nil).fields["args"],
+            ["from": ["new": "pantry"]])
+    }
+
+    /// An update of every machine rereads the container projects as it starts and ends.
+    func testAMachinesUpdateRereadsTheProjects() {
+        func update(_ state: WireJobState) -> WireJob {
+            WireJob(
+                id: "u1", kind: .machinesUpdate, person: nil, target: "all", step: nil, steps: ["image", "machines", "cleanup"],
+                labels: nil, step_label: nil, state: state, error: nil, started_ms: 1, ended_ms: nil, title: nil, connect: nil)
+        }
+        XCTAssertEqual(Jobs([update(.done)]).changedProjects(since: Jobs([update(.running)])), [nil])
+        XCTAssertEqual(Jobs().title(update(.running)), "Updating the machines")
+    }
 }

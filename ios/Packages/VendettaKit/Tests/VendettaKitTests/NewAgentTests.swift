@@ -209,7 +209,7 @@ final class NewAgentTests: XCTestCase {
     func container(_ name: String, _ state: WireContainerState = .running, repo: String? = nil) -> WireContainerProject {
         WireContainerProject(
             name: name, state: state, repo: repo ?? "/home/nora/projects/\(name)", origin: .new, image_current: true,
-            memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil)
+            memory: "4g", agents: 0, unfetched: nil, shares: nil, error: nil, box: nil)
     }
 
     func testChatsComesFirstThenTheServersProjectsThenThePersonsOwnContainerProjects() {

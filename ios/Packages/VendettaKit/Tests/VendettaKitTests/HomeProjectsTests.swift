@@ -9,7 +9,7 @@ final class HomeProjectsTests: XCTestCase {
     func container(_ name: String, _ state: WireContainerState = .running) -> WireContainerProject {
         WireContainerProject(
             name: name, state: state, repo: "/home/nora/projects/\(name)", origin: .new, image_current: true, memory: "4g",
-            agents: 0, unfetched: nil, shares: nil, error: nil)
+            agents: 0, unfetched: nil, shares: nil, error: nil, box: nil)
     }
 
     func job(_ id: String, _ state: WireJobState, _ target: String = "soup", kind: WireJobKind = .projectCreate, person: String? = nil) -> WireJob {
