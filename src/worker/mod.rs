@@ -8,6 +8,7 @@ pub(crate) mod config_reload;
 pub(crate) mod coordinator;
 pub(crate) mod file_wake;
 pub(crate) mod leases;
+pub(crate) mod identity;
 pub(crate) mod live;
 pub(crate) mod notifications;
 pub(crate) mod origin;

@@ -5,7 +5,8 @@
 //! comes back the same way.
 
 use super::publish::{ARCHIVE, MANIFEST, MAX_FILES, valid_revision};
-use super::{identity, layout, restart};
+use super::{layout, restart};
+use crate::worker::identity;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

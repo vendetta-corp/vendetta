@@ -138,7 +138,7 @@ On each other computer, trust that key once in `config.toml`, then install
 the release:
 
 ```toml
-[coordinator]
+[updates]
 release_keys = ["KEY"]   # releases this computer installs, beside its own
 ```
 

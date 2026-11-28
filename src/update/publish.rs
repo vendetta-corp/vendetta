@@ -2,7 +2,8 @@
 //! (docs/protocol.md, "Rollouts"): every unit of `integrations/binaries.txt`
 //! it holds, in one archive, with a manifest its identity key signs.
 
-use super::{identity, layout};
+use super::layout;
+use crate::worker::identity;
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
 use vendetta_protocol::BuildInfo;
