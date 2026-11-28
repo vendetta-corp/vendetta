@@ -112,3 +112,27 @@ test("a project in several checkouts lists each one's chats under its folder", a
   await expect(page.getByRole("region", { name: "vendetta", exact: true })).toBeVisible();
   await page.screenshot({ path: `test-results/places-checkouts-${test.info().project.name}.png` });
 });
+
+test("a new manager for chosen chats offers its project's places, its refusing default holding Start", async ({ page }) => {
+  await open(page, "#/");
+  // After open, which resets the mock; the dialog reads the projects as it opens.
+  await fetch(`${MOCK}/default-place?project=peak-coach&place=mac-mini`);
+  await page.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Select agents" }).click();
+  await page.getByRole("checkbox", { name: "Select Training coach" }).click();
+  await page.getByRole("button", { name: "New Manager" }).click();
+  const dialog = page.getByRole("dialog", { name: "New manager" });
+  // It starts where its team runs: peak-coach, whose default is mac-mini now.
+  await expect(dialog.getByRole("option", { name: /peak-coach/ })).toHaveAttribute("aria-selected", "true");
+  await expect(dialog.getByRole("button", { name: "Place: mac-mini" })).toBeVisible();
+  await expect(dialog.getByRole("alert")).toHaveText("Can't start here: forge.example does not answer from mac-mini");
+  await expect(dialog.getByRole("button", { name: "Start manager" })).toBeDisabled();
+  await settled(dialog);
+  await dialog.getByRole("button", { name: "Place: mac-mini" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `test-results/places-manager-${test.info().project.name}.png` });
+  await dialog.getByRole("button", { name: "Place: mac-mini" }).click();
+  await page.getByRole("dialog", { name: "Start peak-coach on" }).getByRole("option", { name: /This computer/ }).click();
+  await expect(dialog.getByRole("button", { name: "Place: This computer" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Start manager" }).click();
+  await expect.poll(launched).toEqual([expect.objectContaining({ project_id: recordId("peak-coach"), place: "host", manager: true })]);
+});

@@ -46,6 +46,9 @@ export function placeOf(project: ProjectSession, chosen?: string): Wire.ProjectP
   return (chosen ? places.find((p) => p.place === chosen) : undefined) ?? places.find((p) => p.place === project.defaultPlace) ?? places[0];
 }
 
+/** Whether starting here asks where: one's own record with more than one place; with one, a tap starts it at once. */
+export const offersPlaces = (project: ProjectSession & { group?: string }): boolean => !project.chats && !project.group && !!project.id && (project.places?.length ?? 0) > 1;
+
 /**
  * What `create` names for an agent: Chats nothing; a record its id, and the
  * place away from its default; a project with no record its name and folder.
