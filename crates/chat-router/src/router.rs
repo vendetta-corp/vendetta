@@ -56,6 +56,8 @@ mod album;
 mod alerts;
 #[path = "chats.rs"]
 mod chats;
+#[path = "cursors.rs"]
+mod cursors;
 #[path = "live.rs"]
 mod live;
 pub use alerts::{Origin, OriginKind, origin_name, shown_origin};
@@ -769,6 +771,10 @@ pub struct State {
     /// never its reason or command.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     secret_cards: Vec<secrets::SecretMenu>,
+    /// Which write of this file it is: its cursors file applies only to the
+    /// write it names (`cursors.rs`).
+    #[serde(default)]
+    generation: u64,
 }
 
 #[derive(PartialEq, Eq)]
@@ -799,6 +805,9 @@ impl From<&fs::Metadata> for Stamp {
 pub struct StateFile {
     path: PathBuf,
     stamp: Option<Stamp>,
+    /// What the file on disk holds, so a save that moves only cursors writes
+    /// the small cursors file alone (`cursors.rs`).
+    written: cursors::Written,
     #[cfg(feature = "testing")]
     pub broken: bool,
     #[cfg(not(feature = "testing"))]
@@ -840,6 +849,7 @@ impl StateFile {
         let mut store = Self {
             path,
             stamp: None,
+            written: cursors::Written::default(),
             broken: false,
         };
         let Some(mut file) = store.existing()? else {
@@ -854,39 +864,23 @@ impl StateFile {
             raw.len() as u64 <= MAX_STATE_BYTES,
             "Messaging state exceeds size limit"
         );
-        let state = serde_json::from_slice(&raw).map_err(|_| {
+        let mut state: State = serde_json::from_slice(&raw).map_err(|_| {
             anyhow::anyhow!("Messaging state is corrupt or incompatible; it was not overwritten")
         })?;
         store.stamp = Some(Stamp::from(&meta));
+        store.written = cursors::Written::loaded(&raw, &state);
+        store.apply_cursors(&mut state)?;
         if let Some(revision) = revision {
-            *revision = recovery::revision(&raw);
+            *revision = recovery::state_revision(&state)?;
         }
         Ok((store, Some(state)))
     }
 
     fn existing(&self) -> Result<Option<File>> {
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(NOFOLLOW | NONBLOCK)
-            .open(&self.path)
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => bail!("Cannot safely open messaging state; it was not overwritten"),
-        };
-        let meta = file.metadata()?;
-        ensure!(
-            meta.is_file()
-                && meta.nlink() == 1
-                && meta.uid() == vendetta_protocol::process::uid()
-                && meta.mode() & 0o077 == 0
-                && meta.len() <= MAX_STATE_BYTES,
-            "Messaging state must be a private, owned, bounded regular file"
-        );
-        Ok(Some(file))
+        private_file(&self.path)
     }
 
-    pub(crate) fn save(&mut self, state: &State) -> Result<()> {
+    pub(crate) fn save(&mut self, state: &mut State) -> Result<()> {
         ensure!(
             !self.broken,
             "Messaging state persistence is disabled after a write failure"
@@ -898,7 +892,24 @@ impl StateFile {
         result
     }
 
-    fn save_inner(&mut self, state: &State) -> Result<()> {
+    fn save_inner(&mut self, state: &mut State) -> Result<()> {
+        if let Some(cursors) = self.written.cursors_only(state)? {
+            return self.save_cursors(cursors);
+        }
+        state.generation = self.written.generation + 1;
+        let raw = serde_json::to_vec(&*state)?;
+        ensure!(
+            raw.len() as u64 <= MAX_STATE_BYTES,
+            "Messaging state exceeds size limit"
+        );
+        self.write_checked(&self.path.clone(), &raw)?;
+        self.written = cursors::Written::loaded(&raw, state);
+        Ok(())
+    }
+
+    /// Writes `raw` to `target` atomically, never over a state file that
+    /// changed since this router read or wrote it.
+    fn write_checked(&mut self, target: &Path, raw: &[u8]) -> Result<()> {
         let parent = self
             .path
             .parent()
@@ -912,11 +923,6 @@ impl StateFile {
             current == self.stamp,
             "Messaging state changed externally; it was not overwritten"
         );
-        let raw = serde_json::to_vec(state)?;
-        ensure!(
-            raw.len() as u64 <= MAX_STATE_BYTES,
-            "Messaging state exceeds size limit"
-        );
         static NONCE: AtomicU64 = AtomicU64::new(0);
         let temporary = parent.join(format!(
             ".messaging-{}-{}-{}.tmp",
@@ -926,13 +932,14 @@ impl StateFile {
                 .as_nanos(),
             NONCE.fetch_add(1, Ordering::Relaxed)
         ));
+        let main = target == self.path;
         let result = (|| {
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(&temporary)?;
-            file.write_all(&raw)?;
+            file.write_all(raw)?;
             file.sync_all()?;
             // A user repair arriving during serialization must also be preserved.
             let current = self
@@ -943,16 +950,42 @@ impl StateFile {
                 current == self.stamp,
                 "Messaging state changed externally; it was not overwritten"
             );
-            fs::rename(&temporary, &self.path)?;
+            fs::rename(&temporary, target)?;
             File::open(parent)?.sync_all()?;
             Ok(Stamp::from(&fs::symlink_metadata(&self.path)?))
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
         }
-        self.stamp = Some(result?);
+        let stamp = result?;
+        if main {
+            self.stamp = Some(stamp);
+        }
         Ok(())
     }
+}
+
+/// A private, owned, bounded regular file, or none.
+fn private_file(path: &Path) -> Result<Option<File>> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(NOFOLLOW | NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => bail!("Cannot safely open messaging state; it was not overwritten"),
+    };
+    let meta = file.metadata()?;
+    ensure!(
+        meta.is_file()
+            && meta.nlink() == 1
+            && meta.uid() == vendetta_protocol::process::uid()
+            && meta.mode() & 0o077 == 0
+            && meta.len() <= MAX_STATE_BYTES,
+        "Messaging state must be a private, owned, bounded regular file"
+    );
+    Ok(Some(file))
 }
 
 fn private_directory(path: &Path) -> Result<()> {
@@ -1565,6 +1598,7 @@ impl Router {
             spoken: Vec::new(),
             idle_observations: BTreeMap::new(),
             secret_cards: Vec::new(),
+            generation: 0,
         });
         state.validate(transport.as_ref())?;
         let mut state = state;
@@ -1938,7 +1972,7 @@ impl Router {
 
     pub(crate) fn save(&mut self) -> Result<()> {
         // Shutdown stops new work, not durable acknowledgment of a completed mutation.
-        self.store.save(&self.state)
+        self.store.save(&mut self.state)
     }
 
     /// The worker's harnesses as it listed them on connect.
