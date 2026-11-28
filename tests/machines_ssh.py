@@ -277,6 +277,11 @@ listen = "{relay_socket}"
                        env=quiet).stdout.strip() == 'from the box'
             assert GIT_TOKEN not in run([*git_inside, 'env'], env=boxed).stdout + pushed.stderr
             run([*cli, 'remove', 'gitdemo', '--purge', '--force'], env=env, timeout=300)
+            # No longer a container project either, as `machine project remove` leaves it.
+            listed_projects = scratch / 'state/vendetta/machines/projects.json'
+            kept = json.loads(listed_projects.read_text())
+            kept.pop('gitdemo')
+            listed_projects.write_text(json.dumps(kept))
             print('PASS git in the box\'s machine pushes through the git proxy over the link; its token never there')
 
             # Its record outlives its machine: a launch by it makes the project's own container again, on
