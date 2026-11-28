@@ -71,7 +71,7 @@ impl State {
                 .then(|| self.deletes.get(&topic.id).copied())
                 .flatten(),
             machine: self.machines.get(&topic.id).cloned(),
-            worker: self.topic_workers.get(&topic.id).cloned(),
+            worker: self.topic_worker(&topic.id),
             checkout: self.checkouts.get(&topic.id).cloned(),
             declared: self.declared.get(&topic.id).cloned(),
             shared: self.shared.get(&topic.id).cloned(),
@@ -386,6 +386,40 @@ impl State {
             }
         }
         let mut changed: Vec<String> = changed.into_iter().collect();
+        changed.sort();
+        for topic in changed {
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
+        }
+    }
+
+    /// The coordinator's worker a chat's agent runs on: another worker's, else,
+    /// for a bound chat on the coordinator's own app, the worker it is relayed through.
+    fn topic_worker(&self, topic: &str) -> Option<wire::TopicWorker> {
+        self.topic_workers.get(topic).cloned().or_else(|| {
+            self.conversations
+                .contains_key(topic)
+                .then(|| self.own_worker.clone())
+                .flatten()
+        })
+    }
+
+    /// On the coordinator's own app, the worker it is relayed through; every
+    /// bound chat it names changes with it.
+    pub(crate) fn set_own_worker(&mut self, worker: Option<wire::TopicWorker>) {
+        if self.own_worker == worker {
+            return;
+        }
+        self.own_worker = worker;
+        let mut changed: Vec<String> = self
+            .conversations
+            .keys()
+            .filter(|topic| !self.topic_workers.contains_key(*topic))
+            .cloned()
+            .collect();
         changed.sort();
         for topic in changed {
             if let Some(meta) = self.persisted.topics.get(&topic).cloned()

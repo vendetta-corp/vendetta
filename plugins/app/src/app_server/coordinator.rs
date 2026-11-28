@@ -6,6 +6,40 @@
 use super::*;
 use vendetta_protocol::rpc::coordinator::{CoordinatorStatus, LinkState, ListWorkers};
 
+/// The coordinator's own app: the linked workers' app endpoints, and the
+/// worker it is relayed through, as chats name it.
+fn fleet(
+    connected: &vendetta_protocol::Client,
+) -> (Vec<wire::WorkerAddress>, Option<wire::TopicWorker>) {
+    let Ok(listed) = connected.request_timeout(&ListWorkers {}, CALL_TIMEOUT) else {
+        return (Vec::new(), None);
+    };
+    let relay = connected
+        .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
+        .ok()
+        .and_then(|status| status.worker_id);
+    let own = listed
+        .workers
+        .iter()
+        .find(|worker| relay.as_deref() == Some(worker.id.as_str()))
+        .map(|worker| wire::TopicWorker {
+            id: worker.id.clone(),
+            name: worker.name.clone(),
+        });
+    let addresses = listed
+        .workers
+        .into_iter()
+        .filter_map(|worker| {
+            Some(wire::WorkerAddress {
+                url: worker.app_url?,
+                id: worker.id,
+                name: worker.name,
+            })
+        })
+        .collect();
+    (addresses, own)
+}
+
 /// Set for the coordinator's own plugins.
 const COORDINATOR_PLUGIN: &str = "VENDETTA_COORDINATOR_PLUGIN";
 
@@ -29,29 +63,15 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                         && connected
                             .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
                             .is_ok_and(|status| status.state == LinkState::Linked);
-                    let workers: Vec<wire::WorkerAddress> = if own {
-                        connected
-                            .request_timeout(&ListWorkers {}, CALL_TIMEOUT)
-                            .map(|listed| {
-                                listed
-                                    .workers
-                                    .into_iter()
-                                    .filter_map(|worker| {
-                                        Some(wire::WorkerAddress {
-                                            url: worker.app_url?,
-                                            id: worker.id,
-                                            name: worker.name,
-                                        })
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default()
+                    let (workers, relay) = if own {
+                        fleet(connected)
                     } else {
-                        Vec::new()
+                        (Vec::new(), None)
                     };
                     let mut state = shared.hub.lock();
                     state.quiet = quiet;
                     state.workers = workers;
+                    state.set_own_worker(relay);
                 }
                 thread::sleep(every);
             }

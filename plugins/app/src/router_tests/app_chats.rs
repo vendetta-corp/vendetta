@@ -245,6 +245,36 @@ fn app_chats_show_kept_and_when_auto_delete_removes_them() {
 }
 
 #[test]
+fn app_chats_name_the_coordinator_worker_their_agent_runs_on() {
+    let (_directory, harness, hub, mut router) = app_fixture("idle");
+    router.tick().unwrap();
+    assert!(app_topic(&hub).get("worker").is_none());
+    // The relayed worker's own entries name none: the coordinator's app names it.
+    let own = crate::app_wire::TopicWorker {
+        id: "00112233aabbccdd".into(),
+        name: "desk".into(),
+    };
+    hub.lock().set_own_worker(Some(own));
+    assert_eq!(
+        app_topic(&hub)["worker"],
+        json!({"id": "00112233aabbccdd", "name": "desk"})
+    );
+    let cursor = hub.lock().seq;
+    // A fleet entry names its worker, with that worker's pid and pane.
+    harness.lock().agents[0]["worker"] =
+        json!({"id": "8899aabbccddeeff", "name": "vm", "pid": 41, "pane": "%0", "window": "@1", "session": "$0"});
+    router.tick().unwrap();
+    assert_eq!(app_topic(&hub)["worker"], json!({"id": "8899aabbccddeeff", "name": "vm"}));
+    assert!(
+        hub.lock().recorded().iter().any(|(seq, event)| {
+            let event: Value = serde_json::from_str(event).unwrap();
+            *seq > cursor && event["type"] == "topic" && event["topic"]["worker"]["name"] == "vm"
+        }),
+        "every device hears of it"
+    );
+}
+
+#[test]
 fn app_chats_show_a_session_waiting_to_reload_for_new_tools() {
     let (_directory, harness, hub, mut router) = app_fixture("idle");
     router.tick().unwrap();
