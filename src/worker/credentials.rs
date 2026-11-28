@@ -259,6 +259,13 @@ fn push(sealed: &Sealed, epoch: Option<u64>) -> Result<Value> {
 /// workers that hold it now, so a removed worker gets no later version.
 pub fn sync(name: &str, value: &[u8], epoch: Option<u64>) -> Result<Value> {
     ensure!(valid_name(name), "Not a credential name: {name:?}");
+    let normalized;
+    let value = if name == CLAUDE {
+        normalized = claude_value(value)?;
+        &normalized[..]
+    } else {
+        value
+    };
     let me = me()?;
     let workers = recipients()?;
     let current = current(name)?;
@@ -317,4 +324,74 @@ pub fn list() -> Result<Value> {
 pub fn forget(name: &str) -> Result<Value> {
     ensure!(valid_name(name), "Not a credential name: {name:?}");
     ask("credential_forget", json!({"name": name}))
+}
+
+/// The Claude login's synced credential (#39): `claudeAiOauth.accessToken`
+/// and `expiresAt` only, never Claude's refresh token.
+pub const CLAUDE: &str = "claude";
+const CLAUDE_JOB: &str = "refresh:claude";
+
+/// Of a Claude credentials file's bytes, what is synced.
+fn claude_value(bytes: &[u8]) -> Result<Vec<u8>> {
+    let file: Value = serde_json::from_slice(bytes)
+        .context("The claude credential is Claude's credentials file")?;
+    let oauth = &file["claudeAiOauth"];
+    let access = oauth["accessToken"]
+        .as_str()
+        .filter(|access| !access.is_empty() && access.len() <= 4096)
+        .context("The claude credential has no claudeAiOauth.accessToken")?;
+    Ok(serde_json::to_vec(
+        &json!({"claudeAiOauth": {"accessToken": access, "expiresAt": oauth["expiresAt"]}}),
+    )?)
+}
+
+/// `claude_sync {has_login}`, the Claude proxy's only: whether the owner
+/// synced the `claude` credential here, and then whether this worker, with
+/// its own login, holds `refresh:claude`. Any other gets the synced token.
+pub fn claude_sync(params: &Value) -> Result<Value> {
+    let Ok(me) = me() else {
+        return Ok(json!({"synced": false}));
+    };
+    if kept(CLAUDE).is_none_or(|sealed| !sealed.keys.contains_key(&me)) {
+        return Ok(json!({"synced": false}));
+    }
+    // Only a worker with Claude's own login asks for the lease, and so refreshes.
+    if params["has_login"] == true && crate::worker::leases::gate(CLAUDE_JOB) {
+        return Ok(json!({"synced": true, "holder": true}));
+    }
+    let Some(value) = value(CLAUDE)? else {
+        return Ok(json!({"synced": false}));
+    };
+    let file: Value = serde_json::from_slice(&value)?;
+    let oauth = &file["claudeAiOauth"];
+    Ok(json!({"synced": true, "holder": false,
+        "token": {"access": oauth["accessToken"], "expires_ms": oauth["expiresAt"]}}))
+}
+
+/// `claude_push {access, expires_ms}`, the Claude proxy's only: the
+/// holder's refreshed token, pushed back sealed under its epoch.
+pub fn claude_push(params: &Value) -> Result<Value> {
+    let me = me()?;
+    ensure!(
+        kept(CLAUDE).is_some_and(|sealed| sealed.keys.contains_key(&me)),
+        "The claude credential is not synced here"
+    );
+    let epoch = crate::worker::leases::held()
+        .into_iter()
+        .find(|lease| lease.job == CLAUDE_JOB)
+        .map(|lease| lease.epoch)
+        .with_context(|| {
+            format!(
+                "{}: this worker does not hold {CLAUDE_JOB}",
+                vendetta_protocol::rpc::coordinator::LEASE_STALE
+            )
+        })?;
+    let access = params["access"]
+        .as_str()
+        .context("claude_push names a token")?;
+    let value = serde_json::to_vec(
+        &json!({"claudeAiOauth": {"accessToken": access, "expiresAt": params["expires_ms"]}}),
+    )?;
+    let answer = sync(CLAUDE, &value, Some(epoch))?;
+    Ok(json!({"version": answer["version"]}))
 }

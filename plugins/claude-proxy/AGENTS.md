@@ -29,7 +29,16 @@ These rules are the owner's: change them only when asked, and add new ones here,
   (`src/people/machines/sockets.rs`, at `/run/vendetta-link/claude`), accepting only
   this account (`SO_PEERCRED`), connections limited per target and per person, and forwards only the allow
   list (`/v1/messages`, `count_tokens`, `/v1/models`, `policy_limits`). Only Claude
-  refreshes the login (`claude auth status`, once per expiry). Every target's Claude runs
+  refreshes the login (`claude auth status`, once per expiry). One exception, the owner's in #39 ("the coordinator leases refresh to one
+  machine, which pushes the new sealed token back; the others pick it up"): only once the
+  owner has synced the `claude` credential (`vendetta secret sync add claude`, off by
+  default; without it nothing here changes), the access token and expiry leave the plugin
+  as a C13 sealed version only, never in plaintext on a link, in a log, or in a file other
+  than Claude's own credentials file; only the worker holding the strict `refresh:claude`
+  lease, with a login of its own, refreshes, then pushes the token back (`claude_push`);
+  every other worker never refreshes and takes the token from the version synced to it
+  (`claude_sync`, over the worker's control socket only). Claude's refresh token is never
+  synced. Every target's Claude runs
   socket mode with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and holds no credentials
   file; machines keep their own network for the agents' work.
 - The Claude proxy carries no git: it runs, and each target gets `claude.sock`, without the git

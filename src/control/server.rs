@@ -1191,6 +1191,15 @@ fn serve_as(
                         &crate::people::connections::machines(),
                     ))
                 })(),
+                // The Claude login synced through the coordinator (#39): the proxy's only.
+                "claude_sync" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "claude_sync")?;
+                    crate::worker::credentials::claude_sync(&params)
+                })(),
+                "claude_push" => (|| -> Result<Value> {
+                    proxy_role(supervision, peer_pid, "claude_push")?;
+                    crate::worker::credentials::claude_push(&params)
+                })(),
                 "proxy_targets" => (|| -> Result<Value> {
                     proxy_role(supervision, peer_pid, "proxy_targets")?;
                     crate::claude_proxy::targets_value()
