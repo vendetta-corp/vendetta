@@ -420,8 +420,9 @@ impl Dialog {
         let next = cycled(index, places.len(), backwards);
         let default = record.record.default_place.clone();
         self.place = places.get(next).filter(|place| **place != default).cloned();
-        // Here, with no folder yet: the checkout here.
-        if self.cwd.trim().is_empty()
+        // Here, with a folder outside it (a machine's pane's, say): the
+        // checkout here.
+        if !self.in_checkout_here()
             && let Some((_, choice)) = self.place().filter(|(_, c)| c.place == HOST)
             && let Some(checkout) = choice.checkout.clone()
         {
