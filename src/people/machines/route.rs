@@ -216,31 +216,11 @@ fn link(links: &Links, name: &str) -> Result<Arc<Link>> {
 
 /// The machine's own handle for `target` on this channel.
 fn inner_id(lease: &mut Lease, target: &Target) -> Result<String> {
-    let (method, list, field) = if target.history {
-        ("list_history", "entries", "conversation_key")
-    } else {
-        ("list_agents", "agents", "process_key")
-    };
-    let params = if target.history {
-        json!({"limit": 2000})
-    } else {
-        json!({})
-    };
-    // Only a listing: a failure here sent nothing the caller asked for.
-    let listing = lease
-        .call(method, params, Duration::from_secs(30))
-        .map_err(super::link::certain)?;
-    listing[list]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|entry| text(entry, field) == target.key)
-        .and_then(|entry| entry["id"].as_str().map(str::to_owned))
-        .context(if target.history {
-            "History entry no longer exists"
-        } else {
-            "Agent closed or restarted; refresh list_agents"
-        })
+    crate::people::remote::inner_handle(
+        |method, params| lease.call(method, params, Duration::from_secs(30)),
+        &target.key,
+        target.history,
+    )
 }
 
 /// Forwards a call about one machine agent or entry, its handle replaced by
