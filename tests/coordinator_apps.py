@@ -10,7 +10,10 @@ Devices each worker paired before it joined carry over: the coordinator adopts
 both workers' and pushes to them. The coordinator's app takes the web push key
 of A (the Master's worker, as the first enrolled), so it pushes to A's browser
 itself; B's browser, subscribed to B's own key, is pushed once by B, linked or
-not. Only `coordinator revoke` removes a device, everywhere."""
+not. Only `coordinator revoke` removes a device, everywhere.
+
+A Chats start from the coordinator's app at A's own place, `a`, runs on A, the worker
+it is relayed through."""
 import contextlib
 import json
 import os
@@ -21,6 +24,7 @@ import tempfile
 import time
 
 import owned_worker
+import teams
 from app_transport import Client
 from coordinator import AGENT, BINARY, Coordinator, cli, kill
 from fixtures import waiting  # noqa: E402
@@ -67,9 +71,21 @@ def main():
                                 coordinator.wait(timeout=60)))
         control = Coordinator(coordinator_env, 'capps-test')
 
+        # An omp stand-in on A, for a start there.
+        fixtures = temp / 'fixtures'
+        fixtures.mkdir()
+        fake = temp / 'bin/omp'
+        fake.parent.mkdir()
+        fake.write_text(teams.FAKE.format(python=sys.executable, temp=str(fixtures),
+                                          hooks=str(temp / 'a/s/vendetta')))
+        fake.chmod(0o755)
+
         workers = {}
         for name in ('a', 'b'):
             env = environment(name)
+            if name == 'a':
+                env['PATH'] = str(fake.parent) + os.pathsep + env['PATH']
+                env['TERM'] = 'xterm-256color'
             config = temp / name / 'worker.toml'
             worker_port = waiting.free_port()
             config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
@@ -220,6 +236,34 @@ def main():
                                  for agent in workers['b']['control'].call('list_agents')['agents']),
                      'The rename did not reach B', 30)
         print('PASS a prompt and a rename through the coordinator reach B\'s agent')
+
+        # A Chats start at A's own place, through the coordinator's app relayed through A: it runs on A.
+        before = {agent['pid'] for agent in workers['a']['control'].call('list_agents')['agents']}
+        client.send({'type': 'agents', 'request': 'c2', 'action': 'create',
+                     'args': {'provider': 'omp', 'project_id': 'chats', 'place': 'a',
+                              'prompt': 'Started on a'}})
+        created = client.until(lambda f: f['type'] in ('agents_result', 'error') and 'c2' in (f.get('request'), f.get('id')),
+                               'the create\'s answer', timeout=60)
+        assert created.get('ok'), created
+        chat = created['value']['topic']
+
+        def failed(frame):
+            topic = frame.get('topic') if frame.get('type') == 'topic' else None
+            if topic and topic['id'] == chat and (topic.get('start') or {}).get('phase') == 'failed':
+                raise RuntimeError(f'The start failed: {topic["start"]}')
+            return False
+
+        def started():
+            with contextlib.suppress(AssertionError):
+                client.until(failed, 'frames', timeout=.2)
+            return next((agent for agent in workers['a']['control'].call('list_agents')['agents']
+                         if agent['pid'] not in before and agent.get('project_id') == 'chats'), None)
+        agent = waiting.wait(started, lambda: f'Nothing started on A: {log("a")} {log("coordinator")}', 90)
+        waiting.wait(lambda: any('Started on a' in path.read_bytes().decode(errors='replace')
+                                 for path in fixtures.glob('input-*')),
+                     lambda: f'A\'s agent did not get its first message: {log("a")}', 90)
+        kill(agent['pid'])
+        print('PASS a start at the relaying worker\'s own place, from the coordinator\'s app, runs there')
 
         def names(name):
             copy = temp / name / 's/vendetta/notifications/app-devices.json'

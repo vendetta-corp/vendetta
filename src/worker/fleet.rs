@@ -474,6 +474,17 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             .iter()
             .map(|place| place.place.as_str()),
     );
+    // This worker's own name, or `NAME/MACHINE`: its host or that machine,
+    // as it names them itself.
+    let me = crate::projects::registry::me();
+    if let (head, there) = crate::coordinator::places::split(&place)
+        && !me.is_empty()
+        && head == me
+    {
+        let mut own = args.clone();
+        own["place"] = json!(there);
+        return control.call_inner("create_agent", own).map(Some);
+    }
     let (worker, rest) = match crate::coordinator::places::parse(&place, |name| {
         workers.contains(name)
     }) {
