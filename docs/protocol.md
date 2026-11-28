@@ -1998,7 +1998,11 @@ the previous revision. `rollout_start` is refused while one runs or while a link
 worker's triple has no release. A rollout is `{revision, previous?, phase:
 "coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
 coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
-`healthy`, `failed`, or `rolled_back`.
+`healthy`, `failed`, or `rolled_back`. A worker also has `machines`, what its machines'
+update did once it was healthy (`started`, `running`, `done`, `failed`, or `unreachable`),
+and `machines_error`; it never moves the phase. `list_workers` lists each linked worker's
+`machines` with `outdated`, and `list_machines` marks a machine made from another image
+than this install's `outdated`.
 
 On the link, `release publish` sends `upload {worker_id, token, release}`, the archive
 as binary messages, and `upload_end`; the coordinator keeps only a release its uploader

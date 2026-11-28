@@ -165,7 +165,9 @@ It replaces what `install.sh` installed (the binaries, the web client, the apps)
 runs the harness installs, and restarts the scheduler and the worker on it, through
 their systemd or launchd units when they have one. When they do not run healthy
 within a minute, it puts the previous install back, restarts them again, and
-fails with `update_failed`. `vendetta update rollback` returns to what the last
+fails with `update_failed`. Once they run healthy, the worker's machines follow, as
+[`vendetta machine update-all`](/running/machines/#updates) moves them, in a job of its own.
+`vendetta update rollback` returns to what the last
 update replaced. A release is for one platform (`x86_64-linux`, `aarch64-macos`),
 and the computer that publishes it names its revision: `install.sh` from a clean
 checkout stamps it, else `--revision NAME`.
