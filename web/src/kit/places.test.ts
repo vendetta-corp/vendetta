@@ -66,6 +66,10 @@ describe("project records", () => {
     expect(parseProjects({ sessions: [{ name: "x", cwd: "/x" }] })).toEqual([]);
   });
 
+  it("names a worker's place by the worker, its machine as on it", () => {
+    expect(["host", "desk", "vm/box"].map(placeTitle)).toEqual(["This computer", "desk", "box on vm"]);
+  });
+
   it("offers Chats each place of the fleet that does not refuse, and starts it there by its id; this computer names nothing", () => {
     const fleet = structuredClone(records) as { projects: { places: Wire.ProjectPlace[] }[] };
     fleet.projects[0].places.push(

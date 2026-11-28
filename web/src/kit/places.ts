@@ -6,8 +6,12 @@ import type * as Wire from "./wire";
 /** The worker's own place. */
 export const HOST = "host";
 
-/** A place as a picker names it. */
-export const placeTitle = (place: string): string => (place === HOST ? "This computer" : place);
+/** A place as a picker names it: a worker by its name, its machine "box on vm"; `host` only reaches an app paired with a worker directly. */
+export function placeTitle(place: string): string {
+  if (place === HOST) return "This computer";
+  const at = place.indexOf("/");
+  return at < 0 ? place : `${place.slice(at + 1)} on ${place.slice(0, at)}`;
+}
 
 /** Its system and tags, as one line: "Linux · gpu, big". */
 export function placeDetail(place: Wire.ProjectPlace): string {

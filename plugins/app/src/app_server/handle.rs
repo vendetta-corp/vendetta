@@ -886,7 +886,13 @@ pub(super) fn spawn_call(
             );
             value = json!({"entries": history_entries(&value["entries"])});
         } else if method == "list_projects" {
-            let projects = projects(&value);
+            let mut projects = projects(&value);
+            {
+                let state = worker.hub.lock();
+                if let Some(own) = state.own_worker() {
+                    super::projections::name_places(&mut projects, &own.name, &state.worker_names);
+                }
+            }
             worker.hub.lock().set_projects(&projects)?;
             worker.hub.changed.notify_all();
             value = json!(projects);

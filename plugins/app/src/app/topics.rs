@@ -407,6 +407,11 @@ impl State {
         })
     }
 
+    /// On the coordinator's own app, the worker it is relayed through.
+    pub(crate) fn own_worker(&self) -> Option<&wire::TopicWorker> {
+        self.own_worker.as_ref()
+    }
+
     /// On the coordinator's own app, the worker it is relayed through; every
     /// bound chat it names changes with it.
     pub(crate) fn set_own_worker(&mut self, worker: Option<wire::TopicWorker>) {

@@ -277,6 +277,9 @@ pub(crate) struct State {
     /// The coordinator's workers and their app endpoints, for snapshots and
     /// welcomes; empty on a worker.
     pub workers: Vec<wire::WorkerAddress>,
+    /// Every worker's name, on the coordinator's own app: a project's places
+    /// are named by them.
+    pub worker_names: Vec<String>,
 }
 
 /// One of the router's bound chats, as it reports them to the hub.
@@ -404,6 +407,7 @@ impl Hub {
                 logos: HashMap::new(),
                 quiet: false,
                 workers: Vec::new(),
+                worker_names: Vec::new(),
             }),
             media: Mutex::new(media),
             changed: Condvar::new(),
