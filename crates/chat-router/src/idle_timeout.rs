@@ -71,6 +71,60 @@ pub(super) struct IdleStatus {
 }
 
 impl State {
+    /// The inactivity stop and held prompts of the chat at `destination` follow
+    /// its topic from key `old` to `new`.
+    pub(super) fn rekey_idle_records(&mut self, destination: &Destination, old: &str, new: &str) {
+        for stop in &mut self.idle_stops {
+            if stop.conversation_key == old && stop.destination == *destination {
+                new.clone_into(&mut stop.conversation_key);
+            }
+        }
+        for receipt in &mut self.held_inputs {
+            if receipt.conversation_key == old && receipt.destination == *destination {
+                new.clone_into(&mut receipt.conversation_key);
+            }
+        }
+    }
+
+    /// The inactivity stop and held prompts of the chat at `destination`, under
+    /// `key`, go with that chat.
+    pub(super) fn drop_idle_records(&mut self, destination: &Destination, key: &str) {
+        self.idle_stops
+            .retain(|stop| !(stop.conversation_key == key && stop.destination == *destination));
+        self.held_inputs.retain(|receipt| {
+            !(receipt.conversation_key == key && receipt.destination == *destination)
+        });
+    }
+
+    /// Inactivity stops and held prompts naming no topic of theirs, as
+    /// validation requires; each is logged.
+    pub(super) fn drop_orphan_idle_records(&mut self) {
+        let platform = self.platform.clone();
+        let owned = |topics: &[Topic], key: &str, destination: &Destination| {
+            topics.iter().any(|topic| {
+                topic.conversation_key == key && topic.destination.as_ref() == Some(destination)
+            })
+        };
+        let topics = std::mem::take(&mut self.topics);
+        self.idle_stops.retain(|stop| {
+            let kept = owned(&topics, &stop.conversation_key, &stop.destination);
+            if !kept {
+                let hash = vendetta_protocol::reference::conversation_hash(&stop.conversation_key);
+                eprintln!("{platform} messaging: dropped conversation {hash}'s inactivity stop, which names no topic of its");
+            }
+            kept
+        });
+        self.held_inputs.retain(|receipt| {
+            let kept = owned(&topics, &receipt.conversation_key, &receipt.destination);
+            if !kept {
+                let hash = vendetta_protocol::reference::conversation_hash(&receipt.conversation_key);
+                eprintln!("{platform} messaging: dropped conversation {hash}'s held prompts, which name no topic of theirs");
+            }
+            kept
+        });
+        self.topics = topics;
+    }
+
     pub(super) fn validate_idle_stops(&self) -> Result<()> {
         ensure!(
             self.idle_stops.len() <= MAX_TOPICS,

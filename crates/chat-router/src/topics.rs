@@ -655,13 +655,25 @@ impl Router {
         })
     }
 
-    /// Topic `index` now goes by `key`: what was kept by its old key goes.
+    /// Topic `index` now goes by `key`: what it keeps by its key follows, and
+    /// what was kept in memory by its old key goes.
     fn rekey(&mut self, index: usize, key: &str) {
-        let old = std::mem::replace(
-            &mut self.state.topics[index].conversation_key,
-            key.to_owned(),
-        );
-        self.state.topics[index].worker = self.own_worker(key);
+        let worker = self.own_worker(key);
+        let topic = &mut self.state.topics[index];
+        let old = std::mem::replace(&mut topic.conversation_key, key.to_owned());
+        topic.worker = worker;
+        // A provisional identity's conversation is its process.
+        if !topic.session_known {
+            key.clone_into(&mut topic.process_key);
+        }
+        topic.final_reference = topic
+            .final_reference
+            .take()
+            .and_then(|reference| machines::final_for_key(&reference, key));
+        if let Some(destination) = topic.destination.clone() {
+            self.state.rekey_idle_records(&destination, &old, key);
+            self.state.rekey_launch(&destination, &old, key);
+        }
         self.handles.remove(&old);
         self.synced_titles.remove(&old);
         self.archived_names.remove(&old);
@@ -680,7 +692,19 @@ impl Router {
         }
         let key = self.state.topics[newer].conversation_key.clone();
         let older_key = self.state.topics[older].conversation_key.clone();
+        // What its deleted chat held goes with it; a root binding names its new key.
+        if let Some(destination) = self.state.topics[newer].destination.clone() {
+            self.state.drop_idle_records(&destination, &key);
+            self.state.rekey_launch(&destination, &key, &older_key);
+        }
         let topic = &mut self.state.topics[newer];
+        if !topic.session_known {
+            older_key.clone_into(&mut topic.process_key);
+        }
+        topic.final_reference = topic
+            .final_reference
+            .take()
+            .and_then(|reference| machines::final_for_key(&reference, &older_key));
         topic.conversation_key = older_key;
         topic.deleted = true;
         topic.superseded = true;

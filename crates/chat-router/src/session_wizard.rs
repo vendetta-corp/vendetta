@@ -1143,6 +1143,16 @@ impl Launch {
 }
 
 impl State {
+    /// A root chat's completed launch at `destination` follows its topic from
+    /// key `old` to `new`, so the binding still holds.
+    pub(super) fn rekey_launch(&mut self, destination: &Destination, old: &str, new: &str) {
+        for launch in &mut self.session_launches {
+            if launch.destination == *destination && launch.completed.as_deref() == Some(old) {
+                launch.completed = Some(new.to_owned());
+            }
+        }
+    }
+
     pub(super) fn root_session_binding(&self, destination: &Destination, key: &str) -> bool {
         self.session_launches.iter().any(|launch| {
             launch.auto_bind

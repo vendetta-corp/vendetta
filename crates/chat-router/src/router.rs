@@ -1026,6 +1026,63 @@ fn valid_destination(destination: &Destination) -> bool {
 }
 
 impl State {
+    /// The state as it loads: one topic out of step with its key never keeps
+    /// the rest from loading. A delivered final's reference follows its
+    /// topic's key, or is cleared when it names another conversation; records
+    /// naming no topic of theirs go; and if the state still fails, the one
+    /// topic whose removal lets the rest load goes. Each is logged.
+    pub(crate) fn repaired(mut self, transport: &dyn Transport) -> Result<Self> {
+        let platform = self.platform.clone();
+        for topic in &mut self.topics {
+            let Some(reference) = &topic.final_reference else {
+                continue;
+            };
+            let own = reference.validate().is_ok() && reference.provider == topic.provider;
+            if own
+                && machines::final_conversation(reference).as_deref()
+                    == Some(topic.conversation_key.as_str())
+            {
+                continue;
+            }
+            let moved = own
+                .then(|| machines::final_for_key(reference, &topic.conversation_key))
+                .flatten();
+            let hash = vendetta_protocol::reference::conversation_hash(&topic.conversation_key);
+            let what = if moved.is_some() {
+                "follows its key"
+            } else {
+                "was cleared"
+            };
+            eprintln!("{platform} messaging: conversation {hash}'s delivered final {what}");
+            topic.final_reference = moved;
+        }
+        self.drop_orphan_idle_records();
+        let Err(error) = self.validate(transport) else {
+            return Ok(self);
+        };
+        // The rest of the state as it would load without one topic: the first
+        // whose removal lets it load goes.
+        let whole = serde_json::to_value(&self)?;
+        for (index, topic) in self.topics.iter().enumerate() {
+            let mut value = whole.clone();
+            if let Some(topics) = value.get_mut("topics").and_then(Value::as_array_mut) {
+                topics.remove(index);
+            }
+            let Ok(mut rest) = serde_json::from_value::<State>(value) else {
+                continue;
+            };
+            rest.drop_orphan_idle_records();
+            if rest.validate(transport).is_ok() {
+                let hash = vendetta_protocol::reference::conversation_hash(&topic.conversation_key);
+                eprintln!(
+                    "{platform} messaging: dropped conversation {hash}'s topic, which kept the state from loading: {error:#}"
+                );
+                return Ok(rest);
+            }
+        }
+        Err(error)
+    }
+
     pub(crate) fn validate(&self, transport: &dyn Transport) -> Result<()> {
         self.validate_scope(
             transport.platform(),
@@ -1616,7 +1673,7 @@ impl Router {
             secret_cards: Vec::new(),
             generation: 0,
         });
-        state.validate(transport.as_ref())?;
+        let state = state.repaired(transport.as_ref())?;
         let mut state = state;
         // An open question whose card the transport no longer shows, as the
         // app's after a restart, is shown again: its menus are forgotten, so the
