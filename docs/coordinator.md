@@ -12,7 +12,48 @@ and projects beside its own, and can prompt, answer, stop, or rename another wor
 agent. A worker that can't be reached drops out of the others' lists, and keeps serving
 its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)).
 
-## Run one
+## Set up a coordinator
+
+Pick an always-on computer; it can also run a worker. `install.sh` places the
+coordinator's service there (a systemd user unit, or the launchd agent
+`dev.vendetta.coordinator` on macOS) but leaves it off.
+
+- **Install** Vendetta there ([Install](install.md)).
+- **Set it up**: write its config and start it:
+
+  ```sh
+  vendetta coordinator setup --public-url https://vendetta-coordinator.TAILNET.ts.net
+  ```
+
+  `setup` writes `~/.config/vendetta/coordinator.toml` with `listen` (`--listen`,
+  default `127.0.0.1:8760`), `public_url`, and `master_worker` (`--master-worker NAME`)
+  when given, then enables and starts the service. It refuses to replace an existing
+  `coordinator.toml` without `--force`. Without a user service manager it starts
+  nothing; run `vendetta coordinator run` yourself.
+- **Expose it** over the tailnet. On the same computer's worker, with the
+  [Tailscale plugin](plugins.md#tailscale):
+
+  ```toml
+  [plugins.tailscale]
+  coordinator = "vendetta-coordinator"   # its Service name; "" serves it by port only
+  ```
+
+  The plugin serves the coordinator's `listen` port at `https://NODE.TAILNET.ts.net:8760`
+  at once, and at `https://vendetta-coordinator.TAILNET.ts.net` once you approve the
+  name. Or put your own TLS proxy in front of `listen`.
+- **Add workers**: `vendetta coordinator invite` here, then
+  `vendetta coordinator join URL CODE` on the worker ([Add a worker](#add-a-worker)).
+- **Pair apps**: pair them with a worker as usual (`vendetta app pair`, [Apps](apps.md)); while it
+  is linked they see the whole fleet.
+- **Check**: `vendetta coordinator workers` lists each worker `linked`; apps and clients
+  read the same from `list_workers`.
+
+To undo it, run `vendetta coordinator leave` on each worker, then stop the service:
+`systemctl --user disable --now vendetta-coordinator.service`, or on macOS
+`launchctl bootout gui/$(id -u)/dev.vendetta.coordinator` and
+`launchctl disable gui/$(id -u)/dev.vendetta.coordinator`.
+
+## Run one by hand
 
 The coordinator is the same `vendetta` binary, with its own config and state, so it can
 share a computer with a worker:
@@ -28,19 +69,13 @@ listen = "127.0.0.1:8760"     # loopback only
 vendetta coordinator run
 ```
 
-To keep it running, use the systemd user unit:
-
-```sh
-install -m 644 integrations/vendetta-coordinator.service ~/.config/systemd/user/
-systemctl --user enable --now vendetta-coordinator.service
-```
-
 `listen` takes loopback addresses only. To reach the coordinator from other
-computers, put TLS in front of it, with `tailscale serve --https=443 http://127.0.0.1:8760`
-or your own reverse proxy. Workers then join with the `https://` URL.
+computers, put TLS in front of it, with the Tailscale plugin's `coordinator` target
+(above), `tailscale serve --https=443 http://127.0.0.1:8760`, or your own reverse proxy.
+Workers then join with the `https://` URL.
 
-`coordinator.toml` takes `[coordinator]` and `[plugins.app]`, `[plugins.ntfy]`, and
-`[plugins.tailscale]`; any other section is refused.
+`coordinator.toml` takes `[coordinator]` and `[plugins.app]` and `[plugins.ntfy]`; any
+other section is refused.
 
 | Key | Default | |
 |---|---|---|
