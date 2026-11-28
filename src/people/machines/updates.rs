@@ -241,9 +241,16 @@ pub fn run(
     Ok(())
 }
 
+/// A local image's name as either runtime writes it: Podman prefixes one it
+/// built `localhost/`, and one loaded from Docker's save `docker.io/library/`.
+fn plain(tag: &str) -> &str {
+    tag.trim_start_matches("localhost/")
+        .trim_start_matches("docker.io/library/")
+}
+
 /// An image reference's repository, as either runtime writes it.
 fn repository(tag: &str) -> &str {
-    let tag = tag.trim_start_matches("localhost/");
+    let tag = plain(tag);
     match tag.rsplit_once(':') {
         Some((repository, version)) if !version.contains('/') => repository,
         _ => tag,
@@ -257,15 +264,12 @@ fn stale_tags(
     name: &str,
     keep: &HashSet<String>,
 ) -> Vec<String> {
-    let keep: HashSet<&str> = keep
-        .iter()
-        .map(|tag| tag.trim_start_matches("localhost/"))
-        .collect();
+    let keep: HashSet<&str> = keep.iter().map(|tag| plain(tag)).collect();
     images
         .iter()
         .flat_map(|image| &image.tags)
         .filter(|tag| repository(tag) == repository(name))
-        .filter(|tag| !keep.contains(tag.trim_start_matches("localhost/")))
+        .filter(|tag| !keep.contains(plain(tag)))
         .cloned()
         .collect()
 }
@@ -400,7 +404,7 @@ mod tests {
                 id: "2".into(),
                 tags: vec![
                     "localhost/vendetta-machine:old".into(),
-                    "vendetta-machine:older".into(),
+                    "docker.io/library/vendetta-machine:older".into(),
                 ],
                 layers: Vec::new(),
             },
@@ -416,7 +420,10 @@ mod tests {
         let keep: HashSet<String> = ["vendetta-machine:new".to_owned()].into();
         assert_eq!(
             stale_tags(&images, "vendetta-machine", &keep),
-            ["localhost/vendetta-machine:old", "vendetta-machine:older"]
+            [
+                "localhost/vendetta-machine:old",
+                "docker.io/library/vendetta-machine:older"
+            ]
         );
     }
 
