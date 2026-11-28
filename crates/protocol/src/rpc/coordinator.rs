@@ -328,7 +328,23 @@ pub struct ProjectsSyncReply {
     pub places: Vec<WorkerPlace>,
     #[serde(default)]
     pub trust: serde_json::Map<String, serde_json::Value>,
+    /// Each project's declared agents' bindings, by project id, as the
+    /// worker that runs its file last sent them ([`ProjectsBindings`]).
+    #[serde(default)]
+    pub bindings: serde_json::Map<String, serde_json::Value>,
 }
+
+/// The bindings of a project's declared agents, from the worker that runs
+/// its file: keys wrapped as their worker's, places by worker name, no
+/// folder. Another worker that comes to run the file takes them up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectsBindings {
+    pub id: String,
+    pub agents: Vec<serde_json::Value>,
+}
+
+request!(ProjectsBindings = "projects_bindings");
 
 /// `project_set` as the coordinator serves it: `default_place` as the
 /// caller names places. Answers the record as the caller sees it.

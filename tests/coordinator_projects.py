@@ -5,7 +5,8 @@ provider), and checkouts of one fixture repository whose origin is a bare reposi
 reached by its https URL. One record has checkouts on both workers; a launch from A on place
 `b` starts on B; the file's agent with `on = { machine = "b" }`, trusted on A, is started on B
 by A alone and stays there across A's restart; with the coordinator down, project_set and new
-trust are refused, and a checkout made meanwhile reaches B once it is back."""
+trust are refused, and a checkout made meanwhile reaches B once it is back; moving the Master
+to B moves the file's binding with it, and nothing is started again."""
 import contextlib
 import json
 import os
@@ -205,7 +206,10 @@ def main():
         assert 'coordinator_unreachable' in refused, refused
         refused = a['control'].call('trust_project', {'project_id': ID, 'trusted': False}, error=True)
         assert 'coordinator_unreachable' in refused, refused
-        assert remote().get('state') == 'running', remote()
+        # A cannot see B's agents now, so it shows the agent waiting, as for a stopped
+        # machine's; it still runs on B, and A starts nothing for it.
+        assert remote().get('state') in ('running', 'waiting'), remote()
+        assert len(agents(b)) == on_b, agents(b)
         side = temp / 'a/shop-side'
         git(a['checkout'], 'worktree', 'add', '-q', '-b', 'side', str(side))
         a['control'].call('create_agent', {'provider': 'omp', 'cwd': str(side)}, timeout=90)
@@ -218,6 +222,35 @@ def main():
         assert renamed['name'] == 'store', renamed
         waiting.wait(lambda: (project(b) or {}).get('name') == 'store', 'B did not get the rename', 30)
         print('PASS back up: A\'s new checkout reaches B, and project_set goes through again')
+
+        # The Master moved to B: B runs the file now, taking up the binding, so nothing starts again.
+        def declared_on_b():
+            return [agent for agent in agents(b) if (agent.get('declared') or {}).get('id') == 'remote']
+        def remote_on_b():
+            return next((agent for agent in (files(b).get(str(b['checkout'])) or {}).get('agents', [])
+                         if agent['id'] == 'remote'), {})
+        bound = remote().get('conversation_key')
+        assert bound and bound.startswith('vendetta:worker:'), remote()
+        on_b = len(agents(b))
+        (temp / 'coordinator/c/vendetta/coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{port}"\nmaster_worker = "b"\n')
+        waiting.wait(lambda: remote_on_b().get('state') == 'running',
+                     lambda: f'B did not take the declared agent up: {remote_on_b()} {files(b).keys()}', 90)
+        assert remote_on_b().get('place') == 'host', remote_on_b()
+        waiting.wait(lambda: str(a['checkout']) not in files(a), 'A still runs the project file', 60)
+        waiting.wait(lambda: len(declared_on_b()) == 1, lambda: f'B does not mark its declared agent: {agents(b)}',
+                     30)
+        inner = declared_on_b()[0]['conversation_key']
+        assert bound.endswith(f'/{len(inner)}:{inner}'), (bound, inner)
+        # A few of B's passes later, still one, on its place.
+        passes = [0]
+        def settled():
+            passes[0] += 1
+            return passes[0] >= 8 and remote_on_b().get('state') == 'running'
+        waiting.wait(settled, 'B did not settle', 30, every=.5)
+        assert len(agents(b)) == on_b, (on_b, agents(b))
+        assert remote_on_b().get('place') == 'host', remote_on_b()
+        print('PASS master_worker = "b" moves the file to B: its binding comes along, nothing starts again')
 
 
 if __name__ == '__main__':

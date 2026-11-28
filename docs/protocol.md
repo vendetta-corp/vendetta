@@ -1833,7 +1833,10 @@ its first sync only, its trust; it answers `{me, records, places, trust}`: every
 that worker names places, the other workers' places as `WORKER` or `WORKER/MACHINE` with
 `worker`, and the trust, which replaces the worker's copy. `projects_set {id, name?,
 default_place?}` answers the record; `projects_trust {id, trusted?}` sets or, with none,
-removes a project's trust. A change is told to the other workers as a `projects` event,
+removes a project's trust; `projects_bindings {id, agents}` keeps the bindings of its
+declared agents, from the worker that runs its file: keys wrapped as their worker's,
+places by worker name, no folder. The sync's answer carries them as `bindings`, by id,
+and a worker that comes to run that file takes them up. A change is told to the other workers as a `projects` event,
 and each syncs again. Each
 worker sends its `agents`, `history`, `machines`, `projects`, and `transcript` events
 on channel 0; the coordinator tells every other worker, whose subscribers then reread.

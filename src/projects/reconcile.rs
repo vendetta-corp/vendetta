@@ -371,6 +371,8 @@ impl Reconciler {
             self.find_roots();
             new_roots = !self.roots.is_subset(&before);
         }
+        // Before any file applies: bindings this worker now runs, taken up.
+        self.hand_over(heartbeat);
         let restarts: Vec<_> = std::mem::take(&mut *file::RESTARTS.lock().unwrap());
         for key in restarts {
             self.runs.remove(&key);
@@ -740,6 +742,12 @@ impl Reconciler {
                 continue;
             }
             if declared.untrusted || !trust.trusts(&declared.folder) {
+                continue;
+            }
+            // Another worker runs its project's file now.
+            if file::project_key(&declared.folder)
+                .is_some_and(|id| !crate::projects::registry::store().runs_declared(&id))
+            {
                 continue;
             }
             // The file's agent, else (the file gone or invalid, as after a
@@ -1827,6 +1835,91 @@ impl Reconciler {
         live
     }
 
+    /// With a coordinator, bindings move with their project: those of a
+    /// project this worker runs, and has none of, are taken up from the
+    /// coordinator's, under this worker's root; those of one another worker
+    /// runs now, which the coordinator holds, are dropped here (their agents
+    /// run on, that worker's to keep); and each changed one is sent up.
+    fn hand_over(&mut self, heartbeat: &vendetta_protocol::Heartbeat) {
+        let Some(me_id) = crate::worker::coordinator::worker_id() else {
+            return;
+        };
+        let me = crate::projects::registry::me();
+        if me.is_empty() {
+            return;
+        }
+        let projects = crate::projects::registry::store();
+        let shared = crate::projects::registry::bindings();
+        let fleet: HashSet<String> = crate::projects::registry::fleet_places()
+            .into_iter()
+            .map(|place| place.place)
+            .collect();
+        let roots: HashMap<String, String> = self
+            .roots
+            .iter()
+            .filter_map(|root| Some((file::project_key(root)?, root.clone())))
+            .filter(|(id, _)| projects.runs_declared(id))
+            .collect();
+        let held = |id: &str| -> Vec<Value> {
+            shared
+                .get(id)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut sends: Vec<(String, Vec<Value>)> = Vec::new();
+        let handed = file::update(|store| {
+            let key_of = |declared: &Declared| file::project_key(&declared.folder);
+            store.agents.retain(|declared| match key_of(declared) {
+                Some(id) => {
+                    roots.contains_key(&id)
+                        || !shared.contains_key(&id)
+                        || projects.runs_declared(&id)
+                }
+                None => true,
+            });
+            for (id, root) in &roots {
+                if store
+                    .agents
+                    .iter()
+                    .any(|declared| key_of(declared).as_deref() == Some(id))
+                {
+                    continue;
+                }
+                let taken: Vec<Declared> = held(id)
+                    .into_iter()
+                    .filter_map(|agent| taken_binding(agent, root, &me_id, &me))
+                    .collect();
+                store.agents.extend(taken);
+            }
+            for id in roots.keys() {
+                let mine: Vec<Value> = store
+                    .agents
+                    .iter()
+                    .filter(|declared| key_of(declared).as_deref() == Some(id))
+                    .filter_map(|declared| shared_binding(declared, &me_id, &me, &fleet))
+                    .collect();
+                if mine != held(id) {
+                    sends.push((id.clone(), mine));
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = handed {
+            eprintln!("Project files: bindings not handed over: {error:#}");
+            return;
+        }
+        for (id, agents) in sends {
+            if !crate::worker::fleet::linked() {
+                break;
+            }
+            heartbeat.beat();
+            if let Err(error) = crate::projects::registry::share_bindings(&id, agents) {
+                eprintln!("Project files: bindings of {id} not sent: {error:#}");
+            }
+        }
+    }
+
     /// The other workers' places, and while an agent of ours is placed on
     /// one, their agents as the fleet lists them.
     fn fleet_pass(&mut self) {
@@ -2569,6 +2662,64 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
     }
 }
 
+/// A binding as the coordinator keeps it: no folder, its keys wrapped as
+/// their worker's, its place by worker name (`me` for this worker's own).
+fn shared_binding(
+    declared: &Declared,
+    me_id: &str,
+    me: &str,
+    fleet: &HashSet<String>,
+) -> Option<Value> {
+    let mut agent = declared.clone();
+    agent.folder = String::new();
+    for key in [&mut agent.process_key, &mut agent.conversation_key]
+        .into_iter()
+        .flatten()
+    {
+        if vendetta_protocol::worker_identity(key).is_none()
+            && let Some(wrapped) = vendetta_protocol::worker_key(me_id, key)
+        {
+            *key = wrapped;
+        }
+    }
+    if let Some(placed) = &mut agent.place {
+        use vendetta_protocol::rpc::projects::HOST;
+        placed.place = if placed.place == HOST {
+            me.to_owned()
+        } else if fleet.contains(&placed.place) {
+            placed.place.clone()
+        } else {
+            format!("{me}/{}", placed.place)
+        };
+    }
+    serde_json::to_value(agent).ok()
+}
+
+/// A binding the coordinator keeps, as this worker runs it in `folder`:
+/// its own keys unwrapped, its own places `host` and its machines'.
+fn taken_binding(agent: Value, folder: &str, me_id: &str, me: &str) -> Option<Declared> {
+    let mut agent: Declared = serde_json::from_value(agent).ok()?;
+    agent.folder = folder.to_owned();
+    for key in [&mut agent.process_key, &mut agent.conversation_key]
+        .into_iter()
+        .flatten()
+    {
+        if let Some((owner, inner)) = vendetta_protocol::worker_identity(key)
+            && owner == me_id
+        {
+            *key = inner.to_owned();
+        }
+    }
+    if let Some(placed) = &mut agent.place {
+        if placed.place == me {
+            placed.place = vendetta_protocol::rpc::projects::HOST.into();
+        } else if let Some(machine) = placed.place.strip_prefix(&format!("{me}/")) {
+            placed.place = machine.to_owned();
+        }
+    }
+    Some(agent)
+}
+
 /// An agent's `cwd` in the file, resolved in its file's root, as it is in
 /// checkout `root`.
 fn cwd_in(folder: &str, cwd: &str, root: &str) -> String {
@@ -2833,6 +2984,37 @@ mod tests {
     fn a_pass_that_started_an_agent_is_followed_at_once() {
         assert_eq!(next_pass(true), None);
         assert_eq!(next_pass(false), Some(PASS));
+    }
+
+    #[test]
+    fn a_binding_moves_between_workers_as_each_names_it() {
+        let inner = vendetta_protocol::conversation_key("boot", "omp", 7, "11", "session");
+        let (a, b) = ("00112233aabbccdd", "ffeeddccbbaa9988");
+        let mut on_b = bound("/a/shop", None);
+        on_b.conversation_key = vendetta_protocol::worker_key(b, &inner);
+        on_b.place = Some(crate::projects::placement::Placed {
+            place: "b".into(),
+            root: "/b/shop".into(),
+            selector: "machine = \"b\"".into(),
+        });
+        let fleet: HashSet<String> = ["b".to_owned()].into();
+        let shared = shared_binding(&on_b, a, "a", &fleet).unwrap();
+        assert_eq!(shared["folder"], "");
+        assert_eq!(shared["place"]["place"], "b");
+        // B takes it up as its own: its key unwrapped, on its host.
+        let taken = taken_binding(shared, "/b/shop", b, "b").unwrap();
+        assert_eq!(taken.folder, "/b/shop");
+        assert_eq!(taken.conversation_key.as_deref(), Some(inner.as_str()));
+        let placed = taken.place.clone().unwrap();
+        assert_eq!(
+            (placed.place.as_str(), placed.root.as_str()),
+            ("host", "/b/shop")
+        );
+        // And sent back from B, A reads it as it was.
+        let back = shared_binding(&taken, b, "b", &HashSet::new()).unwrap();
+        let again = taken_binding(back, "/a/shop", a, "a").unwrap();
+        assert_eq!(again.conversation_key, on_b.conversation_key);
+        assert_eq!(again.place, on_b.place);
     }
 
     #[test]

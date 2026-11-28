@@ -21,7 +21,8 @@ use std::{
 };
 use vendetta_protocol::rpc::{
     coordinator::{
-        ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust, Worker, WorkerPlace,
+        ProjectsBindings, ProjectsSet, ProjectsSync, ProjectsSyncReply, ProjectsTrust, Worker,
+        WorkerPlace,
     },
     projects::{CHATS_ID, Checkout, HOST, ProjectRecord, refusals},
 };
@@ -30,6 +31,7 @@ const MAX_RECORDS: usize = 2000;
 const MAX_CHECKOUTS: usize = 64;
 const MAX_PLACES: usize = 64;
 const MAX_TRUSTED: usize = 256;
+const MAX_BINDINGS: usize = 128;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct File {
@@ -41,6 +43,9 @@ struct File {
     places: BTreeMap<String, Vec<WorkerPlace>>,
     #[serde(default)]
     trust: Map<String, Value>,
+    /// Each project's declared agents' bindings, as its file's worker sent them.
+    #[serde(default)]
+    bindings: Map<String, Value>,
     /// Workers that synced once: only a first sync's trust is taken.
     #[serde(default)]
     synced: BTreeSet<String>,
@@ -226,6 +231,26 @@ impl Projects {
                 }
                 Value::Object(Map::new())
             }
+            "projects_bindings" => {
+                let bindings: ProjectsBindings = serde_json::from_value(params)?;
+                ensure!(
+                    file.projects.iter().any(|record| record.id == bindings.id),
+                    "{}: no project has the id {}",
+                    refusals::UNKNOWN,
+                    bindings.id
+                );
+                ensure!(
+                    bindings.agents.len() <= MAX_BINDINGS,
+                    "At most {MAX_BINDINGS} declared agents a project"
+                );
+                if bindings.agents.is_empty() {
+                    file.bindings.remove(&bindings.id);
+                } else {
+                    file.bindings
+                        .insert(bindings.id, Value::Array(bindings.agents));
+                }
+                Value::Object(Map::new())
+            }
             _ => bail!("Unknown method {method} on the coordinator's link"),
         };
         let changed = *file != before;
@@ -351,6 +376,7 @@ fn reply(file: &File, view: &View) -> ProjectsSyncReply {
         records,
         places,
         trust: file.trust.clone(),
+        bindings: file.bindings.clone(),
     }
 }
 
