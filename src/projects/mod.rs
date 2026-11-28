@@ -1,11 +1,12 @@
 //! Projects: `vendetta.toml`, the file of a project's always-running agents and
 //! schedules (`file`), the worker's reconciler for it (`reconcile`), and each
-//! project's colour (`colors`); projects as records (`registry`) and what
-//! repository a folder is in (`identity`).
+//! project's colour (`colors`); projects as records (`registry`), what
+//! repository a folder is in (`identity`), and where a project's agent starts (`placing`).
 
 pub(crate) mod branch;
 pub(crate) mod colors;
 pub(crate) mod file;
 pub(crate) mod identity;
+pub(crate) mod placing;
 pub(crate) mod reconcile;
 pub(crate) mod registry;
