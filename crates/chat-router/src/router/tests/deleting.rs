@@ -426,14 +426,37 @@ fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it(
             "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back"
         ]
     );
-    // Linked, the worker answers for it: missing from the fleet's history, it is gone.
+    // Linked, unable to tell whether that worker is: it may be down, never "delete it".
     harness.lock().linked = true;
     update(&mut router, &harness, 2, "again", false);
     router.tick().unwrap();
     assert!(
         sent_texts(&harness)
-            .iter()
-            .any(|text| text.contains("its saved conversation is gone"))
+            .last()
+            .unwrap()
+            .contains("it may be down")
+    );
+    // Where the coordinator answers: that worker, by name, is not linked.
+    harness.lock().workers = Some(json!({"workers": [
+        {"id": "00112233aabbccdd", "name": "b", "state": "unreachable"}]}));
+    update(&mut router, &harness, 3, "once more", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .last()
+            .unwrap()
+            .contains("runs on worker b, which can't be reached now")
+    );
+    // That worker linked, its listings lack it: gone.
+    harness.lock().workers = Some(json!({"workers": [
+        {"id": "00112233aabbccdd", "name": "b", "state": "linked"}]}));
+    update(&mut router, &harness, 4, "and again", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .last()
+            .unwrap()
+            .contains("its saved conversation is gone")
     );
 }
 
