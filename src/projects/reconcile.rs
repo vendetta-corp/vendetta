@@ -231,6 +231,10 @@ struct Reconciler {
     routed: Option<Control>,
     /// The machines as this pass sees them.
     view: crate::people::machines::project_file::View,
+    /// With a coordinator: the other workers' places, and their agents
+    /// this pass, while one of ours is placed there.
+    fleet: HashSet<String>,
+    fleet_live: Vec<Value>,
     /// What each machine was last told its declared agents are, and when.
     told: HashMap<String, (Vec<String>, Instant)>,
     /// Declared agents told to the owner as waiting for a machine, until placed.
@@ -263,6 +267,8 @@ impl Reconciler {
             control: None,
             routed: None,
             view: Default::default(),
+            fleet: HashSet::new(),
+            fleet_live: Vec::new(),
             told: HashMap::new(),
             waiting: HashSet::new(),
             live: None,
@@ -397,6 +403,7 @@ impl Reconciler {
             self.apply(&trust)?;
         }
         heartbeat.beat();
+        self.fleet_pass();
         if self.live.is_some() {
             self.agents(&trust, heartbeat)?;
         }
@@ -509,6 +516,10 @@ impl Reconciler {
         }
         let kept: HashSet<&String> = by_project.values().collect();
         roots.retain(|root| kept.contains(root) || file::project_key(root).is_none());
+        // With a coordinator, one worker of those with a checkout runs a
+        // project's declared agents: the others leave its file alone.
+        let projects = crate::projects::registry::store();
+        roots.retain(|root| file::project_key(root).is_none_or(|key| projects.runs_declared(&key)));
         self.known_as = roots
             .iter()
             .filter_map(|root| {
@@ -758,7 +769,7 @@ impl Reconciler {
                 continue;
             }
             self.waiting.remove(&key);
-            let machine = self.view.of(declared.root());
+            let machine = self.away(declared);
             let run = self.runs.entry(key.clone()).or_default();
             if let Some(agent) = found {
                 run.exited = None;
@@ -1078,10 +1089,8 @@ impl Reconciler {
     ) -> Result<()> {
         let key = (declared.folder.clone(), declared.id.clone());
         let (folder, id) = key.clone();
-        let machine = self
-            .view
-            .of(declared.root())
-            .map(|(name, _)| name.to_owned());
+        let worker = self.worker_place(declared);
+        let machine = self.away(declared).map(|(name, _)| name);
         // Its folder is checked at every launch, not only when the file
         // changes; a machine's clone only by its path, never opened here.
         let inside = match &machine {
@@ -1120,6 +1129,17 @@ impl Reconciler {
         let spec = &placed;
         let choice = choice_for(spec, store, &declared.folder);
         let result = match (&declared.session_id, &machine) {
+            (Some(_), Some(place)) if worker.is_some() => {
+                self.resume_elsewhere(declared, spec, place, heartbeat)
+            }
+            (None, Some(place)) if worker.is_some() => self.fresh_elsewhere(
+                spec,
+                project,
+                place,
+                &choice,
+                heartbeat,
+                &(folder.clone(), id.clone(), claimed),
+            ),
             (Some(_), Some(machine)) => self.resume_in_machine(declared, spec, machine, heartbeat),
             (None, Some(machine)) => self.fresh_in_machine(
                 spec,
@@ -1371,6 +1391,126 @@ impl Reconciler {
             }
         }
         Ok(found.started(note))
+    }
+
+    /// A first start on another worker's place (`WORKER` or
+    /// `WORKER/MACHINE`), through the coordinator: as [`Self::fresh`], found
+    /// by its pane in the fleet's listing.
+    fn fresh_elsewhere(
+        &mut self,
+        spec: &file::Agent,
+        project: &str,
+        place: &str,
+        choice: &crate::agents::harnesses::Choice,
+        heartbeat: &vendetta_protocol::Heartbeat,
+        claim: &(String, String, i64),
+    ) -> std::result::Result<Started, Failed> {
+        let control = self.routed().map_err(Failed::Certain)?;
+        let mut args = create_args(spec, project, choice);
+        args["place"] = json!(place);
+        let receipt = control
+            .call("create_agent", args)
+            .map_err(machine_failure)?;
+        heartbeat.beat();
+        let worker = place.split('/').next().unwrap_or_default().to_owned();
+        let pane = receipt["pane"]
+            .as_str()
+            .or_else(|| receipt["machine"]["pane"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if pane.is_empty() {
+            return Err(Failed::Uncertain(anyhow::anyhow!(
+                "The launch on {place} named no pane"
+            )));
+        }
+        let provider = &spec.provider;
+        let ours = |agent: &Value| {
+            agent["worker_name"] == worker.as_str()
+                && (agent["pane"] == pane.as_str() || agent["machine"]["pane"] == pane.as_str())
+                && agent["provider"] == provider.as_str()
+        };
+        let found = await_listed(control, &ours, false, false, MACHINE_STARTUP, heartbeat)
+            .map_err(|error| never_showed(false, error))?;
+        let _ = record_found(
+            claim,
+            &found.process_key,
+            &found.conversation_key,
+            found.session_id.as_deref(),
+            false,
+        );
+        let mut note = None;
+        if let Some(brief) = spec.brief.as_ref().filter(|_| !spec.manager) {
+            match await_listed(control, &ours, true, false, MACHINE_STARTUP, heartbeat) {
+                Ok(ready) => {
+                    heartbeat.beat();
+                    note = brief_note(control.send_as_worker(&ready.id, brief, "Project brief"));
+                    heartbeat.beat();
+                    return Ok(ready.started(note));
+                }
+                Err(error) => note = Some(format!("its brief was not sent: {error:#}")),
+            }
+        }
+        Ok(found.started(note))
+    }
+
+    /// Resumes a declared agent's conversation on the other worker it ran
+    /// on, through the coordinator. One no longer in the fleet's history
+    /// while that worker is listed is gone.
+    fn resume_elsewhere(
+        &mut self,
+        declared: &Declared,
+        spec: &file::Agent,
+        place: &str,
+        heartbeat: &vendetta_protocol::Heartbeat,
+    ) -> std::result::Result<Started, Failed> {
+        let conversation = declared
+            .conversation_key
+            .clone()
+            .context("No conversation recorded to resume")
+            .map_err(Failed::Certain)?;
+        let worker = place.split('/').next().unwrap_or_default().to_owned();
+        let control = self.routed().map_err(Failed::Certain)?;
+        let history = control
+            .call("list_history", json!({"limit": 2000}))
+            .map_err(Failed::Certain)?;
+        let entries = history["entries"].as_array().cloned().unwrap_or_default();
+        let Some(entry) = entries
+            .iter()
+            .find(|entry| entry["conversation_key"] == conversation.as_str())
+        else {
+            // Only a worker whose history is listed says what is gone.
+            if entries
+                .iter()
+                .any(|entry| entry["worker_name"] == worker.as_str())
+            {
+                return Err(Failed::Gone(anyhow::anyhow!(
+                    "its conversation is no longer in {worker}'s history"
+                )));
+            }
+            return Err(Failed::Certain(anyhow::anyhow!(
+                "{worker}'s history cannot be read now"
+            )));
+        };
+        let id = entry["id"].as_str().unwrap_or_default().to_owned();
+        control
+            .call("resume_agent", json!({"id": id}))
+            .map_err(machine_failure)?;
+        heartbeat.beat();
+        let provider = &spec.provider;
+        let mut found = await_listed(
+            control,
+            &|agent| {
+                agent["conversation_key"] == conversation.as_str()
+                    && agent["provider"] == provider.as_str()
+            },
+            false,
+            false,
+            MACHINE_STARTUP,
+            heartbeat,
+        )
+        .map_err(|error| never_showed(true, error))?;
+        found.session_id = found.session_id.or_else(|| declared.session_id.clone());
+        Ok(found.started(None))
     }
 
     /// Resumes a declared agent's conversation in its machine, whose own
@@ -1683,7 +1823,57 @@ impl Reconciler {
     fn everyone(&self) -> Vec<Value> {
         let mut live: Vec<Value> = self.live.as_deref().cloned().unwrap_or_default();
         live.extend(self.view.live.iter().cloned());
+        live.extend(self.fleet_live.iter().cloned());
         live
+    }
+
+    /// The other workers' places, and while an agent of ours is placed on
+    /// one, their agents as the fleet lists them.
+    fn fleet_pass(&mut self) {
+        self.fleet = crate::projects::registry::fleet_places()
+            .into_iter()
+            .map(|place| place.place)
+            .collect();
+        self.fleet_live.clear();
+        let placed = !self.fleet.is_empty()
+            && file::current().is_ok_and(|store| {
+                store.agents.iter().any(|agent| {
+                    agent.active()
+                        && agent
+                            .place
+                            .as_ref()
+                            .is_some_and(|placed| self.fleet.contains(&placed.place))
+                })
+            });
+        if !placed || !crate::worker::fleet::linked() {
+            return;
+        }
+        if let Ok(control) = self.routed() {
+            self.fleet_live = listed(control)
+                .into_iter()
+                .filter(|agent| agent.get("worker").is_some())
+                .collect();
+        }
+    }
+
+    /// The other worker a declared agent is placed on, by its place name.
+    fn worker_place(&self, declared: &Declared) -> Option<String> {
+        declared
+            .place
+            .as_ref()
+            .filter(|placed| self.fleet.contains(&placed.place))
+            .map(|placed| placed.place.clone())
+    }
+
+    /// Where a declared agent runs away from this worker's host: a machine
+    /// or another worker, and whether it can be reached now.
+    fn away(&self, declared: &Declared) -> Option<(String, bool)> {
+        if let Some(place) = self.worker_place(declared) {
+            return Some((place, crate::worker::fleet::linked()));
+        }
+        self.view
+            .of(declared.root())
+            .map(|(name, up)| (name.to_owned(), up))
     }
 
     fn publish(&self, trust: &file::Trust) {
@@ -2342,10 +2532,32 @@ fn places_for(folder: &str) -> crate::projects::placement::Places {
             });
         }
     }
+    // With a coordinator, each other worker's checkout of it: on `WORKER`
+    // or `WORKER/MACHINE`, its main checkout there when it has several.
+    let fleet = crate::projects::registry::fleet_places();
+    let mut theirs: Vec<&vendetta_protocol::rpc::projects::Checkout> = record
+        .into_iter()
+        .flat_map(|record| record.checkouts.iter())
+        .filter(|checkout| !checkout.worker.is_empty() && checkout.state == CheckoutState::Present)
+        .collect();
+    theirs.sort_by_key(|checkout| checkout.path.len());
+    let local = candidates.len();
+    for checkout in theirs {
+        if candidates.iter().any(|c| c.place == checkout.place) {
+            continue;
+        }
+        let known = fleet.iter().find(|place| place.place == checkout.place);
+        candidates.push(Candidate {
+            place: checkout.place.clone(),
+            root: checkout.path.clone(),
+            os: known.map(|place| place.os.clone()).unwrap_or_default(),
+            tags: known.map(|place| place.tags.clone()).unwrap_or_default(),
+        });
+    }
     // A container project's agents run in its machine unless its record says otherwise.
     let default = record
         .map(|record| record.default_place.clone())
-        .filter(|place| place != HOST || candidates.iter().all(|c| c.place == HOST))
+        .filter(|place| place != HOST || candidates[..local].iter().all(|c| c.place == HOST))
         .or_else(|| {
             crate::people::machines::project_file::machine_of(folder)
                 .map(|link| link.machine.name.clone())

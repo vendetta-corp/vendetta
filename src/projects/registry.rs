@@ -1122,6 +1122,75 @@ mod tests {
     }
 
     #[test]
+    fn a_coordinated_cache_keeps_its_own_checkouts_and_takes_the_others() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let state = base.join("state");
+        let repo = base.join("api");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://git.example.dev/o/api.git",
+            ],
+        );
+        let (here, _) = observe_in(&state, repo.to_str().unwrap(), 1).unwrap();
+        let theirs = Checkout {
+            worker: "bbbb".into(),
+            place: "beta".into(),
+            path: "/b/api".into(),
+            seen_ms: 2,
+            state: CheckoutState::Present,
+        };
+        let reply = ProjectsSyncReply {
+            me: "alpha".into(),
+            records: vec![ProjectRecord {
+                id: here.id.clone(),
+                name: "web".into(),
+                default_place: "beta".into(),
+                checkouts: vec![theirs.clone()],
+                ..ProjectRecord::default()
+            }],
+            places: vec![WorkerPlace {
+                place: "beta".into(),
+                worker: "bbbb".into(),
+                os: "linux".into(),
+                tags: Vec::new(),
+            }],
+            trust: Default::default(),
+        };
+        assert!(adopt_in(&state, reply.clone()).unwrap());
+        assert!(!adopt_in(&state, reply).unwrap());
+        let records = records_in(&state, 3, Some(&[]), true).unwrap();
+        let api = records.iter().find(|r| r.id == here.id).unwrap();
+        assert_eq!(
+            (api.name.as_str(), api.default_place.as_str()),
+            ("web", "beta")
+        );
+        assert_eq!(api.checkouts.len(), 2);
+        assert!(api.checkouts.contains(&theirs));
+        // One worker runs its declared agents: the Master's when it has a
+        // checkout, else the first by name.
+        let saved = read(&state).unwrap();
+        assert!(runs_declared_in(&saved, &here.id, None));
+        assert!(!runs_declared_in(&saved, &here.id, Some("beta")));
+        assert!(runs_declared_in(&saved, &here.id, Some("gamma")));
+        let mut renamed = saved.clone();
+        renamed.me = "zeta".into();
+        assert!(!runs_declared_in(&renamed, &here.id, None));
+        assert!(runs_declared_in(&renamed, &here.id, Some("zeta")));
+        // Alone again: the others' checkouts and places go.
+        let records = records_in(&state, 4, Some(&[]), false).unwrap();
+        let api = records.iter().find(|r| r.id == here.id).unwrap();
+        assert!(api.checkouts.iter().all(|c| c.worker.is_empty()));
+        assert!(read(&state).unwrap().places.is_empty());
+    }
+
+    #[test]
     fn names_and_places_are_set_one_by_one() {
         let temp = tempfile::tempdir().unwrap();
         let base = temp.path().canonicalize().unwrap();
