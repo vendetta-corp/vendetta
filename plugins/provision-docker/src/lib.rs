@@ -432,8 +432,11 @@ impl Runtime {
     }
 
     fn user_namespace(&self, arguments: &mut Vec<String>) {
-        if self.kind == Kind::Podman {
-            // The owner is uid 1000 inside, so binds' files stay theirs.
+        // The owner is uid 1000 inside, so binds' files stay theirs. A box's
+        // machines bind nothing, and keep-id has rootless Podman copy and
+        // re-own the whole image for each new one (seconds here, minutes on
+        // a small box), so they run in Podman's own mapping.
+        if self.kind == Kind::Podman && self.ssh.is_none() {
             arguments.push("--userns=keep-id:uid=1000,gid=1000".into());
         }
     }

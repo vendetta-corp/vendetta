@@ -1086,6 +1086,7 @@ pub fn finished(context: &Machines, machine: &Machine) -> bool {
 
 fn finish_box(context: &Machines, machine: &Machine) -> Result<()> {
     let runtime = context.on(machine)?;
+    super::boxes::own_volumes(&runtime, machine)?;
     super::boxes::make_clone(&runtime, machine, origin_url(machine).as_deref())?;
     super::boxes::sync(&runtime, machine)
 }
