@@ -130,6 +130,39 @@ running processes keep their old code until restarted:
 
 Gemini hooks use the new binary on their next event. Codex's hooks run its harness's binary once `vendetta install codex` rewrites them, which `install.sh` does; approve them under `/hooks` in Codex.
 
+### Releases
+
+One computer that ran `install.sh` can update the others from its install,
+without a checkout there:
+
+```sh
+vendetta release publish --to ~/releases   # packs this install, signed: ~/releases/REVISION-PLATFORM
+vendetta release key                        # its release key
+```
+
+On each other computer, trust that key once in `config.toml`, then install
+the release:
+
+```toml
+[coordinator]
+release_keys = ["KEY"]   # releases this computer installs, beside its own
+```
+
+```sh
+vendetta update apply ~/releases/REVISION-PLATFORM
+```
+
+`update apply` refuses a release whose key is not trusted, whose signature does
+not check, or whose files differ from what was signed, before changing anything.
+It replaces what `install.sh` installed (the binaries, the web client, the apps),
+runs the harness installs, and restarts the scheduler and the worker on it, through
+their systemd or launchd units when they have one. When they do not run healthy
+within a minute, it puts the previous install back, restarts them again, and
+fails with `update_failed`. `vendetta update rollback` returns to what the last
+update replaced. A release is for one platform (`x86_64-linux`, `aarch64-macos`),
+and the computer that publishes it names its revision: `install.sh` from a clean
+checkout stamps it, else `--revision NAME`.
+
 ### macOS
 
 `install.sh` works the same on macOS 13 or newer, with tmux from Homebrew. There,

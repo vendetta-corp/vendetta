@@ -1014,7 +1014,12 @@ before = ["itest"]
 
 [[test]]
 run = "python3 tests/install_binary.py"
-paths = ["install.sh", "src/main.rs", "tests/install_binary.py"]
+paths = ["install.sh", "integrations/binaries.txt", "src/main.rs", "tests/install_binary.py"]
+before = ["itest"]
+
+[[test]]
+run = "python3 tests/update.py"
+paths = ["src/update/**", "integrations/binaries.txt", "src/worker/notifications.rs", "src/people/sharing/mod.rs", "src/config.rs", "crates/scheduler/src/lib.rs", "crates/protocol/src/rpc/coordinator.rs", "tests/update.py"]
 before = ["itest"]
 
 [[test]]

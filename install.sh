@@ -19,12 +19,12 @@ install_binary() (
     mv -f -- "$temporary" "$destination"
 )
 
-# Every `bin` line of LIST (integrations/binaries.txt) in order, but the optional ones, which
+# Every `bin` line of LIST (integrations/binaries.txt) into BIN in order, but the optional ones, which
 # main builds where its platform allows. A harness's (`install`) runs its install once placed:
 # its hooks and Mod name its binary, so they move before `vendetta` is replaced.
 install_binaries() (
     set -euo pipefail
-    local list="$1" kind name rest flag source run optional
+    local list="$1" bin="$2" kind name rest flag source run optional
     while read -r kind name rest; do
         [[ "$kind" == bin ]] || continue
         source="target/release/$name" run="" optional=""
@@ -37,13 +37,13 @@ install_binaries() (
             esac
         done
         [[ -z "$optional" ]] || continue
-        install_binary "$source" "$HOME/.local/bin/$name"
+        install_binary "$source" "$bin/$name"
         if [[ -n "$run" ]]; then
-            "$HOME/.local/bin/$name" install \
+            "$bin/$name" install \
                 || printf 'Skipped `%s install`; rerun it once its provider is installed.\n' "$name" >&2
         fi
         if [[ "$name" == vendetta ]]; then
-            ln -sfn vendetta "$HOME/.local/bin/vt"
+            ln -sfn vendetta "$bin/vt"
         fi
     done < <(grep -v '^[[:space:]]*#' -- "$list")
 )
@@ -213,7 +213,7 @@ main() {
     fi
     cargo build --release --locked
     mkdir -p "$HOME/.local/bin" "${XDG_CONFIG_HOME:-$HOME/.config}/vendetta"
-    install_binaries integrations/binaries.txt
+    install_binaries integrations/binaries.txt "$HOME/.local/bin"
     if [[ "$(uname -s)" == Darwin ]]; then
         # The macOS HUD draws through the Vendetta app; this is its core.
         cargo build --release --locked -p vendetta-hud

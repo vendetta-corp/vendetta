@@ -696,3 +696,8 @@ previous_file = ["["] # the previous file of a diff
 # [[secrets.allow]]
 # item = "pass://Agents/GitHub PAT"
 # projects = ["vendetta"]
+
+# Releases this computer installs with `vendetta update apply` (docs/install.md, "Releases"),
+# beside its own: other computers' `vendetta release key`.
+# [coordinator]
+# release_keys = ["BASE64 KEY"]

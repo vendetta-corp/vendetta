@@ -6,6 +6,7 @@
 mod apply;
 pub(crate) mod identity;
 pub(crate) mod layout;
+mod machines;
 mod publish;
 mod restart;
 
