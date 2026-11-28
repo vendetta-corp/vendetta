@@ -1310,7 +1310,7 @@ fn changes(before: &[Record], after: &[Record]) -> Vec<Change> {
 
 /// What the coordinator answers a commit: its version after it, and the
 /// changed records as it keeps them, each with its target.
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Committed {
     pub version: u64,
     pub records: Vec<Record>,
@@ -1356,8 +1356,16 @@ fn fires_here(me: Option<&str>, record: &Record) -> bool {
 /// time, this worker's own schedules are recorded with the coordinator
 /// first. Whether the cache changed.
 pub fn cache(agents: &dyn Agents, version: u64, records: Vec<Record>) -> Result<bool> {
+    cache_at(agents, &Paths::new()?, version, records)
+}
+
+fn cache_at(
+    agents: &dyn Agents,
+    paths: &Paths,
+    version: u64,
+    records: Vec<Record>,
+) -> Result<bool> {
     let me = agents.coordinated().context("No coordinator")?;
-    let paths = Paths::new()?;
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
     if state.coordinator.as_deref() != Some(me.as_str()) {
@@ -1430,7 +1438,10 @@ pub fn ran_as(record: &mut Record, runs: &Record) {
 /// Tells the coordinator the claims it has not heard, on relink: each
 /// recorded or refused leaves the list; one it cannot take yet stays.
 pub fn sync_claims(agents: &dyn Agents) -> Result<()> {
-    let paths = Paths::new()?;
+    sync_claims_at(agents, &Paths::new()?)
+}
+
+fn sync_claims_at(agents: &dyn Agents, paths: &Paths) -> Result<()> {
     if paths.state()?.unsynced.is_empty() {
         return Ok(());
     }
@@ -1453,7 +1464,10 @@ pub fn sync_claims(agents: &dyn Agents) -> Result<()> {
 /// This worker left its coordinator: it keeps the schedules it was the
 /// target of, as its own again, and forgets the others.
 pub fn left(me: &str) -> Result<()> {
-    let paths = Paths::new()?;
+    left_at(&Paths::new()?, me)
+}
+
+fn left_at(paths: &Paths, me: &str) -> Result<()> {
     let _lock = paths.lock("state.lock")?;
     let mut state = paths.state()?;
     if state.coordinator.is_none() {

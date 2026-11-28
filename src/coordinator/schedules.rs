@@ -304,3 +304,164 @@ fn retarget(file: &mut File, fleet: &Fleet) -> bool {
     }
     moved
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const A: &str = "00112233aabbccdd";
+    const B: &str = "ffeeddccbbaa9988";
+
+    fn fleet(master: Option<&str>, holders: &[(&str, &str)]) -> Fleet {
+        Fleet {
+            names: [("a", A), ("b", B)]
+                .map(|(name, id)| (name.to_owned(), id.to_owned()))
+                .into(),
+            master: master.map(str::to_owned),
+            holders: holders
+                .iter()
+                .map(|(job, holder)| ((*job).to_owned(), (*holder).to_owned()))
+                .collect(),
+        }
+    }
+
+    fn record(id: &str, place: Option<&str>, plugin: Option<&str>) -> Record {
+        serde_json::from_value(json!({
+            "schedule": {"id": id, "cron": "* * * * *", "enabled": true, "provider": "fixture",
+                "session_id": null, "session_file": null, "cwd": "/tmp", "tmux_session": "t",
+                "prompt": "p", "place": place, "plugin": plugin},
+            "created_minute": 0, "last_claimed_minute": null, "last_outcome": null,
+        }))
+        .unwrap()
+    }
+
+    fn put(schedules: &Schedules, caller: &str, record: Record, fleet: &Fleet) -> Result<Record> {
+        let before = schedules
+            .records()
+            .1
+            .into_iter()
+            .find(|known| known.schedule.id == record.schedule.id);
+        let job = record
+            .schedule
+            .plugin
+            .as_ref()
+            .map(|_| "personal-hub".to_owned());
+        let changes = json!({"changes": [{"id": record.schedule.id, "before": before,
+            "after": record, "job": job}]});
+        Ok(schedules.commit(caller, changes, fleet)?.records.remove(0))
+    }
+
+    #[test]
+    fn each_schedule_has_one_target_and_its_epoch_rises_when_it_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let schedules = Schedules::open(dir.path().join("schedules.json")).unwrap();
+        let both = fleet(Some(A), &[]);
+        let on_b = put(&schedules, A, record("on-b", Some("b/lab"), None), &both).unwrap();
+        assert_eq!(
+            on_b.target,
+            Some(Target {
+                worker: B.into(),
+                epoch: 1
+            })
+        );
+        let master = put(&schedules, B, record("master", None, None), &both).unwrap();
+        assert_eq!(master.target.unwrap().worker, A);
+        // A plugin's runs where its lease is held, else where it was kept.
+        let hub = put(&schedules, B, record("hub-x", None, Some("hub")), &both).unwrap();
+        assert_eq!(hub.target.unwrap().worker, B);
+        assert!(
+            schedules
+                .retarget(&fleet(Some(A), &[("personal-hub", A)]))
+                .unwrap()
+        );
+        let (_, records) = schedules.records();
+        let hub = records.iter().find(|r| r.schedule.id == "hub-x").unwrap();
+        assert_eq!(
+            hub.target,
+            Some(Target {
+                worker: A.into(),
+                epoch: 2
+            })
+        );
+        // The Master moves: so does the schedule with no place, and only it.
+        let moved = fleet(Some(B), &[("personal-hub", A)]);
+        assert!(schedules.retarget(&moved).unwrap());
+        assert!(!schedules.retarget(&moved).unwrap());
+        let (_, records) = schedules.records();
+        let target = |id: &str| {
+            records
+                .iter()
+                .find(|r| r.schedule.id == id)
+                .unwrap()
+                .target
+                .clone()
+        };
+        assert_eq!(
+            target("master"),
+            Some(Target {
+                worker: B.into(),
+                epoch: 2
+            })
+        );
+        assert_eq!(target("on-b").unwrap().epoch, 1);
+        // An unknown place is refused.
+        let refused = put(&schedules, A, record("x", Some("c"), None), &moved).unwrap_err();
+        assert!(
+            format!("{refused:#}").starts_with("place_unknown"),
+            "{refused:#}"
+        );
+        // The epochs survive a restart.
+        let again = Schedules::open(dir.path().join("schedules.json")).unwrap();
+        assert_eq!(again.records().1.len(), 3);
+        assert_eq!(again.version(), schedules.version());
+    }
+
+    #[test]
+    fn a_change_from_a_record_since_changed_conflicts_and_a_stale_claim_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let schedules = Schedules::open(dir.path().join("schedules.json")).unwrap();
+        let both = fleet(Some(A), &[]);
+        let kept = put(&schedules, A, record("on-b", Some("b"), None), &both).unwrap();
+        // B claims at its epoch: kept, its run-state only.
+        let mut claim = kept.clone();
+        claim.last_claimed_minute = Some(7);
+        claim.schedule.prompt = "not a claim's to change".into();
+        let version = schedules.claim(B, json!({"record": claim})).unwrap();
+        assert_eq!(version, schedules.version());
+        let now = schedules.records().1.remove(0);
+        assert_eq!(now.last_claimed_minute, Some(7));
+        assert_eq!(now.schedule.prompt, "p");
+        // A is not its target; nor is B at another epoch.
+        for (worker, epoch) in [(A, 1), (B, 2)] {
+            let mut stale = kept.clone();
+            stale.target = Some(Target {
+                worker: worker.into(),
+                epoch,
+            });
+            let error = schedules
+                .claim(worker, json!({"record": stale}))
+                .unwrap_err();
+            assert!(format!("{error:#}").starts_with(LEASE_STALE), "{error:#}");
+        }
+        // A change made from the record before the claim conflicts.
+        let mut edit = kept.clone();
+        edit.schedule.enabled = false;
+        let changes = json!({"changes": [{"id": "on-b", "before": kept, "after": edit}]});
+        let error = schedules.commit(A, changes, &both).unwrap_err();
+        assert!(
+            format!("{error:#}").starts_with(SCHEDULE_CONFLICT),
+            "{error:#}"
+        );
+        // Removed, its claims are stale.
+        let removal = json!({"changes": [{"id": "on-b", "before": now, "after": null}]});
+        schedules.commit(A, removal, &both).unwrap();
+        let mut late = kept;
+        late.target = Some(Target {
+            worker: B.into(),
+            epoch: 1,
+        });
+        let error = schedules.claim(B, json!({"record": late})).unwrap_err();
+        assert!(format!("{error:#}").starts_with(LEASE_STALE), "{error:#}");
+    }
+}
