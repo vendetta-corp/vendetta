@@ -99,10 +99,14 @@ with open(sys.argv[1], "ab", buffering=0) as log:
         received = temp / 'received'
         other = temp / 'other'
         startup = [] if args.socket else ['-f', '/dev/null']
-        first = tmux(*startup, 'new-session', '-d', '-s', name, '-n', 'first', '-x', '180', '-y', '48',
+        # The fixture's own repository names its project; a tmux session never does.
+        project = temp / name
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True)
+        first = tmux(*startup, 'new-session', '-d', '-s', name, '-c', str(project), '-n', 'first', '-x', '180', '-y', '48',
                      '-P', '-F', '#{pane_id}', 'python3', str(fixture), str(received))
         owned = True
-        second = tmux('new-window', '-d', '-t', name + ':', '-n', 'second', '-P', '-F', '#{pane_id}',
+        second = tmux('new-window', '-d', '-t', name + ':', '-c', str(project), '-n', 'second', '-P', '-F', '#{pane_id}',
                       'python3', str(fixture), str(other))
         if not args.socket:
             tmux('set-option', '-s', 'extended-keys', 'on')

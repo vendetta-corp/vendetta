@@ -165,16 +165,22 @@ def main():
 
         try:
             # Two fixture projects and one the chooser opens from.
-            tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-n', 'lead', '-x', '160', '-y', '44',
-                 sys.executable, str(fixture), str(temp / 'lead.log'))
+            # Each project its own repository: a tmux session never names one.
+            repos = {}
+            for session in ('alpha', 'beta'):
+                repos[session] = temp / session
+                repos[session].mkdir()
+                subprocess.run(['git', 'init', '-q', str(repos[session])], check=True)
+            tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(repos['alpha']), '-n', 'lead',
+                 '-x', '160', '-y', '44', sys.executable, str(fixture), str(temp / 'lead.log'))
             panes = {'lead': tmux('display-message', '-p', '-t', 'alpha:lead', '#{pane_id}')}
             for name, session in (('one', 'alpha'), ('two', 'alpha'), ('remote', 'beta')):
                 if session == 'beta':
-                    command = ('new-session', '-d', '-s', 'beta', '-n', name, '-P', '-F', '#{pane_id}')
+                    command = ('new-session', '-d', '-s', 'beta', '-c', str(repos['beta']), '-n', name, '-P', '-F', '#{pane_id}')
                 else:
-                    command = ('new-window', '-d', '-t', f'{session}:', '-n', name, '-P', '-F', '#{pane_id}')
+                    command = ('new-window', '-d', '-t', f'{session}:', '-c', str(repos[session]), '-n', name, '-P', '-F', '#{pane_id}')
                 panes[name] = tmux(*command, sys.executable, str(fixture), str(temp / f'{name}.log'))
-            tmux('new-session', '-d', '-s', 'chooser-home', '-n', 'home', 'sleep 600')
+            tmux('new-session', '-d', '-s', 'chooser-home', '-c', str(temp), '-n', 'home', 'sleep 600')
             titles = {'lead': 'Lead task', 'one': 'Worker one', 'two': 'Worker two', 'remote': 'Remote task'}
             pids = {}
             for name, pane in panes.items():
@@ -520,7 +526,8 @@ def main():
             assert 'Team model' not in screen(), 'an agent was asked for a team'
             key('Left')
             wait_for(lambda: field('Provider', 'OMP'), 'the provider did not change')
-            key('Tab', 'Tab', 'C-u')
+            # Provider, Project, the project's Place, then Folder.
+            key('Tab', 'Tab', 'Tab', 'C-u')
             key('-l', str(workdir))
             key('Tab', 'Tab', 'Tab', 'Tab', 'Right')
             wait_for(lambda: field('Type', 'Manager') and field('Team model', 'Default')

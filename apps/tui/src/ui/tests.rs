@@ -4631,3 +4631,124 @@ fn an_unlisted_provider_shows_its_id_and_the_generic_icon() {
     assert_eq!(text.badge("omp").0, "pi");
     assert_eq!(crate::harnesses::name("omp"), "OMP");
 }
+
+/// One repository in two checkouts, its panes in sessions of other names,
+/// beside a session in no repository.
+fn records_fixture() -> App {
+    let mut app = App::new(Config {
+        view: View::All,
+        sort: Sort::Name,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..tree()
+    });
+    let mut panes = tracked_panes();
+    for pane in &mut panes {
+        pane.session_name = "alpha".into();
+        pane.cwd = "/r/main/src".into();
+    }
+    let mut feature = panes[0].clone();
+    feature.session = "$2".into();
+    feature.session_name = "feature".into();
+    feature.window = "@7".into();
+    feature.id = "%7".into();
+    feature.pid = 400;
+    feature.cwd = "/r/wt/feature".into();
+    feature.agents[0].pid = 400;
+    feature.agents[0].title = "Feature work".into();
+    let mut dot = feature.clone();
+    dot.session = "$3".into();
+    dot.session_name = "dot".into();
+    dot.window = "@8".into();
+    dot.id = "%8".into();
+    dot.pid = 401;
+    dot.cwd = "/home/u".into();
+    dot.agents[0].pid = 401;
+    dot.agents[0].title = "Dotfiles".into();
+    panes.extend([feature, dot]);
+    app.panes = panes;
+    app.teams.set_projects(
+        serde_json::from_value(
+            serde_json::json!([{"id": "chats", "name": "Chats", "chats": true}, {
+                "id": "git:https://git.example.dev/u/repo", "name": "repo",
+                "checkouts": [{"place": "host", "path": "/r/main"},
+                              {"place": "host", "path": "/r/wt/feature"}],
+                "places": [{"place": "host", "os": "linux", "checkout": "/r/main"}]
+            }]),
+        )
+        .unwrap(),
+    );
+    // The worker names the record of the main checkout's agents; the
+    // worktree's pane joins by its folder. One in no repository is in
+    // Chats, which keeps it in its session.
+    let mut listed: Vec<_> = [100, 101, 102]
+        .into_iter()
+        .map(|pid| {
+            serde_json::json!({"provider": "codex", "pid": pid,
+                "project_id": "git:https://git.example.dev/u/repo",
+                "checkout": {"place": "host", "path": "/r/main"}})
+        })
+        .collect();
+    listed.push(serde_json::json!({"provider": "codex", "pid": 401, "project_id": "chats"}));
+    app.teams.read_projects(&listed, &[]);
+    app.rebuild();
+    app
+}
+
+#[test]
+fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
+    let mut app = records_fixture();
+    let sessions: Vec<_> = app
+        .rows
+        .iter()
+        .filter(|row| row.kind == Kind::Session)
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(sessions, ["dot", "repo"]);
+    let parent = |app: &App, label: &str| {
+        let row = &app.rows[row_of(app, label)];
+        let parent = row.parent.as_deref().unwrap();
+        app.rows
+            .iter()
+            .find(|r| r.key == parent)
+            .unwrap()
+            .label
+            .clone()
+    };
+    assert_eq!(parent(&app, "main"), "repo");
+    assert_eq!(parent(&app, "feature"), "repo");
+    assert_eq!(parent(&app, "Feature work"), "feature");
+    assert_eq!(parent(&app, "1: Agent task"), "main");
+    assert_eq!(parent(&app, "Dotfiles"), "dot");
+    // A new agent from the worktree's pane starts in its record.
+    app.selected = row_of(&app, "Feature work");
+    assert_eq!(
+        app.launch_place(),
+        Some(("repo".to_owned(), "/r/wt/feature".to_owned()))
+    );
+    // A checkout folds like any other row.
+    let key = app.rows[row_of(&app, "feature")].key.clone();
+    app.set_expanded(key, false);
+    app.rebuild();
+    assert!(
+        !app.rows
+            .iter()
+            .any(|row| row.label.contains("Feature work"))
+    );
+    // One checkout lists its rows beneath the project itself.
+    app.panes.retain(|pane| pane.session_name != "feature");
+    app.rebuild();
+    assert!(!app.rows.iter().any(|row| row.label == "main"));
+    assert_eq!(parent(&app, "1: Agent task"), "repo");
+}
+
+#[test]
+fn the_project_editor_opens_on_a_records_header_only() {
+    let mut app = records_fixture();
+    app.selected = app.rows.iter().position(|row| row.label == "repo").unwrap();
+    app.project_editor();
+    assert!(app.project_dialog.is_some());
+    app.project_dialog = None;
+    app.selected = app.rows.iter().position(|row| row.label == "dot").unwrap();
+    app.project_editor();
+    assert!(app.project_dialog.is_none() && !app.error.is_empty());
+}
