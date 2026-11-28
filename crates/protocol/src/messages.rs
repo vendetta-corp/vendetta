@@ -41,6 +41,11 @@ pub struct FinalReference {
     /// their worker, and nothing here opens `path`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<String>,
+    /// The worker, by id, whose transcript `path` is, as the coordinator
+    /// marks another worker's reply: read through the coordinator, and
+    /// nothing here opens `path`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
 }
 
 impl FinalReference {
@@ -64,7 +69,11 @@ impl FinalReference {
                     .machine
                     .as_deref()
                     .is_none_or(crate::valid_machine_name)
-                && self.peer.as_deref().is_none_or(crate::valid_person_name),
+                && self.peer.as_deref().is_none_or(crate::valid_person_name)
+                && self
+                    .worker
+                    .as_deref()
+                    .is_none_or(crate::rpc::coordinator::valid_worker_id),
             "Invalid final reference"
         );
         Ok(())
@@ -237,6 +246,7 @@ mod tests {
             inode: 3,
             machine: None,
             peer: None,
+            worker: None,
         }
     }
 
@@ -282,6 +292,20 @@ mod tests {
         assert_eq!(
             serde_json::from_value::<FinalReference>(value).unwrap(),
             machine
+        );
+        // Another worker's, as the coordinator marks it: read, never refused.
+        let mut value = serde_json::to_value(reference()).unwrap();
+        value["worker"] = serde_json::json!("00112233aabbccdd");
+        let worker: FinalReference = serde_json::from_value(value).unwrap();
+        assert_eq!(worker.worker.as_deref(), Some("00112233aabbccdd"));
+        worker.validate().unwrap();
+        assert!(
+            FinalReference {
+                worker: Some("not-a-worker".into()),
+                ..reference()
+            }
+            .validate()
+            .is_err()
         );
     }
 

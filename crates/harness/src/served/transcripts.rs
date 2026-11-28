@@ -1597,6 +1597,7 @@ fn scan(
                     inode: cursor.inode,
                     machine: None,
                     peer: None,
+                    worker: None,
                 };
                 reference.digest = record_digest(&reference, &line);
                 Some(reference)
