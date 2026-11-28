@@ -519,10 +519,8 @@ fn run(
             if pushes.is_empty() && next == tokens {
                 continue;
             }
-            let Ok(jwt) = signer.lock().unwrap().token(&settings, &stop) else {
-                eprintln!(
-                    "Live Activity push unavailable: the APNs provider key could not be loaded"
-                );
+            // Until the key loads (its loader says why not), the next pass tries again.
+            let Ok(jwt) = signer.lock().unwrap().token(&settings) else {
                 break;
             };
             let topic = format!("{topic}.push-type.liveactivity");

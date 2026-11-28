@@ -175,7 +175,7 @@ pub(crate) fn start(
     listener.set_nonblocking(true)?;
     let address = listener.local_addr()?;
     if let Some(apns) = &settings.apns {
-        let signer = crate::apns::signer();
+        let signer = crate::apns::signer(apns, stop.clone())?;
         let sender = crate::apns::start(
             apns.clone(),
             crate::app_devices::store_for(&options.directory),
