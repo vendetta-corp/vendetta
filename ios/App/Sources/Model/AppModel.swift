@@ -688,7 +688,11 @@ final class AppModel {
         connect(url: credentials.server, credentials: .token(credentials.token))
     }
 
+    /// Pairs with a link or code, whatever this device holds: a token the server
+    /// refused, or none. Another server's pairing starts afresh; the same server's
+    /// keeps this device's history, and its token serves again if the code is refused.
     func pair(_ link: PairingLink, deviceName: String) {
+        if hasCredentials, server != link.url { unpair() }
         pairingError = nil
         session.map { session in Task { await session.stop() } }
         session = nil
@@ -860,10 +864,15 @@ final class AppModel {
             if let pushToken { send(["type": "push_token", "token": .string(pushToken.token), "sandbox": .bool(pushToken.sandbox), "bundle": .string(Bundle.main.bundleIdentifier ?? "")]) }
             sendLiveActivities()
         case .refused(let code, let message):
-            if code == "pairing" || !hasCredentials {
+            if code == "pairing", hasCredentials, let saved = keychain.load() {
+                // A refused code leaves this device's pairing as it was.
+                toast = Toast(text: message, isError: true)
+                connect(url: saved.server, credentials: .token(saved.token))
+            } else if code == "pairing" || !hasCredentials {
                 pairingError = message
                 session = nil
-            } else {
+            } else if toast?.isError != true {
+                // The banner keeps saying it; a refused code's toast stays.
                 toast = Toast(text: message, isError: true)
             }
         default:
