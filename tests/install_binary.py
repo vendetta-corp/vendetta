@@ -121,10 +121,20 @@ def listed_units():
                                     cwd=ROOT, env=env, capture_output=True, text=True)
             assert result.returncode == 0, result.stderr
 
+        units = config / "systemd/user"
+        units.mkdir(parents=True)
+        (units / "vendetta-notify.service").write_text("# the owner's own\n")
         run(None)
-        unit = config / "systemd/user/vendetta-coordinator.service"
+        assert (units / "vendetta-notify.service").read_text() == "# the owner's own\n", "an existing unit was replaced"
+        (units / "vendetta-notify.service").unlink()
+        log.write_text("")
+        run(None)
+        unit = units / "vendetta-coordinator.service"
         assert unit.read_text() == (ROOT / "integrations/vendetta-coordinator.service").read_text()
         assert unit.stat().st_mode & 0o777 == 0o644
+        notify = (units / "vendetta-notify.service").read_text()
+        assert f'Environment="PATH={env["PATH"]}"' in notify and "# Provider executables" not in notify, notify
+        assert "ExecStart=%h/.local/bin/vendetta notify run" in notify, notify
         assert log.read_text().split("\n")[:-1] == ["--user show-environment", "--user daemon-reload"], log.read_text()
         assert not (home / "Library").exists()
         assert not list((config / "systemd/user").glob("*.tmp.*"))
@@ -132,9 +142,9 @@ def listed_units():
         plist = (home / "Library/LaunchAgents/dev.vendetta.coordinator.plist").read_text()
         assert "<string>/Users/a&amp;b|c/.local/bin/vendetta</string>" in plist, plist
         assert "<key>Disabled</key><true/>" in plist and "@" not in plist, plist
-        assert not (home / "Library/LaunchAgents/vendetta-coordinator.service").exists()
+        assert not any(path.suffix == ".service" for path in (home / "Library/LaunchAgents").iterdir())
         assert "enable" not in log.read_text() and "start" not in log.read_text(), log.read_text()
-    print("PASS: install_units places the coordinator's systemd unit or disabled launchd agent, starting neither")
+    print("PASS: install_units places the notify and coordinator units (PATH captured) or the disabled launchd agent, keeps existing ones, starts none")
 
 
 def integration_commands(binary):
