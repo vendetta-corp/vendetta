@@ -62,6 +62,9 @@ short read and write timeouts once the link runs (`serve::prepare`,
 buffer while the loop reads on, no more lines are queued until it drains, and the link
 ends only after the peer read nothing for `WRITE_DEADLINE`. Its writes to a channel's
 local stream time out after `LOCAL_WRITE`, which ends that channel, never the link.
+What waits to be sent is bounded twice, by `QUEUED` lines and by `QUEUED_BYTES` (128 MiB,
+a few of the largest lines): past either, the link closes, so a peer slow to read costs
+this end no more memory than that.
 `both_ends_sending_more_than_the_socket_holds_keep_the_link` covers both ends sending
 more at once than the sockets hold.
 
