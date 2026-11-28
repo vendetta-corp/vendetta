@@ -19,7 +19,10 @@ docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.m
 - `src/people/machines/places.rs`: a machine as a place. Its own worker's records and
   entries, where it is `host`, made the host's: checkouts on its place, a `local:host:` id
   as `local:NAME:`, anything naming another place dropped. The link keeps its records in
-  `Snapshot::projects`, read again on its `projects` event, for the registry to merge.
+  `Snapshot::projects`, read again on its `projects` event, and `registry::merge_place` files
+  them: its checkouts on its place, a record new here defaulting to it, what it stops
+  reporting forgotten, and a machine no longer configured keeping none. Its wrapped entries
+  show their record's name (`registry::name_of`).
 - `list_machines`' `os` is the provisioner's `describe`, asked once per machine; `tags` are
   its box's and its project's (`machine project set --tags`), `host`'s `[worker] tags`.
 

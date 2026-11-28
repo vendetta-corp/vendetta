@@ -81,6 +81,10 @@ pub fn place_entry(machine: &str, entry: &mut Value) {
         .and_then(|id| project_id(machine, id))
     {
         Some(id) => {
+            // Shown by its record's name, once the host files it.
+            if let Some(name) = crate::projects::registry::name_of(&id) {
+                map.insert("project".into(), Value::String(name));
+            }
             map.insert("project_id".into(), Value::String(id));
         }
         None => {
