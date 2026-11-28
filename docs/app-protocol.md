@@ -47,9 +47,9 @@ the most voice one send carries, a voice note or all of a marked send's clips
 together; clients stop recording there and send; `web_push_key`, while
 [Web Push](#web-push) is on; `admin`: this device's person is the admin, whose devices
 manage [people](#people)), `harnesses` (below), `groups`, `topics`, each chat's
-20 newest `messages`, `older`, `root_read`, `queues`, and `progress` (each chat's [Progress](#progress),
-absent when none has one); `welcome` carries the same `epoch`,
-`seq`, `device`, `features`, and `harnesses`. Every later change is an event with a strictly increasing `seq`;
+20 newest `messages`, `older`, `root_read`, `queues`, `progress` (each chat's [Progress](#progress),
+absent when none has one), and `workers` (below); `welcome` carries the same `epoch`,
+`seq`, `device`, `features`, `harnesses`, and `workers`. Every later change is an event with a strictly increasing `seq`;
 a `features {features}` event replaces the features while connected, as when a person's
 voice comes from the admin once their link is up, or goes when the admin stops giving it.
 Reconnect with the last `epoch` and `seq`: the server replays missed events, or
@@ -299,6 +299,15 @@ copies it shares a key with. `fixtures/app/` holds generated frame sequences
 with the state clients must reach, and for some, `progress` (the `rev` and
 `responses` chosen messages end with) and `requests` (the `get_message` requests
 the client sends).
+
+### Workers
+
+`workers` is `[{id, name, url}]`: every worker of the server's
+[coordinator](protocol.md#coordinator) and its endpoint's `wss://…/v1`, absent from a
+worker with no coordinator. A device paired with the coordinator is paired with each of
+them too: while the coordinator does not answer, a client connects to a worker's `url`
+with the same token, takes a snapshot there, and returns to the coordinator once it
+answers again.
 
 ## Progress
 

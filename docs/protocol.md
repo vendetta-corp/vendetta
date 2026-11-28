@@ -53,7 +53,9 @@ directory (so one per user), mode 0600; peers must share the worker's uid.
 ```
 
 The first request must be `hello {"plugin":"name","protocol":1}`, which replies
-`{protocol, tmux_socket}`; `plugin` is only a label. Each connection owns its agent
+`{protocol, tmux_socket, version, revision?, build}`: what the worker runs, `revision`
+the commit `install.sh` built it from (absent for another build) and `build` a hash of its
+executable. `plugin` is only a label. Each connection owns its agent
 handles: an `id` from `list_agents` is valid only on the connection that listed it.
 A connection answers one request at a time, so give slow calls their own. A malformed
 frame ends the connection without a response.
@@ -1710,3 +1712,80 @@ its Service and approves its host. The plugin's words for the owner:
 Vendetta's `tailscale` sends both on each `waiting` target: define `svc:NAME` with
 endpoint `tcp:443`, approve this machine as its host, or copy the tailnet policy that
 approves every current name at once.
+
+## Coordinator
+
+A coordinator (`vendetta coordinator run`, Forgejo #39) holds what the workers of one
+owner share, and routes between them; the workers run the agents. A worker joins one
+with a single-use code and links to it; without a `[coordinator]` table it works alone,
+exactly as without one. Until a worker serves the link (stage 2 of #39), every worker is
+alone: `coordinator_status` reads `off`, and a coordinator's methods are refused
+`not_coordinator:`.
+
+| Method | Callers | Result |
+|---|---|---|
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases}`: its link, and the [leases](#leases) it holds. Event `coordinator`. |
+| `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, machines: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a machine's, another than its worker's (recreate it to update). Event `workers`. |
+| `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
+| `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
+| `list_releases {}` | the owner, on the coordinator | `{releases: [manifest]}`, the newest two per triple. |
+| `rollout_start {revision}` | the owner, on the coordinator | Starts a [rollout](#rollouts): the rollout. |
+| `rollout_status {}` | any, on the coordinator | `{rollout?}`, the current or last. |
+
+A worker `id` is 16 lowercase hex digits. Every key a coordinator reports of a worker is
+wrapped as that worker's, as a host wraps a machine's:
+
+```
+vendetta:worker:v1/<len>:<ID>/<len>:<inner key>
+```
+
+`<inner key>` is the worker's own process, conversation, or machine key.
+`vendetta-protocol` has `worker_key(id, inner)` and `worker_identity(key) -> (id, inner)`,
+and `key_provider` reads through it.
+
+### Enrollment and the link
+
+`vendetta coordinator join URL CODE` sends `{code, name, os, arch, tags, version,
+revision?, build, identity_pub, seal_pub}`: the worker's Ed25519 identity key, which signs
+the releases it publishes, and its X25519 key, which synced credentials are sealed to,
+both base64 and made at join. The coordinator answers `{worker_id, token}` and keeps only
+the token's SHA-256. The worker dials the coordinator's `/v1/worker` WebSocket over TLS,
+and its first frame is `{worker_id, token, protocol, version, revision?, build, app_url?}`.
+Every link of a coordinator speaks one link protocol (`LINK_PROTOCOL`, 1); another is
+refused.
+
+### Leases
+
+A job that must run once for all the workers runs on the one holding its lease:
+`chat:PLATFORM:ACCOUNT` (Telegram and Discord polling), `forges`, `personal-hub`, and
+`refresh:CREDENTIAL` (a synced credential's refresh). A grant is `{job, holder, epoch,
+expires_ms}`; `epoch` rises with each grant of a job, and every write the lease guards
+carries it: a stale one is refused `lease_stale`. On the link only, worker to coordinator:
+
+| Method | Result |
+|---|---|
+| `lease_acquire {job}` | The grant: this worker's, or the current holder's. |
+| `lease_renew {job, epoch}` | The renewed grant. |
+| `lease_release {job, epoch}` | `{}`. |
+
+While the coordinator cannot be reached, `chat:*` and `forges` run on with their holder;
+`personal-hub` and `refresh:*` stop when their grant expires.
+
+### Rollouts
+
+A release is a signed manifest, `{manifest, signature}`: `manifest` is `{version,
+revision?, build, triple, files: [{path, sha256, mode, size}], archive_sha256,
+published_ms, publisher}`, and `signature` the publisher's Ed25519 signature, base64,
+over the manifest's JSON. A worker installs one only when `publisher` is among its
+release keys (its own, from join, and those the owner adds) and every digest matches:
+anything else is refused `release_refused`. A coordinator cannot make a worker run code
+the owner's workers did not sign.
+
+A rollout installs one revision everywhere together: the coordinator first, then every
+enrolled worker at once, each with its triple's release. Each is healthy once it relinks
+with the new build, answers, and its plugins are up. If any fails, every one returns to
+the previous revision. `rollout_start` is refused while one runs or while a linked
+worker's triple has no release. A rollout is `{revision, previous?, phase:
+"coordinator"|"workers"|"rolling_back"|"done"|"rolled_back", started_ms, ended_ms?,
+coordinator, workers: [{id, state, error?}]}`, each state `waiting`, `applying`,
+`healthy`, `failed`, or `rolled_back`.
