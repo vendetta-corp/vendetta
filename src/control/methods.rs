@@ -1004,6 +1004,13 @@ impl Control {
         self.creating_for.clone().or_else(|| self.launcher())
     }
 
+    /// The manager this call creates an agent for: the calling agent, or the
+    /// worker's own creation for it, when it leads a team.
+    pub(crate) fn team_creator(&mut self) -> Option<String> {
+        self.creator()
+            .filter(|key| crate::agents::teams::current().is_manager(key))
+    }
+
     /// The worker's own `create_agent` for an agent of `manager`'s team: it
     /// joins that team, muted, as an agent the manager starts does, and a new
     /// manager's brief names it. Only the worker's code reaches this.
@@ -1099,6 +1106,19 @@ impl Control {
         name: &str,
         request: Option<&str>,
     ) -> Option<String> {
+        // A manager on another worker: that worker tells it, as its own.
+        if vendetta_protocol::worker_identity(manager).is_some() {
+            return match crate::worker::fleet::ask_coordinator(
+                "fleet_call",
+                json!({"key": manager, "history": false, "method": "team_update",
+                       "params": {"manager": manager, "text": text, "update": update,
+                                  "name": name, "request": request}}),
+                std::time::Duration::from_secs(120),
+            ) {
+                Ok(answer) => answer["refused"].as_str().map(str::to_owned),
+                Err(error) => Some(format!("{error:#}")),
+            };
+        }
         let mut quiet = false;
         self.naming = Some(
             request

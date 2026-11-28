@@ -344,7 +344,12 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     {
         return Ok(None);
     }
-    control.require_owner("create_agent")?;
+    // The owner's, or a manager's for its team: the agent joins it, muted,
+    // as one the manager starts on its own worker does.
+    let manager = control.team_creator();
+    if manager.is_none() {
+        control.require_owner("create_agent")?;
+    }
     let mut forwarded = args.clone();
     match rest {
         Some(rest) => forwarded["place"] = json!(rest),
@@ -354,12 +359,24 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
             }
         }
     }
-    let result = ask(
+    let mut result = ask(
         link,
         "fleet_create",
         json!({"worker": worker, "params": forwarded}),
         CALL_TIME,
     )?;
+    if let (Some(manager), Some(key)) = (manager, result["process_key"].as_str()) {
+        let key = [key.to_owned()];
+        let joined = crate::agents::teams::update(|teams| teams.assign(&manager, &key));
+        let muted = joined.is_ok()
+            && crate::agents::mutes::update(|mutes| crate::agents::mutes::set(mutes, &key, true))
+                .is_ok();
+        result["team"] = json!(joined.is_ok());
+        result["muted"] = json!(muted);
+        if let Err(error) = joined {
+            result["team_error"] = json!(format!("{error:#}"));
+        }
+    }
     Ok(Some(result))
 }
 

@@ -377,6 +377,12 @@ fn linked(
     // What happened while unlinked is the fleet's to reread, not to pass on.
     while hooks.events.lock().unwrap().try_recv().is_ok() {}
     crate::worker::fleet::set_link(Some(link.clone()));
+    // What this worker held alone before its first link joins the coordinator's.
+    if let Some(upload) = crate::worker::shared::first_upload() {
+        let _ = thread::Builder::new()
+            .name("coordinator merge".into())
+            .spawn(move || crate::worker::shared::merge(upload));
+    }
     crate::worker::fleet::changed(hooks);
     up();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
@@ -403,6 +409,17 @@ fn linked(
                 Own::Devices { devices } => {
                     if let Err(error) = crate::worker::app_devices::copy(&devices) {
                         eprintln!("Coordinator: the app's devices: {error:#}");
+                    }
+                }
+                Own::Shared {
+                    store,
+                    version,
+                    value,
+                } => {
+                    crate::worker::shared::received(&store, version, &value);
+                    // Teams and mutes show in every listing.
+                    for event in [Event::Teams, Event::Agents] {
+                        publish(&event);
                     }
                 }
                 Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
@@ -444,6 +461,7 @@ fn linked(
         },
     );
     crate::worker::fleet::set_link(None);
+    crate::worker::shared::unlinked();
     crate::worker::fleet::changed(hooks);
     let _ = socket.close(None);
     let _ = socket.flush();
