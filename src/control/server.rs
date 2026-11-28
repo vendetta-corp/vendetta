@@ -294,7 +294,7 @@ impl Server {
             thread::Builder::new()
                 .name("coordinator-connection".into())
                 .spawn(move || {
-                    let _ = serve_as(
+                    if let Err(error) = serve_as(
                         far,
                         &tmux_socket,
                         &hub,
@@ -302,7 +302,9 @@ impl Server {
                         &supervision,
                         &stop,
                         true,
-                    );
+                    ) {
+                        eprintln!("Coordinator: a channel it opened: {error:#}");
+                    }
                 })?;
             Ok(near)
         });
@@ -997,6 +999,10 @@ fn serve_as(
                 "provider_inherits" => Ok(crate::people::connections::inherits()),
                 "set_services" => (|| -> Result<Value> {
                     let plugin = supervised("set_services")?;
+                    // The coordinator's plugin serves the coordinator, never this worker's plugins.
+                    if plugin.starts_with("coordinator-") {
+                        return Ok(json!({}));
+                    }
                     vendetta_plugins::services::set(connection, &plugin, &params["services"])?;
                     declared_services = true;
                     hub.lock().unwrap().publish(&Event::Services);

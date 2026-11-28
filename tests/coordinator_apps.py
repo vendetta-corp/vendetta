@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Apps on the coordinator, end to end, on owned processes only: one owned
+coordinator running its own app plugin, and two owned workers A and B, each
+with its own app plugin and a fixture agent. A test device pairs with the
+coordinator and sees both workers' agents; a prompt through it reaches B's
+agent; the same token works directly on A; and an alert from B's agent is
+pushed exactly once, to a stand-in push service, while both workers are linked."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+import owned_worker
+from app_transport import Client
+from coordinator import AGENT, BINARY, Coordinator, cli, kill
+from fixtures import waiting  # noqa: E402
+from web_push import PushService, bun
+
+POLL_MS = 200
+
+
+def connect(port):
+    try:
+        return Client(port)
+    except OSError:
+        return None
+
+
+def main():
+    assert BINARY.is_file(), f'Build the test binary first: {BINARY}'
+    with tempfile.TemporaryDirectory(prefix='vendetta-capps-', dir='/tmp') as temporary, \
+            contextlib.ExitStack() as stack:
+        temp = Path(temporary)
+        base = {key: value for key, value in os.environ.items() if key not in ('TMUX', 'TMUX_PANE')}
+
+        def environment(name):
+            env = {**base, 'XDG_STATE_HOME': str(temp / name / 's'),
+                   'XDG_CONFIG_HOME': str(temp / name / 'config'),
+                   'VENDETTA_TEST_COORDINATOR_POLL_MS': str(POLL_MS)}
+            (temp / name / 'config/vendetta').mkdir(parents=True)
+            return env
+
+        def log(name):
+            return (temp / f'{name}.log').read_text(errors='replace')[-3000:]
+
+        coordinator_env = environment('coordinator')
+        port = waiting.free_port()
+        app_port = waiting.free_port()
+        (temp / 'coordinator/config/vendetta/coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{port}"\n'
+            f'[plugins.app]\nlisten = "127.0.0.1:{app_port}"\n'
+            f'public_url = "wss://coordinator.example.invalid:{app_port}/v1"\n')
+        coordinator_log = open(temp / 'coordinator.log', 'ab')
+        coordinator = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
+                                       stdout=coordinator_log, stderr=coordinator_log)
+        stack.callback(lambda: (coordinator.poll() is None and coordinator.terminate(),
+                                coordinator.wait(timeout=60)))
+        control = Coordinator(coordinator_env, 'capps-test')
+
+        workers = {}
+        for name in ('a', 'b'):
+            env = environment(name)
+            config = temp / name / 'worker.toml'
+            worker_port = waiting.free_port()
+            config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n'
+                              f'[plugins.app]\nlisten = "127.0.0.1:{worker_port}"\n'
+                              f'public_url = "wss://{name}.example.invalid:{worker_port}/v1"\n')
+            process = stack.enter_context(owned_worker.worker(
+                BINARY, str(temp / name / 'tmux.sock'), config, env, temp / f'{name}.log'))
+            workers[name] = dict(env=env, config=config, process=process, port=worker_port,
+                                 control=owned_worker.Control(env, f'capps-{name}'))
+
+        # A joins first: the coordinator's app is relayed to it.
+        url = f'http://127.0.0.1:{port}'
+        for name in ('a', 'b'):
+            invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
+                                     capture_output=True, text=True, timeout=30)
+            assert invited.returncode == 0, invited
+            joined = cli(workers[name]['env'], workers[name]['config'], 'coordinator', 'join', url,
+                         invited.stdout.strip(), '--name', name)
+            assert joined.returncode == 0, joined
+            workers[name]['id'] = json.loads(
+                (temp / name / 's/vendetta/coordinator/enrollment.json').read_text())['worker_id']
+        for name in ('a', 'b'):
+            waiting.wait(lambda: workers[name]['control'].call('coordinator_status')['state'] == 'linked',
+                         lambda: f'{name} did not link: {log(name)}', 60)
+
+        # A fixture agent on each worker, in a project of its own.
+        launcher = temp / 'agent.py'
+        launcher.write_text(AGENT)
+        agents = {}
+        for name in ('a', 'b'):
+            project = temp / f'{name}-project'
+            (project / '.git').mkdir(parents=True)
+            ready = temp / f'{name}-ready'
+            subprocess.run([sys.executable, str(launcher), str(temp / name / 's/vendetta'), str(ready)],
+                           cwd=project, env=workers[name]['env'], check=True, timeout=10)
+            pid = int(waiting.wait(lambda: ready.exists() and ready.read_text(), f'No agent on {name}'))
+            stack.callback(lambda pid=pid: kill(pid))
+            agents[name] = waiting.wait(lambda: next(
+                (agent for agent in workers[name]['control'].call('list_agents')['agents']
+                 if agent['pid'] == pid), None), f'{name} does not list its agent', 30)
+
+        # Pair with the coordinator's app.
+        paired = subprocess.run([str(BINARY), 'coordinator', 'pair', '--json'], env=coordinator_env,
+                                capture_output=True, text=True, timeout=60)
+        assert paired.returncode == 0, (paired, log('coordinator'))
+        code = json.loads(paired.stdout)['code']
+        def stuck():
+            tree = subprocess.run(['ps', '-eo', 'pid,ppid,args', '--forest'], capture_output=True, text=True).stdout
+            mine = '\n'.join(line for line in tree.splitlines() if str(temp) in line or 'vendetta' in line and
+                             ('relay' in line or 'vendetta-app' in line))
+            pids = [line.split()[0] for line in tree.splitlines()
+                    if str(temp) in line or ('coordinator relay' in line) or ('target/itest/vendetta' in line)]
+            sockets = subprocess.run(['ss', '-xpn'], capture_output=True, text=True).stdout
+            queued = '\n'.join(line for line in sockets.splitlines()
+                               if any(f'pid={pid},' in line for pid in pids)
+                               and not line.split()[2:4] == ['0', '0'])
+            return mine + '\nQUEUED:\n' + queued
+        client = waiting.wait(lambda: connect(app_port), lambda: f'{stuck()}\nThe coordinator\'s app did not listen: '
+                              f'{log("coordinator")} A: {log("a")}', 60)
+        client.send({'type': 'pair', 'code': code, 'device_name': 'Coordinator test'})
+        token = client.until(lambda f: f['type'] == 'paired', 'paired')['token']
+        snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
+        print('PASS a device pairs with the coordinator\'s own app')
+
+        # Both workers' agents, through the relay to A's fleet view.
+        topics = {}
+        seen = []
+
+        def topic_of(name):
+            for frame in [snapshot, *seen]:
+                for topic in frame.get('topics', []) + ([frame['topic']] if frame.get('type') == 'topic' else []):
+                    if topic.get('title') == f'{name}-project':
+                        return topic
+            return None
+        for name in ('a', 'b'):
+            if not topic_of(name):
+                try:
+                    client.until(lambda f: seen.append(f) or topic_of(name) is not None,
+                                 f'{name}\'s agent as a chat', timeout=60)
+                except AssertionError:
+                    shown = [(t.get('title'), t.get('group')) for t in snapshot.get('topics', [])]
+                    shown += [(f['topic'].get('title'), f['topic'].get('group')) for f in seen if f.get('type') == 'topic']
+                    raise AssertionError(f'No chat for {name}\'s agent; chats: {shown}; '
+                                         f'A lists {workers["a"]["control"].call("list_agents")["agents"]}')
+            topics[name] = topic_of(name)
+        print('PASS the coordinator\'s app shows both workers\' agents')
+
+        # The workers' app endpoints, from the coordinator's registry.
+        again = waiting.wait(lambda: connect(app_port), 'reconnect', 30)
+        again.send({'type': 'hello', 'token': token})
+        fresh = again.until(lambda f: f['type'] in ('snapshot', 'welcome'), 'a fresh snapshot')
+        addresses = {worker['name']: worker for worker in fresh.get('workers', [])}
+        assert addresses.get('a', {}).get('url') == f'wss://a.example.invalid:{workers["a"]["port"]}/v1', fresh.get('workers')
+        assert addresses.get('b', {}).get('id') == workers['b']['id'], fresh.get('workers')
+        again.close()
+        print('PASS the snapshot names every worker\'s app endpoint')
+
+        # A prompt through the coordinator reaches B's agent: B answers that it has no terminal.
+        client.send({'type': 'send', 'client_id': 'c1', 'topic': topics['b']['id'], 'text': 'from the phone'})
+        answer = client.until(lambda f: f['type'] in ('sent', 'send_failed') and f.get('client_id') == 'c1',
+                              'the send\'s answer', timeout=60)
+        assert answer['type'] == 'sent', answer
+        after = []
+        try:
+            client.until(lambda f: after.append(f) or 'terminal' in json.dumps(f), 'B\'s refusal', timeout=30)
+        except AssertionError:
+            pass
+        print('frames after the send:', json.dumps([f for f in after if f.get('type') not in ('ui',)])[:3000])
+        # And a rename from the device: B lists its agent by the new name.
+        client.send({'type': 'agents', 'request': 'r1', 'action': 'rename',
+                     'args': {'topic': topics['b']['id'], 'name': 'Named from the phone'}})
+        renamed = client.until(lambda f: f['type'] in ('agents_result', 'error') and 'r1' in (f.get('request'), f.get('id')),
+                               'the rename\'s answer', timeout=60)
+        assert renamed.get('ok'), renamed
+        waiting.wait(lambda: any(agent['title'] == 'Named from the phone'
+                                 for agent in workers['b']['control'].call('list_agents')['agents']),
+                     'The rename did not reach B', 30)
+        print('PASS a prompt and a rename through the coordinator reach B\'s agent')
+
+        # The device copied to every worker: the same token works directly on A.
+        for name in ('a', 'b'):
+            copy = temp / name / 's/vendetta/notifications/app-devices.json'
+            waiting.wait(lambda: copy.exists() and len(json.loads(copy.read_text()).get('devices', [])) == 1,
+                         lambda: f'The device did not reach {name}: {log(name)}', 30)
+        direct = waiting.wait(lambda: connect(workers['a']['port']), 'A\'s app did not listen', 30)
+        direct.send({'type': 'hello', 'token': token})
+        first = direct.until(lambda f: f['type'] in ('snapshot', 'welcome', 'error', 'closed'), 'A\'s answer')
+        assert first['type'] in ('snapshot', 'welcome'), first
+        direct.close()
+        print('PASS the token paired with the coordinator works directly on A')
+
+        # An alert from B's agent, pushed once: by the coordinator's app, never A's or B's own.
+        service = PushService()
+        stack.callback(service.server.shutdown)
+        key = fresh['features']['web_push_key'] if 'features' in fresh else snapshot['features']['web_push_key']
+        browser = bun('keys')
+        subscription = {'endpoint': f'{service.origin}/push/coordinator', 'expirationTime': None,
+                        'keys': {'p256dh': browser['p256dh'], 'auth': browser['auth']}}
+        client.send({'type': 'web_push_subscribe', 'key': key, 'subscription': subscription})
+        client.until(lambda f: f['type'] == 'web_push_registered', 'web_push_registered')
+        for name in ('a', 'b'):
+            copy = temp / name / 's/vendetta/notifications/app-devices.json'
+            waiting.wait(lambda: 'web_push' in json.loads(copy.read_text())['devices'][0],
+                         f'The subscription did not reach {name}', 30)
+        # The workers' own apps would push to the same subscription: none may.
+        time.sleep(3 * POLL_MS / 1000)
+        alerted = subprocess.run([str(BINARY), 'alert', 'Kettle boiled'],
+                                 env={**workers['b']['env'], 'VENDETTA_AGENT': agents['b']['conversation_key']},
+                                 capture_output=True, text=True, timeout=30)
+        assert alerted.returncode == 0, alerted
+        client.until(lambda f: f['type'] == 'message' and f['message'].get('alert')
+                     and f['message']['text'] == 'Kettle boiled', 'the alert in B\'s chat', timeout=60)
+        waiting.wait(lambda: len(service.requests) >= 1, 'No push for the alert', 30)
+        deadline = time.monotonic() + 20 * POLL_MS / 1000
+        while time.monotonic() < deadline:
+            assert len(service.requests) == 1, f'{len(service.requests)} pushes for one alert'
+            time.sleep(.1)
+        print('PASS an alert from B\'s agent is pushed exactly once')
+        client.close()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

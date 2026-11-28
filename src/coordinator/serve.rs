@@ -151,7 +151,30 @@ pub fn run() -> Result<()> {
             })?;
     }
     super::plugins::copy_devices(coordinator.clone())?;
-    let _plugins = super::plugins::start(&config, &socket_path, &coordinator.supervision)?;
+    // Its plugins relay to a worker: they start once the first one links.
+    super::plugins::plugins(&config)?;
+    {
+        let (coordinator, config, socket_path) =
+            (coordinator.clone(), config.clone(), socket_path.clone());
+        thread::Builder::new()
+            .name("coordinator plugins".into())
+            .spawn(move || {
+                while coordinator.router.all().is_empty() {
+                    thread::sleep(Duration::from_millis(100));
+                }
+                match super::plugins::start(&config, &socket_path, &coordinator.supervision) {
+                    // Kept for the coordinator's life: dropping it ends them.
+                    Ok(supervisor) => loop {
+                        let _ = &supervisor;
+                        thread::park();
+                    },
+                    Err(error) => {
+                        eprintln!("Coordinator: its plugins did not start: {error:#}");
+                        std::process::exit(1);
+                    }
+                }
+            })?;
+    }
     println!(
         "Coordinator running: workers link at ws://{address}/v1/worker, control socket {}",
         socket_path.display()

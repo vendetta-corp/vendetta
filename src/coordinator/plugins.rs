@@ -52,10 +52,15 @@ pub fn env() -> Vec<(String, String)> {
 
 /// The `[plugins]` tables of `coordinator.toml`, checked as a worker's are.
 pub fn plugins(config: &super::Config) -> Result<vendetta_plugins::Plugins> {
-    let plugins: vendetta_plugins::Plugins = toml::Value::Table(config.plugins.clone())
+    let mut plugins: vendetta_plugins::Plugins = toml::Value::Table(config.plugins.clone())
         .try_into()
         .context("[plugins]")?;
     vendetta_plugins::validate(&plugins, false)?;
+    // A coordinator runs no harness, though a worker runs Vendetta's with no table.
+    let off: vendetta_plugins::Plugin = toml::from_str("enabled = false")?;
+    for harness in vendetta_plugins::harness_plugin_names(&plugins) {
+        plugins.insert(harness, off.clone());
+    }
     Ok(plugins)
 }
 
@@ -125,7 +130,8 @@ fn pick(coordinator: &Coordinator) -> Option<(String, Arc<super::link::Link>)> {
         .find_map(|record| Some((record.id.clone(), linked(&record.id)?)))
 }
 
-/// What the coordinator answers itself of a relayed plugin's calls.
+/// What the coordinator answers itself of a relayed plugin's calls: what is
+/// the coordinator's, not the worker's it is relayed to.
 fn answered(coordinator: &Coordinator, method: &str) -> Option<Result<Value>> {
     match method {
         "list_workers" => Some(
@@ -134,6 +140,8 @@ fn answered(coordinator: &Coordinator, method: &str) -> Option<Result<Value>> {
             })
             .map_err(Into::into),
         ),
+        // The coordinator's app keeps its own `public_url`, not a worker's address.
+        "app_address" => Some(Ok(json!({}))),
         _ => None,
     }
 }

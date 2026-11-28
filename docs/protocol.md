@@ -1784,7 +1784,9 @@ Any of them may be answered `{"refused": {error}}` instead, and the connection c
 an unknown or revoked token, another protocol, or a bad code. A linked worker and the
 coordinator each send `"ping"` every 10 s and answer `"pong"`; a link silent 30 s ends,
 and the worker relinks with backoff (1 to 30 s). A removed worker's link ends with
-`refused`. A channel the coordinator does not serve is answered `closed`.
+`refused`. A channel the coordinator does not serve is answered `closed`. A worker's
+`hello` carries `app_url`, its app plugin's `public_url` as `wss://…/v1`, which apps
+fall back to.
 
 ### Routing
 
@@ -1815,6 +1817,33 @@ the worker that runs the Master, below), and its [lease](#leases) calls. Each
 worker sends its `agents`, `history`, `machines`, `projects`, and `transcript` events
 on channel 0; the coordinator tells every other worker, whose subscribers then reread.
 Routing reads only the method and the keys and handles a call names, never a payload.
+Each end opens at most 64 channels at once.
+
+`alerts` and `live` hold every linked worker's too: another worker's alert `id` is
+renumbered above 2^40 so none meets this worker's, its `conversation_key` is wrapped, and
+another worker's activity is `agent:WRAPPED_KEY` or `ID:WORKER`; each carries `worker`.
+`notifications` holds the fleet's for the coordinator's relayed plugins only (below); a
+worker's own plugins and HUD read its own.
+
+### The coordinator's plugins
+
+`coordinator.toml`'s `[plugins.app]` and `[plugins.ntfy]` run on the coordinator, with
+their state in its `plugins/vendetta/`, once a first worker links. Each of their control
+connections is relayed to one linked worker, `master_worker` first, else the first
+enrolled: the coordinator opens a channel, says `hello {plugin: "relay:NAME"}`, and
+passes the plugin's frames through. The worker serves the channel through a helper
+process it trusts as the supervised plugin `coordinator-NAME` with the shipped plugin's
+manifest, so its calls carry that plugin's rights and see the fleet; the channels the
+coordinator opens for routing stay owner calls that see only that worker's own. The
+coordinator answers `list_workers` itself. When the relayed worker's link ends, so does
+the plugin's connection, and it connects again through the next linked worker.
+
+The coordinator's app owns the paired devices: it sends each linked worker the
+`devices` of its `app-devices.json` (`{"devices": {"devices": [...]}}`, token digests
+and push tokens) at link and on every change, and the worker writes them into its own
+app's store, keeping a pairing pending there. While a worker is linked, its own app and
+ntfy send no push and no Live Activity: the coordinator's do, for every worker. Unlinked,
+it pushes its own again.
 
 ### The Master
 

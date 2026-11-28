@@ -46,8 +46,10 @@ pub struct Link {
     closed: AtomicBool,
     /// The peer's channels into this end: the local stream serving each.
     served: Mutex<HashMap<u32, UnixStream>>,
-    /// Channels this end opened as streams ([`Link::open_stream`]): the far end of each.
-    streams: Mutex<HashMap<u32, UnixStream>>,
+    /// Channels this end opened as streams ([`Link::open_stream`]): the far
+    /// end of each, with its generation, as a number is used again.
+    streams: Mutex<HashMap<u32, (u64, UnixStream)>>,
+    generation: AtomicU64,
     accept: Accept,
     on_event: OnEvent,
     seq: AtomicU64,
@@ -65,6 +67,7 @@ impl Link {
                 closed: AtomicBool::new(false),
                 served: Mutex::default(),
                 streams: Mutex::default(),
+                generation: AtomicU64::new(0),
                 accept,
                 on_event,
                 seq: AtomicU64::new(0),
@@ -117,7 +120,7 @@ impl Link {
         for (_, stream) in self.served.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
-        for (_, stream) in self.streams.lock().unwrap().drain() {
+        for (_, (_, stream)) in self.streams.lock().unwrap().drain() {
             let _ = stream.shutdown(std::net::Shutdown::Both);
         }
         self.channels.clear();
@@ -193,7 +196,8 @@ impl Link {
             .context("coordinator_busy: every channel of the link is in use; try again")?;
         let (near, far) = UnixStream::pair()?;
         let reader = far.try_clone()?;
-        self.streams.lock().unwrap().insert(c, far);
+        let generation = self.generation.fetch_add(1, Ordering::Relaxed);
+        self.streams.lock().unwrap().insert(c, (generation, far));
         if let Err(error) = self.send(&Line::Open { c }) {
             self.streams.lock().unwrap().remove(&c);
             self.channels.reuse(c);
@@ -202,12 +206,12 @@ impl Link {
         let link = self.clone();
         thread::Builder::new()
             .name("coordinator stream".into())
-            .spawn(move || link.forward_opened(c, reader))?;
+            .spawn(move || link.forward_opened(c, generation, reader))?;
         Ok(near)
     }
 
     /// Copies an opened stream's frames to the peer; at its end, closes the channel.
-    fn forward_opened(&self, c: u32, stream: UnixStream) {
+    fn forward_opened(&self, c: u32, generation: u64, stream: UnixStream) {
         let mut reader = BufReader::new(stream);
         while let Ok(Some(frame)) = vendetta_link::read_line(&mut reader) {
             if self
@@ -217,8 +221,12 @@ impl Link {
                 break;
             }
         }
-        // Still ours: this end ends it. Gone: the peer or the link ended it first.
-        if self.streams.lock().unwrap().remove(&c).is_some() {
+        // Still this stream's: this end ends it. Gone, or the number another
+        // stream's since: the peer or the link ended it first.
+        let mut streams = self.streams.lock().unwrap();
+        if streams.get(&c).is_some_and(|(at, _)| *at == generation) {
+            streams.remove(&c);
+            drop(streams);
             let _ = self.send(&Line::Close { c });
         }
     }
@@ -241,13 +249,13 @@ impl Link {
                     .lock()
                     .unwrap()
                     .get(&c)
-                    .and_then(|stream| stream.try_clone().ok());
+                    .and_then(|(_, stream)| stream.try_clone().ok());
                 if let Some(mut stream) = stream {
                     let written = stream
                         .write_all(frame.get().as_bytes())
                         .and_then(|()| stream.write_all(b"\n"));
                     if written.is_err()
-                        && let Some(stream) = self.streams.lock().unwrap().remove(&c)
+                        && let Some((_, stream)) = self.streams.lock().unwrap().remove(&c)
                     {
                         let _ = stream.shutdown(std::net::Shutdown::Both);
                         self.send(&Line::Close { c })?;
@@ -278,7 +286,7 @@ impl Link {
                 }
             }
             Line::Closed { c, error } => {
-                if let Some(stream) = self.streams.lock().unwrap().remove(&c) {
+                if let Some((_, stream)) = self.streams.lock().unwrap().remove(&c) {
                     let _ = stream.shutdown(std::net::Shutdown::Both);
                 }
                 self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
@@ -536,6 +544,57 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_number_used_again_belongs_to_the_new_stream_alone() {
+        let (to_worker, _worker_events) = mpsc::sync_channel(8);
+        let (to_coordinator, _coordinator_events) = mpsc::sync_channel(8);
+        let (worker, worker_out) = end(Side::Dialer, "worker", to_worker);
+        let (coordinator, coordinator_out) = end(Side::Listener, "coordinator", to_coordinator);
+        pump(worker_out, coordinator.clone());
+        pump(coordinator_out, worker.clone());
+        let first = coordinator.open_stream().unwrap();
+        let c = *coordinator.streams.lock().unwrap().keys().next().unwrap();
+        // Once it answers, the peer has the channel open.
+        first
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let hello = Frame::Request {
+            id: 1,
+            method: "hello".into(),
+            params: json!({}),
+        };
+        vendetta_protocol::write_frame(&mut first.try_clone().unwrap(), &hello).unwrap();
+        vendetta_protocol::read_frame(&mut BufReader::new(first.try_clone().unwrap())).unwrap();
+        // The peer ends it first; the number is free, and the next stream takes it.
+        worker.received(Line::Close { c }).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while coordinator.streams.lock().unwrap().contains_key(&c) {
+            assert!(Instant::now() < deadline, "the peer's end did not arrive");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let second = coordinator.open_stream().unwrap();
+        assert!(coordinator.streams.lock().unwrap().contains_key(&c));
+        drop(first);
+        second
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut writer = second.try_clone().unwrap();
+        let mut reader = BufReader::new(second);
+        // The first stream's end, however late, leaves the second working.
+        thread::sleep(Duration::from_millis(100));
+        let frame = Frame::Request {
+            id: 7,
+            method: "hello".into(),
+            params: json!({}),
+        };
+        vendetta_protocol::write_frame(&mut writer, &frame).unwrap();
+        let Some(Frame::Response { id, .. }) = vendetta_protocol::read_frame(&mut reader).unwrap()
+        else {
+            panic!("no response");
+        };
+        assert_eq!(id, 7);
     }
 
     #[test]

@@ -28,8 +28,8 @@ use tungstenite::{
 use vendetta_protocol::rpc::teams::{EphemeralAgents, KeepAgents, MuteAgents, Teams};
 
 use self::{
-    agents::*, coordinator::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*,
-    session::*, watchers::*,
+    agents::*, handle::*, harnesses::*, projections::*, schedule::*, serve::*, session::*,
+    watchers::*,
 };
 
 pub(crate) const PATH: &str = "/v1";
@@ -262,7 +262,7 @@ pub(crate) fn start(
     #[cfg(not(test))]
     watch_harnesses(shared.clone())?;
     #[cfg(not(test))]
-    watch_coordinator(shared.clone())?;
+    coordinator::watch_coordinator(shared.clone())?;
     watch_voice(shared.clone())?;
     watch_tasks(shared.clone())?;
     page_state::start(shared.clone())?;
