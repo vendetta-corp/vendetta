@@ -365,7 +365,7 @@ fn progress_bounds_unicode_tail_and_fails_closed_without_turn_metadata() {
 
 #[test]
 fn unsupported_providers_return_an_empty_supported_false_result() {
-    let result = read("unknown", "id", "conversation", None, None).unwrap();
+    let result = read("unknown", "id", "conversation", None, None, None).unwrap();
     assert!(!result.supported);
     assert!(result.messages.is_empty());
     assert!(result.cursor.is_empty());

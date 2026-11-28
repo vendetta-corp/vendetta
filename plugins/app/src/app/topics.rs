@@ -102,6 +102,55 @@ impl State {
         Some(vendetta_protocol::reference::conversation_hash(&fleet))
     }
 
+    /// A conversation `key` as every endpoint of the fleet names it, hashed:
+    /// `None` for this endpoint's own while its worker's id is unknown.
+    pub(crate) fn fleet_hash(&self, key: &str) -> Option<String> {
+        if vendetta_protocol::worker_identity(key).is_some() {
+            return Some(vendetta_protocol::reference::conversation_hash(key));
+        }
+        let own = self
+            .own_worker
+            .as_ref()
+            .map(|worker| worker.id.as_str())
+            .or(self.worker_id.as_deref())?;
+        let fleet = vendetta_protocol::worker_key(own, key)?;
+        Some(vendetta_protocol::reference::conversation_hash(&fleet))
+    }
+
+    /// Each bound chat keeps its conversation's fleet key, saved once it changes.
+    fn remember_fleet_keys(&mut self) {
+        let keys: Vec<(String, String)> = self
+            .conversation_keys
+            .iter()
+            .filter_map(|(topic, key)| Some((topic.clone(), self.fleet_hash(key)?)))
+            .collect();
+        let mut changed = false;
+        for (topic, key) in keys {
+            if let Some(meta) = self.persisted.topics.get_mut(&topic)
+                && meta.fleet_key.as_deref() != Some(key.as_str())
+            {
+                meta.fleet_key = Some(key);
+                changed = true;
+            }
+        }
+        if changed && let Err(error) = self.save() {
+            eprintln!("app: a chat's conversation was not saved: {error:#}");
+        }
+    }
+
+    /// The chat this app still holds for `agent`'s conversation that the router
+    /// binds to none: one it bound before its state was reset.
+    pub(crate) fn held_for(&self, agent: &crate::router::Agent) -> Option<&TopicMeta> {
+        let key = self.fleet_hash(&agent.conversation_key)?;
+        self.persisted.topics.values().find(|meta| {
+            !meta.deleted
+                && meta.start.is_none()
+                && meta.launch.is_none()
+                && meta.fleet_key.as_deref() == Some(key.as_str())
+                && !self.conversation_keys.contains_key(&meta.id)
+        })
+    }
+
     /// This worker's id in its coordinator's fleet, while it has one; each
     /// bound chat's `fleet_key` changes with it.
     pub(crate) fn set_worker_id(&mut self, id: Option<String>) {
@@ -109,6 +158,7 @@ impl State {
             return;
         }
         self.worker_id = id;
+        self.remember_fleet_keys();
         let mut changed: Vec<String> = self.conversation_keys.keys().cloned().collect();
         changed.sort();
         for topic in changed {
@@ -428,6 +478,7 @@ impl State {
         );
         self.conversations = conversations;
         self.conversation_keys = conversation_keys;
+        self.remember_fleet_keys();
         self.machines = machines;
         self.declared = declared;
         self.shared = shared;
@@ -499,6 +550,7 @@ impl State {
             return;
         }
         self.own_worker = worker;
+        self.remember_fleet_keys();
         let mut changed: Vec<String> = self
             .locals
             .iter()

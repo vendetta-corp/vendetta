@@ -214,17 +214,21 @@ pub(crate) fn prepare_input(
             session: session(session_id, hint),
             conversation: conversation.to_owned(),
             cursor: None,
+            since_ms: None,
         })?
         .0)
 }
 
-/// The completed replies past `supplied_cursor`; with none, a baseline at the end.
+/// The completed replies past `supplied_cursor`; with none, a baseline at the
+/// end, or for a provider that defers its baseline and `since_ms`, one reading
+/// on from the first owner input at or after then.
 pub(crate) fn read(
     provider: &str,
     session_id: &str,
     conversation: &str,
     hint: Option<&Path>,
     supplied_cursor: Option<&str>,
+    since_ms: Option<i64>,
 ) -> Result<ReadResult> {
     if !keeps_transcripts(provider) {
         return Ok(ReadResult {
@@ -243,6 +247,7 @@ pub(crate) fn read(
             session: session(session_id, hint),
             conversation: conversation.to_owned(),
             cursor: supplied_cursor.map(|cursor| Cursor(cursor.to_owned())),
+            since_ms,
         })?;
     Ok(ReadResult {
         cursor: read.cursor.0,
@@ -302,6 +307,7 @@ pub(crate) fn read_progress(
                 session: session(session_id, hint),
                 conversation: conversation.to_owned(),
                 cursor: supplied_cursor.map(|cursor| Cursor(cursor.to_owned())),
+                since_ms: None,
             },
             from_turn_start,
             content,

@@ -117,6 +117,7 @@ pub(super) fn read(
         session: session(session_id, hint),
         conversation: conversation.into(),
         cursor: cursor.map(|cursor| Cursor(cursor.into())),
+        since_ms: None,
     })?;
     Ok(ReadResult {
         cursor: read.cursor.0,
@@ -126,6 +127,26 @@ pub(super) fn read(
         reset: read.reset,
         path: read.path,
     })
+}
+
+/// A read with no cursor from `since_ms`, as the worker makes one for an
+/// agent from its process's start: its cursor.
+pub(super) fn read_since(
+    session_id: &str,
+    conversation: &str,
+    hint: Option<&Path>,
+    since_ms: i64,
+) -> String {
+    let read = harness()
+        .messages(&MessagesRead {
+            session: session(session_id, hint),
+            conversation: conversation.into(),
+            cursor: None,
+            since_ms: Some(since_ms),
+        })
+        .unwrap();
+    assert!(read.messages.is_empty() && !read.has_more && read.path.is_none());
+    read.cursor.0
 }
 
 pub(super) struct ProgressResult {
@@ -150,6 +171,7 @@ pub(super) fn read_progress(
             session: session(session_id, hint),
             conversation: conversation.into(),
             cursor: cursor.map(|cursor| Cursor(cursor.into())),
+            since_ms: None,
         },
         from_turn_start,
         content,

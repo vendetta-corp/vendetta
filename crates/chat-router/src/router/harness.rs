@@ -1372,6 +1372,13 @@ pub fn open_with(
                 {
                     fs::write(path, b"external repair in progress")?;
                 }
+                // From the process's start, with no cursor: a cursor there and
+                // nothing read yet, as a worker answers.
+                if args["cursor"].is_null() && args["since_start"] == true {
+                    let mut result = batch("since-start", &[], false);
+                    result["id"] = args["id"].clone();
+                    return Ok(result);
+                }
                 let cursor = args["cursor"].as_str().map(str::to_owned);
                 let mut result =
                     harness.batches.get(&cursor).cloned().unwrap_or_else(|| {

@@ -539,6 +539,20 @@ pub(crate) fn prepare_input(
     }
 }
 
+/// A cursor reading on from the first owner input at or after `since` (Unix
+/// ms), for a provider whose baseline defers so; `None` for any other.
+pub(crate) fn since(
+    provider: &Kit,
+    session_id: &str,
+    conversation: &str,
+    since: i64,
+) -> Result<Option<String>> {
+    if !provider.defers_baseline() || session_id.is_empty() || conversation.is_empty() {
+        return Ok(None);
+    }
+    deferred_cursor(provider, session_id, conversation, since).map(Some)
+}
+
 fn deferred_cursor(
     provider: &Kit,
     session_id: &str,

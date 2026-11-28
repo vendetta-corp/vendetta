@@ -45,6 +45,11 @@ pub struct MessagesRead {
     pub conversation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
+    /// With no cursor, for a harness whose transcripts defer their baseline:
+    /// a cursor past the turns before this time (Unix ms), reading on from the
+    /// first owner input at or after it, read from nothing yet. Others ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since_ms: Option<i64>,
 }
 
 /// The completed replies past a cursor.

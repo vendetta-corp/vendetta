@@ -1,5 +1,6 @@
 //! A chat the platform opened for an agent before it started: held while its
-//! launch has no receipt, then bound there, never a second chat.
+//! launch has no receipt, then bound there, never a second chat, its replies
+//! counted from the agent's process start.
 
 use super::*;
 
@@ -75,4 +76,80 @@ fn an_opened_chat_binds_again_after_its_old_topic_was_deleted() {
     assert_eq!(bound[0].conversation_key, "conversation-b");
     assert_eq!(bound[0].destination.as_ref(), Some(&opened));
     assert_eq!(harness.lock().creates, 0);
+}
+
+#[test]
+fn an_opened_chat_gets_the_first_reply_written_before_it_was_bound() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let opened = destination(Some("t7"));
+    {
+        let mut harness = harness.lock();
+        harness
+            .opened
+            .insert("process-a".into(), crate::Opened::Bind(opened.clone()));
+        // Its first reply is written already: at the transcript's end it is
+        // behind the baseline, and from the process's start it is ahead.
+        harness
+            .batches
+            .insert(None, batch("end", &[("first", "First reply")], false));
+        harness.batches.insert(
+            Some("since-start".into()),
+            batch("after-first", &[("first", "First reply")], false),
+        );
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(router.state.topics[0].destination.as_ref(), Some(&opened));
+    assert_eq!(replies(&harness), ["First reply"]);
+    assert_eq!(
+        router.state.topics[0].cursor.as_deref(),
+        Some("after-first")
+    );
+    router.tick().unwrap();
+    assert_eq!(replies(&harness), ["First reply"], "delivered once");
+}
+
+#[test]
+fn a_chat_the_router_made_baselines_at_the_end() {
+    let (_directory, harness, mut router) = fixture("idle");
+    harness.lock().batches.insert(
+        Some("since-start".into()),
+        batch("after-first", &[("first", "First reply")], false),
+    );
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert!(
+        replies(&harness).is_empty(),
+        "an agent the router only found replays nothing"
+    );
+}
+
+#[test]
+fn a_chat_held_from_before_a_reset_state_is_bound_again_and_replays_nothing() {
+    let (_directory, harness, mut router) = fixture("idle");
+    let held = destination(Some("t3"));
+    {
+        let mut harness = harness.lock();
+        harness
+            .opened
+            .insert("process-a".into(), crate::Opened::Adopt(held.clone()));
+        harness.batches.insert(
+            None,
+            batch("end", &[("old", "Shown before the reset")], false),
+        );
+        harness.batches.insert(
+            Some("since-start".into()),
+            batch("after-old", &[("old", "Shown before the reset")], false),
+        );
+    }
+    router.tick().unwrap();
+    router.tick().unwrap();
+    assert_eq!(router.state.topics.len(), 1);
+    assert_eq!(router.state.topics[0].destination.as_ref(), Some(&held));
+    assert_eq!(harness.lock().creates, 0, "no second chat");
+    assert!(
+        replies(&harness).is_empty(),
+        "its old replies stay as the chat shows them"
+    );
+    assert_eq!(router.state.topics[0].cursor.as_deref(), Some("end"));
 }
