@@ -23,6 +23,7 @@ mod deleting;
 mod delivery;
 mod delivery_timeouts;
 mod expiry;
+mod fleet_keys;
 mod guards;
 mod health;
 mod hostless;

@@ -544,6 +544,8 @@ fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
     let metadata = fs::metadata(path).with_context(|| format!("Read {}", path.display()))?;
     let name = path.file_name().context("A file has a name")?;
     let temp = path.with_file_name(format!(".{}.migrate-groups", name.to_string_lossy()));
+    // A temporary an interrupted run left would block this one forever.
+    let _ = fs::remove_file(&temp);
     {
         use std::os::unix::fs::OpenOptionsExt;
         let mut file = fs::OpenOptions::new()

@@ -52,6 +52,7 @@ fn topic(id: &str, name: &str, group: Option<&str>, read: u64) -> wire::Topic {
         shares: Vec::new(),
         start: None,
         conversation: None,
+        fleet_key: None,
     }
 }
 

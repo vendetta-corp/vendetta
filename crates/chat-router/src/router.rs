@@ -532,6 +532,13 @@ pub struct Topic {
     pub(crate) deleted: bool,
     #[serde(default)]
     superseded: bool,
+    /// The fleet worker that held the conversation when it was bound here,
+    /// while its key names none: the coordinator's app sees the worker it is
+    /// relayed through unwrapped and every other wrapped, so one
+    /// conversation comes under either form as the relay moves, and is
+    /// still this topic's (`topics.rs`, `fleet_form`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker: Option<String>,
     #[serde(default)]
     closing: bool,
     state: Option<AgentState>,
@@ -1531,6 +1538,9 @@ pub struct Router {
     /// Whether a plugin serves tasks, and when `services` last said so.
     tasks_served: std::cell::Cell<Option<(Instant, bool)>>,
     personal_master: Option<(String, String)>,
+    /// This endpoint's worker in its coordinator's fleet, as `coordinator_status`
+    /// last said; on the coordinator's app, the worker it is relayed through.
+    fleet_id: Option<String>,
     // Immutable per-final projection across drain budgets; never persisted as task text.
     personal_finals: HashMap<(String, String), super::StyledText>,
     /// Each final reply's text as this transport shows it, with references
@@ -1684,6 +1694,7 @@ impl Router {
             deferred_inputs: Vec::new(),
             tasks_served: std::cell::Cell::new(None),
             personal_master: None,
+            fleet_id: None,
             personal_finals: HashMap::new(),
             outbound_finals: HashMap::new(),
             pages: crate::pages_directory(),

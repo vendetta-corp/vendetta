@@ -34,7 +34,7 @@ import { MediaGrants } from "./media";
 import { MarkStore } from "./marks";
 import type { VoiceNote } from "./recorder";
 import { type Credentials, type LinkState, type NetworkPath, type SendDelivery, Session, pathReconnects } from "./session";
-import { Endpoints, type WorkerAddress } from "../kit/connect";
+import { carryOver, type CarryTopic, Endpoints, type WorkerAddress } from "../kit/connect";
 import { Speaker, VoiceMode } from "./speech";
 import { commandFrame, earcon, markdownOf, withoutAgentLines } from "./command";
 import { CommandLine } from "./commandLine";
@@ -787,6 +787,24 @@ export class AppStore {
     this.changed();
   }
 
+  /** The chats of the endpoint switched away from, until the new one's snapshot is in. */
+  private carryFrom?: CarryTopic[];
+
+  private carryTopics(): CarryTopic[] {
+    return Object.values(this.state.topics).map((topic) => ({ id: topic.id, fleet_key: topic.fleetKey }));
+  }
+
+  /** Moves the open chat and the drafts to the new endpoint's chats of the same conversations. */
+  private carry(before: CarryTopic[]) {
+    const open = this.route.kind === "topic" ? this.route.topic : undefined;
+    const carried = carryOver(open, this.drafts, before, this.carryTopics());
+    if (JSON.stringify(carried.drafts) !== JSON.stringify(this.drafts)) {
+      this.drafts = carried.drafts;
+      writeLocal("drafts", carried.drafts);
+    }
+    if (open && carried.open !== open) this.show(carried.open ? { kind: "topic", topic: carried.open } : { kind: "home" }, true);
+  }
+
   /** Opens an app page; `inPlace` puts it in the shown page's place in the browser's history, as a picker's choice does. */
   show(route: Route, inPlace = false) {
     if (route.kind === "topic" && route.topic && !this.state.topics[route.topic]) return;
@@ -862,6 +880,8 @@ export class AppStore {
         writeLocal("endpoints", endpoints.save());
         const coordinator = endpoints.hasWorkers();
         if (direct?.id === this.direct?.id && coordinator === this.coordinator) return;
+        // Another endpoint: its snapshot names the same chats by other ids.
+        if (direct?.id !== this.direct?.id) this.carryFrom = this.carryTopics();
         this.direct = direct;
         this.coordinator = coordinator;
         this.changed();
@@ -1086,6 +1106,10 @@ export class AppStore {
     const topicsBefore = this.state.topics;
     const [next, effects] = chat.apply(this.state, frame, text);
     this.state = next;
+    if (frame.type === "snapshot" && this.carryFrom) {
+      this.carry(this.carryFrom);
+      this.carryFrom = undefined;
+    }
     if (this.history && historyMoved(topicsBefore, this.state.topics)) this.historySoon();
     // Container projects are reread as a job to make, remove, or recreate one starts and ends, so home shows it building, then ready.
     for (const instance of chat.changedProjectJobs(jobsBefore, this.state.jobs)) void this.refreshContainers(instance);

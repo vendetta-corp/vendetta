@@ -78,6 +78,45 @@ impl State {
             shares: self.shares.get(&topic.id).cloned().unwrap_or_default(),
             start: topic.start.as_ref().map(StartRecord::wire),
             conversation: self.conversations.get(&topic.id).cloned(),
+            fleet_key: self.fleet_key(&topic.id),
+        }
+    }
+
+    /// A chat's conversation as every endpoint of the fleet names it: a key
+    /// another worker reported is that worker's already; this endpoint's own
+    /// is wrapped with its worker's id (on the coordinator's app, the worker
+    /// it is relayed through), as any other endpoint sees it.
+    fn fleet_key(&self, topic: &str) -> Option<String> {
+        let key = self.conversation_keys.get(topic)?;
+        let own = self
+            .own_worker
+            .as_ref()
+            .map(|worker| worker.id.as_str())
+            .or(self.worker_id.as_deref());
+        let fleet = match own {
+            Some(own) if vendetta_protocol::worker_identity(key).is_none() => {
+                vendetta_protocol::worker_key(own, key).unwrap_or_else(|| key.clone())
+            }
+            _ => key.clone(),
+        };
+        Some(vendetta_protocol::reference::conversation_hash(&fleet))
+    }
+
+    /// This worker's id in its coordinator's fleet, while it has one; each
+    /// bound chat's `fleet_key` changes with it.
+    pub(crate) fn set_worker_id(&mut self, id: Option<String>) {
+        if self.worker_id == id {
+            return;
+        }
+        self.worker_id = id;
+        let mut changed: Vec<String> = self.conversation_keys.keys().cloned().collect();
+        changed.sort();
+        for topic in changed {
+            if let Some(meta) = self.persisted.topics.get(&topic).cloned()
+                && !meta.deleted
+            {
+                self.emit_topic(&meta);
+            }
         }
     }
 
@@ -241,12 +280,14 @@ impl State {
         let mut shared = HashMap::new();
         let mut shares = HashMap::new();
         let mut conversations = HashMap::new();
+        let mut conversation_keys = HashMap::new();
         let mut masters = HashSet::new();
         let groups_before = self.wire_groups();
         for chat in chats {
             let hash = vendetta_protocol::reference::conversation_hash(&chat.conversation_key);
             self.chats.insert(hash.clone(), chat.topic.clone());
             conversations.insert(chat.topic.clone(), hash);
+            conversation_keys.insert(chat.topic.clone(), chat.conversation_key.clone());
             if let Some(key) = chat.shared_key.as_ref().filter(|key| !key.is_empty()) {
                 self.chats.insert(
                     vendetta_protocol::reference::conversation_hash(key),
@@ -375,6 +416,7 @@ impl State {
                 .cloned(),
         );
         self.conversations = conversations;
+        self.conversation_keys = conversation_keys;
         self.machines = machines;
         self.declared = declared;
         self.shared = shared;

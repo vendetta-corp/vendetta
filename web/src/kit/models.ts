@@ -142,6 +142,8 @@ export interface Topic {
   staleMs?: number;
   /** Its conversation's hash, as `vendetta://conversation/HASH` names it, while it has one. */
   conversation?: string;
+  /** Its conversation as every endpoint of the fleet names it, by which a switch of endpoints finds it again. */
+  fleetKey?: string;
   /** When auto-delete will remove this stopped conversation, or an ephemeral one while it stays idle. */
   deletesMs?: number;
   /** The project machine the agent runs in; absent for the computer's own. */

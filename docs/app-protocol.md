@@ -88,14 +88,15 @@ Events (`type`):
   has none either and is keyed by its name.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?,fleet_key?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name}` is the checkout or worktree its agent works in, `name` its folder's:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
   person's chats. `conversation` is
   the 32-hex hash of the chat's conversation, as `vendetta://conversation/HASH` and
-  `command {looking_at}` name it, absent while the chat has no conversation bound; a `topic`
-  event follows each change. `master` marks the Master's chat, by the worker's flag on its
+  `command {looking_at}` name it, absent while the chat has no conversation bound;
+  `fleet_key`, absent then too, names it alike on every endpoint of a coordinator's fleet
+  ([Workers](#workers)). A `topic` event follows each change. `master` marks the Master's chat, by the worker's flag on its
   agent, never its name; Chats holds it beside the other chats. `title` is the agent's
   name without status symbols, icons, or the project. `state` is `running`, `idle`,
   `question`, `approval`, `starting`, `team_working`, `unknown`, or `exited`; `team_working` is
@@ -329,6 +330,15 @@ worker with no coordinator. A device paired with the coordinator is paired with 
 them too: while the coordinator does not answer, a client connects to a worker's `url`
 with the same token, takes a snapshot there, and returns to the coordinator once it
 answers again.
+
+Each endpoint numbers its chats itself, so one conversation's topic has another `id`
+on the coordinator than on a worker. A topic's `fleet_key` names its conversation alike
+on every endpoint of the fleet: the hash of its key, an endpoint's own key wrapped with
+its worker's id. Once a switched-to endpoint's snapshot is in, a client moves its open
+chat and its drafts to the topics with the same `fleet_key` through the kit's
+`carry` (`crates/kit/src/carry.rs`, cases in `fixtures/kit/carry.json`): a chat with no
+counterpart there is closed, never swapped for another. The coordinator's app keeps one
+topic per conversation as the worker it is relayed through changes.
 While a client is direct to one worker, a chat whose `worker` is another is out of
 reach: clients mark it unreachable, show no state for it, and take no input there until
 the coordinator answers again; a prompt sent anyway is refused.

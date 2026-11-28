@@ -1,0 +1,195 @@
+{
+  "about": "What carries over when an app switches endpoints, between the coordinator and a worker: the open chat and the drafts move to the chat with the same fleet_key (crates/kit/src/carry.rs).",
+  "cases": [
+    {
+      "name": "the open chat and its draft move to the same conversation's chat",
+      "open": "t3",
+      "drafts": {
+        "t3": "half a thought",
+        "": "to the root"
+      },
+      "before": [
+        {
+          "id": "t3",
+          "fleet_key": "aa"
+        },
+        {
+          "id": "t4",
+          "fleet_key": "bb"
+        }
+      ],
+      "after": [
+        {
+          "id": "t11",
+          "fleet_key": "bb"
+        },
+        {
+          "id": "t12",
+          "fleet_key": "aa"
+        }
+      ],
+      "expect": {
+        "open": "t12",
+        "drafts": {
+          "t12": "half a thought",
+          "": "to the root"
+        }
+      }
+    },
+    {
+      "name": "back again: the ids return",
+      "open": "t12",
+      "drafts": {
+        "t12": "half a thought"
+      },
+      "before": [
+        {
+          "id": "t11",
+          "fleet_key": "bb"
+        },
+        {
+          "id": "t12",
+          "fleet_key": "aa"
+        }
+      ],
+      "after": [
+        {
+          "id": "t3",
+          "fleet_key": "aa"
+        },
+        {
+          "id": "t4",
+          "fleet_key": "bb"
+        }
+      ],
+      "expect": {
+        "open": "t3",
+        "drafts": {
+          "t3": "half a thought"
+        }
+      }
+    },
+    {
+      "name": "a chat the new endpoint lacks is not opened, and its draft never lands in the chat that has its id there",
+      "open": "t5",
+      "drafts": {
+        "t5": "for t5",
+        "t6": "for t6"
+      },
+      "before": [
+        {
+          "id": "t5",
+          "fleet_key": "cc"
+        },
+        {
+          "id": "t6",
+          "fleet_key": "dd"
+        }
+      ],
+      "after": [
+        {
+          "id": "t5",
+          "fleet_key": "zz"
+        }
+      ],
+      "expect": {
+        "open": null,
+        "drafts": {
+          "t6": "for t6"
+        }
+      }
+    },
+    {
+      "name": "a moved draft wins over one left on its new id",
+      "open": null,
+      "drafts": {
+        "t1": "moved",
+        "t2": "left"
+      },
+      "before": [
+        {
+          "id": "t1",
+          "fleet_key": "aa"
+        },
+        {
+          "id": "t2"
+        }
+      ],
+      "after": [
+        {
+          "id": "t2",
+          "fleet_key": "aa"
+        }
+      ],
+      "expect": {
+        "open": null,
+        "drafts": {
+          "t2": "moved"
+        }
+      }
+    },
+    {
+      "name": "a chat not yet bound has nothing to be found by",
+      "open": "t9",
+      "drafts": {
+        "t9": "new chat"
+      },
+      "before": [
+        {
+          "id": "t9"
+        }
+      ],
+      "after": [
+        {
+          "id": "t1",
+          "fleet_key": "aa"
+        }
+      ],
+      "expect": {
+        "open": null,
+        "drafts": {
+          "t9": "new chat"
+        }
+      }
+    },
+    {
+      "name": "a chat the old endpoint never listed stays open as it is",
+      "open": "t7",
+      "drafts": {},
+      "before": [],
+      "after": [
+        {
+          "id": "t7",
+          "fleet_key": "aa"
+        }
+      ],
+      "expect": {
+        "open": "t7",
+        "drafts": {}
+      }
+    },
+    {
+      "name": "neither endpoint names a fleet_key: the ids are taken as they are",
+      "open": "t2",
+      "drafts": {
+        "t2": "kept"
+      },
+      "before": [
+        {
+          "id": "t2"
+        }
+      ],
+      "after": [
+        {
+          "id": "t2"
+        }
+      ],
+      "expect": {
+        "open": "t2",
+        "drafts": {
+          "t2": "kept"
+        }
+      }
+    }
+  ]
+}

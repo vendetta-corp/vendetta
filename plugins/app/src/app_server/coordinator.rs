@@ -69,10 +69,16 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     client = vendetta_protocol::Client::connect(&shared.control, "messaging").ok();
                 }
                 if let Some(connected) = &client {
-                    let quiet = !own
-                        && connected
-                            .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
-                            .is_ok_and(|status| status.state == LinkState::Linked);
+                    let status = (!own)
+                        .then(|| {
+                            connected
+                                .request_timeout(&CoordinatorStatus {}, CALL_TIMEOUT)
+                                .ok()
+                        })
+                        .flatten();
+                    let quiet = status
+                        .as_ref()
+                        .is_some_and(|status| status.state == LinkState::Linked);
                     // Workers not read keep the ones known: a device that hears
                     // none forgets where to fall back to.
                     let fleet = if own {
@@ -82,6 +88,11 @@ pub(super) fn watch_coordinator(shared: Arc<Shared>) -> Result<()> {
                     };
                     let mut state = shared.hub.lock();
                     state.quiet = quiet;
+                    // Its chats' `fleet_key`s name this worker by its id; a
+                    // status not read keeps the one known.
+                    if let Some(status) = status {
+                        state.set_worker_id(status.worker_id);
+                    }
                     if let Some((workers, relay, names)) = fleet {
                         state.workers = workers;
                         state.worker_names = names;

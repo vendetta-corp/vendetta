@@ -273,6 +273,7 @@ fn topic(t: &Topic) -> Value {
     set("shared", json!(t.shared));
     set("start", json!(t.start));
     set("conversation", json!(t.conversation));
+    set("fleetKey", json!(t.fleet_key));
     set(
         "avatar",
         match &t.picture {
