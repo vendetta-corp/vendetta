@@ -56,6 +56,8 @@ struct UITestScenario {
 ///   MUX_FLEET=1             the coordinator names worker desk in welcome and snapshot
 ///   MUX_FLEET_UNLISTED=1    its welcome and snapshot list no workers, though its chats run on two
 ///   MUX_FLEET_ID_NAMES=1    desk, served directly, names vm's chats' worker by its id alone
+///   MUX_FLEET_LATE_KEYS=1   back up, the coordinator names no chat's `fleet_key` until
+///                           vendetta://mock-fleet/keys, when each chat is told again with it
 ///   vendetta://mock-fleet/down   it stops answering: its sockets close, new ones fail
 ///   vendetta://mock-fleet/up     it answers again
 ///   vendetta://mock-fleet/vm-down  it no longer hears worker vm: a `workers` event says so
@@ -110,8 +112,8 @@ enum MockFleet {
     }
 
     /// `frame` as `socket` gets it: the coordinator's welcome and snapshot name its workers,
-    /// and its chats the worker each runs on; desk's, served directly, names none, and
-    /// only vm's chats their worker, as a worker's own app lists another's.
+    /// and its chats the worker each runs on; desk's, served directly, names none, and no
+    /// chat its worker, as a worker's own app, which knows no other worker's name, lists them.
     static func fields(_ frame: JSON, _ socket: MockSocket) -> JSON {
         guard on, case .object(var fields) = frame else { return frame }
         let direct = socket.worker
@@ -133,13 +135,30 @@ enum MockFleet {
             named["name"] = named["id"]
             on = .object(named)
         }
-        if !direct || on["id"] != worker["id"] { object["worker"] = on }
+        // Served directly, desk names no other worker's chat (it knows no worker's name), unless by its id.
+        if !direct || (on["id"] != worker["id"] && ProcessInfo.processInfo.environment["MUX_FLEET_ID_NAMES"] == "1") {
+            object["worker"] = on
+        }
         // The same chat on every endpoint: an endpoint switch keeps it open.
-        if let id = topic["id"].string { object["fleet_key"] = .string("fleet-\(id)") }
+        if let id = topic["id"].string, direct || !keysHeld { object["fleet_key"] = .string("fleet-\(id)") }
         return .object(object)
     }
 
+    /// Whether the coordinator, back up, names no `fleet_key` until its worker lists the chats again.
+    nonisolated(unsafe) static var lateKeys = ProcessInfo.processInfo.environment["MUX_FLEET_LATE_KEYS"] == "1"
+    /// The coordinator is back and names no `fleet_key` yet.
+    nonisolated(unsafe) static var keysHeld = false
+
+    /// Its worker lists the chats again: each is told again, with its `fleet_key`.
+    static func releaseKeys() {
+        keysHeld = false
+        for socket in coordinator.compactMap(\.socket) {
+            for topic in socket.snapshot()["topics"].array ?? [] { socket.event(["type": "topic", "topic": topic]) }
+        }
+    }
+
     static func setDown(_ value: Bool) {
+        if !value && down && lateKeys { keysHeld = true }
         down = value
         guard value else { return }
         for entry in coordinator { entry.socket?.close() }

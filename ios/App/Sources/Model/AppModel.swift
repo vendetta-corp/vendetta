@@ -663,9 +663,12 @@ final class AppModel {
                 if !history.isEmpty && next.historyMoved(since: listing) { historySoon() }
                 listing = next
             }
-            let spread = Self.groupWorkers(chat.topics.values, names: knownWorkerNames)
+            let directId = endpoints?.direct()?.id
+            if directId == nil { rememberFleetWorkers(chat.topics.values) }
+            let resolve = { [fleetWorkers] (topic: Topic) in Self.worker(of: topic, direct: directId, fleet: fleetWorkers) }
+            let spread = Self.groupWorkers(chat.topics.values, names: knownWorkerNames, worker: resolve)
             if spread != groupWorkers { groupWorkers = spread }
-            let many = Self.onWorkers(chat.topics.values)
+            let many = Self.onWorkers(chat.topics.values, worker: resolve)
             if many != onWorkers { onWorkers = many }
         }
         if synced != !chat.epoch.isEmpty { synced = !chat.epoch.isEmpty }
@@ -842,7 +845,7 @@ final class AppModel {
     /// The worker a chat's agent runs on, by name, while the coordinator has more than one;
     /// in a project whose chats all run on one, its header says it instead.
     func workerName(_ topic: Topic) -> String? {
-        guard onWorkers, let worker = topic.worker else { return nil }
+        guard onWorkers, let worker = worker(of: topic) else { return nil }
         // Master heads the list, outside its project's section.
         if !topic.master, let group = topic.group, groupWorkers[group]?.count ?? 0 < 2 { return nil }
         return Self.displayName(worker, names: knownWorkerNames)
@@ -856,19 +859,21 @@ final class AppModel {
     }
 
     /// Whether the chats run on more than one worker, one naming none counting as one.
-    static func onWorkers(_ topics: some Sequence<Topic>) -> Bool {
+    static func onWorkers(_ topics: some Sequence<Topic>, worker: (Topic) -> WireTopicWorker? = \.worker) -> Bool {
         var workers = Set<String>()
         for topic in topics {
-            workers.insert(topic.worker?.id ?? "")
+            workers.insert(worker(topic)?.id ?? "")
             if workers.count > 1 { return true }
         }
         return false
     }
 
-    static func groupWorkers(_ topics: some Sequence<Topic>, names: [String: String] = [:]) -> [String: Set<String>] {
+    static func groupWorkers(
+        _ topics: some Sequence<Topic>, names: [String: String] = [:], worker: (Topic) -> WireTopicWorker? = \.worker
+    ) -> [String: Set<String>] {
         var spread: [String: Set<String>] = [:]
         for topic in topics {
-            if let group = topic.group, let worker = topic.worker {
+            if let group = topic.group, let worker = worker(topic) {
                 spread[group, default: []].insert(displayName(worker, names: names))
             }
         }
@@ -879,9 +884,10 @@ final class AppModel {
     /// The worker a chat's agent runs on while it is out of reach: the app is direct
     /// to another worker, which only the coordinator relays to (`workerUnreachable`).
     func unreachableWorker(_ topic: Topic?) -> WireTopicWorker? {
-        guard let worker = topic?.worker else { return nil }
         // Read so a view redraws as the app goes direct or the worker drops off.
-        _ = (direct, workerLinks[worker.id])
+        _ = direct
+        guard let topic, let worker = worker(of: topic) else { return nil }
+        _ = workerLinks[worker.id]
         guard endpoints?.workerUnreachable(worker: worker.id) == true else { return nil }
         return WireTopicWorker(id: worker.id, name: Self.displayName(worker, names: knownWorkerNames))
     }
@@ -896,7 +902,41 @@ final class AppModel {
 
     func workerNames(_ topics: [Topic]) -> [String] {
         guard onWorkers else { return [] }
-        return Set(topics.compactMap { $0.worker.map { Self.displayName($0, names: knownWorkerNames) } }).sorted()
+        return Set(topics.compactMap { worker(of: $0).map { Self.displayName($0, names: knownWorkerNames) } }).sorted()
+    }
+
+    /// The worker each chat runs on as the coordinator named it, by `fleet_key`: a worker
+    /// serving directly names none for another worker's chat, which is still that worker's.
+    private(set) var fleetWorkers: [String: WireTopicWorker] = AppModel.savedFleetWorkers()
+
+    static let fleetWorkersKey = "fleetWorkers"
+
+    private static func savedFleetWorkers() -> [String: WireTopicWorker] {
+        let saved = UserDefaults.standard.dictionary(forKey: fleetWorkersKey) as? [String: [String]] ?? [:]
+        return saved.compactMapValues { pair in pair.count == 2 ? WireTopicWorker(id: pair[0], name: pair[1]) : nil }
+    }
+
+    /// On the coordinator: each chat's worker, kept for when the app is direct to one.
+    private func rememberFleetWorkers(_ topics: some Sequence<Topic>) {
+        var next = fleetWorkers
+        for topic in topics {
+            if let key = topic.fleetKey, let worker = topic.worker { next[key] = worker }
+        }
+        guard next != fleetWorkers else { return }
+        fleetWorkers = next
+        UserDefaults.standard.set(next.mapValues { [$0.id, $0.name] }, forKey: Self.fleetWorkersKey)
+    }
+
+    /// The worker `topic` runs on: as its endpoint names it, else, direct to a worker,
+    /// the other worker the coordinator named it by (never the direct one, whose own it is).
+    func worker(of topic: Topic) -> WireTopicWorker? {
+        Self.worker(of: topic, direct: endpoints?.direct()?.id, fleet: fleetWorkers)
+    }
+
+    static func worker(of topic: Topic, direct: String?, fleet: [String: WireTopicWorker]) -> WireTopicWorker? {
+        if let worker = topic.worker { return worker }
+        guard let direct, let key = topic.fleetKey, let worker = fleet[key], worker.id != direct else { return nil }
+        return worker
     }
 
     private func endpointChanged(_ worker: KitWorker?, _ endpoints: KitEndpoints) {
@@ -912,9 +952,37 @@ final class AppModel {
     @ObservationIgnored private var carry = EndpointCarry()
 
     /// Once the new endpoint's snapshot is in: each open chat shows its counterpart
-    /// there, or the list when it has none, and each draft waits in its counterpart.
+    /// there, or the list when it has none, and each draft waits in its counterpart. A chat
+    /// the new endpoint names by no `fleet_key` yet, as a coordinator just back does until its
+    /// worker lists the chat again, stays open with its draft until it does (`carryNamed`).
     private func carryOver() {
         guard let moves = carry.landed(on: EndpointCarry.topics(state.topics.values)) else { return }
+        apply(moves)
+        guard carry.isWaiting else { return }
+        carryWait?.cancel()
+        carryWait = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.carryWaitLimit)
+            guard !Task.isCancelled, let self else { return }
+            // Still named by none: gone from this endpoint, so the list shows instead.
+            let gone = carry.giveUp().filter { self.state.topics[$0] == nil }
+            path.removeAll { if case .topic(let id?) = $0 { return gone.contains(id) } else { return false } }
+            if case .topic(let id?) = selection, gone.contains(id) { selection = nil }
+        }
+    }
+
+    /// How long a chat waits for the new endpoint to name it after a switch.
+    static let carryWaitLimit: UInt64 = 60_000_000_000
+
+    @ObservationIgnored private var carryWait: Task<Void, Never>?
+
+    /// The new endpoint named chats that waited since its snapshot: they move to their counterparts.
+    private func carryNamed() {
+        guard carry.isWaiting, let moves = carry.named(on: EndpointCarry.topics(state.topics.values)) else { return }
+        apply(moves)
+        if !carry.isWaiting { carryWait?.cancel() }
+    }
+
+    private func apply(_ moves: EndpointCarry.Moves) {
         let carried = moves.drafts(drafts)
         if carried != drafts {
             drafts = carried
@@ -922,10 +990,10 @@ final class AppModel {
         }
         let routes = path.compactMap { route -> Route? in
             guard case .topic(let id?) = route else { return route }
-            return moves.open(id).map { .topic($0) }
+            return moves.waits(id) ? route : moves.open(id).map { .topic($0) }
         }
         if routes != path { path = routes }
-        if case .topic(let id?) = selection {
+        if case .topic(let id?) = selection, !moves.waits(id) {
             let to = moves.open(id)
             if to != id { selection = to.map { .topic($0) } }
         }
@@ -1008,7 +1076,11 @@ final class AppModel {
         // A restarted Vendetta forgot every media URL it granted.
         if !epoch.isEmpty, chat.epoch != epoch { mediaGrants = [:] }
         applySuppression(events)
-        if events.contains(where: { $0["type"] == "snapshot" }) { carryOver() }
+        if events.contains(where: { $0["type"] == "snapshot" }) {
+            carryOver()
+        } else if !changes.topics.isEmpty {
+            carryNamed()
+        }
         // The Overview's counts, for the home screen's bar.
         if let counts = events.last(where: { $0["type"] == "lanes" }) {
             lanes = HomeStatus.Lanes(
@@ -1317,6 +1389,11 @@ final class AppModel {
     func postPageMarks(_ pageMarks: [WirePageMark], shown: [WirePageMarkShown], text: String, topic: String) -> String {
         let clientId = UUID().uuidString
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if refusedUnreachable(topic) {
+            awaitedSends.insert(clientId)
+            settleSend(clientId, .failed(toast?.text ?? "Its worker can't be reached."))
+            return clientId
+        }
         change { $0.addOutgoing(clientId: clientId, topic: topic, text: words, pageMarks: shown) }
         var frame: [String: JSON] = [
             "type": "send", "client_id": .string(clientId), "topic": .string(topic), "page_marks": PageMarks.json(pageMarks),
@@ -1350,6 +1427,14 @@ final class AppModel {
         }
     }
 
+    /// A chat whose worker this endpoint can't reach takes nothing: a send there would show as
+    /// sent and never arrive. True, and the reason in a toast, when `topic`'s is out of reach.
+    private func refusedUnreachable(_ topic: String?) -> Bool {
+        guard let away = unreachableWorker(topic.flatMap { state.topics[$0] }) else { return false }
+        toast = Toast(text: workerUnreachableNote(name: away.name, direct: unreachableDirect), isError: true)
+        return true
+    }
+
     /// Adds the message to its chat and sends it; false when there is nothing to send.
     @discardableResult
     private func post(
@@ -1359,6 +1444,7 @@ final class AppModel {
     ) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !attachments.isEmpty else { return false }
+        guard !refusedUnreachable(topic) else { return false }
         let kind: MessageKind
         switch (attachments.count, attachments.first?.kind) {
         case (0, _): kind = .text
@@ -1434,7 +1520,7 @@ final class AppModel {
     func postMarks(
         _ send: MarkSend, pictures: [(attachment: OutgoingAttachment, numbers: [Int])], clientId: String = UUID().uuidString
     ) -> Bool {
-        guard !send.marks.isEmpty else { return false }
+        guard !send.marks.isEmpty, !refusedUnreachable(send.topic) else { return false }
         var spokenFiles: [JSON] = []
         for voice in send.voices {
             guard let url = blobs.url(voice.clip.id), let data = try? Data(contentsOf: url) else { return false }

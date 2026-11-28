@@ -2081,3 +2081,91 @@ final class NewChatProjectTests: XCTestCase {
         XCTAssertNil(NewChatScreen.defaultProject(list, opened: "aquarium"))
     }
 }
+
+/// The mock's coordinator and its worker desk (MockFleet): what the app shows of each chat's
+/// worker, and what an endpoint switch keeps, as QA found them on a real fleet.
+extension AppModelTests {
+    func fleetModel() async -> AppModel {
+        setenv("VENDETTA_TEST_FALLBACK_MS", "1000", 1)
+        setenv("VENDETTA_TEST_RETRY_MS", "2000", 1)
+        MockFleet.on = true
+        addTeardownBlock { @MainActor in
+            MockFleet.on = false
+            MockFleet.setDown(false)
+            MockFleet.lateKeys = false
+            MockFleet.keysHeld = false
+        }
+        let model = model()
+        model.start()
+        _ = await wait { model.isOnline && model.synced && model.state.topics["t-running"]?.worker?.name == "vm" }
+        return model
+    }
+
+    /// Direct to desk, whose app names no other worker's chat, vm's chat is still vm's: out of
+    /// reach, and a send there is refused where the owner sees it, never shown as sent.
+    func testDirectToDeskAVmChatIsOutOfReachAndASendThereIsRefused() async throws {
+        let model = await fleetModel()
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct?.name == "desk" && model.isOnline && model.state.topics["t-running"]?.worker == nil }
+        XCTAssertTrue(direct, "direct to desk, which names no worker for vm's chat")
+        let topic = try XCTUnwrap(model.state.topics["t-running"])
+        XCTAssertEqual(model.unreachableWorker(topic)?.name, "vm")
+        XCTAssertEqual(model.worker(of: topic)?.name, "vm")
+        // desk's own chats are its own: none out of reach.
+        XCTAssertNil(model.unreachableWorker(model.state.topics["t-thinking"]))
+        let before = model.state.messages["t-running"]?.count ?? 0
+        model.send(text: "Lost on the way", topic: "t-running")
+        XCTAssertFalse(model.state.messages["t-running"]?.contains { $0.text == "Lost on the way" } == true)
+        XCTAssertEqual(model.state.messages["t-running"]?.count ?? 0, before)
+        XCTAssertEqual(model.toast?.isError, true)
+        XCTAssertEqual(model.toast?.text, workerUnreachableNote(name: "vm", direct: true))
+    }
+
+    /// Back on a coordinator that names no chat's `fleet_key` until its worker lists them again,
+    /// the open chat and its draft stay, and stay once it names them.
+    func testBackOnTheCoordinatorTheOpenChatAndItsDraftStayUntilItNamesThem() async throws {
+        let model = await fleetModel()
+        MockFleet.lateKeys = true
+        model.path = [.topic("t-thinking")]
+        model.setDraft("Kept across the switch", for: "t-thinking")
+        MockFleet.setDown(true)
+        let direct = await wait { model.direct != nil && model.isOnline && model.state.topics["t-thinking"]?.worker == nil }
+        XCTAssertTrue(direct)
+        XCTAssertEqual(model.path, [.topic("t-thinking")])
+        MockFleet.setDown(false)
+        let back = await wait {
+            model.direct == nil && model.isOnline && model.state.topics["t-running"]?.worker?.name == "vm"
+                && model.state.topics["t-thinking"]?.fleetKey == nil
+        }
+        XCTAssertTrue(back, "on the coordinator, its chats named by no fleet_key yet")
+        XCTAssertEqual(model.path, [.topic("t-thinking")], "the open chat stays open")
+        XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
+        MockFleet.releaseKeys()
+        let named = await wait { model.state.topics.values.allSatisfy { $0.fleetKey != nil } }
+        XCTAssertTrue(named)
+        XCTAssertEqual(model.path, [.topic("t-thinking")])
+        XCTAssertEqual(model.draft("t-thinking"), "Kept across the switch")
+    }
+
+    /// Simple mode's project header names the workers its chats run on, as the full one does:
+    /// a project on one worker marks none of its rows, so the header is where it shows.
+    func testSimpleProjectHeadersNameTheirWorkers() async throws {
+        let model = await fleetModel()
+        let section = try XCTUnwrap(model.state.tree().sections.first { model.workerNames($0.topics) == ["vm"] })
+        let host = UIHostingController(rootView: SimpleProjectHeader(section: section).environment(model))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+        XCTAssertTrue(Self.identifiers(in: host.view).contains("worker-mark-vm"), "\(Self.identifiers(in: host.view))")
+    }
+
+    static func identifiers(in view: UIView) -> [String] {
+        var found = [view.accessibilityIdentifier].compactMap { $0 }.filter { !$0.isEmpty }
+        for element in view.accessibilityElements ?? [] {
+            if let id = (element as? UIAccessibilityIdentification)?.accessibilityIdentifier, !id.isEmpty { found.append(id) }
+        }
+        for subview in view.subviews { found += identifiers(in: subview) }
+        return found
+    }
+}
