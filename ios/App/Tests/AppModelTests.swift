@@ -1389,6 +1389,31 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(bad.hasCredentials)
     }
 
+    /// A device whose token the server refused pairs again from a new link, keeping its history;
+    /// a refused code leaves its pairing as it was; another server's link starts afresh.
+    func testAPairingLinkPairsADeviceTheServerRefused() async throws {
+        let keychain = MemoryCredentialStore(StoredCredentials(server: URL(string: "wss://mock.invalid/v1")!, token: "revoked", device: "d"))
+        let model = AppModel(
+            factory: MockServer(), keychain: keychain,
+            persistence: StatePersistence(url: directory.appendingPathComponent("state.json")),
+            blobs: BlobCache(directory: directory.appendingPathComponent("blobs"), kept: directory.appendingPathComponent("kept")))
+        model.start()
+        let refused = await wait { model.link == .refused(code: "unauthorized", message: "This device is not paired") }
+        XCTAssertTrue(refused)
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: "ZZZZZZZZZZZZZZZZZZZZ")), deviceName: "Test")
+        let toasted = await wait { model.toast?.text == "Invalid pairing code" }
+        XCTAssertTrue(toasted)
+        XCTAssertTrue(model.hasCredentials)
+        XCTAssertEqual(keychain.credentials?.token, "revoked")
+        model.pair(try XCTUnwrap(PairingLink(server: "mock.invalid", code: MockServer.code)), deviceName: "Test")
+        let paired = await wait { model.isOnline && model.synced && keychain.credentials?.token == MockServer.token }
+        XCTAssertTrue(paired)
+        XCTAssertFalse(model.state.topics.isEmpty)
+        model.pair(try XCTUnwrap(PairingLink(server: "other.invalid", code: MockServer.code)), deviceName: "Test")
+        XCTAssertTrue(model.state.topics.isEmpty)
+        XCTAssertEqual(model.server?.host(), "other.invalid")
+    }
+
     func testPhotosDownloadThroughTheBlobCache() async throws {
         let model = model()
         model.start()
