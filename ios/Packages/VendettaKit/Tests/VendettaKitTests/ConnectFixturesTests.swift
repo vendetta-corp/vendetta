@@ -91,6 +91,13 @@ final class FleetFactory: SocketFactory, @unchecked Sendable {
     }
 }
 
+actor EndpointCount {
+    var count = 0
+    var seen: [Bool] = []
+    func add() { count += 1 }
+    func saw(_ unreachable: Bool) { seen.append(unreachable) }
+}
+
 actor DirectRecorder {
     var direct: [String?] = []
     func record(_ worker: KitWorker?) { if direct.last != .some(worker?.name) { direct.append(worker?.name) } }
@@ -221,6 +228,40 @@ final class SessionFallbackTests: XCTestCase {
             await session.state == .online && endpoints.direct()?.name == "desk"
         }
         XCTAssertTrue(direct)
+        await session.stop()
+    }
+
+    /// A worker drops off while the coordinator answers: its `workers` event, alone or in a
+    /// batch, reaches the endpoints before the app hears it, and the app is told to look again.
+    func testAWorkersEventMarksTheWorkerTheCoordinatorNoLongerHears() async throws {
+        let factory = FleetFactory()
+        let endpoints = KitEndpoints(coordinator: FleetFactory.coordinator.absoluteString, fallbackMs: 60_000, retryMs: 60_000)
+        let told = EndpointCount()
+        let session = Session(
+            factory: factory, url: FleetFactory.coordinator, credentials: .token("secret"), pingInterval: 60,
+            resume: { ("e", 3) }, endpoints: endpoints, onEndpoint: { _ in await told.add() },
+            onFrame: { frame, _ in
+                // The endpoints have it before the app does.
+                if Session.workersEvent(frame) != nil { await told.saw(endpoints.workerUnreachable(worker: "00112233aabbccdd")) }
+            }, onState: { _ in })
+        await session.start()
+        let online = await eventually { await session.state == .online && endpoints.hasWorkers() }
+        XCTAssertTrue(online)
+        XCTAssertFalse(endpoints.workerUnreachable(worker: "00112233aabbccdd"))
+        let before = await told.count
+        let socket = try XCTUnwrap(factory.connections.last?.socket)
+        let desk = { (state: String) in #"{"type":"workers","workers":[{"id":"00112233aabbccdd","name":"desk","url":"\#(FleetFactory.desk)","state":"\#(state)"}]}"# }
+        socket.reply(#"{"type":"events","events":[\#(desk("unreachable"))]}"#)
+        let dropped = await eventually { endpoints.workerUnreachable(worker: "00112233aabbccdd") }
+        XCTAssertTrue(dropped)
+        socket.reply(desk("linked"))
+        let linked = await eventually { !endpoints.workerUnreachable(worker: "00112233aabbccdd") }
+        XCTAssertTrue(linked)
+        let after = await told.count
+        XCTAssertEqual(after - before, 2, "each list tells the app")
+        let seen = await told.seen
+        XCTAssertEqual(seen, [true, false])
+        XCTAssertNil(endpoints.direct(), "a worker dropping off is no reason to leave the coordinator")
         await session.stop()
     }
 

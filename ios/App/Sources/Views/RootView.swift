@@ -110,7 +110,10 @@ struct RootView: View {
             }
             // vendetta://mock-fleet/down and /up: the mock's coordinator stops answering, and answers again.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-fleet" {
-                MockFleet.setDown(url.lastPathComponent == "down")
+                switch url.lastPathComponent {
+                case "vm-down", "vm-up": MockFleet.setVmLinked(url.lastPathComponent == "vm-up")
+                default: MockFleet.setDown(url.lastPathComponent == "down")
+                }
                 return true
             }
             // vendetta://mock-previews: every official app's preview, as a gallery draws them.
