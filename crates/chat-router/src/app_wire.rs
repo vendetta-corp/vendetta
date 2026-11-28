@@ -80,6 +80,7 @@ pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<
             vendetta_protocol::MachineState::Stopped => MachineState::Stopped,
             vendetta_protocol::MachineState::Unreachable => MachineState::Unreachable,
             vendetta_protocol::MachineState::Unavailable => MachineState::Unavailable,
+            vendetta_protocol::MachineState::Updating => MachineState::Updating,
         },
     })
 }

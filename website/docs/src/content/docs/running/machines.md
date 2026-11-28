@@ -104,6 +104,7 @@ project already has it, which the refusal names.
 |---|---|
 | `vendetta machine image build` | Gets [this install's image](#the-image). |
 | `vendetta machine image build --local [--claude VERSION]` | Builds it here with this install's Vendetta. |
+| `vendetta machine update-all [--wait]` | [Moves every machine onto this install's image](#updates): what the worker does by itself after an install. |
 | `vendetta machine image refresh` | Gets it again when this install's differs from the last one (keeping a pinned Claude), and recreates stopped machines onto it; running ones are named, never stopped. |
 | `vendetta machine create NAME` | For a listed project: clones the repo, creates the volumes, and starts the container. |
 | `vendetta machine start NAME` / `stop NAME` | Stopping ends every agent; they show as exited and resume later. |
@@ -128,6 +129,23 @@ says which commit `:latest` is and stops: wait for CI and run
 
 These always build locally: token mode, a pinned `--claude`, Docker as a user other
 than 1000, and `registry = ""`.
+
+## Updates
+
+After an install, the worker moves every machine onto the new image by itself, a minute
+after it starts and every 15 minutes while one is behind. `vendetta machine update-all`
+starts the same job now; `--wait` waits for it to end. The job:
+
+1. gets this install's image, as `image build` does (keeping a pinned Claude);
+2. recreates each stopped machine at once, and each running one when none of its agents
+   is working, asking for approval, or waiting on its question, one at a time, then
+   resumes the conversations that were open in it. Volumes and the clone are kept. One
+   still busy after 100 minutes waits for the next run;
+3. removes the machine images nothing uses: here, all but the current one (and people's);
+   on each box, all but the one copied last.
+
+While a machine is recreated, the apps and the chooser show it as updating, and sends to
+it are refused until it runs. A box gets only the layers it does not have.
 
 ## Your Claude login
 
@@ -284,7 +302,8 @@ Everything else works as for a local machine: agents, the chooser (Enter opens a
   an unknown or changed one is refused, and Vendetta never writes to `~/.ssh`. One master
   connection per box is kept under `$XDG_RUNTIME_DIR/vendetta/ssh`.
 - Nothing of this computer is mounted. The image is copied from your runtime to the box's
-  when it is missing there (built here, never on the box). The clone is a volume on the
+  when it is missing there (built here, never on the box), with only the layers the box
+  does not already have. The clone is a volume on the
   box, made inside from a bundle of your branches. Your instructions and the proxies'
   gitconfigs and shared files are copied in as root, read-only to agents, again whenever
   they change. Claude, git, and your providers' sockets reach it over its link, as on

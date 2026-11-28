@@ -543,7 +543,13 @@ fn state_name(state: Option<MachineState>) -> &'static str {
         Some(MachineState::Stopped) => "stopped",
         Some(MachineState::Unreachable) => "unreachable",
         Some(MachineState::Unavailable) => "unavailable",
+        Some(MachineState::Updating) => "updating",
     }
+}
+
+/// The machines as `list_machines` answers.
+pub(super) fn machine_listing(links: &Links) -> Result<Value> {
+    list_machines(links)
 }
 
 fn list_machines(links: &Links) -> Result<Value> {

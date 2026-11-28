@@ -1073,6 +1073,8 @@ public enum WireMachineState: String, Codable, Equatable, Sendable {
 	case unreachable
 	/// The container runtime cannot be used.
 	case unavailable
+	/// Its container is being made again on a new image, its volumes kept.
+	case updating
 }
 
 /// The project machine an agent runs in; absent for the computer's own.
@@ -1216,6 +1218,7 @@ public enum WireJobKind: String, Codable, Equatable, Sendable {
 	case projectCreate = "project_create"
 	case projectRemove = "project_remove"
 	case machineRecreate = "machine_recreate"
+	case machinesUpdate = "machines_update"
 }
 
 public enum WireJobState: String, Codable, Equatable, Sendable {
@@ -1301,6 +1304,8 @@ public enum WireContainerState: String, Codable, Equatable, Sendable {
 	case unavailable
 	/// Listed, not made yet (a job may be making it).
 	case absent
+	/// Being made again on a new image, its volumes kept.
+	case updating
 }
 
 /// Someone a project is shared with, and the share's id.
@@ -2894,6 +2899,8 @@ public enum WireRefusal: String, Codable, Equatable, Sendable {
 	case unsupported = "machine_unsupported"
 	/// Too many calls into the machine at once: nothing reached it.
 	case busy = "machine_busy"
+	/// The machine is being made again on a new image: try once it runs.
+	case updating = "machine_updating"
 	/// The project is not shared with this person.
 	case shareNone = "share_none"
 	/// Only the sharer does this: stop, delete, and the machine's own.

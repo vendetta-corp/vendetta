@@ -133,6 +133,8 @@ pub enum Request {
     ImageRemove {
         reference: String,
     },
+    /// Every image the runtime holds: its id, tags, and layers.
+    Images,
     RunOnce {
         image: String,
         entrypoint: String,
@@ -193,6 +195,7 @@ impl Request {
             Self::ImageLabel { .. } => "image_label",
             Self::ImageTag { .. } => "image_tag",
             Self::ImageRemove { .. } => "image_remove",
+            Self::Images => "images",
             Self::RunOnce { .. } => "run_once",
             Self::Exec { .. } => "exec",
             Self::BuildCommand { .. } => "build_command",
@@ -256,6 +259,17 @@ pub struct VolumeInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageInfo {
     pub id: String,
+}
+
+/// One image a runtime holds, as `images` lists it: its layers' uncompressed
+/// digests (`sha256:…`), bottom first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageEntry {
+    pub id: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub layers: Vec<String>,
 }
 
 /// What a command printed and how it ended.
