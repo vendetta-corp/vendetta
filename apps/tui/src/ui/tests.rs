@@ -4667,17 +4667,20 @@ fn records_fixture() -> App {
     panes.extend([feature, dot]);
     app.panes = panes;
     app.teams.set_projects(
-        serde_json::from_value(serde_json::json!([{
-            "id": "git:https://git.example.dev/u/repo", "name": "repo",
-            "checkouts": [{"place": "host", "path": "/r/main"},
-                          {"place": "host", "path": "/r/wt/feature"}],
-            "places": [{"place": "host", "os": "linux", "checkout": "/r/main"}]
-        }]))
+        serde_json::from_value(
+            serde_json::json!([{"id": "chats", "name": "Chats", "chats": true}, {
+                "id": "git:https://git.example.dev/u/repo", "name": "repo",
+                "checkouts": [{"place": "host", "path": "/r/main"},
+                              {"place": "host", "path": "/r/wt/feature"}],
+                "places": [{"place": "host", "os": "linux", "checkout": "/r/main"}]
+            }]),
+        )
         .unwrap(),
     );
     // The worker names the record of the main checkout's agents; the
-    // worktree's pane joins by its folder.
-    let listed: Vec<_> = [100, 101, 102]
+    // worktree's pane joins by its folder. One in no repository is in
+    // Chats, which keeps it in its session.
+    let mut listed: Vec<_> = [100, 101, 102]
         .into_iter()
         .map(|pid| {
             serde_json::json!({"provider": "codex", "pid": pid,
@@ -4685,6 +4688,7 @@ fn records_fixture() -> App {
                 "checkout": {"place": "host", "path": "/r/main"}})
         })
         .collect();
+    listed.push(serde_json::json!({"provider": "codex", "pid": 401, "project_id": "chats"}));
     app.teams.read_projects(&listed, &[]);
     app.rebuild();
     app

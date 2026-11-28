@@ -1004,20 +1004,36 @@ fn read_worker(
             }
             let connection = watcher.as_ref().context("No worker connection")?;
             let mut changed = false;
-            if read_at.is_some() && connection.next_event(refresh)?.is_some() {
+            // Records change seldom: reread them when the worker says so.
+            let mut records = projects.is_none();
+            let mut seen = |event: vendetta_protocol::Event| {
                 changed = true;
+                records |= matches!(
+                    event,
+                    vendetta_protocol::Event::Projects | vendetta_protocol::Event::Resync
+                );
+            };
+            if read_at.is_some()
+                && let Some(event) = connection.next_event(refresh)?
+            {
+                seen(event);
             }
-            while connection.next_event(Duration::ZERO)?.is_some() {
-                changed = true;
+            while let Some(event) = connection.next_event(Duration::ZERO)? {
+                seen(event);
             }
-            if changed || read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10)) {
+            let due = read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(10));
+            if changed || due {
                 let listed = connection.call("list_agents", serde_json::json!({}))?;
                 agents = listed["agents"].as_array().cloned().unwrap_or_default();
-                // The headers' names; a worker that cannot say keeps the last.
-                if let Ok(listing) = connection.call("list_projects", serde_json::json!({})) {
-                    projects = Some(listing);
-                }
                 publish(&agents, &entries, &files, &files_error, &projects);
+                // The headers' names; a worker that cannot say keeps the last.
+                if (records || due)
+                    && let Ok(listing) = connection.call("list_projects", serde_json::json!({}))
+                    && projects.as_ref() != Some(&listing)
+                {
+                    projects = Some(listing);
+                    publish(&agents, &entries, &files, &files_error, &projects);
+                }
                 // A worker that cannot say keeps the options last read.
                 let _ = crate::harnesses::read(connection);
                 let _ = crate::launch_options::read(connection);

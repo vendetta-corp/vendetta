@@ -32,7 +32,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 - Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
   listed under its agent's record, else the record whose checkout here holds its folder,
-  else its session's name; a tmux session never names the project. The header opens the
+  else its session's name; a tmux session never names the project. Chats regroups nothing:
+  an agent in no repository stays under its session, as chats do under Chats. The header opens the
   session named like the project, else the one it shows from. A project whose rows are in
   more than one checkout lists each checkout's rows beneath a row of its own
   (`CHECKOUT` in the key), open unless folded; with one, beneath the project itself.
@@ -51,6 +52,8 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 ## Validation
 
+The tmux tests give each fixture project its own `git init` folder and start other
+sessions outside every repository: a session in this checkout would join its record.
 `python3 tests/tmux_jump.py`: the snapshot drawn before the worker's first read
 (`VENDETTA_TEST_CHOOSER_READ_MS` holds it back), the agent opened from selected, Ctrl+K's
 entries and order, and jumping to an agent and to a project. The kit's ranking has unit
