@@ -1186,6 +1186,12 @@ export interface ProjectFile {
 	pending?: PendingItem[];
 }
 
+/** The worker of the coordinator an agent runs on, when it is another's. */
+export interface TopicWorker {
+	id: string;
+	name: string;
+}
+
 /** What an agent is doing, from the router's leading status symbol. */
 export type TopicState = "approval" | "question" | "running" | "idle" | "starting" | "team_working" | "unknown" | "exited";
 
@@ -1298,6 +1304,11 @@ export interface Topic {
 	deletes_ms?: number;
 	/** The project machine the agent runs in; absent for the computer's own. */
 	machine?: AgentMachine;
+	/**
+	 * Another worker of the coordinator runs the agent; absent for the
+	 * server's own (docs/app-protocol.md, "Workers").
+	 */
+	worker?: TopicWorker;
 	/**
 	 * The checkout or worktree its agent works in, by which a project's
 	 * chats are grouped; absent in Chats and for another person's.

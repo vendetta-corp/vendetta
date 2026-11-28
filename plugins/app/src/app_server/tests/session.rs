@@ -194,6 +194,7 @@ fn the_masters_chat_is_marked_by_the_workers_flag_never_its_name() {
         ephemeral: false,
         deletes_ms: None,
         machine: None,
+        worker: None,
         checkout: None,
         declared: None,
         shared: None,

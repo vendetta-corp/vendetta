@@ -72,6 +72,17 @@ pub fn folder_name(path: &str) -> String {
 }
 
 /// A listing's `machine`, when it names a valid machine.
+/// Another worker's, as an app's topic names it.
+pub(crate) fn worker_from_info(worker: &vendetta_protocol::AgentWorker) -> Option<TopicWorker> {
+    (vendetta_protocol::rpc::coordinator::valid_worker_id(&worker.id)
+        && !worker.name.is_empty()
+        && worker.name.len() <= 64)
+        .then(|| TopicWorker {
+            id: worker.id.clone(),
+            name: worker.name.clone(),
+        })
+}
+
 pub(crate) fn machine_from_info(machine: &vendetta_protocol::Machine) -> Option<AgentMachine> {
     vendetta_protocol::valid_machine_name(&machine.name).then(|| AgentMachine {
         name: machine.name.clone(),

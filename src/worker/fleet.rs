@@ -269,6 +269,11 @@ fn fleet(link: &Arc<Link>, method: &str, args: &Value) -> Vec<(String, String, V
 }
 
 /// An entry of another worker's, marked as its, with this connection's handle.
+/// Another worker's entry as this worker lists it: nothing in it reads as
+/// this worker's own process or pane (docs/protocol.md, "Routing"). The
+/// other worker's `pid`, `pane`, `window`, and tmux session move to `worker`
+/// with its id and name, the top-level fields zeroed as a machine's and a
+/// person's are, and a machine's attach pane on that worker is none here.
 fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history: bool) -> Value {
     let field = if history {
         "conversation_key"
@@ -276,8 +281,26 @@ fn adopt(control: &mut Control, id: &str, name: &str, mut entry: Value, history:
         "process_key"
     };
     if let Some(map) = entry.as_object_mut() {
-        map.insert("worker".into(), json!(id));
-        map.insert("worker_name".into(), json!(name));
+        let theirs = |field: &str| map.get(field).cloned().unwrap_or(Value::Null);
+        let worker = json!({"id": id, "name": name, "pid": theirs("pid"), "pane": theirs("pane"),
+            "window": theirs("window"), "session": theirs("tmux_session_id")});
+        for field in ["pid", "pane_index", "window_index"] {
+            if map.contains_key(field) {
+                map.insert(field.into(), json!(0));
+            }
+        }
+        for field in ["pane", "window", "window_name", "tmux_session_id"] {
+            if map.contains_key(field) {
+                map.insert(field.into(), json!(""));
+            }
+        }
+        if map.contains_key("sessions") {
+            map.insert("sessions".into(), json!([]));
+        }
+        if let Some(machine) = map.get_mut("machine").and_then(Value::as_object_mut) {
+            machine.insert("host_pane".into(), Value::Null);
+        }
+        map.insert("worker".into(), worker);
     }
     let key = text(&entry, field).to_owned();
     if entry.get("id").is_some() {

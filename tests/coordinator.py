@@ -309,9 +309,11 @@ def main():
 
         def from_a():
             return next((agent for agent in a['control'].call('list_agents')['agents']
-                         if agent.get('worker') == b['id']), None)
+                         if (agent.get('worker') or {}).get('id') == b['id']), None)
         seen = waiting.wait(from_a, lambda: f'A does not see B\'s agent: {a["control"].call("list_agents")}', 30)
-        assert seen['process_key'].startswith('vendetta:worker:') and seen['worker_name'] == 'b', seen
+        assert seen['process_key'].startswith('vendetta:worker:') and seen['worker']['name'] == 'b', seen
+        # Nothing of it reads as A's own: B's pid and pane are B's, under worker.
+        assert seen['pid'] == 0 and seen['pane'] == '' and seen['worker']['pid'] == own['pid'], seen
         assert seen['session_id'] == own['session_id'] and seen['id'] != own['id'], seen
         assert all(not agent['process_key'].startswith('vendetta:worker:')
                    for agent in b['control'].call('list_agents')['agents']), 'B re-exported the fleet'
@@ -323,7 +325,7 @@ def main():
                                  for agent in b['control'].call('list_agents')['agents']),
                      'The rename did not reach B', 30)
         history = a['control'].call('list_history')['entries']
-        assert any(entry.get('worker') == b['id'] for entry in history), history
+        assert any((entry.get('worker') or {}).get('id') == b['id'] for entry in history), history
         print('PASS from A, B\'s agent lists with a worker: key, and a prompt and a rename reach B through the coordinator')
 
         # A second agent on B, stopped from A.
@@ -333,7 +335,7 @@ def main():
         other = int(waiting.wait(lambda: second.exists() and second.read_text(), 'The second agent did not start'))
         stack.callback(lambda: kill(other))
         target = waiting.wait(lambda: next((agent for agent in a['control'].call('list_agents')['agents']
-                                            if agent.get('worker') == b['id'] and agent['pid'] == other), None),
+                                            if (agent.get('worker') or {}).get('id') == b['id'] and agent['worker']['pid'] == other), None),
                               'A does not see B\'s second agent', 30)
         stopped = a['control'].call('close_agent', {'id': target['id']})
         assert stopped['id'] == target['id'] and stopped['terminated'] is True, stopped
@@ -348,9 +350,9 @@ def main():
                                    'Nothing started on B', 30))
         stack.callback(lambda: kill(started))
         made = waiting.wait(lambda: next((agent for agent in a['control'].call('list_agents')['agents']
-                                          if agent.get('worker') == b['id'] and agent['pid'] == started), None),
+                                          if (agent.get('worker') or {}).get('id') == b['id'] and agent['worker']['pid'] == started), None),
                             'A does not list the agent it started on B', 30)
-        assert made['process_key'].startswith('vendetta:worker:') and made['worker_name'] == 'b', made
+        assert made['process_key'].startswith('vendetta:worker:') and made['worker']['name'] == 'b', made
         assert any(agent['pid'] == started and not agent['process_key'].startswith('vendetta:worker:')
                    for agent in b['control'].call('list_agents')['agents']), 'B does not list it as its own'
         assert not any(agent['pid'] == started for agent in a['control'].call('list_agents')['agents']

@@ -168,6 +168,7 @@ impl App {
                     ephemeral: chat.ephemeral,
                     deletes_ms: chat.deletes_ms,
                     machine: chat.machine.clone(),
+                    worker: chat.worker.clone(),
                     checkout: chat.checkout.clone(),
                     declared: chat.declared.clone(),
                     shared: chat.shared.clone(),

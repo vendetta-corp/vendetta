@@ -1436,8 +1436,9 @@ impl Reconciler {
         }
         let provider = &spec.provider;
         let ours = |agent: &Value| {
-            agent["worker_name"] == worker.as_str()
-                && (agent["pane"] == pane.as_str() || agent["machine"]["pane"] == pane.as_str())
+            agent["worker"]["name"] == worker.as_str()
+                && (agent["worker"]["pane"] == pane.as_str()
+                    || agent["machine"]["pane"] == pane.as_str())
                 && agent["provider"] == provider.as_str()
         };
         let found = await_listed(control, &ours, false, false, MACHINE_STARTUP, heartbeat)
@@ -1492,7 +1493,7 @@ impl Reconciler {
             // Only a worker whose history is listed says what is gone.
             if entries
                 .iter()
-                .any(|entry| entry["worker_name"] == worker.as_str())
+                .any(|entry| entry["worker"]["name"] == worker.as_str())
             {
                 return Err(Failed::Gone(anyhow::anyhow!(
                     "its conversation is no longer in {worker}'s history"

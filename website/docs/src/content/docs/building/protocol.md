@@ -1813,9 +1813,14 @@ fall back to.
 
 While a worker is linked, its own listings hold every other linked worker's entries:
 `list_agents`, `list_history`, `list_machines`, `overview`, and `list_projects`. Each
-such entry carries `worker` (its id) and `worker_name`, its keys are wrapped as that
-worker's (`vendetta:worker:v1/…`), and its `id` is a handle of the caller's connection,
-as for its own. A worker unreachable or slow to answer is left out; its own entries
+such agent or history entry carries `worker: {id, name, pid, pane, window, session}`,
+its keys are wrapped as that worker's (`vendetta:worker:v1/…`), and its `id` is a handle
+of the caller's connection, as for its own. Nothing in it reads as this worker's own
+process or pane: `pid`, `pane_index`, and `window_index` are 0, `pane`, `window`,
+`window_name`, and `tmux_session_id` empty, `sessions` `[]`, and a machine's
+`machine.host_pane` null, as for a machine's and a person's entries; the other worker's
+own values are `worker.pid`, `worker.pane`, `worker.window`, and `worker.session`, for
+showing only. Attaching to or focusing such an agent is refused "runs on WORKER". A worker unreachable or slow to answer is left out; its own entries
 stay unwrapped on itself, and a worker never passes on what it got from the
 coordinator. In `list_projects`, another worker's places join the record they share:
 `WORKER` for its own and `WORKER/PLACE` for its machines'.
