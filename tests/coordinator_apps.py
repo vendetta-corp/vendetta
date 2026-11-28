@@ -120,9 +120,20 @@ def main():
             queued = '\n'.join(line for line in sockets.splitlines()
                                if any(f'pid={pid},' in line for pid in pids)
                                and not line.split()[2:4] == ['0', '0'])
-            return mine + '\nQUEUED:\n' + queued
+            waits = ''
+            for line in tree.splitlines():
+                if 'coordinator relay' in line or ('itest/vendetta-app' in line) or ('itest/vendetta --socket' in line):
+                    pid = line.split()[0]
+                    for task in sorted(Path(f'/proc/{pid}/task').glob('*')):
+                        with contextlib.suppress(OSError):
+                            name = (task / 'comm').read_text().strip()
+                            wchan = (task / 'wchan').read_text().strip()
+                            if 'coordinator' in name or 'relay' in name or 'control' in name or 'vendetta' in name \
+                                    or task.name == pid or 'app' in name:
+                                waits += f'{pid}/{task.name} {name}: {wchan}\n'
+            return mine + '\nQUEUED:\n' + queued + '\nWAITS:\n' + waits
         client = waiting.wait(lambda: connect(app_port), lambda: f'{stuck()}\nThe coordinator\'s app did not listen: '
-                              f'{log("coordinator")} A: {log("a")}', 60)
+                              f'{log("coordinator")} A: {log("a")} B: {log("b")}', 60)
         client.send({'type': 'pair', 'code': code, 'device_name': 'Coordinator test'})
         token = client.until(lambda f: f['type'] == 'paired', 'paired')['token']
         snapshot = client.until(lambda f: f['type'] == 'snapshot', 'snapshot')
