@@ -10,6 +10,7 @@ pub mod enroll;
 pub mod leases;
 pub mod link;
 pub mod master;
+pub mod places;
 pub mod plugins;
 pub mod projects;
 pub mod registry;

@@ -286,11 +286,11 @@ pub fn fleet_place<'a>(
     place: &'a str,
     names: &'a HashMap<String, String>,
 ) -> Option<(&'a str, &'a str)> {
-    let (worker, rest) = place.split_once('/').unwrap_or((place, HOST));
-    names.get(worker).map(|id| (id.as_str(), rest))
+    match super::places::parse(place, |name| names.contains_key(name)) {
+        super::places::Place::Worker { worker, place } => Some((names[worker].as_str(), place)),
+        super::places::Place::Own(_) => None,
+    }
 }
-
-const HOST: &str = vendetta_protocol::rpc::projects::HOST;
 
 /// The worker `entry` runs on now, and a project schedule's place there.
 fn target_of(entry: &Entry, fleet: &Fleet) -> Option<(String, Option<String>)> {
