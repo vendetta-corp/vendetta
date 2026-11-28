@@ -1773,6 +1773,8 @@ struct SimpleProjectHeader: View {
                 .accessibilityLabel(mark.word.map { "Container \($0)" } ?? "Container running")
                 .accessibilityIdentifier("project-machine-\(section.title)")
             }
+            // The workers its chats run on, as the full header names them.
+            WorkerMark(names: model.workerNames(section.topics))
             if shared {
                 Image(systemName: "person.2")
                     .font(.caption2)

@@ -108,10 +108,11 @@ struct RootView: View {
                 MockApps.rewrite(MockApps.instance, MockApps.newSession())
                 return true
             }
-            // vendetta://mock-fleet/down and /up: the mock's coordinator stops answering, and answers again.
+            // vendetta://mock-fleet/down and /up: the mock's coordinator stops answering, and answers again; /keys: it names fleet keys again.
             if VendettaApp.testing, url.scheme == "vendetta", url.host() == "mock-fleet" {
                 switch url.lastPathComponent {
                 case "vm-down", "vm-up": MockFleet.setVmLinked(url.lastPathComponent == "vm-up")
+                case "keys": MockFleet.releaseKeys()
                 default: MockFleet.setDown(url.lastPathComponent == "down")
                 }
                 return true

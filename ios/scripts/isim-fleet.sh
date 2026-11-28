@@ -8,7 +8,10 @@
 # to desk, which names none, only vm's chats do, dimmed and unreachable: one open there says so in
 # its header and in the composer's place, and its menu has no terminal and no stop; back on the
 # coordinator it takes input again. With the coordinator up, a `workers` event that says it no
-# longer hears vm marks vm's chat unreachable the same way, the note saying vm isn't linked. A new chat in Chats there picks among the workers. Short timers
+# longer hears vm marks vm's chat unreachable the same way, the note saying vm isn't linked. Desk names
+# no worker for vm's chats, as a worker's own app does: they are vm's as the coordinator named them.
+# Back on a coordinator that names no chat's fleet_key yet, the open chat and its draft stay. In
+# Simple mode the project headers name their workers. A new chat in Chats there picks among the workers. Short timers
 # (VENDETTA_TEST_FALLBACK_MS, VENDETTA_TEST_RETRY_MS) keep it quick. A light and a dark case.
 # One isim process per case, all at once, each capped (ISIM_MEMORY_MAX, 6G here), driven from
 # here and waiting on the screen. With SHOTS set, the cases' screenshots are copied there.
@@ -68,6 +71,19 @@ vm_off() {
   to "openurl vendetta://mock-fleet/vm-up"
   until_has composer; look vmoff-back; to "shot $out/vmoff-back.png"
 }
+# QA: back on the coordinator, which names no chat's fleet_key until its worker lists them again:
+# the open chat and its draft stay, and stay once it names them.
+late_keys() {
+  until_says Master; to "openurl vendetta://topic/t-thinking"; until_has composer
+  to "tapid composer; type Kept across the switch"; until_says "Kept across the switch"
+  to "openurl vendetta://mock-fleet/down"; until_says "Direct to desk"
+  to "openurl vendetta://mock-fleet/up"; wait_for gone; to "wait 3"; look late-back; to "shot $out/late-back.png"
+  to "openurl vendetta://mock-fleet/keys"; to "wait 2"; look late-named; to "shot $out/late-named.png"
+}
+# QA: Simple mode through the coordinator: each project's header names its chats' workers.
+simple_marks() {
+  until_says Master; until_has worker-mark-vm; look simple; to "shot $out/simple.png"
+}
 timers=(MUX_FLEET=1 VENDETTA_TEST_FALLBACK_MS=3000 VENDETTA_TEST_RETRY_MS=5000)
 drive light fleet "${timers[@]}"
 ISIM_DARK=1 drive dark fleet "${timers[@]}"
@@ -76,6 +92,8 @@ drive unreach unreachable "${timers[@]}"
 drive unlisted unlisted MUX_FLEET=1 MUX_FLEET_UNLISTED=1
 drive idnames id_names "${timers[@]}" MUX_FLEET_ID_NAMES=1
 drive vmoff vm_off "${timers[@]}"
+drive latekeys late_keys "${timers[@]}" MUX_FLEET_LATE_KEYS=1
+drive simple simple_marks MUX_FLEET=1 MUX_SIMPLE=1
 cases_done
 
 for c in light dark; do
@@ -127,6 +145,18 @@ check has vmoff-chat chat-unreachable
 check not says vmoff-chat "Direct to"
 check has vmoff-back composer
 check not has vmoff-back unreachable-composer-note
+
+# The open chat and its draft stay across the switch back, before and after its fleet_key shows.
+for c in late-back late-named; do
+  check has "$c" chat-actions
+  check has "$c" composer
+  check says "$c" "Kept across the switch"
+  check not says "$c" "Direct to"
+done
+
+# Simple mode: a project on one worker names it in its header, one on both names both.
+check grep -q "id=worker-mark-desk-vm" "$out/simple.txt"
+check grep -q "id=worker-mark-desk\b" "$out/simple.txt"
 
 if [ -n "${SHOTS:-}" ]; then mkdir -p "$SHOTS" && cp "$out"/*.png "$SHOTS"/ 2>/dev/null; fi
 exit $failed
