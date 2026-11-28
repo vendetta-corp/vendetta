@@ -5,8 +5,7 @@ Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/keys.rs`, `src/control/methods/coordinator.rs` (what a worker
 answers), the `workers` of `crates/app-wire`, and releases and updates in
 `src/update/`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
-`integrations/binaries.txt` as units), `identity.rs` (the Ed25519 identity key in
-`coordinator/identity.key`), `publish.rs`, `apply.rs` (check, unpack, place, snapshot,
+`integrations/binaries.txt` as units), `publish.rs`, `apply.rs` (check, unpack, place, snapshot,
 rollback, `releases/last.json`), `restart.rs` (the scheduler then the worker, and health),
 and `machines.rs` (the machines' entry point after a healthy update). The contract is docs/protocol.md,
 "Coordinator", and docs/app-protocol.md, "Workers". Read with `worker.md`, `agents.md`,
@@ -73,14 +72,26 @@ These rules are the owner's (2026-11-28): change them only when asked.
   coordinator is down holds nothing.
 - `crates/plugins`: `Manifest::lease` and a table's `lease`, `Plugin::lease_job`, and the
   supervisor's `standby` while the gate is shut.
-- `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`, its
-  keys (`coordinator/identity.pk8` Ed25519 and `seal.key` X25519, 0600) and
+- `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
   `enrollment.json`, and the link thread `notifications.rs` starts: it rereads the
   table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.
+  It uploads and fetches releases and reports updates, each on a connection of its own,
+  and runs what the coordinator's `update` and `rollback` ask apart from the worker
+  (`coordinator/update.log`), in a transient unit when a user service manager runs.
+- `src/worker/identity.rs`: the worker's keys, `coordinator/identity.pk8` (Ed25519) and
+  `seal.key` (X25519), 0600, made on first use: the one identity that join registers
+  and releases are signed with.
+- `src/coordinator/rollout.rs`: uploaded releases (`releases/`, the newest two per
+  platform) and the rollout (`rollout.json`): the coordinator's own update and restart,
+  then every worker's together, and every one rolled back, the coordinator first,
+  when any is not healthy.
 
 ## Validation
+
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
 `python3 tests/coordinator_leases.py` (scripted leased plugins; `VENDETTA_TEST_LEASE_TTL_MS`).
 `python3 tests/update.py`: owned installs (`VENDETTA_INSTALL_PREFIX`) and an owned worker and
 scheduler: publish, refusals, apply with restarts, and a release that never becomes healthy
 rolled back. `install.sh` or `binaries.txt` changes also run `python3 tests/install_binary.py`.
+`python3 tests/rollout.py`: an owned coordinator and two owned workers on their own
+installs: a rollout to a good release, and one a worker fails, which rolls all back.
