@@ -417,11 +417,13 @@ listen = "{relay_socket}"
             watching = threading.Event()
 
             def watch_other():
+                watcher_control = Owner(relay_socket)
                 while not watching.is_set():
-                    for machine in control.call('list_machines')['machines']:
+                    for machine in watcher_control.call('list_machines')['machines']:
                         if machine['name'] == 'gitdemo':
                             other_states.append(machine['state'])
-                    time.sleep(.5)
+                    watching.wait(.5)
+                watcher_control.close()
             watcher = threading.Thread(target=watch_other, daemon=True)
             watcher.start()
             wait(lambda: listed().get('state') == 'updating', lambda: f'the machine to read updating: {listed()}',

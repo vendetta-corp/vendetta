@@ -265,6 +265,7 @@ socket, no runtime directory, no published ports. Its network reaches the intern
 |---|---|---|
 | For | your own machines | yours, and [people](/running/people/)'s, which run only in Podman |
 | Files in the clone | yours (the image's user is your uid) | yours (`--userns=keep-id`) |
+| On a box | the box's Docker | the box's rootless Podman, in its own user mapping: nothing is mounted, so no re-owned copy of the image per machine |
 | Who controls machines | the `docker` group, which is root-equivalent | you alone |
 | After a crash | restarted | restarted |
 | After a reboot | restarted by dockerd, unless you stopped it | restarted only with linger and `systemctl --user enable podman-restart.service`, stopped ones too |
