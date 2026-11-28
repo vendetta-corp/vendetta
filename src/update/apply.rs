@@ -64,6 +64,11 @@ pub(super) fn apply(config: Option<PathBuf>, release: &Path) -> Result<()> {
             prune(&layout, &revision, previous.as_deref());
             outcome(&layout, &revision, "applied", None)?;
             println!("Installed {revision}; the scheduler and the worker run on it");
+            // The worker is healthy on it: its machines follow, and a failure
+            // there leaves this update in place.
+            if let Err(error) = super::machines::update_machines(&layout) {
+                eprintln!("The machines did not update: {error:#}");
+            }
             Ok(())
         }
         Err(error) => {

@@ -3,7 +3,12 @@
 Rules for the coordinator (Forgejo #39) and a worker's side of it:
 `crates/protocol/src/rpc/coordinator.rs` (the wire types), `worker_key` in
 `crates/protocol/src/keys.rs`, `src/control/methods/coordinator.rs` (what a worker
-answers), and the `workers` of `crates/app-wire`. The contract is docs/protocol.md,
+answers), the `workers` of `crates/app-wire`, and releases and updates in
+`src/update/`: `layout.rs` (the install, `VENDETTA_INSTALL_PREFIX`, and
+`integrations/binaries.txt` as units), `identity.rs` (the Ed25519 identity key in
+`coordinator/identity.key`), `publish.rs`, `apply.rs` (check, unpack, place, snapshot,
+rollback, `releases/last.json`), `restart.rs` (the scheduler then the worker, and health),
+and `machines.rs` (the machines' entry point after a healthy update). The contract is docs/protocol.md,
 "Coordinator", and docs/app-protocol.md, "Workers". Read with `worker.md`, `agents.md`,
 `projects.md`, and, for machines and people, `people.md`.
 
@@ -35,6 +40,11 @@ These rules are the owner's (2026-11-28): change them only when asked.
   only marked `outdated`, never recreated by an update.
 - Synced credentials (later) are sealed per worker; the coordinator never holds a
   plaintext credential or a key that opens one.
+- `integrations/binaries.txt` is the one list of what an install holds: install.sh
+  installs from it and a release packs it. An update never runs a release's code
+  before its signature and every digest check, places each unit by temp and rename,
+  and restarts only what ran before. Machines follow a healthy update through
+  `vendetta machine update-all` alone, never through code of the update's.
 
 ## Files
 
@@ -69,6 +79,8 @@ These rules are the owner's (2026-11-28): change them only when asked.
   table and enrollment every `COORDINATOR_POLL`, so a join or leave needs no restart.
 
 ## Validation
-
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
 `python3 tests/coordinator_leases.py` (scripted leased plugins; `VENDETTA_TEST_LEASE_TTL_MS`).
+`python3 tests/update.py`: owned installs (`VENDETTA_INSTALL_PREFIX`) and an owned worker and
+scheduler: publish, refusals, apply with restarts, and a release that never becomes healthy
+rolled back. `install.sh` or `binaries.txt` changes also run `python3 tests/install_binary.py`.
