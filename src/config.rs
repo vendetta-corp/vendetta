@@ -50,6 +50,15 @@ pub struct Config {
     /// Secrets: what agents see and may read without asking. It applies as
     /// far as the owner confirmed it (`vendetta secret confirm`).
     pub secrets: vendetta_protocol::secrets::Policy,
+    /// This worker as a place agents run (#40): its owner's tags.
+    pub worker: Worker,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Worker {
+    /// What a project's agents select this worker by, beside its OS.
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -92,6 +101,7 @@ impl Default for Config {
             person: None,
             people: crate::people::person::Limits::default(),
             secrets: vendetta_protocol::secrets::Policy::default(),
+            worker: Worker::default(),
         }
     }
 }
@@ -162,6 +172,7 @@ impl Config {
         crate::agents::auto_delete::validate(&config.auto_delete)?;
         crate::agents::relay::validate(&config.teams)?;
         crate::people::machines::validate(&config.machines)?;
+        crate::people::machines::validate_tags("worker.tags", &config.worker.tags)?;
         Ok(config)
     }
 }
@@ -218,6 +229,16 @@ mod tests {
 
     fn parse(source: &str) -> Result<Config> {
         Config::parse(source, std::path::Path::new("config.toml"))
+    }
+
+    #[test]
+    fn the_worker_is_tagged_as_a_place() {
+        assert_eq!(
+            parse("[worker]\ntags = [\"gpu\"]").unwrap().worker.tags,
+            ["gpu"]
+        );
+        assert!(parse("[worker]\ntags = [\"GPU\"]").is_err());
+        assert!(parse("[worker]\nname = \"x\"").is_err());
     }
 
     #[test]

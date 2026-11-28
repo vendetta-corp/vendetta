@@ -41,6 +41,9 @@ pub struct Entry {
     /// The box it runs on (`[machines.boxes]`), else this computer.
     #[serde(default, rename = "box", skip_serializing_if = "Option::is_none")]
     pub on_box: Option<String>,
+    /// The owner's tags for its machine (`machine project set --tags`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 pub type Projects = BTreeMap<String, Entry>;
@@ -103,6 +106,7 @@ pub fn as_settings(projects: &Projects) -> BTreeMap<String, super::Project> {
                     repo: entry.repo.clone(),
                     memory: entry.memory.clone(),
                     on_box: entry.on_box.clone(),
+                    tags: entry.tags.clone(),
                 },
             )
         })
@@ -138,6 +142,7 @@ mod tests {
                     url: None,
                     creating: false,
                     on_box: None,
+                    tags: Vec::new(),
                 },
             );
             Ok(())

@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 use vendetta_provision::{
-    Argv, Bind, Call, Container, ImageInfo, ImageUser, Provisioner, Ran, Request, Spec, Status,
-    VolumeInfo, bounded, find_on_path, strings,
+    Argv, Bind, Call, Container, Description, ImageInfo, ImageUser, Provisioner, Ran, Request,
+    Spec, Status, VolumeInfo, arch_name, bounded, find_on_path, strings,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,6 +113,15 @@ fn parse_inspect(text: &str) -> Option<(String, Container)> {
     Some((name, container))
 }
 
+fn parse_description(text: &str) -> Option<Description> {
+    let line = text.lines().find(|line| !line.trim().is_empty())?;
+    let (os, arch) = line.trim().split_once('\t')?;
+    (!os.is_empty() && !arch.is_empty()).then(|| Description {
+        os: os.to_ascii_lowercase(),
+        arch: arch_name(arch),
+    })
+}
+
 fn missing(error: &str) -> bool {
     error.contains("no such") || error.contains("not found")
 }
@@ -199,6 +208,7 @@ impl Runtime {
                 let (uid, gid) = image_uid(self.kind);
                 json!(ImageUser { uid, gid })
             }
+            Request::Describe => json!(self.describe(deadline)?),
             Request::Containers { names } => json!(self.containers(&names, deadline)?),
             Request::Create { spec } => unit(self.checked(
                 &self.run_arguments(&spec),
@@ -326,6 +336,21 @@ impl Runtime {
                 )
             }),
         })
+    }
+
+    /// The OS and architecture its containers run: the runtime's host's,
+    /// asked of the runtime, so a box answers for itself.
+    pub fn describe(&self, deadline: Duration) -> Result<Description> {
+        let format = match self.kind {
+            Kind::Docker => "{{.OSType}}\t{{.Architecture}}",
+            Kind::Podman => "{{.Host.OS}}\t{{.Host.Arch}}",
+        };
+        let text = self.checked(
+            &strings(&["info", "--format", format]),
+            "Reading the runtime's platform",
+            deadline,
+        )?;
+        parse_description(&text).context("Unexpected info output")
     }
 
     /// Every named container that exists, in one call.

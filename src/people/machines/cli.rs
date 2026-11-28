@@ -152,6 +152,13 @@ pub enum ProjectCommand {
         #[arg(long, value_name = "PERSON")]
         person: Option<String>,
     },
+    /// Change a container project: the tags agents select its machine by.
+    Set {
+        name: String,
+        /// Its tags, comma-separated, replacing what it had; "" for none.
+        #[arg(long, value_name = "TAGS")]
+        tags: Option<String>,
+    },
     /// The container projects, as JSON.
     List {
         /// In this person's Vendetta (the admin only), done there by their worker.
@@ -506,6 +513,31 @@ fn project(config: Option<PathBuf>, command: ProjectCommand) -> Result<()> {
                 }
             }
             container::remove(config, expect.as_deref().unwrap_or(&removal.plan))
+        }
+        ProjectCommand::Set { name, tags } => {
+            let Some(tags) = tags else {
+                bail!("Say what to change: --tags");
+            };
+            let tags: Vec<String> = tags
+                .split(',')
+                .map(|tag| tag.trim().to_owned())
+                .filter(|tag| !tag.is_empty())
+                .collect();
+            super::validate_tags("--tags", &tags)?;
+            let state = vendetta_protocol::state_directory();
+            super::projects::update(&state, |projects| {
+                let entry = projects
+                    .get_mut(&name)
+                    .with_context(|| format!("{name} is not a container project"))?;
+                entry.tags = tags.clone();
+                Ok(())
+            })?;
+            if tags.is_empty() {
+                println!("{name} has no tags");
+            } else {
+                println!("{name} is tagged {}", tags.join(", "));
+            }
+            Ok(())
         }
         ProjectCommand::List { .. } => {
             let context = Machines::load(config)?;
