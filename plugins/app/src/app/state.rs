@@ -342,6 +342,8 @@ impl State {
             progress: Vec<wire::AgentProgress>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             older: Vec<String>,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            workers: &'a [wire::WorkerAddress],
         }
         let frame = Frame {
             kind: "snapshot",
@@ -376,6 +378,7 @@ impl State {
             queues: self.queues.keys().map(|topic| self.queue(topic)).collect(),
             progress: self.snapshot_progress(),
             older: self.snapshot_older(),
+            workers: &self.workers,
         };
         serde_json::to_string(&frame).expect("wire types serialize")
     }

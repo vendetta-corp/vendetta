@@ -100,6 +100,16 @@ These rules are the owner's (2026-11-28): change them only when asked.
 - `src/coordinator/master.rs`: the Master's worker (`master_worker`, else the first
   enrolled), reread from `coordinator.toml`; `serve.rs` tells each link at its welcome
   and on change, and answers `fleet_master` by sending the call to it.
+- `src/coordinator/plugins.rs`: the coordinator's `[plugins.app|ntfy|tailscale]`, their
+  state under `plugins/vendetta`, started once a first worker links; `pair`; the relay
+  of the app's and ntfy's control connections; and the copies of the app's devices.
+- `src/worker/relay.rs`: a relayed plugin on the worker: `serve_as` hands a coordinator
+  channel whose hello is `relay:NAME` to a `vendetta coordinator relay` helper the worker
+  trusts as `coordinator-NAME` (the shipped manifest), so the plugin's calls carry its
+  rights and see the fleet. `src/worker/app_devices.rs`: the devices the coordinator copies.
+- `plugins/app/src/app_server/coordinator.rs`: `quiet` while the worker is linked (no
+  push, no Live Activity), and `workers` for snapshots, from `list_workers`, on the
+  coordinator's own app (`VENDETTA_COORDINATOR_PLUGIN`). ntfy keeps quiet the same way.
 - `src/worker/fleet.rs`: a worker's fleet route: merged listings with this connection's
   handles, calls forwarded through the coordinator, and the link it holds.
 - `src/worker/coordinator.rs`: the worker's `[coordinator] url`, `join` and `leave`,
@@ -119,6 +129,24 @@ These rules are the owner's (2026-11-28): change them only when asked.
   then every worker's together, and every one rolled back, the coordinator first,
   when any is not healthy.
 
+## Relay
+
+The coordinator's app and ntfy are relayed, not reimplemented: each control connection
+of theirs goes over a link channel to one linked worker (the Master's first, as
+`master.rs` resolves it) and is
+served there as that worker's plugin `coordinator-NAME`, which sees the fleet through
+`fleet.rs`. Rules:
+- A relayed connection has the plugin's rights, never the owner's: the helper is a
+  process the worker trusts by pid and start time, as it trusts its own plugins. The
+  owner gate and pairing decide what a device may do, as on a worker.
+- No loops: a relayed channel sees the fleet; the coordinator's routing channels
+  (`coordinator` in `serve_as`) see only the worker's own, and never relay.
+- Failover: when the relayed worker's link ends, the plugin's connection ends and it
+  connects again, to the next linked worker; nothing is lost beyond what a worker
+  restart loses.
+- One push: a linked worker's own app and ntfy push nothing; the coordinator's push for
+  all, from the merged `alerts`, `live`, and `notifications`.
+
 ## Validation
 
 `python3 tests/coordinator.py` (owned coordinator and workers; `VENDETTA_TEST_COORDINATOR_POLL_MS`).
@@ -133,3 +161,4 @@ servers and the fixture Master: only the master worker starts one, start_master 
 other reaches it, the other's command feed reaches it as `master_feed` (refused from any
 caller but the coordinator's link), the coordinator down leaves the other with none, and
 `master_worker` moves it.
+`python3 tests/coordinator_apps.py` (the coordinator's own app, a device, and a stand-in push service).

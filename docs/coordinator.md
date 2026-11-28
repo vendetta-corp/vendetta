@@ -10,7 +10,7 @@ linked, everything that reads it sees the whole fleet: the chooser, `vendetta ag
 the apps, Telegram, and Discord list every linked worker's agents, history, machines,
 and projects beside its own, and can prompt, answer, stop, or rename another worker's
 agent. A worker that can't be reached drops out of the others' lists, and keeps serving
-its own. An app pairing with the coordinator itself comes later.
+its own. Apps pair with the coordinator itself ([below](#pair-the-apps-with-it)).
 
 ## Run one
 
@@ -76,6 +76,29 @@ url = "https://coordinator.example.ts.net"
 ```
 
 The running worker links within a few seconds; no restart is needed.
+
+## Pair the apps with it
+
+Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
+
+```toml
+[plugins.app]
+listen = "127.0.0.1:8743"
+public_url = "https://coordinator.example.ts.net:8743"
+```
+
+It starts once a first worker links. Pair a device with it:
+
+```sh
+vendetta coordinator pair
+```
+
+The device sees every worker's agents, and gets each push once, from the coordinator.
+Every worker gets a copy of the paired devices, so the same device also connects to a
+worker directly while the coordinator is down: give each worker's `[plugins.app]` its
+`public_url`, which the snapshot names. While a worker is linked, its own app and ntfy
+stay quiet; once it is not, they push again. `[plugins.ntfy]` on the coordinator
+delivers every worker's alerts the same way.
 
 ## See and remove workers
 
