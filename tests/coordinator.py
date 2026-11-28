@@ -191,6 +191,10 @@ def main():
         assert control.call('list_workers') == {'workers': []}
         error = control.call('list_agents', error=True)
         assert 'coordinator' in error, error
+        # Where only the coordinator runs, status points at its view of the fleet.
+        status = subprocess.run([str(BINARY), 'coordinator', 'status'], env=coordinator_env,
+                                capture_output=True, text=True, timeout=30)
+        assert status.returncode != 0 and 'vendetta coordinator workers' in status.stderr, status
         print('PASS a coordinator runs with its own config and state; another section is refused')
 
         # A stand-in at a port no config names, and three workers: A and B join, N never does.
@@ -417,6 +421,28 @@ def main():
         assert 'Coordinator: stopping on SIGHUP' in said, said[-2000:]
         assert f'Coordinator running (pid {coordinator.pid})' in said, said[-2000:]
         print('PASS a coordinator stopped by a signal says which, and exits cleanly')
+
+        # At once, not a poll later: one polling every 30 s exits within 5, and another starts on its state.
+        slow_env = environment('slow', COORDINATOR_POLL=30000)
+        (temp / 'slow/config/vendetta/coordinator.toml').write_text(
+            f'[coordinator]\nlisten = "127.0.0.1:{waiting.free_port()}"\n')
+
+        def run_slow():
+            process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=slow_env,
+                                       stdout=log, stderr=log)
+            stack.callback(lambda: (process.poll() is None and process.terminate(), process.wait(timeout=30)))
+
+            def answers():
+                with contextlib.suppress(OSError):
+                    return Coordinator(slow_env, 'coordinator-test').call('list_workers') == {'workers': []}
+            waiting.wait(answers, 'The slow-polling coordinator did not answer', 30)
+            return process
+        # Answering, it has made its first pass and waits out its 30 s poll.
+        slow = run_slow()
+        slow.send_signal(signal.SIGHUP)
+        assert slow.wait(timeout=5) == 0, 'A signal waited for the next poll'
+        run_slow().send_signal(signal.SIGTERM)
+        print('PASS a signal stops the coordinator at once, so one started right after runs')
 
 
 if __name__ == '__main__':

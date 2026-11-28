@@ -401,6 +401,25 @@ impl Router {
             .iter()
             .filter(|entry| entry["conversation_key"] == key);
         let Some(entry) = matching.next() else {
+            // Another worker's, while this one can't see that worker: not gone,
+            // only out of reach, so never the advice to delete it.
+            if let Some((worker, _)) = vendetta_protocol::worker_identity(&key) {
+                let sentence = match self.control.reach(worker) {
+                    crate::backend::Reach::Linked => None,
+                    crate::backend::Reach::Down(name) => Some(format!(
+                        "This chat's agent runs on worker {name}, which can't be reached now. Send it again once it is back"
+                    )),
+                    crate::backend::Reach::CoordinatorDown => Some(
+                        "This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back".to_owned(),
+                    ),
+                    crate::backend::Reach::Unknown => Some(
+                        "This chat's agent runs on another worker, which doesn't list this conversation now: it may be down. Send it again once it is back".to_owned(),
+                    ),
+                };
+                if let Some(sentence) = sentence {
+                    return Err(machines::MachineRefused::new(&sentence).into());
+                }
+            }
             // Said plainly: what the person can do from here.
             let process_key = self.state.topics[index].process_key.clone();
             let sentence = match self.control.process_gone(&process_key) {

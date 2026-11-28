@@ -1632,7 +1632,7 @@ impl App {
             };
             frame.render_widget(
                 Paragraph::new(clean(&format!(
-                    "{}{}\n{} machine {}{state}",
+                    "{}{}\n{} {}{state}",
                     if agent.title.is_empty() {
                         crate::harnesses::name(agent.provider.as_str())
                     } else {
@@ -1640,7 +1640,7 @@ impl App {
                     },
                     share_line(machine, &self.icons),
                     self.icons.get(Icon::Machine),
-                    machine.name,
+                    machine.place(),
                 )))
                 .style(Style::default().fg(BLUE)),
                 pieces[0],

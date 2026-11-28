@@ -69,6 +69,28 @@ impl Backend {
             .unwrap_or((false, false))
     }
 
+    /// Whether worker `id`'s conversations are in this side's listings now:
+    /// the coordinator says, where it answers (its own app); else this
+    /// worker's link does.
+    pub(crate) fn reach(&self, id: &str) -> Reach {
+        if let Ok(listed) = self.call("list_workers", json!({})) {
+            let worker = listed["workers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|worker| worker["id"] == id);
+            return match worker {
+                Some(worker) if worker["state"] == "linked" => Reach::Linked,
+                Some(worker) => Reach::Down(worker["name"].as_str().unwrap_or(id).to_owned()),
+                None => Reach::Linked,
+            };
+        }
+        match self.call("coordinator_status", json!({})) {
+            Ok(reply) if reply["state"] == "linked" => Reach::Unknown,
+            _ => Reach::CoordinatorDown,
+        }
+    }
+
     /// Whether the core proves the earlier process exited and the later one is
     /// its live replacement. Any failure is "no proof".
     pub(crate) fn process_replaced(&self, previous: &str, current: &str) -> bool {
@@ -85,4 +107,17 @@ impl Backend {
 /// A call to the `tasks` service.
 pub fn tasks_call(method: &str, args: Value) -> Value {
     json!({"service": vendetta_protocol::tasks::SERVICE, "method": method, "args": args})
+}
+
+/// Whether another worker's conversations reach this side now.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reach {
+    /// They do: what its listings lack is gone.
+    Linked,
+    /// That worker, by name, is not linked to the coordinator.
+    Down(String),
+    /// This worker is not linked: no other worker's reach it.
+    CoordinatorDown,
+    /// This worker is linked, but can't tell whether that one is.
+    Unknown,
 }
