@@ -276,9 +276,19 @@ pub enum Own {
     Leases {
         grants: Vec<Lease>,
     },
-    /// The coordinator's app's paired devices, copied to a worker.
+    /// The coordinator's app's paired devices, merged into a worker's own,
+    /// and the token digests of those revoked through it, which go.
     Devices {
         devices: serde_json::Value,
+        #[serde(default)]
+        revoked: Vec<String>,
+    },
+    /// A worker's own paired devices and its app's web push key, at link and
+    /// whenever they change: the coordinator adopts the Master's worker's.
+    Paired {
+        devices: Vec<serde_json::Value>,
+        #[serde(default)]
+        web_push: Option<serde_json::Value>,
     },
     Ping,
     Pong,

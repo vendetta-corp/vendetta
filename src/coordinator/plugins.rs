@@ -12,9 +12,13 @@
 //! so does the plugin's connection, and the plugin connects again, to the
 //! next linked worker.
 //!
-//! The app's paired devices are the coordinator's: their file is copied to
-//! every linked worker whenever it changes and when a worker links, so a
-//! device paired once works directly on any worker.
+//! The app's paired devices (docs/dev/coordinator-apps.md, "Devices"): the
+//! Master's worker's own are adopted into the coordinator's app when it
+//! tells them, so the owner's existing pairings carry over and are pushed
+//! to; the coordinator's are merged into every linked worker's whenever
+//! they change and when a worker links, so a device paired once works
+//! directly on any worker. A merge never drops a device; only one revoked
+//! with `vendetta coordinator revoke` goes, everywhere.
 
 use super::{Line, Own, serve::Coordinator};
 use anyhow::{Context, Result, bail, ensure};
@@ -24,9 +28,12 @@ use std::{
     io::{BufReader, Write},
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 use vendetta_protocol::{Frame, rpc::coordinator::ListWorkersReply};
 
@@ -104,8 +111,42 @@ pub fn devices() -> Result<()> {
     app(&["devices"])
 }
 
+/// Revokes a device on the coordinator, and through it on every worker:
+/// its token's digest joins the revoked list the workers are sent.
 pub fn revoke(id: &str) -> Result<()> {
-    app(&["revoke", id])
+    let token = paired()
+        .and_then(|devices| {
+            devices
+                .as_array()?
+                .iter()
+                .find(|device| device["id"].as_str() == Some(id))
+                .and_then(|device| device["token_sha256"].as_str().map(str::to_owned))
+        })
+        .with_context(|| format!("No device {id} is paired with the coordinator's app"))?;
+    app(&["revoke", id])?;
+    let mut list = revoked();
+    if !list.contains(&token) {
+        list.push(token);
+    }
+    // The oldest go first, once there are more than a fleet's devices can be.
+    let excess = list.len().saturating_sub(MAX_REVOKED);
+    list.drain(..excess);
+    super::write_private(&revoked_file(), &serde_json::to_vec_pretty(&list)?)
+}
+
+/// Revoked token digests kept at most.
+const MAX_REVOKED: usize = 256;
+
+/// The digests of devices revoked through the coordinator.
+fn revoked_file() -> PathBuf {
+    super::state_directory().join("app-devices-revoked.json")
+}
+
+fn revoked() -> Vec<String> {
+    std::fs::read(revoked_file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// Runs the coordinator's app plugin's command `words` on its state.
@@ -252,17 +293,85 @@ pub fn relay(stream: UnixStream, plugin: &str, coordinator: &Coordinator) -> Res
     Ok(())
 }
 
-/// The coordinator's app's paired devices, as its plugin keeps them.
-fn devices_file() -> PathBuf {
-    state_home().join("vendetta/notifications/app-devices.json")
+/// Where the coordinator's app keeps its paired devices and web push key.
+fn notifications() -> PathBuf {
+    state_home().join("vendetta/notifications")
 }
 
 /// The devices to copy: every paired device, its token's digest and push
 /// tokens with it; never a pending pairing.
 fn paired() -> Option<Value> {
-    let bytes = std::fs::read(devices_file()).ok()?;
-    let file: Value = serde_json::from_slice(&bytes).ok()?;
-    Some(file.get("devices").cloned().unwrap_or_else(|| json!([])))
+    crate::worker::app_devices::paired_in(&notifications()).map(Value::Array)
+}
+
+/// Set once the coordinator's plugins started: its app's web push key is
+/// its own from then on.
+static STARTED: AtomicBool = AtomicBool::new(false);
+/// Set once the Master's worker told its devices.
+static ADOPTED: AtomicBool = AtomicBool::new(false);
+
+/// Waits, before the plugins start, for the Master's worker's devices,
+/// so the app starts with them and with the key their subscriptions are
+/// bound to; never longer than `within`.
+pub fn wait_adopted(within: Duration) {
+    let deadline = std::time::Instant::now() + within;
+    while !ADOPTED.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    STARTED.store(true, Ordering::Release);
+}
+
+/// A linked worker's own devices. The Master's worker's join the
+/// coordinator's app (adopted); any worker's newer sighting of a device the
+/// coordinator knows replaces its copy, push tokens with it. The Master's
+/// worker's web push key becomes the app's while the app has not started
+/// and holds no browser subscription of its own, as on a first start.
+pub fn adopt(
+    coordinator: &Coordinator,
+    worker: &str,
+    devices: &[Value],
+    web_push: Option<&Value>,
+) -> Result<()> {
+    use crate::worker::app_devices::{Merge, WEB_PUSH_KEY, merge_into};
+    let master = coordinator
+        .master
+        .resolve(&coordinator.registry)
+        .is_some_and(|master| master.id == worker);
+    let directory = notifications();
+    let added = merge_into(
+        &directory,
+        devices,
+        &revoked(),
+        Merge {
+            add: master,
+            ties: true,
+        },
+    )?;
+    if added && master {
+        eprintln!("Coordinator: the app's devices took the Master's worker's own");
+    }
+    if master {
+        let subscribed = paired()
+            .and_then(|devices| {
+                devices
+                    .as_array()
+                    .map(|list| list.iter().any(|device| device["web_push"].is_object()))
+            })
+            .unwrap_or(false);
+        let ours = devices.iter().any(|device| device["web_push"].is_object());
+        if let Some(key) = web_push.filter(|_| !STARTED.load(Ordering::Acquire))
+            && (ours || !subscribed)
+        {
+            let path = directory.join(WEB_PUSH_KEY);
+            let bytes = serde_json::to_vec(key)?;
+            if std::fs::read(&path).ok().as_deref() != Some(&bytes[..]) {
+                super::write_private(&path, &bytes)?;
+                eprintln!("Coordinator: the app's web push key is the Master's worker's");
+            }
+        }
+        ADOPTED.store(true, Ordering::Release);
+    }
+    Ok(())
 }
 
 /// Copies the devices to each linked worker: at its link, and again on
@@ -274,18 +383,21 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
         .spawn(move || {
             let heartbeat =
                 vendetta_protocol::Heartbeat::new("Coordinator devices", Duration::from_secs(120));
-            let mut stamp: Option<(SystemTime, u64)> = None;
-            let mut current: Option<Value> = None;
+            let mut stamp = None;
+            let mut current: Option<(Value, Vec<String>)> = None;
             // What each link was sent last, by the link it was sent on.
-            let mut sent: HashMap<String, (usize, Value)> = HashMap::new();
+            let mut sent: HashMap<String, (usize, (Value, Vec<String>))> = HashMap::new();
             loop {
                 heartbeat.beat();
-                let now = std::fs::metadata(devices_file())
-                    .ok()
-                    .and_then(|meta| Some((meta.modified().ok()?, meta.len())));
-                if now != stamp {
-                    stamp = now;
-                    current = paired();
+                let now = (
+                    crate::worker::app_devices::stamp(&notifications()),
+                    std::fs::metadata(revoked_file())
+                        .ok()
+                        .and_then(|meta| Some((meta.modified().ok()?, meta.len()))),
+                );
+                if Some(now) != stamp {
+                    stamp = Some(now);
+                    current = paired().map(|devices| (devices, revoked()));
                 }
                 if let Some(devices) = &current {
                     for (id, _, link) in coordinator.router.all() {
@@ -298,7 +410,8 @@ pub fn copy_devices(coordinator: Arc<Coordinator>) -> Result<()> {
                         }
                         if link
                             .send(&Line::Other(Own::Devices {
-                                devices: devices.clone(),
+                                devices: devices.0.clone(),
+                                revoked: devices.1.clone(),
                             }))
                             .is_ok()
                         {

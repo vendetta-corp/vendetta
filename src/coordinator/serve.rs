@@ -190,6 +190,8 @@ pub fn run() -> Result<()> {
                 while coordinator.router.all().is_empty() {
                     thread::sleep(Duration::from_millis(100));
                 }
+                // The app starts with the Master's worker's devices, if it tells them soon.
+                super::plugins::wait_adopted(Duration::from_secs(10));
                 match super::plugins::start(&config, &socket_path, &coordinator.supervision) {
                     // Kept for the coordinator's life: dropping it ends them.
                     Ok(supervisor) => loop {
@@ -818,7 +820,17 @@ fn session_loop(
         socket,
         &link,
         &lines,
-        |other| bail!("Unexpected line from a linked worker: {other:?}"),
+        |other| match other {
+            Own::Paired { devices, web_push } => {
+                if let Err(error) =
+                    super::plugins::adopt(coordinator, id, &devices, web_push.as_ref())
+                {
+                    eprintln!("Coordinator: {name}'s devices: {error:#}");
+                }
+                Ok(())
+            }
+            other => bail!("Unexpected line from a linked worker: {other:?}"),
+        },
         || {
             // What this worker is told on its link: the grants when they
             // change, its part in a rollout, and the Master's worker.

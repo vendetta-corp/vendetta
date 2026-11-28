@@ -144,7 +144,14 @@ listen = "127.0.0.1:8743"
 public_url = "wss://coordinator.example.ts.net:8743/v1"
 ```
 
-It starts once a first worker links. Pair a device with it:
+Copy the push settings of the worker's app too (`[plugins.app.apns]`, `[plugins.app.web_push]`):
+while a worker is linked, the coordinator's app pushes for it.
+
+It starts once a first worker links. Devices already paired with the Master's worker
+carry over: the coordinator takes them, with their push tokens, when that worker links,
+and keeps pushing to them; they need no new pairing and keep connecting to the worker.
+On a first start the coordinator's app also takes that worker's web push key, so
+browsers subscribed there still get pushes. Pair a new device with the coordinator:
 
 ```sh
 vendetta coordinator pair
@@ -153,11 +160,15 @@ vendetta coordinator revoke ID         # here and on every worker
 ```
 
 The device sees every worker's agents, and gets each push once, from the coordinator.
-Every worker gets a copy of the paired devices, so the same device also connects to a
-worker directly while the coordinator is down: give each worker's `[plugins.app]` its
-`public_url`, which the snapshot names. While a worker is linked, its own app and ntfy
-stay quiet; once it is not, they push again. `[plugins.ntfy]` on the coordinator
-delivers every worker's alerts the same way.
+Every worker gets the coordinator's devices beside its own, so the same device also
+connects to a worker directly while the coordinator is down: give each worker's
+`[plugins.app]` its `public_url`, which the snapshot names. A worker never loses a
+device of its own this way; only `vendetta coordinator revoke` removes one everywhere.
+A device paired with another worker before it joined stays that worker's and works there,
+but the coordinator doesn't know it, so while that worker is linked it gets no pushes:
+pair it with the coordinator. While a worker is linked, its own app and ntfy stay quiet;
+once it is not, they push again. `[plugins.ntfy]` on the coordinator delivers every
+worker's alerts the same way.
 
 ## See and remove workers
 
