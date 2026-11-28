@@ -63,6 +63,8 @@ pub struct Registry {
     next_session: AtomicU64,
     /// When each worker's last link ended, since this coordinator started.
     gone: Mutex<HashMap<String, i64>>,
+    /// When each linked worker's link began.
+    linked_at: Mutex<HashMap<String, i64>>,
     opened_ms: i64,
     build: BuildInfo,
     publish: Publish,
@@ -85,6 +87,7 @@ impl Registry {
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
             gone: Mutex::default(),
+            linked_at: Mutex::default(),
             opened_ms: now_ms(),
             build,
             publish,
@@ -148,6 +151,7 @@ impl Registry {
     pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
         let live = self.live.lock().unwrap().clone();
         let gone = self.gone.lock().unwrap().clone();
+        let linked_at = self.linked_at.lock().unwrap().clone();
         let records = self.records.lock().unwrap();
         let preferred = master
             .and_then(|master| {
@@ -165,6 +169,10 @@ impl Registry {
                     let since = gone.get(&record.id).copied().unwrap_or(self.opened_ms);
                     (record.id.clone(), since)
                 })
+                .collect(),
+            linked_since_ms: linked_at
+                .into_iter()
+                .filter(|(id, _)| live.contains_key(id))
                 .collect(),
             linked: live.into_keys().collect(),
             preferred,
@@ -226,6 +234,10 @@ impl Registry {
             .lock()
             .unwrap()
             .insert(hello.worker_id.clone(), session);
+        self.linked_at
+            .lock()
+            .unwrap()
+            .insert(hello.worker_id.clone(), now_ms());
         self.changed();
         Ok(session)
     }

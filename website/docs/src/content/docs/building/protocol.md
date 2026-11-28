@@ -1804,7 +1804,8 @@ A holder renews every 20 s. The coordinator grants a job to another worker only 
 grant expired and its holder's link has been gone 60 s, and after it restarts it grants
 nothing new for 60 s, so holders renew first. It grants to the Master's worker
 (`[coordinator] master_worker`, else the first enrolled) while that worker is linked
-and asks for the job; otherwise to the first linked worker that asks. While the
+and asks for the job, and for 20 s after it links, so it asks first; otherwise to the
+first linked worker that asks. While the
 coordinator cannot be reached, `chat:*` and `forges` run on with their holder;
 `personal-hub` and `refresh:*` stop when their grant expires. Removing or leaving a
 worker drops its grants.

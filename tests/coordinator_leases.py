@@ -14,10 +14,14 @@ import tempfile
 import time
 
 import owned_worker
-from coordinator import BINARY, Coordinator, cli, link_line
+from coordinator import BINARY, Coordinator, cli
 from fixtures import waiting  # noqa: E402
 
-TTL_MS = 3000
+# Every wait below is a multiple of the lease TTL, so a loaded machine can be
+# given more time with VENDETTA_TEST_LEASE_TTL_MS alone.
+TTL_MS = int(os.environ.get('VENDETTA_TEST_LEASE_TTL_MS', '8000'))
+TTL = TTL_MS / 1000
+WAIT = max(30, 10 * TTL)
 CHAT = 'chat:chatty:me'
 HUB = 'personal-hub'
 
@@ -27,7 +31,7 @@ class RawLink:
     open: a plain masked WebSocket client."""
 
     def __init__(self, port, hello):
-        self.conn = sockets.create_connection(('127.0.0.1', port), timeout=10)
+        self.conn = sockets.create_connection(('127.0.0.1', port), timeout=WAIT)
         key = base64.b64encode(os.urandom(16)).decode()
         self.conn.sendall((f'GET /v1/worker HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n'
                            f'Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n').encode())
@@ -39,8 +43,7 @@ class RawLink:
         assert head.startswith(b'HTTP/1.1 101'), head
         self.rest = head.split(b'\r\n\r\n', 1)[1]
         self.send(hello)
-        answer = self.line()
-        assert 'welcome' in answer, answer
+        self.answer = self.line()
 
     def send(self, line):
         payload = json.dumps(line).encode()
@@ -114,7 +117,7 @@ def main():
             log = open(temp / 'coordinator.log', 'ab')
             process = subprocess.Popen([str(BINARY), 'coordinator', 'run'], env=coordinator_env,
                                        stdout=log, stderr=log)
-            stack.callback(lambda: (process.poll() is None and process.terminate(), process.wait(timeout=30)))
+            stack.callback(lambda: (process.poll() is None and process.terminate(), process.wait(timeout=WAIT)))
             return process
         coordinator = start_coordinator()
         control = Coordinator(coordinator_env, 'leases-test')
@@ -154,13 +157,13 @@ def main():
         # No [coordinator] table yet: the lease key is ignored and both run everything.
         for name in workers:
             for job in ('chatty', 'hubby'):
-                waiting.wait(lambda: running(name, job), f'{job} did not start on {name} alone', 30)
+                waiting.wait(lambda: running(name, job), f'{job} did not start on {name} alone', WAIT)
         print('PASS without a coordinator, leased plugins run as before')
 
         url = f'http://127.0.0.1:{port}'
         for name in workers:
             invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
-                                     capture_output=True, text=True, timeout=30)
+                                     capture_output=True, text=True, timeout=WAIT)
             assert invited.returncode == 0, invited
             joined = cli(workers[name]['env'], workers[name]['config'], 'coordinator', 'join', url,
                          invited.stdout.strip(), '--name', name)
@@ -174,11 +177,12 @@ def main():
         def settled():
             now = {plugin: runners(plugin) for plugin in ('chatty', 'hubby')}
             return now if all(len(on) == 1 for on in now.values()) else None
-        placed = waiting.wait(settled, lambda: f'Not one each: {settled()} {log("a")} {log("b")}', 30)
+        placed = waiting.wait(settled, lambda: f'Not one each: {settled()} {log("a")} {log("b")}', WAIT)
         # Stays so: it is no race won once.
-        deadline = time.monotonic() + TTL_MS / 1000
+        deadline = time.monotonic() + TTL
         while time.monotonic() < deadline:
-            assert settled() == placed, (settled(), placed)
+            now = settled()
+            assert now == placed, (now, placed, log('a'), log('b'))
             time.sleep(.1)
         holder = placed['chatty'][0]
         other = 'b' if holder == 'a' else 'a'
@@ -193,13 +197,16 @@ def main():
         # A stale epoch is refused, and so is a write guarded by one: as a third
         # enrolled worker on its own link.
         invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
-                                 capture_output=True, text=True, timeout=30)
+                                 capture_output=True, text=True, timeout=WAIT)
         key = base64.b64encode(bytes(32)).decode()
-        joined = link_line(port, {'join': {
+        join = RawLink(port, {'join': {
             'code': invited.stdout.strip(), 'name': 'x', 'os': 'linux', 'arch': 'x86_64',
-            'version': '0', 'build': 'x', 'identity_pub': key, 'seal_pub': key}})['joined']
+            'version': '0', 'build': 'x', 'identity_pub': key, 'seal_pub': key}})
+        join.close()
+        joined = join.answer['joined']
         raw = RawLink(port, {'hello': {'worker_id': joined['worker_id'], 'token': joined['token'],
                                        'protocol': 1, 'version': '0', 'build': 'x'}})
+        assert 'welcome' in raw.answer, raw.answer
         stack.callback(raw.close)
         raw.send({'open': {'c': 1}})
         epoch = held[CHAT]['epoch']
@@ -217,25 +224,25 @@ def main():
 
         # Killing the holder moves its jobs to the other worker, a TTL after its link ended.
         workers[holder]['process'].kill()
-        workers[holder]['process'].wait(timeout=30)
+        workers[holder]['process'].wait(timeout=WAIT)
         killed = time.monotonic()
-        waiting.wait(lambda: not running(holder, 'chatty'), 'The killed worker\'s plugin lived on', 30)
+        waiting.wait(lambda: not running(holder, 'chatty'), 'The killed worker\'s plugin lived on', WAIT)
         moved = waiting.wait(lambda: running(other, 'chatty'),
-                             lambda: f'chatty did not move: {log(other)}', 10 * TTL_MS / 1000, every=.05)
+                             lambda: f'chatty did not move: {log(other)}', WAIT, every=.05)
         elapsed = time.monotonic() - killed
-        assert elapsed >= .9 * TTL_MS / 1000, f'moved after {elapsed:.2f}s, before a TTL'
-        waiting.wait(lambda: running(other, 'hubby'), 'hubby did not move', 10 * TTL_MS / 1000)
+        assert elapsed >= .9 * TTL, f'moved after {elapsed:.2f}s, before a TTL'
+        waiting.wait(lambda: running(other, 'hubby'), 'hubby did not move', WAIT)
         print(f'PASS killing the holder moves its jobs after a TTL ({elapsed:.1f}s)')
 
         # The coordinator stops: the strict job stops at expiry, the held one runs on.
         coordinator.terminate()
-        coordinator.wait(timeout=30)
+        coordinator.wait(timeout=WAIT)
         stopped = time.monotonic()
         waiting.wait(lambda: not running(other, 'hubby'), 'The strict job ran past its expiry',
-                     3 * TTL_MS / 1000, every=.05)
-        assert time.monotonic() - stopped <= 2 * TTL_MS / 1000
+                     3 * TTL, every=.05)
+        assert time.monotonic() - stopped <= 2 * TTL
         # A held job outlasts its grant: it still runs two TTLs on.
-        deadline = stopped + 2 * TTL_MS / 1000
+        deadline = stopped + 2 * TTL
         while time.monotonic() < deadline:
             assert running(other, 'chatty') == moved, 'The held job stopped with the coordinator down'
             time.sleep(.1)
