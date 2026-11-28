@@ -790,3 +790,47 @@ fn a_chat_on_another_place_keeps_its_place() {
         );
     }
 }
+
+#[test]
+fn a_chat_whose_agent_exits_before_the_router_binds_it_reads_exited() {
+    let directory = tempfile::tempdir().unwrap();
+    let socket_path = directory.path().join("control.sock");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    fake_control(socket_path.clone(), move |method, params| match method {
+        "create_agent" if params["check_only"] == true => Some(Ok(json!({"checked":true}))),
+        "create_agent" => Some(Ok(json!({"process_key":"proc-7","provider":"omp"}))),
+        "deliver_first" => Some(Ok(json!({"outcome":"sent","conversation_key":"conv-7"}))),
+        // Alive when first asked, then gone: it exited after its first message,
+        // before any router bound it.
+        "process_gone" if params["process_key"] == "proc-7" => Some(Ok(
+            json!({"gone": counted.fetch_add(1, Ordering::SeqCst) > 0, "project_removed": false}),
+        )),
+        _ => None,
+    });
+    let fixture = fixture_with(Some(socket_path.to_str().unwrap()));
+    seed_harnesses(&fixture);
+    let (mut socket, _, _) = pair(&fixture);
+    write(
+        &mut socket,
+        json!({"type":"agents","request":"c","action":"create","args":{"cwd":"/tmp",
+            "project":"p","provider":"omp","prompt":"Go"}}),
+    );
+    let reply = next_of(&mut socket, "agents_result");
+    assert_eq!(reply["ok"], true, "{reply}");
+    let topic = serde_json::from_value::<wire::CreatedAgent>(reply["value"].clone())
+        .unwrap()
+        .topic;
+    let state_of = |fixture: &Fixture| {
+        let state = fixture.hub.lock();
+        let meta = state.topic(&topic).cloned().unwrap();
+        state.wire_topic(&meta).state
+    };
+    wait_until("the start's end", || start(&fixture, &topic).is_none());
+    wait_until("the chat reading exited", || {
+        state_of(&fixture) == wire::TopicState::Exited
+    });
+    assert!(asked.load(Ordering::SeqCst) >= 2);
+    // Kept across a restart: the launch says so.
+    assert!(fixture.hub.lock().launch_of(&topic).unwrap().exited);
+}

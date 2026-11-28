@@ -382,8 +382,46 @@ fn run_start(
             return Ok(());
         }
     }
-    deliver(shared, topic, &launch)
+    deliver(shared, topic, &launch)?;
+    watch_unbound(shared, topic, &launch);
+    Ok(())
 }
+
+/// After the first message, until the router binds the chat: an agent that
+/// exits first leaves its chat reading exited, never idle. Its process is
+/// asked after, a bounded call at a time, for at most [`UNBOUND_WATCH`].
+fn watch_unbound(shared: &Shared, topic: &str, launch: &LaunchRecord) {
+    let Some(key) = launch.process_key.as_deref() else {
+        return;
+    };
+    let every = vendetta_protocol::timer("UNBOUND_POLL", Duration::from_secs(2));
+    let began = Instant::now();
+    while began.elapsed() < UNBOUND_WATCH {
+        if cancelled(shared, topic) || shared.hub.lock().launch_of(topic).is_none() {
+            return;
+        }
+        let gone = worker_call(
+            shared,
+            "process_gone",
+            json!({"process_key": key}),
+            CALL_TIMEOUT,
+        )
+        .is_ok_and(|reply| reply["gone"] == true);
+        if gone {
+            let mut state = shared.hub.lock();
+            if state.launch_of(topic).is_some() {
+                let _ = state.launch_exited(topic);
+            }
+            drop(state);
+            shared.hub.changed.notify_all();
+            return;
+        }
+        std::thread::sleep(every);
+    }
+}
+
+/// How long a ready chat's agent is watched for the router to bind it.
+const UNBOUND_WATCH: Duration = Duration::from_secs(10 * 60);
 
 fn transcribe(shared: &Shared, topic: &str) -> std::result::Result<(), Failure> {
     let Some(bytes) = shared

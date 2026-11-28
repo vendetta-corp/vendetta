@@ -11,6 +11,8 @@ impl State {
             Some(_) => TopicState::Starting,
             // Ready, and the router has not bound it yet: working on its
             // first message, or waiting for the owner's.
+            // Its agent exited before the router bound it.
+            None if topic.launch.as_ref().is_some_and(|launch| launch.exited) => TopicState::Exited,
             None if topic.launch.is_some() => {
                 if self
                     .starts
