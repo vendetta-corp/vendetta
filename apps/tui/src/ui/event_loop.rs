@@ -986,6 +986,18 @@ fn read_worker(
     // The last `list_machines`: the container projects, agents or none.
     let mut machines: Option<serde_json::Value> = None;
     let mut read_at: Option<Instant> = None;
+    // Until the worker lists them, the history and the rest the tree drew from
+    // its snapshot stay: the agents go out first, and with nothing else they
+    // emptied the history, keys pressed meanwhile finding no rows.
+    if let Some(snapshot) = Snapshot::load()
+        && hosts
+            .server_key()
+            .is_ok_and(|server| server == snapshot.server)
+    {
+        entries = snapshot.entries;
+        files = snapshot.files;
+        machines = snapshot.machines;
+    }
     // Tests hold the first read back to see what draws before it.
     if let Some(delay) = std::env::var("VENDETTA_TEST_CHOOSER_READ_MS")
         .ok()
