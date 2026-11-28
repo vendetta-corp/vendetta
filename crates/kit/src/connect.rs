@@ -235,6 +235,11 @@ impl Endpoints {
         &self.coordinator
     }
 
+    /// Whether the paired server is a coordinator with workers to fall back to.
+    pub fn has_workers(&self) -> bool {
+        !self.workers.is_empty()
+    }
+
     /// What to keep between runs, in JSON.
     pub fn save(&self) -> String {
         serde_json::to_string(&Saved {
@@ -348,6 +353,11 @@ mod web {
             serde_json::to_string(&self.0.direct()).unwrap_or_default()
         }
 
+        #[wasm_bindgen(js_name = hasWorkers)]
+        pub fn has_workers(&self) -> bool {
+            self.0.has_workers()
+        }
+
         pub fn save(&self) -> String {
             self.0.save()
         }
@@ -455,6 +465,11 @@ mod ffi {
         /// The worker serving directly, for "direct to NAME".
         pub fn direct(&self) -> Option<KitWorker> {
             self.with(|endpoints| endpoints.direct()).map(Into::into)
+        }
+
+        /// Whether the paired server is a coordinator with workers to fall back to.
+        pub fn has_workers(&self) -> bool {
+            self.with(|endpoints| endpoints.has_workers())
         }
 
         pub fn save(&self) -> String {

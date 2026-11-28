@@ -1,4 +1,5 @@
 // Keeps one authenticated WebSocket alive with reconnect and resume.
+import type { Endpoints, WorkerAddress } from "../kit/connect";
 import { Backoff } from "../kit/support";
 
 export type Credentials = { kind: "token"; token: string } | { kind: "pairing"; code: string; deviceName: string };
@@ -55,6 +56,10 @@ export function pathReconnects(next: NetworkPath, previous?: NetworkPath): boole
 
 export interface SessionOptions {
   url: string;
+  /** A coordinator pairing's endpoints: where each connection goes. Without, always `url`. */
+  endpoints?: Endpoints;
+  /** The worker serving directly, or null on the paired server, after each change. */
+  onEndpoint?: (direct: WorkerAddress | null) => void;
   credentials: Credentials;
   pingInterval?: number;
   resume: () => { epoch: string; seq: number };
@@ -88,6 +93,10 @@ export class Session {
   private checking?: Promise<boolean>;
   /** The next hello asks for the full state instead of resuming. */
   private fresh = false;
+  /** While a worker serves, how often the coordinator is looked for again. */
+  private retrier?: ReturnType<typeof setInterval>;
+  /** A connection that tries the coordinator, while a worker serves. */
+  private trial?: WebSocket;
   state: LinkState = { kind: "idle" };
   private credentials: Credentials;
 
@@ -97,11 +106,16 @@ export class Session {
 
   start() {
     this.stopped = false;
+    clearInterval(this.retrier);
+    if (this.options.endpoints) this.retrier = setInterval(() => this.tryCoordinator(), 1000);
     this.connect();
   }
 
   stop() {
     this.stopped = true;
+    clearInterval(this.retrier);
+    this.trial?.close();
+    this.trial = undefined;
     clearTimeout(this.timer);
     clearTimeout(this.connectTimer);
     clearInterval(this.pinger);
@@ -262,14 +276,71 @@ export class Session {
     this.options.onState(state);
   }
 
+  /** Where this connection goes: the paired server, or a worker while the coordinator is silent. */
+  private target(): string {
+    const endpoints = this.options.endpoints;
+    if (!endpoints) return this.options.url;
+    const target = endpoints.target(Date.now());
+    // Another endpoint holds other state: it is read whole.
+    if (target.fresh) this.fresh = true;
+    this.options.onEndpoint?.(target.worker);
+    return target.url;
+  }
+
+  /** While a worker serves: once due, a connection to the coordinator, and back to it if it answers. */
+  private tryCoordinator() {
+    const endpoints = this.options.endpoints;
+    if (this.stopped || !endpoints || this.trial || this.credentials.kind !== "token") return;
+    const url = endpoints.retryDue(Date.now());
+    if (!url) return;
+    let trial: WebSocket;
+    try {
+      trial = new WebSocket(url);
+    } catch {
+      return;
+    }
+    this.trial = trial;
+    const token = this.credentials.token;
+    const done = setTimeout(() => trial.close(), LinkHealth.connectTimeout * 1000);
+    trial.onopen = () => trial.send(JSON.stringify({ type: "hello", token, epoch: "", cursor: "0" }));
+    trial.binaryType = "arraybuffer";
+    trial.onmessage = async (event) => {
+      const data: unknown = event.data;
+      let type: unknown;
+      try {
+        // A large snapshot comes deflated.
+        const text = typeof data === "string" ? data : await inflate(data as ArrayBuffer);
+        type = (JSON.parse(text) as { type?: unknown }).type;
+      } catch {
+        return;
+      }
+      if (type !== "welcome" && type !== "snapshot") return;
+      if (this.trial !== trial) return;
+      trial.onclose = null;
+      trial.close();
+      clearTimeout(done);
+      this.trial = undefined;
+      if (this.stopped) return;
+      endpoints.coordinatorAnswered();
+      this.options.onEndpoint?.(null);
+      this.reconnect();
+    };
+    trial.onclose = () => {
+      clearTimeout(done);
+      if (this.trial === trial) this.trial = undefined;
+    };
+    trial.onerror = () => trial.close();
+  }
+
   private connect() {
     if (this.stopped) return;
     this.set({ kind: "connecting" });
     this.authenticated = false;
     let socket: WebSocket;
     try {
-      socket = new WebSocket(this.options.url);
+      socket = new WebSocket(this.target());
     } catch {
+      this.options.endpoints?.failed(Date.now());
       this.retry();
       return;
     }
@@ -345,6 +416,12 @@ export class Session {
         return;
       }
       if (type === "paired" && typeof frame.token === "string") this.credentials = { kind: "token", token: frame.token };
+      const endpoints = this.options.endpoints;
+      if (endpoints && (type === "snapshot" || type === "welcome")) {
+        endpoints.workers(frame.workers);
+        if (!this.authenticated) endpoints.answered(Date.now());
+        this.options.onEndpoint?.(endpoints.direct());
+      }
       if (!this.authenticated && (type === "snapshot" || type === "welcome")) {
         this.authenticated = true;
         clearTimeout(this.connectTimer);
@@ -363,6 +440,7 @@ export class Session {
       if (this.socket === socket) clearTimeout(this.connectTimer);
       if (this.socket === socket) this.socket = undefined;
       if (refused || this.stopped) return;
+      this.options.endpoints?.failed(Date.now());
       this.retry();
     };
     socket.onerror = () => socket.close();
@@ -379,7 +457,8 @@ export class Session {
 
   private retry() {
     if (this.stopped) return;
-    const delay = this.backoff.next();
+    // A coordinator pairing tries again soon enough to move to a worker on time.
+    const delay = this.options.endpoints?.hasWorkers() ? Math.min(this.backoff.next(), 2) : this.backoff.next();
     this.set({ kind: "waiting", seconds: delay });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.connect(), delay * 1000);
