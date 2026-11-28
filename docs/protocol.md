@@ -1746,7 +1746,7 @@ and its own methods below, and refuses the rest.
 
 | Method | Callers | Result |
 |---|---|---|
-| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases}`: its link, and the [leases](#leases) it holds. Event `coordinator`. |
+| `coordinator_status {}` | any, on a worker | `{state: "off"\|"linking"\|"linked"\|"unreachable", url?, worker_id?, since_ms?, leases, master?: {id, name}}`: its link, the [leases](#leases) it holds, and the worker that runs the Master as the coordinator last said. Event `coordinator`. `vendetta coordinator status [--json]` prints it. |
 | `list_workers {}` | any, on the coordinator | `{workers: [{id, name, os, arch, tags, state: "linked"\|"unreachable", last_seen_ms, version, revision?, build, outdated, app_url?, machines: [{name, state, version?, outdated}], leases}]}`. `outdated`: another build than the coordinator's; a machine's, another than its worker's (recreate it to update). Event `workers`. |
 | `coordinator_invite {name?}` | the owner, on the coordinator | `{code, expires_ms}`: valid 10 minutes, 5 tries. |
 | `coordinator_remove {id}` | the owner, on the coordinator | Unenrolls it: its token is refused, its leases dropped, later credential syncs leave it out. `{}`. |
