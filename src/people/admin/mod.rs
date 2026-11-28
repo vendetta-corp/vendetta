@@ -224,7 +224,9 @@ pub(crate) fn route(control: &mut Control, name: &str, args: &Value) -> Result<O
             Ok(json!({ "job": job }))
         }
         "machines_update_all" => {
-            require_owner(control, name)?;
+            // What the worker starts itself on an install whose machines are
+            // behind, now: an update starts it once healthy, from no terminal.
+            control.require_not_agent(name)?;
             Ok(json!({ "job": update_all()? }))
         }
         "machine_start" | "machine_stop" | "machine_fetch" | "machine_update" => {
