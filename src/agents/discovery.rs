@@ -16,6 +16,31 @@ pub(crate) use vendetta_ui_common::process::process_start;
 
 pub(crate) use vendetta_protocol::agent::Agent;
 
+/// When each agent's bridge went stale, by process and conversation.
+type StaleSince = HashMap<(u32, String, String), i64>;
+static STALE_SINCE: std::sync::Mutex<Option<StaleSince>> = std::sync::Mutex::new(None);
+
+/// When an agent's bridge last reported before it went stale: the first
+/// heartbeat it was seen stale with, kept while it stays stale, so a stale
+/// record whose heartbeat still moves changes nothing listed. `None` once
+/// it is fresh again.
+fn stale_since(pid: u32, start: &str, session: &str, heartbeat: Option<i64>) -> Option<i64> {
+    let mut since = STALE_SINCE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let since = since.get_or_insert_with(HashMap::new);
+    let key = (pid, start.to_owned(), session.to_owned());
+    let Some(heartbeat) = heartbeat else {
+        since.remove(&key);
+        return None;
+    };
+    // Of processes long gone: bounded, never more than a pass's agents.
+    if since.len() >= 4096 && !since.contains_key(&key) {
+        since.clear();
+    }
+    Some(*since.entry(key).or_insert(heartbeat))
+}
+
 /// How long after its process started an agent whose provider has said
 /// nothing yet counts as starting rather than unknown.
 const STARTING_MS: i64 = 5 * 60 * 1000;
@@ -344,6 +369,7 @@ impl Monitor {
                         && hook.heartbeat_ms > 0
                 })
                 .map(|hook| hook.heartbeat_ms);
+            let bridge_stale_ms = stale_since(pid, &start, &session_id, bridge_stale_ms);
             let conversation_title = (harness.capabilities.index_titles && !session_id.is_empty())
                 .then(|| {
                     titled.insert((harness.id().to_string(), session_id.clone()));
