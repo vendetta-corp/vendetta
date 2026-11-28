@@ -4740,8 +4740,11 @@ name = "vendetta-secrets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "chrono",
  "clap",
+ "curve25519-dalek",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

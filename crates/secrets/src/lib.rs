@@ -11,6 +11,7 @@ pub mod methods;
 pub mod page;
 pub mod policy;
 pub mod requests;
+pub mod sealed;
 mod sight;
 pub mod store;
 pub mod sweep;
