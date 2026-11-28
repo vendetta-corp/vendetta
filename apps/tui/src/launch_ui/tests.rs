@@ -656,3 +656,75 @@ fn a_first_message_not_sent_is_said() {
             .contains("your first message was not sent: it never took input")
     );
 }
+
+/// A project with a checkout here, a clonable lab, and a Mac its remote does
+/// not answer from, defaulting to the lab.
+fn placed_projects() -> Vec<ListedProject> {
+    serde_json::from_value(serde_json::json!([
+        {"id": "chats", "name": "Chats", "chats": true,
+         "places": [{"place": "host", "os": "linux"}]},
+        {"id": "git:https://git.example.dev/u/repo", "name": "repo", "default_place": "lab",
+         "checkouts": [{"place": "host", "path": "/tmp"}],
+         "places": [
+            {"place": "host", "os": "linux", "checkout": "/tmp"},
+            {"place": "lab", "os": "linux", "tags": ["gpu", "fast"], "clonable": true},
+            {"place": "mac", "os": "macos",
+             "reason": "project_unreachable: git.example.dev did not answer"}]}
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn the_place_defaults_to_the_projects_and_says_what_each_offers() {
+    let mut dialog =
+        Dialog::new("repo".into(), "/tmp/src/app".into(), vec![]).with_projects(placed_projects());
+    let place = dialog
+        .inputs()
+        .iter()
+        .position(|input| *input == Input::Place)
+        .expect("a project with places asks for one");
+    assert_eq!(dialog.inputs()[place - 1], Input::Project);
+    // Its default place: the checkout there, or a clone, by the project's id.
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project_id": "git:https://git.example.dev/u/repo",
+            "place": "lab", "subdir": "src/app"})
+    );
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("lab · linux · gpu, fast · clones it there · default"),
+        "{text}"
+    );
+    assert!(text.contains("a new clone/src/app on lab"), "{text}");
+    // A refusal says why, and never reaches the confirmation.
+    dialog.field = place;
+    press(&mut dialog, KeyCode::Right);
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(
+        text.contains("mac · macos · cannot start: git.example.dev did not")
+            && text.contains("none on mac"),
+        "{text}"
+    );
+    press(&mut dialog, KeyCode::Enter);
+    assert!(!dialog.confirming);
+    assert!(
+        dialog.error.contains("It cannot start on mac"),
+        "{}",
+        dialog.error
+    );
+    // Here, it starts in the folder as before.
+    press(&mut dialog, KeyCode::Right);
+    dialog.cwd = "/tmp".into();
+    assert_eq!(
+        dialog.arguments().unwrap(),
+        serde_json::json!({"provider": "claude", "project": "repo", "cwd": "/tmp"})
+    );
+    let text = rendered(|frame| dialog.draw(frame, &Keys::default()));
+    assert!(text.contains("host · linux · /tmp"), "{text}");
+    // Chats and a project with no record ask for no place.
+    for project in ["Chats", "elsewhere"] {
+        let dialog =
+            Dialog::new(project.into(), "/var".into(), vec![]).with_projects(placed_projects());
+        assert!(!dialog.inputs().contains(&Input::Place));
+    }
+}
