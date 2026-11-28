@@ -160,6 +160,7 @@ def main():
                 waiting.wait(lambda: running(name, job), f'{job} did not start on {name} alone', WAIT)
         print('PASS without a coordinator, leased plugins run as before')
 
+        alone = [running(name, job) for name in workers for job in ('chatty', 'hubby')]
         url = f'http://127.0.0.1:{port}'
         for name in workers:
             invited = subprocess.run([str(BINARY), 'coordinator', 'invite'], env=coordinator_env,
@@ -174,6 +175,10 @@ def main():
         def log(name):
             return (temp / f'{name}.log').read_text(errors='replace')[-3000:]
 
+        # Joined, each worker stops what it ran alone before it asks for a lease.
+        waiting.wait(lambda: not any(alive(pid) for pid in alone),
+                     lambda: f'A plugin run alone outlived the join: {log("a")} {log("b")}', WAIT)
+
         def settled():
             now = {plugin: runners(plugin) for plugin in ('chatty', 'hubby')}
             return now if all(len(on) == 1 for on in now.values()) else None
@@ -182,7 +187,12 @@ def main():
         deadline = time.monotonic() + TTL
         while time.monotonic() < deadline:
             now = settled()
-            assert now == placed, (now, placed, log('a'), log('b'))
+            if now != placed:
+                seen = {plugin: runners(plugin) for plugin in ('chatty', 'hubby')}
+                leases = {worker['name']: worker['leases'] for worker in control.call('list_workers')['workers']}
+                status = {name: workers[name]['control'].call('coordinator_status') for name in workers}
+                raise AssertionError(f'{seen} after {placed}; coordinator: {leases}; workers: {status}; '
+                                     f'{log("a")} {log("b")}')
             time.sleep(.1)
         holder = placed['chatty'][0]
         other = 'b' if holder == 'a' else 'a'
