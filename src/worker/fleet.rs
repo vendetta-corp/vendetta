@@ -379,11 +379,27 @@ fn machine_names(listing: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A launch at another worker's place, `WORKER` or `WORKER/PLACE`.
+/// A launch at another worker's place, `WORKER` or `WORKER/PLACE`: named,
+/// or the default place of the project it names. That worker places it in
+/// its checkout there, or clones one first.
 fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Option<Value>> {
-    let Some(place) = args["place"].as_str() else {
-        return Ok(None);
+    let place = match args["place"].as_str() {
+        Some(place) => place.to_owned(),
+        None => {
+            let Some(id) = args["project_id"].as_str().filter(|id| !id.is_empty()) else {
+                return Ok(None);
+            };
+            let Some(place) = crate::projects::registry::records()?
+                .into_iter()
+                .find(|record| record.id == id)
+                .map(|record| record.default_place)
+            else {
+                return Ok(None);
+            };
+            place
+        }
     };
+    let place = place.as_str();
     let (worker, rest) = match place.split_once('/') {
         Some((worker, rest)) => (worker, Some(rest)),
         None => (place, None),
@@ -398,7 +414,8 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
     // as one the manager starts on its own worker does.
     let manager = control.team_creator();
     if manager.is_none() {
-        control.require_owner("create_agent")?;
+        // Else the owner's, or the worker's own (a project file's declared agent).
+        control.require_owner_or_worker("create_agent")?;
     }
     let mut forwarded = args.clone();
     // A manager's agent runs with its team's model and effort, as one it
@@ -420,14 +437,7 @@ fn create(control: &mut Control, link: &Arc<Link>, args: &Value) -> Result<Optio
         forwarded["model"] = json!(choice.model);
         forwarded["effort"] = json!(choice.effort);
     }
-    match rest {
-        Some(rest) => forwarded["place"] = json!(rest),
-        None => {
-            if let Some(map) = forwarded.as_object_mut() {
-                map.remove("place");
-            }
-        }
-    }
+    forwarded["place"] = json!(rest.unwrap_or(vendetta_protocol::rpc::projects::HOST));
     let mut result = ask(
         link,
         "fleet_create",
