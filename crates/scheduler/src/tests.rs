@@ -110,6 +110,7 @@ fn next_run_follows_the_zone_and_skips_paused_and_consumed_schedules() {
             guard: None,
             source: None,
             plugin: None,
+            placement: None,
         },
         created_minute: 0,
         last_claimed_minute: None,
@@ -260,6 +261,7 @@ fn file_schedule(id: &str, cron: Option<&str>, at: Option<&str>, prompt: &str) -
             agent: None,
         }),
         plugin: None,
+        placement: None,
     }
 }
 
@@ -403,9 +405,12 @@ fn plugin_schedules_are_their_plugins_alone() {
         reuse: false,
         reuse_from: None,
         session_file: None,
-        cwd: "/tmp".into(),
-        tmux_session: "p".into(),
+        cwd: Some("/tmp".into()),
+        tmux_session: Some("p".into()),
         prompt: "Changed".into(),
+        project_id: None,
+        place: None,
+        subdir: None,
     });
     let error = request_at(&Fake, &paths, &socket, update, None).err();
     assert!(
@@ -480,9 +485,12 @@ fn file_schedules_are_read_only_but_pause_and_run() {
         reuse: false,
         reuse_from: None,
         session_file: None,
-        cwd: "/tmp".into(),
-        tmux_session: "shop".into(),
+        cwd: Some("/tmp".into()),
+        tmux_session: Some("shop".into()),
         prompt: "x".into(),
+        project_id: None,
+        place: None,
+        subdir: None,
     });
     let error = request_at(&Fake, &paths, &socket, add, None).err().unwrap();
     assert!(
@@ -515,6 +523,7 @@ fn setup() -> (tempfile::TempDir, Paths) {
         guard: None,
         source: None,
         plugin: None,
+        placement: None,
     };
     paths
         .save(
@@ -553,9 +562,12 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
             reuse: false,
             reuse_from: None,
             session_file: None,
-            cwd: paths.dir.clone(),
-            tmux_session: "placement".into(),
+            cwd: Some(paths.dir.clone()),
+            tmux_session: Some("placement".into()),
             prompt: "prompt".into(),
+            project_id: None,
+            place: None,
+            subdir: None,
         })
     };
     request_at(&Fake, &paths, &socket, add("fresh", None), None).unwrap();
@@ -580,6 +592,69 @@ fn omitted_provider_uses_the_default_only_for_new_conversations() {
     assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
 }
 
+#[test]
+fn a_schedule_names_a_project_and_place_or_a_folder_never_both() {
+    let (_root, paths) = setup();
+    let socket = paths.dir.join("absent.sock");
+    let add = |id: &str, cwd: Option<PathBuf>, subdir: Option<&str>| {
+        Command::Add(ScheduleArgs {
+            id: id.into(),
+            cron: Some("0 9 * * *".into()),
+            at: None,
+            on_demand: false,
+            timezone: None,
+            provider: None,
+            session_id: None,
+            new: true,
+            reuse: false,
+            reuse_from: None,
+            session_file: None,
+            cwd,
+            tmux_session: None,
+            prompt: "prompt".into(),
+            project_id: Some("git:git.example.dev/team/api".into()),
+            place: Some("lab".into()),
+            subdir: subdir.map(str::to_owned),
+        })
+    };
+    request_at(
+        &Fake,
+        &paths,
+        &socket,
+        add("placed", None, Some("src")),
+        None,
+    )
+    .unwrap();
+    let saved = paths.state().unwrap();
+    let placed = &saved
+        .records
+        .iter()
+        .find(|r| r.schedule.id == "placed")
+        .unwrap()
+        .schedule;
+    assert_eq!(
+        placed.placement,
+        Some(Placement {
+            project_id: "git:git.example.dev/team/api".into(),
+            place: Some("lab".into()),
+            subdir: Some("src".into()),
+        })
+    );
+    assert!(placed.cwd.is_empty() && placed.tmux_session.is_empty());
+    let stored = serde_json::to_value(placed).unwrap();
+    assert_eq!(stored["project_id"], "git:git.example.dev/team/api");
+    assert_eq!(stored["place"], "lab");
+    assert!(stored.get("placement").is_none() && stored.get("cwd").is_some());
+    let before = fs::read(paths.dir.join("state.json")).unwrap();
+    for (id, cwd, subdir) in [
+        ("both", Some(paths.dir.clone()), None),
+        ("outside", None, Some("../out")),
+    ] {
+        assert!(request_at(&Fake, &paths, &socket, add(id, cwd, subdir), None).is_err());
+    }
+    assert_eq!(fs::read(paths.dir.join("state.json")).unwrap(), before);
+}
+
 fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
     Command::Add(ScheduleArgs {
         id: id.into(),
@@ -593,9 +668,12 @@ fn reusing(id: &str, provider: &str, cwd: &Path) -> Command {
         reuse: true,
         reuse_from: None,
         session_file: None,
-        cwd: cwd.to_owned(),
-        tmux_session: "placement".into(),
+        cwd: Some(cwd.to_owned()),
+        tmux_session: Some("placement".into()),
         prompt: "prompt".into(),
+        project_id: None,
+        place: None,
+        subdir: None,
     })
 }
 
@@ -1159,9 +1237,12 @@ fn add_rejects_invalid_timing_atomically_and_normalizes_explicit_offsets() {
             reuse: false,
             reuse_from: None,
             session_file: None,
-            cwd: paths.dir.clone(),
-            tmux_session: "placement".into(),
+            cwd: Some(paths.dir.clone()),
+            tmux_session: Some("placement".into()),
             prompt: "one-time prompt".into(),
+            project_id: None,
+            place: None,
+            subdir: None,
         })
     };
     let saved = fs::read(paths.dir.join("state.json")).unwrap();
@@ -1740,6 +1821,7 @@ fn zoned_cron_keeps_local_time_across_daylight_saving_shifts() {
         guard: None,
         source: None,
         plugin: None,
+        placement: None,
     };
     assert!(validate(&schedule("Europe/Athens")).is_ok());
     assert!(validate(&schedule("Mars/Olympus")).is_err());
@@ -1993,9 +2075,12 @@ fn update_command(schedule: &Schedule) -> Command {
         reuse: false,
         reuse_from: None,
         session_file: schedule.session_file.clone(),
-        cwd: schedule.cwd.clone().into(),
-        tmux_session: schedule.tmux_session.clone(),
+        cwd: Some(schedule.cwd.clone().into()),
+        tmux_session: Some(schedule.tmux_session.clone()),
         prompt: schedule.prompt.clone(),
+        project_id: None,
+        place: None,
+        subdir: None,
     })
 }
 

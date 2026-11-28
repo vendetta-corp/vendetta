@@ -38,6 +38,11 @@ vendetta schedule add --id nudge --at '2027-01-15T09:00:00+02:00' \
   --provider omp --session-id CONVERSATION-ID \
   --cwd /abs/project --tmux-session project --prompt 'Remind me to review my todos.'
 
+# In a project's checkout, wherever it is: here, or in its machine (`vendetta project list` shows ids).
+vendetta schedule add --id nightly --cron '0 2 * * *' --new --provider claude \
+  --project git:git.example.dev/team/api --place lab --subdir services/api \
+  --prompt 'Run the slow test suite and report failures.'
+
 vendetta schedule start    # detached worker
 vendetta schedule status
 vendetta schedule list
@@ -69,6 +74,12 @@ vendetta schedule disable --id review   # also: enable, remove
   Otherwise its exact conversation is resumed (omp, Codex, and Claude Code).
 - `--new` starts a fresh agent (Codex, omp, Claude Code, or OpenCode) in
   the Agents tab of `--tmux-session`.
+- `--project ID` instead of `--cwd` and `--tmux-session` runs in that project's checkout
+  on `--place` (`host` or a machine; its default place when you give none), in
+  `--subdir`, under the project's name. Each run finds the checkout as it starts. With
+  none there yet, the run clones one first, as a job, and waits up to four minutes; a
+  clone still going leaves the run to the next one. A project it cannot place fails
+  the run before anything starts, with the same reasons a launch gives.
 - `--reuse` (omp, Codex, or Claude Code) starts a new agent the first time and
   remembers its conversation, which `schedule list` shows as `conversation`. Later
   runs prompt it in place while it runs, resume it once it exited, and start (and

@@ -367,7 +367,7 @@ pub(crate) fn place_launch(mut args: Value) -> Result<Placed> {
             args["project"] = json!(label);
             Ok(Placed::Launch {
                 args,
-                extra: json!({"place": place, "checkout": path}),
+                extra: json!({"place": place, "checkout": path, "cwd": cwd, "project": label}),
             })
         }
         Decision::CloneHost { url, into } => {
