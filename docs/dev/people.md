@@ -52,11 +52,9 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   envelope, the host its dialer: channels to its worker, tmux ops, and its proxy sockets
   (`sockets.rs`): the host scans each target folder's sockets (top
   and `shared/mcp`) and each provider's, and tells the reporter, which serves them under `/run/vendetta-link`; each connection is a pipe
-  (`crates/link/src/pipes.rs`) joined on the host to the socket of that name only, never a path the machine names.
+  (`crates/link`) joined on the host to the socket of that name only, never a path the machine names.
   Each direction of a pipe holds at most its window unacked, so no side buffers more.
-- `crates/link`: the envelope (`open`, `frame`, `close`, `closed`, `pipe`, and the user's own
-  lines), its bounds, and its liveness timers. Either end opens channels and pipes, each in its own
-  half of the numbers (`Side`); payloads are opaque to it, so nothing it carries may route by one.
+- `crates/link`: either end opens channels and pipes (`Side`); payloads stay opaque to it.
 - `src/people/secrets/` and `src/people/machines/secrets.rs`: passwords for people and
   machines; rules in docs/dev/plans/secrets.md ("Machines", "People").
 - `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,
