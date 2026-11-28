@@ -1,4 +1,4 @@
-//! The coordinator's paired app devices on this worker (docs/dev/coordinator.md,
+//! The coordinator's paired app devices on this worker (docs/dev/coordinator-apps.md,
 //! "Relay"): while linked, the coordinator owns them and copies them here,
 //! token digests and push tokens with them, so a device paired once with the
 //! coordinator works directly on this worker. The copy replaces this
