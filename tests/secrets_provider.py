@@ -47,7 +47,9 @@ def main():
             control = owned_worker.Control(env, 'secrets-provider-test')
             waiting.wait(lambda: (opened / 'ready').exists(),
                          lambda: f'The open stand-in did not start:\n{log.read_text()[-2000:]}')
-            names = [service['name'] for service in control.call('services')['services']]
+            # Other plugins' services (claude-shared) are not this test's.
+            names = [service['name'] for service in control.call('services')['services']
+                     if service['name'].startswith('secrets-')]
             assert names == ['secrets-open'], names
             (closed / 'hold').unlink()
             waiting.wait(lambda: (closed / 'ready').exists(), 'The held stand-in did not start')
