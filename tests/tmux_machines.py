@@ -76,7 +76,9 @@ memory = "1g"
 command = ["{sys.executable}", "{scratch / 'relay.py'}"]
 listen = "{relay_socket}"
 ''')
-    owned_worker.container_projects(env, {name: repo})
+    # A second container project, never created: no agents, session, or history.
+    empty = 'pantry'
+    owned_worker.container_projects(env, {name: repo, empty: scratch / empty})
     chooser_config = scratch / 'chooser.toml'
     chooser_config.write_text('tui.view = "all"\nicons = "text"\ntui.refresh_ms = 250\n' + owned_worker.TREE_LAYOUT)
     cli = [str(BINARY), '--config', str(config), 'machine']
@@ -158,9 +160,10 @@ listen = "{relay_socket}"
         shown(lambda s: f'machine {name}' in s, 'the machine agent to be selected, its preview header shown')
 
     try:
-        run(['git', 'init', '-q', '-b', 'main', str(repo)])
-        run(['git', '-C', str(repo), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
-             '--allow-empty', '-m', 'init'])
+        for folder in (repo, scratch / empty):
+            run(['git', 'init', '-q', '-b', 'main', str(folder)])
+            run(['git', '-C', str(folder), '-c', 'user.name=o', '-c', 'user.email=o@x', 'commit', '-q',
+                 '--allow-empty', '-m', 'init'])
         run([*cli, 'image', 'build'], env=env, timeout=900)
         tag = json.loads((scratch / 'state/vendetta/machines/image.json').read_text())['tag']
         run([*cli, 'create', name], env=env)
@@ -186,6 +189,32 @@ listen = "{relay_socket}"
             owner = Owner(relay_socket)
             wait(lambda: [m for m in owner.call('list_machines')['machines'] if m['state'] == 'running'],
                  'the machine to link')
+
+            # A container project with no agents is listed, and starts one in its machine.
+            open_chooser()
+            listing = shown(lambda s: re.search(rf'{empty}\s+▣ not created', s) and s,
+                            'the container project with no agents, its badge and state')
+            print(f'SCREEN the empty container project:\n{listing}')
+            # One with a host session open shows the badge before its folder.
+            assert re.search(rf'▾ {name}\s+▣\s+/', listing), listing
+            row = next(line for line in listing.splitlines() if re.search(rf'{empty}\s+▣', line))
+            if not row.startswith('│›'):
+                key(*re.match(r'│[› ]\s*(\d+)', row).group(1))
+                shown(lambda s: any(line.startswith('│›') and empty in line for line in s.splitlines()),
+                      'the container project selected')
+            for opens in ('n', 'Enter'):
+                key(opens)
+                shown(lambda s: re.search(rf'Project\s+{empty}', s), f'{opens} to prefill New agent with it')
+                key('Enter')
+                review = shown(lambda s: re.search(rf'Starts \S+ in the machine {empty} on this computer', s) and s,
+                               f'the review after {opens} to name the machine')
+                print(f'SCREEN the review after {opens}:\n{review}')
+                key('Escape')
+                shown(lambda s: 'Launch this agent?' not in s, 'the review to close unlaunched')
+            assert not [a for a in machine_agents(owner) if a.get('project') == empty]
+            key('q')
+            waited(lambda: not chooser_open(), 'the chooser to close')
+            print('PASS a container project with no agents is listed with its badge, and n and Enter start one there')
             receipt = owner.call('create_agent', {'project': name, 'provider': 'claude', 'cwd': str(repo)},
                                  timeout=240)
             agent = wait(lambda: next((a for a in machine_agents(owner) if a['state'] == 'idle'), None),
