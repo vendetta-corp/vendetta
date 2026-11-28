@@ -782,8 +782,10 @@ pub(super) fn page_request(
         Some("save") => {
             let pages = shared.hub.lock().pages.clone();
             ensure!(args.get("data").is_some(), "Missing data");
-            crate::app::save_page_state(&pages, text("blob")?, &args["data"])?;
-            super::page_state::saved(shared, connection, text("blob")?, &args["data"]);
+            let blob = text("blob")?;
+            super::page_state::save(shared, connection, blob, &args["data"], || {
+                crate::app::save_page_state(&pages, blob, &args["data"])
+            })?;
             Ok(None)
         }
         Some("watch") => super::page_state::watch(shared, connection, text("blob")?).map(Some),

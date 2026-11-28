@@ -125,18 +125,27 @@ pub(super) fn forget(shared: &Shared, connection: u64) {
     dirty.retain(|page, _| pages.contains_key(page));
 }
 
-/// `connection` saved `data` as the page's state: the page's other
-/// followers get it now.
-pub(super) fn saved(shared: &Shared, connection: u64, blob: &str, data: &Value) {
-    let Some(page) = crate::app::page_name(blob) else {
-        return;
-    };
+/// `connection` saves `data` as the page's state with `write`: the page's
+/// other followers get it now. The write and the state it leaves are one step
+/// under the lock `settle` reads under, so the watcher never sends the saver
+/// its own save.
+pub(super) fn save(
+    shared: &Shared,
+    connection: u64,
+    blob: &str,
+    data: &Value,
+    write: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let mut following = shared.page_state.lock();
+    write()?;
+    let Some(page) = crate::app::page_name(blob) else {
+        return Ok(());
+    };
     let Some(followed) = following.pages.get_mut(page) else {
-        return;
+        return Ok(());
     };
     if followed.last == *data {
-        return;
+        return Ok(());
     }
     followed.last = data.clone();
     let others: Vec<u64> = followed
@@ -147,6 +156,7 @@ pub(super) fn saved(shared: &Shared, connection: u64, blob: &str, data: &Value) 
         .collect();
     drop(following);
     send(shared, others, page, data);
+    Ok(())
 }
 
 /// Reads the dirty pages that settled and sends what changed.
@@ -165,11 +175,13 @@ fn settle(shared: &Shared, directory: &Path, now: Instant) {
         ready
     };
     for page in ready {
+        // Read under the lock a save writes under: never between a save's
+        // write and the state it leaves.
+        let mut following = shared.page_state.lock();
         // Not valid JSON, too large, or a link: nothing until it is again.
         let Ok(value) = crate::app::load_state_of(directory, &page) else {
             continue;
         };
-        let mut following = shared.page_state.lock();
         let Some(followed) = following.pages.get_mut(&page) else {
             continue;
         };
