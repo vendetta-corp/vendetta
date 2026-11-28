@@ -349,6 +349,8 @@ final class AppModel {
     /// Container projects by person: "" for this person's own.
     var containerProjects: [String: [WireContainerProject]] = [:]
     var containerProjectsError: [String: String] = [:]
+    /// The boxes a new container project can run on, by person as `containerProjects`.
+    var containerBoxes: [String: [WireContainerBox]] = [:]
     /// Shares being changed, left, or made, by ID (or `topic:`/`project:` for a new one).
     var sharingBusy: Set<String> = []
     /// Who else sees each shared chat, as `notes people` last listed them: what @ offers first.

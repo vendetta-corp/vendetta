@@ -56,7 +56,12 @@ final class MockSharing: @unchecked Sendable {
     /// Container projects removed: their conversations went with them.
     var removedProjects: Set<String> = []
     /// The garden project of Georgi's: its group and chat exist only in this world.
-    static let gardenGroup: JSON = ["id": "g-garden", "name": "garden", "machine": ["name": "garden", "state": "stopped"]]
+    var gardenGroup: JSON { ["id": "g-garden", "name": "garden", "machine": gardenMachine] }
+    /// Garden's machine as its chat and group carry it: stopped, or updating while it is made again.
+    var gardenMachine: JSON {
+        let updating = projects["georgi"]?.first { $0["name"]?.string == "garden" }?["state"]?.string == "updating"
+        return ["name": "garden", "state": .string(updating ? "updating" : "stopped")]
+    }
 
     init() { world() }
 
@@ -91,10 +96,11 @@ final class MockSharing: @unchecked Sendable {
                     "image_current": true, "memory": "4g", "agents": 1,
                     "shares": [["id": "s-groceries", "name": "Ana"]],
                 ],
+                // On the box lab, over SSH.
                 [
                     "name": "garden", "state": "stopped", "repo": "/home/georgi/projects/garden", "origin": "new",
                     "image_current": false, "memory": "4g", "agents": 0, "unfetched": ["watering-v2"],
-                    "shares": [["id": "s-garden", "name": "Boris"]],
+                    "shares": [["id": "s-garden", "name": "Boris"]], "box": "lab",
                 ],
                 // A create a restart cut off, or that failed: recorded, with no machine and no job.
                 [
@@ -110,6 +116,19 @@ final class MockSharing: @unchecked Sendable {
             ],
             "boris": [],
         ]
+        // `-UITestUpdating NAME` (MUX_UPDATING): that project of Georgi's is being made again on a
+        // new image, as the update of every machine does, the job on its middle step.
+        if let updating = MockSharing.option("-UITestUpdating", "MUX_UPDATING") {
+            for at in projects["georgi", default: []].indices where projects["georgi"]![at]["name"]?.string == updating {
+                projects["georgi"]![at]["state"] = "updating"
+                projects["georgi"]![at]["error"] = "podman container: timed out"
+            }
+            jobs = [[
+                "id": "job-update", "kind": "machines_update", "person": .null, "target": "all", "step": "machines",
+                "steps": ["image", "machines", "cleanup"], "state": "running",
+                "started_ms": .number(base - 2 * minute),
+            ]]
+        }
         receivedGroups = [
             ["id": "g-peer-ana-recipes", "name": "recipes", "shared_by": "Ana", "machine": ["name": "recipes", "state": "running"]],
             ["id": "g-peer-boris-trip", "name": "trip", "shared_by": "Boris", "machine": ["name": "trip", "state": "running"]],
@@ -144,7 +163,7 @@ final class MockSharing: @unchecked Sendable {
     var groups: [JSON] {
         guard Self.on else { return [] }
         let live = Set(received.compactMap { $0["group"]?.string })
-        return [Self.gardenGroup] + receivedGroups.filter { live.contains($0["id"].string ?? "") }
+        return [gardenGroup] + receivedGroups.filter { live.contains($0["id"].string ?? "") }
     }
 
     /// The machine Georgi's chats of groceries run in, as the group carries it.
@@ -168,7 +187,7 @@ final class MockSharing: @unchecked Sendable {
             return ["shared": ["by": share["by"] ?? "", "state": .string(stateOf(person))], "machine": machine]
         }
         var fields: [String: JSON] = [:]
-        if id == "t-garden" { fields["machine"] = ["name": "garden", "state": "stopped"] }
+        if id == "t-garden" { fields["machine"] = gardenMachine }
         let project = id == "t-garden" ? "garden" : group == "g-groceries" ? "groceries" : nil
         guard let project else { return fields }
         let to = given.filter { $0["project"]?.string == project }.map { share -> JSON in ["id": share["id"] ?? "", "name": share["name"] ?? ""] }
@@ -283,6 +302,9 @@ final class MockSharing: @unchecked Sendable {
         let removing = kind == "people_remove" || kind == "project_remove"
         let person = kind == "people_add" || kind == "people_update" || kind == "people_remove"
         switch step {
+        case "image" where kind == "machines_update": return "Get the new image"
+        case "machines" where kind == "machines_update": return "Update each machine when it is idle"
+        case "cleanup": return "Remove old images"
         case "config": return "Write the configuration"
         case "image": return "Build the image"
         case "clone": return "Clone the repository"
@@ -557,7 +579,9 @@ final class MockSharing: @unchecked Sendable {
         }
         switch action {
         case "list":
-            ok(["projects": .array(list.map(JSON.object))])
+            // The boxes a new one can run on: the admin's own, none for a person.
+            let boxes: JSON = admin && owner == "georgi" ? [["name": "lab", "tags": ["gpu"]], ["name": "studio"]] : []
+            ok(["projects": .array(list.map(JSON.object)), "boxes": boxes])
         case "create":
             let from = args["from"]
             var project: String
@@ -593,10 +617,17 @@ final class MockSharing: @unchecked Sendable {
                         ? "\(project) is already a container project"
                         : "“\(typed)” becomes \(project), which is already a container project")
             }
-            if !unfinished { projects[owner, default: []].append([
-                "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),
-                "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
-            ]) }
+            if let box = args["box"].string, !(admin && owner == "georgi" && ["lab", "studio"].contains(box)) {
+                return fail("invalid", "No box \(box) in [machines.boxes]")
+            }
+            if !unfinished {
+                var made: [String: JSON] = [
+                    "name": .string(project), "state": "absent", "repo": .string("/home/\(owner)/projects/\(project)"),
+                    "origin": .string(origin), "image_current": true, "memory": "4g", "agents": 0,
+                ]
+                if let box = args["box"].string { made["box"] = .string(box) }
+                projects[owner, default: []].append(made)
+            }
             let steps = Self.projectSteps.filter { $0 != "clone" || origin == "clone" }
             let job = startJob(socket, kind: "project_create", person: owner, target: project, steps: steps) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == project {
@@ -644,6 +675,8 @@ final class MockSharing: @unchecked Sendable {
             if list[index]["state"]?.string == "running" && args["stop"] != true {
                 return fail("machine_busy", "\(name) is running. Recreating it stops it first, which ends its agents.")
             }
+            // As the worker's: updating while it is made again.
+            projects[owner]![index]["state"] = "updating"
             let job = startJob(socket, kind: "machine_recreate", person: owner, target: name, steps: ["recreate"]) {
                 for at in self.projects[owner, default: []].indices where self.projects[owner]![at]["name"]?.string == name {
                     self.projects[owner]![at]["state"] = "running"
