@@ -155,7 +155,7 @@ struct ProjectView: View {
                             Button("Mark as Read", systemImage: "envelope.open") { model.markRead(projects: [project]) }
                                 .accessibilityIdentifier("project-read")
                         }
-                        if record != nil {
+                        if hasRecord {
                             Button("Project Settings…", systemImage: "slider.horizontal.3") { settings = true }
                                 .accessibilityIdentifier("project-settings")
                         } else if let target = colorTarget {
@@ -197,7 +197,11 @@ struct ProjectView: View {
         }
         .fullScreenCover(isPresented: $newAgent) { NewChatScreen(project: project).environment(model) }
         .sheet(isPresented: $settings) {
-            if let record { ProjectSettingsSheet(project: record).environment(model) }
+            if let record {
+                ProjectSettingsSheet(project: record).environment(model)
+            } else {
+                ProgressView().task { await model.refreshProjects() }
+            }
         }
         .sheet(isPresented: $machinePanel) { MachinePanel(project: project).environment(model) }
         .sheet(isPresented: $containing) {
@@ -205,7 +209,8 @@ struct ProjectView: View {
                 .environment(model)
         }
         .modifier(LeaveShareDialog(share: receivedProjectShare, isPresented: $leaving))
-        .task {
+        // Read again once online: opened from a link, it may show before the connection.
+        .task(id: model.link == .online) {
             if group?.machine == nil {
                 async let containers: Void = model.refreshContainerProjects()
                 await model.refreshProjects()
@@ -268,6 +273,8 @@ struct ProjectView: View {
     private var group: ProjectGroup? { model.listing.groups.values.first { $0.name == project } }
     /// Its project record, whose name, colour, and default place the owner sets.
     private var record: ProjectSession? { group?.sharedBy == nil ? model.record(project) : nil }
+    /// Its group is a record's, known before the records are read.
+    private var hasRecord: Bool { (group?.sharedBy == nil && group?.projectId != nil) || record != nil }
     /// Leave, Share, Machine, or Run in a Container: none for the Master's project, nor in Simple mode outside a container.
     private var offersSharing: Bool { !isMaster && !(model.simple && group?.sharedBy == nil && group?.machine == nil) }
     private var colorTarget: (project: String, person: String?)? { model.colorTarget(project, group: group?.id) }
@@ -819,7 +826,7 @@ struct ProjectSettingsSheet: View {
 
     private var changed: Bool {
         (!project.isChats && name.trimmingCharacters(in: .whitespacesAndNewlines) != project.name)
-            || color != (project.color ?? model.projectColor(project.name) ?? 0) || place != project.defaultPlace
+            || color != (model.projectColor(project.name) ?? project.color ?? 0) || place != project.defaultPlace
     }
 
     var body: some View {
@@ -862,31 +869,9 @@ struct ProjectSettingsSheet: View {
                 if !project.places.isEmpty {
                     Section {
                         ForEach(project.places, id: \.place) { option in
-                            let starts = ProjectPlace.starts(option)
-                            Button {
-                                Haptics.select()
+                            PlaceRow(place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == place) {
                                 place = option.place
-                            } label: {
-                                HStack(spacing: 12) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(ProjectPlace.title(option.place)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
-                                        let detail = ProjectPlace.detail(option)
-                                        if !detail.isEmpty {
-                                            Text(detail).font(.caption).foregroundStyle(Quiet.muted)
-                                        }
-                                        Text(ProjectPlace.status(option)).font(.caption)
-                                            .foregroundStyle(starts ? Quiet.muted : Quiet.alarm)
-                                    }
-                                    Spacer(minLength: 4)
-                                    if option.place == place {
-                                        Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.app)
-                                    }
-                                }
-                                .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
-                            .disabled(!starts && option.place != place)
-                            .accessibilityAddTraits(option.place == place ? .isSelected : [])
                             .accessibilityIdentifier("project-settings-place-\(option.place)")
                         }
                     } header: {
@@ -908,7 +893,7 @@ struct ProjectSettingsSheet: View {
             }
             .onAppear {
                 name = project.name
-                color = project.color ?? model.projectColor(project.name) ?? 0
+                color = model.projectColor(project.name) ?? project.color ?? 0
                 place = project.defaultPlace
             }
         }
