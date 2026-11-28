@@ -692,7 +692,7 @@ struct ProjectFileInfo: View {
                 if file.canTrust || file.canUntrust {
                     HStack(spacing: 20) {
                         if file.canTrust {
-                            Button("Trust This Folder…", systemImage: "checkmark.shield") { trusting = true }
+                            Button("Trust This Project…", systemImage: "checkmark.shield") { trusting = true }
                                 .disabled(model.projectBusy.contains(file.folder))
                                 .accessibilityIdentifier("file-info-trust")
                         }

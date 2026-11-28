@@ -1,4 +1,4 @@
-// A project's vendetta.toml on its page: whether its folder is trusted, why it
+// A project's vendetta.toml on its page: whether its project is trusted, why it
 // is invalid, what a trusted file added waiting for approval, and every agent it
 // declares, nested in its declared team, with Start where it is paused or failed.
 import { CalendarClock, Check, ChevronDown, FileCode2, Play, ShieldCheck } from "lucide-react";
@@ -33,10 +33,10 @@ import { Button, ChatMark, Chip, type Confirmation, Dialog, RuledRow, RuledTable
 /** Trusting starts every agent and adds every schedule the file declares, as the hash it carries names them. */
 export function trustConfirmation(file: ProjectFile): Confirmation {
   return {
-    title: `Trust ${shortPath(file.folder)}?`,
+    title: `Trust ${file.project}?`,
     items: [...file.agents.map((a) => agentLine(a, file.agents)), ...file.schedules.map(scheduleLine)],
     message: "Its agents start and keep running, and its schedules are added. Later edits to them apply without asking; anything the file adds afterwards waits for your approval.",
-    confirm: "Trust folder",
+    confirm: "Trust project",
     onConfirm: () => void store.trustProject(file, true),
   };
 }
@@ -46,7 +46,7 @@ export function approveConfirmation(file: ProjectFile, item: PendingItem): Confi
   return {
     title: `Approve ${item.id}?`,
     items: [pendingLine(item, file.agents)],
-    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the folder. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the folder. Approving adds it to the scheduler.`,
+    message: item.kind === "agent" ? `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the project. Approving starts it, and it keeps running.` : `It was added to ${shortPath(file.folder)}/vendetta.toml since you trusted the project. Approving adds it to the scheduler.`,
     confirm: "Approve",
     onConfirm: () => void store.approveProjectItem(file, item.kind, item.id),
   };
@@ -54,7 +54,7 @@ export function approveConfirmation(file: ProjectFile, item: PendingItem): Confi
 
 export function untrustConfirmation(file: ProjectFile): Confirmation {
   return {
-    title: `Stop trusting ${shortPath(file.folder)}?`,
+    title: `Stop trusting ${file.project}?`,
     message: "Vendetta stops managing the file: its agents keep running as ordinary agents, and its schedules are removed. Trusting it again picks up the same conversations.",
     confirm: "Untrust",
     danger: true,
@@ -67,7 +67,7 @@ function fileNote(file: ProjectFile): string | undefined {
   switch (file.state) {
     case "untrusted":
       // Nobody trusts a file that does not check.
-      return file.error ? "It does not check. Fix the file first: only then can you trust this folder." : "Nothing in it runs until you trust this folder.";
+      return file.error ? "It does not check. Fix the file first: only then can you trust this project." : "Nothing in it runs until you trust this project.";
     case "invalid":
       return "Nothing changed from it: what it declared runs on as it was.";
     case "missing":
@@ -259,7 +259,7 @@ export function ProjectFileInfo({ file, onClose, onConfirm }: { file: ProjectFil
         </section>
       )}
       <p className="file-info__about muted small">
-        Trusting the folder runs what its file declares and keeps it in step with later edits; anything added afterwards waits for your approval. The file is edited in the repository, not here.
+        Trusting the project runs what its file declares and keeps it in step with later edits; anything added afterwards waits for your approval. The file is edited in the repository, not here.
       </p>
     </Dialog>
   );
