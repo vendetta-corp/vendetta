@@ -349,3 +349,56 @@ describe("a frame this client cannot apply", () => {
     s.stop();
   });
 });
+
+describe("a coordinator pairing's endpoints", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("counts only a connection's own end against the worker serving, never one replaced on purpose", async () => {
+    const { Endpoints } = await import("../kit/connect");
+    const endpoints = new Endpoints("ws://coordinator", { fallback: 10_000, retry: 30_000 });
+    const s = new Session({
+      url: "ws://coordinator",
+      endpoints,
+      credentials: { kind: "token", token: "t" },
+      pingInterval: 1000,
+      resume: () => ({ epoch: "", seq: 0 }),
+      onFrame: () => {},
+      onState: () => {},
+    });
+    s.start();
+    const coordinator = latest();
+    coordinator.readyState = FakeSocket.OPEN;
+    coordinator.onopen?.();
+    coordinator.frame({ type: "welcome", epoch: "e", seq: 1, workers: [{ id: "00112233aabbccdd", name: "desk", url: "ws://desk" }, { id: "ffeeddccbbaa9988", name: "lab", url: "ws://lab" }] });
+    // Silent past 10 s: a worker serves.
+    coordinator.close();
+    for (let i = 0; i < 8 && latest().url !== "ws://desk"; i++) {
+      vi.advanceTimersByTime(2000);
+      if (latest().url === "ws://coordinator" && latest().readyState === FakeSocket.CONNECTING) latest().close();
+    }
+    expect(latest().url).toBe("ws://desk");
+    latest().welcome();
+    expect(endpoints.direct()?.name).toBe("desk");
+    // Replaced on purpose, as after the network or the tab came back: still desk.
+    s.reconnect();
+    expect(latest().url).toBe("ws://desk");
+    latest().welcome();
+    s.down();
+    vi.advanceTimersByTime(2000);
+    expect(latest().url).toBe("ws://desk");
+    expect(endpoints.direct()?.name).toBe("desk");
+    // Its own end does count: the next worker serves.
+    latest().close();
+    vi.advanceTimersByTime(2000);
+    expect(latest().url).toBe("ws://lab");
+    s.stop();
+  });
+});

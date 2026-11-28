@@ -191,6 +191,7 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
   }, [section]);
   const server = useApp((s) => s.server);
   const link = useApp((s) => s.link);
+  const direct = useApp((s) => s.direct);
   const device = useApp((s) => s.state.device);
   const appearance = useApp((s) => s.appearance);
   const foldResponses = useApp((s) => s.foldResponses);
@@ -208,7 +209,7 @@ export function Settings({ section }: { section?: "connections" | "shortcuts" })
   const [permission, setPermission] = useState(() => ("Notification" in window ? Notification.permission : "unsupported"));
   const host = server ? new URL(server.replace(/^ws/, "http")).host : "Not paired";
   const status =
-    link.kind === "online" ? "Connected" : link.kind === "connecting" ? "Connecting" : link.kind === "waiting" ? "Reconnecting" : link.kind === "refused" ? link.message : "Idle";
+    link.kind === "online" && direct ? `Direct to ${direct.name}` : link.kind === "online" ? "Connected" : link.kind === "connecting" ? "Connecting" : link.kind === "waiting" ? "Reconnecting" : link.kind === "refused" ? link.message : "Idle";
   return (
     <main className="screen" aria-label="Settings">
       <header className="screen__head">
