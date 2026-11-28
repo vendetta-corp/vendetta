@@ -72,7 +72,9 @@ static STATUS: Mutex<Option<CoordinatorStatusReply>> = Mutex::new(None);
 
 /// `coordinator_status`.
 pub fn status() -> CoordinatorStatusReply {
-    STATUS.lock().unwrap().clone().unwrap_or_default()
+    let mut status = STATUS.lock().unwrap().clone().unwrap_or_default();
+    status.leases = super::leases::held();
+    status
 }
 
 type Publish = Box<dyn Fn(&Event) + Send + Sync>;
@@ -106,6 +108,8 @@ pub fn start(config: Option<PathBuf>, publish: Publish) {
     let Ok(path) = config_file(config) else {
         return;
     };
+    // Before any plugin starts: a joined worker runs leased plugins only under their lease.
+    super::leases::enrolled(target(&path).as_ref().map(|(_, e)| e.worker_id.as_str()));
     thread::Builder::new()
         .name("coordinator".into())
         .spawn(move || supervise(&path, &publish))
@@ -125,6 +129,7 @@ fn supervise(path: &Path, publish: &Publish) {
     loop {
         heartbeat.beat();
         let Some((url, enrolled)) = target(path) else {
+            super::leases::enrolled(None);
             set(publish, LinkState::Off, None, None);
             last = None;
             thread::sleep(poll);
@@ -134,6 +139,7 @@ fn supervise(path: &Path, publish: &Publish) {
             // Joined anew, or another coordinator: dial at once.
             backoff.reset();
             last = Some((url.clone(), enrolled.clone()));
+            super::leases::enrolled(Some(&enrolled.worker_id));
         }
         if !backoff.ready() {
             if STATUS.lock().unwrap().as_ref().map(|s| s.state) != Some(LinkState::Unreachable) {
@@ -153,7 +159,7 @@ fn supervise(path: &Path, publish: &Publish) {
             Some(&url),
             Some(&enrolled.worker_id),
         );
-        let result = linked(path, &url, &enrolled, &heartbeat, || {
+        let result = linked(path, &url, &enrolled, &heartbeat, publish, || {
             backoff.reset();
             set(
                 publish,
@@ -162,6 +168,7 @@ fn supervise(path: &Path, publish: &Publish) {
                 Some(&enrolled.worker_id),
             );
         });
+        super::leases::unlinked();
         if let Err(error) = &result {
             eprintln!("Coordinator link ({url}): {error:#}");
         }
@@ -238,13 +245,17 @@ fn receive(socket: &mut Socket) -> Result<Option<Line>> {
     Ok(serve::receive(socket)?)
 }
 
-/// One link: hello, then pings until it ends, goes silent, or this worker
-/// leaves or changes coordinator. `up` runs once it is welcome.
+/// The channel this worker's calls to its coordinator go on.
+const CALLS: u32 = 1;
+
+/// One link: hello, then pings and lease calls until it ends, goes silent,
+/// or this worker leaves or changes coordinator. `up` runs once it is welcome.
 fn linked(
     path: &Path,
     url: &str,
     enrolled: &Enrollment,
     heartbeat: &vendetta_protocol::Heartbeat,
+    publish: &Publish,
     up: impl FnOnce(),
 ) -> Result<()> {
     let mut socket = dial(url, Duration::from_secs(10))?;
@@ -268,12 +279,42 @@ fn linked(
         other => bail!("Unexpected answer: {other:?}"),
     }
     up();
+    serve::send(&mut socket, &Line::Open { c: CALLS })?;
     let silence = crate::coordinator::silence();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let (mut heard, mut pinged, mut checked) = (Instant::now(), Instant::now(), Instant::now());
     loop {
         heartbeat.beat();
+        let (calls, changed) = super::leases::calls();
+        for call in calls {
+            let frame = serde_json::value::RawValue::from_string(serde_json::to_string(&call)?)?;
+            serve::send(&mut socket, &Line::Frame { c: CALLS, frame })?;
+        }
+        if changed {
+            publish(&Event::Coordinator);
+        }
         match receive(&mut socket)? {
+            Some(Line::Other(Own::Leases { grants })) => {
+                heard = Instant::now();
+                if super::leases::told(&grants) {
+                    publish(&Event::Coordinator);
+                }
+            }
+            Some(Line::Frame { c: CALLS, frame }) => {
+                heard = Instant::now();
+                if let Ok(vendetta_protocol::Frame::Response { id, result, error }) =
+                    serde_json::from_str(frame.get())
+                    && super::leases::answered(id, result, error)
+                {
+                    publish(&Event::Coordinator);
+                }
+            }
+            Some(Line::Closed { c: CALLS, error }) => {
+                bail!(
+                    "The coordinator closed this worker's calls: {}",
+                    error.unwrap_or_default()
+                )
+            }
             Some(Line::Other(Own::Ping)) => {
                 heard = Instant::now();
                 serve::send(&mut socket, &Line::Other(Own::Pong))?;

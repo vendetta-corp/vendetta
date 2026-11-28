@@ -61,6 +61,9 @@ pub struct Registry {
     /// Linked workers: the link session that holds each.
     live: Mutex<HashMap<String, u64>>,
     next_session: AtomicU64,
+    /// When each worker's last link ended, since this coordinator started.
+    gone: Mutex<HashMap<String, i64>>,
+    opened_ms: i64,
     build: BuildInfo,
     publish: Publish,
 }
@@ -81,6 +84,8 @@ impl Registry {
             records: Mutex::new(records),
             live: Mutex::default(),
             next_session: AtomicU64::new(1),
+            gone: Mutex::default(),
+            opened_ms: now_ms(),
             build,
             publish,
         })
@@ -93,7 +98,8 @@ impl Registry {
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
 
-    fn changed(&self) {
+    /// Tells `list_workers` subscribers: something they show changed.
+    pub fn changed(&self) {
         (self.publish)(&Event::Workers);
     }
 
@@ -134,6 +140,35 @@ impl Registry {
             .collect();
         workers.sort_by(|a, b| a.name.cmp(&b.name));
         workers
+    }
+
+    /// The workers as leases see them: which are linked, since when the
+    /// others are gone, and the Master's worker, `master` (a name or id) if
+    /// it is enrolled, else the first enrolled.
+    pub fn fleet(&self, master: Option<&str>) -> super::leases::Fleet {
+        let live = self.live.lock().unwrap().clone();
+        let gone = self.gone.lock().unwrap().clone();
+        let records = self.records.lock().unwrap();
+        let preferred = master
+            .and_then(|master| {
+                records
+                    .iter()
+                    .find(|record| record.name == master || record.id == master)
+            })
+            .or_else(|| records.iter().min_by_key(|record| record.enrolled_ms))
+            .map(|record| record.id.clone());
+        super::leases::Fleet {
+            gone_since_ms: records
+                .iter()
+                .filter(|record| !live.contains_key(&record.id))
+                .map(|record| {
+                    let since = gone.get(&record.id).copied().unwrap_or(self.opened_ms);
+                    (record.id.clone(), since)
+                })
+                .collect(),
+            linked: live.into_keys().collect(),
+            preferred,
+        }
     }
 
     /// Records a new worker; `token` is kept as its digest only.
@@ -209,6 +244,7 @@ impl Registry {
             }
             live.remove(id);
         }
+        self.gone.lock().unwrap().insert(id.to_owned(), now_ms());
         let mut records = self.records.lock().unwrap();
         if let Some(record) = records.iter_mut().find(|record| record.id == id) {
             record.last_seen_ms = now_ms();

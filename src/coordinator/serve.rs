@@ -4,7 +4,7 @@
 //! it stays open, pinged both ways, until it ends, goes silent, or the worker
 //! is removed. Everything a connection says is untrusted until its token checks.
 
-use super::{Line, Own, enroll::Invites, registry::Registry};
+use super::{Line, Own, enroll::Invites, leases::Leases, registry::Registry};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -21,6 +21,7 @@ use std::{
 use tungstenite::{
     Message, WebSocket, handshake::server::ErrorResponse, protocol::WebSocketConfig,
 };
+use vendetta_link::Side;
 use vendetta_protocol::{
     Event, Frame, Subscribe, Topic, Welcome,
     rpc::coordinator::{CoordinatorInvite, CoordinatorRemove, ListWorkers, ListWorkersReply},
@@ -40,6 +41,9 @@ const MAX_LINKS: usize = 256;
 pub struct Coordinator {
     pub registry: Registry,
     pub invites: Invites,
+    pub leases: Leases,
+    /// `[coordinator] master_worker`: the worker leases go to first.
+    pub master: Option<String>,
 }
 
 /// Control connections subscribed to events.
@@ -104,6 +108,8 @@ pub fn run() -> Result<()> {
             },
         )?,
         invites: Invites::default(),
+        leases: Leases::open(state.join("leases.json"), super::now_ms())?,
+        master: config.coordinator.master_worker.clone(),
     });
     {
         let coordinator = coordinator.clone();
@@ -210,9 +216,11 @@ fn control_connection(
                 }
                 "list_workers" => {
                     let _: ListWorkers = serde_json::from_value(params)?;
-                    Ok(serde_json::to_value(ListWorkersReply {
-                        workers: coordinator.registry.list(),
-                    })?)
+                    let mut workers = coordinator.registry.list();
+                    for worker in &mut workers {
+                        worker.leases = coordinator.leases.held_by(&worker.id);
+                    }
+                    Ok(serde_json::to_value(ListWorkersReply { workers })?)
                 }
                 "coordinator_invite" => {
                     owner(&gate, &method)?;
@@ -229,6 +237,7 @@ fn control_connection(
                         "No worker {} is enrolled",
                         remove.id
                     );
+                    coordinator.leases.drop_worker(&remove.id)?;
                     Ok(json!({}))
                 }
                 _ => bail!(
@@ -369,7 +378,11 @@ fn link(stream: TcpStream, coordinator: &Coordinator) -> Result<()> {
             return Ok(());
         }
         Line::Other(Own::Leave { worker_id, token }) => {
-            let own = match coordinator.registry.leave(&worker_id, &token) {
+            let own = match coordinator
+                .registry
+                .leave(&worker_id, &token)
+                .and_then(|()| coordinator.leases.drop_worker(&worker_id))
+            {
                 Ok(()) => Own::Left,
                 Err(error) => Own::Refused {
                     error: format!("{error:#}"),
@@ -454,23 +467,74 @@ fn session_loop(
     let silence = super::silence();
     let mut heard = Instant::now();
     let mut pinged = Instant::now();
+    // Channels the worker opened for its calls (leases now; stores later).
+    let mut calls = std::collections::HashSet::new();
+    let mut told = 0;
     while coordinator.registry.holds(id, session) {
+        let leases = coordinator.leases.version();
+        if leases != told {
+            told = leases;
+            send(
+                socket,
+                &Line::Other(Own::Leases {
+                    grants: coordinator.leases.all(),
+                }),
+            )?;
+        }
         match receive(socket)? {
             Some(Line::Other(Own::Ping)) => {
                 heard = Instant::now();
                 send(socket, &Line::Other(Own::Pong))?;
             }
             Some(Line::Other(Own::Pong)) => heard = Instant::now(),
-            // Channels come with routing (stage 3): none is served yet.
             Some(Line::Open { c }) => {
                 heard = Instant::now();
+                if Side::Dialer.owns(c)
+                    && c != vendetta_link::EVENTS
+                    && calls.len() < vendetta_link::MAX_CHANNELS as usize
+                {
+                    calls.insert(c);
+                } else {
+                    send(
+                        socket,
+                        &Line::Closed {
+                            c,
+                            error: Some("The coordinator serves no such channel".into()),
+                        },
+                    )?;
+                }
+            }
+            Some(Line::Frame { c, frame }) if calls.contains(&c) => {
+                heard = Instant::now();
+                let Ok(Frame::Request {
+                    id: call,
+                    method,
+                    params,
+                }) = serde_json::from_str::<Frame>(frame.get())
+                else {
+                    bail!("A worker's call is no request");
+                };
+                let before = coordinator.leases.version();
+                let result = super::leases::serve(coordinator, id, &method, params);
+                if coordinator.leases.version() != before {
+                    coordinator.registry.changed();
+                }
+                let reply = Frame::response(call, result, "The answer is too large");
                 send(
                     socket,
-                    &Line::Closed {
+                    &Line::Frame {
                         c,
-                        error: Some("The coordinator serves no channels yet".into()),
+                        frame: serde_json::value::RawValue::from_string(serde_json::to_string(
+                            &reply,
+                        )?)?,
                     },
                 )?;
+            }
+            Some(Line::Close { c }) => {
+                heard = Instant::now();
+                if calls.remove(&c) {
+                    send(socket, &Line::Closed { c, error: None })?;
+                }
             }
             Some(Line::Other(other)) => bail!("Unexpected line from a linked worker: {other:?}"),
             Some(_) => heard = Instant::now(),
