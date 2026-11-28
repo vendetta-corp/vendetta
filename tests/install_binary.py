@@ -62,6 +62,41 @@ def shell_checks():
     print("PASS: atomic binary replacement, no-op inode, failed-source preservation")
 
 
+def listed_binaries():
+    """install_binaries places a list's binaries in order into an owned folder."""
+    with tempfile.TemporaryDirectory(prefix="vendetta-install-list-") as temporary:
+        root = Path(temporary)
+        (root / "target/release").mkdir(parents=True)
+        (root / "integrations").mkdir()
+        log = root / "order"
+        for name in ("vendetta-harness-x", "vendetta", "vendetta-gtk"):
+            path = root / "target/release" / name
+            path.write_text(f'#!/bin/sh\necho "{name} $1 $(ls {root}/bin | tr "\\n" " ")" >> {log}\n')
+            path.chmod(0o755)
+        (root / "integrations/autostart").write_text("#!/bin/sh\n")
+        (root / "list.txt").write_text(
+            "# a comment\n\nbin vendetta-harness-x install\nbin vendetta\nbin vendetta-gtk optional\n"
+            "bin vendetta-autostart from=integrations/autostart\ndata web\n")
+        (root / "bin").mkdir()
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; install_binaries "$2" "$3"', "install-binaries",
+             str(ROOT / "install.sh"), "list.txt", str(root / "bin")],
+            cwd=root, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+        names = sorted(path.name for path in (root / "bin").iterdir())
+        assert names == ["vendetta", "vendetta-autostart", "vendetta-harness-x", "vt"], names
+        assert (root / "bin/vt").is_symlink() and (root / "bin/vt").readlink() == Path("vendetta")
+        # The harness's install ran once placed, before vendetta was.
+        assert log.read_text().split() == ["vendetta-harness-x", "install", "vendetta-harness-x"], log.read_text()
+        (root / "list.txt").write_text("bin vendetta odd\n")
+        result = subprocess.run(
+            ["bash", "-c", 'source "$1"; install_binaries "$2" "$3"', "install-binaries",
+             str(ROOT / "install.sh"), "list.txt", str(root / "bin")],
+            cwd=root, capture_output=True, text=True)
+        assert result.returncode != 0 and "unknown flag" in result.stderr, result.stderr
+    print("PASS: install_binaries places a list in order, runs harness installs first, skips optional ones")
+
+
 def integration_commands(binary):
     listed = subprocess.run(
         ["bash", "-c", 'source "$1"; integrations', "install-integrations", str(ROOT / "install.sh")],
@@ -79,4 +114,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=ROOT / "target/itest/vendetta")
     shell_checks()
+    listed_binaries()
     integration_commands(parser.parse_args().binary)

@@ -2,7 +2,7 @@
 title: "Install"
 description: "Requires Linux or macOS and a stable Rust toolchain."
 editUrl: "https://github.com/vendetta-sh/vendetta/edit/main/docs/install.md"
-lastUpdated: 2026-11-21
+lastUpdated: 2026-11-28
 lead: false
 ---
 
@@ -129,6 +129,41 @@ running processes keep their old code until restarted:
   reloads its Mod by itself: an idle session at once, a working one when its turn ends.
 
 Gemini hooks use the new binary on their next event. Codex's hooks run its harness's binary once `vendetta install codex` rewrites them, which `install.sh` does; approve them under `/hooks` in Codex.
+
+### Releases
+
+One computer that ran `install.sh` can update the others from its install,
+without a checkout there. With a [coordinator](/running/coordinator/#update-every-computer),
+`vendetta release publish` uploads it and the coordinator updates every worker together;
+without one:
+
+```sh
+vendetta release publish --to ~/releases   # packs this install, signed: ~/releases/REVISION-PLATFORM
+vendetta release key                        # its release key
+```
+
+On each other computer, trust that key once in `config.toml`, then install
+the release:
+
+```toml
+[updates]
+release_keys = ["KEY"]   # releases this computer installs, beside its own
+```
+
+```sh
+vendetta update apply ~/releases/REVISION-PLATFORM
+```
+
+`update apply` refuses a release whose key is not trusted, whose signature does
+not check, or whose files differ from what was signed, before changing anything.
+It replaces what `install.sh` installed (the binaries, the web client, the apps),
+runs the harness installs, and restarts the scheduler and the worker on it, through
+their systemd or launchd units when they have one. When they do not run healthy
+within a minute, it puts the previous install back, restarts them again, and
+fails with `update_failed`. `vendetta update rollback` returns to what the last
+update replaced. A release is for one platform (`x86_64-linux`, `aarch64-macos`),
+and the computer that publishes it names its revision: `install.sh` from a clean
+checkout stamps it, else `--revision NAME`.
 
 ### macOS
 
