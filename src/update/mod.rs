@@ -103,7 +103,21 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
         Update::Apply {
             release: Some(release),
             ..
-        } => apply::apply(config, &release),
+        } => {
+            apply::apply(config, &release)?;
+            // The machines follow in the worker's job, which goes on alone.
+            let machines = apply::machines_after(false)?;
+            match (machines.job, machines.error) {
+                (Some(job), _) => println!(
+                    "The machines follow in the worker's job {job}: `vendetta machine update-all --wait` waits for it"
+                ),
+                (None, Some(error)) => {
+                    println!("The machines follow once the worker runs: {error}")
+                }
+                (None, None) => {}
+            }
+            Ok(())
+        }
         Update::Apply {
             revision: Some(revision),
             report,
@@ -129,9 +143,22 @@ pub(crate) fn update(config: Option<PathBuf>, command: Update) -> Result<()> {
                     ),
                 };
                 if let Err(error) =
-                    crate::worker::coordinator::report(config, &revision, &state, error)
+                    crate::worker::coordinator::report(config.clone(), &revision, &state, error)
                 {
                     eprintln!("Could not tell the coordinator: {error:#}");
+                }
+                // Healthy: the machines follow, and the rollout hears how,
+                // apart from the worker's own outcome.
+                if applied.is_ok() {
+                    let machines = apply::machines_after(true)?;
+                    if let Err(error) = crate::worker::coordinator::report(
+                        config,
+                        &revision,
+                        &format!("machines_{}", machines.state),
+                        machines.error,
+                    ) {
+                        eprintln!("Could not tell the coordinator: {error:#}");
+                    }
                 }
             }
             applied

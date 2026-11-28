@@ -506,6 +506,13 @@ pub struct RolloutWorker {
     pub state: UpdateState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// What its machines' update did once the worker was healthy: `started`,
+    /// `running`, `done`, `failed`, or `unreachable`. Its own outcome: it
+    /// never rolls anything back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machines: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machines_error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -714,11 +721,15 @@ mod tests {
                         id: "00112233aabbccdd".into(),
                         state: UpdateState::Healthy,
                         error: None,
+                        machines: Some("done".into()),
+                        machines_error: None,
                     },
                     RolloutWorker {
                         id: "ffeeddccbbaa9988".into(),
                         state: UpdateState::Failed,
                         error: Some("no relink in 60 s".into()),
+                        machines: None,
+                        machines_error: None,
                     },
                 ],
             }),
