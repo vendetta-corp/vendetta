@@ -260,10 +260,19 @@ extension MockSocket {
         let mac = MockPlace(
             place: "mac-mini", os: "macos", refused: "project_unreachable",
             reason: "forge.example does not answer from mac-mini")
+        let chatsFolder = "/home/me/.local/share/vendetta/chats"
         var list = [
-            MockRecord(
-                id: "chats", name: Kit.constants.chats, color: 0,
-                places: [MockPlace(place: "host", checkout: "/home/me/.local/share/vendetta/chats")], checkouts: [])
+            // Through the mock coordinator (MUX_FLEET), Chats lists its workers and a machine on one.
+            MockFleet.on
+                ? MockRecord(
+                    id: "chats", name: Kit.constants.chats, color: 0, defaultPlace: "desk",
+                    places: [
+                        MockPlace(place: "desk", checkout: chatsFolder), MockPlace(place: "vm"), MockPlace(place: "vm/box"),
+                        MockPlace(place: "mac", os: "macos", refused: "place_unknown"),
+                    ], checkouts: [])
+                : MockRecord(
+                    id: "chats", name: Kit.constants.chats, color: 0,
+                    places: [MockPlace(place: "host", checkout: chatsFolder)], checkouts: [])
         ]
         for (index, session) in sessions.enumerated() {
             var record = MockRecord(
