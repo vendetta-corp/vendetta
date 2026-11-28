@@ -61,6 +61,7 @@ vendetta-host = { path = "crates/host" }
 vendetta-provision = { path = "crates/provision" }
 vendetta-media = { path = "crates/media" }
 vendetta-kit = { path = "crates/kit" }
+vendetta-link = { path = "crates/link" }
 vendetta-plugins = { path = "crates/plugins" }
 vendetta-protocol = { path = "crates/protocol" }
 vendetta-schedule = { path = "crates/schedule" }

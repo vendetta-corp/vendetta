@@ -48,11 +48,13 @@ Rules for people under the admin's account (`src/people/person.rs`, `src/people/
   whenever their fingerprint changes (the link supervisor checks), and branches move as
   bundles. Sockets never: the link carries them.
 - `src/people/machines/link.rs` and `report.rs`: a host's link to each machine, the provisioner's
-  argv for `vendetta machine-report` inside, JSON lines (`LINK_PROTOCOL`): channels to its worker,
-  tmux ops, and its proxy sockets (`sockets.rs`): the host scans each target folder's sockets (top
+  argv for `vendetta machine-report` inside, JSON lines (`LINK_PROTOCOL`) on `crates/link`'s
+  envelope, the host its dialer: channels to its worker, tmux ops, and its proxy sockets
+  (`sockets.rs`): the host scans each target folder's sockets (top
   and `shared/mcp`) and each provider's, and tells the reporter, which serves them under `/run/vendetta-link`; each connection is a pipe
-  (`pipes.rs`) joined on the host to the socket of that name only, never a path the machine names.
+  (`crates/link`) joined on the host to the socket of that name only, never a path the machine names.
   Each direction of a pipe holds at most its window unacked, so no side buffers more.
+- `crates/link`: either end opens channels and pipes (`Side`); payloads stay opaque to it.
 - `src/people/secrets/` and `src/people/machines/secrets.rs`: passwords for people and
   machines; rules in docs/dev/plans/secrets.md ("Machines", "People").
 - `src/people/person.rs`: a person's Vendetta under the admin's account: `[person]`, `[people]` limits,

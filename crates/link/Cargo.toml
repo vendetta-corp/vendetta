@@ -1,0 +1,15 @@
+[package]
+name = "vendetta-link"
+version = "0.1.0"
+edition = "2024"
+description = "A symmetric link over one byte stream: JSON-line channels with opaque payloads and windowed pipes"
+license = "AGPL-3.0-only"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+
+[dev-dependencies]
+tempfile.workspace = true
