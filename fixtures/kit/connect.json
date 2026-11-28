@@ -1,0 +1,79 @@
+{
+  "about": "Which endpoint an app connects to: its paired server, a worker directly once the coordinator has been silent 10 s (the one that served last, else each in order until one answers), the coordinator tried every 30 s while direct, and back once it answers. A pairing with no workers never leaves its server. Each step is a call at `at` ms: `target` expects {url, worker (name or null), fresh}; `retry` expects the URL or null; `direct` the worker's name or null.",
+  "timers": {"fallback_ms": 10000, "retry_ms": 30000},
+  "coordinator": "wss://coordinator.example/v1",
+  "workers": [
+    {"id": "00112233aabbccdd", "name": "desk", "url": "wss://desk.example/v1"},
+    {"id": "ffeeddccbbaa9988", "name": "lab", "url": "wss://lab.example/v1"}
+  ],
+  "cases": [
+    {
+      "name": "an ordinary worker's pairing never leaves its server",
+      "workers": [],
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 100, "do": "failed"},
+        {"at": 60000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 60000, "do": "failed"},
+        {"at": 900000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 900000, "do": "retry", "expect": null},
+        {"at": 900000, "do": "direct", "expect": null}
+      ]
+    },
+    {
+      "name": "silent 10 s, the first worker serves with a fresh snapshot; the coordinator is tried every 30 s and the app moves back",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "answered"},
+        {"at": 2000, "do": "failed"},
+        {"at": 5000, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 5000, "do": "failed"},
+        {"at": 12000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
+        {"at": 12100, "do": "answered"},
+        {"at": 12100, "do": "direct", "expect": "desk"},
+        {"at": 30000, "do": "retry", "expect": null},
+        {"at": 42000, "do": "retry", "expect": "wss://coordinator.example/v1"},
+        {"at": 50000, "do": "retry", "expect": null},
+        {"at": 72000, "do": "retry", "expect": "wss://coordinator.example/v1"},
+        {"at": 72100, "do": "back"},
+        {"at": 72100, "do": "direct", "expect": null},
+        {"at": 72100, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}},
+        {"at": 72200, "do": "answered"},
+        {"at": 80000, "do": "retry", "expect": null}
+      ]
+    },
+    {
+      "name": "a worker that does not answer makes way for the next, and the one that served is tried first next time",
+      "steps": [
+        {"at": 0, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": false}},
+        {"at": 0, "do": "failed"},
+        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
+        {"at": 10500, "do": "failed"},
+        {"at": 11000, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
+        {"at": 11100, "do": "answered"},
+        {"at": 20000, "do": "failed"},
+        {"at": 20000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": true}},
+        {"at": 20100, "do": "failed"},
+        {"at": 20200, "do": "target", "expect": {"url": "wss://coordinator.example/v1", "worker": null, "fresh": true}},
+        {"at": 20300, "do": "failed"},
+        {"at": 20400, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
+        {"at": 20500, "do": "answered"},
+        {"at": 20500, "do": "direct", "expect": "lab"}
+      ]
+    },
+    {
+      "name": "what is saved brings back the workers and the one that served last",
+      "steps": [
+        {"at": 0, "do": "failed"},
+        {"at": 10000, "do": "target", "expect": {"url": "wss://desk.example/v1", "worker": "desk", "fresh": false}},
+        {"at": 10000, "do": "failed"},
+        {"at": 10100, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": true}},
+        {"at": 10200, "do": "answered"},
+        {"at": 10200, "do": "reload"},
+        {"at": 10300, "do": "failed"},
+        {"at": 20300, "do": "target", "expect": {"url": "wss://lab.example/v1", "worker": "lab", "fresh": false}}
+      ]
+    }
+  ]
+}
