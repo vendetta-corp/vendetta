@@ -129,6 +129,14 @@ def main():
                 entries.append((cells[0], cells[-1] if len(cells) > 1 else ''))
             return entries
 
+        def jump_list(titles):
+            """The jump dialog's entries once they include `titles`: the agents come
+            with the history, which the worker lists after them, maybe a frame later."""
+            wait_for(dialog, 'Ctrl+K did not open the jump dialog')
+            wait_for(lambda: titles <= {title for title, _ in dialog() or []},
+                     f'the jump dialog did not list {sorted(titles)}')
+            return dialog()
+
         def shot(name):
             if SHOTS:
                 Path(SHOTS).mkdir(parents=True, exist_ok=True)
@@ -225,9 +233,7 @@ def main():
             wait_for(lambda: selected('Worker one'), 'the chooser did not select the agent it was opened from')
             print('PASS the chooser opened from an agent selects its row, its project unfolded')
             key('C-k')
-            entries = wait_for(dialog, 'Ctrl+K did not open the jump dialog')
-            titles_shown = [title for title, _ in entries]
-            assert {'Worker one', 'Remote task', 'Lead task', 'alpha', 'beta'} <= set(titles_shown), entries
+            entries = jump_list({'Worker one', 'Remote task', 'Lead task', 'alpha', 'beta'})
             assert ('beta', 'project') in entries, entries
             shot('jump-dialog')
             key('-l', 'remote')
@@ -248,7 +254,7 @@ def main():
 
             # Nothing typed: the one visited before first, the one shown now second.
             key('C-k')
-            entries = wait_for(dialog, 'Ctrl+K did not open the jump dialog')
+            entries = jump_list({'Worker one', 'Remote task'})
             assert [title for title, _ in entries[:2]] == ['Worker one', 'Remote task'], entries
             print('PASS with nothing typed, the agent visited before comes first, the one shown now second')
 
