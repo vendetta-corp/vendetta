@@ -32,8 +32,9 @@ These rules are the owner's: change them only when asked, and add new ones here.
 
 - Project headers are records (owner, 2026-11-28; [projects.md](projects.md)): a pane is
   listed under its agent's record, else the record whose checkout here holds its folder,
-  else its session's name; a tmux session never names the project. Chats regroups nothing:
-  an agent in no repository stays under its session, as chats do under Chats. The header opens the
+  else its session's name; a tmux session never names the project. An agent in no
+  repository is in Chats, whatever session shows it (owner, 2026-11-28); a pane with no
+  agent outside every checkout stays under its session. The header opens the
   session named like the project, else the one it shows from. A project whose rows are in
   more than one checkout lists each checkout's rows beneath a row of its own
   (`CHECKOUT` in the key), open unless folded; with one, beneath the project itself.

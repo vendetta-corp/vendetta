@@ -4679,7 +4679,7 @@ fn records_fixture() -> App {
     );
     // The worker names the record of the main checkout's agents; the
     // worktree's pane joins by its folder. One in no repository is in
-    // Chats, which keeps it in its session.
+    // Chats, whatever its session.
     let mut listed: Vec<_> = [100, 101, 102]
         .into_iter()
         .map(|pid| {
@@ -4703,7 +4703,7 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
         .filter(|row| row.kind == Kind::Session)
         .map(|row| row.label.as_str())
         .collect();
-    assert_eq!(sessions, ["dot", "repo"]);
+    assert_eq!(sessions, ["Chats", "repo"]);
     let parent = |app: &App, label: &str| {
         let row = &app.rows[row_of(app, label)];
         let parent = row.parent.as_deref().unwrap();
@@ -4718,7 +4718,7 @@ fn headers_are_records_and_a_projects_checkouts_list_their_own_rows() {
     assert_eq!(parent(&app, "feature"), "repo");
     assert_eq!(parent(&app, "Feature work"), "feature");
     assert_eq!(parent(&app, "1: Agent task"), "main");
-    assert_eq!(parent(&app, "Dotfiles"), "dot");
+    assert_eq!(parent(&app, "Dotfiles"), "Chats");
     // A new agent from the worktree's pane starts in its record.
     app.selected = row_of(&app, "Feature work");
     assert_eq!(
@@ -4748,6 +4748,11 @@ fn the_project_editor_opens_on_a_records_header_only() {
     app.project_editor();
     assert!(app.project_dialog.is_some());
     app.project_dialog = None;
+    // A shell outside every repository stays under its session, which has no record.
+    for pane in app.panes.iter_mut().filter(|pane| pane.session_name == "dot") {
+        pane.agents.clear();
+    }
+    app.rebuild();
     app.selected = app.rows.iter().position(|row| row.label == "dot").unwrap();
     app.project_editor();
     assert!(app.project_dialog.is_none() && !app.error.is_empty());
