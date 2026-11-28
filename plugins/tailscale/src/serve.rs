@@ -23,6 +23,9 @@ const MISSES: u32 = 3;
 /// Misses closer together than this count as one.
 const MISS_SPACING: Duration = Duration::from_secs(5);
 
+/// The target of this computer's coordinator (`[plugins.tailscale] coordinator`).
+const COORDINATOR: &str = "coordinator";
+
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Target {
     pub(crate) id: String,
@@ -187,6 +190,7 @@ struct Seen {
 pub(crate) struct Server {
     admin: Option<String>,
     prefix: Option<String>,
+    coordinator: Option<String>,
     tailscale: Vec<String>,
     curl: String,
     owned_path: PathBuf,
@@ -203,6 +207,7 @@ impl Server {
         Server {
             admin: settings.admin.clone(),
             prefix: settings.prefix.clone(),
+            coordinator: settings.coordinator.clone(),
             tailscale: settings.tailscale.clone(),
             curl: settings.curl.clone(),
             owned_path,
@@ -253,6 +258,12 @@ impl Server {
     /// A target's Service name on the node `host`: the configured names, or
     /// by default ones after the node, so two machines on a tailnet differ.
     fn service_for(&self, target: &Target, host: &str) -> Option<String> {
+        if target.id == COORDINATOR {
+            return match self.coordinator.as_deref() {
+                Some("") => None,
+                name => service_name("", name.unwrap_or("vendetta-coordinator")),
+            };
+        }
         let node = host
             .split('.')
             .next()
@@ -553,6 +564,24 @@ mod tests {
             Some("svc:vendetta")
         );
         assert_eq!(server.service_for(&ana, "arch.t.ts.net"), None);
+        let coordinator = Target {
+            id: COORDINATOR.into(),
+            instance: None,
+            port: 8760,
+        };
+        assert_eq!(
+            server.service_for(&coordinator, "arch.t.ts.net").as_deref(),
+            Some("svc:vendetta-coordinator")
+        );
+        settings.coordinator = Some("fleet".into());
+        let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
+        assert_eq!(
+            server.service_for(&coordinator, "arch.t.ts.net").as_deref(),
+            Some("svc:fleet")
+        );
+        settings.coordinator = Some(String::new());
+        let server = Server::new(&settings, PathBuf::from("/nonexistent/owned.json"));
+        assert_eq!(server.service_for(&coordinator, "arch.t.ts.net"), None);
     }
 
     #[test]

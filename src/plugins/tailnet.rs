@@ -1,6 +1,7 @@
 //! The worker's half of the plugin that exposes (its manifest's `exposes`;
 //! Vendetta ships `tailscale`): the addresses it serves (this worker's app
-//! endpoint and each instance's, by port), the status it reports, and each
+//! endpoint, each instance's, and this computer's coordinator when its table
+//! names one, by port), the status it reports, and each
 //! address's switch to its own name once that name answers. The plugin alone
 //! runs `tailscale` or its like; without it, nothing here acts.
 //!
@@ -27,7 +28,7 @@ const ENDPOINT_DEADLINE: Duration = Duration::from_secs(2);
 /// One app endpoint the plugin serves: on its port, and at its own name.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(super) struct Target {
-    /// `admin`, or `instance:NAME`.
+    /// `admin`, `instance:NAME`, or `coordinator`.
     pub(super) id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) instance: Option<String>,
@@ -192,7 +193,36 @@ pub(super) fn current_targets() -> Result<Vec<Target>> {
             port: instance.port,
         });
     }
+    targets.extend(coordinator_target());
     Ok(targets)
+}
+
+/// This computer's coordinator, at its `listen` port, while the plugin that
+/// exposes has a `coordinator` key (its Service name) and `coordinator.toml`
+/// exists.
+fn coordinator_target() -> Option<Target> {
+    let config = crate::config::load_current().ok()?;
+    let named = vendetta_plugins::enabled_plugins(&config.plugins).any(|(name, plugin)| {
+        plugin.manifest(name).exposes
+            && plugin
+                .settings::<toml::Table>()
+                .is_ok_and(|table| table.contains_key("coordinator"))
+    });
+    let path = crate::coordinator::config_path();
+    if !named || !path.exists() {
+        return None;
+    }
+    match crate::coordinator::Config::load(&path) {
+        Ok(coordinator) => Some(Target {
+            id: "coordinator".into(),
+            instance: None,
+            port: coordinator.coordinator.listen.port(),
+        }),
+        Err(error) => {
+            eprintln!("Tailnet: the coordinator is not served: {error:#}");
+            None
+        }
+    }
 }
 
 pub(crate) fn targets_value() -> Result<Value> {
