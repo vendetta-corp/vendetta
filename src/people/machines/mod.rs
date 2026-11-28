@@ -10,7 +10,6 @@ pub mod container;
 pub mod host_calls;
 pub mod inside;
 pub mod link;
-pub mod pipes;
 pub mod project_file;
 pub mod projects;
 pub mod provisioner;
