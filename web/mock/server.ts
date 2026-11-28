@@ -209,6 +209,11 @@ Bun.serve({
       const set = record ? projectSet({ id: record.id, default_place: url.searchParams.get("place") }) : { error: "no such project" };
       return set.error ? new Response(set.error, { status: 400 }) : new Response("set");
     }
+    if (url.pathname === "/on-workers") {
+      // A coordinator's: acme-art.shop's Checkout copy runs on worker vm; the next snapshot says so.
+      topics.t4.worker = { id: "00112233aabbccdd", name: "vm" };
+      return new Response("on-workers");
+    }
     if (url.pathname === "/chats-places") {
       fleetChats();
       return new Response("chats-places");
