@@ -148,11 +148,24 @@ pub fn invite_command(name: Option<String>) -> Result<()> {
         client()?.call("coordinator_invite", serde_json::json!({"name": name}))?,
     )?;
     println!("{}", invitation.code);
-    eprintln!(
-        "On the worker, within 10 minutes: vendetta coordinator join URL {}",
-        invitation.code
-    );
+    let config = super::Config::load(&super::config_path()).unwrap_or_default();
+    eprintln!("{}", join_hint(&config.coordinator, &invitation.code));
     Ok(())
+}
+
+/// What to run on the worker: the coordinator's `public_url`, else its
+/// `listen` address, which only this computer reaches.
+fn join_hint(settings: &super::Settings, code: &str) -> String {
+    match &settings.public_url {
+        Some(url) => {
+            format!("On the worker, within 10 minutes: vendetta coordinator join {url} {code}")
+        }
+        None => format!(
+            "On the worker, within 10 minutes: vendetta coordinator join http://{} {code}\n\
+             (that address is this computer's alone: set [coordinator] public_url to the URL other computers reach)",
+            settings.listen
+        ),
+    }
 }
 
 fn workers() -> Result<(vendetta_protocol::Client, ListWorkersReply)> {
@@ -203,6 +216,22 @@ pub fn workers_command(json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_join_hint_names_the_url_to_use() {
+        let mut settings = crate::coordinator::Settings::default();
+        let local = join_hint(&settings, "CODE");
+        assert!(
+            local.contains("join http://127.0.0.1:8760 CODE") && local.contains("public_url"),
+            "{local}"
+        );
+        settings.public_url = Some("https://c.example.ts.net".into());
+        let public = join_hint(&settings, "CODE");
+        assert!(
+            public.ends_with("join https://c.example.ts.net CODE"),
+            "{public}"
+        );
+    }
     use vendetta_protocol::BuildInfo;
 
     fn join(code: &str) -> Join {

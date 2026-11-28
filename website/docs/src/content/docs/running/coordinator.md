@@ -149,13 +149,15 @@ Turn on the coordinator's own app in `coordinator.toml`, as on a worker:
 ```toml
 [plugins.app]
 listen = "127.0.0.1:8743"
-public_url = "https://coordinator.example.ts.net:8743"
+public_url = "wss://coordinator.example.ts.net:8743/v1"
 ```
 
 It starts once a first worker links. Pair a device with it:
 
 ```sh
 vendetta coordinator pair
+vendetta coordinator devices           # the paired devices, as JSON
+vendetta coordinator revoke ID         # here and on every worker
 ```
 
 The device sees every worker's agents, and gets each push once, from the coordinator.
