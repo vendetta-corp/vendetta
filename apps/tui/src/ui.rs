@@ -167,6 +167,8 @@ struct Teams {
     stale: HashMap<String, i64>,
     /// Project machines' agents and conversations, by their handles.
     machines: crate::machines_ui::Machines,
+    /// Every container project, agents or none, as `list_machines` lists them.
+    container_projects: Vec<crate::machines_ui::Project>,
     /// Conversations a project file declares, by conversation.
     declared: HashMap<String, crate::project_file_ui::Mark>,
     /// Every project file and its declared agents, as `project_files` lists them.
@@ -295,6 +297,13 @@ impl Teams {
 }
 
 impl Teams {
+    /// The container project `name`, if it is one.
+    fn container_project(&self, name: &str) -> Option<&crate::machines_ui::Project> {
+        self.container_projects
+            .iter()
+            .find(|project| project.name == name)
+    }
+
     /// The places `list_agents` and `list_history` give each conversation.
     fn listed(agents: &[serde_json::Value], history: &[serde_json::Value]) -> Self {
         let mut teams = Self::default();
@@ -808,6 +817,9 @@ struct App {
     people_screen: Option<crate::people_ui::Screen>,
     overview: Option<crate::pages_ui::Screen>,
     launch_dialog: Option<crate::launch_ui::Dialog>,
+    /// Enter asked for the launch dialog: on a container project with
+    /// nothing here to open.
+    new_agent_wanted: bool,
     /// A manager's "Team model & effort".
     team_dialog: Option<crate::launch_ui::TeamDialog>,
     session_dialog: Option<crate::session_ui::Dialog>,
@@ -1129,8 +1141,16 @@ fn summary(
                 .iter()
                 .map(|i| state_span(&unplaced[*i], icons, teams, "")),
         );
-        // The project runs agents in its machine.
-        spans.extend(machine_badge);
+        // The project runs agents in its machine; one that is not running says so.
+        let container = (row.key != MASTER_GROUP)
+            .then(|| teams.container_project(&row.label))
+            .flatten();
+        spans.extend(machine_badge.or_else(|| {
+            container.map(|_| Span::styled(format!("{} ", icons.get(Icon::Machine)), MACHINE))
+        }));
+        if let Some(state) = container.and_then(|project| project.state_label()) {
+            spans.push(Span::styled(format!("{state} "), MUTED));
+        }
         spans.extend(shares);
         return Line::from(spans);
     }
@@ -1211,6 +1231,7 @@ impl App {
             people_screen: None,
             overview: None,
             launch_dialog: None,
+            new_agent_wanted: false,
             team_dialog: None,
             session_dialog: None,
             project_dialog: None,
@@ -1343,9 +1364,17 @@ impl App {
         Some((key, agent.title.clone()))
     }
 
-    /// Whether a project row has a machine's agents or conversations.
+    /// Whether a project row has a machine's agents or conversations, or is
+    /// a container project.
     fn row_has_machine(&self, row: &Row) -> bool {
-        self.row_machines(row).next().is_some()
+        self.row_machines(row).next().is_some() || self.row_container(row).is_some()
+    }
+
+    /// The container project a project row is.
+    fn row_container(&self, row: &Row) -> Option<&crate::machines_ui::Project> {
+        (row.kind == Kind::Session && row.key != MASTER_GROUP)
+            .then(|| self.teams.container_project(&row.label))
+            .flatten()
     }
 
     /// A row's machine agents and, for a project row, its machine conversations.
@@ -1441,6 +1470,11 @@ impl App {
                     record.schedule.tmux_session.clone(),
                     record.schedule.cwd.clone(),
                 ));
+            }
+            // A container project with nothing beneath it: its repository
+            // here, which the worker replaces with the machine's clone.
+            if let Some(project) = self.row_container(row) {
+                return Some((project.name.clone(), project.repo.clone()));
             }
             let parent = row.parent.as_deref()?;
             row = self.rows.iter().find(|candidate| candidate.key == parent)?;
@@ -1656,6 +1690,12 @@ impl App {
         }
         if let Some(refusal) = self.share_refusal(Action::Confirm) {
             self.error = refusal;
+            return None;
+        }
+        // A container project has no session here to open until an agent
+        // starts in its machine: Enter starts one.
+        if self.opens_new_agent() {
+            self.new_agent_wanted = true;
             return None;
         }
         // A collaborator resumes a shared conversation in its sharer's machine.
@@ -2339,6 +2379,15 @@ impl App {
 
     /// Whether opening the selection goes into a project's agents: in the
     /// projects view, from a project that lists any.
+    /// Whether Enter on the selection opens the launch dialog: a container
+    /// project's row with no host pane of its project to show.
+    fn opens_new_agent(&self) -> bool {
+        self.focus == Focus::Tree
+            && self.rows.get(self.selected).is_some_and(|row| {
+                row.target(&self.panes).is_none() && self.row_container(row).is_some()
+            })
+    }
+
     fn opens_agents(&self) -> bool {
         self.projects_view()
             && self.focus == Focus::Tree

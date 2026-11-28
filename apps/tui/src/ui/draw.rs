@@ -1103,7 +1103,21 @@ impl App {
                         _ => Line::default(),
                     }
                 }
-                _ => "exited".into(),
+                _ => match self.row_container(row) {
+                    // A container project with nothing open here: its badge,
+                    // and its state when it is not running.
+                    Some(project) => Line::from(
+                        [Span::styled(self.icons.get(Icon::Machine), MACHINE)]
+                            .into_iter()
+                            .chain(
+                                project
+                                    .state_label()
+                                    .map(|state| Span::raw(format!(" {state}"))),
+                            )
+                            .collect::<Vec<_>>(),
+                    ),
+                    None => "exited".into(),
+                },
             };
             if let Some(tasks) = tasks.clone() {
                 suffix.spans.insert(0, tasks);
@@ -1159,6 +1173,10 @@ impl App {
                         format!(" {}", self.icons.get(Icon::Machine)),
                         MACHINE,
                     ));
+                    // A container project that is not running says so.
+                    if let Some(state) = self.row_container(row).and_then(|p| p.state_label()) {
+                        spans.push(Span::styled(format!(" {state}"), MUTED));
+                    }
                     // This person's own, with how many people see some of it.
                     let given = share_spans(
                         self.row_machines(row)

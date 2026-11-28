@@ -4780,3 +4780,83 @@ fn the_project_editor_opens_on_a_records_header_only() {
     app.project_editor();
     assert!(app.project_dialog.is_none() && !app.error.is_empty());
 }
+
+#[test]
+fn container_projects_with_no_agents_are_listed_and_start_one_in_their_machine() {
+    let hosts = &crate::host::tests::hosts("/unused".into());
+    let mut app = App::new(Config {
+        view: View::All,
+        icons: vendetta_ui_common::icons::Icons::Text,
+        ..Config::default()
+    });
+    app.icons = IconSet::detect(vendetta_ui_common::icons::Icons::Text);
+    app.panes = panes();
+    app.teams.container_projects = crate::machines_ui::projects(&serde_json::json!({
+        "machines": [
+            {"name": "groceries", "project": "groceries", "state": "stopped",
+             "repo": "/srv/groceries", "box": "lab"},
+            {"name": "pantry", "project": "pantry", "state": "running",
+             "repo": "/srv/pantry", "box": null},
+        ],
+        "host": {"os": "linux", "tags": []},
+    }));
+    app.rebuild();
+    assert_eq!(
+        labels(&app, app.project_rows()),
+        ["project", "groceries", "pantry"]
+    );
+    let machine = app.icons.get(Icon::Machine).to_owned();
+    let screen = rendered(&mut app, 120, 30);
+    let line = |screen: &str, name: &str| {
+        screen
+            .lines()
+            .find(|line| line.contains(name))
+            .unwrap_or_else(|| panic!("no {name} in {screen}"))
+            .to_owned()
+    };
+    assert!(
+        line(&screen, "groceries").contains(&format!("groceries {machine} stopped")),
+        "{screen}"
+    );
+    let pantry = line(&screen, "pantry");
+    assert!(pantry.contains(&format!("pantry {machine}")), "{screen}");
+    assert!(!pantry.contains("running"), "{screen}");
+    // Search finds them as any project.
+    app.search_scope = Some(SearchScope::Projects);
+    app.query = "groc".into();
+    app.rebuild();
+    assert_eq!(labels(&app, app.project_rows()), ["groceries"]);
+    app.query.clear();
+    app.search_scope = None;
+    app.rebuild();
+    // New agent starts in it; Enter, with nothing here to open, does too.
+    let key = |code| Event::Key(crossterm::event::KeyEvent::new(code, KeyModifiers::empty()));
+    for code in [KeyCode::Char('n'), KeyCode::Enter] {
+        app.launch_dialog = None;
+        app.selected = row_of(&app, "groceries");
+        assert!(matches!(
+            keys::event(&mut app, key(code), hosts, &None).unwrap(),
+            keys::Flow::Stay
+        ));
+        assert!(app.launch_dialog.is_some(), "{code:?}");
+        let screen = rendered(&mut app, 120, 40);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains("Project") && line.contains("groceries")),
+            "{screen}"
+        );
+    }
+    // The tree lists it too, with its badge and state.
+    app.launch_dialog = None;
+    app.config.layout = crate::chooser_layout::Layout::tree();
+    app.rebuild();
+    let screen = rendered(&mut app, 120, 30);
+    assert!(
+        line(&screen, "groceries").contains(&format!("{machine} stopped")),
+        "{screen}"
+    );
+    // A project with a host session opens it, as before.
+    app.selected = row_of(&app, "project");
+    assert!(!app.opens_new_agent());
+}
