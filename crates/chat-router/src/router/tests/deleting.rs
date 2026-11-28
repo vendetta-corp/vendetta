@@ -410,6 +410,34 @@ fn a_prompt_to_an_orphan_chat_says_plainly_it_cannot_continue() {
 }
 
 #[test]
+fn a_prompt_to_another_workers_chat_out_of_reach_says_so_and_never_to_delete_it() {
+    let (_directory, harness, mut router) = fixture("idle");
+    orphan(&harness, &mut router);
+    router.state.topics[0].conversation_key =
+        vendetta_protocol::worker_key("00112233aabbccdd", "vendetta:conversation:v1/3:omp/3:abc")
+            .unwrap();
+    router.save().unwrap();
+    update(&mut router, &harness, 1, "hello", false);
+    router.tick().unwrap();
+    let texts = sent_texts(&harness);
+    assert_eq!(
+        texts,
+        [
+            "Nothing was submitted and this prompt will not be replayed. This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back"
+        ]
+    );
+    // Linked, the worker answers for it: missing from the fleet's history, it is gone.
+    harness.lock().linked = true;
+    update(&mut router, &harness, 2, "again", false);
+    router.tick().unwrap();
+    assert!(
+        sent_texts(&harness)
+            .iter()
+            .any(|text| text.contains("its saved conversation is gone"))
+    );
+}
+
+#[test]
 fn delete_deletes_the_conversation_as_the_chooser_does_once_its_exit_is_in_the_history() {
     let (_directory, harness, mut router) = fixture("running");
     router.tick().unwrap();

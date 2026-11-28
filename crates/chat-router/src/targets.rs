@@ -401,6 +401,14 @@ impl Router {
             .iter()
             .filter(|entry| entry["conversation_key"] == key);
         let Some(entry) = matching.next() else {
+            // Another worker's, while this one can't see that worker: not gone,
+            // only out of reach, so never the advice to delete it.
+            if vendetta_protocol::worker_identity(&key).is_some() && !self.control.linked() {
+                return Err(machines::MachineRefused::new(
+                    "This chat's agent runs on another worker, which can't be reached while the coordinator is down. Send it again once the coordinator is back",
+                )
+                .into());
+            }
             // Said plainly: what the person can do from here.
             let process_key = self.state.topics[index].process_key.clone();
             let sentence = match self.control.process_gone(&process_key) {
