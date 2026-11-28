@@ -122,6 +122,29 @@ fn fetch(name: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// The synced credentials sealed to this worker, by name.
+pub fn held() -> Vec<String> {
+    let Ok(me) = me() else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = std::fs::read_dir(dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .to_owned();
+            kept(&name).filter(|sealed| sealed.keys.contains_key(&me))?;
+            Some(name)
+        })
+        .collect();
+    names.sort();
+    names
+}
+
 /// The value of synced credential `name`, opened here; `None` when it is not
 /// synced to this worker. For the worker's providers and the Claude proxy only.
 pub fn value(name: &str) -> Result<Option<Vec<u8>>> {

@@ -15,6 +15,9 @@ use vendetta_protocol::secrets::{
 /// The scheme Vendetta's own provider serves, and that plugin: trusted
 /// without confirmation while it runs as shipped.
 pub(crate) const SHIPPED_PROVIDER: (&str, &str) = ("pass", "proton-pass");
+/// The worker's own provider of the credentials synced to it, trusted as
+/// shipped: the worker answers every `synced` call itself, never a plugin.
+pub const SYNCED_PROVIDER: (&str, &str) = ("synced", "vendetta");
 
 /// Config's secrets as the file reads now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -250,9 +253,11 @@ pub(crate) fn normalized(policy: &Policy) -> Policy {
 /// Whether a provider is trusted: Vendetta's own Proton Pass plugin run as
 /// shipped, or one the owner confirmed with the command it runs.
 pub(crate) fn provider_trusted(claim: &ProviderClaim, confirmed: &[ProviderClaim]) -> bool {
-    (claim.scheme == SHIPPED_PROVIDER.0
-        && claim.plugin == SHIPPED_PROVIDER.1
-        && claim.command.is_empty())
+    [SHIPPED_PROVIDER, SYNCED_PROVIDER]
+        .iter()
+        .any(|(scheme, plugin)| {
+            claim.scheme == *scheme && claim.plugin == *plugin && claim.command.is_empty()
+        })
         || confirmed.contains(claim)
 }
 

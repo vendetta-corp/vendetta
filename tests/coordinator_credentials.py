@@ -161,6 +161,18 @@ def main():
             assert record['version'] == 1 and set(record['keys']) == {a['id'], b['id']}, record
         print('PASS a synced credential reaches A and B, sealed to each')
 
+        # On B, through its own provider of synced credentials, as an agent's or a machine's would read it.
+        found = subprocess.run([str(BINARY), 'secret', 'search', 'fixture', '--scheme', 'synced', '--json'],
+                               env=b['env'], capture_output=True, text=True, timeout=60)
+        assert found.returncode == 0 and value not in found.stdout, found
+        assert [item['reference'] for item in json.loads(found.stdout)['items']] == ['synced://synced/fixture'], found.stdout
+        check = subprocess.run([str(BINARY), 'secret', 'exec', '--any-vault', '--env', 'SYNCED=synced://synced/fixture',
+                                '--', 'sh', '-c', f'test "$SYNCED" = "{value}"'],
+                               env=b['env'], capture_output=True, text=True, timeout=60)
+        assert check.returncode == 0, check
+        assert value not in check.stdout + check.stderr
+        print('PASS B reads it through its synced provider, as its agents and machines do, never a file')
+
         def coordinator_holds(text):
             state = temp / 'coordinator/state'
             needles = [text.encode(), base64.b64encode(text.encode())]

@@ -4,6 +4,7 @@
 //! the sharing store gives an agent's container project.
 
 pub(crate) mod providers;
+mod synced;
 
 use anyhow::Result;
 use std::{
@@ -115,9 +116,17 @@ struct Served;
 
 impl Providers for Served {
     fn served(&self) -> Vec<(String, String)> {
-        providers::served()
+        let mut served = providers::served();
+        if synced::served() && !served.iter().any(|(scheme, _)| scheme == synced::SCHEME) {
+            served.push((synced::SCHEME.into(), synced::PLUGIN.into()));
+            served.sort();
+        }
+        served
     }
     fn status(&self, scheme: &str, asker: &Asker, stop: &AtomicBool) -> Result<ProviderStatus> {
+        if scheme == synced::SCHEME && synced::served() {
+            return Ok(synced::status());
+        }
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, STATUS, &serde_json::json!({}), asker, stop);
         }
@@ -130,6 +139,9 @@ impl Providers for Served {
         asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<SearchResult> {
+        if scheme == synced::SCHEME && synced::served() {
+            return Ok(synced::search(args));
+        }
         if self.admin_serves(scheme, asker.project.as_deref()) {
             return from_admin(scheme, SEARCH, args, asker, stop);
         }
@@ -142,6 +154,9 @@ impl Providers for Served {
         asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<Described> {
+        if reference.scheme() == synced::SCHEME && synced::served() {
+            return synced::describe(reference);
+        }
         if self.admin_serves(reference.scheme(), asker.project.as_deref()) {
             let args = DescribeArgs {
                 reference: reference.clone(),
@@ -157,6 +172,9 @@ impl Providers for Served {
         asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<SecretValue> {
+        if scheme == synced::SCHEME && synced::served() {
+            return synced::reveal(args);
+        }
         if self.admin_serves(scheme, asker.project.as_deref()) {
             let revealed: Revealed = from_admin(scheme, REVEAL, args, asker, stop)?;
             if revealed.value.expose().len() > MAX_VALUE {
@@ -173,6 +191,12 @@ impl Providers for Served {
         asker: &Asker,
         stop: &AtomicBool,
     ) -> Result<Item> {
+        if scheme == synced::SCHEME {
+            return Err(coded(
+                ErrorCode::Failed,
+                "synced credentials are added with `vendetta secret sync add`",
+            ));
+        }
         if self.admin_serves(scheme, asker.project.as_deref()) {
             let saved: Saved = from_admin(scheme, SAVE, args, asker, stop)?;
             return Ok(saved.item);
