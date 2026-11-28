@@ -1,5 +1,5 @@
-// The new chat screen: one big composer, the project and ephemeral at its top, and
-// what the agent runs on as chips. Send starts an agent with the text as its first
+// The new chat screen: one big composer, the project and ephemeral at its top, under them
+// the project's place, and what the agent runs on as chips. Send starts an agent with the text as its first
 // message; To Master sends it to the Master's chat instead.
 import { ArrowUp, Camera, Check, ChevronDown, Crown, Folder, ImagePlus, Paperclip, Plus, Search, Flame } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,6 +14,8 @@ import { AttachmentTray, RecordingBar, VoiceButton, attachAll, prepareFiles } fr
 import { PhotoEditor } from "./PhotoEditor";
 import { FormatBar, RichField, type RichFieldHandle } from "./RichField";
 import { ContainerDialog } from "./Sharing";
+import { PlaceLine, PlacePicker } from "./Places";
+import { placeOf, placeStarts } from "../kit/places";
 import { ChoicePicker, teamDefaults } from "./TeamChoices";
 import { highlight } from "./TopicRow";
 import { finePointer } from "./viewport";
@@ -54,6 +56,9 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const [teamPick, setTeamPick] = useState<Choice>({ model: "", effort: "" });
   const [choosing, setChoosing] = useState(false);
   const [making, setMaking] = useState(false);
+  /** The place picked for the project; none is its default. */
+  const [placePick, setPlacePick] = useState<string>();
+  const [pickingPlace, setPickingPlace] = useState(false);
   /** The projects offered when New project opened: the first new one after is where it starts. */
   const madeFrom = useRef<ReadonlySet<string>>(undefined);
   const [busy, setBusy] = useState<"start" | "master" | null>(null);
@@ -96,6 +101,12 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
     setPicked(launchKey(made));
   }, [projects]);
   const project = (picked !== undefined ? projects?.find((p) => launchKey(p) === picked) : undefined) ?? (projects ? defaultProject(projects, from) : undefined);
+  // Another project starts on its own default.
+  const projectKey = project && launchKey(project);
+  useEffect(() => setPlacePick(undefined), [projectKey]);
+  // Where it starts: Chats, a shared project, and one with no record list no places.
+  const place = project && !project.chats && !project.group && project.places?.length ? placeOf(project, placePick) : undefined;
+  const placeRefuses = !!place && !placeStarts(place);
   const machineOnly = (p: LaunchProject) => !!p.group || store.launchPlace(p.name) === "machine";
   const inMachine = !!project && machineOnly(project);
   // In a machine, the chosen harness when machines run it, else one they do.
@@ -107,11 +118,11 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   const filled = !!text.trim() || attachments.length > 0;
   // Photos and files go with a new agent's first message, never a manager's request; voice goes with both.
   const admin = useApp((s) => s.state.admin);
-  const place = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
+  const startsAt = inMachine ? "machine" : project ? store.launchPlace(project.name) : launchPlace(admin, false);
   const uploading = useApp((s) => s.creatingUpload);
   const takesFiles = !managing;
   const filesRefused = attachments.length > 0 && !takesFiles;
-  const canStart = filled && !!project && !problem && busy === null && !filesRefused;
+  const canStart = filled && !!project && !problem && busy === null && !filesRefused && !placeRefuses;
 
   const changeProvider = (value: string) => {
     const next = providerChoices(options, value);
@@ -127,14 +138,14 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
   };
 
   const start = async (voice?: VoiceNote) => {
-    if (!project || busy !== null || problem) return;
+    if (!project || busy !== null || problem || placeRefuses) return;
     if (!voice && !filled) return;
     setBusy("start");
     setError(null);
     const typed = text.trim();
     // Sent: the draft goes, and comes back only if the start is refused.
     writeLocal(DRAFT, "");
-    const where = { ...launchWhere(project), ...(ephemeral ? { ephemeral: true } : {}) };
+    const where = { ...launchWhere(project, placePick), ...(ephemeral ? { ephemeral: true } : {}) };
     // Simple leaves the provider and its model and effort to the server, but in a machine.
     const runs = simple ? { provider: inMachine ? chosenProvider || undefined : undefined } : { provider: chosenProvider || undefined, ...choiceArgs(choice) };
     const outcome =
@@ -221,6 +232,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
             setMaking(true);
           }} simple={simple} />
         </header>
+        {project && place && <PlaceLine project={project} place={place} onOpen={() => setPickingPlace(true)} />}
         {ephemeral && (
           <p className="new-chat__note" role="status">
             <Flame size={13} aria-hidden /> Deletes after {after} idle
@@ -273,7 +285,7 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
         {busy === "start" && uploading !== undefined && <p className="muted small new-chat__starting" role="status">Uploading {Math.floor(uploading * 100)}%</p>}
         {busy === "start" && uploading === undefined && text.trim() && !managing && <p className="muted small new-chat__starting">It gets your message once it is ready.</p>}
         {/* Where it starts, as New agent always said; Simple leaves it out. */}
-        {!simple && <p className="muted small new-chat__place">{launchNote(place, managing)}</p>}
+        {!simple && <p className="muted small new-chat__place">{launchNote(startsAt, managing)}</p>}
         {filesRefused && <p className="muted small new-chat__refused">A manager’s request is text or a voice note: remove the attachments, or start an Agent.</p>}
         {error && (
           <p className="new-chat__error" role="alert">
@@ -358,6 +370,9 @@ export function NewChat({ project: from, draft, onClose }: { project?: string; d
             )}
           </div>
         </Dialog>
+      )}
+      {pickingPlace && project && place && (
+        <PlacePicker project={project} chosen={place.place} onPick={(picked) => setPlacePick(picked === project.defaultPlace ? undefined : picked)} onClose={() => setPickingPlace(false)} />
       )}
       {making && (
         <ContainerDialog

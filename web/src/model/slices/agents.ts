@@ -5,7 +5,7 @@ import * as chat from "../../kit/chatState";
 import { displayName } from "../../kit/chatState";
 import type * as Wire from "../../kit/wire";
 import { obj, str } from "../../kit/models";
-import { type HistoryEntry, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
+import { type HistoryEntry, type ProjectSession, RESUME_WAIT, parseHistory, parseProjects, resumeKey, stillResuming } from "../../kit/support";
 import { type PictureChoice, avatarArgs } from "../../kit/avatar";
 import { type Mention, agentMention, taskMention } from "../../kit/mentions";
 import { type Choice as LaunchPick, type LaunchProvider, choiceArgs, choiceSummary, parseChoiceChange, parseLaunchOptions, parseTeamChoices, teamChoiceArgs } from "../../kit/launch";
@@ -81,6 +81,39 @@ export class AgentsSlice {
       this.showToast(outcome.message, true);
     }
     this.changed();
+  }
+
+  /** The record a project's page shows: by its group's record, else by name; none for another person's. */
+  projectRecord(this: AppStore, project: string): ProjectSession | undefined {
+    const id = Object.values(this.state.groups).find((g) => g.name === project && !g.sharedBy)?.projectId;
+    return this.projects?.find((p) => !!p.id && (p.id === id || p.name === project));
+  }
+
+  /**
+   * Sets a project record's name, colour, and default place, each given one
+   * that differs (`project_set`), then reads the projects and colours again; a
+   * renamed project's page and pin follow its name. False, with a toast, when refused.
+   */
+  async setProject(this: AppStore, project: ProjectSession, change: { name?: string; color?: number; defaultPlace?: string }): Promise<boolean> {
+    if (!project.id) return false;
+    const args: Record<string, unknown> = { id: project.id };
+    const name = change.name?.trim();
+    if (name && name !== project.name) args.name = name;
+    if (change.color !== undefined && change.color !== project.color) args.color = change.color;
+    if (change.defaultPlace && change.defaultPlace !== project.defaultPlace) args.default_place = change.defaultPlace;
+    if (Object.keys(args).length === 1) return true;
+    const outcome = await this.call("agents", "project_set", args);
+    if (outcome.kind !== "done") this.showToast(outcome.kind === "uncertain" ? `${outcome.message} It may have changed.` : outcome.message, true);
+    await Promise.all([this.refreshProjects(), this.refreshColors()]);
+    if (outcome.kind !== "done") return false;
+    if (typeof args.name === "string") {
+      if (this.pins.projects.includes(project.name)) {
+        this.pinProject(project.name, false);
+        this.pinProject(args.name, true);
+      }
+      if (this.route.kind === "project" && this.route.project === project.name) this.show({ kind: "project", project: args.name }, true);
+    }
+    return true;
   }
 
   /** Reads the providers' models and efforts a new agent can take; a request still out is not repeated. */
@@ -168,11 +201,14 @@ export class AgentsSlice {
    * retried. A manager also takes `members`, chats to put in its team, `task`,
    * the owner's request, and `team`, its members' model and effort.
    */
-  async createAgent(this: AppStore, args: { project?: string; cwd?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
+  async createAgent(this: AppStore, args: { project?: string; cwd?: string; project_id?: string; place?: string; provider?: string; model?: string; effort?: string; manager?: boolean; members?: string[]; task?: string; team?: Record<string, Wire.LaunchChoice>; group?: string; prompt?: string; ephemeral?: boolean; attachments?: Outgoing[]; voice?: VoiceNote }): Promise<RequestOutcome> {
     // Neither a project nor a folder: a chat, in a new folder in Chats.
     const payload: Record<string, unknown> = {};
     if (args.project) payload.project = args.project;
     if (args.cwd) payload.cwd = args.cwd;
+    // A project record by its id, on its default place unless another is named.
+    if (args.project_id) payload.project_id = args.project_id;
+    if (args.place) payload.place = args.place;
     if (args.manager) {
       payload.manager = true;
       if (args.members?.length) payload.members = args.members;

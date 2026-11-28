@@ -1,5 +1,6 @@
 //! What this worker does alike for every remote worker it forwards to, a
-//! machine's or another person's: per-connection handles, wrapping what comes
+//! machine's, another person's, or another of the owner's through the
+//! coordinator: per-connection handles, wrapping what comes
 //! back (keys wrapped, one that cannot be dropped, paths removed), bounded
 //! call times, and merging their entries into this worker's listings.
 //! Who may call what, and the boundary, stay with `machines::route` and
@@ -69,22 +70,22 @@ const KEY_FIELDS: [&str; 5] = [
 ];
 
 /// How one kind of remote worker's answers are made safe to hand on.
-pub(super) struct Wrapping {
+pub(crate) struct Wrapping {
     /// Wraps one of the remote's keys with its name; `None` for one that
     /// is not its own.
-    pub(super) key: fn(&str, &str) -> Option<String>,
+    pub(crate) key: fn(&str, &str) -> Option<String>,
     /// The field marking a final reference as the remote's.
-    pub(super) marker: &'static str,
+    pub(crate) marker: &'static str,
     /// Fields removed wherever they appear.
-    pub(super) removed: &'static [&'static str],
+    pub(crate) removed: &'static [&'static str],
     /// Fields emptied wherever they appear.
-    pub(super) emptied: &'static [&'static str],
+    pub(crate) emptied: &'static [&'static str],
 }
 
 impl Wrapping {
     /// Every key wrapped with `name` (one that cannot be is dropped), the
     /// remote's paths removed or emptied, and final references marked.
-    pub(super) fn wrap(&self, name: &str, value: &mut Value) {
+    pub(crate) fn wrap(&self, name: &str, value: &mut Value) {
         match value {
             Value::Object(map) => {
                 for field in self.removed {
@@ -145,17 +146,17 @@ impl Wrapping {
 }
 
 /// How long a forwarded method may take: waits and launches long, the rest short.
-pub(super) struct Bounds {
+pub(crate) struct Bounds {
     /// The most a `wait_for_agent` may ask to wait, in seconds.
-    pub(super) wait_max: u64,
+    pub(crate) wait_max: u64,
     /// Methods that take `long`.
-    pub(super) slow: &'static [&'static str],
-    pub(super) long: Duration,
-    pub(super) short: Duration,
+    pub(crate) slow: &'static [&'static str],
+    pub(crate) long: Duration,
+    pub(crate) short: Duration,
 }
 
 impl Bounds {
-    pub(super) fn timeout(&self, method: &str, args: &Value) -> Duration {
+    pub(crate) fn timeout(&self, method: &str, args: &Value) -> Duration {
         if method == "wait_for_agent" {
             let asked = args["timeout_seconds"]
                 .as_u64()
@@ -171,7 +172,7 @@ impl Bounds {
     }
 }
 
-pub(super) fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+pub(crate) fn text<'a>(value: &'a Value, field: &str) -> &'a str {
     value[field].as_str().unwrap_or_default()
 }
 
@@ -188,26 +189,60 @@ pub(super) fn keys_in<'a>(args: &'a Value, fields: &[&str]) -> Vec<&'a str> {
     keys
 }
 
+/// The remote's own handle for its agent `key` (a process key) or, with
+/// `history`, its entry (a conversation key), as `call` lists them on the
+/// connection the next call goes on: handles are per connection. Only a
+/// listing is made, so a failure sent nothing the caller asked for.
+pub(crate) fn inner_handle(
+    mut call: impl FnMut(&str, Value) -> anyhow::Result<Value>,
+    key: &str,
+    history: bool,
+) -> anyhow::Result<String> {
+    use anyhow::Context;
+    let (method, list, field, params) = if history {
+        (
+            "list_history",
+            "entries",
+            "conversation_key",
+            json!({"limit": 2000}),
+        )
+    } else {
+        ("list_agents", "agents", "process_key", json!({}))
+    };
+    let listing = call(method, params).map_err(|error| anyhow::anyhow!("{error:#}"))?;
+    listing[list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|entry| text(entry, field) == key)
+        .and_then(|entry| entry["id"].as_str().map(str::to_owned))
+        .context(if history {
+            "History entry no longer exists"
+        } else {
+            "Agent closed or restarted; refresh list_agents"
+        })
+}
+
 /// A forwarded answer's handle, the caller's again in place of the remote's.
-pub(super) fn restore_id(result: &mut Value, host_id: Value) {
+pub(crate) fn restore_id(result: &mut Value, host_id: Value) {
     if result.get("id").is_some() {
         result["id"] = host_id;
     }
 }
 
 /// Adds remote entries after this worker's own in `listing[list]`.
-pub(super) fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
+pub(crate) fn extend(listing: &mut Value, list: &str, added: Vec<Value>) {
     if let Some(entries) = listing[list].as_array_mut() {
         entries.extend(added);
     }
 }
 
 /// The overview's sections of entries.
-pub(super) const SECTIONS: [&str; 4] = ["attention", "running", "ready", "ended"];
+pub(crate) const SECTIONS: [&str; 4] = ["attention", "running", "ready", "ended"];
 
 /// Sorts a merged overview as the worker sorts its own: attention oldest
 /// first, the rest newest first.
-pub(super) fn sort_overview(board: &mut Value) {
+pub(crate) fn sort_overview(board: &mut Value) {
     let by = |entry: &Value| entry["updated_ms"].as_i64().unwrap_or_default();
     if let Some(list) = board["attention"].as_array_mut() {
         list.sort_by_key(by);

@@ -344,8 +344,6 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(entries[1].conversationKey, "vendetta:conversation:v1/6:claude/3:abc")
         XCTAssertTrue(entries[1].matches("coach"))
         XCTAssertFalse(entries[1].matches("shop"))
-        let projects = ProjectSession.list(["sessions": [["name": "alpha", "cwd": "/a"], ["name": "zeta", "cwd": "/z"]]])
-        XCTAssertEqual(projects, [ProjectSession(name: "alpha", cwd: "/a"), ProjectSession(name: "zeta", cwd: "/z")])
     }
 
     func testADeletionNamesTheChatOrConversationAndReadsAsAsked() {

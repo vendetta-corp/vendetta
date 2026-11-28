@@ -205,3 +205,6 @@ export async function recordShown(page: Page, selectors: string[]) {
 export async function shown(page: Page, selector: string): Promise<string[]> {
   return page.evaluate((selector) => (window as unknown as { shown?: Record<string, string[]> }).shown?.[selector] ?? [], selector);
 }
+
+/** A mock project's record id, which `agents create` names it by (mock/projects.ts). */
+export const recordId = (name: string): string => `git:https://forge.example/me/${name}`;

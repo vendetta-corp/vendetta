@@ -13,8 +13,12 @@ Each worker joins once with a single-use code and then stays linked, relinking o
 own after a restart or a dropped connection. A worker that has joined no coordinator
 works exactly as it does without one.
 
-This round, a coordinator enrolls and lists workers and updates them together. Seeing
-every worker's agents from one app, and jobs that run once for all of them, come later.
+A coordinator enrolls and lists workers, and updates them together. While a worker is
+linked, everything that reads it sees the whole fleet: the chooser, `vendetta agent`,
+the apps, Telegram, and Discord list every linked worker's agents, history, machines,
+and projects beside its own, and can prompt, answer, stop, or rename another worker's
+agent. A worker that can't be reached drops out of the others' lists, and keeps serving
+its own. An app pairing with the coordinator itself comes later.
 
 ## Run one
 

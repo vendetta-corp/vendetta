@@ -1,6 +1,6 @@
 // The web client against the mock endpoint: managers and their teams.
 import { type Page, expect } from "@playwright/test";
-import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online, test } from "./helpers";
+import { MOCK, open, row, selectionBar, projectGroup, titled, launched, online, test, recordId } from "./helpers";
 
 test("nests a manager's team beneath it, marks the manager, and never the Master", async ({ page }) => {
   await open(page);
@@ -501,7 +501,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await pickProject(page, "dot");
   await screen.getByRole("textbox", { name: "First message" }).fill("Sort the dotfiles");
   await screen.getByRole("button", { name: "Start in dot" }).click();
-  await expect.poll(launched).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "claude-opus-4-1", effort: "xhigh", prompt: "Sort the dotfiles" }]);
+  await expect.poll(launched).toEqual([{ project_id: recordId("dot"), provider: "claude", model: "claude-opus-4-1", effort: "xhigh", prompt: "Sort the dotfiles" }]);
   await expect(screen).toHaveCount(0);
   // Left on its defaults, it sends neither.
   await page.locator(".sidebar__head").getByRole("button", { name: "New agent", exact: true }).click();
@@ -514,7 +514,7 @@ test("starts an agent on a model and effort of its provider's, sending only what
   await screen.getByRole("textbox", { name: "First message" }).fill("Again");
   await screen.getByRole("button", { name: "Start in dot" }).click();
   await expect.poll(async () => (await launched()).length).toBe(2);
-  expect((await launched())[1]).toEqual({ project: "dot", cwd: "/home/me/projects/dot", prompt: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), prompt: "Again" });
 });
 
 test("starts a manager on a model and effort, and its team's, sending only the team parts set", async ({ page }) => {
@@ -553,7 +553,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await screen.getByRole("textbox", { name: "Request" }).fill("Tidy the dotfiles");
   await screen.getByRole("button", { name: "Start in dot" }).click();
   await expect(page.getByRole("main", { name: "New claude manager" })).toBeVisible();
-  expect(await launched()).toEqual([{ project: "dot", cwd: "/home/me/projects/dot", provider: "claude", model: "claude-haiku-5-5", effort: "low", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
+  expect(await launched()).toEqual([{ project_id: recordId("dot"), provider: "claude", model: "claude-haiku-5-5", effort: "low", manager: true, task: "Tidy the dotfiles", team: { claude: { model: "claude-opus-4-1" } } }]);
   // Its chat shows what its team runs on.
   await row(page, "New claude manager").click();
   await page.getByRole("main", { name: "New claude manager" }).getByRole("button", { name: "More", exact: true }).click();
@@ -575,7 +575,7 @@ test("starts a manager on a model and effort, and its team's, sending only the t
   await screen.getByRole("textbox", { name: "Request" }).fill("Again");
   await screen.getByRole("button", { name: "Start in dot" }).click();
   await expect.poll(async () => (await launched()).length).toBe(2);
-  expect((await launched())[1]).toEqual({ project: "dot", cwd: "/home/me/projects/dot", provider: "codex", manager: true, task: "Again" });
+  expect((await launched())[1]).toEqual({ project_id: recordId("dot"), provider: "codex", manager: true, task: "Again" });
 });
 
 test("finds a project by name or folder from the keyboard, most recently used first", async ({ page }) => {

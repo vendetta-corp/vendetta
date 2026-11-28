@@ -2,7 +2,8 @@ import VendettaKit
 import SwiftUI
 
 /// A new chat: mostly one big composer, its project and whether it is
-/// ephemeral at the top, the agent's choices as chips on a row of their own. Send
+/// ephemeral at the top, under them the project's place (its default, or any
+/// other it lists), the agent's choices as chips on a row of their own. Send
 /// starts an agent there with the text as its first message; To Master sends
 /// the text to the Master's chat instead and opens it.
 struct NewChatScreen: View {
@@ -19,6 +20,8 @@ struct NewChatScreen: View {
     @State private var text = ""
     @State private var attachments: [OutgoingAttachment] = []
     @State private var chosen: String?
+    /// The place picked for the project; nil is its default.
+    @State private var chosenPlace: String?
     @State private var ephemeral = false
     @State private var kind: NewAgentSheet.Kind = .agent
     @State private var provider = ""
@@ -28,6 +31,7 @@ struct NewChatScreen: View {
     @State private var starting = false
     @State private var failure: String?
     @State private var pickingProject = false
+    @State private var pickingPlace = false
     @State private var makingProject = false
     /// How far the first message's videos and large files have uploaded, while they do.
     @State private var uploading: Double?
@@ -56,6 +60,16 @@ struct NewChatScreen: View {
         return projects.first(where: \.isChats) ?? projects.first
     }
 
+    /// Where the agent starts: the project's place picked, else its default;
+    /// nil for Chats and a project that lists no places.
+    private var place: WireProjectPlace? {
+        guard let session, !session.isChats else { return nil }
+        return session.place(chosenPlace)
+    }
+
+    /// Whether the place refuses the start, which then waits for another.
+    private var placeRefuses: Bool { place.map { !ProjectPlace.starts($0) } ?? false }
+
     /// The Master the chat list heads with: the most recently active, as an
     /// earlier, exited Master's chat may still be listed.
     private var master: Topic? { model.listing.tree(exited: true, starting: model.resumingTopics).master }
@@ -83,6 +97,7 @@ struct NewChatScreen: View {
             beside: { canSend in AnyView(toMasterButton(canSend)) }
         ) {
             topBar
+            placeLine
             if ephemeral {
                 Text("Deletes after \(model.ephemeralAfter) idle")
                     .font(.footnote)
@@ -126,7 +141,7 @@ struct NewChatScreen: View {
         } actions: { canSend in
             HStack(spacing: 6) {
                 SendArrow(
-                    enabled: canSend && session != nil, busy: starting,
+                    enabled: canSend && session != nil && !placeRefuses, busy: starting,
                     label: session.map { "Start \(managing ? "a manager" : "an agent") in \($0.name)" } ?? "Start",
                     id: managing ? "start-manager" : "start-agent"
                 ) { start(with: []) }
@@ -137,6 +152,9 @@ struct NewChatScreen: View {
         .background(Quiet.paper)
         .animation(.quietMotion, value: ephemeral)
         .animation(.quietMotion, value: failure)
+        .animation(.quietMotion, value: place?.place)
+        // Another project starts on its own default.
+        .onChange(of: session?.id) { chosenPlace = nil }
         .animation(.quietMotion, value: uploading == nil)
         .onChange(of: provider) { old, new in
             let options = model.launchOptions
@@ -159,6 +177,14 @@ struct NewChatScreen: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $makingProject, onDismiss: refreshProjects) { NewContainerProjectSheet() }
+        .sheet(isPresented: $pickingPlace) {
+            if let session, let place {
+                PlacePickerSheet(project: session, chosen: place.place) { picked in
+                    chosenPlace = picked == session.defaultPlace ? nil : picked
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
         .onAppear {
             if text.isEmpty, let draft { text = draft }
         }
@@ -273,6 +299,51 @@ struct NewChatScreen: View {
         .accessibilityIdentifier("new-chat-project")
     }
 
+    /// Where the agent starts, under the project: its place, which opens the
+    /// project's places; beside it what starting there does, or why it cannot.
+    @ViewBuilder
+    private var placeLine: some View {
+        if let session, let place, !session.places.isEmpty {
+            let refused = placeRefuses
+            HStack(spacing: 6) {
+                Button {
+                    Haptics.select()
+                    pickingPlace = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("On \(ProjectPlace.title(place.place))").lineLimit(1)
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Quiet.muted)
+                    }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Quiet.ink)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .overlay(RoundedRectangle(cornerRadius: Quiet.Metrics.chipRadius).strokeBorder(Quiet.rule2, lineWidth: 1))
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Place")
+                .accessibilityValue(ProjectPlace.title(place.place))
+                .accessibilityIdentifier("new-chat-place")
+                Text(refused
+                    ? "Can't start here: \(ProjectPlace.status(place))"
+                    : place.checkout == nil ? "Clones \(session.name) there first" : ProjectPlace.status(place))
+                    .font(.footnote)
+                    .foregroundStyle(refused ? Quiet.alarm : Quiet.muted)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("new-chat-place-note")
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 2)
+            .transition(.opacity)
+        }
+    }
+
     // MARK: Choices
 
     /// Provider · model · effort, and Agent or Manager, as chips: each opens its picker.
@@ -370,7 +441,7 @@ struct NewChatScreen: View {
             }
             // Vendetta answers at once with the new chat, which opens and shows the start.
             let ok = await model.startAgent(
-                in: session, provider: provider(for: session), pick: pick, manager: manager,
+                in: session, place: chosenPlace, provider: provider(for: session), pick: pick, manager: manager,
                 task: manager ? first : "", prompt: manager ? "" : first, ephemeral: ephemeral,
                 attachments: manager ? notes : sent)
             starting = false
@@ -511,5 +582,86 @@ struct ProjectPickerSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+    }
+}
+
+/// A project's places, its default first, for a new agent to start on.
+struct PlacePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    var project: ProjectSession
+    var chosen: String
+    var choose: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(project.places, id: \.place) { option in
+                        PlaceRow(place: option, isDefault: option.place == project.defaultPlace, chosen: option.place == chosen) {
+                            choose(option.place)
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("new-chat-place-\(option.place)")
+                    }
+                } footer: {
+                    Text("Change the default in the project's settings.")
+                }
+            }
+            .navigationTitle("Start \(project.name) on")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+    }
+}
+
+/// A place as the pickers list it: its name, Default, its system and tags,
+/// and its checkout, a clone, or why it refuses, when it cannot be picked.
+struct PlaceRow: View {
+    var place: WireProjectPlace
+    var isDefault: Bool
+    var chosen: Bool
+    var pick: () -> Void
+
+    var body: some View {
+        let starts = ProjectPlace.starts(place)
+        Button {
+            Haptics.select()
+            pick()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: place.place == ProjectPlace.host ? "desktopcomputer" : "server.rack")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(starts ? Quiet.ink2 : Quiet.faint)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(ProjectPlace.title(place.place)).foregroundStyle(starts ? Quiet.ink : Quiet.muted)
+                        if isDefault {
+                            Text("Default")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Quiet.muted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Quiet.paper2, in: Capsule())
+                        }
+                    }
+                    let detail = ProjectPlace.detail(place)
+                    if !detail.isEmpty {
+                        Text(detail).font(.caption).foregroundStyle(Quiet.muted)
+                    }
+                    Text(ProjectPlace.status(place)).font(.caption)
+                        .foregroundStyle(starts ? Quiet.muted : Quiet.alarm)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 4)
+                if chosen {
+                    Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Color.app)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!starts && !chosen)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

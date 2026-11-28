@@ -476,7 +476,11 @@ fn run(paths: &Paths, config_path: Option<PathBuf>, startup_id: Option<String>) 
                 // Jobs the apps start: instances and container projects.
                 crate::people::admin::start(server.publisher());
                 // The coordinator this worker joined, if any.
-                crate::worker::coordinator::start(config_path.clone(), server.publisher());
+                crate::worker::coordinator::start(
+                    config_path.clone(),
+                    server.publisher(),
+                    server.fleet_hooks(),
+                );
             }
             // What the admin gives this person, on their Connections.
             crate::people::connections::start(server.publisher());

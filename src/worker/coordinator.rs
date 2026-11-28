@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -103,7 +103,7 @@ fn set(publish: &Publish, state: LinkState, url: Option<&str>, worker_id: Option
 }
 
 /// Starts the link's thread; the worker calls this once.
-pub fn start(config: Option<PathBuf>, publish: Publish) {
+pub fn start(config: Option<PathBuf>, publish: Publish, hooks: crate::worker::fleet::Hooks) {
     let Ok(path) = config_file(config) else {
         return;
     };
@@ -111,7 +111,7 @@ pub fn start(config: Option<PathBuf>, publish: Publish) {
     super::leases::enrolled(target(&path).as_ref().map(|(_, e)| e.worker_id.as_str()));
     thread::Builder::new()
         .name("coordinator".into())
-        .spawn(move || supervise(&path, &publish))
+        .spawn(move || supervise(&path, &publish, hooks))
         .expect("coordinator thread");
 }
 
@@ -120,7 +120,8 @@ fn target(path: &Path) -> Option<(String, Enrollment)> {
     Some((settings(path)?.url, enrollment()?))
 }
 
-fn supervise(path: &Path, publish: &Publish) {
+fn supervise(path: &Path, publish: &Publish, hooks: crate::worker::fleet::Hooks) {
+    let hooks = Arc::new(hooks);
     let heartbeat = vendetta_protocol::Heartbeat::new("Coordinator link", Duration::from_secs(120));
     let poll = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
     let mut backoff = vendetta_link::Backoff::default();
@@ -158,7 +159,7 @@ fn supervise(path: &Path, publish: &Publish) {
             Some(&url),
             Some(&enrolled.worker_id),
         );
-        let result = linked(path, &url, &enrolled, &heartbeat, publish, || {
+        let result = linked(path, &url, &enrolled, &heartbeat, publish, &hooks, || {
             backoff.reset();
             set(
                 publish,
@@ -244,17 +245,16 @@ fn receive(socket: &mut Socket) -> Result<Option<Line>> {
     Ok(serve::receive(socket)?)
 }
 
-/// The channel this worker's calls to its coordinator go on.
-const CALLS: u32 = 1;
-
-/// One link: hello, then pings and lease calls until it ends, goes silent,
-/// or this worker leaves or changes coordinator. `up` runs once it is welcome.
+/// One link: hello, then the link both ways until it ends, goes silent, or
+/// this worker leaves or changes coordinator. `up` runs once it is welcome.
+/// While it is up, this worker's listings hold the fleet's (`fleet.rs`).
 fn linked(
     path: &Path,
     url: &str,
     enrolled: &Enrollment,
     heartbeat: &vendetta_protocol::Heartbeat,
     publish: &Publish,
+    hooks: &Arc<crate::worker::fleet::Hooks>,
     up: impl FnOnce(),
 ) -> Result<()> {
     let mut socket = dial(url, Duration::from_secs(10))?;
@@ -277,90 +277,111 @@ fn linked(
         Own::Refused { error } => bail!("The coordinator refused this worker: {error}"),
         other => bail!("Unexpected answer: {other:?}"),
     }
+    tick(&socket, Duration::from_millis(50))?;
+    let accept = {
+        let hooks = hooks.clone();
+        Box::new(move || (hooks.connect)())
+    };
+    let on_event = {
+        let hooks = hooks.clone();
+        Box::new(move |event| crate::worker::fleet::delivered(&hooks, event))
+    };
+    let (link, lines) =
+        crate::coordinator::link::Link::new(vendetta_link::Side::Dialer, accept, on_event);
+    // What happened while unlinked is the fleet's to reread, not to pass on.
+    while hooks.events.lock().unwrap().try_recv().is_ok() {}
+    crate::worker::fleet::set_link(Some(link.clone()));
+    crate::worker::fleet::changed(hooks);
     up();
-    serve::send(&mut socket, &Line::Open { c: CALLS })?;
-    let silence = crate::coordinator::silence();
     let check = vendetta_protocol::timer("COORDINATOR_POLL", Duration::from_secs(2));
-    let (mut heard, mut pinged, mut checked) = (Instant::now(), Instant::now(), Instant::now());
-    loop {
-        heartbeat.beat();
-        let (calls, changed) = super::leases::calls();
-        for call in calls {
-            let frame = serde_json::value::RawValue::from_string(serde_json::to_string(&call)?)?;
-            serve::send(&mut socket, &Line::Frame { c: CALLS, frame })?;
-        }
-        if changed {
-            publish(&Event::Coordinator);
-        }
-        match receive(&mut socket)? {
-            Some(Line::Other(Own::Leases { grants })) => {
-                heard = Instant::now();
-                if super::leases::told(&grants) {
-                    publish(&Event::Coordinator);
+    let mut checked = Instant::now();
+    let result = crate::coordinator::link::drive(
+        &mut socket,
+        &link,
+        &lines,
+        |own| {
+            match own {
+                Own::Leases { grants } => {
+                    if super::leases::told(&grants) {
+                        publish(&Event::Coordinator);
+                    }
                 }
-            }
-            Some(Line::Frame { c: CALLS, frame }) => {
-                heard = Instant::now();
-                if let Ok(vendetta_protocol::Frame::Response { id, result, error }) =
-                    serde_json::from_str(frame.get())
-                    && super::leases::answered(id, result, error)
-                {
-                    publish(&Event::Coordinator);
-                }
-            }
-            Some(Line::Closed { c: CALLS, error }) => {
-                bail!(
-                    "The coordinator closed this worker's calls: {}",
-                    error.unwrap_or_default()
-                )
-            }
-            Some(Line::Other(Own::Ping)) => {
-                heard = Instant::now();
-                serve::send(&mut socket, &Line::Other(Own::Pong))?;
-            }
-            Some(Line::Other(Own::Pong)) => heard = Instant::now(),
-            Some(Line::Other(Own::Refused { error })) => {
-                bail!("The coordinator ended the link: {error}")
-            }
-            Some(Line::Other(Own::Update { revision })) => {
-                heard = Instant::now();
-                detached(
+                Own::Update { revision } => detached(
                     path,
                     &["update", "apply", "--revision", &revision, "--report"],
-                );
+                ),
+                Own::Rollback { revision } => {
+                    detached(path, &["update", "rollback", "--report", &revision])
+                }
+                Own::Refused { error } => bail!("The coordinator ended the link: {error}"),
+                other => bail!("Unexpected line from the coordinator: {other:?}"),
             }
-            Some(Line::Other(Own::Rollback { revision })) => {
-                heard = Instant::now();
-                detached(path, &["update", "rollback", "--report", &revision]);
+            Ok(())
+        },
+        || {
+            heartbeat.beat();
+            // Lease calls, each on a channel of its own; the answer is the
+            // leases module's to take.
+            let (calls, changed) = super::leases::calls();
+            if changed {
+                publish(&Event::Coordinator);
             }
-            // The worker serves no channels of the coordinator's yet (stage 3).
-            Some(Line::Open { c }) => {
-                heard = Instant::now();
-                serve::send(
-                    &mut socket,
-                    &Line::Closed {
-                        c,
-                        error: Some("This worker serves no channels yet".into()),
-                    },
-                )?;
+            for call in calls {
+                lease_call(&link, call);
             }
-            Some(_) => heard = Instant::now(),
-            None => {}
-        }
-        ensure!(heard.elapsed() < silence, "The coordinator went silent");
-        if pinged.elapsed() >= crate::coordinator::ping_every() {
-            pinged = Instant::now();
-            serve::send(&mut socket, &Line::Other(Own::Ping))?;
-        }
-        if checked.elapsed() >= check {
-            checked = Instant::now();
-            if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
-                let _ = socket.close(None);
-                let _ = socket.flush();
-                return Ok(());
+            if LEASE_ANSWERED.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                publish(&Event::Coordinator);
             }
-        }
-    }
+            // This worker's own changes, once each per pass.
+            let mut events: Vec<Event> = Vec::new();
+            while let Ok(event) = hooks.events.lock().unwrap().try_recv() {
+                if !events.contains(&event) {
+                    events.push(event);
+                }
+            }
+            for event in &events {
+                link.event(event);
+            }
+            if checked.elapsed() >= check {
+                checked = Instant::now();
+                if target(path).is_none_or(|(now, again)| now != url || again != *enrolled) {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        },
+    );
+    crate::worker::fleet::set_link(None);
+    crate::worker::fleet::changed(hooks);
+    let _ = socket.close(None);
+    let _ = socket.flush();
+    result
+}
+
+/// A lease call's answer changed what this worker holds since the last pass.
+static LEASE_ANSWERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// One lease call on a channel of its own, its answer the leases module's;
+/// on a thread, since the answer comes through the pass that asked.
+fn lease_call(link: &Arc<crate::coordinator::link::Link>, call: vendetta_protocol::Frame) {
+    let vendetta_protocol::Frame::Request { id, method, params } = call else {
+        return;
+    };
+    let link = link.clone();
+    let _ = thread::Builder::new()
+        .name("lease call".into())
+        .spawn(move || {
+            let (result, error) = match link
+                .lease()
+                .and_then(|mut lease| lease.call(&method, params, Duration::from_secs(15)))
+            {
+                Ok(result) => (Some(result), None),
+                Err(error) => (None, Some(format!("{error:#}"))),
+            };
+            if super::leases::answered(id, result, error) {
+                LEASE_ANSWERED.store(true, std::sync::atomic::Ordering::Release);
+            }
+        });
 }
 
 /// This worker's keys' public halves, base64 (`identity.rs`): its Ed25519

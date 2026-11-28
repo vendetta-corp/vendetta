@@ -114,6 +114,42 @@ def build_of(env):
         return json.loads(data.split(b'\n')[0])['result']
 
 
+# A harmless agent outside every tmux server, as hostless_control.py's: a
+# process named codex holding a pty, with its status record in the worker's state.
+AGENT = r'''
+import ctypes, json, os, pathlib, pty, select, sys, time
+state, ready = sys.argv[1:]
+if os.fork():
+    os._exit(0)
+os.setsid()
+pid, master = pty.fork()
+if pid == 0:
+    ctypes.CDLL(None).prctl(15, b"codex", 0, 0, 0)
+    me = os.getpid()
+    start = pathlib.Path(f"/proc/{me}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    hook = dict(provider="codex", pid=me, process_start=start, session_id="fleet-" + str(me),
+                state="idle", detail="Fixture ready", updated_ms=int(time.time() * 1000))
+    path = pathlib.Path(state) / (str(me) + ".json")
+    path.with_suffix(".tmp").write_text(json.dumps(hook))
+    path.with_suffix(".tmp").replace(path)
+    pathlib.Path(ready).write_text(str(me))
+    while os.read(0, 4096):
+        pass
+    os._exit(0)
+while True:
+    try:
+        if select.select([master], [], [], 1)[0] and not os.read(master, 4096):
+            break
+    except OSError:
+        break
+'''
+
+
+def kill(pid):
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, 9)
+
+
 def cli(env, config, *arguments):
     return subprocess.run([str(BINARY), '--config', str(config), *arguments], env=env,
                           capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -162,10 +198,27 @@ def main():
         stand_in.listen()
         stand_in.setblocking(False)
         workers = {}
+        # B launches into a stand-in terminal that starts the fixture agent where it is told.
+        fake_bin = temp / 'bin'
+        fake_bin.mkdir()
+        (fake_bin / 'codex').write_text('#!/bin/sh\nexit 0\n')
+        (fake_bin / 'codex').chmod(0o755)
+        launcher = temp / 'agent.py'
+        launcher.write_text(AGENT)
+        launched_ready = temp / 'b-launched'
+        terminal = temp / 'terminal'
+        terminal.write_text(f'#!{sys.executable}\nimport subprocess, sys\n'
+                            f'subprocess.run([sys.executable, {str(launcher)!r}, {str(temp / "b/state/vendetta")!r}, '
+                            f'{str(launched_ready)!r}], cwd=sys.argv[2], check=True)\n')
+        terminal.chmod(0o755)
         for name in ('a', 'b', 'n'):
             env = environment(name, COORDINATOR_POLL=200)
             config = temp / name / 'worker.toml'
             config.write_text(f'icons = "text"\n[plugins.host-tmux]\nsocket = {str(temp / name / "tmux.sock")!r}\n')
+            if name == 'b':
+                env['PATH'] = str(fake_bin) + os.pathsep + env['PATH']
+                config.write_text(config.read_text() + '[harnesses]\ndefault = "codex"\n[launch]\n'
+                                  f'terminal = [{json.dumps(str(terminal))}, "--directory", "{{cwd}}", "--"]\n')
             process = stack.enter_context(owned_worker.worker(
                 BINARY, str(temp / name / 'tmux.sock'), config, env, temp / f'{name}.log'))
             workers[name] = dict(env=env, config=config, process=process,
@@ -222,24 +275,89 @@ def main():
         assert '[coordinator]' in workers['a']['config'].read_text()
         print('PASS keys and the enrollment are 0600; the coordinator keeps only the token\'s digest')
 
-        workers['a']['process'].kill()
-        workers['a']['process'].wait(timeout=30)
-        waiting.wait(lambda: listed()['a']['state'] == 'unreachable', lambda: f'A still linked: {listed()}', 30)
-        assert listed()['b']['state'] == 'linked'
-        print('PASS killing A makes it unreachable')
+        # An agent on B, seen and reached from A through the coordinator.
+        b = workers['b']
+        project = temp / 'b-project'
+        (project / '.git').mkdir(parents=True)
+        ready = temp / 'b-agent-ready'
+        subprocess.run([sys.executable, str(launcher), str(temp / 'b/state/vendetta'), str(ready)],
+                       cwd=project, env=b['env'], check=True, timeout=10)
+        pid = int(waiting.wait(lambda: ready.exists() and ready.read_text(), 'The agent on B did not start'))
+        stack.callback(lambda: kill(pid))
+        own = waiting.wait(lambda: next((agent for agent in b['control'].call('list_agents')['agents']
+                                         if agent['pid'] == pid), None), 'B does not list its agent', 30)
+        assert not own['process_key'].startswith('vendetta:worker:'), own
+        a = workers['a']
 
-        b_token = json.loads((temp / 'b/state/vendetta/coordinator/enrollment.json').read_text())['token']
-        removed = subprocess.run([str(BINARY), 'coordinator', 'remove', 'b'], env=coordinator_env,
+        def from_a():
+            return next((agent for agent in a['control'].call('list_agents')['agents']
+                         if agent.get('worker') == b['id']), None)
+        seen = waiting.wait(from_a, lambda: f'A does not see B\'s agent: {a["control"].call("list_agents")}', 30)
+        assert seen['process_key'].startswith('vendetta:worker:') and seen['worker_name'] == 'b', seen
+        assert seen['session_id'] == own['session_id'] and seen['id'] != own['id'], seen
+        assert all(not agent['process_key'].startswith('vendetta:worker:')
+                   for agent in b['control'].call('list_agents')['agents']), 'B re-exported the fleet'
+        sent = a['control'].call('send_message', {'id': seen['id'], 'text': 'from A'})
+        assert sent['id'] == seen['id'] and sent['submitted'] is False and sent['reason'] == 'no_terminal', sent
+        renamed = a['control'].call('rename_agent', {'id': seen['id'], 'name': 'Named from A'})
+        assert renamed['conversation_key'].startswith('vendetta:worker:'), renamed
+        waiting.wait(lambda: any(agent['title'] == 'Named from A'
+                                 for agent in b['control'].call('list_agents')['agents']),
+                     'The rename did not reach B', 30)
+        history = a['control'].call('list_history')['entries']
+        assert any(entry.get('worker') == b['id'] for entry in history), history
+        print('PASS from A, B\'s agent lists with a worker: key, and a prompt and a rename reach B through the coordinator')
+
+        # A second agent on B, stopped from A.
+        second = temp / 'b-agent-second'
+        subprocess.run([sys.executable, str(launcher), str(temp / 'b/state/vendetta'), str(second)],
+                       cwd=project, env=b['env'], check=True, timeout=10)
+        other = int(waiting.wait(lambda: second.exists() and second.read_text(), 'The second agent did not start'))
+        stack.callback(lambda: kill(other))
+        target = waiting.wait(lambda: next((agent for agent in a['control'].call('list_agents')['agents']
+                                            if agent.get('worker') == b['id'] and agent['pid'] == other), None),
+                              'A does not see B\'s second agent', 30)
+        stopped = a['control'].call('close_agent', {'id': target['id']})
+        assert stopped['id'] == target['id'] and stopped['terminated'] is True, stopped
+        waiting.wait(lambda: not Path(f'/proc/{other}').exists(), 'The stop did not reach B\'s agent', 30)
+        print('PASS stopping B\'s agent from A ends it on B')
+
+        # Started on B from A, by naming B's place.
+        launched = a['control'].call('create_agent', {'provider': 'codex', 'cwd': str(project),
+                                                       'placement': 'terminal', 'place': 'b'})
+        assert launched['placement'] == 'terminal' and launched['project'] == 'b-project', launched
+        started = int(waiting.wait(lambda: launched_ready.exists() and launched_ready.read_text(),
+                                   'Nothing started on B', 30))
+        stack.callback(lambda: kill(started))
+        made = waiting.wait(lambda: next((agent for agent in a['control'].call('list_agents')['agents']
+                                          if agent.get('worker') == b['id'] and agent['pid'] == started), None),
+                            'A does not list the agent it started on B', 30)
+        assert made['process_key'].startswith('vendetta:worker:') and made['worker_name'] == 'b', made
+        assert any(agent['pid'] == started and not agent['process_key'].startswith('vendetta:worker:')
+                   for agent in b['control'].call('list_agents')['agents']), 'B does not list it as its own'
+        assert not any(agent['pid'] == started for agent in a['control'].call('list_agents')['agents']
+                       if agent.get('worker') is None), 'A lists B\'s agent as its own'
+        print('PASS create_agent {place: "b"} from A starts it on B, and A lists it under a worker: key')
+
+        b['process'].kill()
+        b['process'].wait(timeout=30)
+        waiting.wait(lambda: listed()['b']['state'] == 'unreachable', lambda: f'B still linked: {listed()}', 30)
+        assert listed()['a']['state'] == 'linked'
+        waiting.wait(lambda: from_a() is None, 'B\'s agent stayed in A\'s view', 30)
+        print('PASS killing B makes it unreachable, and drops its agent from A\'s view')
+
+        a_token = json.loads((temp / 'a/state/vendetta/coordinator/enrollment.json').read_text())['token']
+        removed = subprocess.run([str(BINARY), 'coordinator', 'remove', 'a'], env=coordinator_env,
                                  capture_output=True, text=True, timeout=30)
         assert removed.returncode == 0, removed
-        assert 'b' not in listed()
-        waiting.wait(lambda: workers['b']['control'].call('coordinator_status')['state'] == 'unreachable',
-                     'B still reads linked after its removal', 30)
-        hello = {'hello': {'worker_id': workers['b']['id'], 'token': b_token, 'protocol': 1,
+        assert 'a' not in listed()
+        waiting.wait(lambda: a['control'].call('coordinator_status')['state'] == 'unreachable',
+                     'A still reads linked after its removal', 30)
+        hello = {'hello': {'worker_id': a['id'], 'token': a_token, 'protocol': 1,
                            'version': welcome['version'], 'build': welcome['build']}}
         answer = link_line(port, hello)
         assert 'revoked' in answer['refused']['error'], answer
-        print('PASS removing B makes its token refused')
+        print('PASS removing A makes its token refused')
 
         # N has no table: it never dialed, and reads off.
         try:

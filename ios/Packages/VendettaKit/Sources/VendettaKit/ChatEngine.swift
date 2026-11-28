@@ -221,6 +221,7 @@ extension ChatState {
         case "people": return [.people(People(json: frame))]
         case "people_overview": return [.peopleOverview(frame["value"])]
         case "machines": return [.machinesChanged]
+        case "projects": return [.projectsChanged]
         case "push_registered": return [.pushRegistered]
         default: return []
         }
@@ -347,7 +348,7 @@ extension Topic {
             picture: t.emoji.map(ChatPicture.emoji) ?? t.image.map(ChatPicture.image),
             tools: t.tools.map { ToolCall(name: $0.name, detail: $0.detail, done: $0.done) },
             pins: t.pins.map { PagePin(page: $0.page, title: $0.title, blob: $0.blob) }, muted: t.muted, kept: t.kept,
-            reloadPending: t.reloadPending, staleMs: t.staleMs, deletesMs: t.deletesMs, machine: decoded(t.machine), declared: decoded(t.declared),
+            reloadPending: t.reloadPending, staleMs: t.staleMs, deletesMs: t.deletesMs, machine: decoded(t.machine), checkout: decoded(t.checkout), declared: decoded(t.declared),
             shared: decoded(t.shared), shares: decoded(t.shares) ?? [], start: decoded(t.start),
             conversation: t.conversation)
     }
@@ -355,7 +356,7 @@ extension Topic {
 
 extension ProjectGroup {
     init(kit g: KitProjectGroup) {
-        self.init(id: g.id, name: g.name, sharedBy: g.sharedBy, machine: decoded(g.machine))
+        self.init(id: g.id, name: g.name, sharedBy: g.sharedBy, machine: decoded(g.machine), projectId: g.projectId)
     }
 }
 

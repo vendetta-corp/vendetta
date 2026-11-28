@@ -1,0 +1,497 @@
+//! One worker ↔ coordinator link, as either end runs it, over
+//! `crates/link`'s envelope: channels this end opens to call the other
+//! (`lease`), channels the other opens into this end, each served by a local
+//! stream of control frames (`accept`), and events on channel 0 both ways.
+//! One thread owns the WebSocket ([`drive`]); everything else queues lines.
+
+use super::{Line, Own};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    io::{BufRead, BufReader, ErrorKind, Read, Write},
+    os::unix::net::UnixStream,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use tungstenite::{Message, WebSocket};
+use vendetta_link::{Channels, EVENTS, Side};
+use vendetta_protocol::{Event, Frame, Uncertain};
+
+/// Lines queued for the peer at most; past it, the link closes.
+const QUEUED: usize = 4096;
+
+enum Reply {
+    Done(Value),
+    Refused(String),
+    Uncertain(String),
+}
+
+/// Opens a local stream for a channel the peer opened: control frames in
+/// and out, as a connection to a control socket carries.
+pub type Accept = Box<dyn Fn() -> Result<UnixStream> + Send + Sync>;
+/// An event from the peer, on channel 0.
+pub type OnEvent = Box<dyn Fn(Event) + Send + Sync>;
+
+pub struct Link {
+    out: SyncSender<Vec<u8>>,
+    channels: Channels,
+    pending: Mutex<HashMap<(u32, u64), SyncSender<Reply>>>,
+    next_id: AtomicU64,
+    closed: AtomicBool,
+    /// The peer's channels into this end: the local stream serving each.
+    served: Mutex<HashMap<u32, UnixStream>>,
+    accept: Accept,
+    on_event: OnEvent,
+    seq: AtomicU64,
+}
+
+impl Link {
+    pub fn new(side: Side, accept: Accept, on_event: OnEvent) -> (Arc<Self>, Receiver<Vec<u8>>) {
+        let (out, lines) = mpsc::sync_channel(QUEUED);
+        (
+            Arc::new(Self {
+                out,
+                channels: Channels::new(side),
+                pending: Mutex::default(),
+                next_id: AtomicU64::new(1),
+                closed: AtomicBool::new(false),
+                served: Mutex::default(),
+                accept,
+                on_event,
+                seq: AtomicU64::new(0),
+            }),
+            lines,
+        )
+    }
+
+    pub fn closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    fn send_bytes(&self, line: Vec<u8>) -> Result<()> {
+        ensure!(!self.closed(), "coordinator_unreachable: the link is down");
+        if self.out.try_send(line).is_err() {
+            self.close();
+            bail!("coordinator_unreachable: the link stopped reading");
+        }
+        Ok(())
+    }
+
+    pub fn send(&self, line: &Line) -> Result<()> {
+        self.send_bytes(line.to_vec()?)
+    }
+
+    fn send_frame(&self, c: u32, frame: &Frame) -> Result<()> {
+        self.send_bytes(vendetta_link::frame_line(c, &serde_json::to_vec(frame)?))
+    }
+
+    /// Tells the peer of an event, on channel 0.
+    pub fn event(&self, event: &Event) {
+        let seq = self.seq.fetch_add(1, Ordering::Relaxed) + 1;
+        let _ = self.send_frame(
+            EVENTS,
+            &Frame::Event {
+                seq,
+                event: event.clone(),
+            },
+        );
+    }
+
+    /// Ends the link: every waiting call is uncertain, every served channel shut.
+    pub fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        for (_, waiter) in self.pending.lock().unwrap().drain() {
+            let _ = waiter.try_send(Reply::Uncertain("The coordinator's link ended".into()));
+        }
+        for (_, stream) in self.served.lock().unwrap().drain() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        self.channels.clear();
+    }
+
+    fn fail_channel(&self, c: u32, error: &str) {
+        let mut pending = self.pending.lock().unwrap();
+        let keys: Vec<_> = pending
+            .keys()
+            .filter(|(channel, _)| *channel == c)
+            .copied()
+            .collect();
+        for key in keys {
+            if let Some(waiter) = pending.remove(&key) {
+                let _ = waiter.try_send(Reply::Uncertain(error.to_owned()));
+            }
+        }
+    }
+
+    fn request(&self, c: u32, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        self.pending.lock().unwrap().insert((c, id), sender);
+        let frame = Frame::Request {
+            id,
+            method: method.into(),
+            params,
+        };
+        if let Err(error) = self.send_frame(c, &frame) {
+            self.pending.lock().unwrap().remove(&(c, id));
+            return Err(error);
+        }
+        match receiver.recv_timeout(timeout) {
+            Ok(Reply::Done(value)) => Ok(value),
+            Ok(Reply::Refused(error)) => Err(anyhow!(error)),
+            Ok(Reply::Uncertain(error)) => Err(Uncertain(error).into()),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&(c, id));
+                Err(Uncertain("The other side did not answer in time".into()).into())
+            }
+        }
+    }
+
+    /// A channel of this end's, said hello on, for a sequence of calls.
+    pub fn lease(self: &Arc<Self>) -> Result<Lease> {
+        let c = self
+            .channels
+            .allocate()
+            .context("coordinator_busy: every channel of the link is in use; try again")?;
+        let lease = Lease {
+            link: self.clone(),
+            c,
+        };
+        self.send(&Line::Open { c })?;
+        self.request(
+            c,
+            "hello",
+            json!({"plugin": "coordinator-link", "protocol": vendetta_protocol::PROTOCOL}),
+            Duration::from_secs(10),
+        )
+        .map_err(|error| anyhow!("{error:#}"))?;
+        Ok(lease)
+    }
+
+    /// One line from the peer; the link's own lines go back to the caller.
+    pub fn received(self: &Arc<Self>, line: Line) -> Result<Option<Own>> {
+        match line {
+            Line::Other(own) => return Ok(Some(own)),
+            Line::Open { c } => {
+                if let Err(error) = self.open_served(c) {
+                    self.send(&Line::Closed {
+                        c,
+                        error: Some(format!("{error:#}")),
+                    })?;
+                }
+            }
+            Line::Frame { c, frame } => {
+                if self.channels.ours(c) && c != EVENTS {
+                    let frame: Frame =
+                        serde_json::from_str(frame.get()).context("Invalid frame")?;
+                    if let Frame::Response { id, result, error } = frame
+                        && let Some(waiter) = self.pending.lock().unwrap().remove(&(c, id))
+                    {
+                        let _ = waiter.try_send(match (result, error) {
+                            (_, Some(error)) => Reply::Refused(error),
+                            (result, None) => Reply::Done(result.unwrap_or(Value::Null)),
+                        });
+                    }
+                } else if c == EVENTS {
+                    if let Ok(Frame::Event { event, .. }) = serde_json::from_str(frame.get()) {
+                        (self.on_event)(event);
+                    }
+                } else {
+                    self.write_served(c, frame.get().as_bytes());
+                }
+            }
+            Line::Close { c } => {
+                if let Some(stream) = self.served.lock().unwrap().remove(&c) {
+                    // Its reader sees the end and says it closed.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+            }
+            Line::Closed { c, error } => {
+                self.fail_channel(c, error.as_deref().unwrap_or("Channel closed"));
+                self.channels.reuse(c);
+            }
+            // No pipes cross this link yet.
+            Line::Pipe(_) => {}
+        }
+        Ok(None)
+    }
+
+    fn open_served(self: &Arc<Self>, c: u32) -> Result<()> {
+        let mut served = self.served.lock().unwrap();
+        self.channels.accept(c)?;
+        let stream = match (self.accept)() {
+            Ok(stream) => stream,
+            Err(error) => {
+                self.channels.ended(c);
+                return Err(error);
+            }
+        };
+        let reader = stream.try_clone()?;
+        served.insert(c, stream);
+        let link = self.clone();
+        thread::Builder::new()
+            .name("coordinator channel".into())
+            .spawn(move || link.forward(c, reader))?;
+        Ok(())
+    }
+
+    fn write_served(&self, c: u32, frame: &[u8]) {
+        let stream = self
+            .served
+            .lock()
+            .unwrap()
+            .get(&c)
+            .and_then(|stream| stream.try_clone().ok());
+        let written = stream.context("No such channel").and_then(|mut stream| {
+            ensure!(
+                frame.len() < vendetta_protocol::MAX_FRAME,
+                "Control frame is too large"
+            );
+            stream.write_all(frame)?;
+            stream.write_all(b"\n")?;
+            Ok(())
+        });
+        if written.is_err()
+            && let Some(stream) = self.served.lock().unwrap().remove(&c)
+        {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    /// Copies a served channel's local frames to the peer, then says it closed.
+    fn forward(&self, c: u32, stream: UnixStream) {
+        let mut reader = BufReader::new(stream);
+        let error = loop {
+            match vendetta_link::read_line(&mut reader) {
+                Ok(Some(frame)) => {
+                    if self
+                        .send_bytes(vendetta_link::frame_line(c, &frame))
+                        .is_err()
+                    {
+                        break None;
+                    }
+                }
+                Ok(None) => break None,
+                Err(error) => break Some(format!("{error:#}")),
+            }
+        };
+        {
+            let mut served = self.served.lock().unwrap();
+            served.remove(&c);
+            self.channels.ended(c);
+        }
+        let _ = self.send(&Line::Closed { c, error });
+    }
+}
+
+/// A channel this end opened; closed when dropped.
+pub struct Lease {
+    link: Arc<Link>,
+    c: u32,
+}
+
+impl Lease {
+    pub fn call(&mut self, method: &str, params: Value, timeout: Duration) -> Result<Value> {
+        self.link.request(self.c, method, params, timeout)
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let _ = self.link.send(&Line::Close { c: self.c });
+        self.link.fail_channel(self.c, "Channel closed");
+    }
+}
+
+/// Runs a link on `socket` until it ends: queued lines out, the peer's in,
+/// pings both ways. `own` takes the link's own lines; `tick` runs between
+/// reads and ends the link when it returns false. The socket's read timeout
+/// must be short: it is how often the queue is drained.
+pub fn drive<S: Read + Write>(
+    socket: &mut WebSocket<S>,
+    link: &Arc<Link>,
+    lines: &Receiver<Vec<u8>>,
+    mut own: impl FnMut(Own) -> Result<()>,
+    mut tick: impl FnMut() -> Result<bool>,
+) -> Result<()> {
+    let silence = super::silence();
+    let (mut heard, mut pinged) = (Instant::now(), Instant::now());
+    let result = (|| -> Result<()> {
+        loop {
+            ensure!(!link.closed(), "The link was closed");
+            while let Ok(line) = lines.try_recv() {
+                socket.write(Message::text(String::from_utf8(line)?))?;
+            }
+            socket.flush()?;
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    heard = Instant::now();
+                    let line = Line::parse(text.as_bytes()).context("Invalid link line")?;
+                    match link.received(line)? {
+                        Some(Own::Ping) => link.send(&Line::Other(Own::Pong))?,
+                        Some(Own::Pong) => {}
+                        Some(other) => own(other)?,
+                        None => {}
+                    }
+                }
+                Ok(Message::Close(_)) => return Ok(()),
+                Ok(_) => heard = Instant::now(),
+                Err(tungstenite::Error::Io(error))
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            }
+            ensure!(heard.elapsed() < silence, "The other side went silent");
+            if pinged.elapsed() >= super::ping_every() {
+                pinged = Instant::now();
+                link.send(&Line::Other(Own::Ping))?;
+            }
+            if !tick()? {
+                return Ok(());
+            }
+        }
+    })();
+    link.close();
+    result
+}
+
+/// Serves control frames on a local stream with `handle`, as a control
+/// socket would: the far end of what [`Accept`] returns, for an end that
+/// answers a channel in-process.
+pub fn serve_frames(
+    stream: UnixStream,
+    handle: impl Fn(&str, Value) -> Result<Value> + Send + Sync + 'static,
+) -> Result<()> {
+    let handle = Arc::new(handle);
+    let writer = Arc::new(Mutex::new(stream.try_clone()?));
+    let mut reader = BufReader::new(stream);
+    loop {
+        let Some(frame) = vendetta_protocol::read_frame(&mut reader)? else {
+            return Ok(());
+        };
+        let Frame::Request { id, method, params } = frame else {
+            continue;
+        };
+        // Each request answers on its own, so a slow fan-out holds up none behind it.
+        let (handle, writer) = (handle.clone(), writer.clone());
+        thread::Builder::new()
+            .name("coordinator call".into())
+            .spawn(move || {
+                let result = if method == "hello" {
+                    Ok(json!({"protocol": vendetta_protocol::PROTOCOL, "tmux_socket": ""}))
+                } else {
+                    handle(&method, params)
+                };
+                let frame = Frame::response(id, result, "The answer is too large");
+                let _ = vendetta_protocol::write_frame(&mut *writer.lock().unwrap(), &frame);
+            })?;
+        let _ = reader.fill_buf();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two ends joined in memory: what one queues, the other receives.
+    fn pump(lines: Receiver<Vec<u8>>, to: Arc<Link>) {
+        thread::spawn(move || {
+            for line in lines {
+                let line = Line::parse(&line).unwrap();
+                let _ = to.received(line);
+            }
+        });
+    }
+
+    fn end(
+        side: Side,
+        name: &'static str,
+        events: SyncSender<Event>,
+    ) -> (Arc<Link>, Receiver<Vec<u8>>) {
+        Link::new(
+            side,
+            Box::new(move || {
+                let (near, far) = UnixStream::pair()?;
+                thread::spawn(move || {
+                    serve_frames(far, move |method, params| {
+                        Ok(json!({"answered_by": name, "method": method, "params": params}))
+                    })
+                });
+                Ok(near)
+            }),
+            Box::new(move |event| {
+                let _ = events.send(event);
+            }),
+        )
+    }
+
+    #[test]
+    fn either_end_opens_channels_and_calls_the_other() {
+        let (to_worker, worker_events) = mpsc::sync_channel(8);
+        let (to_coordinator, coordinator_events) = mpsc::sync_channel(8);
+        let (worker, worker_out) = end(Side::Dialer, "worker", to_worker);
+        let (coordinator, coordinator_out) = end(Side::Listener, "coordinator", to_coordinator);
+        pump(worker_out, coordinator.clone());
+        pump(coordinator_out, worker.clone());
+        let mut up = worker.lease().unwrap();
+        let mut down = coordinator.lease().unwrap();
+        let answer = up
+            .call("fleet_list", json!({"x": 1}), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(answer["answered_by"], "coordinator");
+        assert_eq!(answer["params"], json!({"x": 1}));
+        let answer = down
+            .call("list_agents", json!({}), Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(answer["answered_by"], "worker");
+        // Many at once, each on its own channel.
+        let calls: Vec<_> = (0..8)
+            .map(|n| {
+                let worker = worker.clone();
+                thread::spawn(move || {
+                    worker
+                        .lease()
+                        .unwrap()
+                        .call("m", json!({"n": n}), Duration::from_secs(5))
+                        .unwrap()["params"]["n"]
+                        .clone()
+                })
+            })
+            .collect();
+        let mut seen: Vec<i64> = calls
+            .into_iter()
+            .map(|c| c.join().unwrap().as_i64().unwrap())
+            .collect();
+        seen.sort_unstable();
+        assert_eq!(seen, (0..8).collect::<Vec<_>>());
+        worker.event(&Event::Agents);
+        coordinator.event(&Event::History);
+        assert_eq!(
+            coordinator_events
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap(),
+            Event::Agents
+        );
+        assert_eq!(
+            worker_events.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Event::History
+        );
+        // A closed link fails what waits, and refuses what comes.
+        coordinator.close();
+        assert!(
+            down.call("list_agents", json!({}), Duration::from_secs(5))
+                .is_err()
+        );
+        assert!(coordinator.lease().is_err());
+    }
+}

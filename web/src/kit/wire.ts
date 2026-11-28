@@ -1505,15 +1505,6 @@ export interface HistoryEntry {
 	shared?: SharedFrom;
 }
 
-/**
- * What `agents projects` replied before [`ProjectChoices`]: the apps read it
- * until they move to those, then it goes (#40).
- */
-export interface Project {
-	name: string;
-	cwd: string;
-}
-
 /** Why a project's agent cannot start on a place (docs/protocol.md, "Projects"). */
 export type ProjectRefusal = "project_unknown" | "place_unknown" | "project_no_checkout" | "project_unreachable";
 

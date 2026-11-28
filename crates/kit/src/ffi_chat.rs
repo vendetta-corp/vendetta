@@ -286,8 +286,8 @@ pub struct KitPin {
     pub blob: String,
 }
 
-/// A chat as the app holds it; `machine`, `declared`, `shared`, and `shares`
-/// as their wire JSON.
+/// A chat as the app holds it; `machine`, `checkout`, `declared`, `shared`,
+/// and `shares` as their wire JSON.
 #[derive(uniffi::Record)]
 pub struct KitTopic {
     pub id: String,
@@ -309,6 +309,7 @@ pub struct KitTopic {
     pub stale_ms: Option<i64>,
     pub deletes_ms: Option<i64>,
     pub machine: Option<String>,
+    pub checkout: Option<String>,
     pub declared: Option<String>,
     pub shared: Option<String>,
     pub shares: Option<String>,
@@ -360,6 +361,7 @@ fn topic(t: &Topic) -> KitTopic {
         stale_ms: t.stale_ms,
         deletes_ms: t.deletes_ms,
         machine: some_json(&t.machine),
+        checkout: some_json(&t.checkout),
         declared: some_json(&t.declared),
         shared: some_json(&t.shared),
         shares: (!t.shares.is_empty()).then(|| json(&t.shares)),
@@ -374,6 +376,8 @@ pub struct KitProjectGroup {
     pub name: String,
     pub shared_by: Option<String>,
     pub machine: Option<String>,
+    /// The project record it is; none for another person's shared project.
+    pub project_id: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -630,6 +634,7 @@ fn report(chat: &mut Chat, effects: Vec<Effect>, everything: bool) -> KitReport 
                     name: g.name.clone(),
                     shared_by: g.shared_by.clone(),
                     machine: some_json(&g.machine),
+                    project_id: g.project_id.clone(),
                 })
                 .collect()
         }),
