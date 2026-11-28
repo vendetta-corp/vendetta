@@ -51,10 +51,61 @@ pub fn install(publish: Publish) {
 }
 
 fn changed() {
+    vendetta_secrets::page::synced_changed();
     if let Some(publish) = PUBLISH.lock().unwrap().as_ref() {
         publish(&Event::Secrets {
             changed: Vec::new(),
         });
+    }
+}
+
+/// What the Secrets page shows of them: the coordinator's list, or while it
+/// is unreachable the copies kept here.
+pub struct Page;
+
+impl vendetta_secrets::Synced for Page {
+    fn list(&self) -> Option<Vec<vendetta_secrets::SyncedRow>> {
+        let me = me().ok()?;
+        let rows = match list() {
+            Ok(answer) => answer["credentials"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|entry| vendetta_secrets::SyncedRow {
+                    name: entry["name"].as_str().unwrap_or_default().to_owned(),
+                    version: entry["version"].as_u64().unwrap_or_default(),
+                    holders: entry["holders"].as_array().map_or(0, Vec::len),
+                    here: entry["here"] == true,
+                    pending: entry["pending_workers"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|worker| {
+                            (
+                                worker["id"].as_str().unwrap_or_default().to_owned(),
+                                worker["name"].as_str().unwrap_or_default().to_owned(),
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+            Err(_) => held()
+                .into_iter()
+                .filter_map(|name| kept(&name))
+                .map(|sealed| vendetta_secrets::SyncedRow {
+                    here: sealed.keys.contains_key(&me),
+                    holders: sealed.keys.len(),
+                    version: sealed.version,
+                    name: sealed.name,
+                    pending: Vec::new(),
+                })
+                .collect(),
+        };
+        Some(rows)
+    }
+
+    fn approve(&self, name: &str, worker: &str) -> Result<()> {
+        approve(name, worker).map(drop)
     }
 }
 
@@ -74,6 +125,8 @@ fn ask(method: &str, params: Value) -> Result<Value> {
 /// The coordinator said each credential's version: fetch those newer than
 /// the copy kept here and sealed to this worker.
 pub fn told(versions: Vec<(String, u64)>) {
+    // Who holds each, and who waits, may have changed with them.
+    vendetta_secrets::page::synced_changed();
     let stale: Vec<String> = versions
         .into_iter()
         .filter(|(name, version)| {

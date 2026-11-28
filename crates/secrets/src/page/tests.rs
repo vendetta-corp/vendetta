@@ -33,6 +33,7 @@ fn the_page_and_its_contribution_pass_the_workers_checks() {
             "confirm",
             "providers",
             "credentials",
+            "synced",
             "vaults",
             "saves",
             "free",
@@ -1017,4 +1018,32 @@ fn every_published_action_runs() {
             .act(&Who::Owner, on["action"].as_str().unwrap(), args)
             .unwrap_or_else(|error| panic!("{on}: {error:#}"));
     }
+}
+
+#[test]
+fn synced_credentials_show_who_holds_each_and_give_it_to_a_worker_waiting() {
+    let mut drawn = Drawn::new(false);
+    let page = drawn.page();
+    let row = &page["nodes"]["synced:claude"];
+    assert_eq!(row["title"], "claude");
+    assert_eq!(row["detail"], "Version 3 · on 2 workers");
+    let action = &row["actions"][0];
+    assert_eq!(action["label"], "Give to lab");
+    assert_eq!(
+        action["on"],
+        json!({"action": "synced_approve", "args": {"name": "claude", "worker": "ffeeddccbbaa9988"}})
+    );
+    assert_eq!(action["ask"]["title"], "Give claude to lab?");
+    // From a worker that does not hold it, nothing to give.
+    drawn.synced.as_mut().unwrap()[0].here = false;
+    let page = drawn.page();
+    assert_eq!(page["nodes"]["synced:claude"]["actions"], json!([]));
+    // No coordinator: no section at all.
+    drawn.synced = None;
+    let page = drawn.page();
+    assert!(!children(&page, "top").contains(&"synced".to_owned()));
+    // Joined, none synced: the section says so.
+    drawn.synced = Some(Vec::new());
+    let page = drawn.page();
+    assert_eq!(page["nodes"]["synced:empty"]["kind"], "text");
 }

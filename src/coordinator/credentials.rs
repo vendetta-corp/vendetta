@@ -73,6 +73,12 @@ impl Credentials {
         self.version.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// Workers came or went: every link is told the versions again, so
+    /// each worker's page shows who waits.
+    pub fn workers_changed(&self) {
+        self.changed();
+    }
+
     fn file(&self, name: &str) -> PathBuf {
         self.dir.join(format!("{name}.json"))
     }
@@ -261,13 +267,18 @@ pub fn serve(
                 .all()
                 .into_iter()
                 .map(|sealed| {
-                    let pending: Vec<&str> = enrolled
+                    let waiting: Vec<&(String, String, String)> = enrolled
                         .iter()
                         .filter(|(id, _, _)| !sealed.keys.contains_key(id))
-                        .map(|(id, _, _)| id.as_str())
+                        .collect();
+                    let pending: Vec<&str> = waiting.iter().map(|(id, _, _)| id.as_str()).collect();
+                    let names: Vec<Value> = waiting
+                        .iter()
+                        .map(|(id, name, _)| json!({"id": id, "name": name}))
                         .collect();
                     json!({"name": sealed.name, "version": sealed.version,
-                        "holders": sealed.keys.keys().collect::<Vec<_>>(), "pending": pending})
+                        "holders": sealed.keys.keys().collect::<Vec<_>>(), "pending": pending,
+                        "pending_workers": names})
                 })
                 .collect();
             json!({"credentials": list})
