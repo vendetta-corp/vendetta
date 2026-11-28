@@ -2212,6 +2212,7 @@ vendetta_harness::both_ways! {
                 inode: metadata.ino(),
                 machine: None,
                 peer: None,
+                worker: None,
             };
             reference.digest = record_digest(&reference, record.as_bytes());
             assert!(read_final(&reference).is_err());
