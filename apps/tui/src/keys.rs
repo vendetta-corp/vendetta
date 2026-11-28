@@ -87,6 +87,7 @@ actions! {
     Mute: "Mute or unmute the selected or tagged agents; muted, only their own alerts and timers reach you" => ["d"],
     Keep: "Keep the selected or tagged conversations, or stop keeping them; auto-delete never deletes a kept one" => ["P"],
     TeamChoice: "Team model & effort: what the selected manager's new agents run on, by provider" => ["E"],
+    EditProject: "Edit the selected project: its name, colour, and default place" => ["Y"],
     Trust: "Trust the selected project's vendetta.toml, approve what it added, or stop trusting it, after a confirmation listing what it runs" => ["A"],
     Native: "Open native tmux chooser" => ["b"],
     Quit: "Close chooser / return from help" => ["q"],
@@ -412,6 +413,7 @@ impl<'de> Deserialize<'de> for Keys {
             (Action::Release, "M"),
             (Action::TeamChoice, "E"),
             (Action::Trust, "A"),
+            (Action::EditProject, "Y"),
             (Action::OtherPlace, "'"),
         ] {
             if !overrides.bindings.contains_key(&action)
@@ -647,6 +649,7 @@ impl Keys {
                     CloseTagged,
                     Stop,
                     Rename,
+                    EditProject,
                     Absorb,
                     Release,
                     Mute,
