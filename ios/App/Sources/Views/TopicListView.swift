@@ -1665,6 +1665,7 @@ struct SkeletonRow: View {
 }
 
 struct ProjectHeader: View {
+    @Environment(AppModel.self) private var model
     var section: TreeSection
     /// Its agents by state; without it, how many chats it shows.
     var summary: ProjectSummary? = nil
@@ -1696,6 +1697,7 @@ struct ProjectHeader: View {
             if let need { FileNeedTag(need: need) }
             if let status = section.status { ProjectStatusTag(status: status) }
             GroupMark(project: section.title)
+            WorkerMark(names: model.workerNames(section.topics))
             if let summary, let fit {
                 switch fit.counts {
                 case .full: ProjectCounts(summary: summary)
@@ -1926,6 +1928,7 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
+                    WorkerMark(name: model.workerName(topic))
                     SharedMark(shared: topic.shared)
                     SharesMark(shares: topic.shares)
                 }
@@ -1971,6 +1974,7 @@ struct TopicRow: View {
                     ReloadMark(topic: topic)
                     DeclaredMark(declared: topic.declared, state: false)
                     MachineMark(machine: inProject && topic.machine?.dimmed != true ? nil : topic.machine, name: !inProject)
+                    WorkerMark(name: model.workerName(topic))
                     SharedMark(shared: topic.shared, name: false)
                     SharesMark(shares: topic.shares)
                     if let busy = model.renaming.contains(topic.id) ? "Renaming"
@@ -2589,6 +2593,31 @@ struct MachineMark: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(model.simple ? "Container \(machine.name)" : machine.accessibilityLabel)
             .accessibilityIdentifier("machine-mark")
+        }
+    }
+}
+
+/// Which of the coordinator's workers an agent runs on, or a project's agents do: a
+/// quiet label, shown only while there is more than one worker.
+struct WorkerMark: View {
+    var names: [String]
+
+    init(name: String?) { names = name.map { [$0] } ?? [] }
+    init(names: [String]) { self.names = names }
+
+    var body: some View {
+        if !names.isEmpty {
+            HStack(spacing: 2) {
+                Image(systemName: "server.rack")
+                Text(names.joined(separator: ", ")).lineLimit(1)
+            }
+            .font(.caption)
+            .foregroundStyle(Quiet.faint)
+            // The title keeps its room first.
+            .layoutPriority(-1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(names.count == 1 ? "On \(names[0])" : "On \(names.joined(separator: " and "))")
+            .accessibilityIdentifier("worker-mark-\(names.joined(separator: "-"))")
         }
     }
 }

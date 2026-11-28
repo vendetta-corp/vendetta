@@ -96,7 +96,7 @@ Events (`type`):
   has none either and is keyed by its name.
 - `projects` `{}`: a project record changed (its name, colour, default place, or checkouts):
   read `agents projects` again.
-- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,checkout?,start?,conversation?}}`:
+- `topic` `{topic:{id,title,state,group,master,manager,managers?,read,created_ms,avatar?,tools?,pins?,muted,kept,ephemeral,reload_pending,stale_ms?,deletes_ms?,machine?,worker?,checkout?,start?,conversation?}}`:
   created, renamed, given a picture, muted, unmuted, kept, or no longer kept. `checkout`
   `{place, path, name}` is the checkout or worktree its agent works in, `name` its folder's:
   apps group a project's chats by it (`place` and `path`), absent in Chats and for another
@@ -167,6 +167,9 @@ Events (`type`):
   exited and it takes no input until it runs). Clients show a machine badge with its name on the chat's rows
   and header, and the state when it is not `running`; a `topic` event follows
   each change. History entries and overview agents carry the same `machine`.
+  `worker`: see [Workers](#workers). Clients show its name as a quiet label on the chat's
+  row, and on a project's header the workers of its chats, only while `workers` lists more
+  than one; a `topic` event follows each change.
   `shared` `{by,state}`, only for a chat of a project another person shares (see
   [Shares](#shares)): `by` their display name, `state` `linked` or `unreachable` (the
   last state reported, and no input). A shared project is full access: the chat works as
@@ -320,8 +323,9 @@ the client sends).
 
 ### Workers
 
-A topic another worker of the coordinator runs carries `worker: {id, name}`, absent for
-the server's own: what a chat shows as the worker it runs on.
+A topic on a coordinator's app carries `worker: {id, name}`, the worker its agent runs on:
+another worker's, or, for the worker the app is relayed through, its own; absent off a
+coordinator.
 
 `workers` is `[{id, name, url}]`: every worker of the server's
 [coordinator](/building/protocol/#coordinator) and its endpoint's `wss://…/v1`, absent from a

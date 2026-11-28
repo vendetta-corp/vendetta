@@ -237,6 +237,9 @@ pub(crate) struct State {
     machines: HashMap<String, wire::AgentMachine>,
     /// Each chat's worker, when another worker of the coordinator runs it.
     topic_workers: HashMap<String, wire::TopicWorker>,
+    /// On the coordinator's own app, the worker it is relayed through, whose
+    /// own entries name no worker.
+    own_worker: Option<wire::TopicWorker>,
     /// Each project record's name by id, as `list_projects` last gave it.
     project_names: HashMap<String, String>,
     /// The checkout of each chat whose agent works in one.
@@ -383,6 +386,7 @@ impl Hub {
                 deletes: HashMap::new(),
                 machines: HashMap::new(),
                 topic_workers: HashMap::new(),
+                own_worker: None,
                 checkouts: HashMap::new(),
                 project_names: HashMap::new(),
                 shared: HashMap::new(),

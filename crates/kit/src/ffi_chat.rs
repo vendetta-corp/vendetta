@@ -286,8 +286,8 @@ pub struct KitPin {
     pub blob: String,
 }
 
-/// A chat as the app holds it; `machine`, `checkout`, `declared`, `shared`,
-/// and `shares` as their wire JSON.
+/// A chat as the app holds it; `machine`, `worker`, `checkout`, `declared`,
+/// `shared`, and `shares` as their wire JSON.
 #[derive(uniffi::Record)]
 pub struct KitTopic {
     pub id: String,
@@ -309,6 +309,7 @@ pub struct KitTopic {
     pub stale_ms: Option<i64>,
     pub deletes_ms: Option<i64>,
     pub machine: Option<String>,
+    pub worker: Option<String>,
     pub checkout: Option<String>,
     pub declared: Option<String>,
     pub shared: Option<String>,
@@ -361,6 +362,7 @@ fn topic(t: &Topic) -> KitTopic {
         stale_ms: t.stale_ms,
         deletes_ms: t.deletes_ms,
         machine: some_json(&t.machine),
+        worker: some_json(&t.worker),
         checkout: some_json(&t.checkout),
         declared: some_json(&t.declared),
         shared: some_json(&t.shared),
