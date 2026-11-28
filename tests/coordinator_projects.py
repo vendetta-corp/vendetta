@@ -248,7 +248,7 @@ def main():
         def settled():
             passes[0] += 1
             return passes[0] >= 8 and remote_on_b().get('state') == 'running'
-        waiting.wait(settled, 'B did not settle', 30, every=.5)
+        waiting.wait(settled, lambda: f'B did not settle: {remote_on_b()} {agents(b)}', 30, every=.5)
         assert len(agents(b)) == on_b, (on_b, agents(b))
         assert remote_on_b().get('place') == 'host', remote_on_b()
         print('PASS master_worker = "b" moves the file to B: its binding comes along, nothing starts again')
