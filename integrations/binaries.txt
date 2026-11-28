@@ -1,0 +1,48 @@
+# What an install holds, in the order it is placed: install.sh installs from this list, and a
+# release (`vendetta release publish`) packs it from an install.
+#
+# `bin NAME`: an executable in the install's bin folder, built as target/release/NAME.
+# `data PATH`: a folder under the install's data folder (share/vendetta), replaced whole.
+# Flags after the name:
+#   `install`        runs `NAME install` once it is placed, before `vendetta` is replaced
+#                    (a harness's hooks and Mod name its binary).
+#   `optional`       built only where its platform allows; a release carries it when installed.
+#   `from=PATH`      installed from PATH in the repository, not target/release/NAME.
+bin vendetta-harness-codex install
+bin vendetta-harness-claude install
+bin vendetta
+bin vendetta-tui
+bin vendetta-app
+bin vendetta-telegram
+bin vendetta-discord
+bin vendetta-hud-kitty
+bin vendetta-host-tmux
+bin vendetta-host-kitty
+bin vendetta-provision-docker
+bin vendetta-provision-podman
+bin vendetta-provision-ssh
+bin vendetta-shortcuts
+bin vendetta-dictation
+bin vendetta-webhooks
+bin vendetta-ntfy
+bin vendetta-desktop-alerts
+bin vendetta-speech
+bin vendetta-personal-hub
+bin vendetta-claude-proxy
+bin vendetta-git-proxy
+bin vendetta-tailscale
+bin vendetta-github
+bin vendetta-dashboard
+bin vendetta-diff
+bin vendetta-apps
+bin vendetta-proton-pass
+bin vendetta-forges
+bin vendetta-harness-gemini
+bin vendetta-harness-aider
+bin vendetta-harness-opencode
+bin vendetta-harness-omp
+bin vendetta-hud optional
+bin vendetta-dictation-hyprland optional
+bin vendetta-master-autostart from=integrations/master-autostart
+data web
+data marketplace/vendetta

@@ -17,6 +17,7 @@ mod projects;
 mod proxies;
 mod scheduling;
 mod secrets;
+mod update;
 mod worker;
 
 use vendetta_media as media;
@@ -238,6 +239,16 @@ enum Action {
         /// The harness, as its plugin `harness-ID` declares it.
         id: String,
     },
+    /// Publish this install as a signed release, or show this worker's release key.
+    Release {
+        #[command(subcommand)]
+        command: update::Release,
+    },
+    /// Install a release, or return to what the last one replaced.
+    Update {
+        #[command(subcommand)]
+        command: update::Update,
+    },
     /// A command a plugin registers, such as `tui`.
     #[command(external_subcommand)]
     Plugin(Vec<String>),
@@ -439,6 +450,12 @@ fn main() -> Result<()> {
     }
     if let Some(Action::Install { id }) = &cli.command {
         return plugins::install_harness(cli.config.clone(), id);
+    }
+    if let Some(Action::Release { command }) = cli.command {
+        return update::release(cli.config, command);
+    }
+    if let Some(Action::Update { command }) = cli.command {
+        return update::update(cli.config, command);
     }
     if let Some(Action::Config { command }) = cli.command {
         return worker::config_reload::command(cli.config, command);

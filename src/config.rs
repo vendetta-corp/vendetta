@@ -54,6 +54,16 @@ pub struct Config {
     pub worker: Worker,
     /// The coordinator this worker joined (`vendetta coordinator join`); none: it works alone.
     pub coordinator: Option<crate::worker::coordinator::Settings>,
+    /// The releases `vendetta update apply` installs.
+    pub updates: Updates,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Updates {
+    /// The Ed25519 keys (base64) whose releases this worker installs, beside
+    /// its own (`vendetta release key` on the computer that publishes them).
+    pub release_keys: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -105,6 +115,7 @@ impl Default for Config {
             secrets: vendetta_protocol::secrets::Policy::default(),
             coordinator: None,
             worker: Worker::default(),
+            updates: Updates::default(),
         }
     }
 }
