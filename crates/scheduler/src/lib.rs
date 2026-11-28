@@ -1319,11 +1319,11 @@ pub struct Committed {
 /// Saves `state`, which held `before`: alone, to `state.json`; with a
 /// coordinator, recorded there first, each record's target as it answered.
 fn store(agents: &dyn Agents, paths: &Paths, before: &[Record], state: &mut State) -> Result<()> {
-    if agents.coordinated().is_some() {
-        let changes = changes(before, &state.records);
-        if changes.is_empty() {
-            return Ok(());
-        }
+    let changes = match agents.coordinated() {
+        Some(_) => changes(before, &state.records),
+        None => Vec::new(),
+    };
+    if !changes.is_empty() {
         let committed = agents.commit(&changes)?;
         for kept in committed.records {
             if let Some(record) = state
