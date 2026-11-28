@@ -45,6 +45,8 @@ struct File {
 pub struct Fleet {
     /// Workers linked now.
     pub linked: HashSet<String>,
+    /// When each linked worker's link began.
+    pub linked_since_ms: HashMap<String, i64>,
     /// When each unlinked worker's link ended, or the coordinator started,
     /// whichever is later.
     pub gone_since_ms: HashMap<String, i64>,
@@ -173,15 +175,20 @@ impl Leases {
                 .cloned()
                 .unwrap_or_else(|| none(self.started_ms + self.ttl_ms)));
         }
-        // The Master's worker goes first while it is linked and runs the plugin.
+        // The Master's worker goes first while it is linked and runs the
+        // plugin, and for a third of a TTL after it links, so it can ask first.
         if let Some(preferred) = &fleet.preferred
             && preferred != worker
             && fleet.linked.contains(preferred)
-            && state
+            && (state
                 .wanted
                 .get(job)
                 .and_then(|wanted| wanted.get(preferred))
                 .is_some_and(|asked| now - asked < self.ttl_ms)
+                || fleet
+                    .linked_since_ms
+                    .get(preferred)
+                    .is_some_and(|since| now - since < self.ttl_ms / 3))
         {
             return Ok(state.grants.get(job).cloned().unwrap_or_else(|| none(0)));
         }
@@ -341,6 +348,7 @@ mod tests {
     fn fleet(linked: &[&str], preferred: Option<&str>) -> Fleet {
         Fleet {
             linked: linked.iter().map(|id| (*id).to_owned()).collect(),
+            linked_since_ms: HashMap::new(),
             gone_since_ms: HashMap::new(),
             preferred: preferred.map(str::to_owned),
         }
@@ -447,6 +455,13 @@ mod tests {
         );
         leases.release(A, "personal-hub", 1).unwrap();
         leases.acquire(A, "personal-hub", &both, now + 1).unwrap();
+        // Just linked, A has not asked yet: B waits a third of a TTL for it.
+        let job = "chat:discord:9";
+        let mut fresh = fleet(&[A, B], Some(A));
+        fresh.linked_since_ms.insert(A.into(), now);
+        assert_eq!(leases.acquire(B, job, &fresh, now + 10).unwrap().holder, "");
+        let b = leases.acquire(B, job, &fresh, now + TTL / 3).unwrap();
+        assert_eq!(b.holder, B);
         // A waits on B's forges; once B lets go, B gets it back only while A is unlinked.
         assert_eq!(leases.acquire(A, "forges", &both, now).unwrap().holder, B);
         leases.release(B, "forges", 1).unwrap();
