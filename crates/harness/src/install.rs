@@ -88,6 +88,12 @@ fn master_command_in(
 }
 
 fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
+    written_in(state, name, contents, 0o755)
+}
+
+/// `contents` as `launchers/NAME` in `state`, with `mode`, written again only
+/// when it differs.
+fn written_in(state: &Path, name: &str, contents: &str, wanted: u32) -> Result<PathBuf> {
     anyhow::ensure!(
         !name.is_empty() && !name.contains('/') && !name.starts_with('.'),
         "Invalid launcher name {name:?}"
@@ -97,7 +103,7 @@ fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
     let path = directory.join(name);
     let current = fs::read_to_string(&path).ok();
     let mode = fs::metadata(&path).map(|metadata| metadata.permissions().mode() & 0o7777);
-    if current.as_deref() == Some(contents) && mode.is_ok_and(|mode| mode == 0o755) {
+    if current.as_deref() == Some(contents) && mode.is_ok_and(|mode| mode == wanted) {
         return Ok(path);
     }
     let written = directory.join(format!(".{name}.{}", std::process::id()));
@@ -105,12 +111,36 @@ fn launcher_in(state: &Path, name: &str, contents: &str) -> Result<PathBuf> {
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o755)
+        .mode(wanted)
         .open(&written)?
         .write_all(contents.as_bytes())?;
-    fs::set_permissions(&written, fs::Permissions::from_mode(0o755))?;
+    fs::set_permissions(&written, fs::Permissions::from_mode(wanted))?;
     fs::rename(&written, &path)?;
     Ok(path)
+}
+
+/// The Master's prompt file when the owner has none of their own
+/// (`$XDG_CONFIG_HOME/vendetta/master-prompt.md`, which `install.sh` makes,
+/// and an install from a release does not): `default`, kept in Vendetta's
+/// state directory. `None` while the owner's is there.
+pub fn default_master_prompt(default: &str) -> Result<Option<PathBuf>> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .context("Neither XDG_CONFIG_HOME nor HOME is set")?;
+    default_master_prompt_in(
+        &config.join("vendetta/master-prompt.md"),
+        &vendetta_protocol::state_directory(),
+        default,
+    )
+}
+
+fn default_master_prompt_in(own: &Path, state: &Path, default: &str) -> Result<Option<PathBuf>> {
+    if own.is_file() {
+        return Ok(None);
+    }
+    written_in(state, "master-prompt.md", default, 0o600).map(Some)
 }
 
 /// Installs `settings` with `executable` as the hook command, then
@@ -310,6 +340,28 @@ fn install_hooks(settings: &HookSettings, executable: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_masters_prompt_is_the_owners_else_the_default_kept_in_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let own = temp.path().join("config/vendetta/master-prompt.md");
+        let state = temp.path().join("state");
+        let kept = default_master_prompt_in(&own, &state, "Default prompt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "Default prompt");
+        assert_eq!(
+            fs::metadata(&kept).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        fs::create_dir_all(own.parent().unwrap()).unwrap();
+        fs::write(&own, "Mine").unwrap();
+        assert!(
+            default_master_prompt_in(&own, &state, "Default prompt")
+                .unwrap()
+                .is_none()
+        );
+    }
 
     const SETTINGS: HookSettings = HookSettings {
         variable: None,

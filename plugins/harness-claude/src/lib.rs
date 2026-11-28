@@ -278,15 +278,31 @@ impl Plugin for Claude {
             .unwrap_or_default()
     }
 
-    /// Its launcher, `claude-master`, written to Vendetta's state directory.
+    /// Its launcher, `claude-master`, written to Vendetta's state directory,
+    /// given the default prompt when the owner has none of their own: the
+    /// launcher refuses to start without one.
     fn master_command(
         &self,
         request: &vendetta_harness::wire::MasterRequest,
     ) -> Result<vendetta_harness::wire::MasterCommand> {
+        let mut request = request.clone();
+        if !request
+            .arguments
+            .iter()
+            .any(|argument| argument == "--prompt-file")
+            && let Some(prompt) = vendetta_harness::install::default_master_prompt(include_str!(
+                "../../../integrations/master-prompt.md"
+            ))?
+        {
+            let prompt = prompt.to_str().context("Non-UTF-8 prompt path")?.to_owned();
+            request
+                .arguments
+                .splice(0..0, ["--prompt-file".to_owned(), prompt]);
+        }
         vendetta_harness::install::master_command(
             "claude-master",
             include_str!("../integrations/master"),
-            request,
+            &request,
         )
     }
 
