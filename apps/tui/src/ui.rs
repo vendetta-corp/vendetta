@@ -2139,6 +2139,7 @@ impl App {
             guard: None,
             source: None,
             plugin: None,
+            placement: None,
             id: String::new(),
             cron: Some("0 9 * * *".into()),
             at: None,

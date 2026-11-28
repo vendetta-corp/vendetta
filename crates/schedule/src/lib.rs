@@ -47,6 +47,26 @@ pub struct Schedule {
     /// with the plugin's name and `-`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plugin: Option<String>,
+    /// A project record its runs start in, on a place, instead of `cwd`
+    /// and `tmux_session`, which it leaves empty.
+    #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+}
+
+/// Where a schedule naming a project runs: the checkout on `place` (its
+/// default place when absent), in `subdir`, cloned there first when it has
+/// none, as `create_agent` places a launch by record.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct Placement {
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
+    /// The box the project's own container place is made on, when a run
+    /// makes it.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
 }
 
 /// The service method a plugin's schedule asks before each submission.

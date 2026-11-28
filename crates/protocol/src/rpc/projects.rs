@@ -113,6 +113,10 @@ pub struct PlaceChoice {
     /// With no checkout, whether a launch there would clone one.
     #[serde(default)]
     pub clonable: bool,
+    /// For the project's own container place not made yet: the boxes a
+    /// launch may make it on (`box`), besides this computer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<String>,
     /// Why it cannot start there: one of [`refusals`] and its reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,

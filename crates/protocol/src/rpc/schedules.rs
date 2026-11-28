@@ -44,9 +44,27 @@ pub struct ScheduleConfig {
     pub reuse_from: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_file: Option<String>,
+    /// Empty for one that names `project_id`.
+    #[serde(default, skip_serializing_if = "is_empty_path")]
     pub cwd: PathBuf,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tmux_session: String,
     pub prompt: String,
+    /// Runs in this project's checkout on `place` (its default place when
+    /// absent), in `subdir`, instead of `cwd` and `tmux_session`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subdir: Option<String>,
+    /// The box a run makes the project's own container place on.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub on_box: Option<String>,
+}
+
+fn is_empty_path(path: &std::path::Path) -> bool {
+    path.as_os_str().is_empty()
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

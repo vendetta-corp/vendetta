@@ -161,14 +161,37 @@ pub struct ScheduleArgs {
     #[arg(long, requires = "session_id")]
     pub session_file: Option<String>,
     /// The folder the agent works in.
-    #[arg(long)]
-    pub cwd: PathBuf,
+    #[arg(
+        long,
+        required_unless_present = "project_id",
+        conflicts_with = "project_id"
+    )]
+    pub cwd: Option<PathBuf>,
     /// The project (tmux session) whose Agents tab it opens in.
-    #[arg(long)]
-    pub tmux_session: String,
+    #[arg(
+        long,
+        required_unless_present = "project_id",
+        conflicts_with = "project_id"
+    )]
+    pub tmux_session: Option<String>,
     /// What the agent is told, sent literally.
     #[arg(long)]
     pub prompt: String,
+    /// Run in this project's checkout instead (`vendetta project list` shows
+    /// ids): on `--place`, else its default place, cloned there first when
+    /// it has none.
+    #[arg(long = "project", value_name = "ID")]
+    pub project_id: Option<String>,
+    /// `host` or a machine.
+    #[arg(long, requires = "project_id")]
+    pub place: Option<String>,
+    /// A folder inside the checkout.
+    #[arg(long, requires = "project_id")]
+    pub subdir: Option<String>,
+    /// The box of [machines.boxes] a run makes the project's own container
+    /// place on, when it has none yet.
+    #[arg(long = "box", value_name = "BOX", requires = "project_id")]
+    pub on_box: Option<String>,
 }
 
 impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
@@ -185,9 +208,13 @@ impl From<vendetta_protocol::rpc::schedules::ScheduleConfig> for ScheduleArgs {
             reuse: config.reuse,
             reuse_from: config.reuse_from,
             session_file: config.session_file,
-            cwd: config.cwd,
-            tmux_session: config.tmux_session,
+            cwd: Some(config.cwd).filter(|cwd| !cwd.as_os_str().is_empty()),
+            tmux_session: Some(config.tmux_session).filter(|name| !name.is_empty()),
             prompt: config.prompt,
+            project_id: config.project_id,
+            place: config.place,
+            subdir: config.subdir,
+            on_box: config.on_box,
         }
     }
 }
@@ -252,8 +279,8 @@ pub enum Command {
 }
 
 pub use vendetta_schedule::{
-    Conversation, Cron, Outcome, Record, Run, Schedule, Snapshot, Source, describe_cron, finished,
-    next_run, parse_at, preview, zone,
+    Conversation, Cron, Outcome, Placement, Record, Run, Schedule, Snapshot, Source, describe_cron,
+    finished, next_run, parse_at, preview, zone,
 };
 
 /// The conversation a run's receipt says it started, if any.
@@ -714,6 +741,27 @@ pub fn validate(schedule: &Schedule) -> Result<()> {
         vendetta_protocol::text_ok(&schedule.prompt, 65536),
         "Prompt must contain 1–65536 bytes with no terminal control characters"
     );
+    if let Some(placement) = &schedule.placement {
+        ensure!(
+            word(&placement.project_id, 512)
+                && placement
+                    .place
+                    .as_deref()
+                    .is_none_or(|place| word(place, 128))
+                && placement
+                    .on_box
+                    .as_deref()
+                    .is_none_or(|on_box| word(on_box, 128))
+                && placement.subdir.as_deref().is_none_or(|subdir| {
+                    word(subdir, 512)
+                        && Path::new(subdir)
+                            .components()
+                            .all(|part| matches!(part, Component::Normal(_)))
+                }),
+            "A project schedule names a project id, a place, and a folder inside its checkout"
+        );
+        return Ok(());
+    }
     ensure!(
         !schedule.tmux_session.is_empty()
             && !schedule.tmux_session.starts_with('-')
@@ -726,6 +774,11 @@ pub fn validate(schedule: &Schedule) -> Result<()> {
         "Working directory must be absolute"
     );
     Ok(())
+}
+
+/// One line of at most `limit` bytes, with no control characters.
+fn word(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= limit && !text.chars().any(char::is_control)
 }
 
 fn print_json(value: &impl Serialize) -> Result<()> {
@@ -889,6 +942,10 @@ fn request_at(
                         cwd,
                         tmux_session,
                         prompt,
+                        project_id,
+                        place,
+                        subdir,
+                        on_box,
                     } = args;
                     // A conversation to reuse from implies reusing.
                     let from = reuse_from
@@ -944,10 +1001,36 @@ fn request_at(
                             "Schedule limit reached"
                         );
                     }
-                    let cwd = fs::canonicalize(&cwd)
-                        .ok()
-                        .filter(|resolved| resolved.is_dir())
-                        .with_context(|| format!("{} is not an existing folder", cwd.display()))?;
+                    // One naming a project has its folder found as it runs.
+                    let placement = project_id.map(|project_id| Placement {
+                        project_id,
+                        place,
+                        subdir,
+                        on_box,
+                    });
+                    ensure!(
+                        placement.is_none() || (cwd.is_none() && tmux_session.is_none()),
+                        "A schedule names its project or its folder and tmux session, not both"
+                    );
+                    let cwd = match (&placement, cwd) {
+                        (Some(_), _) => String::new(),
+                        (None, cwd) => {
+                            let cwd = cwd.context("--cwd or --project is required")?;
+                            fs::canonicalize(&cwd)
+                                .ok()
+                                .filter(|resolved| resolved.is_dir())
+                                .with_context(|| {
+                                    format!("{} is not an existing folder", cwd.display())
+                                })?
+                                .to_str()
+                                .context("Working directory must be UTF-8")?
+                                .to_owned()
+                        }
+                    };
+                    let tmux_session = match &placement {
+                        Some(_) => String::new(),
+                        None => tmux_session.context("--tmux-session or --project is required")?,
+                    };
                     let session_file = session_file
                         .map(|file| {
                             absolute(Path::new(&file))
@@ -964,16 +1047,14 @@ fn request_at(
                         session_id,
                         session_file,
                         reuse,
-                        cwd: cwd
-                            .to_str()
-                            .context("Working directory must be UTF-8")?
-                            .to_owned(),
+                        cwd,
                         tmux_session,
                         prompt,
                         master: false,
                         guard: None,
                         source: None,
                         plugin: None,
+                        placement,
                     };
                     validate_new(agents, &schedule)?;
                     known_harness(agents, &schedule)?;
@@ -991,7 +1072,8 @@ fn request_at(
                                     && previous.schedule.session_file == schedule.session_file
                                     && previous.schedule.reuse == schedule.reuse
                                     && previous.schedule.cwd == schedule.cwd
-                                    && previous.schedule.tmux_session == schedule.tmux_session),
+                                    && previous.schedule.tmux_session == schedule.tmux_session
+                                    && previous.schedule.placement == schedule.placement),
                             "Reconcile and enable --acknowledge-uncertain before changing an uncertain schedule target; only timing and prompt may be edited"
                         );
                         ensure!(
@@ -1003,7 +1085,8 @@ fn request_at(
                         let keep = schedule.reuse
                             && previous.schedule.reuse
                             && previous.schedule.provider == schedule.provider
-                            && previous.schedule.cwd == schedule.cwd;
+                            && previous.schedule.cwd == schedule.cwd
+                            && previous.schedule.placement == schedule.placement;
                         // Replace configuration only: never clear claims, history,
                         // disabled state or uncertainty as a side effect of editing.
                         let record = &mut state.records[index];
