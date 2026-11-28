@@ -189,6 +189,12 @@ fn alert_id(worker: &str, id: u64) -> u64 {
     ((hash % 0x1fff) + 1) << 40 | (id & ((1 << 40) - 1))
 }
 
+/// Asks the coordinator `method`, while this worker is linked.
+pub fn ask_coordinator(method: &str, params: Value, timeout: Duration) -> Result<Value> {
+    let link = link().ok_or_else(|| anyhow::anyhow!("The coordinator is not linked"))?;
+    ask(&link, method, params, timeout)
+}
+
 /// Asks the coordinator, on a channel of this worker's.
 fn ask(link: &Arc<Link>, method: &str, params: Value, timeout: Duration) -> Result<Value> {
     link.lease()?.call(method, params, timeout)

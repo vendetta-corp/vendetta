@@ -48,6 +48,11 @@ fn directory() -> PathBuf {
     vendetta_protocol::state_directory().join("coordinator")
 }
 
+/// This worker's id at its coordinator, while it has joined one.
+pub fn worker_id() -> Option<String> {
+    enrollment().map(|enrolled| enrolled.worker_id)
+}
+
 fn enrollment() -> Option<Enrollment> {
     let bytes = std::fs::read(directory().join("enrollment.json")).ok()?;
     serde_json::from_slice(&bytes).ok()
