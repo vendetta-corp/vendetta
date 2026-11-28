@@ -105,8 +105,9 @@ pub struct AgentStatus {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// `running`, `starting`, `waiting`, `paused`, `idle_stopped`, `failed`,
-    /// `superseded`, `awaiting_approval`, or `untrusted`.
+    /// `running`, `starting`, `waiting`, `waiting_machine` (no place matches
+    /// its `on`), `paused`, `idle_stopped`, `failed`, `superseded`,
+    /// `awaiting_approval`, or `untrusted`.
     #[serde(deserialize_with = "agent_state")]
     pub state: Known,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -123,6 +124,9 @@ pub struct AgentStatus {
     pub effort: Option<String>,
     /// It leads a team.
     pub manages: bool,
+    /// Where it runs: `host` or a machine's name; absent until placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
 }
 
 /// A value from a fixed set, which a client reads back as one of them.
@@ -162,6 +166,7 @@ fn agent_state<'de, D: serde::Deserializer<'de>>(
             "running",
             "starting",
             "waiting",
+            "waiting_machine",
             "paused",
             "idle_stopped",
             "failed",

@@ -616,6 +616,35 @@ brief = "NEWBIE BRIEF"
     owned_worker.Committed(shop).write_text(current_file)
     print('PASS a start that may have launched fails as uncertain and is never repeated')
 
+    # An agent whose `on` no place matches waits for a machine, the owner told once;
+    # one that matches this computer runs here, and stays here.
+    listener = owned_worker.Control(env)
+    listener.call('subscribe', {'topics': ['notifications']})
+    here = 'macos' if sys.platform == 'darwin' else 'linux'
+    picky = '\n[agents.picky]\nprovider = "omp"\non = { machine = "nowhere" }\n'
+    owned_worker.Committed(shop).write_text(current_file + picky)
+    wait_for(lambda: agent_states().get('picky', {}).get('state') == 'awaiting_approval', 'picky was not seen')
+    owner.call('approve_project_item', {'folder': folder, 'kind': 'agent', 'id': 'picky', 'hash': ours()['hash']})
+    wait_for(lambda: agent_states().get('picky', {}).get('state') == 'waiting_machine',
+             lambda: f'An unmatched on did not wait for a machine: {agent_states()}', timeout=60)
+    assert 'machine = "nowhere"' in agent_states()['picky']['reason'], agent_states()['picky']
+    assert 'place' not in agent_states()['picky'], agent_states()['picky']
+    passes(backoff=2.5)
+    told = [alert for alert in owner.call('alerts')['alerts'] if 'waits for a machine' in alert['text']]
+    assert len(told) == 1 and 'picky' in told[0]['text'], told
+    assert not declared('picky'), 'An agent no place matches was started'
+    owned_worker.Committed(shop).write_text(current_file + picky.replace('machine = "nowhere"', f'os = "{here}"'))
+    wait_for(lambda: agent_states().get('picky', {}).get('state') == 'running',
+             lambda: f'A matching on did not run it: {agent_states()}', timeout=90)
+    assert agent_states()['picky']['place'] == 'host', agent_states()['picky']
+    placed = declared('picky')['conversation_key']
+    passes(backoff=2.5)
+    assert declared('picky')['conversation_key'] == placed, 'A placed agent moved'
+    owned_worker.Committed(shop).write_text(current_file)
+    listener.close()
+    print('PASS an on no place matches waits for a machine, the owner told once; a matching one runs here '
+          'and stays')
+
     # Deleting its conversation pauses it; its next start is fresh.
     owner.call('start_declared', {'folder': folder, 'id': 'helper'})
     live = wait_for(lambda: declared('helper'), 'The failed agent did not start again')

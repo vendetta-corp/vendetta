@@ -19,6 +19,12 @@ what joins agents, checkouts, and the project file to a record.
   5 minutes (`VENDETTA_TEST_PROJECT_FETCH_MS`). `file.rs` keeps trust by project id
   (`projects-trust.json`) and one root per project: its main checkout, or a container
   project's clone, whose file is read from its repository here.
+- `src/projects/placement.rs`: an agent's `on` (`Selector`), the places a project has a
+  checkout on (`Candidate`, built in `reconcile.rs`'s `places_for`: this computer and each
+  configured machine of the same repository), and `decide`: keep a placement while its
+  place is there and the selector still matches, else the default or a random match. The
+  binding keeps it (`Declared.place`); launches run in its root, and an agent no place
+  matches is `waiting_machine`, the owner alerted once.
 - Tests: unit, and `tests/projects.py` on an owned worker. The contract is
 docs/protocol.md, "Projects". Read with `agents.md` and, for machines, `people.md`.
 

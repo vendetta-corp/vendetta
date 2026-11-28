@@ -32,6 +32,9 @@ brief = "You own the API ..."
 [agents.ops]
 idle_stop = false             # always running, whatever [defaults] says
 
+[agents.trainer]
+on = { os = "linux", tag = "gpu" }   # where it may run; see Placement
+
 [schedules.nightly-review]
 cron = "0 3 * * *"            # or at = "2026-12-01T09:00:00+02:00", or neither: run now only
 timezone = "Europe/Athens"
@@ -159,6 +162,21 @@ again.
   you do.
 - The idle time counts from the worker's start: a worker restart begins it again.
 - Agents in container projects keep running: `idle_stop` is ignored there.
+
+## Placement
+
+An agent runs on one place its project has a checkout on: this computer, or a project
+[machine](machines.md) whose clone is of the same repository. With no `on`, that is the
+project's default place (its machine for a container project, else this computer). `on`
+picks a place by `os` (`linux` or `macos`), `tag` (an owner tag in the machine's
+settings), or `machine` (a name, `host` for this computer); every key given must match,
+and one of the matching places is picked at random.
+
+The pick sticks: the agent keeps its place, conversation, and checkout across restarts
+until that place is gone or a changed `on` no longer matches it. Then it is placed again
+and starts a fresh conversation there; the old one runs on unmanaged. While no place
+matches, it shows as waiting for a machine and you are told once; it starts once one
+matches. `project_files` and `status` show where each agent runs.
 
 ## Container projects
 

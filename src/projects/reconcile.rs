@@ -233,6 +233,8 @@ struct Reconciler {
     view: crate::people::machines::project_file::View,
     /// What each machine was last told its declared agents are, and when.
     told: HashMap<String, (Vec<String>, Instant)>,
+    /// Declared agents told to the owner as waiting for a machine, until placed.
+    waiting: HashSet<(String, String)>,
     live: Option<crate::control::server::Listing>,
     roots: BTreeSet<String>,
     /// The project each root is known as, for a file that names none.
@@ -262,6 +264,7 @@ impl Reconciler {
             routed: None,
             view: Default::default(),
             told: HashMap::new(),
+            waiting: HashSet::new(),
             live: None,
             roots: BTreeSet::new(),
             known_as: HashMap::new(),
@@ -335,7 +338,7 @@ impl Reconciler {
                 store
                     .agents
                     .iter()
-                    .map(|agent| agent.folder.clone())
+                    .flat_map(|agent| [agent.folder.clone(), agent.root().to_owned()])
                     .collect()
             })
             .unwrap_or_default();
@@ -689,7 +692,7 @@ impl Reconciler {
                 }
             }
             let trusted = trust.trusts(&folder);
-            bind(&folder, checked.as_ref(), trusted)?;
+            bind(&folder, checked.as_ref(), trusted, &places_for(&folder))?;
         }
         Ok(())
     }
@@ -736,7 +739,26 @@ impl Reconciler {
             if !from_file && declared.session_id.is_none() {
                 continue;
             }
-            let machine = self.view.of(&declared.folder);
+            // No place matches its `on`: it waits for one, the owner told once.
+            if let Some(on) = spec
+                .on
+                .as_ref()
+                .filter(|_| from_file && declared.place.is_none())
+            {
+                if self.waiting.insert(key.clone()) {
+                    (self.alert)(
+                        "Vendetta",
+                        &format!(
+                            "{} in {project} waits for a machine: none matches on = {{ {} }}",
+                            spec.name.as_deref().unwrap_or(&spec.id),
+                            on.describe()
+                        ),
+                    );
+                }
+                continue;
+            }
+            self.waiting.remove(&key);
+            let machine = self.view.of(declared.root());
             let run = self.runs.entry(key.clone()).or_default();
             if let Some(agent) = found {
                 run.exited = None;
@@ -1058,13 +1080,13 @@ impl Reconciler {
         let (folder, id) = key.clone();
         let machine = self
             .view
-            .of(&declared.folder)
+            .of(declared.root())
             .map(|(name, _)| name.to_owned());
         // Its folder is checked at every launch, not only when the file
         // changes; a machine's clone only by its path, never opened here.
         let inside = match &machine {
-            Some(_) => file::inside_by_path(&declared.folder, &declared.cwd),
-            None => file::still_inside(&declared.folder, &declared.cwd),
+            Some(_) => file::inside_by_path(declared.root(), &declared.cwd),
+            None => file::still_inside(declared.root(), &declared.cwd),
         };
         if let Err(error) = inside {
             let run = self.runs.entry(key).or_default();
@@ -1090,6 +1112,12 @@ impl Reconciler {
         };
         let declared = &declared;
         let claimed = declared.starting.expect("claimed");
+        // In the checkout its place has, as it was bound.
+        let placed = file::Agent {
+            cwd: declared.cwd.clone(),
+            ..spec.clone()
+        };
+        let spec = &placed;
         let choice = choice_for(spec, store, &declared.folder);
         let result = match (&declared.session_id, &machine) {
             (Some(_), Some(machine)) => self.resume_in_machine(declared, spec, machine, heartbeat),
@@ -1419,7 +1447,7 @@ impl Reconciler {
             };
             // A machine's teams and names are its own worker's, reached
             // through its routing while it runs.
-            let machine = self.view.of(&declared.folder).map(|(_, up)| up);
+            let machine = self.view.of(declared.root()).map(|(_, up)| up);
             if machine == Some(false) {
                 continue;
             }
@@ -1741,14 +1769,23 @@ impl Reconciler {
                         Some("stopped while idle; a prompt, schedule, or team update starts it".into()),
                     ),
                     Some(_) if running => ("running", run.and_then(|run| run.note.clone())),
+                    Some(binding) if binding.place.is_none() && declared.on.is_some() => (
+                        "waiting_machine",
+                        declared.on.as_ref().map(|on| {
+                            format!("no machine matches on = {{ {} }}; it starts once one does", on.describe())
+                        }),
+                    ),
                     _ => ("waiting", run.and_then(|run| run.note.clone())),
                 };
-                let status = agent_status(
+                let mut status = agent_status(
                     declared,
                     state,
                     reason,
                     binding.and_then(|binding| binding.conversation_key.clone()),
                 );
+                status.place = binding
+                    .and_then(|binding| binding.place.as_ref())
+                    .map(|placed| placed.place.clone());
                 if trusted && fresh.is_some() && (!approved || changed(&file::item("agent", id))) {
                     pending.push(file::Pending::agent(status.clone()));
                 }
@@ -2263,7 +2300,80 @@ fn record_live(declared: &Declared, agent: &Value) -> Result<()> {
 /// agents the file dropped are superseded, and an id back in the file takes
 /// back its conversation. `None` is an untrusted folder, or a trusted one
 /// whose file and bindings are both gone: its agents run on, unmanaged.
-fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
+/// The places a project's agents can run on: this computer, with a checkout
+/// of it here, and each configured machine whose clone is of it.
+fn places_for(folder: &str) -> crate::projects::placement::Places {
+    use crate::projects::placement::{Candidate, Places};
+    use vendetta_protocol::rpc::projects::{CheckoutState, HOST};
+    let Some(key) = file::project_key(folder) else {
+        return Places::default();
+    };
+    let records = crate::projects::registry::records().unwrap_or_default();
+    let record = records.iter().find(|record| record.id == key);
+    let mut candidates = Vec::new();
+    let host = record
+        .into_iter()
+        .flat_map(|record| record.checkouts.iter())
+        .filter(|checkout| checkout.place == HOST && checkout.state == CheckoutState::Present)
+        .find_map(|checkout| file::root_of(Path::new(&checkout.path)))
+        .and_then(|root| root.to_str().map(str::to_owned))
+        // The file's own root, a checkout here, is one before any record says so.
+        .or_else(|| {
+            (crate::people::machines::project_file::machine_of(folder).is_none())
+                .then(|| folder.to_owned())
+        });
+    if let Some(root) = host {
+        candidates.push(Candidate {
+            place: HOST.into(),
+            root,
+            os: std::env::consts::OS.into(),
+            tags: crate::config::load_current()
+                .map(|config| config.worker.tags)
+                .unwrap_or_default(),
+        });
+    }
+    for machine in crate::people::machines::project_file::places() {
+        if file::project_key(&machine.clone).as_deref() == Some(key.as_str()) {
+            candidates.push(Candidate {
+                place: machine.name,
+                root: machine.clone,
+                os: machine.os,
+                tags: machine.tags,
+            });
+        }
+    }
+    // A container project's agents run in its machine unless its record says otherwise.
+    let default = record
+        .map(|record| record.default_place.clone())
+        .filter(|place| place != HOST || candidates.iter().all(|c| c.place == HOST))
+        .or_else(|| {
+            crate::people::machines::project_file::machine_of(folder)
+                .map(|link| link.machine.name.clone())
+        })
+        .unwrap_or_else(|| HOST.into());
+    Places {
+        candidates,
+        default,
+    }
+}
+
+/// An agent's `cwd` in the file, resolved in its file's root, as it is in
+/// checkout `root`.
+fn cwd_in(folder: &str, cwd: &str, root: &str) -> String {
+    match Path::new(cwd).strip_prefix(folder) {
+        Ok(rest) if rest.as_os_str().is_empty() => root.to_owned(),
+        Ok(rest) => Path::new(root).join(rest).to_string_lossy().into_owned(),
+        Err(_) => cwd.to_owned(),
+    }
+}
+
+fn bind(
+    folder: &str,
+    checked: Option<&Checked>,
+    trusted: bool,
+    places: &crate::projects::placement::Places,
+) -> Result<()> {
+    use crate::projects::placement::{Placed, decide, random};
     file::update(|store| {
         let Some(checked) = checked else {
             for agent in store
@@ -2297,28 +2407,66 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 .agents
                 .iter_mut()
                 .find(|bound| bound.folder == folder && bound.id == agent.id && !bound.superseded);
+            // Where it runs: as it was placed, or, bound before agents were
+            // placed, in its file's root.
+            let current = existing.as_ref().and_then(|bound| {
+                bound.place.clone().or_else(|| {
+                    places
+                        .candidates
+                        .iter()
+                        .find(|c| c.root == folder)
+                        .map(|c| Placed {
+                            place: c.place.clone(),
+                            root: c.root.clone(),
+                            selector: String::new(),
+                        })
+                })
+            });
+            let placed = decide(current.as_ref(), agent.on.as_ref(), places, random);
+            let cwd = placed
+                .as_ref()
+                .map(|placed| cwd_in(folder, &agent.cwd, &placed.root));
             if let Some(bound) = existing {
-                if bound.provider == agent.provider.as_str() && bound.cwd == agent.cwd {
+                let same_place = match (&placed, &bound.place) {
+                    (Some(placed), Some(was)) => {
+                        placed.place == was.place && placed.root == was.root
+                    }
+                    (Some(placed), None) => placed.root == folder,
+                    (None, None) => bound.session_id.is_none(),
+                    (None, Some(_)) => false,
+                };
+                if bound.provider == agent.provider.as_str()
+                    && same_place
+                    && cwd.as_ref().is_none_or(|cwd| *cwd == bound.cwd)
+                {
                     let spec = agent.spec(&checked.project);
                     if bound.spec != spec {
                         bound.spec = spec;
                     }
+                    if bound.place != placed {
+                        bound.place = placed;
+                    }
                     continue;
                 }
-                // Another provider or folder: the old conversation runs on, unmanaged.
+                // Another provider, folder, or place: the old conversation
+                // runs on, unmanaged.
                 bound.superseded = true;
             }
+            let cwd = cwd.unwrap_or_else(|| agent.cwd.clone());
             // An id back in the file takes back its conversation, the newest
-            // left with its provider and folder.
+            // left with its provider, folder, and place.
             if let Some(bound) = store.agents.iter_mut().rev().find(|bound| {
                 bound.folder == folder
                     && bound.id == agent.id
                     && bound.superseded
                     && bound.provider == agent.provider.as_str()
-                    && bound.cwd == agent.cwd
+                    && bound.cwd == cwd
+                    && placed.is_some()
+                    && bound.place.as_ref().map(|p| &p.root) == placed.as_ref().map(|p| &p.root)
             }) {
                 bound.superseded = false;
                 bound.spec = agent.spec(&checked.project);
+                bound.place = placed;
                 continue;
             }
             // The store is bounded: the oldest superseded binding goes first.
@@ -2331,7 +2479,7 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 folder: folder.to_owned(),
                 id: agent.id.clone(),
                 provider: agent.provider.as_str().to_owned(),
-                cwd: agent.cwd.clone(),
+                cwd,
                 process_key: None,
                 conversation_key: None,
                 session_id: None,
@@ -2341,6 +2489,8 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
                 superseded: false,
                 untrusted: false,
                 starting: None,
+                // None while no place matches its `on`: it waits for one.
+                place: placed,
                 spec: agent.spec(&checked.project),
             });
         }
@@ -2371,6 +2521,16 @@ fn bind(folder: &str, checked: Option<&Checked>, trusted: bool) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_cwd_in_the_file_is_the_same_folder_in_another_checkout() {
+        assert_eq!(cwd_in("/r/shop", "/r/shop", "/m/shop"), "/m/shop");
+        assert_eq!(
+            cwd_in("/r/shop", "/r/shop/backend", "/m/shop"),
+            "/m/shop/backend"
+        );
+        assert_eq!(cwd_in("/r/shop", "/elsewhere", "/m/shop"), "/elsewhere");
+    }
+
     fn bound(folder: &str, session: Option<&str>) -> Declared {
         Declared {
             folder: folder.into(),
@@ -2386,6 +2546,7 @@ mod tests {
             superseded: false,
             untrusted: false,
             starting: None,
+            place: None,
             spec: file::Spec::default(),
         }
     }

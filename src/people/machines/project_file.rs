@@ -53,6 +53,43 @@ pub(crate) fn roots() -> Vec<(String, String)> {
         .collect()
 }
 
+/// A configured machine as a place for project files' agents.
+pub(crate) struct Place {
+    pub(crate) name: String,
+    /// Its clone, as its agents' folders name it.
+    pub(crate) clone: String,
+    pub(crate) os: String,
+    pub(crate) tags: Vec<String>,
+}
+
+/// Every configured machine, linked now or not: a stopped machine is still
+/// a place, whose agents wait for it.
+pub(crate) fn places() -> Vec<Place> {
+    let Some(links) = super::link::links() else {
+        return Vec::new();
+    };
+    let settings = links.settings().ok();
+    links
+        .all()
+        .into_iter()
+        .filter_map(|link| {
+            let clone = root(&link.machine)?.to_str()?.to_owned();
+            Some(Place {
+                name: link.machine.name.clone(),
+                clone,
+                // Every machine image is Linux, on this box or another.
+                os: link
+                    .platform()
+                    .map_or_else(|| "linux".to_owned(), |platform| platform.os),
+                tags: settings
+                    .as_ref()
+                    .map(|settings| super::route::machine_tags(settings, &link.machine))
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
 /// Whether the machine runs and its link answers: only then is what it says
 /// of its agents current.
 pub(crate) fn running(link: &Link) -> bool {
