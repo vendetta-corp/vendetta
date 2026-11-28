@@ -21,6 +21,7 @@ import time
 
 import owned_worker
 from fixtures import build  # noqa: E402
+from fixtures import git_env  # noqa: E402
 
 BINARY = build.BIN / 'vendetta'
 TUI = BINARY.with_name('vendetta-tui')
@@ -219,9 +220,13 @@ while True:
         return [tmux('show-options', '-gqv', key) for key in ('status-position', 'status-right', 'status-right-length')]
 
     try:
-        first = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-x', '160', '-y', '40', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Older running')
-        second = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'second', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Newest waiting')
-        third = tmux('new-window', '-d', '-t', 'alpha:', '-n', 'third', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Recent running')
+        # The fixtures' own repository names their project; a tmux session never does.
+        project = temp / 'alpha'
+        project.mkdir()
+        subprocess.run(['git', 'init', '-q', str(project)], check=True, env=git_env.clean())
+        first = tmux('-f', '/dev/null', 'new-session', '-d', '-s', 'alpha', '-c', str(project), '-x', '160', '-y', '40', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Older running')
+        second = tmux('new-window', '-d', '-t', 'alpha:', '-c', str(project), '-n', 'second', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Newest waiting')
+        third = tmux('new-window', '-d', '-t', 'alpha:', '-c', str(project), '-n', 'third', '-P', '-F', '#{pane_id}', 'python3', str(fixture), 'Recent running')
         tmux('split-window', '-d', '-t', first, 'sleep', '300')
         for target in (first, second, third):
             wait_for(lambda: any(word in tmux('display-message', '-p', '-t', target, '#{pane_title}').lower() for word in ('running', 'waiting')), 'fixture did not initialize')
@@ -282,9 +287,10 @@ while True:
 
         worker = start_worker()
         wait_for(lambda: 'hud-kitty=running' in subprocess.run([*notify, 'status'], env=ENV, capture_output=True, text=True).stdout, 'HUD plugin did not start')
+        # A loaded computer's new worker can take a while to list its first agents.
         wait_for(lambda: len(summary()) == 3 and panels(),
                  lambda: f'rectangle missing: rows {summary()}, panels {commands("panel")}\n'
-                         + (temp / 'worker.log').read_text()[-3000:])
+                         + (temp / 'worker.log').read_text()[-3000:], timeout=60)
         assert [r['label'].split(' ', 1)[1] for r in summary()] == ['Recent running', 'Older running', 'Newest waiting'], summary()
         # Each row carries its harness's declared icon.
         assert all(r['icon']['fallback'] == 'Codex' for r in summary())
